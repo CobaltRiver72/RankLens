@@ -3,6 +3,7 @@ import { useAppState } from "@/store/appState";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { NewProjectDialog } from "@/components/NewProjectDialog";
+import { DetailDrawer } from "@/components/DetailDrawer";
 import { TodaysFocus } from "@/views/TodaysFocus";
 import { Keywords } from "@/views/Keywords";
 import { Pages } from "@/views/Pages";
@@ -35,6 +36,7 @@ export default function App() {
         </main>
       </div>
       <NewProjectDialog open={newProjectOpen} onOpenChange={setNewProjectOpen} />
+      <DetailDrawer />
     </div>
   );
 }

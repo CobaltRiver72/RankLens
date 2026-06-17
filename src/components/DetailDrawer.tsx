@@ -1,0 +1,268 @@
+import * as React from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import {
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { ListChecks, Check, Tag as TagIcon, X } from "lucide-react";
+import { db, uid, type QueryRow } from "@/lib/db";
+import { computeOpp } from "@/lib/engine/opportunities";
+import { addToGamePlan } from "@/lib/gameplan";
+import { useTrend } from "@/lib/useData";
+import { useDetail } from "@/store/detail";
+import { useAppState } from "@/store/appState";
+import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { PositionBadge } from "@/components/PositionBadge";
+import { fmtInt, fmtPct, fmtPos } from "@/lib/utils";
+
+type MetricKey = "clicks" | "impressions" | "position";
+const METRICS: { key: MetricKey; label: string; color: string }[] = [
+  { key: "clicks", label: "Clicks", color: "hsl(243 75% 59%)" },
+  { key: "impressions", label: "Impressions", color: "hsl(217 91% 60%)" },
+  { key: "position", label: "Position", color: "hsl(38 92% 50%)" },
+];
+
+export function DetailDrawer() {
+  const { target, close } = useDetail();
+  const { projectId, activeSnapshotId, setView } = useAppState();
+  const [metric, setMetric] = React.useState<MetricKey>("clicks");
+  const [tagInput, setTagInput] = React.useState("");
+
+  const kind = target?.kind ?? "keyword";
+  const value = target?.value ?? null;
+  const isKeyword = kind === "keyword";
+
+  const trend = useTrend(projectId, kind, value);
+
+  // Active-snapshot row (for enrichment + opportunity).
+  const activeRow = useLiveQuery(async () => {
+    if (!value || !activeSnapshotId) return null;
+    if (isKeyword) {
+      return (
+        (await db.queryRow.where("snapshotId").equals(activeSnapshotId).filter((r) => r.query === value).first()) ?? null
+      );
+    }
+    return (
+      (await db.pageRow.where("snapshotId").equals(activeSnapshotId).filter((r) => r.page === value).first()) ?? null
+    );
+  }, [value, activeSnapshotId, isKeyword]);
+
+  const tagRec = useLiveQuery(async () => {
+    if (!projectId || !value) return null;
+    return (await db.tag.where("[projectId+kind+value]").equals([projectId, kind, value]).first()) ?? null;
+  }, [projectId, kind, value]);
+
+  const planItem = useLiveQuery(async () => {
+    if (!projectId || !value) return null;
+    return (
+      (await db.gamePlanItem.where("projectId").equals(projectId).filter((g) => g.kind === kind && g.value === value).first()) ??
+      null
+    );
+  }, [projectId, kind, value]);
+
+  const opp = activeRow ? computeOpp(activeRow) : null;
+  const current = activeRow ?? trend[trend.length - 1] ?? null;
+
+  async function saveTags(tags: string[], note?: string) {
+    if (!projectId || !value) return;
+    const existing = tagRec;
+    if (existing) {
+      await db.tag.update(existing.id, { tags, note: note ?? existing.note });
+    } else {
+      await db.tag.add({ id: uid(), projectId, kind, value, tags, note });
+    }
+  }
+  function addTag() {
+    const t = tagInput.trim();
+    if (!t) return;
+    const next = Array.from(new Set([...(tagRec?.tags ?? []), t]));
+    void saveTags(next);
+    setTagInput("");
+  }
+
+  const chartData = trend.map((p) => ({ label: p.label, value: p[metric] }));
+  const path = !isKeyword && value ? value.replace(/^https?:\/\/[^/]+/, "") || "/" : value;
+
+  return (
+    <Sheet open={!!target} onOpenChange={(o) => !o && close()}>
+      <SheetContent width="w-full sm:max-w-lg">
+        {target && (
+          <div className="flex h-full flex-col">
+            {/* Header */}
+            <div className="border-b p-5 pr-12">
+              <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                {isKeyword ? "Keyword" : "Page"}
+              </div>
+              <h2 className="mt-1 break-words text-lg font-semibold leading-tight" title={value ?? ""}>
+                {path}
+              </h2>
+              {isKeyword && activeRow && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {(activeRow as QueryRow).branded && <Badge>brand</Badge>}
+                  <Badge variant="secondary">{(activeRow as QueryRow).intent}</Badge>
+                  {(activeRow as QueryRow).geo && <Badge variant="muted">{(activeRow as QueryRow).geo}</Badge>}
+                  {(activeRow as QueryRow).modifier && (
+                    <Badge variant="muted">{(activeRow as QueryRow).modifier}</Badge>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-6 overflow-auto scrollbar-thin p-5">
+              {/* Current metrics */}
+              {current && (
+                <div className="grid grid-cols-4 gap-2 text-center">
+                  <Stat label="Clicks" value={fmtInt(current.clicks)} />
+                  <Stat label="Impr." value={fmtInt(current.impressions)} />
+                  <Stat label="CTR" value={fmtPct(current.ctr)} />
+                  <div className="rounded-lg border bg-background p-2">
+                    <div className="text-[11px] text-muted-foreground">Position</div>
+                    <div className="mt-1 flex justify-center">
+                      <PositionBadge position={current.position} />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {opp && opp.opportunityScore >= 1 && (
+                <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm">
+                  <span className="font-medium text-primary">+{fmtInt(opp.opportunityScore)} clicks/mo</span>{" "}
+                  <span className="text-muted-foreground">
+                    potential if moved to position {opp.targetPos} (CTR gap {fmtPct(Math.max(0, opp.ctrGap))}).
+                  </span>
+                </div>
+              )}
+
+              {/* Trend chart */}
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <h3 className="text-sm font-semibold">Trend across snapshots</h3>
+                  <div className="flex gap-1">
+                    {METRICS.map((m) => (
+                      <button
+                        key={m.key}
+                        onClick={() => setMetric(m.key)}
+                        className={`rounded-md px-2 py-1 text-xs font-medium ${
+                          metric === m.key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {trend.length < 2 ? (
+                  <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+                    Import another snapshot to see this {isKeyword ? "keyword" : "page"} trend over time.
+                  </p>
+                ) : (
+                  <ResponsiveContainer width="100%" height={200}>
+                    <LineChart data={chartData} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                      <XAxis dataKey="label" tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" />
+                      <YAxis
+                        tick={{ fontSize: 11 }}
+                        stroke="hsl(var(--muted-foreground))"
+                        reversed={metric === "position"}
+                        domain={metric === "position" ? [1, "dataMax"] : [0, "auto"]}
+                        allowDecimals={false}
+                      />
+                      <Tooltip
+                        formatter={(v: number) => (metric === "position" ? fmtPos(v) : fmtInt(v))}
+                        contentStyle={{ fontSize: 12, borderRadius: 8, border: "1px solid hsl(var(--border))" }}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="value"
+                        stroke={METRICS.find((m) => m.key === metric)!.color}
+                        strokeWidth={2}
+                        dot={{ r: 3 }}
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                )}
+              </div>
+
+              {/* Tags */}
+              <div>
+                <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold">
+                  <TagIcon className="h-4 w-4" /> Tags
+                </h3>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(tagRec?.tags ?? []).map((t) => (
+                    <span key={t} className="flex items-center gap-1 rounded-full bg-secondary px-2 py-0.5 text-xs">
+                      {t}
+                      <button
+                        onClick={() => saveTags((tagRec?.tags ?? []).filter((x) => x !== t))}
+                        className="text-muted-foreground hover:text-destructive"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                  <Input
+                    value={tagInput}
+                    onChange={(e) => setTagInput(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && addTag()}
+                    placeholder="Add tag…"
+                    className="h-7 w-28 text-xs"
+                  />
+                </div>
+              </div>
+
+              {/* Note */}
+              <div>
+                <h3 className="mb-2 text-sm font-semibold">Note</h3>
+                <textarea
+                  value={tagRec?.note ?? ""}
+                  onChange={(e) => saveTags(tagRec?.tags ?? [], e.target.value)}
+                  placeholder="Jot a note — title idea, content gap, redirect…"
+                  className="min-h-[80px] w-full rounded-md border border-input bg-background p-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="border-t p-4">
+              {planItem ? (
+                <Button variant="outline" className="w-full" onClick={() => { close(); setView("gameplan"); }}>
+                  <Check className="h-4 w-4 text-emerald-600" /> In Game Plan — view
+                </Button>
+              ) : (
+                <Button
+                  className="w-full"
+                  onClick={() => {
+                    if (projectId && value)
+                      void addToGamePlan(projectId, kind, value, {
+                        targetPosition: opp?.targetPos ?? 3,
+                        targetPage: isKeyword ? undefined : value,
+                      });
+                  }}
+                >
+                  <ListChecks className="h-4 w-4" /> Add to Game Plan
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-lg border bg-background p-2">
+      <div className="text-[11px] text-muted-foreground">{label}</div>
+      <div className="mt-1 text-sm font-semibold tabular-nums">{value}</div>
+    </div>
+  );
+}

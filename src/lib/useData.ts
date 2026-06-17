@@ -1,5 +1,5 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { db, type Snapshot } from "@/lib/db";
+import { db, type Snapshot, type GamePlanKind } from "@/lib/db";
 import {
   scoreQueries,
   scorePages,
@@ -64,6 +64,47 @@ export function useScoredPages(activeId: string | null, compareId: string | null
   const scored = scorePages(rows);
   if (!prev || prev.length === 0) return scored;
   return attachMomentum(scored, (r) => r.page, prev, (p) => p.page);
+}
+
+export interface TrendPoint {
+  snapshotId: string;
+  label: string;
+  sort: number;
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+}
+
+/** A keyword/page's metrics across every snapshot it appears in, oldest first. */
+export function useTrend(projectId: string | null, kind: GamePlanKind, value: string | null): TrendPoint[] {
+  return (
+    useLiveQuery(async () => {
+      if (!projectId || !value) return [];
+      const snaps = await db.snapshot.where("projectId").equals(projectId).toArray();
+      const byId = new Map(snaps.map((s) => [s.id, s]));
+      const recs =
+        kind === "keyword"
+          ? await db.queryRow.where("query").equals(value).toArray()
+          : await db.pageRow.where("page").equals(value).toArray();
+      const points: TrendPoint[] = [];
+      for (const r of recs) {
+        if (r.projectId !== projectId) continue;
+        const s = byId.get(r.snapshotId);
+        if (!s) continue;
+        points.push({
+          snapshotId: s.id,
+          label: s.label,
+          sort: s.rangeEnd ? Date.parse(s.rangeEnd) : s.importedAt,
+          clicks: r.clicks,
+          impressions: r.impressions,
+          ctr: r.ctr,
+          position: r.position,
+        });
+      }
+      return points.sort((a, b) => a.sort - b.sort);
+    }, [projectId, kind, value]) ?? []
+  );
 }
 
 /**
