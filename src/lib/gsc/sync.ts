@@ -85,6 +85,32 @@ export async function syncGsc(opts: SyncOptions): Promise<ImportResult> {
     }));
   }
 
+  // Completeness net: ensure the Pages table includes every page that shows up
+  // in the keyword×page data, even if the page-dimension pull somehow omitted it.
+  if (queryPages.length) {
+    const have = new Set(pages.map((p) => p.page));
+    const extra = new Map<string, { clicks: number; impressions: number; posW: number; w: number }>();
+    for (const r of queryPages) {
+      if (have.has(r.page)) continue;
+      const cur = extra.get(r.page) ?? { clicks: 0, impressions: 0, posW: 0, w: 0 };
+      cur.clicks += r.clicks;
+      cur.impressions += r.impressions;
+      const w = r.impressions > 0 ? r.impressions : 1;
+      cur.posW += r.position * w;
+      cur.w += w;
+      extra.set(r.page, cur);
+    }
+    for (const [page, a] of extra) {
+      pages.push({
+        page,
+        clicks: a.clicks,
+        impressions: a.impressions,
+        ctr: a.impressions > 0 ? a.clicks / a.impressions : 0,
+        position: a.w > 0 ? a.posW / a.w : 0,
+      });
+    }
+  }
+
   const parsed: ParsedImport = {
     queries,
     pages,

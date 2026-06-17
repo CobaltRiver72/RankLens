@@ -198,6 +198,12 @@ export function GscConnect() {
                   </option>
                 ))}
               </select>
+              {sites.some((s) => s.siteUrl.startsWith("sc-domain:")) && !site.startsWith("sc-domain:") && (
+                <span className="text-[11px] text-amber-700">
+                  Tip: a <span className="font-medium">Domain property (sc-domain:…)</span> includes www/http variants
+                  and usually returns more pages than this URL-prefix property.
+                </span>
+              )}
             </label>
             <label className="space-y-1">
               <span className="text-xs text-muted-foreground">Start date</span>
