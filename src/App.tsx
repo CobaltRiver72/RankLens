@@ -4,6 +4,7 @@ import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { NewProjectDialog } from "@/components/NewProjectDialog";
 import { DetailDrawer } from "@/components/DetailDrawer";
+import { CommandBar } from "@/components/CommandBar";
 import { TodaysFocus } from "@/views/TodaysFocus";
 import { Keywords } from "@/views/Keywords";
 import { Pages } from "@/views/Pages";
@@ -13,6 +14,18 @@ import { Imports } from "@/views/Imports";
 export default function App() {
   const { ready, view } = useAppState();
   const [newProjectOpen, setNewProjectOpen] = React.useState(false);
+  const [commandOpen, setCommandOpen] = React.useState(false);
+
+  React.useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandOpen((o) => !o);
+      }
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
 
   if (!ready) {
     return (
@@ -26,7 +39,7 @@ export default function App() {
     <div className="flex h-full overflow-hidden">
       <Sidebar onNewProject={() => setNewProjectOpen(true)} />
       <div className="flex min-w-0 flex-1 flex-col">
-        <Topbar onOpenCommand={() => { /* command bar: Phase 7 */ }} />
+        <Topbar onOpenCommand={() => setCommandOpen(true)} />
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {view === "today" && <TodaysFocus />}
           {view === "keywords" && <Keywords />}
@@ -37,6 +50,7 @@ export default function App() {
       </div>
       <NewProjectDialog open={newProjectOpen} onOpenChange={setNewProjectOpen} />
       <DetailDrawer />
+      <CommandBar open={commandOpen} onOpenChange={setCommandOpen} />
     </div>
   );
 }

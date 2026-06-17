@@ -14,10 +14,16 @@ import { keywordColumns } from "./columns";
 import { useDetail } from "@/store/detail";
 
 export function Keywords() {
-  const { projectId, activeSnapshotId, compareSnapshotId, setView, consumeNavPayload } = useAppState();
+  const { projectId, activeSnapshotId, compareSnapshotId, setView, consumeNavPayload, filters, setFilter } =
+    useAppState();
   const { open } = useDetail();
-  const [search, setSearch] = React.useState("");
-  const [preset, setPreset] = React.useState<string | null>(null);
+  const saved = (filters.keywords as { preset?: string | null; search?: string } | undefined) ?? {};
+  const [search, setSearch] = React.useState(saved.search ?? "");
+  const [preset, setPreset] = React.useState<string | null>(saved.preset ?? null);
+
+  React.useEffect(() => {
+    setFilter("keywords", { preset, search });
+  }, [preset, search, setFilter]);
 
   const snapshots = useProjectSnapshots(projectId);
   const compareId = resolveCompareId(snapshots, activeSnapshotId, compareSnapshotId);

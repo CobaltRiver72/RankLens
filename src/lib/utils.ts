@@ -23,6 +23,12 @@ export function fmtPos(pos: number | null | undefined): string {
   return pos.toFixed(1);
 }
 
+/** Searchable text for a page URL: drop the origin, turn separators into spaces. */
+export function pageSearchText(url: string): string {
+  const path = url.replace(/^https?:\/\/[^/]+/, "");
+  return `${path} ${path.replace(/[-_/.]+/g, " ")}`.trim();
+}
+
 /** Position color band: green <=3, blue 4-10, amber 11-20, red 20+. */
 export function positionBand(pos: number | null | undefined): "top" | "good" | "mid" | "low" {
   if (pos == null || Number.isNaN(pos)) return "low";

@@ -23,6 +23,9 @@ interface AppStateContextValue {
   setCompareSnapshotId: (id: string | null) => void;
   consumeNavPayload: () => NavPayload | null;
   createProject: (name: string, client?: string) => Promise<string>;
+  /** Persisted per-view UI state (e.g. table preset + search). */
+  filters: Record<string, unknown>;
+  setFilter: (key: string, value: unknown) => void;
 }
 
 const AppStateContext = React.createContext<AppStateContextValue | null>(null);
@@ -35,6 +38,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [view, setViewState] = React.useState<ViewKey>("today");
   const [activeSnapshotId, setActiveSnapshotIdState] = React.useState<string | null>(null);
   const [compareSnapshotId, setCompareSnapshotIdState] = React.useState<string | null>(null);
+  const [filters, setFilters] = React.useState<Record<string, unknown>>({});
   const navRef = React.useRef<NavPayload | null>(null);
   const [, forceNav] = React.useState(0);
 
@@ -77,6 +81,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setViewState((saved?.lastView as ViewKey) ?? "today");
       setActiveSnapshotIdState(snapId);
       setCompareSnapshotIdState(saved?.compareSnapshotId ?? null);
+      setFilters((saved?.filters as Record<string, unknown>) ?? {});
       setReady(true);
     })();
     return () => {
@@ -93,8 +98,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       lastView: view,
       activeSnapshotId: activeSnapshotId ?? undefined,
       compareSnapshotId: compareSnapshotId ?? undefined,
+      filters,
     });
-  }, [ready, projectId, view, activeSnapshotId, compareSnapshotId]);
+  }, [ready, projectId, view, activeSnapshotId, compareSnapshotId, filters]);
+
+  const setFilter = React.useCallback((key: string, value: unknown) => {
+    setFilters((prev) => ({ ...prev, [key]: value }));
+  }, []);
 
   const setProjectId = React.useCallback((id: string) => {
     setProjectIdState(id);
@@ -146,6 +156,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     setCompareSnapshotId: setCompareSnapshotIdState,
     consumeNavPayload,
     createProject,
+    filters,
+    setFilter,
   };
 
   return <AppStateContext.Provider value={value}>{children}</AppStateContext.Provider>;

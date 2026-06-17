@@ -44,15 +44,25 @@ src/
 sample-data/    a small example GSC export for the "Load sample data" button
 ```
 
-## Build status
+## Features
 
-- ✅ **Phase 1 — Scaffold:** app shell (sidebar + topbar), Dexie schema, project switching, persisted view state.
-- ⬜ Phase 2 — Import pipeline (worker, GSC detection, snapshots, sample data)
-- ⬜ Phase 3 — Keywords & Pages tables
-- ⬜ Phase 4 — Opportunity engine + Today's Focus dashboard
-- ⬜ Phase 5 — Detail drawer
-- ⬜ Phase 6 — Game Plan + CSV export
-- ⬜ Phase 7 — Polish (command bar, empty states, a11y)
+- **Import** — drag-drop a GSC **ZIP / CSV / XLSX**; a Web Worker auto-detects the Queries / Pages / Dates tables, normalizes localized headers, coerces values (`"12.3%" → 0.123`), and enriches each keyword (branded / intent / geo / modifier). Each import is a dated **snapshot**. One-click **Load sample data**.
+- **Projects** — one per client, switch instantly, all stored locally.
+- **Keywords & Pages** — virtualized tables (tens of thousands of rows): multi-sort, per-column filters, **regex toggle**, column show/hide, and **typo-tolerant ranked search** (exact › prefix › substring › fuzzy). **Preset chips**: Quick wins · Low CTR · Zero-click · Branded · Near-me · Decaying.
+- **Today's Focus** — KPI cards (clicks / impressions / avg position) with trend vs the previous snapshot + daily sparklines, plus action cards (Top quick wins, Decaying, Zero-click demand) that deep-link into filtered tables.
+- **Opportunity engine** — built-in position→CTR curve, CTR gap, capped opportunity score, striking-distance, and snapshot-over-snapshot momentum.
+- **Detail drawer** — per keyword/page trend across snapshots, enrichment, tags + notes, and **Add to Game Plan**.
+- **Game Plan** — prioritized list with status (todo/doing/done), target page/position, notes, progress counter.
+- **Export** — Game Plan and any filtered table to CSV.
+- **Command bar** — press **⌘K / Ctrl-K** to jump to any view, keyword, or page.
+
+## Build status — MVP complete ✅
+
+All seven phases are done: Scaffold · Import pipeline · Tables · Opportunity engine + dashboard · Detail drawer · Game Plan + export · Polish (command bar, persisted project/view/snapshot/filters, empty states).
+
+## Roadmap (v2)
+
+GSC API source (daily data + query×page → true cannibalization & per-keyword daily trends) · join crawl/Ahrefs data · client PDF report · dark mode.
 
 ## A note on `xlsx`
 

@@ -10,14 +10,21 @@ import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/DataTable";
 import { PresetChips } from "@/components/PresetChips";
 import { FillView } from "@/components/ViewContainer";
+import { pageSearchText } from "@/lib/utils";
 import { pageColumns } from "./columns";
 import { useDetail } from "@/store/detail";
 
 export function Pages() {
-  const { projectId, activeSnapshotId, compareSnapshotId, setView, consumeNavPayload } = useAppState();
+  const { projectId, activeSnapshotId, compareSnapshotId, setView, consumeNavPayload, filters, setFilter } =
+    useAppState();
   const { open } = useDetail();
-  const [search, setSearch] = React.useState("");
-  const [preset, setPreset] = React.useState<string | null>(null);
+  const saved = (filters.pages as { preset?: string | null; search?: string } | undefined) ?? {};
+  const [search, setSearch] = React.useState(saved.search ?? "");
+  const [preset, setPreset] = React.useState<string | null>(saved.preset ?? null);
+
+  React.useEffect(() => {
+    setFilter("pages", { preset, search });
+  }, [preset, search, setFilter]);
 
   const snapshots = useProjectSnapshots(projectId);
   const compareId = resolveCompareId(snapshots, activeSnapshotId, compareSnapshotId);
@@ -70,7 +77,7 @@ export function Pages() {
           data={data}
           columns={pageColumns}
           getRowId={(r) => r.id}
-          searchText={(r) => r.page}
+          searchText={(r) => pageSearchText(r.page)}
           search={search}
           onSearchChange={setSearch}
           searchPlaceholder="Search pages…"
