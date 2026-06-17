@@ -17,6 +17,8 @@ export interface Project {
   notes?: string;
   createdAt: number;
   updatedAt: number;
+  /** Selected GSC property (siteUrl) for the API source. */
+  gscProperty?: string;
 }
 
 export interface Snapshot {

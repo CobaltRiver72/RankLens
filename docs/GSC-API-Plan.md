@@ -1,6 +1,27 @@
-# Plan — Google Search Console API source ("get ALL the keywords")
+# Google Search Console API source ("get ALL the keywords")
 
-Status: **proposed** (not yet built). This is the v2 data source the app was architected for.
+Status: **BUILT** — needs your OAuth Client ID to go live (see "How to connect" below).
+
+## How to connect (one-time, ~5 min)
+
+You provide a public OAuth **Client ID**; RankLens stores it locally and uses an in-browser token (no secret, no backend).
+
+1. Go to **console.cloud.google.com** → create/select a project.
+2. **APIs & Services → Library** → enable **Google Search Console API**.
+3. **APIs & Services → OAuth consent screen** → External → add yourself as a **Test user** (so it works without app verification).
+4. **APIs & Services → Credentials → Create credentials → OAuth client ID** → application type **Web application**.
+5. Under **Authorized JavaScript origins** add `http://localhost:5173` (and your deployed origin, if any). *(No redirect URI needed — GIS uses the token flow.)*
+6. Copy the **Client ID** (`…apps.googleusercontent.com`) → paste it into **Imports → Connect Google Search Console → OAuth Client ID → Save → Connect & authorize**.
+
+Then pick a property, a date range, and coverage, and hit **Sync now**. Per page: open a page's detail drawer → **All keywords for this page (GSC API)** → set a range → Fetch (uncapped).
+
+Notes: the GSC property must be **verified** for your Google account; access tokens last ~1h (re-consent per session, browser-only flow); data covers the last 16 months.
+
+---
+
+## Original plan / design notes
+
+This is the v2 data source the app was architected for.
 
 ## 1. The problem (and why the API fixes it)
 

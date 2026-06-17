@@ -1,0 +1,149 @@
+import type { Project } from "@/lib/db";
+import { writeParsedSnapshot, type ImportResult } from "@/lib/import/importer";
+import { deriveBrandTerms, makeBrandMatcher, enrichQuery } from "@/lib/engine/enrich";
+import type { ParsedImport, ParsedQuery, ParsedPage, ParsedDate, ParsedQueryPage } from "@/lib/worker/messages";
+import { queryAll, type SaRow } from "./api";
+
+export type Coverage = "queries" | "querypage";
+
+export interface SyncOptions {
+  project: Project;
+  siteUrl: string;
+  startDate: string; // yyyy-mm-dd
+  endDate: string;
+  coverage: Coverage;
+  onProgress?: (pct: number, message: string) => void;
+}
+
+const k0 = (r: SaRow) => r.keys?.[0] ?? "";
+const k1 = (r: SaRow) => r.keys?.[1] ?? "";
+
+/**
+ * Pull a date range from the Search Console API into a new API snapshot.
+ * Uncapped (paginated). With coverage "querypage" it also fetches the real
+ * query×page join, which fills queryPageRow and unlocks accurate keyword↔page.
+ */
+export async function syncGsc(opts: SyncOptions): Promise<ImportResult> {
+  const { siteUrl, startDate, endDate, coverage, onProgress } = opts;
+  const isBranded = makeBrandMatcher(deriveBrandTerms(opts.project.name, opts.project.client));
+
+  onProgress?.(8, "Fetching daily totals…");
+  const dateRows: ParsedDate[] = (await queryAll(siteUrl, { startDate, endDate, dimensions: ["date"] })).map((r) => ({
+    date: k0(r),
+    clicks: r.clicks,
+    impressions: r.impressions,
+    ctr: r.ctr,
+    position: r.position,
+  }));
+  dateRows.sort((a, b) => a.date.localeCompare(b.date));
+
+  onProgress?.(25, "Fetching all keywords…");
+  const queries: ParsedQuery[] = (
+    await queryAll(siteUrl, { startDate, endDate, dimensions: ["query"] }, (n) =>
+      onProgress?.(25, `Fetching all keywords… ${n.toLocaleString()}`),
+    )
+  ).map((r) => {
+    const query = k0(r);
+    const branded = isBranded(query);
+    const e = enrichQuery(query, branded);
+    return {
+      query,
+      clicks: r.clicks,
+      impressions: r.impressions,
+      ctr: r.ctr,
+      position: r.position,
+      branded: e.branded,
+      intent: e.intent,
+      geo: e.geo,
+      modifier: e.modifier,
+    };
+  });
+
+  onProgress?.(55, "Fetching pages…");
+  const pages: ParsedPage[] = (await queryAll(siteUrl, { startDate, endDate, dimensions: ["page"] })).map((r) => ({
+    page: k0(r),
+    clicks: r.clicks,
+    impressions: r.impressions,
+    ctr: r.ctr,
+    position: r.position,
+  }));
+
+  let queryPages: ParsedQueryPage[] = [];
+  if (coverage === "querypage") {
+    onProgress?.(70, "Fetching keyword × page…");
+    queryPages = (
+      await queryAll(siteUrl, { startDate, endDate, dimensions: ["query", "page"] }, (n) =>
+        onProgress?.(70, `Fetching keyword × page… ${n.toLocaleString()}`),
+      )
+    ).map((r) => ({
+      query: k0(r),
+      page: k1(r),
+      clicks: r.clicks,
+      impressions: r.impressions,
+      ctr: r.ctr,
+      position: r.position,
+    }));
+  }
+
+  const parsed: ParsedImport = {
+    queries,
+    pages,
+    dates: dateRows,
+    queryPages,
+    detected: [
+      { fileName: "GSC API", type: "queries", rows: queries.length },
+      { fileName: "GSC API", type: "pages", rows: pages.length },
+      { fileName: "GSC API", type: "dates", rows: dateRows.length },
+      ...(queryPages.length ? [{ fileName: "GSC API", type: "queryPages" as const, rows: queryPages.length }] : []),
+    ],
+    rangeStart: startDate,
+    rangeEnd: endDate,
+    meta: { searchType: "Web", queriesCapped: false },
+  };
+
+  onProgress?.(94, "Saving to local database…");
+  const result = await writeParsedSnapshot(
+    {
+      projectId: opts.project.id,
+      label: `GSC API · ${startDate} → ${endDate}`,
+      sourceType: "api",
+      rangeStart: startDate,
+      rangeEnd: endDate,
+      urlsNormalized: false, // keep exact GSC URLs so per-page filters match
+    },
+    parsed,
+  );
+  onProgress?.(100, "Done");
+  return result;
+}
+
+export interface PageKeyword {
+  query: string;
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+}
+
+/** All keywords a single page ranked for over a date range — uncapped. */
+export async function fetchPageKeywords(
+  siteUrl: string,
+  page: string,
+  startDate: string,
+  endDate: string,
+  onPage?: (total: number) => void,
+): Promise<PageKeyword[]> {
+  const rows = await queryAll(
+    siteUrl,
+    {
+      startDate,
+      endDate,
+      dimensions: ["query"],
+      dimensionFilterGroups: [{ filters: [{ dimension: "page", operator: "equals", expression: page }] }],
+    },
+    onPage,
+  );
+  return rows
+    .map((r) => ({ query: k0(r), clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position }))
+    .sort((a, b) => b.clicks - a.clicks);
+}

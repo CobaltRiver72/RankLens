@@ -9,6 +9,7 @@ import { useAppState } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { ScrollView } from "@/components/ViewContainer";
+import { GscConnect } from "@/components/GscConnect";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
@@ -145,6 +146,12 @@ export function Imports() {
           </Button>
         }
       />
+
+      <GscConnect />
+
+      <div className="flex items-center gap-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        <div className="h-px flex-1 bg-border" /> or import a file <div className="h-px flex-1 bg-border" />
+      </div>
 
       {/* Dropzone */}
       <div

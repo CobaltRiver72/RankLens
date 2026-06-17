@@ -26,3 +26,7 @@ export async function deleteProjectData(projectId: string): Promise<void> {
 export async function renameProject(id: string, name: string, client?: string): Promise<void> {
   await db.project.update(id, { name, client, updatedAt: Date.now() });
 }
+
+export async function setGscProperty(id: string, gscProperty: string): Promise<void> {
+  await db.project.update(id, { gscProperty, updatedAt: Date.now() });
+}

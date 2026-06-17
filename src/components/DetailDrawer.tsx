@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { PositionBadge } from "@/components/PositionBadge";
+import { PageKeywordsGsc } from "@/components/PageKeywordsGsc";
 import { fmtInt, fmtPct, fmtPos } from "@/lib/utils";
 
 type MetricKey = "clicks" | "impressions" | "position";
@@ -44,6 +45,7 @@ export function DetailDrawer() {
   const relatedPages = useRelatedPages(activeSnapshotId, isKeyword ? value : null);
   const relatedKeywords = useRelatedKeywords(activeSnapshotId, isKeyword ? null : value);
   const relation = isKeyword ? relatedPages : relatedKeywords;
+  const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
 
   // Active-snapshot row (for enrichment + opportunity).
   const activeRow = useLiveQuery(async () => {
@@ -232,6 +234,14 @@ export function DetailDrawer() {
                   </div>
                 )}
               </div>
+
+              {/* Per-page: pull ALL keywords for this page from GSC (uncapped) */}
+              {!isKeyword && value && (
+                <div>
+                  <h3 className="mb-2 text-sm font-semibold">All keywords for this page (GSC API)</h3>
+                  <PageKeywordsGsc page={value} siteUrl={project?.gscProperty} />
+                </div>
+              )}
 
               {/* Tags */}
               <div>

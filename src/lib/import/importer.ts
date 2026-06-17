@@ -73,6 +73,35 @@ export async function importFiles(opts: ImportOptions): Promise<ImportResult> {
   const parsed = await parseInWorker(inputs, opts.brandTerms, normalizeUrls, opts.onProgress);
 
   opts.onProgress?.(96, "Saving to local database…");
+  const result = await writeParsedSnapshot(
+    {
+      projectId: opts.projectId,
+      label: opts.label,
+      sourceType: opts.sourceType,
+      rangeStart: opts.rangeStart,
+      rangeEnd: opts.rangeEnd,
+      urlsNormalized: normalizeUrls,
+    },
+    parsed,
+  );
+  opts.onProgress?.(100, "Done");
+  return result;
+}
+
+export interface WriteSnapshotOptions {
+  projectId: string;
+  label: string;
+  sourceType: SourceType;
+  rangeStart?: string;
+  rangeEnd?: string;
+  urlsNormalized?: boolean;
+}
+
+/**
+ * Persist a parsed import as a new snapshot + rows. Shared by file imports and
+ * the GSC API sync so both flow through one code path.
+ */
+export async function writeParsedSnapshot(opts: WriteSnapshotOptions, parsed: ParsedImport): Promise<ImportResult> {
   const snapshotId = uid();
   const counts = {
     queries: parsed.queries.length,
@@ -93,15 +122,10 @@ export async function importFiles(opts: ImportOptions): Promise<ImportResult> {
     searchType: parsed.meta.searchType,
     filters: parsed.meta.filters,
     queriesCapped: parsed.meta.queriesCapped,
-    urlsNormalized: normalizeUrls,
+    urlsNormalized: opts.urlsNormalized,
   };
 
-  const queryRows: QueryRow[] = parsed.queries.map((q) => ({
-    id: uid(),
-    snapshotId,
-    projectId: opts.projectId,
-    ...q,
-  }));
+  const queryRows: QueryRow[] = parsed.queries.map((q) => ({ id: uid(), snapshotId, projectId: opts.projectId, ...q }));
   const pageRows: PageRow[] = parsed.pages.map((p) => ({ id: uid(), snapshotId, projectId: opts.projectId, ...p }));
   const dateRows: DateRow[] = parsed.dates.map((d) => ({ id: uid(), snapshotId, projectId: opts.projectId, ...d }));
   const qpRows: QueryPageRow[] = parsed.queryPages.map((r) => ({ id: uid(), snapshotId, projectId: opts.projectId, ...r }));
@@ -114,7 +138,6 @@ export async function importFiles(opts: ImportOptions): Promise<ImportResult> {
     if (qpRows.length) await bulkInsert(db.queryPageRow, qpRows);
   });
 
-  opts.onProgress?.(100, "Done");
   return { snapshotId, detected: parsed.detected, counts };
 }
 
