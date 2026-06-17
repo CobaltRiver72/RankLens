@@ -1,0 +1,153 @@
+import * as React from "react";
+import { db, uid, type Project } from "@/lib/db";
+
+export type ViewKey = "today" | "keywords" | "pages" | "gameplan" | "imports";
+
+/** Payload carried when deep-linking from a dashboard card into a table view. */
+export interface NavPayload {
+  preset?: string;
+  search?: string;
+  focusValue?: string; // open this row's detail drawer on arrival
+}
+
+interface AppStateContextValue {
+  ready: boolean;
+  projectId: string | null;
+  view: ViewKey;
+  activeSnapshotId: string | null;
+  compareSnapshotId: string | null;
+  navPayload: NavPayload | null;
+  setProjectId: (id: string) => void;
+  setView: (view: ViewKey, payload?: NavPayload) => void;
+  setActiveSnapshotId: (id: string | null) => void;
+  setCompareSnapshotId: (id: string | null) => void;
+  consumeNavPayload: () => NavPayload | null;
+  createProject: (name: string, client?: string) => Promise<string>;
+}
+
+const AppStateContext = React.createContext<AppStateContextValue | null>(null);
+
+const VIEW_STATE_ID = "global";
+
+export function AppStateProvider({ children }: { children: React.ReactNode }) {
+  const [ready, setReady] = React.useState(false);
+  const [projectId, setProjectIdState] = React.useState<string | null>(null);
+  const [view, setViewState] = React.useState<ViewKey>("today");
+  const [activeSnapshotId, setActiveSnapshotIdState] = React.useState<string | null>(null);
+  const [compareSnapshotId, setCompareSnapshotIdState] = React.useState<string | null>(null);
+  const navRef = React.useRef<NavPayload | null>(null);
+  const [, forceNav] = React.useState(0);
+
+  // Bootstrap: load persisted view state, or create a first project.
+  React.useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const saved = await db.viewState.get(VIEW_STATE_ID);
+      let pid = saved?.lastProjectId ?? null;
+
+      const projects = await db.project.toArray();
+      if (pid && !projects.some((p) => p.id === pid)) pid = null;
+      if (!pid) {
+        pid = projects[0]?.id ?? null;
+        if (!pid) {
+          const now = Date.now();
+          const project: Project = {
+            id: uid(),
+            name: "My First Project",
+            createdAt: now,
+            updatedAt: now,
+          };
+          await db.project.add(project);
+          pid = project.id;
+        }
+      }
+
+      // Resolve a sensible active snapshot for the project.
+      let snapId = saved?.activeSnapshotId ?? null;
+      if (pid) {
+        const snaps = await db.snapshot.where("projectId").equals(pid).toArray();
+        if (!snapId || !snaps.some((s) => s.id === snapId)) {
+          snaps.sort((a, b) => b.importedAt - a.importedAt);
+          snapId = snaps[0]?.id ?? null;
+        }
+      }
+
+      if (cancelled) return;
+      setProjectIdState(pid);
+      setViewState((saved?.lastView as ViewKey) ?? "today");
+      setActiveSnapshotIdState(snapId);
+      setCompareSnapshotIdState(saved?.compareSnapshotId ?? null);
+      setReady(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Persist view state whenever it changes (after ready).
+  React.useEffect(() => {
+    if (!ready) return;
+    void db.viewState.put({
+      id: VIEW_STATE_ID,
+      lastProjectId: projectId ?? undefined,
+      lastView: view,
+      activeSnapshotId: activeSnapshotId ?? undefined,
+      compareSnapshotId: compareSnapshotId ?? undefined,
+    });
+  }, [ready, projectId, view, activeSnapshotId, compareSnapshotId]);
+
+  const setProjectId = React.useCallback((id: string) => {
+    setProjectIdState(id);
+    setActiveSnapshotIdState(null);
+    setCompareSnapshotIdState(null);
+    // Pick most-recent snapshot of the newly selected project.
+    void (async () => {
+      const snaps = await db.snapshot.where("projectId").equals(id).toArray();
+      snaps.sort((a, b) => b.importedAt - a.importedAt);
+      setActiveSnapshotIdState(snaps[0]?.id ?? null);
+    })();
+  }, []);
+
+  const setView = React.useCallback((next: ViewKey, payload?: NavPayload) => {
+    navRef.current = payload ?? null;
+    setViewState(next);
+    forceNav((n) => n + 1);
+  }, []);
+
+  const consumeNavPayload = React.useCallback(() => {
+    const p = navRef.current;
+    navRef.current = null;
+    return p;
+  }, []);
+
+  const createProject = React.useCallback(async (name: string, client?: string) => {
+    const now = Date.now();
+    const project: Project = { id: uid(), name, client, createdAt: now, updatedAt: now };
+    await db.project.add(project);
+    setProjectId(project.id);
+    return project.id;
+  }, [setProjectId]);
+
+  const value: AppStateContextValue = {
+    ready,
+    projectId,
+    view,
+    activeSnapshotId,
+    compareSnapshotId,
+    navPayload: navRef.current,
+    setProjectId,
+    setView,
+    setActiveSnapshotId: setActiveSnapshotIdState,
+    setCompareSnapshotId: setCompareSnapshotIdState,
+    consumeNavPayload,
+    createProject,
+  };
+
+  return <AppStateContext.Provider value={value}>{children}</AppStateContext.Provider>;
+}
+
+export function useAppState() {
+  const ctx = React.useContext(AppStateContext);
+  if (!ctx) throw new Error("useAppState must be used within AppStateProvider");
+  return ctx;
+}

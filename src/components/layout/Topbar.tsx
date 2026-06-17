@@ -1,0 +1,143 @@
+import { useLiveQuery } from "dexie-react-hooks";
+import { Upload, Calendar, ChevronsUpDown, Command as CommandIcon, GitCompareArrows } from "lucide-react";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { db } from "@/lib/db";
+import { useAppState } from "@/store/appState";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+function snapLabel(label: string, start?: string, end?: string) {
+  if (start && end) return `${label} · ${start} → ${end}`;
+  return label;
+}
+
+export function Topbar({ onOpenCommand }: { onOpenCommand: () => void }) {
+  const {
+    projectId,
+    activeSnapshotId,
+    compareSnapshotId,
+    setActiveSnapshotId,
+    setCompareSnapshotId,
+    setView,
+  } = useAppState();
+
+  const snapshots =
+    useLiveQuery(
+      () => (projectId ? db.snapshot.where("projectId").equals(projectId).toArray() : []),
+      [projectId],
+    ) ?? [];
+  snapshots.sort((a, b) => b.importedAt - a.importedAt);
+
+  const active = snapshots.find((s) => s.id === activeSnapshotId);
+  const compare = snapshots.find((s) => s.id === compareSnapshotId);
+
+  return (
+    <header className="flex h-14 shrink-0 items-center gap-3 border-b bg-card/60 px-4">
+      {/* Command / search trigger */}
+      <button
+        onClick={onOpenCommand}
+        className="flex h-9 max-w-md flex-1 items-center gap-2 rounded-lg border bg-background px-3 text-sm text-muted-foreground shadow-sm transition-colors hover:bg-accent"
+      >
+        <CommandIcon className="h-4 w-4" />
+        <span>Search keywords, pages, or jump to a view…</span>
+        <kbd className="ml-auto rounded border bg-muted px-1.5 py-0.5 text-[10px] font-medium">⌘K</kbd>
+      </button>
+
+      <div className="flex-1" />
+
+      {/* Active snapshot selector */}
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger asChild>
+          <button
+            className="flex h-9 items-center gap-2 rounded-lg border bg-card px-3 text-sm shadow-sm transition-colors hover:bg-accent"
+            disabled={snapshots.length === 0}
+          >
+            <Calendar className="h-4 w-4 text-muted-foreground" />
+            <span className="max-w-[16rem] truncate">
+              {active ? snapLabel(active.label, active.rangeStart, active.rangeEnd) : "No snapshot"}
+            </span>
+            <ChevronsUpDown className="h-4 w-4 text-muted-foreground" />
+          </button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content
+            align="end"
+            sideOffset={6}
+            className="z-50 max-h-80 min-w-[18rem] overflow-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md scrollbar-thin"
+          >
+            <div className="px-2 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+              Active snapshot
+            </div>
+            {snapshots.length === 0 && (
+              <div className="px-2 py-2 text-sm text-muted-foreground">No snapshots yet.</div>
+            )}
+            {snapshots.map((s) => (
+              <DropdownMenu.Item
+                key={s.id}
+                onSelect={() => setActiveSnapshotId(s.id)}
+                className={cn(
+                  "cursor-pointer rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent",
+                  s.id === activeSnapshotId && "bg-accent",
+                )}
+              >
+                <div className="font-medium">{s.label}</div>
+                {s.rangeStart && (
+                  <div className="text-xs text-muted-foreground">
+                    {s.rangeStart} → {s.rangeEnd}
+                  </div>
+                )}
+              </DropdownMenu.Item>
+            ))}
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
+
+      {/* Compare snapshot selector */}
+      {snapshots.length > 1 && (
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild>
+            <button className="flex h-9 items-center gap-2 rounded-lg border bg-card px-3 text-sm shadow-sm transition-colors hover:bg-accent">
+              <GitCompareArrows className="h-4 w-4 text-muted-foreground" />
+              <span className="max-w-[12rem] truncate">
+                {compare ? `vs ${compare.label}` : "vs (auto previous)"}
+              </span>
+            </button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content
+              align="end"
+              sideOffset={6}
+              className="z-50 max-h-80 min-w-[16rem] overflow-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md scrollbar-thin"
+            >
+              <DropdownMenu.Item
+                onSelect={() => setCompareSnapshotId(null)}
+                className="cursor-pointer rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent"
+              >
+                Auto (previous snapshot)
+              </DropdownMenu.Item>
+              <DropdownMenu.Separator className="my-1 h-px bg-border" />
+              {snapshots
+                .filter((s) => s.id !== activeSnapshotId)
+                .map((s) => (
+                  <DropdownMenu.Item
+                    key={s.id}
+                    onSelect={() => setCompareSnapshotId(s.id)}
+                    className={cn(
+                      "cursor-pointer rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent",
+                      s.id === compareSnapshotId && "bg-accent",
+                    )}
+                  >
+                    {s.label}
+                  </DropdownMenu.Item>
+                ))}
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
+      )}
+
+      <Button size="sm" onClick={() => setView("imports")}>
+        <Upload className="h-4 w-4" /> Import
+      </Button>
+    </header>
+  );
+}

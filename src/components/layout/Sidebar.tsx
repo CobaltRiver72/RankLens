@@ -1,0 +1,111 @@
+import { useLiveQuery } from "dexie-react-hooks";
+import {
+  LayoutDashboard,
+  Search,
+  FileText,
+  ListChecks,
+  Upload,
+  Plus,
+  ChevronsUpDown,
+  Check,
+} from "lucide-react";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { db } from "@/lib/db";
+import { useAppState, type ViewKey } from "@/store/appState";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+
+const NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
+  { key: "today", label: "Today's Focus", icon: LayoutDashboard },
+  { key: "keywords", label: "Keywords", icon: Search },
+  { key: "pages", label: "Pages", icon: FileText },
+  { key: "gameplan", label: "Game Plan", icon: ListChecks },
+  { key: "imports", label: "Imports", icon: Upload },
+];
+
+export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
+  const { projectId, view, setProjectId, setView } = useAppState();
+  const projects = useLiveQuery(() => db.project.toArray(), []) ?? [];
+  const active = projects.find((p) => p.id === projectId);
+
+  return (
+    <aside className="flex h-full w-60 flex-col border-r bg-card/60">
+      <div className="flex items-center gap-2 px-5 py-4">
+        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+          <Search className="h-4 w-4" />
+        </div>
+        <span className="text-base font-semibold tracking-tight">RankLens</span>
+      </div>
+
+      {/* Project switcher */}
+      <div className="px-3">
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild>
+            <button className="flex w-full items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2 text-left text-sm shadow-sm transition-colors hover:bg-accent">
+              <span className="min-w-0">
+                <span className="block truncate font-medium">{active?.name ?? "No project"}</span>
+                {active?.client && (
+                  <span className="block truncate text-xs text-muted-foreground">{active.client}</span>
+                )}
+              </span>
+              <ChevronsUpDown className="h-4 w-4 shrink-0 text-muted-foreground" />
+            </button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content
+              align="start"
+              sideOffset={6}
+              className="z-50 min-w-[14rem] rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
+            >
+              {projects.map((p) => (
+                <DropdownMenu.Item
+                  key={p.id}
+                  onSelect={() => setProjectId(p.id)}
+                  className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent"
+                >
+                  <span className="truncate">{p.name}</span>
+                  {p.id === projectId && <Check className="h-4 w-4 text-primary" />}
+                </DropdownMenu.Item>
+              ))}
+              <DropdownMenu.Separator className="my-1 h-px bg-border" />
+              <DropdownMenu.Item
+                onSelect={onNewProject}
+                className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent"
+              >
+                <Plus className="h-4 w-4" /> New project
+              </DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
+      </div>
+
+      {/* Nav */}
+      <nav className="mt-4 flex-1 space-y-1 px-3">
+        {NAV.map(({ key, label, icon: Icon }) => (
+          <button
+            key={key}
+            onClick={() => setView(key)}
+            className={cn(
+              "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+              view === key
+                ? "bg-primary/10 text-primary"
+                : "text-muted-foreground hover:bg-accent hover:text-foreground",
+            )}
+          >
+            <Icon className="h-4 w-4" />
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      <div className="p-3">
+        <Button variant="outline" size="sm" className="w-full" onClick={onNewProject}>
+          <Plus className="h-4 w-4" /> New project
+        </Button>
+        <p className="mt-3 px-1 text-[11px] leading-tight text-muted-foreground">
+          100% local &amp; private. Your data never leaves this device.
+        </p>
+      </div>
+    </aside>
+  );
+}

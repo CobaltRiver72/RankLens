@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm --version)",
+      "Bash(git --version)",
+      "Read(//usr/local/bin/**)",
+      "Read(//Users/kalrajvirk/.nvm/versions/**)",
+      "Read(//Users/kalrajvirk/**)",
+      "Bash(zsh -lic 'which node npm 2>/dev/null')"
+    ]
+  }
+}
