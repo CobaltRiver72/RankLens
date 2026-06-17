@@ -1,0 +1,57 @@
+import { ArrowDownRight, ArrowUpRight } from "lucide-react";
+import { Card } from "@/components/ui/card";
+import { Sparkline } from "@/components/Sparkline";
+import { cn } from "@/lib/utils";
+
+export function KpiCard({
+  label,
+  value,
+  prev,
+  spark,
+  /** Lower is better (e.g. average position) — flips the trend color. */
+  lowerIsBetter = false,
+  format,
+}: {
+  label: string;
+  value: number;
+  prev?: number | null;
+  spark?: number[];
+  lowerIsBetter?: boolean;
+  format: (n: number) => string;
+}) {
+  const hasPrev = prev != null && Number.isFinite(prev) && prev !== 0;
+  const delta = hasPrev ? value - (prev as number) : 0;
+  const pct = hasPrev ? (delta / (prev as number)) * 100 : 0;
+  const improved = lowerIsBetter ? delta < 0 : delta > 0;
+  const flat = !hasPrev || Math.abs(pct) < 0.05;
+
+  return (
+    <Card className="p-5">
+      <div className="flex items-start justify-between">
+        <span className="text-sm font-medium text-muted-foreground">{label}</span>
+        {!flat && (
+          <span
+            className={cn(
+              "flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-xs font-medium",
+              improved ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700",
+            )}
+          >
+            {improved ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
+            {Math.abs(pct).toFixed(1)}%
+          </span>
+        )}
+      </div>
+      <div className="mt-1 text-2xl font-semibold tabular-nums">{format(value)}</div>
+      {hasPrev && (
+        <div className="mt-0.5 text-xs text-muted-foreground">
+          was {format(prev as number)}
+        </div>
+      )}
+      {spark && spark.length > 1 && (
+        <div className="mt-3">
+          <Sparkline data={spark} color={improved ? "hsl(142 71% 45%)" : "hsl(217 91% 60%)"} />
+        </div>
+      )}
+    </Card>
+  );
+}

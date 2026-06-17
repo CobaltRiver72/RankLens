@@ -1,29 +1,45 @@
 import * as React from "react";
-import { useLiveQuery } from "dexie-react-hooks";
 import { Search, Upload } from "lucide-react";
-import { db, type QueryRow } from "@/lib/db";
+import type { ScoredQuery } from "@/lib/engine/opportunities";
+import { PRESETS, KEYWORD_PRESET_KEYS } from "@/lib/engine/opportunities";
+import { useProjectSnapshots, resolveCompareId, useScoredQueries } from "@/lib/useData";
 import { useAppState } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/DataTable";
+import { PresetChips } from "@/components/PresetChips";
 import { FillView } from "@/components/ViewContainer";
 import { keywordColumns } from "./columns";
+import { useDetail } from "@/store/detail";
 
 export function Keywords() {
-  const { activeSnapshotId, setView, consumeNavPayload } = useAppState();
+  const { projectId, activeSnapshotId, compareSnapshotId, setView, consumeNavPayload } = useAppState();
+  const { open } = useDetail();
   const [search, setSearch] = React.useState("");
+  const [preset, setPreset] = React.useState<string | null>(null);
 
-  // Accept a deep-link search/preset from the command bar or dashboard cards.
+  const snapshots = useProjectSnapshots(projectId);
+  const compareId = resolveCompareId(snapshots, activeSnapshotId, compareSnapshotId);
+  const scored = useScoredQueries(activeSnapshotId, compareId);
+
   React.useEffect(() => {
     const p = consumeNavPayload();
-    if (p?.search) setSearch(p.search);
+    if (!p) return;
+    if (p.search) setSearch(p.search);
+    if (p.preset) setPreset(p.preset);
+    if (p.focusValue) {
+      const row = scored.find((r) => r.query === p.focusValue);
+      if (row) open({ kind: "keyword", value: row.query });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [consumeNavPayload]);
 
-  const rows = useLiveQuery(
-    () => (activeSnapshotId ? db.queryRow.where("snapshotId").equals(activeSnapshotId).toArray() : []),
-    [activeSnapshotId],
-  );
+  const data = React.useMemo(() => {
+    if (!preset || !PRESETS[preset]) return scored;
+    const p = PRESETS[preset];
+    return scored.filter(p.predicate).sort((a, b) => p.sortBy(a) - p.sortBy(b));
+  }, [scored, preset]);
 
   if (!activeSnapshotId) {
     return (
@@ -47,21 +63,19 @@ export function Keywords() {
     <FillView>
       <PageHeader
         title="Keywords"
-        subtitle="Search (exact + close matches), regex, multi-sort, column filters. Click a row for detail."
+        subtitle="Ranked by opportunity. Use presets, search (typo-tolerant), regex, and column filters. Click a row for detail."
       />
       <div className="min-h-0 flex-1">
-        <DataTable<QueryRow>
-          data={rows ?? []}
+        <DataTable<ScoredQuery>
+          data={data}
           columns={keywordColumns}
           getRowId={(r) => r.id}
           searchText={(r) => r.query}
           search={search}
           onSearchChange={setSearch}
           searchPlaceholder="Search keywords… (typo-tolerant)"
-          onRowClick={(r) => {
-            // Detail drawer arrives in Phase 5.
-            console.debug("open keyword", r.query);
-          }}
+          toolbarLeft={<PresetChips keys={KEYWORD_PRESET_KEYS} active={preset} onChange={setPreset} />}
+          onRowClick={(r) => open({ kind: "keyword", value: r.query })}
         />
       </div>
     </FillView>

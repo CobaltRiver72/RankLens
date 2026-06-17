@@ -1,28 +1,45 @@
 import * as React from "react";
-import { useLiveQuery } from "dexie-react-hooks";
 import { FileText, Upload } from "lucide-react";
-import { db, type PageRow } from "@/lib/db";
+import type { ScoredPage } from "@/lib/engine/opportunities";
+import { PRESETS, PAGE_PRESET_KEYS } from "@/lib/engine/opportunities";
+import { useProjectSnapshots, resolveCompareId, useScoredPages } from "@/lib/useData";
 import { useAppState } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/DataTable";
+import { PresetChips } from "@/components/PresetChips";
 import { FillView } from "@/components/ViewContainer";
 import { pageColumns } from "./columns";
+import { useDetail } from "@/store/detail";
 
 export function Pages() {
-  const { activeSnapshotId, setView, consumeNavPayload } = useAppState();
+  const { projectId, activeSnapshotId, compareSnapshotId, setView, consumeNavPayload } = useAppState();
+  const { open } = useDetail();
   const [search, setSearch] = React.useState("");
+  const [preset, setPreset] = React.useState<string | null>(null);
+
+  const snapshots = useProjectSnapshots(projectId);
+  const compareId = resolveCompareId(snapshots, activeSnapshotId, compareSnapshotId);
+  const scored = useScoredPages(activeSnapshotId, compareId);
 
   React.useEffect(() => {
     const p = consumeNavPayload();
-    if (p?.search) setSearch(p.search);
+    if (!p) return;
+    if (p.search) setSearch(p.search);
+    if (p.preset) setPreset(p.preset);
+    if (p.focusValue) {
+      const row = scored.find((r) => r.page === p.focusValue);
+      if (row) open({ kind: "page", value: row.page });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [consumeNavPayload]);
 
-  const rows = useLiveQuery(
-    () => (activeSnapshotId ? db.pageRow.where("snapshotId").equals(activeSnapshotId).toArray() : []),
-    [activeSnapshotId],
-  );
+  const data = React.useMemo(() => {
+    if (!preset || !PRESETS[preset]) return scored;
+    const p = PRESETS[preset];
+    return scored.filter(p.predicate).sort((a, b) => p.sortBy(a) - p.sortBy(b));
+  }, [scored, preset]);
 
   if (!activeSnapshotId) {
     return (
@@ -46,20 +63,19 @@ export function Pages() {
     <FillView>
       <PageHeader
         title="Pages"
-        subtitle="Search, regex, multi-sort, and column filters across your landing pages."
+        subtitle="Ranked by opportunity. Presets, search, regex, multi-sort, and column filters. Click a row for detail."
       />
       <div className="min-h-0 flex-1">
-        <DataTable<PageRow>
-          data={rows ?? []}
+        <DataTable<ScoredPage>
+          data={data}
           columns={pageColumns}
           getRowId={(r) => r.id}
           searchText={(r) => r.page}
           search={search}
           onSearchChange={setSearch}
           searchPlaceholder="Search pages…"
-          onRowClick={(r) => {
-            console.debug("open page", r.page);
-          }}
+          toolbarLeft={<PresetChips keys={PAGE_PRESET_KEYS} active={preset} onChange={setPreset} />}
+          onRowClick={(r) => open({ kind: "page", value: r.page })}
         />
       </div>
     </FillView>

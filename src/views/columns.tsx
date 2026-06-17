@@ -1,11 +1,11 @@
 import type { ColumnDef } from "@tanstack/react-table";
-import type { QueryRow, PageRow, Intent } from "@/lib/db";
+import type { Intent } from "@/lib/db";
+import type { ScoredQuery, ScoredPage } from "@/lib/engine/opportunities";
 import { Badge } from "@/components/ui/badge";
 import { PositionBadge } from "@/components/PositionBadge";
-import { fmtInt, fmtPct } from "@/lib/utils";
+import { fmtInt, fmtPct, cn } from "@/lib/utils";
 import type { ColumnMetaRL } from "@/components/DataTable";
 
-// A numeric ">= min" filter for the toggleable column filters.
 const gte = (row: { getValue: (id: string) => unknown }, id: string, value: unknown) => {
   if (value === "" || value == null) return true;
   return Number(row.getValue(id)) >= Number(value);
@@ -20,12 +20,127 @@ const INTENT_VARIANT: Record<Intent, "default" | "secondary" | "success" | "warn
   unknown: "muted",
 };
 
-export const keywordColumns: ColumnDef<QueryRow, unknown>[] = [
+const OPP_SCALE = 300; // clicks/mo that fills the bar
+
+function OpportunityCell({ value }: { value: number }) {
+  const v = Math.round(value);
+  if (v <= 0) return <span className="text-muted-foreground">—</span>;
+  return (
+    <div className="flex w-full flex-col items-end gap-0.5">
+      <span className="font-medium tabular-nums">+{fmtInt(v)}</span>
+      <div className="h-1 w-full max-w-[90px] overflow-hidden rounded-full bg-secondary">
+        <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, (v / OPP_SCALE) * 100)}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function DeltaClicks({ value }: { value: number | undefined }) {
+  if (value == null) return <span className="text-muted-foreground">—</span>;
+  if (value === 0) return <span className="text-muted-foreground">0</span>;
+  const up = value > 0;
+  return (
+    <span className={cn("font-medium tabular-nums", up ? "text-emerald-600" : "text-red-600")}>
+      {up ? "+" : ""}
+      {fmtInt(value)}
+    </span>
+  );
+}
+
+function DeltaPosition({ value }: { value: number | undefined }) {
+  if (value == null) return <span className="text-muted-foreground">—</span>;
+  if (Math.abs(value) < 0.05) return <span className="text-muted-foreground">0</span>;
+  // Negative delta = position number went down = improved = good (green).
+  const improved = value < 0;
+  return (
+    <span className={cn("font-medium tabular-nums", improved ? "text-emerald-600" : "text-red-600")}>
+      {improved ? "▲" : "▼"} {Math.abs(value).toFixed(1)}
+    </span>
+  );
+}
+
+const baseMetricColumns = [
+  {
+    id: "clicks",
+    accessorKey: "clicks",
+    header: "Clicks",
+    size: 96,
+    filterFn: gte,
+    meta: { label: "Clicks", align: "right", filterType: "number" } satisfies ColumnMetaRL,
+    cell: ({ getValue }: { getValue: () => unknown }) => fmtInt(getValue() as number),
+  },
+  {
+    id: "impressions",
+    accessorKey: "impressions",
+    header: "Impr.",
+    size: 100,
+    filterFn: gte,
+    meta: { label: "Impressions", align: "right", filterType: "number" } satisfies ColumnMetaRL,
+    cell: ({ getValue }: { getValue: () => unknown }) => fmtInt(getValue() as number),
+  },
+  {
+    id: "ctr",
+    accessorKey: "ctr",
+    header: "CTR",
+    size: 80,
+    meta: { label: "CTR", align: "right" } satisfies ColumnMetaRL,
+    cell: ({ getValue }: { getValue: () => unknown }) => fmtPct(getValue() as number),
+  },
+  {
+    id: "position",
+    accessorKey: "position",
+    header: "Position",
+    size: 100,
+    meta: { label: "Position", align: "right" } satisfies ColumnMetaRL,
+    cell: ({ getValue }: { getValue: () => unknown }) => (
+      <div className="flex justify-end">
+        <PositionBadge position={getValue() as number} />
+      </div>
+    ),
+  },
+  {
+    id: "opportunityScore",
+    accessorKey: "opportunityScore",
+    header: "Opportunity",
+    size: 130,
+    meta: { label: "Opportunity", align: "right" } satisfies ColumnMetaRL,
+    cell: ({ getValue }: { getValue: () => unknown }) => <OpportunityCell value={getValue() as number} />,
+  },
+  {
+    id: "ctrGap",
+    accessorKey: "ctrGap",
+    header: "CTR gap",
+    size: 100,
+    meta: { label: "CTR gap", align: "right", defaultHidden: true } satisfies ColumnMetaRL,
+    cell: ({ getValue }: { getValue: () => unknown }) => {
+      const g = getValue() as number;
+      return <span className={cn(g > 0 ? "text-amber-600" : "text-muted-foreground")}>{fmtPct(g)}</span>;
+    },
+  },
+  {
+    id: "deltaClicks",
+    accessorKey: "deltaClicks",
+    header: "Δ Clicks",
+    size: 96,
+    meta: { label: "Δ Clicks (vs compare)", align: "right", defaultHidden: true } satisfies ColumnMetaRL,
+    cell: ({ getValue }: { getValue: () => unknown }) => <DeltaClicks value={getValue() as number | undefined} />,
+  },
+  {
+    id: "deltaPosition",
+    accessorKey: "deltaPosition",
+    header: "Δ Pos",
+    size: 90,
+    meta: { label: "Δ Position (vs compare)", align: "right", defaultHidden: true } satisfies ColumnMetaRL,
+    cell: ({ getValue }: { getValue: () => unknown }) => <DeltaPosition value={getValue() as number | undefined} />,
+  },
+] as const;
+
+export const keywordColumns: ColumnDef<ScoredQuery, unknown>[] = [
   {
     id: "query",
     accessorKey: "query",
     header: "Query",
-    size: 320,
+    size: 300,
     meta: { label: "Query", filterType: "text" } satisfies ColumnMetaRL,
     cell: ({ getValue, row }) => (
       <div className="flex min-w-0 items-center gap-2">
@@ -40,49 +155,12 @@ export const keywordColumns: ColumnDef<QueryRow, unknown>[] = [
       </div>
     ),
   },
-  {
-    id: "clicks",
-    accessorKey: "clicks",
-    header: "Clicks",
-    size: 100,
-    filterFn: gte,
-    meta: { label: "Clicks", align: "right", filterType: "number" } satisfies ColumnMetaRL,
-    cell: ({ getValue }) => fmtInt(getValue() as number),
-  },
-  {
-    id: "impressions",
-    accessorKey: "impressions",
-    header: "Impr.",
-    size: 110,
-    filterFn: gte,
-    meta: { label: "Impressions", align: "right", filterType: "number" } satisfies ColumnMetaRL,
-    cell: ({ getValue }) => fmtInt(getValue() as number),
-  },
-  {
-    id: "ctr",
-    accessorKey: "ctr",
-    header: "CTR",
-    size: 90,
-    meta: { label: "CTR", align: "right" } satisfies ColumnMetaRL,
-    cell: ({ getValue }) => fmtPct(getValue() as number),
-  },
-  {
-    id: "position",
-    accessorKey: "position",
-    header: "Position",
-    size: 110,
-    meta: { label: "Position", align: "right" } satisfies ColumnMetaRL,
-    cell: ({ getValue }) => (
-      <div className="flex justify-end">
-        <PositionBadge position={getValue() as number} />
-      </div>
-    ),
-  },
+  ...(baseMetricColumns as readonly ColumnDef<ScoredQuery, unknown>[]),
   {
     id: "intent",
     accessorKey: "intent",
     header: "Intent",
-    size: 130,
+    size: 120,
     meta: { label: "Intent", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ getValue }) => {
       const intent = getValue() as Intent;
@@ -93,7 +171,7 @@ export const keywordColumns: ColumnDef<QueryRow, unknown>[] = [
     id: "geo",
     accessorKey: "geo",
     header: "Geo",
-    size: 110,
+    size: 100,
     meta: { label: "Geo", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ getValue }) => <span className="text-muted-foreground">{(getValue() as string) || "—"}</span>,
   },
@@ -101,18 +179,18 @@ export const keywordColumns: ColumnDef<QueryRow, unknown>[] = [
     id: "modifier",
     accessorKey: "modifier",
     header: "Modifier",
-    size: 120,
+    size: 110,
     meta: { label: "Modifier", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ getValue }) => <span className="text-muted-foreground">{(getValue() as string) || "—"}</span>,
   },
 ];
 
-export const pageColumns: ColumnDef<PageRow, unknown>[] = [
+export const pageColumns: ColumnDef<ScoredPage, unknown>[] = [
   {
     id: "page",
     accessorKey: "page",
     header: "Page",
-    size: 420,
+    size: 380,
     meta: { label: "Page", filterType: "text" } satisfies ColumnMetaRL,
     cell: ({ getValue }) => {
       const url = getValue() as string;
@@ -124,42 +202,5 @@ export const pageColumns: ColumnDef<PageRow, unknown>[] = [
       );
     },
   },
-  {
-    id: "clicks",
-    accessorKey: "clicks",
-    header: "Clicks",
-    size: 100,
-    filterFn: gte,
-    meta: { label: "Clicks", align: "right", filterType: "number" } satisfies ColumnMetaRL,
-    cell: ({ getValue }) => fmtInt(getValue() as number),
-  },
-  {
-    id: "impressions",
-    accessorKey: "impressions",
-    header: "Impr.",
-    size: 110,
-    filterFn: gte,
-    meta: { label: "Impressions", align: "right", filterType: "number" } satisfies ColumnMetaRL,
-    cell: ({ getValue }) => fmtInt(getValue() as number),
-  },
-  {
-    id: "ctr",
-    accessorKey: "ctr",
-    header: "CTR",
-    size: 90,
-    meta: { label: "CTR", align: "right" } satisfies ColumnMetaRL,
-    cell: ({ getValue }) => fmtPct(getValue() as number),
-  },
-  {
-    id: "position",
-    accessorKey: "position",
-    header: "Position",
-    size: 110,
-    meta: { label: "Position", align: "right" } satisfies ColumnMetaRL,
-    cell: ({ getValue }) => (
-      <div className="flex justify-end">
-        <PositionBadge position={getValue() as number} />
-      </div>
-    ),
-  },
+  ...(baseMetricColumns as readonly ColumnDef<ScoredPage, unknown>[]),
 ];
