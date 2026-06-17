@@ -2,7 +2,7 @@ import type { Project } from "@/lib/db";
 import { writeParsedSnapshot, type ImportResult } from "@/lib/import/importer";
 import { makeBrandMatcher, enrichQuery } from "@/lib/engine/enrich";
 import { rulesFor } from "@/lib/rules";
-import type { ParsedImport, ParsedQuery, ParsedPage, ParsedDate, ParsedQueryPage } from "@/lib/worker/messages";
+import type { ParsedImport, ParsedQuery, ParsedPage, ParsedDate, ParsedQueryPage, ParsedBreakdown } from "@/lib/worker/messages";
 import { queryAll, type SaRow } from "./api";
 
 export type Coverage = "queries" | "querypage";
@@ -113,9 +113,19 @@ export async function syncGsc(opts: SyncOptions): Promise<ImportResult> {
     }
   }
 
+  onProgress?.(86, "Fetching devices & countries…");
+  const toBreakdown = (rows: SaRow[]): ParsedBreakdown[] =>
+    rows.map((r) => ({ key: k0(r), clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position }));
+  const devices = toBreakdown(await queryAll(siteUrl, { startDate, endDate, dimensions: ["device"] }));
+  const countries = toBreakdown(await queryAll(siteUrl, { startDate, endDate, dimensions: ["country"] })).sort(
+    (a, b) => b.clicks - a.clicks,
+  );
+
   const parsed: ParsedImport = {
     queries,
     pages,
+    devices,
+    countries,
     dates: dateRows,
     queryPages,
     detected: [
@@ -138,6 +148,8 @@ export async function syncGsc(opts: SyncOptions): Promise<ImportResult> {
       rangeStart: startDate,
       rangeEnd: endDate,
       urlsNormalized: false, // keep exact GSC URLs so per-page filters match
+      gscProperty: siteUrl,
+      replaceExisting: true, // re-syncing the same property+range updates in place
     },
     parsed,
   );

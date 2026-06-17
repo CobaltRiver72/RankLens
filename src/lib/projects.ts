@@ -8,12 +8,14 @@ import { db } from "@/lib/db";
 export async function deleteProjectData(projectId: string): Promise<void> {
   await db.transaction(
     "rw",
-    [db.project, db.snapshot, db.queryRow, db.pageRow, db.dateRow, db.queryPageRow, db.gamePlanItem, db.tag, db.annotation],
+    [db.project, db.snapshot, db.queryRow, db.pageRow, db.dateRow, db.queryPageRow, db.gamePlanItem, db.tag, db.annotation, db.deviceRow, db.countryRow],
     async () => {
       await db.queryRow.where("projectId").equals(projectId).delete();
       await db.pageRow.where("projectId").equals(projectId).delete();
       await db.dateRow.where("projectId").equals(projectId).delete();
       await db.queryPageRow.where("projectId").equals(projectId).delete();
+      await db.deviceRow.where("projectId").equals(projectId).delete();
+      await db.countryRow.where("projectId").equals(projectId).delete();
       await db.gamePlanItem.where("projectId").equals(projectId).delete();
       await db.tag.where("projectId").equals(projectId).delete();
       await db.annotation.where("projectId").equals(projectId).delete();

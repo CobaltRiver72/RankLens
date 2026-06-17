@@ -39,6 +39,14 @@ export interface ParsedQueryPage {
   position: number;
 }
 
+export interface ParsedBreakdown {
+  key: string; // device or country value
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+}
+
 export interface DetectedTable {
   fileName: string;
   type: GscTableType;
@@ -56,6 +64,8 @@ export interface ParsedImport {
   pages: ParsedPage[];
   dates: ParsedDate[];
   queryPages: ParsedQueryPage[];
+  devices: ParsedBreakdown[];
+  countries: ParsedBreakdown[];
   detected: DetectedTable[];
   rangeStart?: string;
   rangeEnd?: string;

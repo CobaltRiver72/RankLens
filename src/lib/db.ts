@@ -40,6 +40,29 @@ export interface Snapshot {
   filters?: string[];
   queriesCapped?: boolean;
   urlsNormalized?: boolean;
+  gscProperty?: string; // for API snapshots: the synced property
+}
+
+export interface DeviceRow {
+  id: string;
+  snapshotId: string;
+  projectId: string;
+  device: string; // MOBILE | DESKTOP | TABLET
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+}
+
+export interface CountryRow {
+  id: string;
+  snapshotId: string;
+  projectId: string;
+  country: string; // ISO-3 code or localized name
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
 }
 
 /** Enrichment fields are computed at import time and stored alongside the row. */
@@ -150,6 +173,8 @@ export class RankLensDB extends Dexie {
   tag!: EntityTable<TagRecord, "id">;
   annotation!: EntityTable<Annotation, "id">;
   viewState!: EntityTable<ViewState, "id">;
+  deviceRow!: EntityTable<DeviceRow, "id">;
+  countryRow!: EntityTable<CountryRow, "id">;
 
   constructor() {
     super("ranklens");
@@ -164,6 +189,11 @@ export class RankLensDB extends Dexie {
       tag: "id, projectId, [projectId+kind+value]",
       annotation: "id, projectId, date",
       viewState: "id",
+    });
+    // v2: store Device & Country breakdowns (previously detected but discarded).
+    this.version(2).stores({
+      deviceRow: "id, snapshotId, projectId",
+      countryRow: "id, snapshotId, projectId",
     });
   }
 }

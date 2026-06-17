@@ -1,4 +1,4 @@
-import { db, uid, type Snapshot, type SourceType, type QueryRow, type PageRow, type DateRow, type QueryPageRow } from "@/lib/db";
+import { db, uid, type Snapshot, type SourceType, type QueryRow, type PageRow, type DateRow, type QueryPageRow, type DeviceRow, type CountryRow } from "@/lib/db";
 import type { ParsedImport, WorkerRequest, WorkerResponse, InputFile } from "@/lib/worker/messages";
 
 export interface ImportOptions {
@@ -109,6 +109,9 @@ export interface WriteSnapshotOptions {
   rangeStart?: string;
   rangeEnd?: string;
   urlsNormalized?: boolean;
+  gscProperty?: string;
+  /** Replace any existing snapshot for this project with the same source/range/property. */
+  replaceExisting?: boolean;
 }
 
 /**
@@ -116,6 +119,22 @@ export interface WriteSnapshotOptions {
  * the GSC API sync so both flow through one code path.
  */
 export async function writeParsedSnapshot(opts: WriteSnapshotOptions, parsed: ParsedImport): Promise<ImportResult> {
+  // Re-sync of the same property+range replaces the prior snapshot instead of piling up.
+  if (opts.replaceExisting) {
+    const dupes = await db.snapshot
+      .where("projectId")
+      .equals(opts.projectId)
+      .filter(
+        (s) =>
+          s.sourceType === opts.sourceType &&
+          s.rangeStart === opts.rangeStart &&
+          s.rangeEnd === opts.rangeEnd &&
+          (s.gscProperty ?? "") === (opts.gscProperty ?? ""),
+      )
+      .toArray();
+    for (const d of dupes) await deleteSnapshot(d.id);
+  }
+
   const snapshotId = uid();
   const counts = {
     queries: parsed.queries.length,
@@ -137,31 +156,50 @@ export async function writeParsedSnapshot(opts: WriteSnapshotOptions, parsed: Pa
     filters: parsed.meta.filters,
     queriesCapped: parsed.meta.queriesCapped,
     urlsNormalized: opts.urlsNormalized,
+    gscProperty: opts.gscProperty,
   };
 
   const queryRows: QueryRow[] = parsed.queries.map((q) => ({ id: uid(), snapshotId, projectId: opts.projectId, ...q }));
   const pageRows: PageRow[] = parsed.pages.map((p) => ({ id: uid(), snapshotId, projectId: opts.projectId, ...p }));
   const dateRows: DateRow[] = parsed.dates.map((d) => ({ id: uid(), snapshotId, projectId: opts.projectId, ...d }));
   const qpRows: QueryPageRow[] = parsed.queryPages.map((r) => ({ id: uid(), snapshotId, projectId: opts.projectId, ...r }));
+  const deviceRows: DeviceRow[] = parsed.devices.map((d) => ({
+    id: uid(), snapshotId, projectId: opts.projectId, device: d.key, clicks: d.clicks, impressions: d.impressions, ctr: d.ctr, position: d.position,
+  }));
+  const countryRows: CountryRow[] = parsed.countries.map((c) => ({
+    id: uid(), snapshotId, projectId: opts.projectId, country: c.key, clicks: c.clicks, impressions: c.impressions, ctr: c.ctr, position: c.position,
+  }));
 
-  await db.transaction("rw", db.snapshot, db.queryRow, db.pageRow, db.dateRow, db.queryPageRow, async () => {
-    await db.snapshot.add(snapshot);
-    await bulkInsert(db.queryRow, queryRows);
-    await bulkInsert(db.pageRow, pageRows);
-    await bulkInsert(db.dateRow, dateRows);
-    if (qpRows.length) await bulkInsert(db.queryPageRow, qpRows);
-  });
+  await db.transaction(
+    "rw",
+    [db.snapshot, db.queryRow, db.pageRow, db.dateRow, db.queryPageRow, db.deviceRow, db.countryRow],
+    async () => {
+      await db.snapshot.add(snapshot);
+      await bulkInsert(db.queryRow, queryRows);
+      await bulkInsert(db.pageRow, pageRows);
+      await bulkInsert(db.dateRow, dateRows);
+      if (qpRows.length) await bulkInsert(db.queryPageRow, qpRows);
+      if (deviceRows.length) await bulkInsert(db.deviceRow, deviceRows);
+      if (countryRows.length) await bulkInsert(db.countryRow, countryRows);
+    },
+  );
 
   return { snapshotId, detected: parsed.detected, counts };
 }
 
 /** Remove a snapshot and all rows belonging to it. */
 export async function deleteSnapshot(snapshotId: string) {
-  await db.transaction("rw", db.snapshot, db.queryRow, db.pageRow, db.dateRow, db.queryPageRow, async () => {
-    await db.queryRow.where("snapshotId").equals(snapshotId).delete();
-    await db.pageRow.where("snapshotId").equals(snapshotId).delete();
-    await db.dateRow.where("snapshotId").equals(snapshotId).delete();
-    await db.queryPageRow.where("snapshotId").equals(snapshotId).delete();
-    await db.snapshot.delete(snapshotId);
-  });
+  await db.transaction(
+    "rw",
+    [db.snapshot, db.queryRow, db.pageRow, db.dateRow, db.queryPageRow, db.deviceRow, db.countryRow],
+    async () => {
+      await db.queryRow.where("snapshotId").equals(snapshotId).delete();
+      await db.pageRow.where("snapshotId").equals(snapshotId).delete();
+      await db.dateRow.where("snapshotId").equals(snapshotId).delete();
+      await db.queryPageRow.where("snapshotId").equals(snapshotId).delete();
+      await db.deviceRow.where("snapshotId").equals(snapshotId).delete();
+      await db.countryRow.where("snapshotId").equals(snapshotId).delete();
+      await db.snapshot.delete(snapshotId);
+    },
+  );
 }

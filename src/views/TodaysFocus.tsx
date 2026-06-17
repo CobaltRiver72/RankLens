@@ -11,6 +11,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { KpiCard } from "@/components/KpiCard";
 import { ActionCard, type ActionItem } from "@/components/ActionCard";
+import { Card } from "@/components/ui/card";
 import { ScrollView } from "@/components/ViewContainer";
 import { fmtInt, fmtPos, fmtPct } from "@/lib/utils";
 
@@ -28,6 +29,14 @@ export function TodaysFocus() {
 
   const dates = useLiveQuery(
     () => (activeSnapshotId ? db.dateRow.where("snapshotId").equals(activeSnapshotId).toArray() : []),
+    [activeSnapshotId],
+  );
+  const devices = useLiveQuery(
+    () => (activeSnapshotId ? db.deviceRow.where("snapshotId").equals(activeSnapshotId).toArray() : []),
+    [activeSnapshotId],
+  );
+  const countries = useLiveQuery(
+    () => (activeSnapshotId ? db.countryRow.where("snapshotId").equals(activeSnapshotId).toArray() : []),
     [activeSnapshotId],
   );
   const series = React.useMemo(() => {
@@ -170,6 +179,56 @@ export function TodaysFocus() {
           onViewAll={() => setView("keywords", { preset: "zeroclick" })}
         />
       </div>
+
+      {/* Audience: devices + countries (when present) */}
+      {((devices && devices.length > 0) || (countries && countries.length > 0)) && (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {devices && devices.length > 0 && (
+            <Card className="p-5">
+              <h3 className="mb-3 text-sm font-semibold">Devices</h3>
+              {(() => {
+                const total = devices.reduce((s, d) => s + d.clicks, 0) || 1;
+                return [...devices]
+                  .sort((a, b) => b.clicks - a.clicks)
+                  .map((d) => {
+                    const share = (d.clicks / total) * 100;
+                    return (
+                      <div key={d.device} className="mb-2 last:mb-0">
+                        <div className="mb-0.5 flex items-center justify-between text-xs">
+                          <span className="font-medium capitalize">{d.device.toLowerCase()}</span>
+                          <span className="text-muted-foreground">
+                            {fmtInt(d.clicks)} clk · {fmtPct(d.ctr)} · pos {fmtPos(d.position)}
+                          </span>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
+                          <div className="h-full rounded-full bg-primary" style={{ width: `${share}%` }} />
+                        </div>
+                      </div>
+                    );
+                  });
+              })()}
+            </Card>
+          )}
+          {countries && countries.length > 0 && (
+            <Card className="p-5">
+              <h3 className="mb-3 text-sm font-semibold">Top countries</h3>
+              <div className="space-y-1.5">
+                {[...countries]
+                  .sort((a, b) => b.clicks - a.clicks)
+                  .slice(0, 6)
+                  .map((c) => (
+                    <div key={c.country} className="flex items-center justify-between text-sm">
+                      <span className="uppercase">{c.country}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {fmtInt(c.clicks)} clk · {fmtInt(c.impressions)} impr · pos {fmtPos(c.position)}
+                      </span>
+                    </div>
+                  ))}
+              </div>
+            </Card>
+          )}
+        </div>
+      )}
     </ScrollView>
   );
 }
