@@ -76,8 +76,8 @@ export function Pages() {
         title="Pages"
         subtitle={
           scope === "all"
-            ? `Every unique page across all ${snapshots.length} snapshot${snapshots.length === 1 ? "" : "s"} in this project — newest metrics shown.`
-            : "Ranked by opportunity. Presets, search, regex, multi-sort, and column filters. Click a row for detail."
+            ? `${scored.length.toLocaleString()} unique pages across all ${snapshots.length} snapshot${snapshots.length === 1 ? "" : "s"} — newest metrics shown.`
+            : `${scored.length.toLocaleString()} pages in this snapshot. Ranked by opportunity — presets, search, filters. Click a row for detail.`
         }
         actions={<ScopeToggle value={scope} onChange={setScope} disabled={snapshots.length < 2} />}
       />
@@ -91,6 +91,7 @@ export function Pages() {
           onSearchChange={setSearch}
           searchPlaceholder="Search pages…"
           exportName="ranklens-pages"
+          totalCount={scored.length}
           toolbarLeft={<PresetChips keys={PAGE_PRESET_KEYS} active={preset} onChange={setPreset} />}
           onRowClick={(r) => open({ kind: "page", value: r.page })}
         />

@@ -29,31 +29,50 @@ export function GscConnect() {
   const [phase, setPhase] = React.useState<Phase>(isConnected() ? "ready" : "idle");
   const [sites, setSites] = React.useState<SiteEntry[]>([]);
   const [site, setSite] = React.useState("");
-  const [startDate, setStartDate] = React.useState(isoDaysAgo(92));
+  const [startDate, setStartDate] = React.useState(isoDaysAgo(485)); // ~16 months (GSC max)
   const [endDate, setEndDate] = React.useState(isoDaysAgo(2));
   const [coverage, setCoverage] = React.useState<Coverage>("querypage");
   const [pct, setPct] = React.useState(0);
   const [msg, setMsg] = React.useState("");
   const [error, setError] = React.useState("");
   const [result, setResult] = React.useState("");
+  const [loadingSites, setLoadingSites] = React.useState(false);
 
-  async function doConnect() {
-    setError("");
-    setPhase("connecting");
-    try {
-      await connect();
-      const list = await fetchSites();
-      setSites(list);
-      const preferred = project?.gscProperty && list.some((s) => s.siteUrl === project.gscProperty)
-        ? project.gscProperty
-        : list[0]?.siteUrl ?? "";
-      setSite(preferred);
-      setPhase("ready");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setPhase("error");
-    }
-  }
+  // Populate the property list. Re-auths only if not already connected.
+  const loadSites = React.useCallback(
+    async (forceConnect: boolean, prompt?: "consent" | "select_account") => {
+      setError("");
+      setLoadingSites(true);
+      try {
+        if (forceConnect || !isConnected()) {
+          setPhase("connecting");
+          await connect(prompt);
+        }
+        const list = await fetchSites();
+        setSites(list);
+        setSite((prev) => {
+          if (prev && list.some((s) => s.siteUrl === prev)) return prev;
+          if (project?.gscProperty && list.some((s) => s.siteUrl === project.gscProperty)) return project.gscProperty;
+          return list[0]?.siteUrl ?? "";
+        });
+        setPhase("ready");
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        setPhase("error");
+      } finally {
+        setLoadingSites(false);
+      }
+    },
+    [project?.gscProperty],
+  );
+
+  // On mount/remount: if a valid token is still in memory, repopulate the
+  // property dropdown without forcing the user to re-authorize. (Fixes the
+  // "No verified properties found" + can't-sync-again-after-navigating bug.)
+  React.useEffect(() => {
+    if (isConnected() && sites.length === 0) void loadSites(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function doSync() {
     if (!project || !site) return;
@@ -145,11 +164,25 @@ export function GscConnect() {
 
       {/* Connect */}
       {!connected ? (
-        <Button className="mt-4" onClick={doConnect} disabled={!getClientId() || phase === "connecting"}>
+        <Button className="mt-4" onClick={() => loadSites(true)} disabled={!getClientId() || phase === "connecting"}>
           <PlugZap className="h-4 w-4" /> {phase === "connecting" ? "Connecting…" : "Connect & authorize"}
         </Button>
       ) : (
         <>
+          <div className="mt-3 flex items-center gap-3 text-xs">
+            <button className="text-primary hover:underline" onClick={() => loadSites(false)} disabled={loadingSites}>
+              {loadingSites ? "Refreshing…" : "Refresh properties"}
+            </button>
+            <button className="text-muted-foreground hover:underline" onClick={() => loadSites(true, "select_account")}>
+              Switch Google account
+            </button>
+          </div>
+          {sites.length === 0 && !loadingSites && (
+            <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              No Search Console properties were found for this Google account. Make sure you authorized the account that
+              has access to your GSC properties — use <span className="font-medium">Switch Google account</span> above.
+            </p>
+          )}
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             <label className="space-y-1 sm:col-span-2">
               <span className="text-xs text-muted-foreground">Property</span>

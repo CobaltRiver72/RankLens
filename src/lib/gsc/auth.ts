@@ -74,8 +74,11 @@ function loadGis(): Promise<void> {
   return gisPromise;
 }
 
-/** Trigger the consent/token popup and resolve once we hold a valid token. */
-export async function connect(): Promise<void> {
+/**
+ * Trigger the consent/token popup and resolve once we hold a valid token.
+ * `prompt: "select_account"` lets the user switch which Google account is used.
+ */
+export async function connect(prompt: "consent" | "select_account" = "consent"): Promise<void> {
   const clientId = getClientId();
   if (!clientId) throw new Error("Add your Google OAuth Client ID first.");
   await loadGis();
@@ -93,7 +96,7 @@ export async function connect(): Promise<void> {
       },
       error_callback: (err) => reject(new Error(err.message || err.type || "Authorization failed")),
     });
-    tokenClient.requestAccessToken({ prompt: "consent" });
+    tokenClient.requestAccessToken({ prompt });
   });
 }
 

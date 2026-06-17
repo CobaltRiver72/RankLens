@@ -41,6 +41,8 @@ interface DataTableProps<T> {
   onSearchChange?: (v: string) => void;
   /** Base filename for CSV export of the current (filtered/sorted) rows. */
   exportName?: string;
+  /** Total rows available before any preset/search/filter — shows "X of Y". */
+  totalCount?: number;
 }
 
 export function DataTable<T>({
@@ -55,6 +57,7 @@ export function DataTable<T>({
   search: controlledSearch,
   onSearchChange,
   exportName,
+  totalCount,
 }: DataTableProps<T>) {
   const [internalSearch, setInternalSearch] = React.useState("");
   const search = controlledSearch ?? internalSearch;
@@ -226,7 +229,13 @@ export function DataTable<T>({
 
       {/* Status line */}
       <div className="flex items-center gap-3 text-xs text-muted-foreground">
-        <span>{fmtInt(rows.length)} rows</span>
+        <span>
+          {fmtInt(rows.length)}
+          {totalCount != null && totalCount !== rows.length ? ` of ${fmtInt(totalCount)}` : ""} rows
+        </span>
+        {totalCount != null && totalCount !== rows.length && (
+          <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-amber-700">filtered</span>
+        )}
         {search && !regexMode && <span>· ranked by closeness to “{search}”</span>}
         {regexMode && regex?.error && <span className="text-destructive">· {regex.error}</span>}
         {sorting.length > 0 && (

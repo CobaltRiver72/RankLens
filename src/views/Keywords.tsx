@@ -76,8 +76,8 @@ export function Keywords() {
         title="Keywords"
         subtitle={
           scope === "all"
-            ? `Every unique keyword across all ${snapshots.length} snapshot${snapshots.length === 1 ? "" : "s"} in this project — newest metrics shown.`
-            : "Ranked by opportunity. Use presets, search (typo-tolerant), regex, and column filters. Click a row for detail."
+            ? `${scored.length.toLocaleString()} unique keywords across all ${snapshots.length} snapshot${snapshots.length === 1 ? "" : "s"} — newest metrics shown.`
+            : `${scored.length.toLocaleString()} keywords in this snapshot. Ranked by opportunity — presets, search, regex, filters. Click a row for detail.`
         }
         actions={<ScopeToggle value={scope} onChange={setScope} disabled={snapshots.length < 2} />}
       />
@@ -98,6 +98,7 @@ export function Keywords() {
           onSearchChange={setSearch}
           searchPlaceholder="Search keywords… (typo-tolerant)"
           exportName="ranklens-keywords"
+          totalCount={scored.length}
           toolbarLeft={<PresetChips keys={KEYWORD_PRESET_KEYS} active={preset} onChange={setPreset} />}
           onRowClick={(r) => open({ kind: "keyword", value: r.query })}
         />

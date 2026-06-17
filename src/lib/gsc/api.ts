@@ -60,7 +60,8 @@ async function authedFetch(path: string, init: RequestInit, retry = true): Promi
 
 export async function listSites(): Promise<SiteEntry[]> {
   const data = (await authedFetch("/sites", { method: "GET" })) as { siteEntry?: SiteEntry[] };
-  return (data.siteEntry ?? []).filter((s) => s.permissionLevel !== "siteUnverifiedUser");
+  // Show everything the account can see; unverified entries simply can't be queried.
+  return (data.siteEntry ?? []).slice().sort((a, b) => a.siteUrl.localeCompare(b.siteUrl));
 }
 
 export async function searchAnalytics(siteUrl: string, body: SearchAnalyticsBody): Promise<SaRow[]> {
