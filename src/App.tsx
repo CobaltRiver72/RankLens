@@ -8,6 +8,7 @@ import { CommandBar } from "@/components/CommandBar";
 import { TodaysFocus } from "@/views/TodaysFocus";
 import { Keywords } from "@/views/Keywords";
 import { Pages } from "@/views/Pages";
+import { Locations } from "@/views/Locations";
 import { GamePlan } from "@/views/GamePlan";
 import { Imports } from "@/views/Imports";
 
@@ -44,6 +45,7 @@ export default function App() {
           {view === "today" && <TodaysFocus />}
           {view === "keywords" && <Keywords />}
           {view === "pages" && <Pages />}
+          {view === "local" && <Locations />}
           {view === "gameplan" && <GamePlan />}
           {view === "imports" && <Imports />}
         </main>

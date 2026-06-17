@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   Search,
   FileText,
+  MapPin,
   ListChecks,
   Upload,
   Plus,
@@ -23,6 +24,7 @@ const NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "today", label: "Today's Focus", icon: LayoutDashboard },
   { key: "keywords", label: "Keywords", icon: Search },
   { key: "pages", label: "Pages", icon: FileText },
+  { key: "local", label: "Local", icon: MapPin },
   { key: "gameplan", label: "Game Plan", icon: ListChecks },
   { key: "imports", label: "Imports", icon: Upload },
 ];

@@ -23,14 +23,66 @@ export const INTENT_RULES: IntentRule[] = [
 export const NAVIGATIONAL_PATTERN = /\b(login|log\s?in|sign\s?in|contact|phone\s?number|hours|address|directions|customer\s?service)\b/i;
 
 // Geo / modifier extraction.
-const NEAR_ME = /\bnear\s?me\b/i;
-const CITY_LIST = [
-  "austin", "round rock", "cedar park", "pflugerville", "georgetown", "san marcos", "leander",
-  "houston", "dallas", "san antonio", "fort worth", "el paso", "denver", "phoenix", "seattle",
-  "portland", "chicago", "atlanta", "miami", "boston", "nyc", "new york", "los angeles", "la",
-];
-const CITY_REGEX = new RegExp(`\\b(${CITY_LIST.join("|")})\\b`, "i");
-const STATE_CITY = /\bin\s+([a-z][a-z\s]+?)(?:\s+(?:tx|texas|ca|ny|fl|co|wa|or|az))?\b/i;
+const NEAR_ME = /\bnear\s?(?:me|by|my)\b|\bopen\s?now\b|\bclosest\b|\bin\s+my\s+area\b/i;
+
+// US state abbreviations (the anchor for "<city> <st>" detection).
+const US_STATES: Record<string, string> = {
+  al: "AL", ak: "AK", az: "AZ", ar: "AR", ca: "CA", co: "CO", ct: "CT", de: "DE", fl: "FL", ga: "GA",
+  hi: "HI", id: "ID", il: "IL", in: "IN", ia: "IA", ks: "KS", ky: "KY", la: "LA", me: "ME", md: "MD",
+  ma: "MA", mi: "MI", mn: "MN", ms: "MS", mo: "MO", mt: "MT", ne: "NE", nv: "NV", nh: "NH", nj: "NJ",
+  nm: "NM", ny: "NY", nc: "NC", nd: "ND", oh: "OH", ok: "OK", or: "OR", pa: "PA", ri: "RI", sc: "SC",
+  sd: "SD", tn: "TN", tx: "TX", ut: "UT", vt: "VT", va: "VA", wa: "WA", wv: "WV", wi: "WI", wy: "WY",
+};
+const STATE_ALT = Object.keys(US_STATES).join("|");
+// Known multi-word cities so "san antonio tx" isn't read as city "antonio".
+const MULTIWORD_CITIES = new Set([
+  "san antonio", "fort worth", "round rock", "cedar park", "san marcos", "el paso", "new york",
+  "los angeles", "san diego", "san jose", "san francisco", "santa fe", "las vegas", "salt lake city",
+  "kansas city", "oklahoma city", "fort lauderdale", "saint paul", "st paul", "st louis", "saint louis",
+  "new orleans", "hope mills", "holly springs", "myrtle beach",
+]);
+
+const RE_COMMA = new RegExp(`\\b([a-z][a-z .'\\-]{1,28}?),\\s*(${STATE_ALT})\\b`, "i");
+const RE_END = new RegExp(`\\b([a-z][a-z'\\-]+(?:\\s+[a-z][a-z'\\-]+){0,2})\\s+(${STATE_ALT})\\b`, "i");
+const RE_ZIP = /\b(\d{5})\b/;
+
+export interface Location {
+  geo: string; // display, e.g. "keller, tx" or "near me" or "28314"
+  city?: string;
+  state?: string; // abbr, lowercase
+}
+
+/** Best-effort location parse: "near me", "city, ST", "<city> ST", or a 5-digit zip. */
+export function parseLocation(query: string, extraCities: string[] = []): Location | undefined {
+  const q = query.toLowerCase();
+  if (NEAR_ME.test(q)) return { geo: "near me" };
+
+  const pickCity = (raw: string): string => {
+    const words = raw.trim().split(/\s+/);
+    if (words.length >= 2 && MULTIWORD_CITIES.has(words.slice(-2).join(" "))) return words.slice(-2).join(" ");
+    return words[words.length - 1];
+  };
+
+  const comma = q.match(RE_COMMA);
+  if (comma) {
+    const city = pickCity(comma[1]);
+    return { geo: `${city}, ${comma[2].toLowerCase()}`, city, state: comma[2].toLowerCase() };
+  }
+  const end = q.match(RE_END);
+  if (end) {
+    const city = pickCity(end[1]);
+    return { geo: `${city}, ${end[2].toLowerCase()}`, city, state: end[2].toLowerCase() };
+  }
+  // User-supplied cities (no state needed), then a zip fallback.
+  for (const c of extraCities) {
+    const cc = c.trim().toLowerCase();
+    if (cc.length >= 3 && new RegExp(`\\b${cc.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(q))
+      return { geo: cc, city: cc };
+  }
+  const zip = q.match(RE_ZIP);
+  if (zip) return { geo: zip[1] };
+  return undefined;
+}
 
 const MODIFIERS: { key: string; pattern: RegExp }[] = [
   { key: "near me", pattern: NEAR_ME },
@@ -56,12 +108,21 @@ export function makeBrandMatcher(brandTerms: string[]): (q: string) => boolean {
   return (q: string) => re.test(q.toLowerCase());
 }
 
-export function enrichQuery(query: string, isBranded: boolean): Enrichment {
+export interface EnrichOptions {
+  cities?: string[]; // extra user-defined city names
+  services?: string[]; // user-defined services → bare service nouns become commercial
+}
+
+export function enrichQuery(query: string, isBranded: boolean, opts: EnrichOptions = {}): Enrichment {
   const q = query.toLowerCase();
+  const loc = parseLocation(q, opts.cities);
 
   let intent: Intent = "unknown";
   if (isBranded && NAVIGATIONAL_PATTERN.test(q)) {
     intent = "navigational";
+  } else if (loc) {
+    // A query carrying a place (city/zip/near me) is local intent.
+    intent = "local";
   } else {
     for (const rule of INTENT_RULES) {
       if (rule.pattern.test(q)) {
@@ -70,21 +131,12 @@ export function enrichQuery(query: string, isBranded: boolean): Enrichment {
       }
     }
     if (intent === "unknown" && isBranded) intent = "navigational";
-  }
-
-  // geo
-  let geo: string | undefined;
-  if (NEAR_ME.test(q)) geo = "near me";
-  else {
-    const city = q.match(CITY_REGEX);
-    if (city) geo = city[1].toLowerCase();
-    else {
-      const m = q.match(STATE_CITY);
-      if (m && m[1].length <= 20) geo = m[1].trim();
+    // A bare service term (matches the project's service list) → commercial.
+    if (intent === "unknown" && opts.services?.some((s) => s.length >= 3 && q.includes(s.toLowerCase()))) {
+      intent = "commercial";
     }
   }
 
-  // modifier (first match)
   let modifier: string | undefined;
   for (const mod of MODIFIERS) {
     if (mod.pattern.test(q)) {
@@ -93,7 +145,23 @@ export function enrichQuery(query: string, isBranded: boolean): Enrichment {
     }
   }
 
-  return { branded: isBranded, intent, geo, modifier };
+  return { branded: isBranded, intent, geo: loc?.geo, modifier };
+}
+
+const ESC = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The "service" core of a query: strip the detected place, near-me, and common modifiers. */
+export function coreService(query: string, extraCities: string[] = []): string {
+  const loc = parseLocation(query, extraCities);
+  let s = ` ${query.toLowerCase()} `;
+  if (loc?.city) {
+    // remove "<city>", optionally followed by ", " and/or a state abbr
+    s = s.replace(new RegExp(`\\b${ESC(loc.city)}\\b\\s*,?\\s*(?:${STATE_ALT})?`, "i"), " ");
+  }
+  if (loc && /^\d{5}$/.test(loc.geo)) s = s.replace(loc.geo, " ");
+  s = s.replace(/\bnear\s?(?:me|by|my)\b|\bopen\s?now\b|\bclosest\b|\bin\s+my\s+area\b/g, " ");
+  s = s.replace(/\b(best|top\s?rated|top|cheap|affordable|budget|emergency|24\s?hour|24\/7|same\s?day|cost|costs|price|prices|pricing|quote|estimate|reviews?|near|the)\b/g, " ");
+  return s.replace(/\s+/g, " ").trim() || "(other)";
 }
 
 /**
