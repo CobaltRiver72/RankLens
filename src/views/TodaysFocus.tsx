@@ -11,6 +11,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { KpiCard } from "@/components/KpiCard";
 import { ActionCard, type ActionItem } from "@/components/ActionCard";
+import { PerformanceChart } from "@/components/PerformanceChart";
 import { Card } from "@/components/ui/card";
 import { ScrollView } from "@/components/ViewContainer";
 import { fmtInt, fmtPos, fmtPct } from "@/lib/utils";
@@ -145,6 +146,8 @@ export function TodaysFocus() {
       <div className="text-sm text-muted-foreground">
         CTR this snapshot: <span className="font-medium text-foreground">{fmtPct(totals.ctr)}</span>
       </div>
+
+      {dates && dates.length > 1 && <PerformanceChart projectId={projectId} dates={dates} />}
 
       {/* Action cards */}
       <div className="grid gap-4 lg:grid-cols-3">

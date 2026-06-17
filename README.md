@@ -55,6 +55,9 @@ sample-data/    a small example GSC export for the "Load sample data" button
 - **Game Plan** — prioritized list with status (todo/doing/done), target page/position, notes, progress counter.
 - **Export** — Game Plan and any filtered table to CSV.
 - **Command bar** — press **⌘K / Ctrl-K** to jump to any view, keyword, or page.
+- **GSC API source** — connect Search Console (in-browser OAuth, no backend) and pull **all** keywords for any date range (no 1,000 cap), the real keyword×page join, and per-page keyword lists. Searchable property picker for many properties.
+- **Local** — city/state/zip parsing → a By-city view and a **Service × City position matrix**; per-project editable enrichment rules (brand / services / service-area cities) that re-tag your data.
+- **Devices & Countries** breakdowns; **annotations** (mark a change on a date → see it on the daily performance chart).
 
 ## Build status — MVP complete ✅
 

@@ -3,14 +3,21 @@ import { useAppState } from "@/store/appState";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { NewProjectDialog } from "@/components/NewProjectDialog";
-import { DetailDrawer } from "@/components/DetailDrawer";
-import { CommandBar } from "@/components/CommandBar";
-import { TodaysFocus } from "@/views/TodaysFocus";
-import { Keywords } from "@/views/Keywords";
-import { Pages } from "@/views/Pages";
-import { Locations } from "@/views/Locations";
-import { GamePlan } from "@/views/GamePlan";
-import { Imports } from "@/views/Imports";
+
+// Lazy-load views + chart-heavy components so Recharts/SheetJS stay out of the
+// initial bundle and load on demand.
+const TodaysFocus = React.lazy(() => import("@/views/TodaysFocus").then((m) => ({ default: m.TodaysFocus })));
+const Keywords = React.lazy(() => import("@/views/Keywords").then((m) => ({ default: m.Keywords })));
+const Pages = React.lazy(() => import("@/views/Pages").then((m) => ({ default: m.Pages })));
+const Locations = React.lazy(() => import("@/views/Locations").then((m) => ({ default: m.Locations })));
+const GamePlan = React.lazy(() => import("@/views/GamePlan").then((m) => ({ default: m.GamePlan })));
+const Imports = React.lazy(() => import("@/views/Imports").then((m) => ({ default: m.Imports })));
+const DetailDrawer = React.lazy(() => import("@/components/DetailDrawer").then((m) => ({ default: m.DetailDrawer })));
+const CommandBar = React.lazy(() => import("@/components/CommandBar").then((m) => ({ default: m.CommandBar })));
+
+function ViewFallback() {
+  return <div className="flex h-full items-center justify-center text-sm text-muted-foreground">Loading…</div>;
+}
 
 export default function App() {
   const { ready, view } = useAppState();
@@ -42,17 +49,21 @@ export default function App() {
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar onOpenCommand={() => setCommandOpen(true)} />
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {view === "today" && <TodaysFocus />}
-          {view === "keywords" && <Keywords />}
-          {view === "pages" && <Pages />}
-          {view === "local" && <Locations />}
-          {view === "gameplan" && <GamePlan />}
-          {view === "imports" && <Imports />}
+          <React.Suspense fallback={<ViewFallback />}>
+            {view === "today" && <TodaysFocus />}
+            {view === "keywords" && <Keywords />}
+            {view === "pages" && <Pages />}
+            {view === "local" && <Locations />}
+            {view === "gameplan" && <GamePlan />}
+            {view === "imports" && <Imports />}
+          </React.Suspense>
         </main>
       </div>
       <NewProjectDialog open={newProjectOpen} onOpenChange={setNewProjectOpen} />
-      <DetailDrawer />
-      <CommandBar open={commandOpen} onOpenChange={setCommandOpen} />
+      <React.Suspense fallback={null}>
+        <DetailDrawer />
+        {commandOpen && <CommandBar open={commandOpen} onOpenChange={setCommandOpen} />}
+      </React.Suspense>
     </div>
   );
 }
