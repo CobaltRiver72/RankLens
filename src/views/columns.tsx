@@ -3,6 +3,7 @@ import type { Intent } from "@/lib/db";
 import type { ScoredQuery, ScoredPage } from "@/lib/engine/opportunities";
 import { Badge } from "@/components/ui/badge";
 import { PositionBadge } from "@/components/PositionBadge";
+import { AddToPlanButton } from "@/components/AddToPlanButton";
 import { fmtInt, fmtPct, cn } from "@/lib/utils";
 import type { ColumnMetaRL } from "@/components/DataTable";
 
@@ -194,6 +195,18 @@ export const keywordColumns: ColumnDef<ScoredQuery, unknown>[] = [
     meta: { label: "Modifier", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ getValue }) => <span className="text-muted-foreground">{(getValue() as string) || "—"}</span>,
   },
+  {
+    id: "plan",
+    header: "",
+    size: 96,
+    enableSorting: false,
+    meta: { align: "right" } satisfies ColumnMetaRL,
+    cell: ({ row }) => (
+      <div className="flex justify-end">
+        <AddToPlanButton kind="keyword" value={row.original.query} targetPosition={row.original.targetPos} />
+      </div>
+    ),
+  },
 ];
 
 export const pageColumns: ColumnDef<ScoredPage, unknown>[] = [
@@ -214,4 +227,21 @@ export const pageColumns: ColumnDef<ScoredPage, unknown>[] = [
     },
   },
   ...(baseMetricColumns as readonly ColumnDef<ScoredPage, unknown>[]),
+  {
+    id: "plan",
+    header: "",
+    size: 96,
+    enableSorting: false,
+    meta: { align: "right" } satisfies ColumnMetaRL,
+    cell: ({ row }) => (
+      <div className="flex justify-end">
+        <AddToPlanButton
+          kind="page"
+          value={row.original.page}
+          targetPage={row.original.page}
+          targetPosition={row.original.targetPos}
+        />
+      </div>
+    ),
+  },
 ];

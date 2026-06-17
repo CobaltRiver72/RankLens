@@ -20,7 +20,8 @@ import { rankStrings } from "@/lib/engine/search";
 import { downloadCsv, type CsvColumn } from "@/lib/export";
 
 export interface ColumnMetaRL {
-  label: string;
+  /** Shown in the Columns toggle menu; omit to keep a column always-on + hidden from the menu. */
+  label?: string;
   align?: "left" | "right";
   filterType?: "text" | "number";
   /** Hidden by default (shown via the Columns control). */
