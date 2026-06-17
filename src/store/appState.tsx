@@ -124,9 +124,14 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     const now = Date.now();
     const project: Project = { id: uid(), name, client, createdAt: now, updatedAt: now };
     await db.project.add(project);
-    setProjectId(project.id);
+    // A brand-new project has no snapshots, so set state directly rather than
+    // running setProjectId's async "pick most-recent snapshot" (which would race
+    // a follow-up import that sets the active snapshot explicitly).
+    setProjectIdState(project.id);
+    setActiveSnapshotIdState(null);
+    setCompareSnapshotIdState(null);
     return project.id;
-  }, [setProjectId]);
+  }, []);
 
   const value: AppStateContextValue = {
     ready,

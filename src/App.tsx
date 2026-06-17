@@ -26,14 +26,12 @@ export default function App() {
       <Sidebar onNewProject={() => setNewProjectOpen(true)} />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar onOpenCommand={() => { /* command bar: Phase 7 */ }} />
-        <main className="flex-1 overflow-auto scrollbar-thin">
-          <div className="mx-auto max-w-7xl p-6">
-            {view === "today" && <TodaysFocus />}
-            {view === "keywords" && <Keywords />}
-            {view === "pages" && <Pages />}
-            {view === "gameplan" && <GamePlan />}
-            {view === "imports" && <Imports />}
-          </div>
+        <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {view === "today" && <TodaysFocus />}
+          {view === "keywords" && <Keywords />}
+          {view === "pages" && <Pages />}
+          {view === "gameplan" && <GamePlan />}
+          {view === "imports" && <Imports />}
         </main>
       </div>
       <NewProjectDialog open={newProjectOpen} onOpenChange={setNewProjectOpen} />

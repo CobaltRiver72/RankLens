@@ -8,3 +8,5 @@ dist-ssr
 npm-debug.log*
 .env
 .env.*
+
+# dev test harnesses (run via: npx esbuild test/<f>.ts --bundle --platform=node --format=esm | node)

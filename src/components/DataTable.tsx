@@ -1,0 +1,315 @@
+import * as React from "react";
+import {
+  useReactTable,
+  getCoreRowModel,
+  getSortedRowModel,
+  getFilteredRowModel,
+  flexRender,
+  type ColumnDef,
+  type SortingState,
+  type ColumnFiltersState,
+  type VisibilityState,
+} from "@tanstack/react-table";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { Search, Regex, SlidersHorizontal, Columns3, ArrowUp, ArrowDown, X, Check } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { cn, fmtInt } from "@/lib/utils";
+import { rankStrings } from "@/lib/engine/search";
+
+export interface ColumnMetaRL {
+  label: string;
+  align?: "left" | "right";
+  filterType?: "text" | "number";
+  /** Hidden by default (shown via the Columns control). */
+  defaultHidden?: boolean;
+}
+
+interface DataTableProps<T> {
+  data: T[];
+  columns: ColumnDef<T, unknown>[];
+  getRowId: (row: T) => string;
+  searchText: (row: T) => string;
+  onRowClick?: (row: T) => void;
+  searchPlaceholder?: string;
+  toolbarLeft?: React.ReactNode;
+  rowHeight?: number;
+  /** Controlled search text (e.g. from the command bar / deep links). */
+  search?: string;
+  onSearchChange?: (v: string) => void;
+}
+
+export function DataTable<T>({
+  data,
+  columns,
+  getRowId,
+  searchText,
+  onRowClick,
+  searchPlaceholder = "Search… (exact + close matches)",
+  toolbarLeft,
+  rowHeight = 44,
+  search: controlledSearch,
+  onSearchChange,
+}: DataTableProps<T>) {
+  const [internalSearch, setInternalSearch] = React.useState("");
+  const search = controlledSearch ?? internalSearch;
+  const setSearch = onSearchChange ?? setInternalSearch;
+
+  const [regexMode, setRegexMode] = React.useState(false);
+  const [filtersOpen, setFiltersOpen] = React.useState(false);
+  const [sorting, setSorting] = React.useState<SortingState>([]);
+  const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([]);
+
+  const initialVisibility = React.useMemo(() => {
+    const v: VisibilityState = {};
+    for (const c of columns) {
+      const meta = c.meta as ColumnMetaRL | undefined;
+      const id = (c.id ?? (c as { accessorKey?: string }).accessorKey) as string | undefined;
+      if (id && meta?.defaultHidden) v[id] = false;
+    }
+    return v;
+  }, [columns]);
+  const [columnVisibility, setColumnVisibility] = React.useState<VisibilityState>(initialVisibility);
+
+  // Regex validity (for the regex filter mode).
+  const regex = React.useMemo(() => {
+    if (!regexMode || !search) return null;
+    try {
+      return { re: new RegExp(search, "i"), error: "" };
+    } catch (e) {
+      return { re: null, error: e instanceof Error ? e.message : "Invalid regex" };
+    }
+  }, [regexMode, search]);
+
+  // Apply the "match + close" search (or regex) before the table sees the data,
+  // so search ranking is preserved when no column sort is active.
+  const workingData = React.useMemo(() => {
+    if (!search) return data;
+    if (regexMode) {
+      if (!regex?.re) return [];
+      return data.filter((row) => regex.re!.test(searchText(row)));
+    }
+    const texts = data.map(searchText);
+    const ranked = rankStrings(search, texts);
+    return ranked.map((r) => data[r.index]);
+  }, [data, search, regexMode, regex, searchText]);
+
+  const table = useReactTable({
+    data: workingData,
+    columns,
+    state: { sorting, columnFilters, columnVisibility },
+    onSortingChange: setSorting,
+    onColumnFiltersChange: setColumnFilters,
+    onColumnVisibilityChange: setColumnVisibility,
+    getRowId: (row) => getRowId(row as T),
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    getFilteredRowModel: getFilteredRowModel(),
+    enableSortingRemoval: true,
+    enableMultiSort: true,
+  });
+
+  const rows = table.getRowModel().rows;
+  const visibleLeaf = table.getVisibleLeafColumns();
+  const gridTemplate = visibleLeaf
+    .map((c) => {
+      const size = c.getSize();
+      return size ? `${size}px` : "minmax(180px, 1.5fr)";
+    })
+    .join(" ");
+
+  const scrollRef = React.useRef<HTMLDivElement>(null);
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => rowHeight,
+    overscan: 12,
+  });
+  const virtualRows = virtualizer.getVirtualItems();
+  const totalSize = virtualizer.getTotalSize();
+
+  const anyFilterable = columns.some((c) => (c.meta as ColumnMetaRL | undefined)?.filterType);
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      {/* Toolbar */}
+      <div className="flex flex-wrap items-center gap-2">
+        {toolbarLeft}
+        <div className="relative min-w-[16rem] flex-1">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={regexMode ? "Regular expression…" : searchPlaceholder}
+            className="pl-8 pr-8"
+          />
+          {search && (
+            <button
+              onClick={() => setSearch("")}
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+
+        <Button
+          variant={regexMode ? "default" : "outline"}
+          size="icon"
+          title="Toggle regex search"
+          onClick={() => setRegexMode((v) => !v)}
+        >
+          <Regex className="h-4 w-4" />
+        </Button>
+
+        {anyFilterable && (
+          <Button
+            variant={filtersOpen ? "default" : "outline"}
+            size="sm"
+            onClick={() => setFiltersOpen((v) => !v)}
+          >
+            <SlidersHorizontal className="h-4 w-4" /> Filters
+          </Button>
+        )}
+
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild>
+            <Button variant="outline" size="sm">
+              <Columns3 className="h-4 w-4" /> Columns
+            </Button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content
+              align="end"
+              sideOffset={6}
+              className="z-50 max-h-80 w-52 overflow-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md scrollbar-thin"
+            >
+              {table.getAllLeafColumns().map((col) => {
+                const meta = col.columnDef.meta as ColumnMetaRL | undefined;
+                if (!meta?.label) return null;
+                return (
+                  <DropdownMenu.CheckboxItem
+                    key={col.id}
+                    checked={col.getIsVisible()}
+                    onCheckedChange={(v) => col.toggleVisibility(!!v)}
+                    onSelect={(e) => e.preventDefault()}
+                    className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent"
+                  >
+                    <span className="flex h-4 w-4 items-center justify-center">
+                      {col.getIsVisible() && <Check className="h-3.5 w-3.5 text-primary" />}
+                    </span>
+                    {meta.label}
+                  </DropdownMenu.CheckboxItem>
+                );
+              })}
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
+      </div>
+
+      {/* Status line */}
+      <div className="flex items-center gap-3 text-xs text-muted-foreground">
+        <span>{fmtInt(rows.length)} rows</span>
+        {search && !regexMode && <span>· ranked by closeness to “{search}”</span>}
+        {regexMode && regex?.error && <span className="text-destructive">· {regex.error}</span>}
+        {sorting.length > 0 && (
+          <button className="underline" onClick={() => setSorting([])}>
+            clear sort
+          </button>
+        )}
+        {columnFilters.length > 0 && (
+          <button className="underline" onClick={() => setColumnFilters([])}>
+            clear filters
+          </button>
+        )}
+      </div>
+
+      {/* Table */}
+      <div className="min-h-0 flex-1 overflow-hidden rounded-xl border bg-card shadow-soft">
+        <div ref={scrollRef} className="h-full overflow-auto scrollbar-thin">
+          {/* Header */}
+          <div className="sticky top-0 z-10 bg-card">
+            <div
+              className="grid items-stretch border-b text-xs font-medium text-muted-foreground"
+              style={{ gridTemplateColumns: gridTemplate }}
+            >
+              {table.getHeaderGroups()[0].headers.map((header) => {
+                const meta = header.column.columnDef.meta as ColumnMetaRL | undefined;
+                const sorted = header.column.getIsSorted();
+                const canSort = header.column.getCanSort();
+                return (
+                  <div key={header.id} className={cn("min-w-0 px-3 py-2", meta?.align === "right" && "text-right")}>
+                    <button
+                      disabled={!canSort}
+                      onClick={(e) => header.column.toggleSorting(undefined, e.shiftKey)}
+                      className={cn(
+                        "inline-flex items-center gap-1",
+                        meta?.align === "right" && "flex-row-reverse",
+                        canSort && "hover:text-foreground",
+                      )}
+                    >
+                      {flexRender(header.column.columnDef.header, header.getContext())}
+                      {sorted === "asc" && <ArrowUp className="h-3 w-3" />}
+                      {sorted === "desc" && <ArrowDown className="h-3 w-3" />}
+                    </button>
+                    {filtersOpen && header.column.getCanFilter() && meta?.filterType && (
+                      <Input
+                        value={(header.column.getFilterValue() as string) ?? ""}
+                        onChange={(e) => header.column.setFilterValue(e.target.value)}
+                        placeholder={meta.filterType === "number" ? "≥ min" : "contains"}
+                        className="mt-1 h-7 text-xs"
+                        type={meta.filterType === "number" ? "number" : "text"}
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Body */}
+          <div style={{ height: totalSize, position: "relative" }}>
+            {virtualRows.map((vr) => {
+              const row = rows[vr.index];
+              return (
+                <div
+                  key={row.id}
+                  onClick={() => onRowClick?.(row.original)}
+                  className={cn(
+                    "absolute left-0 grid w-full items-center border-b text-sm transition-colors hover:bg-accent/50",
+                    onRowClick && "cursor-pointer",
+                  )}
+                  style={{
+                    gridTemplateColumns: gridTemplate,
+                    height: vr.size,
+                    transform: `translateY(${vr.start}px)`,
+                  }}
+                >
+                  {row.getVisibleCells().map((cell) => {
+                    const meta = cell.column.columnDef.meta as ColumnMetaRL | undefined;
+                    return (
+                      <div
+                        key={cell.id}
+                        className={cn(
+                          "min-w-0 truncate px-3",
+                          meta?.align === "right" && "text-right tabular-nums",
+                        )}
+                      >
+                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+
+          {rows.length === 0 && (
+            <div className="p-10 text-center text-sm text-muted-foreground">No rows match.</div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

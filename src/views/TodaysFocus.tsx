@@ -3,12 +3,13 @@ import { useAppState } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
+import { ScrollView } from "@/components/ViewContainer";
 
 export function TodaysFocus() {
   const { activeSnapshotId, setView } = useAppState();
 
   return (
-    <div className="space-y-6">
+    <ScrollView>
       <PageHeader
         title="Today's Focus"
         subtitle="The shortlist of what to work on — prioritized, not a wall of rows."
@@ -29,6 +30,6 @@ export function TodaysFocus() {
           Dashboard cards arrive in Phase 4 (opportunity engine).
         </div>
       )}
-    </div>
+    </ScrollView>
   );
 }

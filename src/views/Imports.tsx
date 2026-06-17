@@ -8,6 +8,7 @@ import { loadSampleData } from "@/lib/import/sampleData";
 import { useAppState } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
+import { ScrollView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
@@ -131,7 +132,7 @@ export function Imports() {
   const busy = phase === "running";
 
   return (
-    <div className="space-y-6">
+    <ScrollView>
       <PageHeader
         title="Imports"
         subtitle="Bring in GSC exports. Each import becomes a dated snapshot you can compare over time."
@@ -296,6 +297,6 @@ export function Imports() {
           </div>
         )}
       </div>
-    </div>
+    </ScrollView>
   );
 }
