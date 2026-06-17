@@ -1,0 +1,118 @@
+import { db, uid, type Snapshot, type SourceType, type QueryRow, type PageRow, type DateRow, type QueryPageRow } from "@/lib/db";
+import type { ParsedImport, WorkerRequest, WorkerResponse, InputFile } from "@/lib/worker/messages";
+
+export interface ImportOptions {
+  projectId: string;
+  files: File[] | InputFile[];
+  brandTerms: string[];
+  label: string;
+  sourceType: SourceType;
+  rangeStart?: string;
+  rangeEnd?: string;
+  onProgress?: (pct: number, message: string) => void;
+}
+
+export interface ImportResult {
+  snapshotId: string;
+  detected: ParsedImport["detected"];
+  counts: { queries: number; pages: number; dates: number; queryPages: number };
+}
+
+async function toInputFiles(files: File[] | InputFile[]): Promise<InputFile[]> {
+  const out: InputFile[] = [];
+  for (const f of files) {
+    if (f instanceof File) {
+      out.push({ name: f.name, buffer: await f.arrayBuffer() });
+    } else {
+      out.push(f);
+    }
+  }
+  return out;
+}
+
+function parseInWorker(files: InputFile[], brandTerms: string[], onProgress?: (pct: number, m: string) => void): Promise<ParsedImport> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL("../worker/parse.worker.ts", import.meta.url), { type: "module" });
+    worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
+      const msg = e.data;
+      if (msg.type === "progress") onProgress?.(msg.pct, msg.message);
+      else if (msg.type === "done") {
+        worker.terminate();
+        resolve(msg.result);
+      } else if (msg.type === "error") {
+        worker.terminate();
+        reject(new Error(msg.message));
+      }
+    };
+    worker.onerror = (e) => {
+      worker.terminate();
+      reject(new Error(e.message || "Worker failed"));
+    };
+    const req: WorkerRequest = { type: "parse", files, brandTerms };
+    worker.postMessage(req, files.map((f) => f.buffer));
+  });
+}
+
+const CHUNK = 2000;
+async function bulkInsert<T>(table: { bulkAdd: (items: T[]) => Promise<unknown> }, items: T[]) {
+  for (let i = 0; i < items.length; i += CHUNK) {
+    await table.bulkAdd(items.slice(i, i + CHUNK));
+  }
+}
+
+export async function importFiles(opts: ImportOptions): Promise<ImportResult> {
+  const inputs = await toInputFiles(opts.files);
+  const parsed = await parseInWorker(inputs, opts.brandTerms, opts.onProgress);
+
+  opts.onProgress?.(96, "Saving to local database…");
+  const snapshotId = uid();
+  const counts = {
+    queries: parsed.queries.length,
+    pages: parsed.pages.length,
+    dates: parsed.dates.length,
+    queryPages: parsed.queryPages.length,
+  };
+
+  const snapshot: Snapshot = {
+    id: snapshotId,
+    projectId: opts.projectId,
+    label: opts.label,
+    rangeStart: opts.rangeStart ?? parsed.rangeStart,
+    rangeEnd: opts.rangeEnd ?? parsed.rangeEnd,
+    importedAt: Date.now(),
+    sourceType: opts.sourceType,
+    tables: counts,
+  };
+
+  const queryRows: QueryRow[] = parsed.queries.map((q) => ({
+    id: uid(),
+    snapshotId,
+    projectId: opts.projectId,
+    ...q,
+  }));
+  const pageRows: PageRow[] = parsed.pages.map((p) => ({ id: uid(), snapshotId, projectId: opts.projectId, ...p }));
+  const dateRows: DateRow[] = parsed.dates.map((d) => ({ id: uid(), snapshotId, projectId: opts.projectId, ...d }));
+  const qpRows: QueryPageRow[] = parsed.queryPages.map((r) => ({ id: uid(), snapshotId, projectId: opts.projectId, ...r }));
+
+  await db.transaction("rw", db.snapshot, db.queryRow, db.pageRow, db.dateRow, db.queryPageRow, async () => {
+    await db.snapshot.add(snapshot);
+    await bulkInsert(db.queryRow, queryRows);
+    await bulkInsert(db.pageRow, pageRows);
+    await bulkInsert(db.dateRow, dateRows);
+    if (qpRows.length) await bulkInsert(db.queryPageRow, qpRows);
+  });
+
+  opts.onProgress?.(100, "Done");
+  return { snapshotId, detected: parsed.detected, counts };
+}
+
+/** Remove a snapshot and all rows belonging to it. */
+export async function deleteSnapshot(snapshotId: string) {
+  await db.transaction("rw", db.snapshot, db.queryRow, db.pageRow, db.dateRow, db.queryPageRow, async () => {
+    await db.queryRow.where("snapshotId").equals(snapshotId).delete();
+    await db.pageRow.where("snapshotId").equals(snapshotId).delete();
+    await db.dateRow.where("snapshotId").equals(snapshotId).delete();
+    await db.queryPageRow.where("snapshotId").equals(snapshotId).delete();
+    await db.snapshot.delete(snapshotId);
+  });
+}

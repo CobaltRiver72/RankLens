@@ -1,16 +1,301 @@
-import { Upload } from "lucide-react";
+import * as React from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { Upload, FileSpreadsheet, FileArchive, FileText, Trash2, Sparkles, CheckCircle2, AlertCircle, Database } from "lucide-react";
+import { db, type SourceType } from "@/lib/db";
+import { deriveBrandTerms } from "@/lib/engine/enrich";
+import { importFiles, deleteSnapshot } from "@/lib/import/importer";
+import { loadSampleData } from "@/lib/import/sampleData";
+import { useAppState } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
+import { Badge } from "@/components/ui/badge";
+import { cn, fmtInt } from "@/lib/utils";
+
+type Phase = "idle" | "configuring" | "running" | "done" | "error";
+
+function sourceLabel(s: SourceType) {
+  return { zip: "ZIP", csv: "CSV", xlsx: "Excel", sample: "Sample", api: "GSC API" }[s];
+}
+function detectSource(files: File[]): SourceType {
+  const names = files.map((f) => f.name.toLowerCase());
+  if (names.some((n) => n.endsWith(".zip"))) return "zip";
+  if (names.some((n) => n.endsWith(".xlsx") || n.endsWith(".xls"))) return "xlsx";
+  return "csv";
+}
 
 export function Imports() {
+  const { projectId, activeSnapshotId, setActiveSnapshotId, createProject, setView } = useAppState();
+  const snapshots =
+    useLiveQuery(
+      () => (projectId ? db.snapshot.where("projectId").equals(projectId).toArray() : []),
+      [projectId],
+    ) ?? [];
+  snapshots.sort((a, b) => b.importedAt - a.importedAt);
+
+  const [phase, setPhase] = React.useState<Phase>("idle");
+  const [dragging, setDragging] = React.useState(false);
+  const [files, setFiles] = React.useState<File[]>([]);
+  const [label, setLabel] = React.useState("");
+  const [rangeStart, setRangeStart] = React.useState("");
+  const [rangeEnd, setRangeEnd] = React.useState("");
+  const [pct, setPct] = React.useState(0);
+  const [progressMsg, setProgressMsg] = React.useState("");
+  const [error, setError] = React.useState("");
+  const [summary, setSummary] = React.useState<string>("");
+  const fileInput = React.useRef<HTMLInputElement>(null);
+
+  function pickFiles(list: FileList | null) {
+    if (!list || list.length === 0) return;
+    const arr = Array.from(list);
+    setFiles(arr);
+    setLabel(defaultLabel(arr));
+    setPhase("configuring");
+    setError("");
+  }
+
+  function defaultLabel(arr: File[]): string {
+    const today = new Date().toISOString().slice(0, 10);
+    if (arr.length === 1) {
+      const base = arr[0].name.replace(/\.[^.]+$/, "");
+      return base.length > 3 ? base : `Import ${today}`;
+    }
+    return `Import ${today}`;
+  }
+
+  async function runImport() {
+    if (!projectId || files.length === 0) return;
+    setPhase("running");
+    setPct(0);
+    setError("");
+    try {
+      const project = await db.project.get(projectId);
+      const brandTerms = deriveBrandTerms(project?.name, project?.client);
+      const res = await importFiles({
+        projectId,
+        files,
+        brandTerms,
+        label: label.trim() || "Untitled import",
+        sourceType: detectSource(files),
+        rangeStart: rangeStart || undefined,
+        rangeEnd: rangeEnd || undefined,
+        onProgress: (p, m) => {
+          setPct(p);
+          setProgressMsg(m);
+        },
+      });
+      const recognized = res.detected.filter((d) => d.type !== "unknown");
+      setSummary(
+        recognized.length
+          ? recognized.map((d) => `${d.type} (${fmtInt(d.rows)})`).join(" · ")
+          : "No GSC tables were recognized in those files.",
+      );
+      setActiveSnapshotId(res.snapshotId);
+      setPhase(recognized.length ? "done" : "error");
+      if (!recognized.length) setError("Couldn't find Queries / Pages / Dates tables. Is this a GSC export?");
+      resetForm();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setPhase("error");
+    }
+  }
+
+  function resetForm() {
+    setFiles([]);
+    setRangeStart("");
+    setRangeEnd("");
+    if (fileInput.current) fileInput.current.value = "";
+  }
+
+  async function handleLoadSample() {
+    setPhase("running");
+    setPct(0);
+    setProgressMsg("Preparing sample…");
+    try {
+      const pid = await createProject("Acme Plumbing (Sample)", "acmeplumbing.com");
+      const snapId = await loadSampleData(pid, (p, m) => {
+        setPct(p);
+        setProgressMsg(m);
+      });
+      setActiveSnapshotId(snapId);
+      setSummary("Loaded 2 snapshots (April & May 2024) for a sample plumbing client.");
+      setPhase("done");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setPhase("error");
+    }
+  }
+
+  const busy = phase === "running";
+
   return (
     <div className="space-y-6">
-      <PageHeader title="Imports" subtitle="Bring in GSC exports. Each import becomes a dated snapshot." />
-      <EmptyState
-        icon={Upload}
-        title="Import pipeline arrives in Phase 2"
-        description="Drag-drop a GSC ZIP, CSV, or XLSX — or load sample data — to create your first snapshot."
+      <PageHeader
+        title="Imports"
+        subtitle="Bring in GSC exports. Each import becomes a dated snapshot you can compare over time."
+        actions={
+          <Button variant="outline" onClick={handleLoadSample} disabled={busy}>
+            <Sparkles className="h-4 w-4" /> Load sample data
+          </Button>
+        }
       />
+
+      {/* Dropzone */}
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          pickFiles(e.dataTransfer.files);
+        }}
+        onClick={() => !busy && fileInput.current?.click()}
+        className={cn(
+          "flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed bg-card/50 px-6 py-12 text-center transition-colors",
+          dragging ? "border-primary bg-accent" : "hover:border-primary/50",
+          busy && "pointer-events-none opacity-60",
+        )}
+      >
+        <input
+          ref={fileInput}
+          type="file"
+          multiple
+          accept=".zip,.csv,.tsv,.txt,.xlsx,.xls"
+          className="hidden"
+          onChange={(e) => pickFiles(e.target.files)}
+        />
+        <div className="flex h-12 w-12 items-center justify-center rounded-full bg-accent text-primary">
+          <Upload className="h-6 w-6" />
+        </div>
+        <h3 className="mt-4 text-base font-semibold">Drop a GSC export here</h3>
+        <p className="mt-1 max-w-md text-sm text-muted-foreground">
+          ZIP (the GSC bulk export), CSV, or Excel. We auto-detect the Queries / Pages / Dates tables.
+        </p>
+        <div className="mt-4 flex items-center gap-4 text-xs text-muted-foreground">
+          <span className="flex items-center gap-1"><FileArchive className="h-3.5 w-3.5" /> .zip</span>
+          <span className="flex items-center gap-1"><FileText className="h-3.5 w-3.5" /> .csv</span>
+          <span className="flex items-center gap-1"><FileSpreadsheet className="h-3.5 w-3.5" /> .xlsx</span>
+        </div>
+      </div>
+
+      {/* Configure step */}
+      {phase === "configuring" && files.length > 0 && (
+        <div className="rounded-xl border bg-card p-5 shadow-soft">
+          <div className="mb-4 flex flex-wrap gap-2">
+            {files.map((f) => (
+              <Badge key={f.name} variant="secondary">{f.name}</Badge>
+            ))}
+          </div>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div className="space-y-1.5 sm:col-span-3">
+              <label className="text-sm font-medium">Snapshot label</label>
+              <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. May 2024" />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">Range start (optional)</label>
+              <Input type="date" value={rangeStart} onChange={(e) => setRangeStart(e.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium">Range end (optional)</label>
+              <Input type="date" value={rangeEnd} onChange={(e) => setRangeEnd(e.target.value)} />
+            </div>
+            <div className="flex items-end gap-2">
+              <Button onClick={runImport} className="flex-1">Import snapshot</Button>
+              <Button variant="ghost" onClick={() => { resetForm(); setPhase("idle"); }}>Cancel</Button>
+            </div>
+          </div>
+          <p className="mt-3 text-xs text-muted-foreground">
+            Dates are auto-detected from a Dates table when present; the range fields are an override.
+          </p>
+        </div>
+      )}
+
+      {/* Progress */}
+      {phase === "running" && (
+        <div className="rounded-xl border bg-card p-5 shadow-soft">
+          <div className="mb-2 flex items-center justify-between text-sm">
+            <span className="font-medium">Importing…</span>
+            <span className="text-muted-foreground">{pct}%</span>
+          </div>
+          <Progress value={pct} />
+          <p className="mt-2 text-xs text-muted-foreground">{progressMsg}</p>
+        </div>
+      )}
+
+      {/* Result banners */}
+      {phase === "done" && (
+        <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
+          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
+          <div>
+            <p className="font-medium">Import complete</p>
+            <p className="text-emerald-700">{summary}</p>
+            <button className="mt-1 font-medium underline" onClick={() => setView("today")}>
+              Go to Today's Focus →
+            </button>
+          </div>
+        </div>
+      )}
+      {phase === "error" && (
+        <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+          <div>
+            <p className="font-medium">Import problem</p>
+            <p className="text-red-700">{error}</p>
+          </div>
+        </div>
+      )}
+
+      {/* Snapshot list */}
+      <div>
+        <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+          Snapshots in this project
+        </h2>
+        {snapshots.length === 0 ? (
+          <EmptyState
+            icon={Database}
+            title="No snapshots yet"
+            description="Import a GSC export above, or load the sample data to explore the app."
+          />
+        ) : (
+          <div className="space-y-2">
+            {snapshots.map((s) => (
+              <div key={s.id} className="flex items-center justify-between gap-4 rounded-xl border bg-card p-4 shadow-soft">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate font-medium">{s.label}</span>
+                    <Badge variant="muted">{sourceLabel(s.sourceType)}</Badge>
+                  </div>
+                  <div className="mt-0.5 text-xs text-muted-foreground">
+                    {s.rangeStart ? `${s.rangeStart} → ${s.rangeEnd}` : "no date range"} ·{" "}
+                    {fmtInt(s.tables.queries)} queries · {fmtInt(s.tables.pages)} pages · {fmtInt(s.tables.dates)} days
+                  </div>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="text-muted-foreground hover:text-destructive"
+                  onClick={async () => {
+                    if (confirm(`Delete snapshot "${s.label}"? This removes its rows.`)) {
+                      await deleteSnapshot(s.id);
+                      if (activeSnapshotId === s.id) {
+                        const rest = snapshots.filter((x) => x.id !== s.id);
+                        setActiveSnapshotId(rest[0]?.id ?? null);
+                      }
+                    }
+                  }}
+                >
+                  <Trash2 className="h-4 w-4" />
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
