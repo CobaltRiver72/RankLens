@@ -9,11 +9,12 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { ListChecks, Check, Tag as TagIcon, X } from "lucide-react";
+import { ListChecks, Check, Tag as TagIcon, X, Ban } from "lucide-react";
 import { db, uid, type QueryRow } from "@/lib/db";
 import { computeOpp } from "@/lib/engine/opportunities";
 import { addToGamePlan } from "@/lib/gameplan";
-import { useTrend, useRelatedPages, useRelatedKeywords } from "@/lib/useData";
+import { addExcludedPages } from "@/lib/exclude";
+import { useTrend, useRelatedPages, useRelatedKeywords, useExclusion } from "@/lib/useData";
 import { useDetail } from "@/store/detail";
 import { useAppState } from "@/store/appState";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -44,7 +45,11 @@ export function DetailDrawer() {
   const trend = useTrend(projectId, kind, value);
   const relatedPages = useRelatedPages(activeSnapshotId, isKeyword ? value : null);
   const relatedKeywords = useRelatedKeywords(activeSnapshotId, isKeyword ? null : value);
-  const relation = isKeyword ? relatedPages : relatedKeywords;
+  const { isExcluded } = useExclusion(projectId, activeSnapshotId);
+  const relationRaw = isKeyword ? relatedPages : relatedKeywords;
+  const relation = isKeyword
+    ? { ...relationRaw, items: relationRaw.items.filter((it) => !isExcluded(it.value)) }
+    : relationRaw;
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
 
   // Active-snapshot row (for enrichment + opportunity).
@@ -283,7 +288,19 @@ export function DetailDrawer() {
             </div>
 
             {/* Footer */}
-            <div className="border-t p-4">
+            <div className="space-y-2 border-t p-4">
+              {!isKeyword && value && (
+                <Button
+                  variant="outline"
+                  className="w-full text-destructive hover:bg-destructive/10"
+                  onClick={() => {
+                    if (projectId && value) void addExcludedPages(projectId, [value]);
+                    close();
+                  }}
+                >
+                  <Ban className="h-4 w-4" /> Exclude this page (spam)
+                </Button>
+              )}
               {planItem ? (
                 <Button variant="outline" className="w-full" onClick={() => { close(); setView("gameplan"); }}>
                   <Check className="h-4 w-4 text-emerald-600" /> In Game Plan — view

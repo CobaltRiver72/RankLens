@@ -23,6 +23,9 @@ export interface Project {
   brandTerms?: string[];
   serviceTerms?: string[];
   cities?: string[];
+  // Spam/unwanted URL exclusions (non-destructive; hide from all views).
+  excludedPages?: string[]; // exact page URLs
+  excludedPatterns?: string[]; // substring patterns, e.g. "/commodity/"
 }
 
 export interface Snapshot {

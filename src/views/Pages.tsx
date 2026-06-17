@@ -1,8 +1,8 @@
 import * as React from "react";
-import { FileText, Upload } from "lucide-react";
+import { FileText, Upload, Ban } from "lucide-react";
 import type { ScoredPage } from "@/lib/engine/opportunities";
 import { PRESETS, PAGE_PRESET_KEYS } from "@/lib/engine/opportunities";
-import { useProjectSnapshots, resolveCompareId, useScoredPages, useAllProjectPages } from "@/lib/useData";
+import { useProjectSnapshots, resolveCompareId, useScoredPages, useAllProjectPages, useExclusion } from "@/lib/useData";
 import { useAppState } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
@@ -10,8 +10,9 @@ import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/DataTable";
 import { PresetChips } from "@/components/PresetChips";
 import { ScopeToggle, type Scope } from "@/components/ScopeToggle";
+import { ExclusionManager } from "@/components/ExclusionManager";
 import { FillView } from "@/components/ViewContainer";
-import { pageSearchText } from "@/lib/utils";
+import { pageSearchText, fmtInt } from "@/lib/utils";
 import { pageColumns } from "./columns";
 import { useDetail } from "@/store/detail";
 
@@ -23,6 +24,7 @@ export function Pages() {
   const [search, setSearch] = React.useState(saved.search ?? "");
   const [preset, setPreset] = React.useState<string | null>(saved.preset ?? null);
   const [scope, setScope] = React.useState<Scope>(saved.scope ?? "active");
+  const [excludeOpen, setExcludeOpen] = React.useState(false);
 
   React.useEffect(() => {
     setFilter("pages", { preset, search, scope });
@@ -32,7 +34,10 @@ export function Pages() {
   const compareId = resolveCompareId(snapshots, activeSnapshotId, compareSnapshotId);
   const activeScored = useScoredPages(activeSnapshotId, compareId);
   const allScored = useAllProjectPages(scope === "all" ? projectId : null);
-  const scored = scope === "all" ? allScored : activeScored;
+  const rawScored = scope === "all" ? allScored : activeScored;
+  const { isExcluded } = useExclusion(projectId, activeSnapshotId);
+  const scored = React.useMemo(() => rawScored.filter((p) => !isExcluded(p.page)), [rawScored, isExcluded]);
+  const hidden = rawScored.length - scored.length;
 
   React.useEffect(() => {
     const p = consumeNavPayload();
@@ -75,11 +80,19 @@ export function Pages() {
       <PageHeader
         title="Pages"
         subtitle={
-          scope === "all"
-            ? `${scored.length.toLocaleString()} unique pages across all ${snapshots.length} snapshot${snapshots.length === 1 ? "" : "s"} — newest metrics shown.`
-            : `${scored.length.toLocaleString()} pages in this snapshot. Ranked by opportunity — presets, search, filters. Click a row for detail.`
+          (scope === "all"
+            ? `${scored.length.toLocaleString()} unique pages across all ${snapshots.length} snapshot${snapshots.length === 1 ? "" : "s"}.`
+            : `${scored.length.toLocaleString()} pages in this snapshot.`) +
+          (hidden > 0 ? ` ${fmtInt(hidden)} hidden by exclusions.` : " Click a row for detail.")
         }
-        actions={<ScopeToggle value={scope} onChange={setScope} disabled={snapshots.length < 2} />}
+        actions={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setExcludeOpen(true)}>
+              <Ban className="h-4 w-4" /> Exclude{hidden > 0 ? ` (${fmtInt(hidden)})` : ""}
+            </Button>
+            <ScopeToggle value={scope} onChange={setScope} disabled={snapshots.length < 2} />
+          </>
+        }
       />
       <div className="min-h-0 flex-1">
         <DataTable<ScoredPage>
@@ -96,6 +109,13 @@ export function Pages() {
           onRowClick={(r) => open({ kind: "page", value: r.page })}
         />
       </div>
+      <ExclusionManager
+        projectId={projectId}
+        open={excludeOpen}
+        onOpenChange={setExcludeOpen}
+        allPageUrls={rawScored.map((p) => p.page)}
+        initialPattern={search}
+      />
     </FillView>
   );
 }

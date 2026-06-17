@@ -2,7 +2,7 @@ import * as React from "react";
 import { Search, Upload } from "lucide-react";
 import type { ScoredQuery } from "@/lib/engine/opportunities";
 import { PRESETS, KEYWORD_PRESET_KEYS } from "@/lib/engine/opportunities";
-import { useProjectSnapshots, resolveCompareId, useScoredQueries, useAllProjectQueries } from "@/lib/useData";
+import { useProjectSnapshots, resolveCompareId, useScoredQueries, useAllProjectQueries, useExclusion } from "@/lib/useData";
 import { useAppState } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
@@ -31,7 +31,9 @@ export function Keywords() {
   const compareId = resolveCompareId(snapshots, activeSnapshotId, compareSnapshotId);
   const activeScored = useScoredQueries(activeSnapshotId, compareId);
   const allScored = useAllProjectQueries(scope === "all" ? projectId : null);
-  const scored = scope === "all" ? allScored : activeScored;
+  const rawScored = scope === "all" ? allScored : activeScored;
+  const { isExcludedQuery } = useExclusion(projectId, activeSnapshotId);
+  const scored = React.useMemo(() => rawScored.filter((q) => !isExcludedQuery(q.query)), [rawScored, isExcludedQuery]);
   const activeSnap = snapshots.find((s) => s.id === activeSnapshotId);
 
   React.useEffect(() => {

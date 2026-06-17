@@ -4,7 +4,7 @@ import { MapPin, Upload } from "lucide-react";
 import { db } from "@/lib/db";
 import { coreService } from "@/lib/engine/enrich";
 import type { ScoredQuery } from "@/lib/engine/opportunities";
-import { useProjectSnapshots, resolveCompareId, useScoredQueries } from "@/lib/useData";
+import { useProjectSnapshots, resolveCompareId, useScoredQueries, useExclusion } from "@/lib/useData";
 import { useAppState } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
@@ -35,8 +35,12 @@ export function Locations() {
   const scored = useScoredQueries(activeSnapshotId, compareId);
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
   const cityRules = project?.cities ?? [];
+  const { isExcludedQuery } = useExclusion(projectId, activeSnapshotId);
 
-  const located = React.useMemo(() => scored.filter((q) => q.geo), [scored]);
+  const located = React.useMemo(
+    () => scored.filter((q) => q.geo && !isExcludedQuery(q.query)),
+    [scored, isExcludedQuery],
+  );
 
   const cities = React.useMemo(() => {
     const m = new Map<string, CityAgg>();

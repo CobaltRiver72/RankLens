@@ -2,6 +2,8 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db, type Snapshot, type GamePlanKind } from "@/lib/db";
 import { rankStrings } from "@/lib/engine/search";
 import { pageSearchText } from "@/lib/utils";
+import { makeExcluder } from "@/lib/exclude";
+import * as React from "react";
 import {
   scoreQueries,
   scorePages,
@@ -15,6 +17,48 @@ import {
 
 function sortKey(s: Snapshot): number {
   return s.rangeEnd ? Date.parse(s.rangeEnd) : s.importedAt;
+}
+
+export interface Exclusion {
+  isExcluded: (url: string) => boolean;
+  isExcludedQuery: (query: string) => boolean;
+  active: boolean;
+}
+
+/**
+ * Project URL exclusions: hides excluded pages and any keyword whose every
+ * associated page (via query×page) is excluded. Persistent across syncs.
+ */
+export function useExclusion(projectId: string | null, snapshotId: string | null): Exclusion {
+  const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  const ex = makeExcluder(project);
+  const sig = `${(project?.excludedPatterns ?? []).join("|")}__${(project?.excludedPages ?? []).join("|")}`;
+
+  const qp = useLiveQuery(
+    () => (snapshotId && ex.active ? db.queryPageRow.where("snapshotId").equals(snapshotId).toArray() : []),
+    [snapshotId, sig],
+  );
+
+  const excludedQueries = React.useMemo(() => {
+    const set = new Set<string>();
+    if (!ex.active || !qp || qp.length === 0) return set;
+    const byQuery = new Map<string, { total: number; excl: number }>();
+    for (const r of qp) {
+      const e = byQuery.get(r.query) ?? { total: 0, excl: 0 };
+      e.total += 1;
+      if (ex.isExcluded(r.page)) e.excl += 1;
+      byQuery.set(r.query, e);
+    }
+    for (const [q, c] of byQuery) if (c.total > 0 && c.excl === c.total) set.add(q);
+    return set;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qp, sig]);
+
+  return {
+    isExcluded: ex.isExcluded,
+    isExcludedQuery: (q: string) => excludedQueries.has(q),
+    active: ex.active,
+  };
 }
 
 export function useProjectSnapshots(projectId: string | null): Snapshot[] {
