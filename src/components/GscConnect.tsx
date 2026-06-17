@@ -10,6 +10,7 @@ import { useAppState } from "@/store/appState";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
+import { PropertyPicker } from "@/components/PropertyPicker";
 import { fmtInt } from "@/lib/utils";
 
 function isoDaysAgo(n: number): string {
@@ -50,10 +51,12 @@ export function GscConnect() {
         }
         const list = await fetchSites();
         setSites(list);
+        // Restore the project's saved property; otherwise require an explicit
+        // choice (never auto-pick — with 60+ properties that would be wrong).
         setSite((prev) => {
           if (prev && list.some((s) => s.siteUrl === prev)) return prev;
           if (project?.gscProperty && list.some((s) => s.siteUrl === project.gscProperty)) return project.gscProperty;
-          return list[0]?.siteUrl ?? "";
+          return "";
         });
         setPhase("ready");
       } catch (e) {
@@ -185,20 +188,19 @@ export function GscConnect() {
           )}
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             <label className="space-y-1 sm:col-span-2">
-              <span className="text-xs text-muted-foreground">Property</span>
-              <select
+              <span className="flex items-center justify-between text-xs text-muted-foreground">
+                Property
+                {sites.length > 0 && <span>{sites.length} available</span>}
+              </span>
+              <PropertyPicker
                 value={site}
-                onChange={(e) => setSite(e.target.value)}
-                className="h-9 w-full rounded-md border border-input bg-card px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                {sites.length === 0 && <option value="">No verified properties found</option>}
-                {sites.map((s) => (
-                  <option key={s.siteUrl} value={s.siteUrl}>
-                    {s.siteUrl}
-                  </option>
-                ))}
-              </select>
-              {sites.some((s) => s.siteUrl.startsWith("sc-domain:")) && !site.startsWith("sc-domain:") && (
+                options={sites}
+                onChange={(v) => {
+                  setSite(v);
+                  if (project) void setGscProperty(project.id, v);
+                }}
+              />
+              {sites.some((s) => s.siteUrl.startsWith("sc-domain:")) && site !== "" && !site.startsWith("sc-domain:") && (
                 <span className="text-[11px] text-amber-700">
                   Tip: a <span className="font-medium">Domain property (sc-domain:…)</span> includes www/http variants
                   and usually returns more pages than this URL-prefix property.
