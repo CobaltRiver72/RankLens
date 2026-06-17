@@ -1,6 +1,7 @@
 import type { Project } from "@/lib/db";
 import { writeParsedSnapshot, type ImportResult } from "@/lib/import/importer";
-import { deriveBrandTerms, makeBrandMatcher, enrichQuery } from "@/lib/engine/enrich";
+import { makeBrandMatcher, enrichQuery } from "@/lib/engine/enrich";
+import { rulesFor } from "@/lib/rules";
 import type { ParsedImport, ParsedQuery, ParsedPage, ParsedDate, ParsedQueryPage } from "@/lib/worker/messages";
 import { queryAll, type SaRow } from "./api";
 
@@ -25,7 +26,8 @@ const k1 = (r: SaRow) => r.keys?.[1] ?? "";
  */
 export async function syncGsc(opts: SyncOptions): Promise<ImportResult> {
   const { siteUrl, startDate, endDate, coverage, onProgress } = opts;
-  const isBranded = makeBrandMatcher(deriveBrandTerms(opts.project.name, opts.project.client));
+  const rules = rulesFor(opts.project);
+  const isBranded = makeBrandMatcher(rules.brandTerms);
 
   onProgress?.(8, "Fetching daily totals…");
   const dateRows: ParsedDate[] = (await queryAll(siteUrl, { startDate, endDate, dimensions: ["date"] })).map((r) => ({
@@ -45,7 +47,7 @@ export async function syncGsc(opts: SyncOptions): Promise<ImportResult> {
   ).map((r) => {
     const query = k0(r);
     const branded = isBranded(query);
-    const e = enrichQuery(query, branded);
+    const e = enrichQuery(query, branded, { cities: rules.cities, services: rules.services });
     return {
       query,
       clicks: r.clicks,

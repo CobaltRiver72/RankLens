@@ -19,6 +19,10 @@ export interface Project {
   updatedAt: number;
   /** Selected GSC property (siteUrl) for the API source. */
   gscProperty?: string;
+  // Editable enrichment rules (override auto-derived defaults).
+  brandTerms?: string[];
+  serviceTerms?: string[];
+  cities?: string[];
 }
 
 export interface Snapshot {

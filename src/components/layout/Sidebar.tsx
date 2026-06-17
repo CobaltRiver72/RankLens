@@ -12,6 +12,7 @@ import {
   Check,
   Pencil,
   Trash2,
+  Tags,
 } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db } from "@/lib/db";
@@ -19,6 +20,7 @@ import { useAppState, type ViewKey } from "@/store/appState";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { RenameProjectDialog, DeleteProjectDialog } from "@/components/ProjectDialogs";
+import { EnrichmentRulesDialog } from "@/components/EnrichmentRulesDialog";
 
 const NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "today", label: "Today's Focus", icon: LayoutDashboard },
@@ -35,6 +37,7 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
   const active = projects.find((p) => p.id === projectId);
   const [renameOpen, setRenameOpen] = React.useState(false);
   const [deleteOpen, setDeleteOpen] = React.useState(false);
+  const [rulesOpen, setRulesOpen] = React.useState(false);
 
   return (
     <aside className="flex h-full w-60 flex-col border-r bg-card/60">
@@ -91,6 +94,12 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
                     <Pencil className="h-4 w-4" /> Rename project
                   </DropdownMenu.Item>
                   <DropdownMenu.Item
+                    onSelect={() => setRulesOpen(true)}
+                    className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent"
+                  >
+                    <Tags className="h-4 w-4" /> Enrichment rules
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item
                     onSelect={() => setDeleteOpen(true)}
                     className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm text-destructive outline-none hover:bg-destructive/10"
                   >
@@ -133,6 +142,7 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
 
       <RenameProjectDialog project={active} open={renameOpen} onOpenChange={setRenameOpen} />
       <DeleteProjectDialog project={active} open={deleteOpen} onOpenChange={setDeleteOpen} />
+      <EnrichmentRulesDialog project={active} open={rulesOpen} onOpenChange={setRulesOpen} />
     </aside>
   );
 }

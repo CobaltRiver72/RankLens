@@ -5,6 +5,8 @@ export interface ImportOptions {
   projectId: string;
   files: File[] | InputFile[];
   brandTerms: string[];
+  cities?: string[];
+  services?: string[];
   label: string;
   sourceType: SourceType;
   rangeStart?: string;
@@ -34,7 +36,7 @@ async function toInputFiles(files: File[] | InputFile[]): Promise<InputFile[]> {
 
 function parseInWorker(
   files: InputFile[],
-  brandTerms: string[],
+  rules: { brandTerms: string[]; cities: string[]; services: string[] },
   normalizeUrls: boolean,
   onProgress?: (pct: number, m: string) => void,
 ): Promise<ParsedImport> {
@@ -55,7 +57,14 @@ function parseInWorker(
       worker.terminate();
       reject(new Error(e.message || "Worker failed"));
     };
-    const req: WorkerRequest = { type: "parse", files, brandTerms, normalizeUrls };
+    const req: WorkerRequest = {
+      type: "parse",
+      files,
+      brandTerms: rules.brandTerms,
+      cities: rules.cities,
+      services: rules.services,
+      normalizeUrls,
+    };
     worker.postMessage(req, files.map((f) => f.buffer));
   });
 }
@@ -70,7 +79,12 @@ async function bulkInsert<T>(table: { bulkAdd: (items: T[]) => Promise<unknown> 
 export async function importFiles(opts: ImportOptions): Promise<ImportResult> {
   const inputs = await toInputFiles(opts.files);
   const normalizeUrls = opts.normalizeUrls ?? true;
-  const parsed = await parseInWorker(inputs, opts.brandTerms, normalizeUrls, opts.onProgress);
+  const parsed = await parseInWorker(
+    inputs,
+    { brandTerms: opts.brandTerms, cities: opts.cities ?? [], services: opts.services ?? [] },
+    normalizeUrls,
+    opts.onProgress,
+  );
 
   opts.onProgress?.(96, "Saving to local database…");
   const result = await writeParsedSnapshot(

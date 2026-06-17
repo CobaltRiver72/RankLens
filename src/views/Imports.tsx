@@ -2,7 +2,7 @@ import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Upload, FileSpreadsheet, FileArchive, FileText, Trash2, Sparkles, CheckCircle2, AlertCircle, Database } from "lucide-react";
 import { db, type SourceType } from "@/lib/db";
-import { deriveBrandTerms } from "@/lib/engine/enrich";
+import { rulesFor } from "@/lib/rules";
 import { importFiles, deleteSnapshot } from "@/lib/import/importer";
 import { loadSampleData } from "@/lib/import/sampleData";
 import { useAppState } from "@/store/appState";
@@ -75,11 +75,13 @@ export function Imports() {
     setError("");
     try {
       const project = await db.project.get(projectId);
-      const brandTerms = deriveBrandTerms(project?.name, project?.client);
+      const rules = rulesFor(project);
       const res = await importFiles({
         projectId,
         files,
-        brandTerms,
+        brandTerms: rules.brandTerms,
+        cities: rules.cities,
+        services: rules.services,
         label: label.trim() || "Untitled import",
         sourceType: detectSource(files),
         rangeStart: rangeStart || undefined,

@@ -71,6 +71,8 @@ export type WorkerRequest = {
   type: "parse";
   files: InputFile[];
   brandTerms: string[];
+  cities: string[];
+  services: string[];
   normalizeUrls: boolean;
 };
 

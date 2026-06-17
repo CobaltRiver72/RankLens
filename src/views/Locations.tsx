@@ -1,5 +1,7 @@
 import * as React from "react";
+import { useLiveQuery } from "dexie-react-hooks";
 import { MapPin, Upload } from "lucide-react";
+import { db } from "@/lib/db";
 import { coreService } from "@/lib/engine/enrich";
 import type { ScoredQuery } from "@/lib/engine/opportunities";
 import { useProjectSnapshots, resolveCompareId, useScoredQueries } from "@/lib/useData";
@@ -31,6 +33,8 @@ export function Locations() {
   const snapshots = useProjectSnapshots(projectId);
   const compareId = resolveCompareId(snapshots, activeSnapshotId, compareSnapshotId);
   const scored = useScoredQueries(activeSnapshotId, compareId);
+  const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  const cityRules = project?.cities ?? [];
 
   const located = React.useMemo(() => scored.filter((q) => q.geo), [scored]);
 
@@ -57,7 +61,7 @@ export function Locations() {
     const cityImpr = new Map<string, number>();
     const cell = new Map<string, { pos: number; clicks: number; q: ScoredQuery }>(); // key `${svc}|||${city}`
     for (const q of located) {
-      const svc = coreService(q.query);
+      const svc = coreService(q.query, cityRules);
       const city = q.geo!;
       svcImpr.set(svc, (svcImpr.get(svc) ?? 0) + q.impressions);
       cityImpr.set(city, (cityImpr.get(city) ?? 0) + q.impressions);
@@ -68,7 +72,8 @@ export function Locations() {
     const topServices = [...svcImpr.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map((e) => e[0]);
     const topCities = [...cityImpr.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map((e) => e[0]);
     return { topServices, topCities, cell };
-  }, [located]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [located, cityRules.join(",")]);
 
   if (!activeSnapshotId) {
     return (
