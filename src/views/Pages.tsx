@@ -2,13 +2,14 @@ import * as React from "react";
 import { FileText, Upload } from "lucide-react";
 import type { ScoredPage } from "@/lib/engine/opportunities";
 import { PRESETS, PAGE_PRESET_KEYS } from "@/lib/engine/opportunities";
-import { useProjectSnapshots, resolveCompareId, useScoredPages } from "@/lib/useData";
+import { useProjectSnapshots, resolveCompareId, useScoredPages, useAllProjectPages } from "@/lib/useData";
 import { useAppState } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/DataTable";
 import { PresetChips } from "@/components/PresetChips";
+import { ScopeToggle, type Scope } from "@/components/ScopeToggle";
 import { FillView } from "@/components/ViewContainer";
 import { pageSearchText } from "@/lib/utils";
 import { pageColumns } from "./columns";
@@ -18,17 +19,20 @@ export function Pages() {
   const { projectId, activeSnapshotId, compareSnapshotId, setView, consumeNavPayload, filters, setFilter } =
     useAppState();
   const { open } = useDetail();
-  const saved = (filters.pages as { preset?: string | null; search?: string } | undefined) ?? {};
+  const saved = (filters.pages as { preset?: string | null; search?: string; scope?: Scope } | undefined) ?? {};
   const [search, setSearch] = React.useState(saved.search ?? "");
   const [preset, setPreset] = React.useState<string | null>(saved.preset ?? null);
+  const [scope, setScope] = React.useState<Scope>(saved.scope ?? "active");
 
   React.useEffect(() => {
-    setFilter("pages", { preset, search });
-  }, [preset, search, setFilter]);
+    setFilter("pages", { preset, search, scope });
+  }, [preset, search, scope, setFilter]);
 
   const snapshots = useProjectSnapshots(projectId);
   const compareId = resolveCompareId(snapshots, activeSnapshotId, compareSnapshotId);
-  const scored = useScoredPages(activeSnapshotId, compareId);
+  const activeScored = useScoredPages(activeSnapshotId, compareId);
+  const allScored = useAllProjectPages(scope === "all" ? projectId : null);
+  const scored = scope === "all" ? allScored : activeScored;
 
   React.useEffect(() => {
     const p = consumeNavPayload();
@@ -70,7 +74,12 @@ export function Pages() {
     <FillView>
       <PageHeader
         title="Pages"
-        subtitle="Ranked by opportunity. Presets, search, regex, multi-sort, and column filters. Click a row for detail."
+        subtitle={
+          scope === "all"
+            ? `Every unique page across all ${snapshots.length} snapshot${snapshots.length === 1 ? "" : "s"} in this project — newest metrics shown.`
+            : "Ranked by opportunity. Presets, search, regex, multi-sort, and column filters. Click a row for detail."
+        }
+        actions={<ScopeToggle value={scope} onChange={setScope} disabled={snapshots.length < 2} />}
       />
       <div className="min-h-0 flex-1">
         <DataTable<ScoredPage>

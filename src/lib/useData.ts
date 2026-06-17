@@ -6,6 +6,7 @@ import {
   scoreQueries,
   scorePages,
   attachMomentum,
+  computeOpp,
   totalsFrom,
   type ScoredQuery,
   type ScoredPage,
@@ -66,6 +67,62 @@ export function useScoredPages(activeId: string | null, compareId: string | null
   const scored = scorePages(rows);
   if (!prev || prev.length === 0) return scored;
   return attachMomentum(scored, (r) => r.page, prev, (p) => p.page);
+}
+
+/**
+ * Every UNIQUE keyword across all of a project's snapshots — the complete
+ * keyword list in the database. Deduped by query, keeping the newest snapshot's
+ * metrics, with a count of how many snapshots each appears in.
+ */
+export function useAllProjectQueries(projectId: string | null): ScoredQuery[] {
+  return (
+    useLiveQuery(async () => {
+      if (!projectId) return [];
+      const snaps = await db.snapshot.where("projectId").equals(projectId).toArray();
+      const order = new Map(snaps.map((s) => [s.id, s.rangeEnd ? Date.parse(s.rangeEnd) : s.importedAt]));
+      const rows = await db.queryRow.where("projectId").equals(projectId).toArray();
+      const byQuery = new Map<string, { row: (typeof rows)[number]; rank: number; count: number }>();
+      for (const r of rows) {
+        const rank = order.get(r.snapshotId) ?? 0;
+        const cur = byQuery.get(r.query);
+        if (!cur) byQuery.set(r.query, { row: r, rank, count: 1 });
+        else {
+          cur.count += 1;
+          if (rank >= cur.rank) {
+            cur.row = r;
+            cur.rank = rank;
+          }
+        }
+      }
+      return [...byQuery.values()].map(({ row, count }) => ({ ...row, ...computeOpp(row), seenIn: count }));
+    }, [projectId]) ?? []
+  );
+}
+
+/** Every UNIQUE page across all of a project's snapshots (newest metrics + count). */
+export function useAllProjectPages(projectId: string | null): ScoredPage[] {
+  return (
+    useLiveQuery(async () => {
+      if (!projectId) return [];
+      const snaps = await db.snapshot.where("projectId").equals(projectId).toArray();
+      const order = new Map(snaps.map((s) => [s.id, s.rangeEnd ? Date.parse(s.rangeEnd) : s.importedAt]));
+      const rows = await db.pageRow.where("projectId").equals(projectId).toArray();
+      const byPage = new Map<string, { row: (typeof rows)[number]; rank: number; count: number }>();
+      for (const r of rows) {
+        const rank = order.get(r.snapshotId) ?? 0;
+        const cur = byPage.get(r.page);
+        if (!cur) byPage.set(r.page, { row: r, rank, count: 1 });
+        else {
+          cur.count += 1;
+          if (rank >= cur.rank) {
+            cur.row = r;
+            cur.rank = rank;
+          }
+        }
+      }
+      return [...byPage.values()].map(({ row, count }) => ({ ...row, ...computeOpp(row), seenIn: count }));
+    }, [projectId]) ?? []
+  );
 }
 
 export interface TrendPoint {

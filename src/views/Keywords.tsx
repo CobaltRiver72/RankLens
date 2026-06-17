@@ -2,13 +2,14 @@ import * as React from "react";
 import { Search, Upload } from "lucide-react";
 import type { ScoredQuery } from "@/lib/engine/opportunities";
 import { PRESETS, KEYWORD_PRESET_KEYS } from "@/lib/engine/opportunities";
-import { useProjectSnapshots, resolveCompareId, useScoredQueries } from "@/lib/useData";
+import { useProjectSnapshots, resolveCompareId, useScoredQueries, useAllProjectQueries } from "@/lib/useData";
 import { useAppState } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/DataTable";
 import { PresetChips } from "@/components/PresetChips";
+import { ScopeToggle, type Scope } from "@/components/ScopeToggle";
 import { FillView } from "@/components/ViewContainer";
 import { keywordColumns } from "./columns";
 import { useDetail } from "@/store/detail";
@@ -17,17 +18,20 @@ export function Keywords() {
   const { projectId, activeSnapshotId, compareSnapshotId, setView, consumeNavPayload, filters, setFilter } =
     useAppState();
   const { open } = useDetail();
-  const saved = (filters.keywords as { preset?: string | null; search?: string } | undefined) ?? {};
+  const saved = (filters.keywords as { preset?: string | null; search?: string; scope?: Scope } | undefined) ?? {};
   const [search, setSearch] = React.useState(saved.search ?? "");
   const [preset, setPreset] = React.useState<string | null>(saved.preset ?? null);
+  const [scope, setScope] = React.useState<Scope>(saved.scope ?? "active");
 
   React.useEffect(() => {
-    setFilter("keywords", { preset, search });
-  }, [preset, search, setFilter]);
+    setFilter("keywords", { preset, search, scope });
+  }, [preset, search, scope, setFilter]);
 
   const snapshots = useProjectSnapshots(projectId);
   const compareId = resolveCompareId(snapshots, activeSnapshotId, compareSnapshotId);
-  const scored = useScoredQueries(activeSnapshotId, compareId);
+  const activeScored = useScoredQueries(activeSnapshotId, compareId);
+  const allScored = useAllProjectQueries(scope === "all" ? projectId : null);
+  const scored = scope === "all" ? allScored : activeScored;
   const activeSnap = snapshots.find((s) => s.id === activeSnapshotId);
 
   React.useEffect(() => {
@@ -70,12 +74,18 @@ export function Keywords() {
     <FillView>
       <PageHeader
         title="Keywords"
-        subtitle="Ranked by opportunity. Use presets, search (typo-tolerant), regex, and column filters. Click a row for detail."
+        subtitle={
+          scope === "all"
+            ? `Every unique keyword across all ${snapshots.length} snapshot${snapshots.length === 1 ? "" : "s"} in this project — newest metrics shown.`
+            : "Ranked by opportunity. Use presets, search (typo-tolerant), regex, and column filters. Click a row for detail."
+        }
+        actions={<ScopeToggle value={scope} onChange={setScope} disabled={snapshots.length < 2} />}
       />
-      {activeSnap?.queriesCapped && (
+      {scope === "active" && activeSnap?.queriesCapped && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          Showing the top 1,000 queries — Google Search Console caps manual exports at 1,000 rows. The full set needs
-          the GSC API source (v2).
+          Showing the top 1,000 queries of this snapshot — Google Search Console caps manual exports at 1,000 rows.
+          Import more snapshots and switch to <span className="font-medium">All snapshots</span> to widen coverage, or
+          connect the GSC API (v2) for the full set.
         </div>
       )}
       <div className="min-h-0 flex-1">

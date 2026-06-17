@@ -133,6 +133,17 @@ const baseMetricColumns = [
     meta: { label: "Δ Position (vs compare)", align: "right", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ getValue }: { getValue: () => unknown }) => <DeltaPosition value={getValue() as number | undefined} />,
   },
+  {
+    id: "seenIn",
+    accessorKey: "seenIn",
+    header: "Snapshots",
+    size: 100,
+    meta: { label: "Seen in N snapshots", align: "right", defaultHidden: true } satisfies ColumnMetaRL,
+    cell: ({ getValue }: { getValue: () => unknown }) => {
+      const v = getValue() as number | undefined;
+      return v == null ? <span className="text-muted-foreground">—</span> : <span className="tabular-nums">{v}</span>;
+    },
+  },
 ] as const;
 
 export const keywordColumns: ColumnDef<ScoredQuery, unknown>[] = [

@@ -25,6 +25,8 @@ export interface MomentumFields {
   prevPosition?: number;
   deltaClicks?: number; // current - previous
   deltaPosition?: number; // current - previous (negative = improved)
+  /** All-snapshots mode: how many snapshots this value appears in. */
+  seenIn?: number;
 }
 
 export function computeOpp(m: Metric): OppFields {
