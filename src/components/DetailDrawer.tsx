@@ -13,7 +13,7 @@ import { ListChecks, Check, Tag as TagIcon, X } from "lucide-react";
 import { db, uid, type QueryRow } from "@/lib/db";
 import { computeOpp } from "@/lib/engine/opportunities";
 import { addToGamePlan } from "@/lib/gameplan";
-import { useTrend } from "@/lib/useData";
+import { useTrend, useRelatedPages, useRelatedKeywords } from "@/lib/useData";
 import { useDetail } from "@/store/detail";
 import { useAppState } from "@/store/appState";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -31,7 +31,7 @@ const METRICS: { key: MetricKey; label: string; color: string }[] = [
 ];
 
 export function DetailDrawer() {
-  const { target, close } = useDetail();
+  const { target, close, open } = useDetail();
   const { projectId, activeSnapshotId, setView } = useAppState();
   const [metric, setMetric] = React.useState<MetricKey>("clicks");
   const [tagInput, setTagInput] = React.useState("");
@@ -41,6 +41,9 @@ export function DetailDrawer() {
   const isKeyword = kind === "keyword";
 
   const trend = useTrend(projectId, kind, value);
+  const relatedPages = useRelatedPages(activeSnapshotId, isKeyword ? value : null);
+  const relatedKeywords = useRelatedKeywords(activeSnapshotId, isKeyword ? null : value);
+  const relation = isKeyword ? relatedPages : relatedKeywords;
 
   // Active-snapshot row (for enrichment + opportunity).
   const activeRow = useLiveQuery(async () => {
@@ -188,6 +191,45 @@ export function DetailDrawer() {
                       />
                     </LineChart>
                   </ResponsiveContainer>
+                )}
+              </div>
+
+              {/* Related keyword <-> page */}
+              <div>
+                <div className="mb-2 flex items-center gap-2">
+                  <h3 className="text-sm font-semibold">
+                    {isKeyword ? "Pages ranking for this" : "Keywords this page ranks for"}
+                  </h3>
+                  <Badge variant={relation.real ? "success" : "muted"}>
+                    {relation.real ? "from GSC" : "inferred"}
+                  </Badge>
+                </div>
+                {relation.items.length === 0 ? (
+                  <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
+                    No confident match. A standard GSC export has no keyword↔page link — connect the GSC API (v2) for
+                    exact data.
+                  </p>
+                ) : (
+                  <div className="space-y-1">
+                    {relation.items.map((it) => (
+                      <button
+                        key={it.value}
+                        onClick={() => open({ kind: isKeyword ? "page" : "keyword", value: it.value })}
+                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent"
+                      >
+                        <span className="min-w-0 flex-1 truncate" title={it.value}>
+                          {isKeyword ? it.value.replace(/^https?:\/\/[^/]+/, "") || "/" : it.value}
+                        </span>
+                        <span className="shrink-0 text-xs text-muted-foreground">{fmtInt(it.clicks)} clk</span>
+                        <PositionBadge position={it.position} className="shrink-0" />
+                      </button>
+                    ))}
+                    {!relation.real && (
+                      <p className="px-2 pt-1 text-[11px] text-muted-foreground">
+                        Inferred from URL/text similarity — not from GSC.
+                      </p>
+                    )}
+                  </div>
                 )}
               </div>
 

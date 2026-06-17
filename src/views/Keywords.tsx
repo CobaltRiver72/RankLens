@@ -28,6 +28,7 @@ export function Keywords() {
   const snapshots = useProjectSnapshots(projectId);
   const compareId = resolveCompareId(snapshots, activeSnapshotId, compareSnapshotId);
   const scored = useScoredQueries(activeSnapshotId, compareId);
+  const activeSnap = snapshots.find((s) => s.id === activeSnapshotId);
 
   React.useEffect(() => {
     const p = consumeNavPayload();
@@ -71,6 +72,12 @@ export function Keywords() {
         title="Keywords"
         subtitle="Ranked by opportunity. Use presets, search (typo-tolerant), regex, and column filters. Click a row for detail."
       />
+      {activeSnap?.queriesCapped && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          Showing the top 1,000 queries — Google Search Console caps manual exports at 1,000 rows. The full set needs
+          the GSC API source (v2).
+        </div>
+      )}
       <div className="min-h-0 flex-1">
         <DataTable<ScoredQuery>
           data={data}

@@ -29,6 +29,11 @@ export interface Snapshot {
   sourceType: SourceType;
   /** Which GSC tables this snapshot actually contains. */
   tables: { queries: number; pages: number; dates: number; queryPages: number };
+  // Metadata parsed from the export (non-indexed; no schema bump needed).
+  searchType?: string;
+  filters?: string[];
+  queriesCapped?: boolean;
+  urlsNormalized?: boolean;
 }
 
 /** Enrichment fields are computed at import time and stored alongside the row. */

@@ -10,3 +10,6 @@ npm-debug.log*
 .env.*
 
 # dev test harnesses (run via: npx esbuild test/<f>.ts --bundle --platform=node --format=esm | node)
+
+# client data — never commit GSC exports
+*.zip

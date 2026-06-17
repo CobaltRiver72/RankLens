@@ -1,5 +1,7 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, type Snapshot, type GamePlanKind } from "@/lib/db";
+import { rankStrings } from "@/lib/engine/search";
+import { pageSearchText } from "@/lib/utils";
 import {
   scoreQueries,
   scorePages,
@@ -104,6 +106,83 @@ export function useTrend(projectId: string | null, kind: GamePlanKind, value: st
       }
       return points.sort((a, b) => a.sort - b.sort);
     }, [projectId, kind, value]) ?? []
+  );
+}
+
+export interface Relation {
+  value: string; // the related page url or query
+  clicks: number;
+  impressions: number;
+  position: number;
+}
+export interface RelationResult {
+  items: Relation[];
+  real: boolean; // true = from a query×page table; false = inferred by text similarity
+}
+
+const INFER_MIN_SCORE = 250;
+const INFER_LIMIT = 8;
+
+/** Pages a keyword likely ranks on — real query×page data if present, else inferred. */
+export function useRelatedPages(snapshotId: string | null, query: string | null): RelationResult {
+  return (
+    useLiveQuery(async () => {
+      if (!snapshotId || !query) return { items: [], real: false };
+      const joined = await db.queryPageRow
+        .where("snapshotId")
+        .equals(snapshotId)
+        .filter((r) => r.query === query)
+        .toArray();
+      if (joined.length > 0) {
+        return {
+          real: true,
+          items: joined
+            .sort((a, b) => b.clicks - a.clicks)
+            .map((r) => ({ value: r.page, clicks: r.clicks, impressions: r.impressions, position: r.position })),
+        };
+      }
+      const pages = await db.pageRow.where("snapshotId").equals(snapshotId).toArray();
+      const ranked = rankStrings(query, pages.map((p) => pageSearchText(p.page)))
+        .filter((r) => r.score >= INFER_MIN_SCORE)
+        .slice(0, INFER_LIMIT)
+        .map((r) => pages[r.index]);
+      return {
+        real: false,
+        items: ranked.map((p) => ({ value: p.page, clicks: p.clicks, impressions: p.impressions, position: p.position })),
+      };
+    }, [snapshotId, query]) ?? { items: [], real: false }
+  );
+}
+
+/** Keywords a page likely ranks for — real query×page data if present, else inferred. */
+export function useRelatedKeywords(snapshotId: string | null, page: string | null): RelationResult {
+  return (
+    useLiveQuery(async () => {
+      if (!snapshotId || !page) return { items: [], real: false };
+      const joined = await db.queryPageRow
+        .where("snapshotId")
+        .equals(snapshotId)
+        .filter((r) => r.page === page)
+        .toArray();
+      if (joined.length > 0) {
+        return {
+          real: true,
+          items: joined
+            .sort((a, b) => b.clicks - a.clicks)
+            .map((r) => ({ value: r.query, clicks: r.clicks, impressions: r.impressions, position: r.position })),
+        };
+      }
+      const queries = await db.queryRow.where("snapshotId").equals(snapshotId).toArray();
+      const slug = pageSearchText(page);
+      const ranked = rankStrings(slug, queries.map((q) => q.query))
+        .filter((r) => r.score >= INFER_MIN_SCORE)
+        .slice(0, INFER_LIMIT)
+        .map((r) => queries[r.index]);
+      return {
+        real: false,
+        items: ranked.map((q) => ({ value: q.query, clicks: q.clicks, impressions: q.impressions, position: q.position })),
+      };
+    }, [snapshotId, page]) ?? { items: [], real: false }
   );
 }
 

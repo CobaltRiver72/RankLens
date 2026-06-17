@@ -45,6 +45,12 @@ export interface DetectedTable {
   rows: number;
 }
 
+export interface ImportMeta {
+  searchType?: string;
+  filters?: string[]; // human-readable "key: value" lines from Filters.csv
+  queriesCapped?: boolean; // GSC manual export caps queries at 1000
+}
+
 export interface ParsedImport {
   queries: ParsedQuery[];
   pages: ParsedPage[];
@@ -53,6 +59,7 @@ export interface ParsedImport {
   detected: DetectedTable[];
   rangeStart?: string;
   rangeEnd?: string;
+  meta: ImportMeta;
 }
 
 export interface InputFile {
@@ -64,6 +71,7 @@ export type WorkerRequest = {
   type: "parse";
   files: InputFile[];
   brandTerms: string[];
+  normalizeUrls: boolean;
 };
 
 export type WorkerResponse =

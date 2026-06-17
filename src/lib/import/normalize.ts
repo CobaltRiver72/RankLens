@@ -79,6 +79,23 @@ export function coercePosition(raw: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+/**
+ * Normalize a page URL so the same page consolidates: unify scheme, drop "www.",
+ * strip query/tracking params and fragment, remove the trailing slash (except root).
+ * Falls back to the trimmed input if it isn't a parseable URL.
+ */
+export function normalizeUrl(raw: string): string {
+  const s = String(raw ?? "").trim();
+  try {
+    const u = new URL(s);
+    const host = u.hostname.toLowerCase().replace(/^www\./, "");
+    const path = u.pathname.replace(/\/+$/, "") || "/";
+    return `https://${host}${path}`;
+  } catch {
+    return s;
+  }
+}
+
 /** Best-effort normalize a date cell to yyyy-mm-dd. */
 export function coerceDate(raw: unknown): string {
   const s = String(raw ?? "").trim();

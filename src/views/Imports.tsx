@@ -42,6 +42,7 @@ export function Imports() {
   const [label, setLabel] = React.useState("");
   const [rangeStart, setRangeStart] = React.useState("");
   const [rangeEnd, setRangeEnd] = React.useState("");
+  const [normalizeUrls, setNormalizeUrls] = React.useState(true);
   const [pct, setPct] = React.useState(0);
   const [progressMsg, setProgressMsg] = React.useState("");
   const [error, setError] = React.useState("");
@@ -82,12 +83,14 @@ export function Imports() {
         sourceType: detectSource(files),
         rangeStart: rangeStart || undefined,
         rangeEnd: rangeEnd || undefined,
+        normalizeUrls,
         onProgress: (p, m) => {
           setPct(p);
           setProgressMsg(m);
         },
       });
-      const recognized = res.detected.filter((d) => d.type !== "unknown");
+      const stored = new Set(["queries", "pages", "dates", "queryPages"]);
+      const recognized = res.detected.filter((d) => stored.has(d.type) && d.rows > 0);
       setSummary(
         recognized.length
           ? recognized.map((d) => `${d.type} (${fmtInt(d.rows)})`).join(" · ")
@@ -210,6 +213,15 @@ export function Imports() {
               <Button variant="ghost" onClick={() => { resetForm(); setPhase("idle"); }}>Cancel</Button>
             </div>
           </div>
+          <label className="mt-3 flex cursor-pointer items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={normalizeUrls}
+              onChange={(e) => setNormalizeUrls(e.target.checked)}
+              className="h-4 w-4 rounded border-input accent-primary"
+            />
+            Consolidate URLs — merge www/non-www, drop tracking params &amp; trailing slashes
+          </label>
           <p className="mt-3 text-xs text-muted-foreground">
             Dates are auto-detected from a Dates table when present; the range fields are an override.
           </p>
@@ -267,13 +279,16 @@ export function Imports() {
             {snapshots.map((s) => (
               <div key={s.id} className="flex items-center justify-between gap-4 rounded-xl border bg-card p-4 shadow-soft">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="truncate font-medium">{s.label}</span>
                     <Badge variant="muted">{sourceLabel(s.sourceType)}</Badge>
+                    {s.searchType && <Badge variant="secondary">{s.searchType}</Badge>}
+                    {s.queriesCapped && <Badge variant="warning">top 1,000 (GSC cap)</Badge>}
                   </div>
                   <div className="mt-0.5 text-xs text-muted-foreground">
                     {s.rangeStart ? `${s.rangeStart} → ${s.rangeEnd}` : "no date range"} ·{" "}
                     {fmtInt(s.tables.queries)} queries · {fmtInt(s.tables.pages)} pages · {fmtInt(s.tables.dates)} days
+                    {s.urlsNormalized ? " · URLs consolidated" : ""}
                   </div>
                 </div>
                 <Button

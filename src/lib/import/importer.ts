@@ -9,6 +9,8 @@ export interface ImportOptions {
   sourceType: SourceType;
   rangeStart?: string;
   rangeEnd?: string;
+  /** Consolidate www/non-www + strip tracking params so the same page merges. */
+  normalizeUrls?: boolean;
   onProgress?: (pct: number, message: string) => void;
 }
 
@@ -30,7 +32,12 @@ async function toInputFiles(files: File[] | InputFile[]): Promise<InputFile[]> {
   return out;
 }
 
-function parseInWorker(files: InputFile[], brandTerms: string[], onProgress?: (pct: number, m: string) => void): Promise<ParsedImport> {
+function parseInWorker(
+  files: InputFile[],
+  brandTerms: string[],
+  normalizeUrls: boolean,
+  onProgress?: (pct: number, m: string) => void,
+): Promise<ParsedImport> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("../worker/parse.worker.ts", import.meta.url), { type: "module" });
     worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
@@ -48,7 +55,7 @@ function parseInWorker(files: InputFile[], brandTerms: string[], onProgress?: (p
       worker.terminate();
       reject(new Error(e.message || "Worker failed"));
     };
-    const req: WorkerRequest = { type: "parse", files, brandTerms };
+    const req: WorkerRequest = { type: "parse", files, brandTerms, normalizeUrls };
     worker.postMessage(req, files.map((f) => f.buffer));
   });
 }
@@ -62,7 +69,8 @@ async function bulkInsert<T>(table: { bulkAdd: (items: T[]) => Promise<unknown> 
 
 export async function importFiles(opts: ImportOptions): Promise<ImportResult> {
   const inputs = await toInputFiles(opts.files);
-  const parsed = await parseInWorker(inputs, opts.brandTerms, opts.onProgress);
+  const normalizeUrls = opts.normalizeUrls ?? true;
+  const parsed = await parseInWorker(inputs, opts.brandTerms, normalizeUrls, opts.onProgress);
 
   opts.onProgress?.(96, "Saving to local database…");
   const snapshotId = uid();
@@ -82,6 +90,10 @@ export async function importFiles(opts: ImportOptions): Promise<ImportResult> {
     importedAt: Date.now(),
     sourceType: opts.sourceType,
     tables: counts,
+    searchType: parsed.meta.searchType,
+    filters: parsed.meta.filters,
+    queriesCapped: parsed.meta.queriesCapped,
+    urlsNormalized: normalizeUrls,
   };
 
   const queryRows: QueryRow[] = parsed.queries.map((q) => ({
