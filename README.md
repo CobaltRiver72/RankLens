@@ -62,7 +62,9 @@ All seven phases are done: Scaffold · Import pipeline · Tables · Opportunity 
 
 ## Roadmap (v2)
 
-GSC API source (daily data + query×page → true cannibalization & per-keyword daily trends) · join crawl/Ahrefs data · client PDF report · dark mode.
+- **GSC API source** — get *all* keywords (beyond GSC's 1,000-row export cap) via the Search Analytics API, plus the real query×page join and per-keyword daily trends. Detailed plan: [`docs/GSC-API-Plan.md`](docs/GSC-API-Plan.md).
+- Countries / Devices / Search-Appearance breakdown views.
+- Join crawl/Ahrefs/Semrush data (incl. backlinks) via CSV import · client PDF report · dark mode.
 
 ## A note on `xlsx`
 
