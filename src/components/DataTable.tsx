@@ -12,11 +12,12 @@ import {
 } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { Search, Regex, SlidersHorizontal, Columns3, ArrowUp, ArrowDown, X, Check } from "lucide-react";
+import { Search, Regex, SlidersHorizontal, Columns3, ArrowUp, ArrowDown, X, Check, Download } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { cn, fmtInt } from "@/lib/utils";
 import { rankStrings } from "@/lib/engine/search";
+import { downloadCsv, type CsvColumn } from "@/lib/export";
 
 export interface ColumnMetaRL {
   label: string;
@@ -38,6 +39,8 @@ interface DataTableProps<T> {
   /** Controlled search text (e.g. from the command bar / deep links). */
   search?: string;
   onSearchChange?: (v: string) => void;
+  /** Base filename for CSV export of the current (filtered/sorted) rows. */
+  exportName?: string;
 }
 
 export function DataTable<T>({
@@ -51,6 +54,7 @@ export function DataTable<T>({
   rowHeight = 44,
   search: controlledSearch,
   onSearchChange,
+  exportName,
 }: DataTableProps<T>) {
   const [internalSearch, setInternalSearch] = React.useState("");
   const search = controlledSearch ?? internalSearch;
@@ -131,6 +135,14 @@ export function DataTable<T>({
 
   const anyFilterable = columns.some((c) => (c.meta as ColumnMetaRL | undefined)?.filterType);
 
+  function exportCsv() {
+    const cols: CsvColumn<(typeof rows)[number]>[] = visibleLeaf.map((c) => {
+      const meta = c.columnDef.meta as ColumnMetaRL | undefined;
+      return { key: c.id, label: meta?.label ?? c.id, value: (r) => r.getValue(c.id) };
+    });
+    downloadCsv(exportName ?? "ranklens-export", cols, rows);
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       {/* Toolbar */}
@@ -206,6 +218,10 @@ export function DataTable<T>({
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
+
+        <Button variant="outline" size="sm" onClick={exportCsv} title="Export current rows to CSV">
+          <Download className="h-4 w-4" /> Export
+        </Button>
       </div>
 
       {/* Status line */}

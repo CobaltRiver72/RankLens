@@ -74,6 +74,7 @@ export function Pages() {
           search={search}
           onSearchChange={setSearch}
           searchPlaceholder="Search pages…"
+          exportName="ranklens-pages"
           toolbarLeft={<PresetChips keys={PAGE_PRESET_KEYS} active={preset} onChange={setPreset} />}
           onRowClick={(r) => open({ kind: "page", value: r.page })}
         />

@@ -74,6 +74,7 @@ export function Keywords() {
           search={search}
           onSearchChange={setSearch}
           searchPlaceholder="Search keywords… (typo-tolerant)"
+          exportName="ranklens-keywords"
           toolbarLeft={<PresetChips keys={KEYWORD_PRESET_KEYS} active={preset} onChange={setPreset} />}
           onRowClick={(r) => open({ kind: "keyword", value: r.query })}
         />
