@@ -1,5 +1,6 @@
 import * as React from "react";
 import { db, uid, type Project } from "@/lib/db";
+import { deleteProjectData } from "@/lib/projects";
 
 export type ViewKey = "today" | "keywords" | "pages" | "gameplan" | "imports";
 
@@ -23,6 +24,7 @@ interface AppStateContextValue {
   setCompareSnapshotId: (id: string | null) => void;
   consumeNavPayload: () => NavPayload | null;
   createProject: (name: string, client?: string) => Promise<string>;
+  removeProject: (id: string) => Promise<void>;
   /** Persisted per-view UI state (e.g. table preset + search). */
   filters: Record<string, unknown>;
   setFilter: (key: string, value: unknown) => void;
@@ -143,6 +145,26 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     return project.id;
   }, []);
 
+  const removeProject = React.useCallback(
+    async (id: string) => {
+      await deleteProjectData(id);
+      const remaining = await db.project.toArray();
+      if (remaining.length > 0) {
+        remaining.sort((a, b) => b.updatedAt - a.updatedAt);
+        setProjectId(remaining[0].id); // also picks that project's latest snapshot
+      } else {
+        // Nothing left — recreate a fresh empty project so the app is never broken.
+        const now = Date.now();
+        const project: Project = { id: uid(), name: "My First Project", createdAt: now, updatedAt: now };
+        await db.project.add(project);
+        setProjectIdState(project.id);
+        setActiveSnapshotIdState(null);
+        setCompareSnapshotIdState(null);
+      }
+    },
+    [setProjectId],
+  );
+
   const value: AppStateContextValue = {
     ready,
     projectId,
@@ -156,6 +178,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     setCompareSnapshotId: setCompareSnapshotIdState,
     consumeNavPayload,
     createProject,
+    removeProject,
     filters,
     setFilter,
   };

@@ -1,4 +1,5 @@
 import { useLiveQuery } from "dexie-react-hooks";
+import * as React from "react";
 import {
   LayoutDashboard,
   Search,
@@ -8,12 +9,15 @@ import {
   Plus,
   ChevronsUpDown,
   Check,
+  Pencil,
+  Trash2,
 } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db } from "@/lib/db";
 import { useAppState, type ViewKey } from "@/store/appState";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { RenameProjectDialog, DeleteProjectDialog } from "@/components/ProjectDialogs";
 
 const NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "today", label: "Today's Focus", icon: LayoutDashboard },
@@ -27,6 +31,8 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
   const { projectId, view, setProjectId, setView } = useAppState();
   const projects = useLiveQuery(() => db.project.toArray(), []) ?? [];
   const active = projects.find((p) => p.id === projectId);
+  const [renameOpen, setRenameOpen] = React.useState(false);
+  const [deleteOpen, setDeleteOpen] = React.useState(false);
 
   return (
     <aside className="flex h-full w-60 flex-col border-r bg-card/60">
@@ -74,6 +80,22 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
               >
                 <Plus className="h-4 w-4" /> New project
               </DropdownMenu.Item>
+              {active && (
+                <>
+                  <DropdownMenu.Item
+                    onSelect={() => setRenameOpen(true)}
+                    className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent"
+                  >
+                    <Pencil className="h-4 w-4" /> Rename project
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item
+                    onSelect={() => setDeleteOpen(true)}
+                    className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm text-destructive outline-none hover:bg-destructive/10"
+                  >
+                    <Trash2 className="h-4 w-4" /> Delete project
+                  </DropdownMenu.Item>
+                </>
+              )}
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
@@ -106,6 +128,9 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
           100% local &amp; private. Your data never leaves this device.
         </p>
       </div>
+
+      <RenameProjectDialog project={active} open={renameOpen} onOpenChange={setRenameOpen} />
+      <DeleteProjectDialog project={active} open={deleteOpen} onOpenChange={setDeleteOpen} />
     </aside>
   );
 }
