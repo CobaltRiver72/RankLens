@@ -2,7 +2,7 @@ import * as React from "react";
 import { db, uid, type Project } from "@/lib/db";
 import { deleteProjectData } from "@/lib/projects";
 
-export type ViewKey = "today" | "keywords" | "pages" | "local" | "gameplan" | "imports";
+export type ViewKey = "today" | "keywords" | "pages" | "local" | "gameplan" | "imports" | "pagekeywords";
 
 /** Payload carried when deep-linking from a dashboard card into a table view. */
 export interface NavPayload {
@@ -25,6 +25,8 @@ interface AppStateContextValue {
   consumeNavPayload: () => NavPayload | null;
   createProject: (name: string, client?: string) => Promise<string>;
   removeProject: (id: string) => Promise<void>;
+  focusedPage: string | null;
+  openPageKeywords: (page: string) => void;
   /** Persisted per-view UI state (e.g. table preset + search). */
   filters: Record<string, unknown>;
   setFilter: (key: string, value: unknown) => void;
@@ -41,6 +43,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [activeSnapshotId, setActiveSnapshotIdState] = React.useState<string | null>(null);
   const [compareSnapshotId, setCompareSnapshotIdState] = React.useState<string | null>(null);
   const [filters, setFilters] = React.useState<Record<string, unknown>>({});
+  const [focusedPage, setFocusedPage] = React.useState<string | null>(null);
   const navRef = React.useRef<NavPayload | null>(null);
   const [, forceNav] = React.useState(0);
 
@@ -126,6 +129,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     forceNav((n) => n + 1);
   }, []);
 
+  const openPageKeywords = React.useCallback((page: string) => {
+    setFocusedPage(page);
+    setViewState("pagekeywords");
+  }, []);
+
   const consumeNavPayload = React.useCallback(() => {
     const p = navRef.current;
     navRef.current = null;
@@ -179,6 +187,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     consumeNavPayload,
     createProject,
     removeProject,
+    focusedPage,
+    openPageKeywords,
     filters,
     setFilter,
   };

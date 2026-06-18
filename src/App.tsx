@@ -12,6 +12,7 @@ const Pages = React.lazy(() => import("@/views/Pages").then((m) => ({ default: m
 const Locations = React.lazy(() => import("@/views/Locations").then((m) => ({ default: m.Locations })));
 const GamePlan = React.lazy(() => import("@/views/GamePlan").then((m) => ({ default: m.GamePlan })));
 const Imports = React.lazy(() => import("@/views/Imports").then((m) => ({ default: m.Imports })));
+const PageKeywords = React.lazy(() => import("@/views/PageKeywords").then((m) => ({ default: m.PageKeywords })));
 const DetailDrawer = React.lazy(() => import("@/components/DetailDrawer").then((m) => ({ default: m.DetailDrawer })));
 const CommandBar = React.lazy(() => import("@/components/CommandBar").then((m) => ({ default: m.CommandBar })));
 
@@ -54,6 +55,7 @@ export default function App() {
             {view === "keywords" && <Keywords />}
             {view === "pages" && <Pages />}
             {view === "local" && <Locations />}
+            {view === "pagekeywords" && <PageKeywords />}
             {view === "gameplan" && <GamePlan />}
             {view === "imports" && <Imports />}
           </React.Suspense>

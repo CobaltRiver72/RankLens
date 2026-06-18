@@ -34,7 +34,7 @@ const METRICS: { key: MetricKey; label: string; color: string }[] = [
 
 export function DetailDrawer() {
   const { target, close, open } = useDetail();
-  const { projectId, activeSnapshotId, setView } = useAppState();
+  const { projectId, activeSnapshotId, setView, openPageKeywords } = useAppState();
   const [metric, setMetric] = React.useState<MetricKey>("clicks");
   const [tagInput, setTagInput] = React.useState("");
 
@@ -210,6 +210,17 @@ export function DetailDrawer() {
                   <Badge variant={relation.real ? "success" : "muted"}>
                     {relation.real ? "from GSC" : "inferred"}
                   </Badge>
+                  {!isKeyword && relation.real && value && (
+                    <button
+                      className="ml-auto text-xs font-medium text-primary hover:underline"
+                      onClick={() => {
+                        openPageKeywords(value);
+                        close();
+                      }}
+                    >
+                      Open full list →
+                    </button>
+                  )}
                 </div>
                 {relation.items.length === 0 ? (
                   <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
