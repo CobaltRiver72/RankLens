@@ -58,6 +58,8 @@ sample-data/    a small example GSC export for the "Load sample data" button
 - **GSC API source** — connect Search Console (in-browser OAuth, no backend) and pull **all** keywords for any date range (no 1,000 cap), the real keyword×page join, and per-page keyword lists. Searchable property picker for many properties.
 - **Local** — city/state/zip parsing → a By-city view and a **Service × City position matrix**; per-project editable enrichment rules (brand / services / service-area cities) that re-tag your data.
 - **Devices & Countries** breakdowns; **annotations** (mark a change on a date → see it on the daily performance chart).
+- **Exclude spam URLs** (patterns + exact, restore, persistent across syncs) — for hacked/junk pages.
+- **MCP server** (`mcp/`) — export a project to JSON and query it from Claude (Desktop/Code) via read-only tools. See [`mcp/README.md`](mcp/README.md).
 
 ## Build status — MVP complete ✅
 

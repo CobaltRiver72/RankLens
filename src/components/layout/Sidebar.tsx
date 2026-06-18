@@ -13,7 +13,9 @@ import {
   Pencil,
   Trash2,
   Tags,
+  Download,
 } from "lucide-react";
+import { downloadProjectJson } from "@/lib/exportData";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db } from "@/lib/db";
 import { useAppState, type ViewKey } from "@/store/appState";
@@ -98,6 +100,12 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
                     className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent"
                   >
                     <Tags className="h-4 w-4" /> Enrichment rules
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item
+                    onSelect={() => active && downloadProjectJson(active.id, active.name)}
+                    className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent"
+                  >
+                    <Download className="h-4 w-4" /> Export for MCP (JSON)
                   </DropdownMenu.Item>
                   <DropdownMenu.Item
                     onSelect={() => setDeleteOpen(true)}
