@@ -12,7 +12,7 @@ import { PresetChips } from "@/components/PresetChips";
 import { ScopeToggle, type Scope } from "@/components/ScopeToggle";
 import { ExclusionManager } from "@/components/ExclusionManager";
 import { FillView } from "@/components/ViewContainer";
-import { pageSearchText, fmtInt } from "@/lib/utils";
+import { pageSearchText, pageSearchQuery, fmtInt } from "@/lib/utils";
 import { pageColumns } from "./columns";
 import { useDetail } from "@/store/detail";
 
@@ -100,9 +100,10 @@ export function Pages() {
           columns={pageColumns}
           getRowId={(r) => r.id}
           searchText={(r) => pageSearchText(r.page)}
+          searchNormalize={pageSearchQuery}
           search={search}
           onSearchChange={setSearch}
-          searchPlaceholder="Search pages…"
+          searchPlaceholder="Search by slug or paste a full URL…"
           exportName="ranklens-pages"
           totalCount={scored.length}
           toolbarLeft={<PresetChips keys={PAGE_PRESET_KEYS} active={preset} onChange={setPreset} />}

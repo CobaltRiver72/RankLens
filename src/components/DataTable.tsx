@@ -44,6 +44,8 @@ interface DataTableProps<T> {
   exportName?: string;
   /** Total rows available before any preset/search/filter — shows "X of Y". */
   totalCount?: number;
+  /** Transform the search query before ranking (e.g. full URL → path). Display is unchanged. */
+  searchNormalize?: (q: string) => string;
 }
 
 export function DataTable<T>({
@@ -59,6 +61,7 @@ export function DataTable<T>({
   onSearchChange,
   exportName,
   totalCount,
+  searchNormalize,
 }: DataTableProps<T>) {
   const [internalSearch, setInternalSearch] = React.useState("");
   const search = controlledSearch ?? internalSearch;
@@ -99,9 +102,9 @@ export function DataTable<T>({
       return data.filter((row) => regex.re!.test(searchText(row)));
     }
     const texts = data.map(searchText);
-    const ranked = rankStrings(search, texts);
+    const ranked = rankStrings(searchNormalize ? searchNormalize(search) : search, texts);
     return ranked.map((r) => data[r.index]);
-  }, [data, search, regexMode, regex, searchText]);
+  }, [data, search, regexMode, regex, searchText, searchNormalize]);
 
   const table = useReactTable({
     data: workingData,

@@ -29,6 +29,18 @@ export function pageSearchText(url: string): string {
   return `${path} ${path.replace(/[-_/.]+/g, " ")}`.trim();
 }
 
+/**
+ * Normalize a Pages search query so a pasted FULL URL matches the same way a
+ * slug does: strip the scheme + host down to the path. Plain text is unchanged.
+ */
+export function pageSearchQuery(input: string): string {
+  const t = input.trim();
+  if (/^https?:\/\//i.test(t)) return pageSearchText(t);
+  // bare "host.com/path" (no scheme)
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)+\//i.test(t)) return pageSearchText(`https://${t}`);
+  return t;
+}
+
 /** Position color band: green <=3, blue 4-10, amber 11-20, red 20+. */
 export function positionBand(pos: number | null | undefined): "top" | "good" | "mid" | "low" {
   if (pos == null || Number.isNaN(pos)) return "low";
