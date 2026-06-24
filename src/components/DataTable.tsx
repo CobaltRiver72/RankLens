@@ -18,6 +18,51 @@ import { Button } from "@/components/ui/button";
 import { cn, fmtInt } from "@/lib/utils";
 import { rankStrings } from "@/lib/engine/search";
 import { downloadCsv, type CsvColumn } from "@/lib/export";
+import type { Column, Row } from "@tanstack/react-table";
+
+/** Text column filter value: contains / doesn't-contain. */
+interface TextFilterValue {
+  text: string;
+  negate: boolean;
+}
+
+function rlTextFilter(row: Row<unknown>, columnId: string, value: unknown): boolean {
+  if (value == null) return true;
+  const v: TextFilterValue = typeof value === "string" ? { text: value, negate: false } : (value as TextFilterValue);
+  const needle = (v.text ?? "").trim().toLowerCase();
+  if (!needle) return true;
+  const cell = String(row.getValue(columnId) ?? "").toLowerCase();
+  const has = cell.includes(needle);
+  return v.negate ? !has : has;
+}
+
+function TextColumnFilter<T>({ column }: { column: Column<T, unknown> }) {
+  const fv = column.getFilterValue();
+  const v: TextFilterValue = typeof fv === "string" ? { text: fv, negate: false } : (fv as TextFilterValue) ?? { text: "", negate: false };
+  const setVal = (text: string, negate: boolean) =>
+    column.setFilterValue(!text.trim() && !negate ? undefined : { text, negate });
+  return (
+    <div className="mt-1 flex items-center gap-1">
+      <Input
+        value={v.text}
+        onChange={(e) => setVal(e.target.value, v.negate)}
+        placeholder={v.negate ? "doesn't contain" : "contains"}
+        className="h-7 text-xs"
+      />
+      <button
+        type="button"
+        title="Toggle contains / doesn't contain"
+        onClick={() => setVal(v.text, !v.negate)}
+        className={cn(
+          "h-7 shrink-0 rounded-md border px-1.5 text-[11px] font-medium transition-colors",
+          v.negate ? "border-destructive/40 bg-destructive/10 text-destructive" : "text-muted-foreground hover:bg-accent",
+        )}
+      >
+        {v.negate ? "≠" : "∋"}
+      </button>
+    </div>
+  );
+}
 
 export interface ColumnMetaRL {
   /** Shown in the Columns toggle menu; omit to keep a column always-on + hidden from the menu. */
@@ -114,6 +159,7 @@ export function DataTable<T>({
     onColumnFiltersChange: setColumnFilters,
     onColumnVisibilityChange: setColumnVisibility,
     getRowId: (row) => getRowId(row as T),
+    defaultColumn: { filterFn: rlTextFilter as never },
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
@@ -282,14 +328,17 @@ export function DataTable<T>({
                       {sorted === "asc" && <ArrowUp className="h-3 w-3" />}
                       {sorted === "desc" && <ArrowDown className="h-3 w-3" />}
                     </button>
-                    {filtersOpen && header.column.getCanFilter() && meta?.filterType && (
+                    {filtersOpen && header.column.getCanFilter() && meta?.filterType === "number" && (
                       <Input
                         value={(header.column.getFilterValue() as string) ?? ""}
                         onChange={(e) => header.column.setFilterValue(e.target.value)}
-                        placeholder={meta.filterType === "number" ? "≥ min" : "contains"}
+                        placeholder="≥ min"
                         className="mt-1 h-7 text-xs"
-                        type={meta.filterType === "number" ? "number" : "text"}
+                        type="number"
                       />
+                    )}
+                    {filtersOpen && header.column.getCanFilter() && meta?.filterType === "text" && (
+                      <TextColumnFilter column={header.column} />
                     )}
                   </div>
                 );
