@@ -20,41 +20,90 @@ import { rankStrings } from "@/lib/engine/search";
 import { downloadCsv, type CsvColumn } from "@/lib/export";
 import type { Column, Row } from "@tanstack/react-table";
 
-/** Text column filter value: contains / doesn't-contain. */
+/** Text column filter: multiple terms, contains-any / excludes-any. */
 interface TextFilterValue {
-  text: string;
+  terms: string[];
   negate: boolean;
+}
+const MAX_TERMS = 15;
+
+function asFilterValue(fv: unknown): TextFilterValue {
+  if (fv == null) return { terms: [], negate: false };
+  if (typeof fv === "string") return { terms: fv ? [fv] : [], negate: false };
+  const v = fv as Partial<TextFilterValue> & { text?: string };
+  if (Array.isArray(v.terms)) return { terms: v.terms, negate: !!v.negate };
+  if (typeof v.text === "string") return { terms: v.text ? [v.text] : [], negate: !!v.negate };
+  return { terms: [], negate: !!v.negate };
 }
 
 function rlTextFilter(row: Row<unknown>, columnId: string, value: unknown): boolean {
-  if (value == null) return true;
-  const v: TextFilterValue = typeof value === "string" ? { text: value, negate: false } : (value as TextFilterValue);
-  const needle = (v.text ?? "").trim().toLowerCase();
-  if (!needle) return true;
+  const v = asFilterValue(value);
+  if (v.terms.length === 0) return true;
   const cell = String(row.getValue(columnId) ?? "").toLowerCase();
-  const has = cell.includes(needle);
-  return v.negate ? !has : has;
+  const anyHit = v.terms.some((t) => cell.includes(t));
+  return v.negate ? !anyHit : anyHit;
 }
 
 function TextColumnFilter<T>({ column }: { column: Column<T, unknown> }) {
-  const fv = column.getFilterValue();
-  const v: TextFilterValue = typeof fv === "string" ? { text: fv, negate: false } : (fv as TextFilterValue) ?? { text: "", negate: false };
-  const setVal = (text: string, negate: boolean) =>
-    column.setFilterValue(!text.trim() && !negate ? undefined : { text, negate });
+  const v = asFilterValue(column.getFilterValue());
+  const [draft, setDraft] = React.useState("");
+
+  const commit = (terms: string[], negate: boolean) =>
+    column.setFilterValue(terms.length === 0 && !negate ? undefined : { terms, negate });
+
+  function addTerms(raw: string) {
+    const parts = raw
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    setDraft("");
+    if (!parts.length) return;
+    const next = Array.from(new Set([...v.terms, ...parts])).slice(0, MAX_TERMS);
+    commit(next, v.negate);
+  }
+
   return (
-    <div className="mt-1 flex items-center gap-1">
-      <Input
-        value={v.text}
-        onChange={(e) => setVal(e.target.value, v.negate)}
-        placeholder={v.negate ? "doesn't contain" : "contains"}
-        className="h-7 text-xs"
-      />
+    <div className="mt-1 flex items-start gap-1">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 rounded-md border border-input bg-card px-1.5 py-1">
+        {v.terms.map((t) => (
+          <span key={t} className="flex max-w-full items-center gap-1 rounded bg-secondary px-1.5 py-0.5 text-[11px]">
+            <span className="truncate">{t}</span>
+            <button
+              onClick={() => commit(v.terms.filter((x) => x !== t), v.negate)}
+              className="text-muted-foreground hover:text-destructive"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </span>
+        ))}
+        {v.terms.length < MAX_TERMS && (
+          <input
+            value={draft}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val.includes(",")) addTerms(val);
+              else setDraft(val);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                addTerms(draft);
+              } else if (e.key === "Backspace" && !draft && v.terms.length) {
+                commit(v.terms.slice(0, -1), v.negate);
+              }
+            }}
+            onBlur={() => addTerms(draft)}
+            placeholder={v.terms.length ? "add…" : v.negate ? "doesn't contain…" : "contains…"}
+            className="min-w-[5rem] flex-1 bg-transparent text-xs outline-none"
+          />
+        )}
+      </div>
       <button
         type="button"
-        title="Toggle contains / doesn't contain"
-        onClick={() => setVal(v.text, !v.negate)}
+        title={`Toggle contains-any / excludes-any (${v.terms.length}/${MAX_TERMS})`}
+        onClick={() => commit(v.terms, !v.negate)}
         className={cn(
-          "h-7 shrink-0 rounded-md border px-1.5 text-[11px] font-medium transition-colors",
+          "mt-0.5 h-6 shrink-0 rounded-md border px-1.5 text-[11px] font-medium transition-colors",
           v.negate ? "border-destructive/40 bg-destructive/10 text-destructive" : "text-muted-foreground hover:bg-accent",
         )}
       >
