@@ -14,7 +14,10 @@
       "Bash(chmod 700 ~/.ssh)",
       "Bash(ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_github_ranklens -N \"\" -C \"ranklens-push-$\\(hostname\\)\")",
       "Bash(git add *)",
-      "Bash(git commit -m ' *)"
+      "Bash(git commit -m ' *)",
+      "Skill(run)",
+      "Skill(run:*)",
+      "Bash(mkdir -p .claude && ls .claude)"
     ]
   }
 }
