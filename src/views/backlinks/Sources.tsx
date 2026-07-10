@@ -1,0 +1,313 @@
+// ---------------------------------------------------------------------------
+// Backlink module — "Sources" tab (Source Library gap checklist).
+//
+// The Source Library is GLOBAL: a curated checklist of referring domains every
+// local business should have. This tab shows THIS client's gap — library minus
+// the client's reconciled referring domains, matched by registrable domain.
+// "Present" = the source's domain (or an alias) appears in the client's data
+// (with the tools that saw it); "Missing" = build-it list you can queue as
+// citations. NAP scope is presence/gap only — no NAP-content checking here.
+// ---------------------------------------------------------------------------
+
+import * as React from "react";
+import { ExternalLink, Landmark, Settings2, X } from "lucide-react";
+import type { LinkActionStatus, SourceCategory } from "@/lib/backlinks/types";
+import {
+  useCitationActions,
+  useProjectIndustry,
+  useSourceGap,
+  useSourceGapStats,
+  useSourceLibrary,
+} from "@/lib/useSources";
+import { useDomainEntities } from "@/lib/useBacklinks";
+import { loadStarterLibrary, setProjectIndustry } from "@/lib/backlinks/sources";
+import { ScrollView } from "@/components/ViewContainer";
+import { EmptyState } from "@/components/EmptyState";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { SourceLibraryDialog } from "@/views/backlinks/SourceLibraryDialog";
+import { CATEGORY_LABEL, CATEGORY_ORDER, SourceGapRow } from "@/views/backlinks/SourceGapRow";
+
+// --- Filter definitions ------------------------------------------------------
+
+type CategoryFilter = SourceCategory | "all";
+type StatusFilter = "all" | "present" | "missing";
+type AppliesFilter = "all" | "gmb" | "website";
+
+const CATEGORY_FILTERS: { key: CategoryFilter; label: string }[] = [
+  { key: "all", label: "All" },
+  ...CATEGORY_ORDER.map((c) => ({ key: c, label: CATEGORY_LABEL[c] })),
+];
+
+const STATUS_FILTERS: { key: StatusFilter; label: string }[] = [
+  { key: "all", label: "All" },
+  { key: "present", label: "Present" },
+  { key: "missing", label: "Missing" },
+];
+
+const APPLIES_FILTERS: { key: AppliesFilter; label: string }[] = [
+  { key: "all", label: "All" },
+  { key: "gmb", label: "GMB" },
+  { key: "website", label: "Website" },
+];
+
+/** A pill-style filter chip. */
+function Chip({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        "inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+        active
+          ? "border-transparent bg-primary text-primary-foreground"
+          : "border-input bg-card text-muted-foreground hover:bg-accent hover:text-foreground",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+// --- Industry editor ---------------------------------------------------------
+
+/** Editable industry-tag chips for this client (drives which niche sources apply). */
+function IndustryRow({ projectId }: { projectId: string }) {
+  const industry = useProjectIndustry(projectId);
+  const [draft, setDraft] = React.useState("");
+
+  function add() {
+    const tag = draft.trim().toLowerCase();
+    setDraft("");
+    if (!tag || industry.includes(tag)) return;
+    void setProjectIndustry(projectId, [...industry, tag]);
+  }
+
+  function remove(tag: string) {
+    void setProjectIndustry(
+      projectId,
+      industry.filter((t) => t !== tag),
+    );
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3 text-sm">
+      <span className="text-xs font-medium text-muted-foreground">Client industries</span>
+      {industry.map((tag) => (
+        <span
+          key={tag}
+          className="inline-flex items-center gap-1 rounded-full border border-input bg-secondary px-2 py-0.5 text-xs font-medium text-secondary-foreground"
+        >
+          {tag}
+          <button
+            type="button"
+            onClick={() => remove(tag)}
+            aria-label={`Remove ${tag}`}
+            className="text-muted-foreground hover:text-foreground"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </span>
+      ))}
+      <input
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            add();
+          }
+        }}
+        onBlur={add}
+        placeholder="Add industry…"
+        className="h-6 w-28 border-none bg-transparent p-0 text-xs outline-none placeholder:text-muted-foreground"
+      />
+      <span className="ml-auto text-xs text-muted-foreground">Universal sources always apply.</span>
+    </div>
+  );
+}
+
+// --- Main --------------------------------------------------------------------
+
+export function Sources({ projectId }: { projectId: string }) {
+  const library = useSourceLibrary();
+  const [dialogOpen, setDialogOpen] = React.useState(false);
+  const [loading, setLoading] = React.useState(false);
+
+  const [category, setCategory] = React.useState<CategoryFilter>("all");
+  const [status, setStatus] = React.useState<StatusFilter>("all");
+  const [applies, setApplies] = React.useState<AppliesFilter>("all");
+
+  const stats = useSourceGapStats(projectId);
+  const rows = useSourceGap(projectId);
+  const citationActions = useCitationActions(projectId);
+  const domains = useDomainEntities(projectId);
+
+  async function onLoadStarter() {
+    setLoading(true);
+    try {
+      await loadStarterLibrary();
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // domainKey → current citation status (present only when queued).
+  const citationStatus = React.useMemo(() => {
+    const map = new Map<string, LinkActionStatus>();
+    for (const a of citationActions) map.set(a.subjectKey, a.status);
+    return map;
+  }, [citationActions]);
+
+  // Empty global library → onboarding.
+  if (library.length === 0) {
+    return (
+      <ScrollView>
+        <EmptyState
+          icon={Landmark}
+          title="Build your Source Library"
+          description="A curated, cross-client checklist of the referring domains every local business should have — citations, data aggregators, social, directories, review sites and industry sources. Load the starter set to see this client's gap."
+          action={
+            <div className="flex items-center gap-2">
+              <Button onClick={() => void onLoadStarter()} disabled={loading}>
+                {loading ? "Loading…" : "Load starter library"}
+              </Button>
+              <Button variant="outline" onClick={() => setDialogOpen(true)}>
+                <Settings2 className="h-4 w-4" /> Manage library
+              </Button>
+            </div>
+          }
+        />
+        <SourceLibraryDialog open={dialogOpen} onOpenChange={setDialogOpen} />
+      </ScrollView>
+    );
+  }
+
+  // Apply filters.
+  const filtered = rows.filter((r) => {
+    if (category !== "all" && r.entry.category !== category) return false;
+    if (status === "present" && !r.present) return false;
+    if (status === "missing" && r.present) return false;
+    if (applies === "gmb" && !(r.entry.appliesTo === "gmb" || r.entry.appliesTo === "both"))
+      return false;
+    if (applies === "website" && !(r.entry.appliesTo === "website" || r.entry.appliesTo === "both"))
+      return false;
+    return true;
+  });
+
+  // Group filtered rows by category (in display order). computeGap already sorts
+  // within, so preserving insertion order per group keeps that ordering.
+  const grouped = CATEGORY_ORDER.map((cat) => ({
+    category: cat,
+    rows: filtered.filter((r) => r.entry.category === cat),
+  })).filter((g) => g.rows.length > 0);
+
+  return (
+    <ScrollView>
+      {/* Summary header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm text-foreground">
+            <span className="font-semibold">{stats.present}</span> of{" "}
+            <span className="font-semibold">{stats.total}</span> sources present ·{" "}
+            <span className="font-semibold">{stats.coveragePct}%</span> ·{" "}
+            <span className="font-semibold">{stats.missing}</span> missing
+            {stats.missingCore > 0 && (
+              <span className="text-amber-700"> · {stats.missingCore} core missing</span>
+            )}
+          </p>
+          <div className="mt-1.5 h-1.5 w-64 max-w-full overflow-hidden rounded-full bg-secondary">
+            <div
+              className="h-full rounded-full bg-primary transition-all"
+              style={{ width: `${stats.coveragePct}%` }}
+            />
+          </div>
+        </div>
+        <Button variant="outline" onClick={() => setDialogOpen(true)}>
+          <Settings2 className="h-4 w-4" /> Manage library
+        </Button>
+      </div>
+
+      {/* No imported domain data → everything reads as Missing. */}
+      {domains.length === 0 && (
+        <div className="flex items-center gap-2 rounded-lg border border-dashed bg-card/50 px-4 py-3 text-sm text-muted-foreground">
+          <ExternalLink className="h-4 w-4 shrink-0" />
+          No referring-domain data imported for this client yet — every source shows as Missing.
+          Import GSC, Ahrefs or Semrush reports to see what is already present.
+        </div>
+      )}
+
+      {/* Industry editor */}
+      <IndustryRow projectId={projectId} />
+
+      {/* Filters */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {CATEGORY_FILTERS.map((f) => (
+            <Chip key={f.key} active={category === f.key} onClick={() => setCategory(f.key)}>
+              {f.label}
+            </Chip>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="flex items-center gap-1.5">
+            {STATUS_FILTERS.map((f) => (
+              <Chip key={f.key} active={status === f.key} onClick={() => setStatus(f.key)}>
+                {f.label}
+              </Chip>
+            ))}
+          </div>
+          <div className="flex items-center gap-1.5">
+            {APPLIES_FILTERS.map((f) => (
+              <Chip key={f.key} active={applies === f.key} onClick={() => setApplies(f.key)}>
+                {f.label}
+              </Chip>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Grouped checklist */}
+      {grouped.length === 0 ? (
+        <EmptyState
+          icon={Landmark}
+          title="No sources match"
+          description="No library sources match the current filters. Adjust the filters or manage the library to add sources."
+        />
+      ) : (
+        <div className="space-y-5">
+          {grouped.map((g) => (
+            <div key={g.category} className="overflow-hidden rounded-xl border bg-card shadow-soft">
+              <div className="flex items-center justify-between border-b bg-muted/40 px-4 py-2">
+                <h3 className="text-sm font-semibold">{CATEGORY_LABEL[g.category]}</h3>
+                <span className="text-xs text-muted-foreground">
+                  {g.rows.filter((r) => r.present).length}/{g.rows.length} present
+                </span>
+              </div>
+              <div className="divide-y">
+                {g.rows.map((r) => (
+                  <SourceGapRow
+                    key={r.entry.id}
+                    row={r}
+                    projectId={projectId}
+                    citationStatus={r.queued ? citationStatus.get(r.entry.domainKey) ?? "todo" : undefined}
+                  />
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <SourceLibraryDialog open={dialogOpen} onOpenChange={setDialogOpen} />
+    </ScrollView>
+  );
+}

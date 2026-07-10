@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Command } from "cmdk";
 import { useLiveQuery } from "dexie-react-hooks";
-import { LayoutDashboard, Search, FileText, ListChecks, Upload } from "lucide-react";
+import { LayoutDashboard, Search, FileText, ListChecks, Link2, Upload } from "lucide-react";
 import { db } from "@/lib/db";
 import { rankStrings } from "@/lib/engine/search";
 import { pageSearchText } from "@/lib/utils";
@@ -13,6 +13,7 @@ const VIEWS: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "today", label: "Today's Focus", icon: LayoutDashboard },
   { key: "keywords", label: "Keywords", icon: Search },
   { key: "pages", label: "Pages", icon: FileText },
+  { key: "backlinks", label: "Backlinks", icon: Link2 },
   { key: "gameplan", label: "Game Plan", icon: ListChecks },
   { key: "imports", label: "Imports", icon: Upload },
 ];

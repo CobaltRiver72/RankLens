@@ -1,0 +1,455 @@
+// ---------------------------------------------------------------------------
+// Backlink reconciliation — shared type contract.
+//
+// This module is the SINGLE SOURCE OF TRUTH for the Backlinks module. Every
+// other backlink file (canonical, classify, detect, decode, worker, importer,
+// hooks, columns, views) imports its shapes from here. Do not redefine these
+// types elsewhere. db.ts imports the record interfaces for its EntityTable
+// declarations + the version(3) schema block.
+//
+// See docs/Backlinks-Reconciliation-Plan.md §4 for the design rationale.
+// ---------------------------------------------------------------------------
+
+/** Bump when canonicalUrlKey / domainKeys rules change (forces lazy re-normalize). */
+export const CANONICAL_VERSION = 1;
+
+/** GSC export row cap by report family (used to flag `truncated`). */
+export const GSC_TABLE_CAP = 1000; // Top linking sites / Top target pages / Top linking text
+export const GSC_LINKS_CAP = 100000; // Latest links / More sample links
+
+// --- Unions -----------------------------------------------------------------
+
+export type BacklinkTool = "gsc" | "ahrefs" | "semrush";
+
+export type BacklinkReportType =
+  | "gsc_top_linking_sites" // domain-level + link/target counts (cap 1k)
+  | "gsc_top_target_pages" // your target URLs + incoming counts (cap 1k)
+  | "gsc_top_linking_text" // anchors only (cap 1k; stored, low value)
+  | "gsc_latest_links" // linking-page URLs + first discovered (cap 100k)
+  | "gsc_sample_links" // linking-page URLs only (cap 100k)
+  | "ahrefs_backlinks" // full source→target rows
+  | "ahrefs_refdomains" // domain rollup + DR/counts
+  | "semrush_backlinks"
+  | "semrush_refdomains";
+
+export type LinkGranularity = "link" | "sourcePage" | "domain" | "targetPage";
+
+/** How strongly GSC acknowledges a link/domain. */
+export type GscPresence = "url" | "domain" | "none";
+
+/**
+ * Presence/verification axis ONLY. rel (nofollow/ugc/sponsored) and live/lost
+ * are ORTHOGONAL badge axes — the bucket must never vary by rel, because
+ * nofollow links do appear in GSC's Links report.
+ */
+export type LinkBucket =
+  | "confirmed" // in GSC AND in a crawler tool
+  | "gsc-only" // GSC has it, crawlers missed it
+  | "crawler-unverified" // crawler-only; index status unknown (default)
+  | "crawler-indexed" // crawler-only; linking page VERIFIED indexed → sampling
+  | "crawler-not-indexed"; // crawler-only; linking page VERIFIED not indexed → real gap
+
+export type Confidence = "high" | "medium" | "low";
+export type LiveStatus = "live" | "lost" | "unknown";
+
+export type VerificationKind = "page-indexed" | "page-fetch";
+
+export type LinkActionKind = "force-index" | "outreach" | "disavow-review" | "ignore" | "citation";
+export type LinkActionStatus = "todo" | "submitted" | "indexed" | "gave-up" | "dismissed";
+
+/** Confidence in the auto-detection of a file's format. */
+export type FormatConfidence = "exact" | "fuzzy" | "manual";
+
+// --- Source Library (global; NOT project-scoped) ----------------------------
+// A curated, cross-client checklist of referring domains every site should have
+// (citations, foundational/social profiles, directories, industry sources).
+// Per client, gap = library − that client's imported referring domains.
+
+export type SourceCategory =
+  | "citation" // core NAP directories (Yelp, YP, BBB, …)
+  | "data-aggregator" // feed the ecosystem (Data Axle, Localeze, Foursquare)
+  | "social" // foundational social/profile links
+  | "directory" // general business directories
+  | "review" // review platforms
+  | "industry" // niche/vertical directories
+  | "maps" // map/local platforms (Apple, Bing)
+  | "other";
+
+export type SourceAppliesTo = "gmb" | "website" | "both";
+export type SourcePriority = "core" | "recommended" | "optional";
+export type SourceOrigin = "seed" | "portfolio" | "manual";
+
+/** One curated source in the global library. */
+export interface SourceLibraryEntry {
+  id: string; // uid()
+  domainKey: string; // primary registrable domain used to match imported data (e.g. "yelp.com")
+  aliases?: string[]; // other registrable domains that count as the SAME source (e.g. yp.com ↔ yellowpages.com)
+  name: string; // "Yelp"
+  category: SourceCategory;
+  appliesTo: SourceAppliesTo;
+  industryTags: string[]; // ["universal"] or ["window-tint", "automotive", …]
+  priority: SourcePriority;
+  submitUrl?: string; // where to get listed / claim the profile
+  homepageUrl?: string;
+  defaultDr?: number;
+  notes?: string;
+  origin: SourceOrigin; // how it entered the library
+  active: boolean; // shown in the checklist vs archived
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Seed shape (the curated starter list); loadStarterLibrary() fills the rest. */
+export type SourceSeed = Omit<SourceLibraryEntry, "id" | "origin" | "active" | "createdAt" | "updatedAt"> & {
+  active?: boolean;
+};
+
+/** One row of the per-client gap checklist (library entry × this client's data). */
+export interface SourceGapRow {
+  entry: SourceLibraryEntry;
+  present: boolean;
+  matchedDomainKey?: string; // which of entry.domainKey/aliases matched
+  inGsc: boolean;
+  inAhrefs: boolean;
+  inSemrush: boolean;
+  domainRating?: number;
+  queued: boolean; // has an open "citation" action in the queue
+}
+
+/** A data-driven suggestion: a domain recurring across the portfolio, not yet in the library. */
+export interface PortfolioSuggestion {
+  domainKey: string;
+  displayHost: string;
+  projectCount: number; // # distinct projects it appears in
+  bestDomainRating?: number;
+  anySpam: boolean;
+}
+
+// --- Persisted records (Dexie tables) ---------------------------------------
+
+export interface BacklinkImport {
+  id: string; // uid()
+  projectId: string;
+  tool: BacklinkTool;
+  reportType: BacklinkReportType;
+  /** yyyy-mm-dd; point-in-time of the export. */
+  asOf: string;
+  importedAt: number; // epoch ms
+  label: string; // "Ahrefs backlinks · 2026-07-01"
+  rowCount: number;
+  /** SHA-256 of file bytes — duplicate-file detection. */
+  contentHash: string;
+  /** Parsed export scope ("domain" | "subdomains" | "prefix:/blog/" | "default"). */
+  targetScope: string;
+  // non-indexed metadata (extend without schema bump):
+  fileName?: string;
+  truncated?: boolean; // row count hit the report's cap
+  columnsDetected?: string[];
+  unmappedHeaders?: string[];
+  formatConfidence?: FormatConfidence;
+  canonicalVersion?: number;
+  duplicatesMerged?: number;
+  skippedRows?: number;
+  notes?: string;
+}
+
+export interface BacklinkRow {
+  id: string; // uid()
+  importId: string; // FK → BacklinkImport
+  projectId: string;
+  granularity: LinkGranularity;
+  // raw values, exactly as exported (display + audit):
+  sourceUrlRaw?: string;
+  targetUrlRaw?: string;
+  // normalized keys (canonical.ts), precomputed at import time:
+  sourceUrlKey?: string; // strict canonical
+  sourceUrlLenient?: string; // lenient canonical (match tier 3)
+  sourceDomainKey?: string; // PSL registrable domain incl. private suffixes (foo.blogspot.com)
+  sourceRegDomain?: string; // ICANN-only (blogspot.com) — UI grouping, never matching
+  targetUrlKey?: string;
+  linkKey?: string; // `${sourceUrlKey} ${targetUrlKey}` iff granularity === "link"
+  // attributes (tool-dependent, all optional):
+  anchor?: string;
+  nofollow?: boolean;
+  ugc?: boolean;
+  sponsored?: boolean;
+  linkType?: string; // "text" | "image" | "redirect" | "frame" | "form" | ...
+  firstSeen?: string; // yyyy-mm-dd
+  lastSeen?: string;
+  lost?: boolean; // vendor-reported; row is KEPT and badged
+  lostDate?: string;
+  domainRating?: number; // Ahrefs DR
+  urlRating?: number; // Ahrefs UR
+  pageAscore?: number; // Semrush Page AS
+  externalLinks?: number;
+  internalLinks?: number;
+  linkCount?: number; // GSC top-linking-sites links count / top-target-pages incoming
+  targetCount?: number; // GSC top-linking-sites distinct target pages
+  domainTraffic?: number; // Ahrefs "Domain traffic" (backlinks) / "Traffic" (refdomains)
+  pageTraffic?: number; // Ahrefs "Page traffic"
+  isSpam?: boolean; // Ahrefs "Is spam"
+  referringTitle?: string; // Ahrefs "Referring page title"
+  platform?: string; // Ahrefs "Platform"
+  linksInGroup?: number; // Ahrefs "Links in group"
+  extra?: Record<string, string | number>; // unmapped columns preserved verbatim
+}
+
+export interface LinkEntity {
+  id: string; // DETERMINISTIC: "le_" + fnv1a64hex(projectId + " " + linkIdentity)
+  projectId: string;
+  linkIdentity: string; // linkKey when target known, else sourceUrlKey
+  sourceUrlKey: string;
+  targetUrlKey?: string;
+  sourceDomainKey: string;
+  displayUrl: string; // best raw source URL for display
+  // merged attributes (ahrefs > semrush for metrics; rel flags OR-union):
+  anchor?: string;
+  nofollow: boolean;
+  ugc: boolean;
+  sponsored: boolean;
+  relDisagreement?: boolean; // tools reported different rel → "Mixed" badge
+  domainRating?: number;
+  urlRating?: number;
+  pageAscore?: number;
+  domainTraffic?: number;
+  pageTraffic?: number;
+  isSpam?: boolean;
+  referringTitle?: string;
+  platform?: string;
+  firstSeen?: string;
+  lastSeen?: string;
+  // presence (current set only):
+  gsc: GscPresence;
+  inAhrefs: boolean;
+  inSemrush: boolean;
+  ahrefsLost?: boolean;
+  semrushLost?: boolean;
+  matchTier?: 1 | 2 | 3 | 4;
+  // denormalized latest verification (source of truth: VerificationResult):
+  pageIndexed?: boolean; // undefined = never verified
+  pageNoindex?: boolean;
+  linkLive: LiveStatus;
+  verifiedAt?: number;
+  // classification:
+  bucket: LinkBucket;
+  confidence: Confidence;
+  reasons: string[]; // human-readable rule trail
+  computedAt: number;
+}
+
+export interface DomainEntity {
+  id: string; // "de_" + fnv1a64hex(projectId + " " + domainKey)
+  projectId: string;
+  domainKey: string; // matching identity (PSL private-aware)
+  regDomain: string; // ICANN-only, UI grouping of blog-host families
+  displayHost?: string; // Unicode (IDN-decoded) for display
+  inGsc: boolean;
+  inAhrefs: boolean;
+  inSemrush: boolean;
+  gscLinkCount?: number;
+  ahrefsLinkCount?: number;
+  semrushLinkCount?: number;
+  followedLinkCount: number;
+  nofollowLinkCount: number;
+  linkCount: number; // best known links from this domain: max(link entities, tool-reported counts)
+  bestDomainRating?: number;
+  bestAscore?: number;
+  domainTraffic?: number;
+  firstSeen?: string;
+  lastSeen?: string;
+  bucket: LinkBucket; // best (most-confirmed) bucket among the domain's links
+  confidence: Confidence;
+  computedAt: number;
+}
+
+export interface VerificationResult {
+  id: string; // uid()
+  projectId: string;
+  kind: VerificationKind;
+  subjectKey: string; // sourceUrlKey — survives recomputes and re-imports
+  checkedAt: number; // epoch ms
+  method: string; // "serp:dataforseo" | "serp:serper" | "fetch:companion" | "manual"
+  // kind === "page-indexed":
+  indexed?: boolean;
+  // kind === "page-fetch":
+  httpStatus?: number;
+  noindexMeta?: boolean;
+  noindexHeader?: boolean;
+  robotsBlocked?: boolean;
+  linkFound?: boolean;
+  linkRel?: string[];
+  anchorFound?: string;
+  canonicalUrl?: string;
+  error?: string;
+}
+
+export interface LinkAction {
+  id: string; // uid()
+  projectId: string;
+  kind: LinkActionKind;
+  subjectKind: "link" | "domain";
+  subjectKey: string; // link: sourceUrlKey; domain: domainKey
+  targetUrlKey?: string;
+  bucketAtQueueTime?: LinkBucket;
+  status: LinkActionStatus;
+  submittedAt?: number;
+  notes?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface BacklinkMeta {
+  id: string; // = projectId
+  lastRecompute?: {
+    status: "running" | "done" | "error";
+    startedAt: number;
+    finishedAt?: number;
+    error?: string;
+    generation: number;
+  };
+}
+
+// --- Detection contract -----------------------------------------------------
+// Shared by detect.ts (produces it) and the parse worker (consumes it).
+
+/** Logical fields a backlink export column can map to. */
+export type BacklinkField =
+  | "sourceUrl"
+  | "targetUrl"
+  | "sourceDomain"
+  | "anchor"
+  | "firstSeen"
+  | "lastSeen"
+  | "domainRating"
+  | "urlRating"
+  | "authorityScore"
+  | "nofollow"
+  | "ugc"
+  | "sponsored"
+  | "linkType"
+  | "lostStatus"
+  | "httpCode"
+  | "linkCount"
+  | "targetCount"
+  | "externalLinks"
+  | "internalLinks"
+  | "domainTraffic"
+  | "pageTraffic"
+  | "isSpam"
+  | "referringTitle"
+  | "platform"
+  | "linksInGroup";
+
+/** field → column index in the header row (-1 / absent when not present). */
+export type BacklinkColumnMap = Partial<Record<BacklinkField, number>>;
+
+/** Result of fingerprinting one table's header row. */
+export interface BacklinkFormat {
+  tool: BacklinkTool;
+  reportType: BacklinkReportType;
+  granularity: LinkGranularity;
+  columns: BacklinkColumnMap;
+  formatConfidence: FormatConfidence;
+  unmappedHeaders: string[];
+}
+
+// --- Worker protocol --------------------------------------------------------
+// One worker handles two CPU-heavy jobs. All Dexie I/O stays on the main thread
+// (matches the existing parse.worker pattern): the main thread reads rows, posts
+// them to the worker, and writes back the results.
+
+import type { InputFile } from "@/lib/worker/messages";
+
+/** A parsed row before it gets id/importId/projectId (importer adds those). */
+export type ParsedBacklinkRow = Omit<BacklinkRow, "id" | "importId" | "projectId">;
+
+/** One recognized table from an uploaded file. */
+export interface ParsedBacklinkFile {
+  fileName: string;
+  tool: BacklinkTool | null; // null = unrecognized
+  reportType: BacklinkReportType | null;
+  granularity: LinkGranularity;
+  asOf?: string; // best-guess export date (max lastSeen → today)
+  rowCount: number;
+  truncated: boolean;
+  columnsDetected: string[];
+  unmappedHeaders: string[];
+  formatConfidence: FormatConfidence;
+  duplicatesMerged: number;
+  skippedRows: number;
+  encoding: string;
+  /**
+   * Populated ONLY when tool/reportType are null (unrecognized file): the
+   * detected header row and up to ~5 data rows, so the UI can offer a manual
+   * column-mapping grid. Absent for auto-recognized files.
+   */
+  headers?: string[];
+  sampleRows?: string[][];
+  rows: ParsedBacklinkRow[];
+}
+
+export interface ParsedBacklinkImport {
+  files: ParsedBacklinkFile[];
+}
+
+/** Minimal shape the reconcile step needs from a stored import + its rows. */
+export interface ReconcileInputImport {
+  import: BacklinkImport;
+  rows: BacklinkRow[];
+}
+
+export interface ReconcileInput {
+  projectId: string;
+  imports: ReconcileInputImport[]; // CURRENT set only (latest per tool+reportType+scope)
+  verifications: VerificationResult[];
+  computedAt: number;
+}
+
+export interface ReconcileOutput {
+  links: LinkEntity[];
+  domains: DomainEntity[];
+}
+
+/** Per-file result surfaced after a commit (dedupe/replace outcome). */
+export interface BacklinkImportFileResult {
+  fileName: string;
+  tool: BacklinkTool | null;
+  reportType: BacklinkReportType | null;
+  rowCount: number;
+  truncated: boolean;
+  duplicate: boolean; // identical file already imported (skipped)
+  replaced: boolean; // replaced a prior import of same tool+reportType+scope+asOf
+  formatConfidence: FormatConfidence | "unrecognized";
+}
+
+/** Summary returned to the UI after importing a batch. */
+export interface BacklinkImportSummary {
+  files: BacklinkImportFileResult[];
+  totalRows: number;
+  uniqueLinks: number;
+  refDomains: number;
+  matchedMultiTool: number;
+  skippedRows: number;
+  warnings: string[]; // e.g. wrong-project guard, unrecognized files
+}
+
+/**
+ * A user-supplied column mapping for an otherwise-unrecognized file. Keyed by
+ * fileName in the parse request. Lets the worker extract rows exactly as if the
+ * format had been auto-detected (ADDITIVE — auto-detect is unaffected).
+ */
+export interface BacklinkManualMapping {
+  tool: BacklinkTool;
+  reportType: BacklinkReportType;
+  columns: BacklinkColumnMap;
+}
+
+export type BacklinkWorkerRequest =
+  | { type: "parse"; files: InputFile[]; manualMappings?: Record<string, BacklinkManualMapping> }
+  | { type: "reconcile"; input: ReconcileInput };
+
+export type BacklinkWorkerResponse =
+  | { type: "progress"; pct: number; message: string }
+  | { type: "parsed"; result: ParsedBacklinkImport }
+  | { type: "reconciled"; result: ReconcileOutput }
+  | { type: "error"; message: string };

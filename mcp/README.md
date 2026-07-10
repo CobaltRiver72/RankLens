@@ -52,7 +52,16 @@ The data folder can also come from the `RANKLENS_DATA_DIR` env var instead of th
 | `keywords_by_city` | Local keywords grouped by detected city (or filtered to one) |
 | `game_plan` | The project's game-plan items |
 | `summary` | KPI totals (clicks/impr/CTR/avg position) for the latest snapshot |
+| `list_backlinks` | Reconciled backlinks (GSC × Ahrefs × Semrush); filter by `bucket` / `tool` / `rel` |
+| `backlink_gaps` | Force-index candidates: `crawler-not-indexed` + dofollow `crawler-unverified` links |
+| `refdomain_summary` | Per referring-domain rollup: presence per tool, best DR/AScore, best bucket |
 
 Most tools take an optional `project` (name or substring). If the folder has only one project, it's used automatically.
 
 Notes: results use the **latest** snapshot of each project, honor the project's **URL exclusions** (spam pages and keywords that only rank via them are hidden), and reuse RankLens's opportunity scoring. `pages_for_keyword` / `keywords_for_page` only return data when you've synced with the GSC API (query×page coverage).
+
+### Backlinks
+
+The v2 export carries only the **raw** backlink layer (imports + rows + verification results + link actions); the derived link/domain entities are omitted because they recompute from the raw rows. The backlink tools therefore **recompute** the reconciliation in-process (`reconcileBacklinks` in `engine.mjs`) — a faithful, dependency-free port of the app's `reconcile.ts` + `classify.ts`. It runs entirely off the canonical keys the browser already stamped on each row (`sourceUrlKey` / `sourceDomainKey` / `linkKey` / …), so no PSL/canonicalization code is needed; buckets, tiers, presence and the domain rollup match the app exactly (only cosmetic display-hosts and entity ids are absent). If a project has no backlink imports, these tools report `hasBacklinkData: false` and empty results.
+
+Two SEO invariants are preserved: **rel never changes a bucket**, and **"not indexed" only comes from a verified page-index check** — absence from a GSC export is "not in the GSC export", not proof Google ignores the link (each response carries this `note`).

@@ -2,7 +2,7 @@ import * as React from "react";
 import { db, uid, type Project } from "@/lib/db";
 import { deleteProjectData } from "@/lib/projects";
 
-export type ViewKey = "today" | "keywords" | "pages" | "local" | "gameplan" | "imports" | "pagekeywords";
+export type ViewKey = "today" | "keywords" | "pages" | "local" | "gameplan" | "imports" | "pagekeywords" | "backlinks";
 
 /** Payload carried when deep-linking from a dashboard card into a table view. */
 export interface NavPayload {

@@ -8,7 +8,12 @@ import { db } from "@/lib/db";
 export async function deleteProjectData(projectId: string): Promise<void> {
   await db.transaction(
     "rw",
-    [db.project, db.snapshot, db.queryRow, db.pageRow, db.dateRow, db.queryPageRow, db.gamePlanItem, db.tag, db.annotation, db.deviceRow, db.countryRow],
+    [
+      db.project, db.snapshot, db.queryRow, db.pageRow, db.dateRow, db.queryPageRow,
+      db.gamePlanItem, db.tag, db.annotation, db.deviceRow, db.countryRow,
+      db.backlinkImport, db.backlinkRow, db.linkEntity, db.domainEntity,
+      db.verificationResult, db.linkAction, db.backlinkMeta,
+    ],
     async () => {
       await db.queryRow.where("projectId").equals(projectId).delete();
       await db.pageRow.where("projectId").equals(projectId).delete();
@@ -19,6 +24,14 @@ export async function deleteProjectData(projectId: string): Promise<void> {
       await db.gamePlanItem.where("projectId").equals(projectId).delete();
       await db.tag.where("projectId").equals(projectId).delete();
       await db.annotation.where("projectId").equals(projectId).delete();
+      // Backlink module tables.
+      await db.backlinkRow.where("projectId").equals(projectId).delete();
+      await db.backlinkImport.where("projectId").equals(projectId).delete();
+      await db.linkEntity.where("projectId").equals(projectId).delete();
+      await db.domainEntity.where("projectId").equals(projectId).delete();
+      await db.verificationResult.where("projectId").equals(projectId).delete();
+      await db.linkAction.where("projectId").equals(projectId).delete();
+      await db.backlinkMeta.where("id").equals(projectId).delete();
       await db.snapshot.where("projectId").equals(projectId).delete();
       await db.project.delete(projectId);
     },

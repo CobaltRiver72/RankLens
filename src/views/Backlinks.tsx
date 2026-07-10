@@ -1,0 +1,165 @@
+// ---------------------------------------------------------------------------
+// Backlinks module shell — tabbed reconciliation workspace.
+//
+// Tabs: Overview / All Links / Domains / Action Queue. Reconcile GSC, Ahrefs &
+// Semrush exports — every row from every tool, nothing hidden. See
+// docs/Backlinks-Reconciliation-Plan.md §9.
+// ---------------------------------------------------------------------------
+
+import * as React from "react";
+import * as Tabs from "@radix-ui/react-tabs";
+import { Link2, Upload, ShieldCheck, FileText } from "lucide-react";
+import { useAppState } from "@/store/appState";
+import { useBacklinkImports } from "@/lib/useBacklinks";
+import { loadSampleBacklinks } from "@/lib/backlinks/sampleData";
+import { FillView } from "@/components/ViewContainer";
+import { PageHeader } from "@/components/PageHeader";
+import { EmptyState } from "@/components/EmptyState";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { ImportBacklinksDialog } from "@/views/backlinks/ImportBacklinksDialog";
+import { VerifySettings } from "@/views/backlinks/VerifySettings";
+import { ReportModal } from "@/views/backlinks/ReportModal";
+import { Overview } from "@/views/backlinks/Overview";
+import { AllLinks } from "@/views/backlinks/AllLinks";
+import { Domains } from "@/views/backlinks/Domains";
+import { Sources } from "@/views/backlinks/Sources";
+import { ActionQueue } from "@/views/backlinks/ActionQueue";
+
+type BacklinkTab = "overview" | "all" | "domains" | "sources" | "queue";
+
+const TABS: { key: BacklinkTab; label: string }[] = [
+  { key: "overview", label: "Overview" },
+  { key: "all", label: "All Links" },
+  { key: "domains", label: "Domains" },
+  { key: "sources", label: "Sources" },
+  { key: "queue", label: "Action Queue" },
+];
+
+export function Backlinks() {
+  const { projectId, filters, setFilter } = useAppState();
+  const saved = (filters.backlinks as { tab?: BacklinkTab } | undefined) ?? {};
+  const [tab, setTab] = React.useState<BacklinkTab>(saved.tab ?? "overview");
+  const [dialogOpen, setDialogOpen] = React.useState(false);
+  const [verifyOpen, setVerifyOpen] = React.useState(false);
+  const [reportOpen, setReportOpen] = React.useState(false);
+  const [loadingSample, setLoadingSample] = React.useState(false);
+
+  const imports = useBacklinkImports(projectId);
+
+  const onTabChange = (v: string) => {
+    const next = v as BacklinkTab;
+    setTab(next);
+    setFilter("backlinks", { tab: next });
+  };
+
+  async function onLoadSample() {
+    if (!projectId) return;
+    setLoadingSample(true);
+    try {
+      await loadSampleBacklinks(projectId);
+    } finally {
+      setLoadingSample(false);
+    }
+  }
+
+  return (
+    <FillView>
+      <PageHeader
+        title="Backlinks"
+        subtitle="Reconcile GSC, Ahrefs & Semrush — every row from every tool, nothing hidden."
+        actions={
+          projectId && (
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="icon"
+                title="Verify settings"
+                aria-label="Verify settings"
+                onClick={() => setVerifyOpen(true)}
+              >
+                <ShieldCheck className="h-4 w-4" />
+              </Button>
+              <Button variant="outline" onClick={() => setReportOpen(true)}>
+                <FileText className="h-4 w-4" /> Report
+              </Button>
+              <Button onClick={() => setDialogOpen(true)}>
+                <Upload className="h-4 w-4" /> Import backlinks
+              </Button>
+            </div>
+          )
+        }
+      />
+
+      {imports.length === 0 ? (
+        <EmptyState
+          icon={Link2}
+          title="Import backlink exports"
+          description="Reconcile GSC, Ahrefs & Semrush exports into one deduplicated view — every row from every tool, nothing hidden."
+          action={
+            <div className="flex items-center gap-2">
+              <Button onClick={() => setDialogOpen(true)} disabled={!projectId}>
+                <Upload className="h-4 w-4" /> Import backlinks
+              </Button>
+              <Button variant="outline" onClick={onLoadSample} disabled={!projectId || loadingSample}>
+                {loadingSample ? "Loading…" : "Load sample backlinks"}
+              </Button>
+            </div>
+          }
+        />
+      ) : (
+        <Tabs.Root value={tab} onValueChange={onTabChange} className="flex min-h-0 flex-1 flex-col gap-4">
+          <Tabs.List className="inline-flex w-fit items-center gap-1 rounded-lg border bg-card p-1">
+            {TABS.map((t) => (
+              <Tabs.Trigger
+                key={t.key}
+                value={t.key}
+                className={cn(
+                  "rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors",
+                  "hover:text-foreground data-[state=active]:bg-primary data-[state=active]:text-primary-foreground",
+                )}
+              >
+                {t.label}
+              </Tabs.Trigger>
+            ))}
+          </Tabs.List>
+
+          {projectId && (
+            <>
+              <Tabs.Content value="overview" className="min-h-0 flex-1 outline-none">
+                <Overview projectId={projectId} />
+              </Tabs.Content>
+              <Tabs.Content value="all" className="min-h-0 flex-1 outline-none">
+                <AllLinks projectId={projectId} />
+              </Tabs.Content>
+              <Tabs.Content value="domains" className="min-h-0 flex-1 outline-none">
+                <Domains projectId={projectId} />
+              </Tabs.Content>
+              <Tabs.Content value="sources" className="min-h-0 flex-1 outline-none">
+                <Sources projectId={projectId} />
+              </Tabs.Content>
+              <Tabs.Content value="queue" className="min-h-0 flex-1 outline-none">
+                <ActionQueue />
+              </Tabs.Content>
+            </>
+          )}
+        </Tabs.Root>
+      )}
+
+      {projectId && (
+        <ImportBacklinksDialog
+          open={dialogOpen}
+          onOpenChange={setDialogOpen}
+          projectId={projectId}
+          onDone={() => setDialogOpen(false)}
+        />
+      )}
+
+      <VerifySettings open={verifyOpen} onOpenChange={setVerifyOpen} />
+
+      {projectId && (
+        <ReportModal open={reportOpen} onOpenChange={setReportOpen} projectId={projectId} />
+      )}
+    </FillView>
+  );
+}

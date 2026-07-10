@@ -11,6 +11,7 @@ const Keywords = React.lazy(() => import("@/views/Keywords").then((m) => ({ defa
 const Pages = React.lazy(() => import("@/views/Pages").then((m) => ({ default: m.Pages })));
 const Locations = React.lazy(() => import("@/views/Locations").then((m) => ({ default: m.Locations })));
 const GamePlan = React.lazy(() => import("@/views/GamePlan").then((m) => ({ default: m.GamePlan })));
+const Backlinks = React.lazy(() => import("@/views/Backlinks").then((m) => ({ default: m.Backlinks })));
 const Imports = React.lazy(() => import("@/views/Imports").then((m) => ({ default: m.Imports })));
 const PageKeywords = React.lazy(() => import("@/views/PageKeywords").then((m) => ({ default: m.PageKeywords })));
 const DetailDrawer = React.lazy(() => import("@/components/DetailDrawer").then((m) => ({ default: m.DetailDrawer })));
@@ -55,6 +56,7 @@ export default function App() {
             {view === "keywords" && <Keywords />}
             {view === "pages" && <Pages />}
             {view === "local" && <Locations />}
+            {view === "backlinks" && <Backlinks />}
             {view === "pagekeywords" && <PageKeywords />}
             {view === "gameplan" && <GamePlan />}
             {view === "imports" && <Imports />}

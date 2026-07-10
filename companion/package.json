@@ -1,0 +1,10 @@
+{
+  "name": "ranklens-companion",
+  "type": "module",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Optional local helper that lets RankLens verify whether linking pages are indexed and still carry your link.",
+  "bin": { "ranklens-companion": "./server.mjs" },
+  "scripts": { "start": "node server.mjs" },
+  "engines": { "node": ">=18" }
+}

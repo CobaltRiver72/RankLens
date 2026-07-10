@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { computeOpp, scoreMatch, makeExcluder } from "./engine.mjs";
+import { computeOpp, scoreMatch, makeExcluder, reconcileBacklinks, BUCKET_LABEL } from "./engine.mjs";
 
 const DATA_DIR = process.argv[2] || process.env.RANKLENS_DATA_DIR;
 if (!DATA_DIR) {
@@ -308,6 +308,167 @@ function fmtQuery(r) {
     opportunityScore: o.opportunityScore,
   };
 }
+
+// --- Backlinks (read-only over the raw backlink layer in a v2 export) --------
+//
+// The export carries only the RAW backlink tables (backlinkImports /
+// backlinkRows / verificationResults / linkActions) — the derived link/domain
+// entities are intentionally omitted and RECOMPUTED here via reconcileBacklinks
+// (a faithful, dependency-free port of the app's reconcile + classify engine
+// that runs off the canonical keys already stamped on each row). A pre-v1 /
+// GSC-only export has no backlink tables; these tools then report empty.
+// Recomputed on every call (like the other tools) so a re-export refreshes
+// results without a restart — a reconcile over one project is cheap.
+function fmtLink(e) {
+  return {
+    sourceUrl: e.displayUrl,
+    targetUrl: e.targetUrlKey ?? null,
+    domain: e.sourceDomainKey,
+    anchor: e.anchor ?? null,
+    bucket: e.bucket,
+    bucketLabel: BUCKET_LABEL[e.bucket] ?? e.bucket,
+    confidence: e.confidence,
+    rel: e.nofollow ? "nofollow" : "dofollow",
+    ugc: !!e.ugc,
+    sponsored: !!e.sponsored,
+    gsc: e.gsc,
+    inAhrefs: !!e.inAhrefs,
+    inSemrush: !!e.inSemrush,
+    domainRating: e.domainRating ?? null,
+    urlRating: e.urlRating ?? null,
+    pageAscore: e.pageAscore ?? null,
+    linkLive: e.linkLive,
+    firstSeen: e.firstSeen ?? null,
+    lastSeen: e.lastSeen ?? null,
+    reasons: e.reasons,
+  };
+}
+
+// Note in every backlink response: absence from GSC is NOT proof Google ignores a link.
+const GSC_SAMPLING_NOTE =
+  "GSC link exports are samples (tables cap at 1,000 rows; link exports at 100,000). 'Not in GSC export' means absent from the sample, NOT that Google ignores the link. 'Not indexed' only appears for verified page-index checks.";
+
+server.registerTool(
+  "list_backlinks",
+  {
+    title: "List backlinks",
+    description:
+      "Reconciled backlinks for a project, recomputed from the exported raw rows (GSC × Ahrefs × Semrush). Optional filters: bucket (confirmed | gsc-only | crawler-unverified | crawler-indexed | crawler-not-indexed), tool (gsc | ahrefs | semrush = present in that tool), rel (dofollow | nofollow | ugc | sponsored).",
+    inputSchema: {
+      project: z.string().optional(),
+      bucket: z.enum(["confirmed", "gsc-only", "crawler-unverified", "crawler-indexed", "crawler-not-indexed"]).optional(),
+      tool: z.enum(["gsc", "ahrefs", "semrush"]).optional(),
+      rel: z.enum(["dofollow", "nofollow", "ugc", "sponsored"]).optional(),
+      limit: z.number().optional(),
+    },
+  },
+  async ({ project, bucket, tool, rel, limit = 200 }) => {
+    const p = resolveProject(project);
+    const { links, hasData, gscTruncated } = reconcileBacklinks(p);
+    let out = links;
+    if (bucket) out = out.filter((e) => e.bucket === bucket);
+    if (tool === "gsc") out = out.filter((e) => e.gsc !== "none");
+    else if (tool === "ahrefs") out = out.filter((e) => e.inAhrefs);
+    else if (tool === "semrush") out = out.filter((e) => e.inSemrush);
+    if (rel === "dofollow") out = out.filter((e) => !e.nofollow);
+    else if (rel === "nofollow") out = out.filter((e) => e.nofollow);
+    else if (rel === "ugc") out = out.filter((e) => e.ugc);
+    else if (rel === "sponsored") out = out.filter((e) => e.sponsored);
+    // Most-confirmed first (confirmed → gsc-only → …), then higher DR.
+    const rank = { confirmed: 0, "gsc-only": 1, "crawler-indexed": 2, "crawler-unverified": 3, "crawler-not-indexed": 4 };
+    out = [...out].sort((a, b) => rank[a.bucket] - rank[b.bucket] || (b.domainRating ?? -1) - (a.domainRating ?? -1));
+    return json({
+      project: p.project.name,
+      hasBacklinkData: hasData,
+      gscTruncated,
+      total: links.length,
+      matched: out.length,
+      filters: { bucket: bucket ?? null, tool: tool ?? null, rel: rel ?? null },
+      links: out.slice(0, limit).map(fmtLink),
+      note: GSC_SAMPLING_NOTE,
+    });
+  },
+);
+
+server.registerTool(
+  "backlink_gaps",
+  {
+    title: "Backlink gaps (force-index candidates)",
+    description:
+      "Links that crawlers found but Google likely can't see yet: bucket crawler-not-indexed (linking page verified not indexed) plus dofollow crawler-unverified (not in the GSC export, index status unknown). These are the force-index / follow-up candidates. Absence from GSC is not proof Google ignores a link — verify unverified ones before acting.",
+    inputSchema: { project: z.string().optional(), limit: z.number().optional() },
+  },
+  async ({ project, limit = 200 }) => {
+    const p = resolveProject(project);
+    const { links, hasData, gscTruncated } = reconcileBacklinks(p);
+    const gaps = links.filter(
+      (e) => e.bucket === "crawler-not-indexed" || (e.bucket === "crawler-unverified" && !e.nofollow),
+    );
+    // Not-indexed (verified gaps) first, then by DR desc.
+    const rank = { "crawler-not-indexed": 0, "crawler-unverified": 1 };
+    gaps.sort((a, b) => (rank[a.bucket] ?? 9) - (rank[b.bucket] ?? 9) || (b.domainRating ?? -1) - (a.domainRating ?? -1));
+    return json({
+      project: p.project.name,
+      hasBacklinkData: hasData,
+      gscTruncated,
+      count: gaps.length,
+      notIndexed: gaps.filter((e) => e.bucket === "crawler-not-indexed").length,
+      unverifiedDofollow: gaps.filter((e) => e.bucket === "crawler-unverified").length,
+      links: gaps.slice(0, limit).map(fmtLink),
+      note: GSC_SAMPLING_NOTE,
+    });
+  },
+);
+
+server.registerTool(
+  "refdomain_summary",
+  {
+    title: "Referring-domain summary",
+    description:
+      "Per referring-domain rollup recomputed from the export: presence per tool (GSC / Ahrefs / Semrush), link counts, best Domain Rating / Authority Score, and the domain's best (most-confirmed) bucket.",
+    inputSchema: {
+      project: z.string().optional(),
+      bucket: z.enum(["confirmed", "gsc-only", "crawler-unverified", "crawler-indexed", "crawler-not-indexed"]).optional(),
+      limit: z.number().optional(),
+    },
+  },
+  async ({ project, bucket, limit = 200 }) => {
+    const p = resolveProject(project);
+    const { domains, hasData, gscTruncated } = reconcileBacklinks(p);
+    let out = bucket ? domains.filter((d) => d.bucket === bucket) : domains;
+    out = [...out].sort((a, b) => (b.bestDomainRating ?? -1) - (a.bestDomainRating ?? -1) || b.linkCount - a.linkCount);
+    return json({
+      project: p.project.name,
+      hasBacklinkData: hasData,
+      gscTruncated,
+      total: domains.length,
+      matched: out.length,
+      domains: out.slice(0, limit).map((d) => ({
+        domain: d.regDomain || d.domainKey,
+        domainKey: d.domainKey,
+        bucket: d.bucket,
+        bucketLabel: BUCKET_LABEL[d.bucket] ?? d.bucket,
+        confidence: d.confidence,
+        inGsc: d.inGsc,
+        inAhrefs: d.inAhrefs,
+        inSemrush: d.inSemrush,
+        counts: {
+          links: d.linkCount,
+          followed: d.followedLinkCount,
+          nofollow: d.nofollowLinkCount,
+          gsc: d.gscLinkCount ?? null,
+          ahrefs: d.ahrefsLinkCount ?? null,
+          semrush: d.semrushLinkCount ?? null,
+        },
+        bestDomainRating: d.bestDomainRating ?? null,
+        bestAscore: d.bestAscore ?? null,
+        firstSeen: d.firstSeen ?? null,
+        lastSeen: d.lastSeen ?? null,
+      })),
+      note: GSC_SAMPLING_NOTE,
+    });
+  },
+);
 
 const transport = new StdioServerTransport();
 await server.connect(transport);

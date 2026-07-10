@@ -1,0 +1,407 @@
+// ---------------------------------------------------------------------------
+// Backlinks importer — main-thread orchestration for the backlinks module.
+//
+// The worker (backlinks.worker.ts) does the CPU work (decode/detect/parse and
+// the pure reconcile pass); ALL Dexie I/O lives here, mirroring
+// src/lib/import/importer.ts. Flow: parse files → commit raw layer (with
+// duplicate / replace-in-place / wrong-project guards) → recompute derived
+// layer (linkEntity + domainEntity) with a deterministic-id upsert + stale
+// sweep on [projectId+computedAt].
+// ---------------------------------------------------------------------------
+
+import { db, uid } from "@/lib/db";
+import { keysForDomain, domainKeys } from "@/lib/backlinks/canonical";
+import { scopeFromName } from "@/lib/backlinks/detect";
+import type {
+  BacklinkImport,
+  BacklinkImportFileResult,
+  BacklinkImportSummary,
+  BacklinkManualMapping,
+  BacklinkRow,
+  BacklinkWorkerRequest,
+  BacklinkWorkerResponse,
+  ParsedBacklinkImport,
+  ReconcileInput,
+  ReconcileInputImport,
+  ReconcileOutput,
+} from "@/lib/backlinks/types";
+import type { InputFile } from "@/lib/worker/messages";
+
+type ProgressFn = (pct: number, message: string) => void;
+
+const CHUNK = 2000;
+
+async function bulkInsert<T>(table: { bulkAdd: (items: T[]) => Promise<unknown> }, items: T[]): Promise<void> {
+  for (let i = 0; i < items.length; i += CHUNK) {
+    await table.bulkAdd(items.slice(i, i + CHUNK));
+  }
+}
+async function bulkUpsert<T>(table: { bulkPut: (items: T[]) => Promise<unknown> }, items: T[]): Promise<void> {
+  for (let i = 0; i < items.length; i += CHUNK) {
+    await table.bulkPut(items.slice(i, i + CHUNK));
+  }
+}
+
+async function toInputFiles(files: File[] | InputFile[]): Promise<InputFile[]> {
+  const out: InputFile[] = [];
+  for (const f of files) {
+    if (f instanceof File) out.push({ name: f.name, buffer: await f.arrayBuffer() });
+    else out.push(f);
+  }
+  return out;
+}
+
+function spawnWorker(): Worker {
+  return new Worker(new URL("../worker/backlinks.worker.ts", import.meta.url), { type: "module" });
+}
+
+// --- Parse ------------------------------------------------------------------
+
+/**
+ * Parse export files into ParsedBacklinkImport in the worker (no DB writes).
+ * `manualMappings` (keyed by fileName) lets the UI re-parse unrecognized files
+ * with a user-supplied column mapping — auto-detection is unaffected.
+ */
+export function parseBacklinkFiles(
+  files: File[] | InputFile[],
+  onProgress?: ProgressFn,
+  manualMappings?: Record<string, BacklinkManualMapping>,
+): Promise<ParsedBacklinkImport> {
+  return new Promise((resolve, reject) => {
+    void toInputFiles(files).then((inputs) => {
+      const worker = spawnWorker();
+      worker.onmessage = (e: MessageEvent<BacklinkWorkerResponse>) => {
+        const msg = e.data;
+        if (msg.type === "progress") onProgress?.(msg.pct, msg.message);
+        else if (msg.type === "parsed") {
+          worker.terminate();
+          resolve(msg.result);
+        } else if (msg.type === "error") {
+          worker.terminate();
+          reject(new Error(msg.message));
+        }
+      };
+      worker.onerror = (e) => {
+        worker.terminate();
+        reject(new Error(e.message || "Backlinks worker failed"));
+      };
+      const req: BacklinkWorkerRequest = { type: "parse", files: inputs, manualMappings };
+      worker.postMessage(req, inputs.map((f) => f.buffer));
+    }, reject);
+  });
+}
+
+// --- Commit -----------------------------------------------------------------
+
+async function sha256Hex(text: string): Promise<string> {
+  const buf = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest("SHA-256", buf);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Extract the project's registrable domain from its GSC property (best-effort). */
+function projectDomainKey(gscProperty?: string): string {
+  if (!gscProperty) return "";
+  const prop = gscProperty.replace(/^sc-domain:/i, "").trim();
+  return keysForDomain(prop).domainKey;
+}
+
+/** Delete a stored import and all its raw rows (used by replace-in-place + explicit delete). */
+async function deleteImportAndRows(importId: string): Promise<void> {
+  await db.transaction("rw", [db.backlinkImport, db.backlinkRow], async () => {
+    await db.backlinkRow.where("importId").equals(importId).delete();
+    await db.backlinkImport.delete(importId);
+  });
+}
+
+/**
+ * Persist parsed files to the raw layer, then recompute the derived layer.
+ * NOTE: contentHash is a SHA-256 over a stable serialization of the parsed rows
+ * (not the original file bytes) — the parser drops the raw buffer before this
+ * step, and row-level dedupe is deterministic, so equal files hash equal.
+ */
+export async function commitParsedBacklinks(
+  projectId: string,
+  parsed: ParsedBacklinkImport,
+  onProgress?: ProgressFn,
+): Promise<BacklinkImportSummary> {
+  const project = await db.project.get(projectId);
+  const projHost = projectDomainKey(project?.gscProperty);
+
+  const fileResults: BacklinkImportFileResult[] = [];
+  const warnings: string[] = [];
+  let totalRows = 0;
+  let skippedRows = 0;
+
+  onProgress?.(2, "Saving to local database…");
+
+  for (const file of parsed.files) {
+    skippedRows += file.skippedRows;
+
+    // Unrecognized files are surfaced but never written.
+    if (file.tool === null || file.reportType === null) {
+      fileResults.push({
+        fileName: file.fileName,
+        tool: file.tool,
+        reportType: file.reportType,
+        rowCount: 0,
+        truncated: file.truncated,
+        duplicate: false,
+        replaced: false,
+        formatConfidence: "unrecognized",
+      });
+      warnings.push(`Could not recognize ${file.fileName} — skipped.`);
+      continue;
+    }
+
+    const tool = file.tool;
+    const reportType = file.reportType;
+    const targetScope = scopeFromName(file.fileName);
+    const asOf = file.asOf ?? new Date().toISOString().slice(0, 10);
+    const contentHash = await sha256Hex(JSON.stringify(file.rows));
+
+    // Duplicate-file guard: identical content already imported → skip.
+    const dupe = await db.backlinkImport.where("[projectId+contentHash]").equals([projectId, contentHash]).first();
+    if (dupe) {
+      fileResults.push({
+        fileName: file.fileName,
+        tool,
+        reportType,
+        rowCount: file.rowCount,
+        truncated: file.truncated,
+        duplicate: true,
+        replaced: false,
+        formatConfidence: file.formatConfidence,
+      });
+      warnings.push(`${file.fileName} is identical to an import from ${dupe.asOf} — skipped.`);
+      continue;
+    }
+
+    // Replace-in-place: same tool + reportType + scope + asOf → delete the prior import first.
+    const priors = await db.backlinkImport
+      .where("[projectId+tool+reportType]")
+      .equals([projectId, tool, reportType])
+      .filter((imp) => imp.targetScope === targetScope && imp.asOf === asOf)
+      .toArray();
+    for (const p of priors) await deleteImportAndRows(p.id);
+    const replaced = priors.length > 0;
+
+    // Wrong-project guard (advisory only — still imports).
+    if (projHost) {
+      let targets = 0;
+      let matches = 0;
+      for (const r of file.rows) {
+        if (!r.targetUrlKey) continue;
+        targets++;
+        if (domainKeys(r.targetUrlKey).domainKey === projHost) matches++;
+      }
+      if (targets > 0 && matches / targets < 0.5) {
+        warnings.push(
+          `${file.fileName}: fewer than half of the target links point at ${projHost} — imported anyway.`,
+        );
+      }
+    }
+
+    const importId = uid();
+    const importRec: BacklinkImport = {
+      id: importId,
+      projectId,
+      tool,
+      reportType,
+      asOf,
+      importedAt: Date.now(),
+      label: `${tool} ${reportType} · ${asOf}`,
+      rowCount: file.rowCount,
+      contentHash,
+      targetScope,
+      fileName: file.fileName,
+      truncated: file.truncated,
+      columnsDetected: file.columnsDetected,
+      unmappedHeaders: file.unmappedHeaders,
+      formatConfidence: file.formatConfidence,
+      duplicatesMerged: file.duplicatesMerged,
+      skippedRows: file.skippedRows,
+    };
+    const rows: BacklinkRow[] = file.rows.map((r) => ({ id: uid(), importId, projectId, ...r }));
+
+    await db.transaction("rw", [db.backlinkImport, db.backlinkRow], async () => {
+      await db.backlinkImport.add(importRec);
+      await bulkInsert(db.backlinkRow, rows);
+    });
+
+    totalRows += rows.length;
+    fileResults.push({
+      fileName: file.fileName,
+      tool,
+      reportType,
+      rowCount: file.rowCount,
+      truncated: file.truncated,
+      duplicate: false,
+      replaced,
+      formatConfidence: file.formatConfidence,
+    });
+  }
+
+  // Recompute the derived layer from the new current set.
+  await recomputeBacklinks(projectId, onProgress);
+
+  // Read the reconciled counts back out for the summary.
+  const links = await db.linkEntity.where("projectId").equals(projectId).toArray();
+  const domains = await db.domainEntity.where("projectId").equals(projectId).count();
+  const matchedMultiTool = links.filter(
+    (e) => (e.gsc !== "none" ? 1 : 0) + (e.inAhrefs ? 1 : 0) + (e.inSemrush ? 1 : 0) >= 2,
+  ).length;
+
+  return {
+    files: fileResults,
+    totalRows,
+    uniqueLinks: links.length,
+    refDomains: domains,
+    matchedMultiTool,
+    skippedRows,
+    warnings,
+  };
+}
+
+// --- Recompute --------------------------------------------------------------
+
+/** Latest import per (tool + reportType + targetScope), ordered by asOf then importedAt. */
+function currentSet(imports: BacklinkImport[]): BacklinkImport[] {
+  const best = new Map<string, BacklinkImport>();
+  for (const imp of imports) {
+    const key = `${imp.tool}|${imp.reportType}|${imp.targetScope}`;
+    const cur = best.get(key);
+    if (!cur || isNewer(imp, cur)) best.set(key, imp);
+  }
+  return [...best.values()];
+}
+function isNewer(a: BacklinkImport, b: BacklinkImport): boolean {
+  const da = Date.parse(a.asOf);
+  const db_ = Date.parse(b.asOf);
+  if (Number.isFinite(da) && Number.isFinite(db_) && da !== db_) return da > db_;
+  return a.importedAt > b.importedAt;
+}
+
+function reconcileInWorker(input: ReconcileInput, onProgress?: ProgressFn): Promise<ReconcileOutput> {
+  return new Promise((resolve, reject) => {
+    const worker = spawnWorker();
+    worker.onmessage = (e: MessageEvent<BacklinkWorkerResponse>) => {
+      const msg = e.data;
+      if (msg.type === "progress") onProgress?.(msg.pct, msg.message);
+      else if (msg.type === "reconciled") {
+        worker.terminate();
+        resolve(msg.result);
+      } else if (msg.type === "error") {
+        worker.terminate();
+        reject(new Error(msg.message));
+      }
+    };
+    worker.onerror = (e) => {
+      worker.terminate();
+      reject(new Error(e.message || "Backlinks worker failed"));
+    };
+    const req: BacklinkWorkerRequest = { type: "reconcile", input };
+    worker.postMessage(req);
+  });
+}
+
+async function recomputeInner(
+  projectId: string,
+  onProgress?: ProgressFn,
+): Promise<{ links: number; domains: number }> {
+  const runStart = Date.now();
+
+  // Mark running (bump generation).
+  const meta = await db.backlinkMeta.get(projectId);
+  const generation = (meta?.lastRecompute?.generation ?? 0) + 1;
+  await db.backlinkMeta.put({
+    id: projectId,
+    lastRecompute: { status: "running", startedAt: runStart, generation },
+  });
+
+  try {
+    const allImports = await db.backlinkImport.where("projectId").equals(projectId).toArray();
+    const current = currentSet(allImports);
+
+    const imports: ReconcileInputImport[] = [];
+    for (const imp of current) {
+      const rows = await db.backlinkRow.where("importId").equals(imp.id).toArray();
+      imports.push({ import: imp, rows });
+    }
+    const verifications = await db.verificationResult.where("projectId").equals(projectId).toArray();
+
+    const input: ReconcileInput = { projectId, imports, verifications, computedAt: runStart };
+    const output = await reconcileInWorker(input, onProgress);
+
+    await db.transaction("rw", [db.linkEntity, db.domainEntity], async () => {
+      await bulkUpsert(db.linkEntity, output.links);
+      await bulkUpsert(db.domainEntity, output.domains);
+      // Stale sweep: anything not touched by this run (older computedAt) is gone.
+      await db.linkEntity
+        .where("[projectId+computedAt]")
+        .between([projectId, 0], [projectId, runStart], true, false)
+        .delete();
+      await db.domainEntity
+        .where("[projectId+computedAt]")
+        .between([projectId, 0], [projectId, runStart], true, false)
+        .delete();
+    });
+
+    await db.backlinkMeta.put({
+      id: projectId,
+      lastRecompute: { status: "done", startedAt: runStart, finishedAt: Date.now(), generation },
+    });
+    return { links: output.links.length, domains: output.domains.length };
+  } catch (err) {
+    await db.backlinkMeta.put({
+      id: projectId,
+      lastRecompute: {
+        status: "error",
+        startedAt: runStart,
+        finishedAt: Date.now(),
+        error: err instanceof Error ? err.message : String(err),
+        generation,
+      },
+    });
+    throw err;
+  }
+}
+
+/**
+ * Recompute the derived layer (linkEntity + domainEntity) for a project.
+ * Serialized per project via the Web Locks API when available.
+ */
+export async function recomputeBacklinks(
+  projectId: string,
+  onProgress?: ProgressFn,
+): Promise<{ links: number; domains: number }> {
+  const locks = (navigator as Navigator & { locks?: LockManager }).locks;
+  if (locks?.request) {
+    const result = await locks.request("ranklens:backlinks:recompute:" + projectId, () =>
+      recomputeInner(projectId, onProgress),
+    );
+    return result as { links: number; domains: number };
+  }
+  return recomputeInner(projectId, onProgress);
+}
+
+// --- High-level entry points ------------------------------------------------
+
+/** Parse + commit in one call (the primary import entry point). */
+export async function importBacklinkFiles(
+  projectId: string,
+  files: File[] | InputFile[],
+  onProgress?: ProgressFn,
+  manualMappings?: Record<string, BacklinkManualMapping>,
+): Promise<BacklinkImportSummary> {
+  const parsed = await parseBacklinkFiles(files, onProgress, manualMappings);
+  return commitParsedBacklinks(projectId, parsed, onProgress);
+}
+
+/** Delete one raw import (+ its rows), then recompute the project's derived layer. */
+export async function deleteBacklinkImport(importId: string): Promise<void> {
+  const imp = await db.backlinkImport.get(importId);
+  if (!imp) return;
+  await deleteImportAndRows(importId);
+  await recomputeBacklinks(imp.projectId);
+}

@@ -1,4 +1,27 @@
 import Dexie, { type EntityTable } from "dexie";
+import type {
+  BacklinkImport,
+  BacklinkRow,
+  LinkEntity,
+  DomainEntity,
+  VerificationResult,
+  LinkAction,
+  BacklinkMeta,
+  SourceLibraryEntry,
+} from "@/lib/backlinks/types";
+
+// Re-export the backlink record types so consumers can import them from either
+// module. Their definitions + rationale live in src/lib/backlinks/types.ts.
+export type {
+  BacklinkImport,
+  BacklinkRow,
+  LinkEntity,
+  DomainEntity,
+  VerificationResult,
+  LinkAction,
+  BacklinkMeta,
+  SourceLibraryEntry,
+} from "@/lib/backlinks/types";
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -26,6 +49,8 @@ export interface Project {
   // Spam/unwanted URL exclusions (non-destructive; hide from all views).
   excludedPages?: string[]; // exact page URLs
   excludedPatterns?: string[]; // substring patterns, e.g. "/commodity/"
+  /** Industry tags for the Source Library gap (e.g. ["window-tint"]); universal sources always apply. */
+  industry?: string[];
 }
 
 export interface Snapshot {
@@ -178,6 +203,16 @@ export class RankLensDB extends Dexie {
   viewState!: EntityTable<ViewState, "id">;
   deviceRow!: EntityTable<DeviceRow, "id">;
   countryRow!: EntityTable<CountryRow, "id">;
+  // Backlink reconciliation (v3)
+  backlinkImport!: EntityTable<BacklinkImport, "id">;
+  backlinkRow!: EntityTable<BacklinkRow, "id">;
+  linkEntity!: EntityTable<LinkEntity, "id">;
+  domainEntity!: EntityTable<DomainEntity, "id">;
+  verificationResult!: EntityTable<VerificationResult, "id">;
+  linkAction!: EntityTable<LinkAction, "id">;
+  backlinkMeta!: EntityTable<BacklinkMeta, "id">;
+  // Source Library (v4) — GLOBAL, not project-scoped.
+  sourceLibrary!: EntityTable<SourceLibraryEntry, "id">;
 
   constructor() {
     super("ranklens");
@@ -197,6 +232,25 @@ export class RankLensDB extends Dexie {
     this.version(2).stores({
       deviceRow: "id, snapshotId, projectId",
       countryRow: "id, snapshotId, projectId",
+    });
+    // v3: backlink reconciliation (GSC × Ahrefs × Semrush).
+    // NB: no boolean indexes — IndexedDB can't key on booleans (the queryRow
+    // `branded` index silently excludes rows). Filter by the `bucket` string.
+    // The [projectId+computedAt] index makes the recompute stale-sweep an index
+    // range delete instead of a full-table scan.
+    this.version(3).stores({
+      backlinkImport: "id, projectId, importedAt, asOf, [projectId+tool+reportType], [projectId+contentHash]",
+      backlinkRow: "id, importId, projectId, sourceDomainKey",
+      linkEntity: "id, projectId, sourceDomainKey, bucket, [projectId+computedAt]",
+      domainEntity: "id, projectId, domainKey, bucket, [projectId+computedAt]",
+      verificationResult: "id, projectId, checkedAt, [projectId+kind+subjectKey]",
+      linkAction: "id, projectId, kind, status, [projectId+subjectKind+subjectKey]",
+      backlinkMeta: "id",
+    });
+    // v4: global Source Library (cross-client citation/foundational-link checklist).
+    // Not project-scoped; matched against each project's imported referring domains.
+    this.version(4).stores({
+      sourceLibrary: "id, domainKey, category, priority",
     });
   }
 }
