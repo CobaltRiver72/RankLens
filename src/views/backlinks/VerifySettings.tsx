@@ -1,5 +1,5 @@
 import * as React from "react";
-import { PlugZap, CheckCircle2, AlertCircle, Loader2, ShieldCheck } from "lucide-react";
+import { PlugZap, CheckCircle2, AlertCircle, Loader2, ShieldCheck, Eye, EyeOff, X } from "lucide-react";
 import {
   getVerifyConfig,
   setVerifyConfig,
@@ -22,6 +22,57 @@ import { Input } from "@/components/ui/input";
 
 const selectClass =
   "h-9 w-full rounded-md border border-input bg-card px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+/**
+ * A secret field that is ALWAYS re-editable: masked by default, with an
+ * eye toggle to reveal the stored value and an X to clear it outright.
+ * (Born from real feedback — a masked field with no reveal/clear reads as
+ * "locked" once something has been saved.)
+ */
+function SecretInput({
+  value,
+  onChange,
+  placeholder,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+}) {
+  const [show, setShow] = React.useState(false);
+  return (
+    <div className="relative">
+      <Input
+        type={show ? "text" : "password"}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        autoComplete="off"
+        spellCheck={false}
+        className="pr-16"
+      />
+      <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
+        <button
+          type="button"
+          title={show ? "Hide" : "Show"}
+          onClick={() => setShow((s) => !s)}
+          className="rounded p-1 text-muted-foreground hover:text-foreground"
+        >
+          {show ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+        </button>
+        {value && (
+          <button
+            type="button"
+            title="Clear"
+            onClick={() => onChange("")}
+            className="rounded p-1 text-muted-foreground hover:text-destructive"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
 
 /**
  * Verification settings dialog — configures the (optional) local companion and
@@ -81,7 +132,7 @@ export function VerifySettings({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-h-[85vh] max-w-lg overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Verification settings</DialogTitle>
           <DialogDescription>
@@ -105,13 +156,31 @@ export function VerifySettings({
                 </Button>
               </div>
 
-              {status?.available && (
+              {status?.available && status.tokenValid === false && (
+                <div className="mt-2 flex items-start gap-2 text-xs text-amber-700">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>
+                    Companion is running, but the <strong>token is wrong</strong> — verification jobs will be
+                    rejected. Copy the token from the companion&apos;s terminal output and paste it below.
+                  </span>
+                </div>
+              )}
+
+              {status?.available && status.tokenValid !== false && (
                 <div className="mt-2 flex items-start gap-2 text-xs text-emerald-700">
                   <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>
-                    Connected
+                    Connected{status.tokenValid === true ? " · token OK" : ""}
                     {status.capabilities.length > 0 && (
                       <> · {status.capabilities.join(", ")}</>
+                    )}
+                    {status.tokenValid === undefined && (
+                      <>
+                        {" · "}
+                        {token
+                          ? "token not validated — companion is an older build, restart it"
+                          : "paste the token below to validate it"}
+                      </>
                     )}
                   </span>
                 </div>
@@ -146,14 +215,14 @@ export function VerifySettings({
             </label>
             <label className="space-y-1">
               <span className="text-xs text-muted-foreground">Companion token</span>
-              <Input
-                type="password"
+              <SecretInput
                 value={token}
-                onChange={(e) => updateToken(e.target.value)}
+                onChange={updateToken}
                 placeholder="Bearer token printed on startup"
-                autoComplete="off"
-                spellCheck={false}
               />
+              <span className="block text-[11px] text-muted-foreground">
+                The companion prints a <em>new</em> token every time it starts — always paste the latest one.
+              </span>
             </label>
           </div>
         </div>
@@ -193,15 +262,24 @@ export function VerifySettings({
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-xs text-muted-foreground">Password</span>
-                  <Input
-                    type="password"
+                  <span className="text-xs text-muted-foreground">API password</span>
+                  <SecretInput
                     value={cfg.dataforseoPassword ?? ""}
-                    onChange={(e) => update({ dataforseoPassword: e.target.value })}
+                    onChange={(v) => update({ dataforseoPassword: v })}
                     placeholder="DataForSEO API password"
-                    autoComplete="off"
-                    spellCheck={false}
                   />
+                  <span className="block text-[11px] text-muted-foreground">
+                    This is the generated password from{" "}
+                    <a
+                      href="https://app.dataforseo.com/api-access"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline hover:text-foreground"
+                    >
+                      app.dataforseo.com → API Access
+                    </a>{" "}
+                    — not your dashboard login password.
+                  </span>
                 </label>
                 <label className="space-y-1">
                   <span className="text-xs text-muted-foreground">Mode</span>
@@ -220,13 +298,10 @@ export function VerifySettings({
             {cfg.provider === "serper" && (
               <label className="space-y-1">
                 <span className="text-xs text-muted-foreground">API key</span>
-                <Input
-                  type="password"
+                <SecretInput
                   value={cfg.serperApiKey ?? ""}
-                  onChange={(e) => update({ serperApiKey: e.target.value })}
+                  onChange={(v) => update({ serperApiKey: v })}
                   placeholder="Serper API key"
-                  autoComplete="off"
-                  spellCheck={false}
                 />
               </label>
             )}

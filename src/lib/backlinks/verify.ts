@@ -48,6 +48,8 @@ interface HealthResponse {
   app?: string;
   version?: string;
   capabilities?: string[];
+  /** Present only when we sent an Authorization header: does our token match? */
+  tokenValid?: boolean;
 }
 
 interface JobItem {
@@ -116,21 +118,27 @@ interface JobStatusResponse {
 export interface CompanionStatus {
   available: boolean;
   capabilities: string[];
+  /** undefined = no token configured (couldn't validate); true/false = companion's verdict. */
+  tokenValid?: boolean;
   error?: string;
 }
 
 /**
  * GET {companionUrl}/v1/health with a 3s timeout. `available` is true only when
- * the companion answers with a well-formed JSON health payload. Never throws —
- * callers use this to decide whether to offer verification at all.
+ * the companion answers with a well-formed JSON health payload. When a token is
+ * configured we send it so the companion can report `tokenValid` — reachability
+ * alone is NOT proof the token works. Never throws — callers use this to decide
+ * whether to offer verification at all.
  */
 export async function checkCompanion(): Promise<CompanionStatus> {
   const { companionUrl } = getVerifyConfig();
+  const token = getCompanionToken();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3000);
   try {
     const resp = await fetch(companionUrl.replace(/\/+$/, "") + "/v1/health", {
       method: "GET",
+      headers: token ? { Authorization: "Bearer " + token } : undefined,
       signal: controller.signal,
     });
     if (!resp.ok) return { available: false, capabilities: [], error: `HTTP ${resp.status}` };
@@ -138,7 +146,7 @@ export async function checkCompanion(): Promise<CompanionStatus> {
     if (body.app !== "ranklens-companion") {
       return { available: false, capabilities: [], error: "Unexpected health response" };
     }
-    return { available: true, capabilities: body.capabilities ?? [] };
+    return { available: true, capabilities: body.capabilities ?? [], tokenValid: body.tokenValid };
   } catch (err) {
     const msg = err instanceof Error && err.name === "AbortError" ? "Companion did not respond" : "Companion unreachable";
     return { available: false, capabilities: [], error: msg };
@@ -170,12 +178,16 @@ function uniquePages(entities: LinkEntity[]): UniquePage[] {
   return [...byKey.values()];
 }
 
-/** subjectKey → most-recent checkedAt for a given verification kind in this project. */
+/**
+ * subjectKey → most-recent SUCCESSFUL checkedAt for a verification kind.
+ * Errored checks are excluded — a failed run must not mark a page "fresh"
+ * (otherwise a retry would silently skip everything until the TTL expires).
+ */
 async function latestCheckedAt(projectId: string, kind: VerificationResult["kind"]): Promise<Map<string, number>> {
   const rows = await db.verificationResult.where("projectId").equals(projectId).toArray();
   const latest = new Map<string, number>();
   for (const r of rows) {
-    if (r.kind !== kind) continue;
+    if (r.kind !== kind || r.error) continue;
     const prev = latest.get(r.subjectKey);
     if (prev === undefined || r.checkedAt > prev) latest.set(r.subjectKey, r.checkedAt);
   }
@@ -336,7 +348,7 @@ async function runJob(
   entities: LinkEntity[],
   kind: "index" | "live",
   onProgress?: ProgressFn,
-): Promise<{ rows: VerificationResult[]; checked: number; errors: number }> {
+): Promise<{ rows: VerificationResult[]; checked: number; errors: number; firstError?: string }> {
   const { verKind, ttl } = kindMeta(kind);
   const latest = await latestCheckedAt(projectId, verKind);
   const now = Date.now();
@@ -368,20 +380,27 @@ async function runJob(
   const method = "serp:" + getVerifyConfig().provider;
   const rows: VerificationResult[] = [];
   let errors = 0;
+  let firstError: string | undefined;
   for (const res of status.results) {
     if (kind === "live" && isLiveResult(res)) {
       const row = mapLiveResult(projectId, res);
-      if (row.error) errors += 1;
+      if (row.error) {
+        errors += 1;
+        firstError ??= row.error;
+      }
       rows.push(row);
     } else if (kind === "index" && !isLiveResult(res)) {
       const row = mapIndexResult(projectId, method, res);
-      if (row.error) errors += 1;
+      if (row.error) {
+        errors += 1;
+        firstError ??= row.error;
+      }
       rows.push(row);
     }
   }
 
   if (rows.length > 0) await db.verificationResult.bulkAdd(rows);
-  return { rows, checked: rows.length, errors };
+  return { rows, checked: rows.length, errors, firstError };
 }
 
 /**
@@ -396,19 +415,21 @@ export async function verifyLinks(
   entities: LinkEntity[],
   kind: "index" | "live" | "both",
   onProgress?: ProgressFn,
-): Promise<{ checked: number; errors: number }> {
+): Promise<{ checked: number; errors: number; firstError?: string }> {
   const kinds: Array<"index" | "live"> = kind === "both" ? ["index", "live"] : [kind];
 
   let checked = 0;
   let errors = 0;
+  let firstError: string | undefined;
   for (const k of kinds) {
     const result = await runJob(projectId, entities, k, onProgress);
     checked += result.checked;
     errors += result.errors;
+    firstError ??= result.firstError;
   }
 
   onProgress?.(0, "Recomputing backlinks…");
   await recomputeBacklinks(projectId, onProgress);
 
-  return { checked, errors };
+  return { checked, errors, firstError };
 }

@@ -214,9 +214,14 @@ async function handle(req, res) {
   if (!originAllowed(origin)) return send(res, 403, { error: "Origin not allowed" });
   applyCors(res, origin);
 
-  // GET /v1/health — unauthenticated (still host/origin checked above).
+  // GET /v1/health — unauthenticated (still host/origin checked above), so the
+  // app can detect a running companion before a token is configured. When the
+  // caller DOES send an Authorization header, report whether it matches, so
+  // "Test connection" can validate the token instead of just reachability.
   if (method === "GET" && path === "/v1/health") {
-    return send(res, 200, { app: "ranklens-companion", version: VERSION, capabilities: CAPABILITIES });
+    const payload = { app: "ranklens-companion", version: VERSION, capabilities: CAPABILITIES };
+    if (req.headers.authorization) payload.tokenValid = bearerOk(req);
+    return send(res, 200, payload);
   }
 
   // Everything else requires the session token.
