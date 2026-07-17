@@ -11,5 +11,12 @@ npm-debug.log*
 
 # dev test harnesses (run via: npx esbuild test/<f>.ts --bundle --platform=node --format=esm | node)
 
+# TypeScript incremental build info (regenerated; not source)
+*.tsbuildinfo
+
 # client data — never commit GSC exports
 *.zip
+# real client backlink exports dropped at the repo root for local inspection
+linkminer_*.csv
+# drop real client exports here for local inspection — never committed
+client-data/
