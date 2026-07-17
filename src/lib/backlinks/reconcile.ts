@@ -53,6 +53,8 @@ interface EntityAcc {
   domainRating?: number;
   urlRating?: number;
   pageAscore?: number;
+  citationFlow?: number;
+  trustFlow?: number;
   domainTraffic?: number;
   pageTraffic?: number;
   isSpam?: boolean;
@@ -63,8 +65,10 @@ interface EntityAcc {
   gsc: GscPresence;
   inAhrefs: boolean;
   inSemrush: boolean;
+  inMangools: boolean;
   ahrefsLost?: boolean;
   semrushLost?: boolean;
+  mangoolsLost?: boolean;
   matchTier?: 1 | 2 | 3 | 4;
 }
 
@@ -159,9 +163,10 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
     if (imp.tool === "gsc" && imp.truncated === true) gscTruncated = true;
     const isCrawlerLink =
       (imp.tool === "ahrefs" && imp.reportType === "ahrefs_backlinks") ||
-      (imp.tool === "semrush" && imp.reportType === "semrush_backlinks");
+      (imp.tool === "semrush" && imp.reportType === "semrush_backlinks") ||
+      (imp.tool === "mangools" && imp.reportType === "mangools_backlinks");
     if (!isCrawlerLink) continue;
-    const tool = imp.tool; // "ahrefs" | "semrush"
+    const tool = imp.tool; // "ahrefs" | "semrush" | "mangools"
 
     for (const row of rows) {
       noteRegDomain(row);
@@ -187,6 +192,7 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
           gsc: "none",
           inAhrefs: false,
           inSemrush: false,
+          inMangools: false,
         };
         byIdentity.set(row.linkKey, acc);
         indexEntity(acc);
@@ -203,12 +209,19 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
       if (row.sponsored === true) acc.sponsored = true;
 
       // metrics: prefer ahrefs for DR/UR, semrush for AScore; backfill the rest.
+      // Mangools contributes Majestic CF/TF (only source) + presence, and can
+      // backfill DR/UR if it ever carries them (it currently doesn't).
       if (tool === "ahrefs") {
         acc.inAhrefs = true;
         acc.ahrefsLost = acc.ahrefsLost === true || row.lost === true;
         if (row.domainRating !== undefined) acc.domainRating = row.domainRating;
         if (row.urlRating !== undefined) acc.urlRating = row.urlRating;
         if (acc.pageAscore === undefined && row.pageAscore !== undefined) acc.pageAscore = row.pageAscore;
+      } else if (tool === "mangools") {
+        acc.inMangools = true;
+        acc.mangoolsLost = acc.mangoolsLost === true || row.lost === true;
+        if (acc.domainRating === undefined && row.domainRating !== undefined) acc.domainRating = row.domainRating;
+        if (acc.urlRating === undefined && row.urlRating !== undefined) acc.urlRating = row.urlRating;
       } else {
         acc.inSemrush = true;
         acc.semrushLost = acc.semrushLost === true || row.lost === true;
@@ -216,6 +229,8 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
         if (acc.domainRating === undefined && row.domainRating !== undefined) acc.domainRating = row.domainRating;
         if (acc.urlRating === undefined && row.urlRating !== undefined) acc.urlRating = row.urlRating;
       }
+      acc.citationFlow = maxNum(acc.citationFlow, row.citationFlow);
+      acc.trustFlow = maxNum(acc.trustFlow, row.trustFlow);
 
       // Extra Ahrefs columns: traffic = max across tools; isSpam = OR;
       // title/platform = first non-empty.
@@ -293,6 +308,7 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
           gsc: "url",
           inAhrefs: false,
           inSemrush: false,
+          inMangools: false,
           matchTier: 2,
         };
         acc.firstSeen = row.firstSeen;
@@ -367,6 +383,7 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
       gsc: acc.gsc,
       inAhrefs: acc.inAhrefs,
       inSemrush: acc.inSemrush,
+      inMangools: acc.inMangools,
       nofollow: acc.nofollow,
       ugc: acc.ugc,
       sponsored: acc.sponsored,
@@ -380,6 +397,7 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
     const lostFlags: boolean[] = [];
     if (acc.inAhrefs) lostFlags.push(acc.ahrefsLost === true);
     if (acc.inSemrush) lostFlags.push(acc.semrushLost === true);
+    if (acc.inMangools) lostFlags.push(acc.mangoolsLost === true);
     if (lostFlags.length) linkLive = lostFlags.every(Boolean) ? "lost" : "live";
 
     const entity: LinkEntity = {
@@ -398,6 +416,8 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
       domainRating: acc.domainRating,
       urlRating: acc.urlRating,
       pageAscore: acc.pageAscore,
+      citationFlow: acc.citationFlow,
+      trustFlow: acc.trustFlow,
       domainTraffic: acc.domainTraffic,
       pageTraffic: acc.pageTraffic,
       isSpam: acc.isSpam,
@@ -408,8 +428,10 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
       gsc: acc.gsc,
       inAhrefs: acc.inAhrefs,
       inSemrush: acc.inSemrush,
+      inMangools: acc.inMangools,
       ahrefsLost: acc.ahrefsLost,
       semrushLost: acc.semrushLost,
+      mangoolsLost: acc.mangoolsLost,
       matchTier: acc.matchTier,
       pageIndexed,
       pageNoindex,
@@ -445,11 +467,14 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
     const inGsc = gscDomains.has(dk) || ents.some((e) => e.gsc !== "none");
     const inAhrefs = (m?.inAhrefsRef ?? false) || ents.some((e) => e.inAhrefs);
     const inSemrush = (m?.inSemrushRef ?? false) || ents.some((e) => e.inSemrush);
+    // Mangools has no domain/refdomains report, so presence is link-level only.
+    const inMangools = ents.some((e) => e.inMangools);
 
     let followedLinkCount = 0;
     let nofollowLinkCount = 0;
     let bestDomainRating: number | undefined = m?.refDomainRating;
     let bestAscore: number | undefined = m?.refAscore;
+    let bestTrustFlow: number | undefined;
     let domainTraffic: number | undefined = m?.refDomainTraffic;
     let firstSeen: string | undefined = m?.firstSeen;
     let lastSeen: string | undefined = m?.lastSeen;
@@ -458,6 +483,7 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
       else followedLinkCount++;
       bestDomainRating = maxNum(bestDomainRating, e.domainRating);
       bestAscore = maxNum(bestAscore, e.pageAscore);
+      bestTrustFlow = maxNum(bestTrustFlow, e.trustFlow);
       domainTraffic = maxNum(domainTraffic, e.domainTraffic);
       firstSeen = minDate(firstSeen, e.firstSeen);
       lastSeen = maxDate(lastSeen, e.lastSeen);
@@ -478,6 +504,7 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
         gsc: inGsc ? "domain" : "none",
         inAhrefs,
         inSemrush,
+        inMangools,
         nofollow: false,
         ugc: false,
         sponsored: false,
@@ -489,10 +516,17 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
 
     const ahrefsLinkCount = m?.ahrefsRefLinkCount ?? (inAhrefs ? ents.filter((e) => e.inAhrefs).length || undefined : undefined);
     const semrushLinkCount = m?.semrushRefLinkCount ?? (inSemrush ? ents.filter((e) => e.inSemrush).length || undefined : undefined);
+    const mangoolsLinkCount = inMangools ? ents.filter((e) => e.inMangools).length || undefined : undefined;
 
     // Links count: reconciled link entities OR, for domain-only reports
     // (GSC top-linking-sites / refdomains with no link rows), the tool-reported count.
-    const linkCount = Math.max(ents.length, m?.gscLinkCount ?? 0, ahrefsLinkCount ?? 0, semrushLinkCount ?? 0);
+    const linkCount = Math.max(
+      ents.length,
+      m?.gscLinkCount ?? 0,
+      ahrefsLinkCount ?? 0,
+      semrushLinkCount ?? 0,
+      mangoolsLinkCount ?? 0,
+    );
 
     const regDomain = regDomainByKey.get(dk) ?? m?.regDomain ?? domainKeys(dk).regDomain ?? dk;
     const displayHost = domainKeys(dk).displayHost || dk;
@@ -506,14 +540,17 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
       inGsc,
       inAhrefs,
       inSemrush,
+      inMangools,
       gscLinkCount: m?.gscLinkCount,
       ahrefsLinkCount,
       semrushLinkCount,
+      mangoolsLinkCount,
       followedLinkCount,
       nofollowLinkCount,
       linkCount,
       bestDomainRating,
       bestAscore,
+      bestTrustFlow,
       domainTraffic,
       firstSeen,
       lastSeen,

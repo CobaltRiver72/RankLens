@@ -26,7 +26,7 @@ import type {
  * (e.g. "target pages" ⊃ "target page", "incoming links" ⊃ "links").
  */
 export const BACKLINK_HEADER_TOKENS: Record<BacklinkField, string[]> = {
-  sourceUrl: ["referring page url", "source url", "url from", "links"],
+  sourceUrl: ["referring page url", "source url", "url from", "backlink url", "links"],
   targetUrl: ["target url", "target page", "url to"],
   sourceDomain: ["referring domain", "root domain", "domain", "site"],
   anchor: ["anchor", "link text", "anchor text"],
@@ -35,11 +35,13 @@ export const BACKLINK_HEADER_TOKENS: Record<BacklinkField, string[]> = {
   domainRating: ["domain rating", "dr"],
   urlRating: ["url rating", "ur"],
   authorityScore: ["page ascore", "domain ascore", "authority score"],
+  citationFlow: ["citation flow"],
+  trustFlow: ["trust flow"],
   nofollow: ["nofollow"],
   ugc: ["ugc"],
   sponsored: ["sponsored"],
   linkType: ["type"],
-  lostStatus: ["lost status", "lost"],
+  lostStatus: ["lost status", "lost", "deleted"],
   httpCode: ["http code", "response code"],
   linkCount: ["linking pages", "incoming links", "links to target", "backlinks"],
   targetCount: ["target pages"],
@@ -48,7 +50,7 @@ export const BACKLINK_HEADER_TOKENS: Record<BacklinkField, string[]> = {
   domainTraffic: ["domain traffic", "traffic"],
   pageTraffic: ["page traffic"],
   isSpam: ["is spam"],
-  referringTitle: ["referring page title"],
+  referringTitle: ["referring page title", "title"],
   platform: ["platform"],
   linksInGroup: ["links in group"],
 };
@@ -79,6 +81,9 @@ const CLASSIFY_ORDER: ClassifyRule[] = [
   { field: "authorityScore", contains: ["page ascore", "domain ascore", "authority score"] },
   { field: "domainRating", contains: ["domain rating"] },
   { field: "urlRating", contains: ["url rating"] },
+  // Mangools/Majestic metrics — distinctive multi-word, no collisions.
+  { field: "citationFlow", contains: ["citation flow"] },
+  { field: "trustFlow", contains: ["trust flow"] },
   { field: "httpCode", contains: ["http code", "response code"] },
   { field: "anchor", contains: ["anchor text", "anchor", "link text"] },
   // "discovered" removed — it matched Ahrefs' "Discovered status" decoy column.
@@ -88,22 +93,25 @@ const CLASSIFY_ORDER: ClassifyRule[] = [
   // Distinctive Ahrefs metric/label columns — placed BEFORE the ambiguous
   // sourceUrl/sourceDomain rules so they can't be shadowed. "Referring page
   // title" must not fall to sourceUrl (which only matches "referring page url").
-  { field: "referringTitle", contains: ["referring page title"] },
+  // "title" exact = Mangools "Title" (referring page title); avoids matching
+  // "Title tag" or longer decoys via substring.
+  { field: "referringTitle", contains: ["referring page title"], exact: ["title"] },
   { field: "domainTraffic", contains: ["domain traffic"] },
   { field: "pageTraffic", contains: ["page traffic"] },
   { field: "linksInGroup", contains: ["links in group"] },
   { field: "isSpam", exact: ["is spam"] },
   { field: "platform", exact: ["platform"] },
   // "links" is exact-only (GSC's single "Links" column); substring stole "Links to target" etc.
-  { field: "sourceUrl", contains: ["referring page url", "source url", "url from"], exact: ["links", "link url"] },
+  { field: "sourceUrl", contains: ["referring page url", "source url", "url from", "backlink url"], exact: ["links", "link url"] },
   // exact-only: bare "domain"/"site"/"root domain"/"referring domain" is the identity column;
   // "Domain traffic"/"Referring domains"/"Linked domains" are metrics and must NOT match.
   { field: "sourceDomain", exact: ["domain", "site", "root domain", "referring domain"] },
   { field: "nofollow", contains: ["nofollow"] },
   { field: "ugc", exact: ["ugc"] },
   { field: "sponsored", contains: ["sponsored"] },
-  // "Lost status" (reason) via substring; bare "Lost" (date) via exact.
-  { field: "lostStatus", contains: ["lost status"], exact: ["lost"] },
+  // "Lost status" (reason) via substring; bare "Lost" (date) via exact;
+  // Mangools "Flag: Deleted" via "deleted" (value is boolean — handled in buildRow).
+  { field: "lostStatus", contains: ["lost status", "deleted"], exact: ["lost"] },
   // exact "type" (Ahrefs link Type); avoids "Page type"/"Page category".
   { field: "linkType", exact: ["type"] },
   // two-letter codes exact-only so "Drop reason" (dr) / "…url…" (ur) never match.
@@ -113,6 +121,36 @@ const CLASSIFY_ORDER: ClassifyRule[] = [
   // Exact-only so it never hijacks "…traffic…" headers already claimed above.
   { field: "domainTraffic", exact: ["traffic"] },
 ];
+
+/**
+ * Recognize files that are clearly NOT backlink exports so the importer can
+ * reject them with guidance instead of offering a (useless) column-mapping grid.
+ *
+ * "gsc-performance" = a Google Search Console "Performance on Search" export
+ * (Queries/Pages/Countries/Devices/Dates/Chart/Filters/Search appearance). These
+ * carry clicks/impressions/CTR/position — search-analytics data, no backlinks.
+ * Detected by the unmistakable metric-header signature OR the export's fixed
+ * filenames (covers Chart.csv / Filters.csv whose headers differ).
+ */
+export function detectNonBacklinkKind(headers: string[], nameHint?: string): "gsc-performance" | null {
+  const norm = headers.map((h) => normHeader(h));
+  const has = (t: string) => norm.some((h) => h === t || h.includes(t));
+  // Search-analytics metric signature: clicks + impressions + (ctr or position).
+  if (has("clicks") && has("impressions") && (has("ctr") || has("position"))) {
+    return "gsc-performance";
+  }
+  // Filename signature — catches the export's metric-less members (Chart.csv,
+  // Filters.csv, Search appearance.csv). Strip any path + extension first.
+  const stem = (nameHint ?? "")
+    .toLowerCase()
+    .replace(/^.*[\\/]/, "")
+    .replace(/\.[a-z0-9]+$/, "")
+    .trim();
+  if (/^(queries|pages|countries|devices|dates|filters|search appearance|chart)$/.test(stem)) {
+    return "gsc-performance";
+  }
+  return null;
+}
 
 /** Classify one header into a logical field, or null when unrecognized. */
 export function classifyBacklinkHeader(header: string): BacklinkField | null {
@@ -265,6 +303,16 @@ const FORMAT_RULES: FormatRule[] = [
     disallow: ["targetUrl"],
     distinctive: (h) => hasTok(h, "domain ascore"),
     nameHint: /refdomains|referring.?domains/i,
+  },
+  {
+    // Mangools LinkMiner link-level export. Citation Flow + Trust Flow are
+    // Majestic-only metrics no other supported tool emits → very distinctive.
+    tool: "mangools",
+    reportType: "mangools_backlinks",
+    granularity: "link",
+    required: ["sourceUrl", "targetUrl"],
+    distinctive: (h) => hasTok(h, "citation flow") && hasTok(h, "trust flow"),
+    nameHint: /linkminer|mangools/i,
   },
 ];
 

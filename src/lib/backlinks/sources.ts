@@ -21,6 +21,7 @@ import type {
   DomainEntity,
   LinkAction,
   LinkActionStatus,
+  LinkEntity,
   PortfolioSuggestion,
   SourceGapRow,
   SourceLibraryEntry,
@@ -144,13 +145,34 @@ export async function deleteSource(id: string): Promise<void> {
  * set; the matched entity supplies inGsc/inAhrefs/inSemrush + best DR. `queued`
  * reflects an open "citation" action on the entry's domainKey.
  */
+/** Rank a link as the representative listing URL for its domain: followed first,
+ *  then higher URL rating, then a real full URL. Bigger = better. */
+function repLinkScore(le: LinkEntity): number {
+  let s = 0;
+  if (!le.nofollow) s += 1_000_000;
+  if (/^https?:\/\//i.test(le.displayUrl)) s += 100_000;
+  s += Math.round(le.urlRating ?? le.domainRating ?? 0);
+  return s;
+}
+
 export async function computeGap(projectId: string): Promise<SourceGapRow[]> {
-  const [project, allSources, domainEntities, citationActions] = await Promise.all([
+  const [project, allSources, domainEntities, linkEntities, citationActions] = await Promise.all([
     db.project.get(projectId),
     db.sourceLibrary.toArray(),
     db.domainEntity.where("projectId").equals(projectId).toArray(),
+    db.linkEntity.where("projectId").equals(projectId).toArray(),
     db.linkAction.where("projectId").equals(projectId).toArray(),
   ]);
+
+  // domainKey → best representative link URL. Domain-only imports (GSC "Top
+  // linking sites" / Ahrefs "Referring domains") have no link entities, so a
+  // domain simply won't appear here and the row falls back to the source homepage.
+  const bestLinkByDomain = new Map<string, LinkEntity>();
+  for (const le of linkEntities) {
+    if (!le.displayUrl) continue;
+    const cur = bestLinkByDomain.get(le.sourceDomainKey);
+    if (!cur || repLinkScore(le) > repLinkScore(cur)) bestLinkByDomain.set(le.sourceDomainKey, le);
+  }
 
   const industry = new Set((project?.industry ?? []).map((t) => t.toLowerCase()));
 
@@ -179,13 +201,16 @@ export async function computeGap(projectId: string): Promise<SourceGapRow[]> {
         break;
       }
     }
+    const repLink = matched ? bestLinkByDomain.get(matched.domainKey) : undefined;
     return {
       entry,
       present: matched !== undefined,
       matchedDomainKey: matched?.domainKey,
+      matchedUrl: repLink?.displayUrl,
       inGsc: matched?.inGsc ?? false,
       inAhrefs: matched?.inAhrefs ?? false,
       inSemrush: matched?.inSemrush ?? false,
+      inMangools: matched?.inMangools ?? false,
       domainRating: matched?.bestDomainRating,
       queued: queuedKeys.has(entry.domainKey),
     };

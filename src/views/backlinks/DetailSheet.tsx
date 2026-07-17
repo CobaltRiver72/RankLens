@@ -239,7 +239,7 @@ function LinkDetail({ link }: { link: LinkEntity }) {
 
       <Section title="Presence">
         <div className="flex items-center justify-between">
-          <ToolChips gsc={link.gsc} inAhrefs={link.inAhrefs} inSemrush={link.inSemrush} />
+          <ToolChips gsc={link.gsc} inAhrefs={link.inAhrefs} inSemrush={link.inSemrush} inMangools={link.inMangools} />
           <ClassificationBadge bucket={link.bucket} gsc={link.gsc} />
         </div>
       </Section>
@@ -316,7 +316,7 @@ function DomainDetail({ domain, links }: { domain: DomainEntity; links: LinkEnti
     <>
       <Section title="Presence">
         <div className="flex items-center justify-between">
-          <ToolChips gsc={domain.inGsc ? "domain" : "none"} inAhrefs={domain.inAhrefs} inSemrush={domain.inSemrush} />
+          <ToolChips gsc={domain.inGsc ? "domain" : "none"} inAhrefs={domain.inAhrefs} inSemrush={domain.inSemrush} inMangools={domain.inMangools} />
           <ClassificationBadge bucket={domain.bucket} gsc={domain.inGsc ? "domain" : "none"} />
         </div>
       </Section>
@@ -340,7 +340,7 @@ function DomainDetail({ domain, links }: { domain: DomainEntity; links: LinkEnti
                   {l.displayUrl}
                 </span>
                 <div className="flex items-center justify-between">
-                  <ToolChips gsc={l.gsc} inAhrefs={l.inAhrefs} inSemrush={l.inSemrush} />
+                  <ToolChips gsc={l.gsc} inAhrefs={l.inAhrefs} inSemrush={l.inSemrush} inMangools={l.inMangools} />
                   <span className="text-xs text-muted-foreground">{BUCKET_LABEL[l.bucket]}</span>
                 </div>
               </li>

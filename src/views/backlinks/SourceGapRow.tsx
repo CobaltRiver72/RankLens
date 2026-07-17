@@ -143,8 +143,19 @@ export function SourceGapRow({
   citationStatus?: LinkActionStatus;
 }) {
   const { entry, present } = row;
-  const href = entry.submitUrl || entry.homepageUrl || `https://${entry.domainKey}`;
   const dr = row.domainRating ?? entry.defaultDr;
+
+  // Present + link-level import → link to the client's actual listing page from
+  // the imported data. Otherwise (missing, or domain-only import) fall back to
+  // the source's submit/homepage so the link still goes somewhere useful.
+  const listingUrl = row.matchedUrl
+    ? /^https?:\/\//i.test(row.matchedUrl)
+      ? row.matchedUrl
+      : `https://${row.matchedUrl}`
+    : undefined;
+  const href = listingUrl || entry.submitUrl || entry.homepageUrl || `https://${entry.domainKey}`;
+  // Subtitle: show the real listing URL when we have one, else the source domain.
+  const subtitle = listingUrl ? listingUrl.replace(/^https?:\/\//i, "") : entry.domainKey;
 
   return (
     <div className="flex items-center gap-3 px-4 py-2.5 text-sm">
@@ -159,7 +170,7 @@ export function SourceGapRow({
           <span className="truncate">{entry.name}</span>
           <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
         </a>
-        <div className="truncate text-xs text-muted-foreground">{entry.domainKey}</div>
+        <div className="truncate text-xs text-muted-foreground" title={subtitle}>{subtitle}</div>
       </div>
 
       {/* Meta badges */}
@@ -183,6 +194,7 @@ export function SourceGapRow({
               gsc={row.inGsc ? "domain" : "none"}
               inAhrefs={row.inAhrefs}
               inSemrush={row.inSemrush}
+              inMangools={row.inMangools}
             />
           </>
         ) : citationStatus !== undefined ? (

@@ -74,6 +74,7 @@ const REPORT_OPTIONS: Array<{
   { value: "ahrefs_refdomains", tool: "ahrefs", label: "Ahrefs — Referring domains", granularity: "domain" },
   { value: "semrush_backlinks", tool: "semrush", label: "Semrush — Backlinks", granularity: "link" },
   { value: "semrush_refdomains", tool: "semrush", label: "Semrush — Referring domains", granularity: "domain" },
+  { value: "mangools_backlinks", tool: "mangools", label: "Mangools — LinkMiner backlinks", granularity: "link" },
   { value: "gsc_latest_links", tool: "gsc", label: "GSC — Latest / sample links", granularity: "sourcePage" },
   { value: "gsc_top_target_pages", tool: "gsc", label: "GSC — Top target pages", granularity: "targetPage" },
   { value: "gsc_top_linking_sites", tool: "gsc", label: "GSC — Top linking sites", granularity: "domain" },
@@ -284,7 +285,9 @@ export function ImportBacklinksDialog({
             {parsed.files.map((f, i) => {
               const cap = f.reportType ? capBadge(f.reportType) : null;
               const unrecognized = f.tool === null;
-              const mappable = unrecognized && !!f.headers && f.headers.length > 0 && !!f.sampleRows;
+              const wrongType = f.notBacklinks; // recognizably not a backlinks export
+              const mappable =
+                unrecognized && !wrongType && !!f.headers && f.headers.length > 0 && !!f.sampleRows;
               const mapped = !unrecognized && manualMappings[f.fileName] !== undefined;
               return (
                 <div key={`${f.fileName}-${i}`} className="rounded-lg border bg-card text-sm shadow-soft">
@@ -298,15 +301,21 @@ export function ImportBacklinksDialog({
                       <div className="min-w-0">
                         <div className="truncate font-medium">{f.fileName}</div>
                         <div className="text-xs text-muted-foreground">
-                          {unrecognized
-                            ? "unrecognized format"
-                            : `${TOOL_SHORT[f.tool!]} · ${f.reportType} — ${fmtInt(f.rowCount)} rows`}
+                          {wrongType === "gsc-performance"
+                            ? "GSC Search-performance export — not a backlinks file"
+                            : unrecognized
+                              ? "unrecognized format"
+                              : `${TOOL_SHORT[f.tool!]} · ${f.reportType} — ${fmtInt(f.rowCount)} rows`}
                         </div>
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
                       {mapped && <Badge variant="success">mapped</Badge>}
-                      {unrecognized && <Badge variant="warning">unrecognized</Badge>}
+                      {wrongType ? (
+                        <Badge variant="muted">not backlinks</Badge>
+                      ) : (
+                        unrecognized && <Badge variant="warning">unrecognized</Badge>
+                      )}
                       {f.truncated && <Badge variant="warning">truncated</Badge>}
                       {cap && (
                         <Badge variant="muted" title={cap.tooltip}>
@@ -315,6 +324,14 @@ export function ImportBacklinksDialog({
                       )}
                     </div>
                   </div>
+                  {wrongType === "gsc-performance" && (
+                    <div className="border-t px-3 py-2 text-xs text-muted-foreground">
+                      This is a Search Console <strong>Performance-on-Search</strong> export (queries, pages,
+                      clicks &amp; impressions) — it contains no backlinks. Import it under{" "}
+                      <strong>Keywords / Pages</strong> instead. For GSC backlinks, use Search Console →{" "}
+                      <strong>Links</strong> → export (Top linking sites / Latest links).
+                    </div>
+                  )}
                   {mappable && (
                     <ColumnMapper
                       file={f}
@@ -325,12 +342,19 @@ export function ImportBacklinksDialog({
                 </div>
               );
             })}
-            {recognized.length === 0 && (
-              <p className="text-sm text-muted-foreground">
-                None of these files were auto-recognized. Use “Map columns” on a file below to import it, or
-                cancel.
-              </p>
-            )}
+            {recognized.length === 0 &&
+              (parsed.files.some((f) => f.notBacklinks) ? (
+                <p className="text-sm text-muted-foreground">
+                  These look like Search Console performance exports, not backlink files — nothing to import
+                  here. Import them under Keywords / Pages, or drop a backlinks export (Ahrefs / Semrush
+                  “Backlinks”, or GSC “Links”).
+                </p>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  None of these files were auto-recognized. Use “Map columns” on a file below to import it, or
+                  cancel.
+                </p>
+              ))}
           </div>
         )}
 

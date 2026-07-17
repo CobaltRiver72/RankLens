@@ -48,11 +48,12 @@ function Tip({ content, children }: { content: ReactNode; children: ReactNode })
   );
 }
 
-/** Present-chip tint per tool: G=primary, A=blue, S=amber. */
+/** Present-chip tint per tool: G=primary, A=blue, S=amber, M=violet. */
 const TOOL_PRESENT_CLASS: Record<BacklinkTool, string> = {
   gsc: "border-primary/30 bg-primary/10 text-primary",
   ahrefs: "border-blue-500/30 bg-blue-50 text-blue-700",
   semrush: "border-amber-500/30 bg-amber-50 text-amber-700",
+  mangools: "border-violet-500/30 bg-violet-50 text-violet-700",
 };
 
 /** A single tool-presence chip (present = filled tint, absent = dashed ghost). */
@@ -73,27 +74,33 @@ function ToolChip({ tool, present, asOf }: { tool: BacklinkTool; present: boolea
   );
 }
 
-/** Three fixed-order tool chips: G A S. */
+/** Fixed-order tool chips: G A S M. inMangools is optional so older callers
+ *  (e.g. domain-only surfaces) still compile; absent → dashed ghost chip. */
 export function ToolChips({
   gsc,
   inAhrefs,
   inSemrush,
+  inMangools = false,
   gscAsOf,
   ahrefsAsOf,
   semrushAsOf,
+  mangoolsAsOf,
 }: {
   gsc: GscPresence;
   inAhrefs: boolean;
   inSemrush: boolean;
+  inMangools?: boolean;
   gscAsOf?: string;
   ahrefsAsOf?: string;
   semrushAsOf?: string;
+  mangoolsAsOf?: string;
 }) {
   return (
     <div className="flex items-center gap-1">
       <ToolChip tool="gsc" present={gsc !== "none"} asOf={gscAsOf} />
       <ToolChip tool="ahrefs" present={inAhrefs} asOf={ahrefsAsOf} />
       <ToolChip tool="semrush" present={inSemrush} asOf={semrushAsOf} />
+      <ToolChip tool="mangools" present={inMangools} asOf={mangoolsAsOf} />
     </div>
   );
 }

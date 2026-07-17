@@ -18,12 +18,14 @@ export const TOOL_LABEL: Record<BacklinkTool, string> = {
   gsc: "Google Search Console",
   ahrefs: "Ahrefs",
   semrush: "Semrush",
+  mangools: "Mangools",
 };
 
 export const TOOL_SHORT: Record<BacklinkTool, string> = {
   gsc: "GSC",
   ahrefs: "Ahrefs",
   semrush: "Semrush",
+  mangools: "Mangools",
 };
 
 /** Single-letter chip in the Tools column. */
@@ -31,6 +33,7 @@ export const TOOL_CHIP: Record<BacklinkTool, string> = {
   gsc: "G",
   ahrefs: "A",
   semrush: "S",
+  mangools: "M",
 };
 
 /** Short label shown on the classification badge. */

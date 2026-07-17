@@ -8,7 +8,12 @@ import Papa from "papaparse";
 import * as XLSX from "xlsx";
 import JSZip from "jszip";
 import { decodeSmart } from "@/lib/backlinks/decode";
-import { classifyBacklinkHeader, detectBacklinkTable, headerPreview } from "@/lib/backlinks/detect";
+import {
+  classifyBacklinkHeader,
+  detectBacklinkTable,
+  detectNonBacklinkKind,
+  headerPreview,
+} from "@/lib/backlinks/detect";
 import { keysForUrl, keysForDomain } from "@/lib/backlinks/canonical";
 import { coerceBool, coerceDateTime, coerceNumberLocale } from "@/lib/backlinks/coerce";
 import { reconcile } from "@/lib/backlinks/reconcile";
@@ -125,6 +130,7 @@ const GRANULARITY_BY_REPORT: Record<BacklinkReportType, LinkGranularity> = {
   ahrefs_refdomains: "domain",
   semrush_backlinks: "link",
   semrush_refdomains: "domain",
+  mangools_backlinks: "link",
 };
 
 // --- rel + value helpers ----------------------------------------------------
@@ -241,9 +247,16 @@ function buildRow(fmt: BacklinkFormat, headers: string[], row: string[]): Parsed
 
   const lostRaw = cell(row, columns, "lostStatus");
   if (lostRaw) {
-    out.lost = true;
-    const lostDate = coerceDateTime(lostRaw);
-    if (lostDate) out.lostDate = lostDate;
+    // Boolean lost columns (Mangools "Flag: Deleted" = true/false) must be read
+    // as booleans — otherwise the literal string "false" reads as truthy and
+    // marks every row lost. A non-boolean value (Ahrefs "Lost status" reason /
+    // date) still means the link is lost.
+    const lostBool = coerceBool(lostRaw);
+    if (lostBool !== false) {
+      out.lost = true;
+      const lostDate = coerceDateTime(lostRaw);
+      if (lostDate) out.lostDate = lostDate;
+    }
   }
 
   const dr = coerceNumberLocale(cell(row, columns, "domainRating"));
@@ -252,6 +265,10 @@ function buildRow(fmt: BacklinkFormat, headers: string[], row: string[]): Parsed
   if (ur !== undefined) out.urlRating = ur;
   const as = coerceNumberLocale(cell(row, columns, "authorityScore"));
   if (as !== undefined) out.pageAscore = as;
+  const cf = coerceNumberLocale(cell(row, columns, "citationFlow"));
+  if (cf !== undefined) out.citationFlow = cf;
+  const tf = coerceNumberLocale(cell(row, columns, "trustFlow"));
+  if (tf !== undefined) out.trustFlow = tf;
   const ext = coerceNumberLocale(cell(row, columns, "externalLinks"));
   if (ext !== undefined) out.externalLinks = ext;
   const intl = coerceNumberLocale(cell(row, columns, "internalLinks"));
@@ -438,8 +455,30 @@ function parseTable(table: RawTable, manualMapping?: BacklinkManualMapping): Par
   // Unrecognized and no mapping → surface header + sample rows for the mapping UI.
   const preview = headerPreview(table.rows);
   if (preview.headerRowIndex < 0 || preview.headers.length < 2 || preview.sample.length === 0) {
-    return null;
+    // Still flag a wrong-file-type (e.g. GSC performance export) so the UI can
+    // guide the user even when there aren't enough rows for a mapping preview.
+    const kind = detectNonBacklinkKind(headers, table.name);
+    if (!kind) return null;
+    return {
+      fileName: table.name,
+      tool: null,
+      reportType: null,
+      granularity: "link",
+      rowCount: 0,
+      truncated: false,
+      columnsDetected: headers,
+      unmappedHeaders: headers,
+      formatConfidence: "manual",
+      duplicatesMerged: 0,
+      skippedRows: 0,
+      encoding: table.encoding,
+      notBacklinks: kind,
+      rows: [],
+    };
   }
+  // A recognizable non-backlink export (e.g. GSC "Performance on Search"): tell
+  // the user it's the wrong file type rather than offering a pointless mapping.
+  const notBacklinks = detectNonBacklinkKind(preview.headers, table.name);
   return {
     fileName: table.name,
     tool: null,
@@ -455,6 +494,7 @@ function parseTable(table: RawTable, manualMapping?: BacklinkManualMapping): Par
     encoding: table.encoding,
     headers: preview.headers,
     sampleRows: preview.sample,
+    ...(notBacklinks ? { notBacklinks } : {}),
     rows: [],
   };
 }

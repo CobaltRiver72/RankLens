@@ -181,17 +181,104 @@ function OverlapMatrix({ r }: { r: OverlapRegions }) {
   );
 }
 
+// --- 4+ tool view -----------------------------------------------------------
+// A 4-circle Venn cannot honestly show all 15 regions, so once a 4th tool
+// (Mangools; later DataForSEO) contributes domains we switch to per-tool bars +
+// a "shared by N tools" distribution. This scales to any number of tools.
+
+const TOOL_BAR_CLASS: Record<"gsc" | "ahrefs" | "semrush" | "mangools", string> = {
+  gsc: "bg-primary/70",
+  ahrefs: "bg-blue-500/70",
+  semrush: "bg-amber-500/70",
+  mangools: "bg-violet-500/70",
+};
+
+interface MultiToolStats {
+  perTool: Array<{ key: "gsc" | "ahrefs" | "semrush" | "mangools"; label: string; count: number }>;
+  /** byCount[k] = # domains present in exactly (k+1) tools; index 0..3. */
+  byCount: number[];
+  maxSet: number;
+}
+
+function computeMultiTool(domains: ReturnType<typeof useDomainEntities>): MultiToolStats {
+  const counts = { gsc: 0, ahrefs: 0, semrush: 0, mangools: 0 };
+  const byCount = [0, 0, 0, 0];
+  for (const de of domains) {
+    if (de.inGsc) counts.gsc += 1;
+    if (de.inAhrefs) counts.ahrefs += 1;
+    if (de.inSemrush) counts.semrush += 1;
+    if (de.inMangools) counts.mangools += 1;
+    const n = (de.inGsc ? 1 : 0) + (de.inAhrefs ? 1 : 0) + (de.inSemrush ? 1 : 0) + (de.inMangools ? 1 : 0);
+    if (n >= 1) byCount[n - 1] += 1;
+  }
+  const perTool = [
+    { key: "gsc" as const, label: TOOL_SHORT.gsc, count: counts.gsc },
+    { key: "ahrefs" as const, label: TOOL_SHORT.ahrefs, count: counts.ahrefs },
+    { key: "semrush" as const, label: TOOL_SHORT.semrush, count: counts.semrush },
+    { key: "mangools" as const, label: TOOL_SHORT.mangools, count: counts.mangools },
+  ];
+  return { perTool, byCount, maxSet: Math.max(1, ...perTool.map((t) => t.count)) };
+}
+
+function MultiToolOverlap({ stats }: { stats: MultiToolStats }) {
+  const sharedLabels = ["1 tool", "2 tools", "3 tools", "all 4 tools"];
+  return (
+    <div className="space-y-4">
+      <div className="space-y-2">
+        {stats.perTool.map((t) => (
+          <div key={t.key} className="flex items-center gap-2 text-sm">
+            <span className="w-16 shrink-0 text-muted-foreground">{t.label}</span>
+            <div className="h-4 flex-1 overflow-hidden rounded bg-muted">
+              <div
+                className={TOOL_BAR_CLASS[t.key]}
+                style={{ width: `${Math.round((t.count / stats.maxSet) * 100)}%`, height: "100%" }}
+              />
+            </div>
+            <span className="w-12 shrink-0 text-right font-medium tabular-nums">{fmtInt(t.count)}</span>
+          </div>
+        ))}
+      </div>
+      <div>
+        <p className="mb-1.5 text-xs font-medium text-muted-foreground">Referring domains shared across tools</p>
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
+          {stats.byCount.map((c, i) => (
+            <div key={i} className="flex items-center justify-between rounded-md bg-muted/40 px-2 py-1">
+              <dt className="text-muted-foreground">{sharedLabels[i]}</dt>
+              <dd className="tabular-nums font-medium">{fmtInt(c)}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </div>
+  );
+}
+
 /**
  * Tool-overlap panel body: computes region tallies for the project's referring
- * DOMAINS and renders either a schematic Venn or, when the set sizes are too
- * skewed for a Venn to be honest, a 7-row matrix.
+ * DOMAINS and renders either a schematic Venn (≤3 tools present), a per-tool
+ * bars + shared-count view (4+ tools), or a 7-row matrix (badly skewed sets).
  */
 export function ToolOverlap({ projectId }: { projectId: string }) {
   const domains = useDomainEntities(projectId);
   const regions = React.useMemo(() => computeRegions(domains), [domains]);
+  const multi = React.useMemo(() => computeMultiTool(domains), [domains]);
 
   if (domains.length === 0) {
     return <p className="text-sm text-muted-foreground">No referring domains yet.</p>;
+  }
+
+  // A 4th tool (Mangools) contributes domains → the 3-circle Venn can't represent
+  // it. Show the scalable per-tool + shared-count view instead.
+  if (multi.perTool[3].count > 0) {
+    return (
+      <div>
+        <p className="mb-3 text-xs text-muted-foreground">
+          Referring domains found by each tool. Domains are common to every report type, so this
+          reflects the full cross-tool overlap.
+        </p>
+        <MultiToolOverlap stats={multi} />
+      </div>
+    );
   }
 
   const positive = [regions.setG, regions.setA, regions.setS].filter((v) => v > 0);

@@ -121,6 +121,9 @@ export function Overview({ projectId }: { projectId: string }) {
         <StatTile label="GSC ref. domains" value={fmtInt(stats.domainCounts.gsc)} />
         <StatTile label="Ahrefs ref. domains" value={fmtInt(stats.domainCounts.ahrefs)} />
         <StatTile label="Semrush ref. domains" value={fmtInt(stats.domainCounts.semrush)} />
+        {stats.hasMangools && (
+          <StatTile label="Mangools ref. domains" value={fmtInt(stats.domainCounts.mangools)} />
+        )}
         <StatTile label="In 2+ tools" value={fmtInt(stats.domainsMultiTool)} hint="domains" />
         <StatTile
           label="GSC coverage"

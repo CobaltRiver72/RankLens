@@ -19,7 +19,7 @@ export const GSC_LINKS_CAP = 100000; // Latest links / More sample links
 
 // --- Unions -----------------------------------------------------------------
 
-export type BacklinkTool = "gsc" | "ahrefs" | "semrush";
+export type BacklinkTool = "gsc" | "ahrefs" | "semrush" | "mangools";
 
 export type BacklinkReportType =
   | "gsc_top_linking_sites" // domain-level + link/target counts (cap 1k)
@@ -30,7 +30,8 @@ export type BacklinkReportType =
   | "ahrefs_backlinks" // full source→target rows
   | "ahrefs_refdomains" // domain rollup + DR/counts
   | "semrush_backlinks"
-  | "semrush_refdomains";
+  | "semrush_refdomains"
+  | "mangools_backlinks"; // Mangools LinkMiner link-level export (Majestic CF/TF)
 
 export type LinkGranularity = "link" | "sourcePage" | "domain" | "targetPage";
 
@@ -109,9 +110,11 @@ export interface SourceGapRow {
   entry: SourceLibraryEntry;
   present: boolean;
   matchedDomainKey?: string; // which of entry.domainKey/aliases matched
+  matchedUrl?: string; // the client's actual listing URL from imported data (present + link-level only)
   inGsc: boolean;
   inAhrefs: boolean;
   inSemrush: boolean;
+  inMangools: boolean;
   domainRating?: number;
   queued: boolean; // has an open "citation" action in the queue
 }
@@ -181,6 +184,8 @@ export interface BacklinkRow {
   domainRating?: number; // Ahrefs DR
   urlRating?: number; // Ahrefs UR
   pageAscore?: number; // Semrush Page AS
+  citationFlow?: number; // Mangools/Majestic Citation Flow (0–100)
+  trustFlow?: number; // Mangools/Majestic Trust Flow (0–100)
   externalLinks?: number;
   internalLinks?: number;
   linkCount?: number; // GSC top-linking-sites links count / top-target-pages incoming
@@ -211,6 +216,8 @@ export interface LinkEntity {
   domainRating?: number;
   urlRating?: number;
   pageAscore?: number;
+  citationFlow?: number; // Mangools/Majestic Citation Flow
+  trustFlow?: number; // Mangools/Majestic Trust Flow
   domainTraffic?: number;
   pageTraffic?: number;
   isSpam?: boolean;
@@ -222,8 +229,10 @@ export interface LinkEntity {
   gsc: GscPresence;
   inAhrefs: boolean;
   inSemrush: boolean;
+  inMangools: boolean;
   ahrefsLost?: boolean;
   semrushLost?: boolean;
+  mangoolsLost?: boolean;
   matchTier?: 1 | 2 | 3 | 4;
   // denormalized latest verification (source of truth: VerificationResult):
   pageIndexed?: boolean; // undefined = never verified
@@ -246,14 +255,17 @@ export interface DomainEntity {
   inGsc: boolean;
   inAhrefs: boolean;
   inSemrush: boolean;
+  inMangools: boolean;
   gscLinkCount?: number;
   ahrefsLinkCount?: number;
   semrushLinkCount?: number;
+  mangoolsLinkCount?: number;
   followedLinkCount: number;
   nofollowLinkCount: number;
   linkCount: number; // best known links from this domain: max(link entities, tool-reported counts)
   bestDomainRating?: number;
   bestAscore?: number;
+  bestTrustFlow?: number; // Mangools/Majestic Trust Flow (max across the domain's links)
   domainTraffic?: number;
   firstSeen?: string;
   lastSeen?: string;
@@ -323,6 +335,8 @@ export type BacklinkField =
   | "domainRating"
   | "urlRating"
   | "authorityScore"
+  | "citationFlow"
+  | "trustFlow"
   | "nofollow"
   | "ugc"
   | "sponsored"
@@ -385,6 +399,12 @@ export interface ParsedBacklinkFile {
    */
   headers?: string[];
   sampleRows?: string[][];
+  /**
+   * Set when the file is recognizably NOT a backlinks export (e.g. a GSC Search
+   * performance report). The UI shows guidance and suppresses column-mapping,
+   * since no mapping could produce valid backlinks.
+   */
+  notBacklinks?: "gsc-performance";
   rows: ParsedBacklinkRow[];
 }
 

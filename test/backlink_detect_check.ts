@@ -141,6 +141,19 @@ const FIXTURES: Array<{
     granularity: "domain",
     keyColumns: ["sourceDomain", "authorityScore"],
   },
+  {
+    label: "mangools linkminer backlinks",
+    headers: [
+      "Backlink URL", "Title", "Target URL", "Anchor", "Citation Flow", "Trust Flow",
+      "Website Popularity Rank", "Facebook Shares", "Link Strength", "External Links", "Internal Links",
+      "Flag: Alt", "Flag: Deleted", "Flag: Frame", "Flag: Image", "Flag: Mention", "Flag: NoFollow", "Flag: Redirect",
+    ],
+    nameHint: "linkminer_example_com.csv",
+    tool: "mangools",
+    reportType: "mangools_backlinks",
+    granularity: "link",
+    keyColumns: ["sourceUrl", "targetUrl", "anchor", "citationFlow", "trustFlow"],
+  },
 ];
 
 for (const fx of FIXTURES) {
@@ -211,6 +224,16 @@ check("classify: Type → linkType", classifyBacklinkHeader("Type") === "linkTyp
 check("classify: Lost status → lostStatus", classifyBacklinkHeader("Lost status") === "lostStatus");
 check("classify: Lost → lostStatus", classifyBacklinkHeader("Lost") === "lostStatus");
 
+// Mangools/Majestic (LinkMiner) header spot-checks.
+check("classify: Citation Flow → citationFlow", classifyBacklinkHeader("Citation Flow") === "citationFlow");
+check("classify: Trust Flow → trustFlow", classifyBacklinkHeader("Trust Flow") === "trustFlow");
+check("classify: Backlink URL → sourceUrl", classifyBacklinkHeader("Backlink URL") === "sourceUrl");
+check("classify: Title → referringTitle", classifyBacklinkHeader("Title") === "referringTitle");
+check("classify: Flag: NoFollow → nofollow", classifyBacklinkHeader("Flag: NoFollow") === "nofollow");
+check("classify: Flag: Deleted → lostStatus", classifyBacklinkHeader("Flag: Deleted") === "lostStatus");
+check("classify: Link Strength → null (not a mapped field)", classifyBacklinkHeader("Link Strength") === null);
+check("classify: Website Popularity Rank → null", classifyBacklinkHeader("Website Popularity Rank") === null);
+
 // Real Ahrefs "Backlinks" export header (37 cols, UTF-16/tab in the wild):
 {
   const H = [
@@ -260,6 +283,34 @@ check("classify: Lost → lostStatus", classifyBacklinkHeader("Lost") === "lostS
     check("real ahrefs rd → isSpam=1", f.columns.isSpam === 1);
     check("real ahrefs rd → domainTraffic=5 (bare Traffic)", f.columns.domainTraffic === 5);
     check("real ahrefs rd → sourceUrl UNMAPPED (Links to target decoy)", f.columns.sourceUrl === undefined);
+  }
+}
+
+// Real Mangools LinkMiner "Backlinks" export header (18 cols, from actual export):
+{
+  const H = [
+    "Backlink URL", "Title", "Target URL", "Anchor", "Citation Flow", "Trust Flow",
+    "Website Popularity Rank", "Facebook Shares", "Link Strength", "External Links", "Internal Links",
+    "Flag: Alt", "Flag: Deleted", "Flag: Frame", "Flag: Image", "Flag: Mention", "Flag: NoFollow", "Flag: Redirect",
+  ];
+  const f = detectBacklinkTable(H, "linkminer_precisiontintga_com.csv");
+  check("real mangools → detected", !!f);
+  if (f) {
+    check("real mangools → mangools_backlinks", f.reportType === "mangools_backlinks");
+    check("real mangools → tool mangools", f.tool === "mangools");
+    check("real mangools → exact confidence", f.formatConfidence === "exact");
+    check("real mangools → sourceUrl=0 (Backlink URL)", f.columns.sourceUrl === 0);
+    check("real mangools → referringTitle=1 (Title)", f.columns.referringTitle === 1);
+    check("real mangools → targetUrl=2", f.columns.targetUrl === 2);
+    check("real mangools → anchor=3", f.columns.anchor === 3);
+    check("real mangools → citationFlow=4", f.columns.citationFlow === 4);
+    check("real mangools → trustFlow=5", f.columns.trustFlow === 5);
+    check("real mangools → externalLinks=9", f.columns.externalLinks === 9);
+    check("real mangools → internalLinks=10", f.columns.internalLinks === 10);
+    check("real mangools → lostStatus=12 (Flag: Deleted)", f.columns.lostStatus === 12);
+    check("real mangools → nofollow=16 (Flag: NoFollow)", f.columns.nofollow === 16);
+    // Metric-less/unknown flag columns must NOT hijack identity fields.
+    check("real mangools → sourceDomain UNMAPPED", f.columns.sourceDomain === undefined);
   }
 }
 
