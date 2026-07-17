@@ -208,7 +208,9 @@ export function DataTable<T>({
     onColumnFiltersChange: setColumnFilters,
     onColumnVisibilityChange: setColumnVisibility,
     getRowId: (row) => getRowId(row as T),
-    defaultColumn: { filterFn: rlTextFilter as never },
+    // sortUndefined "last": rows with no value ("—") always sink to the bottom,
+    // regardless of sort direction — otherwise desc sorts float them to the top.
+    defaultColumn: { filterFn: rlTextFilter as never, sortUndefined: "last" },
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getFilteredRowModel: getFilteredRowModel(),

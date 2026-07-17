@@ -11,6 +11,7 @@ import { ExternalLink } from "lucide-react";
 import type { LinkEntity, DomainEntity } from "@/lib/backlinks/types";
 import type { ColumnMetaRL } from "@/components/DataTable";
 import { BUCKET_LABEL } from "@/lib/backlinks/copy";
+import { classifyLinkKind, LINK_KIND_LABEL } from "@/lib/backlinks/linkType";
 import { ClassificationBadge, DomainRatingCell, RelBadge, ToolChips, VerificationBadge } from "./badges";
 import { QueueButton } from "./QueueButton";
 import { Badge } from "@/components/ui/badge";
@@ -45,6 +46,14 @@ function relOf(e: LinkEntity): string {
   return "dofollow";
 }
 
+/** How many tools cover a link (for sorting the Tools column). */
+function linkToolCount(e: LinkEntity): number {
+  return (e.gsc !== "none" ? 1 : 0) + (e.inAhrefs ? 1 : 0) + (e.inSemrush ? 1 : 0) + (e.inMangools ? 1 : 0);
+}
+function domainToolCount(e: DomainEntity): number {
+  return (e.inGsc ? 1 : 0) + (e.inAhrefs ? 1 : 0) + (e.inSemrush ? 1 : 0) + (e.inMangools ? 1 : 0);
+}
+
 export const linkColumns: ColumnDef<LinkEntity, unknown>[] = [
   {
     id: "referring",
@@ -72,15 +81,26 @@ export const linkColumns: ColumnDef<LinkEntity, unknown>[] = [
   {
     id: "tools",
     accessorFn: (e) =>
-      [e.gsc !== "none" ? "gsc" : "", e.inAhrefs ? "ahrefs" : "", e.inSemrush ? "semrush" : ""]
+      [
+        e.gsc !== "none" ? "gsc" : "",
+        e.inAhrefs ? "ahrefs" : "",
+        e.inSemrush ? "semrush" : "",
+        e.inMangools ? "mangools" : "",
+      ]
         .filter(Boolean)
         .join(" "),
     header: "Tools",
-    size: 110,
-    enableSorting: false,
+    size: 132,
+    sortDescFirst: true, // most tools first
+    sortingFn: (a, b) => linkToolCount(a.original) - linkToolCount(b.original),
     meta: { label: "Tools", filterType: "text" } satisfies ColumnMetaRL,
     cell: ({ row }) => (
-      <ToolChips gsc={row.original.gsc} inAhrefs={row.original.inAhrefs} inSemrush={row.original.inSemrush} />
+      <ToolChips
+        gsc={row.original.gsc}
+        inAhrefs={row.original.inAhrefs}
+        inSemrush={row.original.inSemrush}
+        inMangools={row.original.inMangools}
+      />
     ),
   },
   {
@@ -88,7 +108,6 @@ export const linkColumns: ColumnDef<LinkEntity, unknown>[] = [
     accessorFn: (e) => relOf(e),
     header: "Rel",
     size: 110,
-    enableSorting: false,
     meta: { label: "Rel", filterType: "text" } satisfies ColumnMetaRL,
     cell: ({ row }) => (
       <RelBadge
@@ -98,6 +117,41 @@ export const linkColumns: ColumnDef<LinkEntity, unknown>[] = [
         mixed={row.original.relDisagreement}
       />
     ),
+  },
+  {
+    id: "linkKind",
+    accessorFn: (e) => {
+      const { kind, editable } = classifyLinkKind(e);
+      // Text used by the column filter: label + an "editable/content" keyword so
+      // typing "editable" narrows to the NAP-fixable set.
+      return `${LINK_KIND_LABEL[kind]} ${editable ? "editable" : "content"}`;
+    },
+    header: "Type",
+    size: 130,
+    sortDescFirst: true, // editable links first
+    sortingFn: (a, b) => {
+      const ka = classifyLinkKind(a.original);
+      const kb = classifyLinkKind(b.original);
+      if (ka.editable !== kb.editable) return ka.editable ? 1 : -1;
+      return LINK_KIND_LABEL[ka.kind].localeCompare(LINK_KIND_LABEL[kb.kind]);
+    },
+    meta: { label: "Type (editable?)", filterType: "text" } satisfies ColumnMetaRL,
+    cell: ({ row }) => {
+      const { kind, editable, why } = classifyLinkKind(row.original);
+      return (
+        <span
+          title={`${editable ? "Editable — you can likely fix NAP here" : "Content — not editable"} · ${why}`}
+          className={
+            "inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium " +
+            (editable
+              ? "border-emerald-500/30 bg-emerald-50 text-emerald-700"
+              : "border-border bg-muted text-muted-foreground")
+          }
+        >
+          {LINK_KIND_LABEL[kind]}
+        </span>
+      );
+    },
   },
   {
     id: "classification",
@@ -131,6 +185,7 @@ export const linkColumns: ColumnDef<LinkEntity, unknown>[] = [
     header: "DR",
     size: 90,
     filterFn: gte,
+    sortDescFirst: true,
     meta: { label: "DR", align: "right", filterType: "number" } satisfies ColumnMetaRL,
     cell: ({ getValue }) => <DomainRatingCell value={getValue() as number | undefined} />,
   },
@@ -140,6 +195,7 @@ export const linkColumns: ColumnDef<LinkEntity, unknown>[] = [
     header: "AS",
     size: 90,
     filterFn: gte,
+    sortDescFirst: true,
     meta: { label: "AS", align: "right", filterType: "number", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ getValue }) => {
       const v = getValue() as number | undefined;
@@ -152,7 +208,34 @@ export const linkColumns: ColumnDef<LinkEntity, unknown>[] = [
     header: "UR",
     size: 90,
     filterFn: gte,
-    meta: { label: "UR", align: "right", filterType: "number", defaultHidden: true } satisfies ColumnMetaRL,
+    sortDescFirst: true,
+    meta: { label: "UR", align: "right", filterType: "number" } satisfies ColumnMetaRL,
+    cell: ({ getValue }) => {
+      const v = getValue() as number | undefined;
+      return v == null ? <span className="text-muted-foreground">—</span> : <span className="tabular-nums">{v}</span>;
+    },
+  },
+  {
+    id: "trustFlow",
+    accessorKey: "trustFlow",
+    header: "TF",
+    size: 90,
+    filterFn: gte,
+    sortDescFirst: true,
+    meta: { label: "TF (Mangools)", align: "right", filterType: "number", defaultHidden: true } satisfies ColumnMetaRL,
+    cell: ({ getValue }) => {
+      const v = getValue() as number | undefined;
+      return v == null ? <span className="text-muted-foreground">—</span> : <span className="tabular-nums">{v}</span>;
+    },
+  },
+  {
+    id: "citationFlow",
+    accessorKey: "citationFlow",
+    header: "CF",
+    size: 90,
+    filterFn: gte,
+    sortDescFirst: true,
+    meta: { label: "CF (Mangools)", align: "right", filterType: "number", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ getValue }) => {
       const v = getValue() as number | undefined;
       return v == null ? <span className="text-muted-foreground">—</span> : <span className="tabular-nums">{v}</span>;
@@ -161,10 +244,11 @@ export const linkColumns: ColumnDef<LinkEntity, unknown>[] = [
   {
     id: "domainTraffic",
     accessorKey: "domainTraffic",
-    header: "Domain traffic",
-    size: 130,
+    header: "Traffic",
+    size: 110,
     filterFn: gte,
-    meta: { label: "Domain traffic", align: "right", filterType: "number", defaultHidden: true } satisfies ColumnMetaRL,
+    sortDescFirst: true,
+    meta: { label: "Domain traffic", align: "right", filterType: "number" } satisfies ColumnMetaRL,
     cell: ({ getValue }) => {
       const v = getValue() as number | undefined;
       return v == null ? <span className="text-muted-foreground">—</span> : <span className="tabular-nums">{fmtInt(v)}</span>;
@@ -176,6 +260,7 @@ export const linkColumns: ColumnDef<LinkEntity, unknown>[] = [
     header: "Page traffic",
     size: 120,
     filterFn: gte,
+    sortDescFirst: true,
     meta: { label: "Page traffic", align: "right", filterType: "number", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ getValue }) => {
       const v = getValue() as number | undefined;
@@ -329,16 +414,25 @@ export const domainColumns: ColumnDef<DomainEntity, unknown>[] = [
   {
     id: "tools",
     accessorFn: (e) =>
-      [e.inGsc ? "gsc" : "", e.inAhrefs ? "ahrefs" : "", e.inSemrush ? "semrush" : ""].filter(Boolean).join(" "),
+      [
+        e.inGsc ? "gsc" : "",
+        e.inAhrefs ? "ahrefs" : "",
+        e.inSemrush ? "semrush" : "",
+        e.inMangools ? "mangools" : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
     header: "Tools",
-    size: 110,
-    enableSorting: false,
+    size: 132,
+    sortDescFirst: true, // most tools first
+    sortingFn: (a, b) => domainToolCount(a.original) - domainToolCount(b.original),
     meta: { label: "Tools", filterType: "text" } satisfies ColumnMetaRL,
     cell: ({ row }) => (
       <ToolChips
         gsc={row.original.inGsc ? "domain" : "none"}
         inAhrefs={row.original.inAhrefs}
         inSemrush={row.original.inSemrush}
+        inMangools={row.original.inMangools}
       />
     ),
   },
@@ -348,6 +442,7 @@ export const domainColumns: ColumnDef<DomainEntity, unknown>[] = [
     header: "Links",
     size: 90,
     filterFn: gte,
+    sortDescFirst: true,
     meta: { label: "Links", align: "right", filterType: "number" } satisfies ColumnMetaRL,
     cell: ({ getValue }) => fmtInt(getValue() as number),
   },
@@ -357,6 +452,7 @@ export const domainColumns: ColumnDef<DomainEntity, unknown>[] = [
     header: "Dofollow",
     size: 100,
     filterFn: gte,
+    sortDescFirst: true,
     meta: { label: "Dofollow", align: "right", filterType: "number", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ getValue }) => fmtInt(getValue() as number),
   },
@@ -366,6 +462,7 @@ export const domainColumns: ColumnDef<DomainEntity, unknown>[] = [
     header: "Nofollow",
     size: 100,
     filterFn: gte,
+    sortDescFirst: true,
     meta: { label: "Nofollow", align: "right", filterType: "number", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ getValue }) => fmtInt(getValue() as number),
   },
@@ -375,16 +472,18 @@ export const domainColumns: ColumnDef<DomainEntity, unknown>[] = [
     header: "DR",
     size: 90,
     filterFn: gte,
+    sortDescFirst: true,
     meta: { label: "DR", align: "right", filterType: "number" } satisfies ColumnMetaRL,
     cell: ({ getValue }) => <DomainRatingCell value={getValue() as number | undefined} />,
   },
   {
     id: "domainTraffic",
     accessorKey: "domainTraffic",
-    header: "Domain traffic",
-    size: 130,
+    header: "Traffic",
+    size: 110,
     filterFn: gte,
-    meta: { label: "Domain traffic", align: "right", filterType: "number", defaultHidden: true } satisfies ColumnMetaRL,
+    sortDescFirst: true,
+    meta: { label: "Domain traffic", align: "right", filterType: "number" } satisfies ColumnMetaRL,
     cell: ({ getValue }) => {
       const v = getValue() as number | undefined;
       return v == null ? <span className="text-muted-foreground">—</span> : <span className="tabular-nums">{fmtInt(v)}</span>;

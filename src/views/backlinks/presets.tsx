@@ -6,6 +6,7 @@
 // ---------------------------------------------------------------------------
 
 import type { LinkEntity } from "@/lib/backlinks/types";
+import { isEditableLink } from "@/lib/backlinks/linkType";
 import { cn } from "@/lib/utils";
 
 export interface BacklinkPreset {
@@ -29,16 +30,28 @@ export const BACKLINK_PRESETS: BacklinkPreset[] = [
     predicate: (e) => e.bucket === "confirmed",
   },
   {
+    key: "editable",
+    label: "Editable (fixable)",
+    hint: "Profiles, citations, directories & socials — listings you control and can fix NAP on. Best-effort shortlist; still verify each.",
+    predicate: (e) => isEditableLink(e),
+  },
+  {
     key: "ahrefs-only",
     label: "Ahrefs only",
-    hint: "Found by Ahrefs but not Semrush, and not in the GSC export.",
-    predicate: (e) => e.inAhrefs && !e.inSemrush && e.gsc === "none",
+    hint: "Found by Ahrefs only (no other crawler, not in the GSC export).",
+    predicate: (e) => e.inAhrefs && !e.inSemrush && !e.inMangools && e.gsc === "none",
   },
   {
     key: "semrush-only",
     label: "Semrush only",
-    hint: "Found by Semrush but not Ahrefs, and not in the GSC export.",
-    predicate: (e) => e.inSemrush && !e.inAhrefs && e.gsc === "none",
+    hint: "Found by Semrush only (no other crawler, not in the GSC export).",
+    predicate: (e) => e.inSemrush && !e.inAhrefs && !e.inMangools && e.gsc === "none",
+  },
+  {
+    key: "mangools-only",
+    label: "Mangools only",
+    hint: "Found by Mangools only (no other crawler, not in the GSC export).",
+    predicate: (e) => e.inMangools && !e.inAhrefs && !e.inSemrush && e.gsc === "none",
   },
   {
     key: "gsc-only",
@@ -50,7 +63,7 @@ export const BACKLINK_PRESETS: BacklinkPreset[] = [
     key: "not-in-gsc-export",
     label: "Not in GSC export",
     hint: "A crawler found it but it is not in the GSC export — absence is not proof Google ignores it.",
-    predicate: (e) => e.gsc === "none" && (e.inAhrefs || e.inSemrush),
+    predicate: (e) => e.gsc === "none" && (e.inAhrefs || e.inSemrush || e.inMangools),
   },
   {
     key: "dofollow",
@@ -67,8 +80,8 @@ export const BACKLINK_PRESETS: BacklinkPreset[] = [
   {
     key: "lost",
     label: "Lost",
-    hint: "Reported lost by Ahrefs or Semrush.",
-    predicate: (e) => !!e.ahrefsLost || !!e.semrushLost,
+    hint: "Reported lost by Ahrefs, Semrush, or Mangools.",
+    predicate: (e) => !!e.ahrefsLost || !!e.semrushLost || !!e.mangoolsLost,
   },
 ];
 

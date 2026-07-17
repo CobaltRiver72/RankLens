@@ -4,7 +4,7 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
-import { ShieldCheck, Loader2, CheckCircle2, AlertCircle, Link2 } from "lucide-react";
+import { ShieldCheck, Loader2, CheckCircle2, AlertCircle, Link2, Globe } from "lucide-react";
 import type { LinkEntity } from "@/lib/backlinks/types";
 import { useLinkEntities, useDomainEntities } from "@/lib/useBacklinks";
 import { useAppState } from "@/store/appState";
@@ -14,10 +14,32 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { checkCompanion, estimateVerify, verifyLinks } from "@/lib/backlinks/verify";
 import type { VerifyEstimate } from "@/lib/backlinks/verify";
+import { isEditableLink } from "@/lib/backlinks/linkType";
 import { linkColumns } from "./columns";
 import { BACKLINK_PRESETS, BacklinkPresetChips } from "./presets";
 import { DetailSheet } from "./DetailSheet";
 import { VerifySettings } from "./VerifySettings";
+
+/** Score a link as the representative for its domain: editable first, then DR,
+ *  then URL rating, then a followed link. Bigger = better. */
+function repScore(e: LinkEntity): number {
+  let s = 0;
+  if (isEditableLink(e)) s += 1_000_000;
+  if (!e.nofollow) s += 100_000;
+  s += Math.round((e.domainRating ?? 0) * 100 + (e.urlRating ?? 0));
+  return s;
+}
+
+/** Collapse to one representative link per referring domain (best repScore). */
+function collapseByDomain(links: LinkEntity[]): LinkEntity[] {
+  const best = new Map<string, LinkEntity>();
+  for (const e of links) {
+    const key = e.sourceDomainKey || e.id;
+    const cur = best.get(key);
+    if (!cur || repScore(e) > repScore(cur)) best.set(key, e);
+  }
+  return [...best.values()];
+}
 
 type VerifyPhase = "idle" | "checking" | "confirm" | "running" | "done" | "error";
 
@@ -33,7 +55,7 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
   const [estimate, setEstimate] = React.useState<VerifyEstimate | null>(null);
   const [pct, setPct] = React.useState(0);
   const [msg, setMsg] = React.useState("");
-  const [result, setResult] = React.useState<{ checked: number; errors: number } | null>(null);
+  const [result, setResult] = React.useState<{ checked: number; errors: number; firstError?: string } | null>(null);
   const [error, setError] = React.useState("");
   const [settingsOpen, setSettingsOpen] = React.useState(false);
 
@@ -49,6 +71,11 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
     const status = await checkCompanion();
     if (!status.available) {
       setError(status.error ?? "Companion unavailable.");
+      setPhase("error");
+      return;
+    }
+    if (status.tokenValid === false) {
+      setError("Companion is running but the token is wrong — open Verify settings and paste the token from the companion's terminal output.");
       setPhase("error");
       return;
     }
@@ -125,17 +152,28 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
         </div>
       )}
 
-      {/* Done */}
+      {/* Done — all-errors renders amber with the failure reason, not a false green */}
       {phase === "done" && result && (
-        <div className="flex items-center justify-between gap-3">
-          <span className="flex min-w-0 items-center gap-2 text-emerald-700">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
-            Checked {result.checked} page{result.checked === 1 ? "" : "s"}
-            {result.errors > 0 ? ` · ${result.errors} error${result.errors === 1 ? "" : "s"}` : ""}.
-          </span>
-          <Button variant="ghost" size="sm" onClick={() => setPhase("idle")}>
-            Done
-          </Button>
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-3">
+            <span
+              className={`flex min-w-0 items-center gap-2 ${
+                result.errors > 0 && result.errors >= result.checked ? "text-amber-700" : "text-emerald-700"
+              }`}
+            >
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              Checked {result.checked} page{result.checked === 1 ? "" : "s"}
+              {result.errors > 0 ? ` · ${result.errors} error${result.errors === 1 ? "" : "s"}` : ""}.
+            </span>
+            <Button variant="ghost" size="sm" onClick={() => setPhase("idle")}>
+              Done
+            </Button>
+          </div>
+          {result.errors > 0 && result.firstError && (
+            <p className="truncate text-xs text-muted-foreground" title={result.firstError}>
+              Why: {result.firstError}
+            </p>
+          )}
         </div>
       )}
 
@@ -164,9 +202,11 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
 
 export function AllLinks({ projectId }: { projectId: string }) {
   const { consumeNavPayload, filters, setFilter } = useAppState();
-  const saved = (filters.backlinksLinks as { preset?: string | null; search?: string } | undefined) ?? {};
+  const saved =
+    (filters.backlinksLinks as { preset?: string | null; search?: string; onePerDomain?: boolean } | undefined) ?? {};
   const [preset, setPreset] = React.useState<string | null>(saved.preset ?? null);
   const [search, setSearch] = React.useState(saved.search ?? "");
+  const [onePerDomain, setOnePerDomain] = React.useState<boolean>(saved.onePerDomain ?? false);
   const [selected, setSelected] = React.useState<LinkEntity | null>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
 
@@ -174,8 +214,8 @@ export function AllLinks({ projectId }: { projectId: string }) {
   const domains = useDomainEntities(projectId);
 
   React.useEffect(() => {
-    setFilter("backlinksLinks", { preset, search });
-  }, [preset, search, setFilter]);
+    setFilter("backlinksLinks", { preset, search, onePerDomain });
+  }, [preset, search, onePerDomain, setFilter]);
 
   React.useEffect(() => {
     const p = consumeNavPayload();
@@ -194,8 +234,9 @@ export function AllLinks({ projectId }: { projectId: string }) {
 
   const data = React.useMemo(() => {
     const def = preset ? BACKLINK_PRESETS.find((p) => p.key === preset) : null;
-    return def ? all.filter(def.predicate) : all;
-  }, [all, preset]);
+    const filtered = def ? all.filter(def.predicate) : all;
+    return onePerDomain ? collapseByDomain(filtered) : filtered;
+  }, [all, preset, onePerDomain]);
 
   // Crawler-only followed links (found by Ahrefs/Semrush, absent from GSC) — the
   // bucket that index verification can upgrade to crawler-indexed / -not-indexed.
@@ -235,7 +276,24 @@ export function AllLinks({ projectId }: { projectId: string }) {
             searchPlaceholder="Search by referring page or anchor…"
             exportName="ranklens-backlinks"
             totalCount={all.length}
-            toolbarLeft={<BacklinkPresetChips activeKey={preset} onChange={setPreset} />}
+            toolbarLeft={
+              <div className="flex flex-wrap items-center gap-2">
+                <BacklinkPresetChips activeKey={preset} onChange={setPreset} />
+                <button
+                  type="button"
+                  onClick={() => setOnePerDomain((v) => !v)}
+                  title="Collapse to one representative link per referring domain"
+                  className={
+                    "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors " +
+                    (onePerDomain
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground")
+                  }
+                >
+                  <Globe className="h-3.5 w-3.5" /> One per domain
+                </button>
+              </div>
+            }
             onRowClick={(e) => {
               setSelected(e);
               setSheetOpen(true);
