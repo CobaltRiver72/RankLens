@@ -19,6 +19,7 @@ import {
 import { downloadProjectJson } from "@/lib/exportData";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db } from "@/lib/db";
+import { subscribeSync, type SyncStatus as SyncStatusValue } from "@/lib/vault";
 import { useAppState, type ViewKey } from "@/store/appState";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -34,6 +35,29 @@ const NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "gameplan", label: "Game Plan", icon: ListChecks },
   { key: "imports", label: "Imports", icon: Upload },
 ];
+
+/** Tiny folder-sync indicator. Hidden entirely when sync is off (prod build /
+ *  no dev-server vault) so nothing changes for pure-IndexedDB use. */
+function SyncStatus() {
+  const [status, setStatus] = React.useState<SyncStatusValue>("off");
+  React.useEffect(() => subscribeSync((s) => setStatus(s)), []);
+  if (status === "off") return null;
+  const cfg: Record<Exclude<SyncStatusValue, "off">, { label: string; dot: string }> = {
+    synced: { label: "Synced to folder", dot: "bg-emerald-500" },
+    saving: { label: "Saving…", dot: "bg-amber-500 animate-pulse" },
+    loading: { label: "Syncing…", dot: "bg-primary animate-pulse" },
+  };
+  const { label, dot } = cfg[status];
+  return (
+    <div
+      className="mt-3 flex items-center gap-1.5 px-1 text-[11px] text-muted-foreground"
+      title="Your data is mirrored to a local folder and shared across every browser that opens this app."
+    >
+      <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />
+      {label}
+    </div>
+  );
+}
 
 export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
   const { projectId, view, setProjectId, setView } = useAppState();
@@ -145,7 +169,8 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
         <Button variant="outline" size="sm" className="w-full" onClick={onNewProject}>
           <Plus className="h-4 w-4" /> New project
         </Button>
-        <p className="mt-3 px-1 text-[11px] leading-tight text-muted-foreground">
+        <SyncStatus />
+        <p className="mt-1.5 px-1 text-[11px] leading-tight text-muted-foreground">
           100% local &amp; private. Your data never leaves this device.
         </p>
       </div>

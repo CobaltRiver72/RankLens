@@ -14,6 +14,9 @@ npm-debug.log*
 # TypeScript incremental build info (regenerated; not source)
 *.tsbuildinfo
 
+# local folder-backed data vault (synced app data — never commit)
+/data/
+
 # client data — never commit GSC exports
 *.zip
 # real client backlink exports dropped at the repo root for local inspection
