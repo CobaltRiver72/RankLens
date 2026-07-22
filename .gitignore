@@ -21,5 +21,6 @@ npm-debug.log*
 *.zip
 # real client backlink exports dropped at the repo root for local inspection
 linkminer_*.csv
+BacklinkData/
 # drop real client exports here for local inspection — never committed
 client-data/
