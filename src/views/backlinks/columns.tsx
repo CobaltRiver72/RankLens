@@ -54,7 +54,16 @@ function domainToolCount(e: DomainEntity): number {
   return (e.inGsc ? 1 : 0) + (e.inAhrefs ? 1 : 0) + (e.inSemrush ? 1 : 0) + (e.inMangools ? 1 : 0);
 }
 
-export const linkColumns: ColumnDef<LinkEntity, unknown>[] = [
+/**
+ * Column defs for the Links table. `pageLinkCount` maps sourceUrlKey → how many
+ * rows in the CURRENT (filtered) result set share that referring page — i.e.
+ * how many different target pages it links to. A page linking to 3 of your
+ * pages is 3 correct rows (source→target is the unit of a backlink), but with
+ * only one visible per "One per page"/"One per domain" grouping, the count
+ * badge is the only signal that the other 2 exist (see the sidebar for them).
+ */
+export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<LinkEntity, unknown>[] {
+  return [
   {
     id: "referring",
     accessorFn: (e) => e.displayUrl,
@@ -63,18 +72,34 @@ export const linkColumns: ColumnDef<LinkEntity, unknown>[] = [
     meta: { label: "Referring page", filterType: "text" } satisfies ColumnMetaRL,
     cell: ({ row }) => {
       const url = row.original.displayUrl;
+      const count = pageLinkCount.get(row.original.sourceUrlKey) ?? 1;
       return (
-        <a
-          href={hrefOf(url)}
-          target="_blank"
-          rel="noopener noreferrer"
-          title={url}
-          onClick={(e) => e.stopPropagation()}
-          className="inline-flex min-w-0 items-center gap-1 text-primary hover:underline"
-        >
-          <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{url}</span>
-        </a>
+        // DataTable's cell wrapper is a fixed-width block (not a flex container),
+        // so an inline-flex row here sizes to its full content width and anything
+        // past the wrapper's edge is silently clipped, not shrunk. `flex` (block-
+        // level, fills the wrapper) + `flex-1 min-w-0` on the link is what actually
+        // makes the URL shrink and leaves the badge visible.
+        <span className="flex min-w-0 items-center gap-1.5">
+          <a
+            href={hrefOf(url)}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={url}
+            onClick={(e) => e.stopPropagation()}
+            className="flex min-w-0 flex-1 items-center gap-1 text-primary hover:underline"
+          >
+            <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{url}</span>
+          </a>
+          {count > 1 && (
+            <span
+              className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground"
+              title={`This page links to ${count} different pages on your site — one backlink, open the sidebar to see all ${count}`}
+            >
+              ×{count}
+            </span>
+          )}
+        </span>
       );
     },
   },
@@ -407,7 +432,8 @@ export const linkColumns: ColumnDef<LinkEntity, unknown>[] = [
       </div>
     ),
   },
-];
+  ];
+}
 
 export const domainColumns: ColumnDef<DomainEntity, unknown>[] = [
   {

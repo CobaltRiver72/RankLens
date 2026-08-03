@@ -15,7 +15,7 @@ import { Progress } from "@/components/ui/progress";
 import { checkCompanion, collectPaidResults, estimateVerify, verifyLinks } from "@/lib/backlinks/verify";
 import type { VerifyEstimate } from "@/lib/backlinks/verify";
 import { isEditableLink } from "@/lib/backlinks/linkType";
-import { linkColumns } from "./columns";
+import { buildLinkColumns } from "./columns";
 import { BACKLINK_PRESETS, BacklinkPresetChips } from "./presets";
 import { DetailSheet } from "./DetailSheet";
 import { VerifySettings } from "./VerifySettings";
@@ -66,6 +66,10 @@ type VerifyPhase = "idle" | "checking" | "confirm" | "running" | "done" | "error
  * Companion-absent is handled gracefully by pointing the user at Verify settings.
  */
 function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities: LinkEntity[] }) {
+  // DataForSEO is billed once per unique referring PAGE, never per link — a page
+  // linking to 5 of your pages is 5 rows/links but 1 query. Shown up front so
+  // "will I get billed 5 times for that one page" has an answer before clicking.
+  const uniquePageCount = React.useMemo(() => new Set(entities.map((e) => e.sourceUrlKey)).size, [entities]);
   const [phase, setPhase] = React.useState<VerifyPhase>("idle");
   const [estimate, setEstimate] = React.useState<VerifyEstimate | null>(null);
   const [force, setForce] = React.useState(false);
@@ -179,8 +183,11 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
       {(phase === "idle" || phase === "checking") && (
         <div className="flex items-center justify-between gap-3">
           <span className="min-w-0 truncate text-muted-foreground">
-            {entities.length} crawler-only link{entities.length === 1 ? "" : "s"} not yet checked against
-            Google.
+            {entities.length} crawler-only link{entities.length === 1 ? "" : "s"} not yet checked against Google
+            {uniquePageCount !== entities.length
+              ? ` · ${uniquePageCount} unique page${uniquePageCount === 1 ? "" : "s"} (billed once per page, never per link)`
+              : ""}
+            .
           </span>
           <div className="flex shrink-0 items-center gap-2">
             <Button
@@ -300,15 +307,14 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
 export function AllLinks({ projectId }: { projectId: string }) {
   const { consumeNavPayload, filters, setFilter } = useAppState();
   const saved =
-    (filters.backlinksLinks as
-      | { preset?: string | null; search?: string; onePerDomain?: boolean; grouping?: LinkGrouping }
-      | undefined) ?? {};
+    (filters.backlinksLinks as { preset?: string | null; search?: string; linkGrouping?: LinkGrouping } | undefined) ??
+    {};
   const [preset, setPreset] = React.useState<string | null>(saved.preset ?? null);
   const [search, setSearch] = React.useState(saved.search ?? "");
-  // `onePerDomain` is the pre-3-way-grouping shape — keep reading it so a saved view survives.
-  const [grouping, setGrouping] = React.useState<LinkGrouping>(
-    saved.grouping ?? (saved.onePerDomain ? "domain" : "none"),
-  );
+  // Default "page": a referring page linking to several of your pages is several
+  // correct rows, but reads as duplicates until you notice the differing Target
+  // column — collapsing to one row (with a ×N badge) is the least confusing default.
+  const [grouping, setGrouping] = React.useState<LinkGrouping>(saved.linkGrouping ?? "page");
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
 
@@ -323,8 +329,15 @@ export function AllLinks({ projectId }: { projectId: string }) {
     [all, selectedId],
   );
 
+  // Other links from the SAME referring page (different target) — surfaced in
+  // the sidebar so collapsing to one row per page never hides a real backlink.
+  const selectedSiblings = React.useMemo(
+    () => (selected ? all.filter((e) => e.sourceUrlKey === selected.sourceUrlKey && e.id !== selected.id) : []),
+    [all, selected],
+  );
+
   React.useEffect(() => {
-    setFilter("backlinksLinks", { preset, search, grouping });
+    setFilter("backlinksLinks", { preset, search, linkGrouping: grouping });
   }, [preset, search, grouping, setFilter]);
 
   React.useEffect(() => {
@@ -346,6 +359,15 @@ export function AllLinks({ projectId }: { projectId: string }) {
     const def = preset ? BACKLINK_PRESETS.find((p) => p.key === preset) : null;
     return def ? all.filter(def.predicate) : all;
   }, [all, preset]);
+
+  // sourceUrlKey → how many rows in `data` share it, i.e. how many different
+  // target pages this referring page links to (within the current preset).
+  const pageLinkCount = React.useMemo(() => {
+    const m = new Map<string, number>();
+    for (const e of data) m.set(e.sourceUrlKey, (m.get(e.sourceUrlKey) ?? 0) + 1);
+    return m;
+  }, [data]);
+  const columns = React.useMemo(() => buildLinkColumns(pageLinkCount), [pageLinkCount]);
 
   // Crawler-only followed links (found by Ahrefs/Semrush/Mangools, absent from
   // GSC) — the bucket index verification can upgrade to crawler-(not-)indexed.
@@ -377,7 +399,7 @@ export function AllLinks({ projectId }: { projectId: string }) {
         ) : (
           <DataTable<LinkEntity>
             data={data}
-            columns={linkColumns}
+            columns={columns}
             getRowId={linkRowId}
             searchText={linkSearchText}
             search={search}
@@ -419,7 +441,7 @@ export function AllLinks({ projectId }: { projectId: string }) {
           />
         )}
       </div>
-      <DetailSheet open={sheetOpen} onOpenChange={setSheetOpen} link={selected} />
+      <DetailSheet open={sheetOpen} onOpenChange={setSheetOpen} link={selected} linkSiblings={selectedSiblings} />
     </div>
   );
 }

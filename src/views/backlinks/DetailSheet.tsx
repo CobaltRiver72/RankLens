@@ -204,8 +204,32 @@ function UrlLink({ url }: { url: string }) {
   );
 }
 
+/** Other links FROM the same referring page, to a different target. Collapsed
+ *  grouping shows only one representative row per page — this is where the
+ *  rest live, so nothing is ever hidden, just moved out of the main table. */
+function AlsoLinksTo({ siblings }: { siblings: LinkEntity[] }) {
+  if (siblings.length === 0) return null;
+  return (
+    <Section title={`Also links to (${siblings.length})`}>
+      <ul className="space-y-2">
+        {siblings.map((l) => (
+          <li key={l.id} className="flex min-w-0 flex-col gap-1 rounded-lg border p-2">
+            <span className="truncate font-mono text-xs" title={l.targetUrlKey}>
+              {l.targetUrlKey ? l.targetUrlKey.slice(l.targetUrlKey.indexOf("/")) || "/" : "—"}
+            </span>
+            <div className="flex items-center justify-between">
+              <ToolChips gsc={l.gsc} inAhrefs={l.inAhrefs} inSemrush={l.inSemrush} inMangools={l.inMangools} />
+              <span className="text-xs text-muted-foreground">{BUCKET_LABEL[l.bucket]}</span>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
 /** Body for a single link entity. */
-function LinkDetail({ link }: { link: LinkEntity }) {
+function LinkDetail({ link, siblings }: { link: LinkEntity; siblings: LinkEntity[] }) {
   const { projectId } = useAppState();
   const rawRows = useRawRowsForLink(projectId, link.sourceUrlKey);
 
@@ -236,6 +260,8 @@ function LinkDetail({ link }: { link: LinkEntity }) {
           <UrlLink url={link.targetUrlKey} />
         </Section>
       )}
+
+      <AlsoLinksTo siblings={siblings} />
 
       <Section title="Presence">
         <div className="flex items-center justify-between">
@@ -356,12 +382,15 @@ export function DetailSheet({
   open,
   onOpenChange,
   link,
+  linkSiblings,
   domain,
   domainLinks,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   link?: LinkEntity | null;
+  /** Other links from the same referring page (different target), if any. */
+  linkSiblings?: LinkEntity[];
   domain?: DomainEntity | null;
   domainLinks?: LinkEntity[];
 }) {
@@ -381,7 +410,7 @@ export function DetailSheet({
           {domain ? (
             <DomainDetail domain={domain} links={domainLinks ?? []} />
           ) : link ? (
-            <LinkDetail link={link} />
+            <LinkDetail link={link} siblings={linkSiblings ?? []} />
           ) : null}
         </div>
       </SheetContent>
