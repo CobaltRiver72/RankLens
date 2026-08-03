@@ -495,3 +495,78 @@ export async function verifyLinks(
 
   return { checked, errors, firstError };
 }
+
+/**
+ * Pull down index-check results DataForSEO has ALREADY produced and billed for,
+ * without spending another cent.
+ *
+ * DataForSEO charges on task_post; `tasks_ready` (free, lists completed tasks
+ * for 3 days) and `task_get` (free, 30 days) exist precisely so a client that
+ * crashed, timed out, or was refreshed can still fetch what it paid for. Any
+ * run that was billed but never collected — e.g. because the old 60-second
+ * client-side poll gave up while the task sat in DataForSEO's queue — is
+ * recoverable here.
+ *
+ * Results whose page no longer matches a link in this project are ignored (they
+ * belong to another project's run) but are still consumed from the ready queue.
+ */
+export async function collectPaidResults(
+  projectId: string,
+  entities: LinkEntity[],
+  onProgress?: ProgressFn,
+): Promise<{ collected: number; applied: number; skipped: number }> {
+  const cfg = getVerifyConfig();
+  if (cfg.provider !== "dataforseo") {
+    throw new Error("Collecting already-paid results is only supported for DataForSEO.");
+  }
+  const provider = providerFromConfig();
+  if (!provider) throw new Error("DataForSEO credentials are not configured.");
+
+  onProgress?.(1, "Asking DataForSEO for completed tasks…");
+  const resp = await timedFetch(
+    base() + "/v1/collect",
+    { method: "POST", headers: authHeaders(), body: JSON.stringify({ provider }) },
+    15_000,
+  );
+  if (resp.status === 401) throw new Error(`Companion rejected the request: ${TOKEN_HINT}.`);
+  if (!resp.ok) {
+    let detail = "";
+    try {
+      detail = ((await resp.json()) as { error?: string }).error ?? "";
+    } catch {
+      /* keep generic */
+    }
+    throw new Error(detail || `Companion rejected the collect request (HTTP ${resp.status}).`);
+  }
+  const { jobId } = (await resp.json()) as CreateJobResponse;
+  const status = await pollJob(jobId, onProgress, "Collecting");
+
+  // The provider echoes the page URL it was asked about; map it back to the
+  // subjectKey the rest of the app uses. Pages were submitted as
+  // `displayUrl || sourceUrlKey`, so index both.
+  const bySubmitted = new Map<string, string>();
+  for (const p of uniquePages(entities)) {
+    bySubmitted.set(p.pageUrl, p.id);
+    bySubmitted.set(p.id, p.id);
+  }
+
+  const method = "serp:dataforseo";
+  const rows: VerificationResult[] = [];
+  let skipped = 0;
+  for (const res of status.results) {
+    if (isLiveResult(res)) continue;
+    const subjectKey = bySubmitted.get(res.pageUrl);
+    if (!subjectKey) {
+      skipped += 1; // belongs to a different project
+      continue;
+    }
+    rows.push(mapIndexResult(projectId, method, { ...res, id: subjectKey }));
+  }
+
+  if (rows.length > 0) {
+    await db.verificationResult.bulkAdd(rows);
+    onProgress?.(0, "Recomputing backlinks…");
+    await recomputeBacklinks(projectId, onProgress);
+  }
+  return { collected: status.results.length, applied: rows.length, skipped };
+}

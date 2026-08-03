@@ -4,7 +4,7 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
-import { ShieldCheck, Loader2, CheckCircle2, AlertCircle, Link2, Globe } from "lucide-react";
+import { ShieldCheck, Loader2, CheckCircle2, AlertCircle, Link2, Globe, Download } from "lucide-react";
 import type { LinkEntity } from "@/lib/backlinks/types";
 import { useLinkEntities, useDomainEntities } from "@/lib/useBacklinks";
 import { useAppState } from "@/store/appState";
@@ -12,7 +12,7 @@ import { DataTable } from "@/components/DataTable";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import { checkCompanion, estimateVerify, verifyLinks } from "@/lib/backlinks/verify";
+import { checkCompanion, collectPaidResults, estimateVerify, verifyLinks } from "@/lib/backlinks/verify";
 import type { VerifyEstimate } from "@/lib/backlinks/verify";
 import { isEditableLink } from "@/lib/backlinks/linkType";
 import { linkColumns } from "./columns";
@@ -30,12 +30,26 @@ function repScore(e: LinkEntity): number {
   return s;
 }
 
-/** One-per-domain config for DataTable (collapse runs AFTER search/filters so a
+/** Collapse configs for DataTable (collapse runs AFTER search/filters so a
  *  filtered-for row can never be hidden behind a losing representative). */
 const COLLAPSE_BY_DOMAIN = {
   key: (e: LinkEntity) => e.sourceDomainKey || e.id,
   score: repScore,
 };
+/** One row per referring PAGE. A page that links to three of your pages is
+ *  three link entities (source→target is the unit of a backlink) — correct, but
+ *  it reads as duplicate rows when the Target column is off-screen. */
+const COLLAPSE_BY_PAGE = {
+  key: (e: LinkEntity) => e.sourceUrlKey || e.id,
+  score: repScore,
+};
+
+type LinkGrouping = "none" | "page" | "domain";
+const GROUPINGS: Array<{ value: LinkGrouping; label: string; title: string }> = [
+  { value: "none", label: "Every link", title: "One row per referring page → target page (a backlink)" },
+  { value: "page", label: "One per page", title: "Collapse to one row per referring page" },
+  { value: "domain", label: "One per domain", title: "Collapse to one representative link per referring domain" },
+];
 
 /** Stable searchText (module-level: an inline lambda re-created per render
  *  defeated DataTable's search memo and re-ranked every row on each keystroke). */
@@ -108,6 +122,34 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
     }
   }
 
+  /** Free: pull down results DataForSEO already ran and billed for. */
+  async function onCollect() {
+    setPhase("running");
+    setPct(0);
+    setMsg("Collecting already-paid results…");
+    setError("");
+    try {
+      const res = await collectPaidResults(projectId, entities, (p, m) => {
+        setPct(p);
+        setMsg(m);
+      });
+      if (res.applied === 0) {
+        setError(
+          res.collected === 0
+            ? "Nothing waiting at DataForSEO — every completed task has already been collected. (Results stay collectable for 3 days after a task finishes.)"
+            : `Found ${res.collected} completed task(s), but none matched a link in this project.`,
+        );
+        setPhase("error");
+        return;
+      }
+      setResult({ checked: res.applied, errors: 0 });
+      setPhase("done");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setPhase("error");
+    }
+  }
+
   async function onRun() {
     setPhase("running");
     setPct(0);
@@ -140,10 +182,25 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
             {entities.length} crawler-only link{entities.length === 1 ? "" : "s"} not yet checked against
             Google.
           </span>
-          <Button variant="outline" size="sm" onClick={onStart} disabled={busy}>
-            {phase === "checking" ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
-            {phase === "checking" ? "Checking companion…" : "Verify indexation"}
-          </Button>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void onCollect()}
+              disabled={busy}
+              title="Free — DataForSEO bills when a task is posted, not when its results are read. Recovers checks that were paid for but never landed (timeout, refresh, lost connection)."
+            >
+              <Download className="h-4 w-4" /> Collect paid results (free)
+            </Button>
+            <Button variant="outline" size="sm" onClick={onStart} disabled={busy}>
+              {phase === "checking" ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <ShieldCheck className="h-4 w-4" />
+              )}
+              {phase === "checking" ? "Checking companion…" : "Verify indexation"}
+            </Button>
+          </div>
         </div>
       )}
 
@@ -222,6 +279,9 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
             <span className="min-w-0">{error || "Verification failed."}</span>
           </span>
           <div className="flex shrink-0 items-center gap-2">
+            <Button variant="ghost" size="sm" onClick={() => void onCollect()} disabled={busy}>
+              <Download className="h-4 w-4" /> Collect paid results
+            </Button>
             <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
               Verify settings
             </Button>
@@ -240,10 +300,15 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
 export function AllLinks({ projectId }: { projectId: string }) {
   const { consumeNavPayload, filters, setFilter } = useAppState();
   const saved =
-    (filters.backlinksLinks as { preset?: string | null; search?: string; onePerDomain?: boolean } | undefined) ?? {};
+    (filters.backlinksLinks as
+      | { preset?: string | null; search?: string; onePerDomain?: boolean; grouping?: LinkGrouping }
+      | undefined) ?? {};
   const [preset, setPreset] = React.useState<string | null>(saved.preset ?? null);
   const [search, setSearch] = React.useState(saved.search ?? "");
-  const [onePerDomain, setOnePerDomain] = React.useState<boolean>(saved.onePerDomain ?? false);
+  // `onePerDomain` is the pre-3-way-grouping shape — keep reading it so a saved view survives.
+  const [grouping, setGrouping] = React.useState<LinkGrouping>(
+    saved.grouping ?? (saved.onePerDomain ? "domain" : "none"),
+  );
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
 
@@ -259,8 +324,8 @@ export function AllLinks({ projectId }: { projectId: string }) {
   );
 
   React.useEffect(() => {
-    setFilter("backlinksLinks", { preset, search, onePerDomain });
-  }, [preset, search, onePerDomain, setFilter]);
+    setFilter("backlinksLinks", { preset, search, grouping });
+  }, [preset, search, grouping, setFilter]);
 
   React.useEffect(() => {
     const p = consumeNavPayload();
@@ -320,23 +385,31 @@ export function AllLinks({ projectId }: { projectId: string }) {
             searchPlaceholder="Search by referring page or anchor…"
             exportName="ranklens-backlinks"
             totalCount={all.length}
-            collapse={onePerDomain ? COLLAPSE_BY_DOMAIN : undefined}
+            collapse={
+              grouping === "domain" ? COLLAPSE_BY_DOMAIN : grouping === "page" ? COLLAPSE_BY_PAGE : undefined
+            }
             toolbarLeft={
               <div className="flex flex-wrap items-center gap-2">
                 <BacklinkPresetChips activeKey={preset} onChange={setPreset} />
-                <button
-                  type="button"
-                  onClick={() => setOnePerDomain((v) => !v)}
-                  title="Collapse to one representative link per referring domain"
-                  className={
-                    "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors " +
-                    (onePerDomain
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground")
-                  }
-                >
-                  <Globe className="h-3.5 w-3.5" /> One per domain
-                </button>
+                <div className="inline-flex items-center rounded-full border border-border bg-card p-0.5">
+                  {GROUPINGS.map((g) => (
+                    <button
+                      key={g.value}
+                      type="button"
+                      onClick={() => setGrouping(g.value)}
+                      title={g.title}
+                      className={
+                        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors " +
+                        (grouping === g.value
+                          ? "bg-primary text-primary-foreground"
+                          : "text-muted-foreground hover:bg-accent hover:text-foreground")
+                      }
+                    >
+                      {g.value === "domain" ? <Globe className="h-3.5 w-3.5" /> : null}
+                      {g.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             }
             onRowClick={(e) => {

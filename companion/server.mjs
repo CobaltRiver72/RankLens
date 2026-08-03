@@ -20,8 +20,8 @@ import { runLiveCheck } from "./checks.mjs";
 import * as dataforseo from "./providers/dataforseo.mjs";
 import * as serper from "./providers/serper.mjs";
 
-const VERSION = "0.1.0";
-const CAPABILITIES = ["live-check", "serp:dataforseo", "serp:serper"];
+const VERSION = "0.2.0";
+const CAPABILITIES = ["live-check", "serp:dataforseo", "serp:serper", "collect:dataforseo"];
 
 // --- CLI args ---------------------------------------------------------------
 
@@ -282,6 +282,49 @@ async function handle(req, res) {
     processJob(job);
 
     return send(res, 200, { jobId, estimated: estimate(kind, items, body.provider) });
+  }
+
+  // POST /v1/collect — retrieve results the provider has ALREADY produced and
+  // billed for, at zero additional cost. See collectReady() for the doc refs.
+  // This is what makes a lost connection / page refresh / client-side timeout
+  // recoverable instead of a wasted charge.
+  if (method === "POST" && path === "/v1/collect") {
+    let body;
+    try {
+      body = await readBody(req);
+    } catch (e) {
+      return send(res, 400, { error: String(e?.message || e) });
+    }
+    const p = body?.provider;
+    if (p?.name !== "dataforseo") {
+      return send(res, 400, { error: "collect currently supports provider dataforseo only" });
+    }
+    const jobId = randomUUID();
+    const job = {
+      kind: "collect",
+      items: [],
+      provider: p,
+      settings: {},
+      status: "running",
+      done: 0,
+      total: 0,
+      results: [],
+      error: undefined,
+    };
+    jobs.set(jobId, job);
+    (async () => {
+      try {
+        const results = await dataforseo.collectReady(p);
+        job.results = results;
+        job.done = results.length;
+        job.total = results.length;
+        job.status = "done";
+      } catch (e) {
+        job.status = "error";
+        job.error = String(e?.message || e);
+      }
+    })();
+    return send(res, 200, { jobId, estimated: { requests: 0, usd: 0 } });
   }
 
   // GET|DELETE /v1/jobs/:id

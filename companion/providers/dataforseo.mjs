@@ -171,6 +171,54 @@ async function standardBatch(batch, auth, location, language) {
 }
 
 /**
+ * Collect results DataForSEO has already produced — FREE.
+ *
+ * Per DataForSEO's docs you are "charged only for posting a task" and can
+ * "get the results of the task within the next 30 days for free"; tasks_ready
+ * lists completed-but-uncollected tasks ("your account is not charged when
+ * receiving results") for 3 days after completion.
+ *
+ * We rebuild each result's identity from its own keyword (`site:<url>`), so
+ * this recovers tasks whose ids were never stored locally — e.g. runs that
+ * timed out client-side and were billed but discarded.
+ *
+ * @returns {Promise<object[]>} IndexCheckResult[] (pageUrl carries the URL)
+ */
+export async function collectReady(opts = {}) {
+  const { login, password } = opts;
+  if (!login || !password) throw new Error("DataForSEO requires login and password.");
+  const auth = authHeader(login, password);
+
+  const ready = await dfsRequest("/v3/serp/google/organic/tasks_ready", "GET", auth);
+  const tasks = Array.isArray(ready.tasks) ? ready.tasks : [];
+  const entries = [];
+  for (const t of tasks) {
+    const items = Array.isArray(t?.result) ? t.result : [];
+    for (const r of items) if (r?.id) entries.push(r.id);
+  }
+
+  const out = [];
+  for (const id of entries) {
+    try {
+      const json = await dfsRequest(`/v3/serp/google/organic/task_get/advanced/${id}`, "GET", auth);
+      const task = Array.isArray(json.tasks) ? json.tasks[0] : null;
+      const code = task?.status_code;
+      if (code !== 20000 && code !== 40102) continue; // not a finished result
+      // The keyword IS the identity: "site:https://example.com/page"
+      const kw = String(task?.data?.keyword ?? task?.result?.[0]?.keyword ?? "");
+      const m = /^site:(.+)$/i.exec(kw.trim());
+      if (!m) continue;
+      const pageUrl = m[1].trim();
+      const items = code === 40102 ? [] : organicItems(task);
+      out.push({ ...matchResult({ id, pageUrl }, items), collected: true });
+    } catch {
+      // one bad task must not abort the free sweep
+    }
+  }
+  return out;
+}
+
+/**
  * @param {{id:string,pageUrl:string}[]} items
  * @param {{login?:string,password?:string,mode?:"standard"|"live",location?:string,language?:string}} opts
  * @param {(r:object)=>void} [onResult] called as each result is produced

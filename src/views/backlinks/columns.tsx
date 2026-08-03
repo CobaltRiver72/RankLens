@@ -79,6 +79,29 @@ export const linkColumns: ColumnDef<LinkEntity, unknown>[] = [
     },
   },
   {
+    // A row is one backlink: referring page → YOUR page. Without this column a
+    // page that links to six of your pages looks like six duplicate rows.
+    id: "target",
+    accessorFn: (e) => e.targetUrlKey ?? "",
+    header: "Target (your page)",
+    size: 260,
+    sortUndefined: "last",
+    meta: { label: "Target (your page)", filterType: "text" } satisfies ColumnMetaRL,
+    cell: ({ row }) => {
+      const t = row.original.targetUrlKey;
+      if (!t) return <span className="text-muted-foreground">—</span>;
+      // Strip the host: every value here is the client's own domain, so the
+      // path is the only part that differs between rows.
+      const slash = t.indexOf("/");
+      const path = slash >= 0 ? t.slice(slash) : "/";
+      return (
+        <span className="block truncate font-mono text-xs" title={t}>
+          {path}
+        </span>
+      );
+    },
+  },
+  {
     id: "tools",
     accessorFn: (e) =>
       [
