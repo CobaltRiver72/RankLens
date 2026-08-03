@@ -10,7 +10,7 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import * as React from "react";
 import { db } from "@/lib/db";
-import { computeGap, portfolioSuggestions } from "@/lib/backlinks/sources";
+import { computeGap, isCriticalPriority, portfolioSuggestions } from "@/lib/backlinks/sources";
 import type {
   LinkAction,
   PortfolioSuggestion,
@@ -52,7 +52,7 @@ export function useSourceGapStats(projectId: string | null): SourceGapStats {
 
     for (const r of rows) {
       if (r.present) present++;
-      if (!r.present && r.entry.priority === "core") missingCore++;
+      if (!r.present && isCriticalPriority(r.entry.priority)) missingCore++;
 
       const cat = r.entry.category;
       const bucket = byCategory[cat] ?? (byCategory[cat] = { present: 0, total: 0 });

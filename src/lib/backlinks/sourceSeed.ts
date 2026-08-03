@@ -30,7 +30,7 @@ export const STARTER_SOURCES: SourceSeed[] = [
   { domainKey: "yelp.com", name: "Yelp", category: "citation", appliesTo: "both", industryTags: [UNIVERSAL], priority: "core", submitUrl: "https://biz.yelp.com/" },
   { domainKey: "yellowpages.com", aliases: ["yp.com"], name: "Yellow Pages", category: "citation", appliesTo: "both", industryTags: [UNIVERSAL], priority: "core", submitUrl: "https://www.yellowpages.com/" },
   { domainKey: "bbb.org", name: "Better Business Bureau", category: "citation", appliesTo: "both", industryTags: [UNIVERSAL], priority: "core", submitUrl: "https://www.bbb.org/get-listed" },
-  { domainKey: "facebook.com", name: "Facebook Page", category: "social", appliesTo: "both", industryTags: [UNIVERSAL], priority: "core", submitUrl: "https://www.facebook.com/pages/create" },
+  { domainKey: "facebook.com", name: "Facebook Page", category: "social", appliesTo: "both", industryTags: [UNIVERSAL], priority: "must-have", submitUrl: "https://www.facebook.com/pages/create", notes: "Pre-launch baseline. Also set up the Facebook ADS account (Meta Business Suite) — the ads account itself produces no backlink, so it's tracked in docs/Link-Vault.md." },
   { domainKey: "mapquest.com", name: "MapQuest", category: "maps", appliesTo: "gmb", industryTags: [UNIVERSAL], priority: "recommended" },
   { domainKey: "nextdoor.com", name: "Nextdoor", category: "citation", appliesTo: "gmb", industryTags: [UNIVERSAL], priority: "recommended", submitUrl: "https://business.nextdoor.com/" },
   { domainKey: "superpages.com", name: "Superpages", category: "citation", appliesTo: "both", industryTags: [UNIVERSAL], priority: "recommended" },
@@ -71,17 +71,43 @@ export const STARTER_SOURCES: SourceSeed[] = [
   { domainKey: "zipleaf.us", name: "Zipleaf", category: "directory", appliesTo: "website", industryTags: [UNIVERSAL], priority: "optional" },
 
   // --- Social / foundational profiles ---
-  { domainKey: "linkedin.com", name: "LinkedIn Company Page", category: "social", appliesTo: "both", industryTags: [UNIVERSAL], priority: "recommended", submitUrl: "https://www.linkedin.com/company/setup/new/" },
-  { domainKey: "instagram.com", name: "Instagram", category: "social", appliesTo: "both", industryTags: [UNIVERSAL], priority: "recommended" },
+  { domainKey: "linkedin.com", name: "LinkedIn (Company / Profile / Public Figure)", category: "social", appliesTo: "both", industryTags: [UNIVERSAL], priority: "recommended", submitUrl: "https://www.linkedin.com/company/setup/new/", notes: "One entry covers all LinkedIn page types (Company Page, personal Profile, Public Figure page) — they share the linkedin.com domain, so they match as one referring domain." },
+  { domainKey: "instagram.com", name: "Instagram Page", category: "social", appliesTo: "both", industryTags: [UNIVERSAL], priority: "must-have" },
   { domainKey: "x.com", aliases: ["twitter.com"], name: "X (Twitter)", category: "social", appliesTo: "both", industryTags: [UNIVERSAL], priority: "recommended" },
-  { domainKey: "youtube.com", name: "YouTube Channel", category: "social", appliesTo: "both", industryTags: [UNIVERSAL], priority: "recommended" },
+  { domainKey: "youtube.com", name: "YouTube", category: "social", appliesTo: "both", industryTags: [UNIVERSAL], priority: "must-have" },
   { domainKey: "pinterest.com", name: "Pinterest", category: "social", appliesTo: "both", industryTags: [UNIVERSAL], priority: "optional" },
   { domainKey: "tumblr.com", name: "Tumblr", category: "social", appliesTo: "website", industryTags: [UNIVERSAL], priority: "optional" },
   { domainKey: "about.me", name: "About.me", category: "social", appliesTo: "website", industryTags: [UNIVERSAL], priority: "optional" },
   { domainKey: "gravatar.com", name: "Gravatar", category: "social", appliesTo: "website", industryTags: [UNIVERSAL], priority: "optional" },
   { domainKey: "crunchbase.com", name: "Crunchbase", category: "directory", appliesTo: "website", industryTags: [UNIVERSAL], priority: "optional", notes: "Especially useful for B2B / brand entity." },
   { domainKey: "medium.com", name: "Medium", category: "social", appliesTo: "website", industryTags: [UNIVERSAL], priority: "optional" },
-  { domainKey: "reddit.com", name: "Reddit", category: "social", appliesTo: "website", industryTags: [UNIVERSAL], priority: "optional" },
+  { domainKey: "reddit.com", name: "Reddit Page", category: "social", appliesTo: "website", industryTags: [UNIVERSAL], priority: "must-have" },
+
+  // --- Pre-launch platform accounts (must-have) ---
+  // Site-platform / ads accounts don't emit a backlink, so they will always read
+  // "Missing" here — they're listed so the pre-launch checklist is complete in
+  // one place. The full checklist (incl. non-linkable items) is docs/Link-Vault.md.
+  { domainKey: "squarespace.com", name: "Squarespace", category: "other", appliesTo: "website", industryTags: [UNIVERSAL], priority: "must-have", submitUrl: "https://www.squarespace.com/", notes: "Website platform account. Not a backlink source — tracked here for the pre-launch checklist." },
+
+  // --- Additional social / community profiles (optional) ---
+  { domainKey: "tiktok.com", name: "TikTok", category: "social", appliesTo: "both", industryTags: [UNIVERSAL], priority: "optional", notes: "Covers both the TikTok page and the TikTok Ads account (same domain)." },
+  { domainKey: "quora.com", name: "Quora", category: "social", appliesTo: "website", industryTags: [UNIVERSAL], priority: "optional" },
+  { domainKey: "snapchat.com", name: "Snapchat", category: "social", appliesTo: "both", industryTags: [UNIVERSAL], priority: "optional" },
+  { domainKey: "twitch.tv", name: "Twitch", category: "social", appliesTo: "website", industryTags: [UNIVERSAL], priority: "optional" },
+  { domainKey: "discord.com", name: "Discord", category: "social", appliesTo: "website", industryTags: [UNIVERSAL], priority: "optional" },
+  { domainKey: "alignable.com", name: "Alignable", category: "social", appliesTo: "both", industryTags: [UNIVERSAL], priority: "optional", notes: "Small-business network — local relevance." },
+
+  // --- Media / publishing profiles (optional) ---
+  { domainKey: "vimeo.com", name: "Vimeo", category: "social", appliesTo: "website", industryTags: [UNIVERSAL], priority: "optional" },
+  { domainKey: "flickr.com", name: "Flickr", category: "social", appliesTo: "website", industryTags: [UNIVERSAL], priority: "optional" },
+  { domainKey: "mixcloud.com", name: "Mixcloud", category: "social", appliesTo: "website", industryTags: [UNIVERSAL], priority: "optional" },
+  { domainKey: "inside.com", name: "Inside.com", category: "social", appliesTo: "website", industryTags: [UNIVERSAL], priority: "optional" },
+
+  // --- Bookmarking / notes profiles (optional) ---
+  { domainKey: "scoop.it", name: "Scoop.it", category: "social", appliesTo: "website", industryTags: [UNIVERSAL], priority: "optional" },
+  { domainKey: "diigo.com", name: "Diigo", category: "social", appliesTo: "website", industryTags: [UNIVERSAL], priority: "optional" },
+  { domainKey: "penzu.com", name: "Penzu", category: "social", appliesTo: "website", industryTags: [UNIVERSAL], priority: "optional" },
+  { domainKey: "evernote.com", name: "Evernote", category: "social", appliesTo: "website", industryTags: [UNIVERSAL], priority: "optional" },
 
   // --- Review platforms ---
   { domainKey: "trustpilot.com", name: "Trustpilot", category: "review", appliesTo: "both", industryTags: [UNIVERSAL], priority: "recommended", submitUrl: "https://business.trustpilot.com/" },

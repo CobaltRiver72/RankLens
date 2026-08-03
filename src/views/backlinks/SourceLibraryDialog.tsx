@@ -56,6 +56,7 @@ const APPLIES_TO_OPTIONS: Array<{ value: SourceAppliesTo; label: string }> = [
 ];
 
 const PRIORITY_OPTIONS: Array<{ value: SourcePriority; label: string }> = [
+  { value: "must-have", label: "Must-have (pre-launch)" },
   { value: "core", label: "Core" },
   { value: "recommended", label: "Recommended" },
   { value: "optional", label: "Optional" },
@@ -72,7 +73,8 @@ const CATEGORY_LABEL: Record<SourceCategory, string> = {
   other: "Other",
 };
 
-const PRIORITY_VARIANT: Record<SourcePriority, "default" | "secondary" | "muted"> = {
+const PRIORITY_VARIANT: Record<SourcePriority, "default" | "secondary" | "muted" | "danger"> = {
+  "must-have": "danger",
   core: "default",
   recommended: "secondary",
   optional: "muted",
@@ -212,8 +214,10 @@ export function SourceLibraryDialog({
     setBusy(true);
     setLoadMsg(null);
     try {
-      const { added, skipped } = await loadStarterLibrary();
-      setLoadMsg(`Added ${added}, skipped ${skipped} already present.`);
+      const { added, updated, skipped } = await loadStarterLibrary();
+      setLoadMsg(
+        `Added ${added}${updated ? `, refreshed ${updated}` : ""}, skipped ${skipped} already up to date.`,
+      );
     } finally {
       setBusy(false);
     }

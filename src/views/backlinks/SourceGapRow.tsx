@@ -54,12 +54,14 @@ const APPLIES_TO_LABEL: Record<SourceAppliesTo, string> = {
 };
 
 const PRIORITY_LABEL: Record<SourcePriority, string> = {
+  "must-have": "Must-have",
   core: "Core",
   recommended: "Recommended",
   optional: "Optional",
 };
 
-const PRIORITY_VARIANT: Record<SourcePriority, "default" | "secondary" | "muted"> = {
+const PRIORITY_VARIANT: Record<SourcePriority, "default" | "secondary" | "muted" | "danger"> = {
+  "must-have": "danger", // pre-launch baseline — stands out when missing
   core: "default",
   recommended: "secondary",
   optional: "muted",

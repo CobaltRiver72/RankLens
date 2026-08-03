@@ -221,7 +221,7 @@ export function Sources({ projectId }: { projectId: string }) {
             <span className="font-semibold">{stats.coveragePct}%</span> ·{" "}
             <span className="font-semibold">{stats.missing}</span> missing
             {stats.missingCore > 0 && (
-              <span className="text-amber-700"> · {stats.missingCore} core missing</span>
+              <span className="text-amber-700"> · {stats.missingCore} must-have/core missing</span>
             )}
           </p>
           <div className="mt-1.5 h-1.5 w-64 max-w-full overflow-hidden rounded-full bg-secondary">

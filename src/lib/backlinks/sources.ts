@@ -45,10 +45,16 @@ export function matchKeys(entry: SourceLibraryEntry): string[] {
 // --- Priority / sort helpers ------------------------------------------------
 
 const PRIORITY_RANK: Record<SourceLibraryEntry["priority"], number> = {
-  core: 0,
-  recommended: 1,
-  optional: 2,
+  "must-have": 0,
+  core: 1,
+  recommended: 2,
+  optional: 3,
 };
+
+/** Priorities that count as CRITICAL when missing (drives the "missing" alert + sort). */
+export function isCriticalPriority(p: SourceLibraryEntry["priority"]): boolean {
+  return p === "must-have" || p === "core";
+}
 
 // --- CRUD -------------------------------------------------------------------
 
@@ -57,17 +63,51 @@ const PRIORITY_RANK: Record<SourceLibraryEntry["priority"], number> = {
  * existing row already carries the same domainKey; otherwise it becomes a full
  * SourceLibraryEntry (origin "seed", active default true).
  */
-export async function loadStarterLibrary(): Promise<{ added: number; skipped: number }> {
+export async function loadStarterLibrary(): Promise<{ added: number; updated: number; skipped: number }> {
   const existing = await db.sourceLibrary.toArray();
   const haveKeys = new Set(existing.map((e) => e.domainKey.toLowerCase()));
+  const byKey = new Map(existing.map((e) => [e.domainKey.toLowerCase(), e]));
 
   let added = 0;
+  let updated = 0;
   let skipped = 0;
   const now = Date.now();
 
   for (const seed of STARTER_SOURCES) {
-    if (haveKeys.has(seed.domainKey.toLowerCase())) {
-      skipped++;
+    const key = seed.domainKey.toLowerCase();
+    if (haveKeys.has(key)) {
+      // Already present: REFRESH the curated fields so seed revisions (e.g. a
+      // source promoted to "must-have", a renamed entry, new aliases/notes)
+      // reach existing libraries instead of only fresh installs. Only entries
+      // still marked origin "seed" are touched — anything the user created or
+      // edited by hand is left alone — and `active` is preserved so an archived
+      // source doesn't silently come back.
+      const cur = byKey.get(key);
+      if (!cur || cur.origin !== "seed") {
+        skipped++;
+        continue;
+      }
+      const patch: Partial<SourceLibraryEntry> = {
+        name: seed.name,
+        category: seed.category,
+        appliesTo: seed.appliesTo,
+        industryTags: seed.industryTags,
+        priority: seed.priority,
+        aliases: seed.aliases,
+        submitUrl: seed.submitUrl,
+        homepageUrl: seed.homepageUrl,
+        defaultDr: seed.defaultDr,
+        notes: seed.notes,
+      };
+      const changed = (Object.keys(patch) as Array<keyof SourceLibraryEntry>).some(
+        (k) => JSON.stringify(cur[k]) !== JSON.stringify(patch[k]),
+      );
+      if (!changed) {
+        skipped++;
+        continue;
+      }
+      await db.sourceLibrary.update(cur.id, { ...patch, updatedAt: now });
+      updated++;
       continue;
     }
     const entry: SourceLibraryEntry = {
@@ -93,7 +133,7 @@ export async function loadStarterLibrary(): Promise<{ added: number; skipped: nu
     added++;
   }
 
-  return { added, skipped };
+  return { added, updated, skipped };
 }
 
 /**
@@ -217,8 +257,8 @@ export async function computeGap(projectId: string): Promise<SourceGapRow[]> {
   });
 
   rows.sort((a, b) => {
-    const aMissingCore = !a.present && a.entry.priority === "core";
-    const bMissingCore = !b.present && b.entry.priority === "core";
+    const aMissingCore = !a.present && isCriticalPriority(a.entry.priority);
+    const bMissingCore = !b.present && isCriticalPriority(b.entry.priority);
     if (aMissingCore !== bMissingCore) return aMissingCore ? -1 : 1;
     const pr = PRIORITY_RANK[a.entry.priority] - PRIORITY_RANK[b.entry.priority];
     if (pr !== 0) return pr;
