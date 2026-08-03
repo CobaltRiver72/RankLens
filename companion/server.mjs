@@ -211,7 +211,13 @@ async function handle(req, res) {
 
   // CORS preflight (unauthenticated by spec — real request still enforces auth).
   if (method === "OPTIONS") {
-    if (origin && !ALLOWED_ORIGINS.has(origin)) {
+    // Must use the SAME predicate as the real request — checking the raw
+    // ALLOWED_ORIGINS set here (extras only) rejected every localhost preflight
+    // and surfaced as a bare "Failed to fetch" in the app.
+    if (origin && !isAllowedOrigin(origin)) {
+      console.error(
+        `[companion] rejected preflight Origin ${origin} — restart with: node companion/server.mjs --origin ${origin}`,
+      );
       res.statusCode = 403;
       return res.end();
     }
