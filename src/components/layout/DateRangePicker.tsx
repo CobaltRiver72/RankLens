@@ -1,0 +1,162 @@
+// ---------------------------------------------------------------------------
+// Top-bar GSC date-range picker.
+//
+// Shown for GSC-connected projects. Picking a preset or custom range queries the
+// Search Console API for that window (reusing a cached snapshot for the same
+// range) and makes it the ACTIVE snapshot — so Pages/Keywords re-render for the
+// range and, because the active snapshot persists, drilling into a URL keeps it.
+// ---------------------------------------------------------------------------
+
+import * as React from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { Calendar, ChevronsUpDown, Loader2, Check } from "lucide-react";
+import { db } from "@/lib/db";
+import { useAppState } from "@/store/appState";
+import { RANGE_PRESETS, rangeForDays, ensureRangeSnapshot, todayIso } from "@/lib/gsc/range";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+export function DateRangePicker() {
+  const { projectId, activeSnapshotId, setActiveSnapshotId } = useAppState();
+  const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  const active = useLiveQuery(
+    () => (activeSnapshotId ? db.snapshot.get(activeSnapshotId) : undefined),
+    [activeSnapshotId],
+  );
+
+  const [open, setOpen] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [msg, setMsg] = React.useState("");
+  const [error, setError] = React.useState("");
+  // custom range inputs (default to the active snapshot's range or last 3 months)
+  const [customStart, setCustomStart] = React.useState("");
+  const [customEnd, setCustomEnd] = React.useState("");
+
+  React.useEffect(() => {
+    if (active?.rangeStart && active?.rangeEnd) {
+      setCustomStart(active.rangeStart);
+      setCustomEnd(active.rangeEnd);
+    } else if (!customStart) {
+      const r = rangeForDays(90);
+      setCustomStart(r.startDate);
+      setCustomEnd(r.endDate);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active?.rangeStart, active?.rangeEnd]);
+
+  const siteUrl = project?.gscProperty;
+
+  async function apply(startDate: string, endDate: string): Promise<void> {
+    if (!project || !siteUrl) return;
+    setBusy(true);
+    setError("");
+    setMsg("Loading GSC data…");
+    try {
+      const id = await ensureRangeSnapshot(project, siteUrl, startDate, endDate, (_p, m) => setMsg(m));
+      setActiveSnapshotId(id);
+      setOpen(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+      setMsg("");
+    }
+  }
+
+  const label = active?.rangeStart && active?.rangeEnd ? `${active.rangeStart} → ${active.rangeEnd}` : "Pick a date range";
+  const activeDays = active?.rangeStart && active?.rangeEnd ? daysBetween(active.rangeStart, active.rangeEnd) : null;
+
+  return (
+    <DropdownMenu.Root open={open} onOpenChange={(v) => !busy && setOpen(v)}>
+      <DropdownMenu.Trigger asChild>
+        <button
+          className="flex h-9 items-center gap-2 rounded-lg border bg-card px-3 text-sm shadow-sm transition-colors hover:bg-accent disabled:opacity-60"
+          disabled={busy}
+          title="Choose the date range for Keywords & Pages (queries Google Search Console)"
+        >
+          {busy ? (
+            <Loader2 className="h-4 w-4 animate-spin text-primary" />
+          ) : (
+            <Calendar className="h-4 w-4 text-muted-foreground" />
+          )}
+          <span className="max-w-[15rem] truncate">{busy ? msg || "Loading…" : label}</span>
+          <ChevronsUpDown className="h-4 w-4 text-muted-foreground" />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align="end"
+          sideOffset={6}
+          className="z-50 w-72 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
+        >
+          <div className="px-2 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            Date range
+          </div>
+          {RANGE_PRESETS.map((p) => {
+            const isActive = activeDays !== null && Math.abs(activeDays - p.days) <= 2;
+            return (
+              <DropdownMenu.Item
+                key={p.key}
+                onSelect={(e) => {
+                  e.preventDefault();
+                  const r = rangeForDays(p.days);
+                  void apply(r.startDate, r.endDate);
+                }}
+                className={cn(
+                  "flex cursor-pointer items-center justify-between rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent",
+                  isActive && "bg-accent",
+                )}
+              >
+                {p.label}
+                {isActive && <Check className="h-3.5 w-3.5 text-primary" />}
+              </DropdownMenu.Item>
+            );
+          })}
+
+          <DropdownMenu.Separator className="my-1 h-px bg-border" />
+          <div className="px-2 py-1.5">
+            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+              Custom range
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Input
+                type="date"
+                value={customStart}
+                max={customEnd || todayIso()}
+                onChange={(e) => setCustomStart(e.target.value)}
+                className="h-8 text-xs"
+              />
+              <span className="text-muted-foreground">→</span>
+              <Input
+                type="date"
+                value={customEnd}
+                max={todayIso()}
+                onChange={(e) => setCustomEnd(e.target.value)}
+                className="h-8 text-xs"
+              />
+            </div>
+            <Button
+              size="sm"
+              className="mt-2 w-full"
+              disabled={busy || !customStart || !customEnd || customStart > customEnd}
+              onClick={() => void apply(customStart, customEnd)}
+            >
+              Apply range
+            </Button>
+          </div>
+
+          {error && <p className="px-2 py-1.5 text-xs text-destructive">{error}</p>}
+          <p className="px-2 pb-1 pt-0.5 text-[11px] leading-tight text-muted-foreground">
+            Queries Google Search Console. Ranges you've loaded before open instantly.
+          </p>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
+
+function daysBetween(a: string, b: string): number {
+  return Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
+}

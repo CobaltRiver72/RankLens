@@ -18,7 +18,10 @@ function mount(): void {
   );
 }
 
-// Hydrate from the on-disk vault (if the dev server exposes it) BEFORE the first
-// render so live queries read the shared data immediately. initVault never
-// throws and is internally time-bounded, so this can't hang startup.
-void initVault().finally(mount);
+// Mount immediately, then hydrate from the on-disk vault in the BACKGROUND.
+// Blocking first render on the hydrate meant a blank screen while a large
+// snapshot (MBs) downloaded + wrote into IndexedDB. Rendering first shows the
+// app instantly; dexie-react-hooks re-render live when the vault data lands
+// (a returning browser already has its local copy, so there's no flash).
+mount();
+void initVault();

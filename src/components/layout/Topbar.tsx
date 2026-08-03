@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { DateRangePicker } from "@/components/layout/DateRangePicker";
 
 function snapLabel(label: string, start?: string, end?: string) {
   if (start && end) return `${label} · ${start} → ${end}`;
@@ -21,6 +22,7 @@ export function Topbar({ onOpenCommand }: { onOpenCommand: () => void }) {
     setView,
   } = useAppState();
 
+  const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
   const snapshots =
     useLiveQuery(
       () => (projectId ? db.snapshot.where("projectId").equals(projectId).toArray() : []),
@@ -30,6 +32,10 @@ export function Topbar({ onOpenCommand }: { onOpenCommand: () => void }) {
 
   const active = snapshots.find((s) => s.id === activeSnapshotId);
   const compare = snapshots.find((s) => s.id === compareSnapshotId);
+
+  // GSC-connected projects get a live date-range picker (any window → API query);
+  // file-import projects keep the snapshot dropdown (fixed per-import ranges).
+  const isGsc = !!project?.gscProperty;
 
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 border-b bg-card/60 px-4">
@@ -45,7 +51,11 @@ export function Topbar({ onOpenCommand }: { onOpenCommand: () => void }) {
 
       <div className="flex-1" />
 
-      {/* Active snapshot selector */}
+      {/* GSC projects: live date-range picker. File projects: snapshot dropdown. */}
+      {isGsc && <DateRangePicker />}
+
+      {/* Active snapshot selector (file-import projects) */}
+      {!isGsc && (
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>
           <button
@@ -91,6 +101,7 @@ export function Topbar({ onOpenCommand }: { onOpenCommand: () => void }) {
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
+      )}
 
       {/* Compare snapshot selector */}
       {snapshots.length > 1 && (
