@@ -140,6 +140,12 @@ interface DataTableProps<T> {
   totalCount?: number;
   /** Transform the search query before ranking (e.g. full URL → path). Display is unchanged. */
   searchNormalize?: (q: string) => string;
+  /**
+   * Collapse to one representative row per key, applied AFTER search + column
+   * filters + sort — so filtering for a specific row can never hide it behind a
+   * losing representative. Highest score wins; display order is preserved.
+   */
+  collapse?: { key: (row: T) => string; score: (row: T) => number };
 }
 
 export function DataTable<T>({
@@ -156,6 +162,7 @@ export function DataTable<T>({
   exportName,
   totalCount,
   searchNormalize,
+  collapse,
 }: DataTableProps<T>) {
   const [internalSearch, setInternalSearch] = React.useState("");
   const search = controlledSearch ?? internalSearch;
@@ -218,7 +225,18 @@ export function DataTable<T>({
     enableMultiSort: true,
   });
 
-  const rows = table.getRowModel().rows;
+  const modelRows = table.getRowModel().rows;
+  // Post-filter collapse (one representative per key, best score, order kept).
+  const rows = React.useMemo(() => {
+    if (!collapse) return modelRows;
+    const best = new Map<string, (typeof modelRows)[number]>();
+    for (const r of modelRows) {
+      const k = collapse.key(r.original as T);
+      const cur = best.get(k);
+      if (!cur || collapse.score(r.original as T) > collapse.score(cur.original as T)) best.set(k, r);
+    }
+    return modelRows.filter((r) => best.get(collapse.key(r.original as T)) === r);
+  }, [modelRows, collapse]);
   const visibleLeaf = table.getVisibleLeafColumns();
   const gridTemplate = visibleLeaf
     .map((c) => {
@@ -354,8 +372,10 @@ export function DataTable<T>({
       {/* Table */}
       <div className="min-h-0 flex-1 overflow-hidden rounded-xl border bg-card shadow-soft">
         <div ref={scrollRef} className="h-full overflow-auto scrollbar-thin">
-          {/* Header */}
-          <div className="sticky top-0 z-10 bg-card">
+          {/* Header — width:max-content + min-width:100% so the background and
+              border span the FULL grid width when columns overflow horizontally
+              (a viewport-wide box let rows scroll visibly through the header). */}
+          <div className="sticky top-0 z-10 bg-card" style={{ width: "max-content", minWidth: "100%" }}>
             <div
               className="grid items-stretch border-b text-xs font-medium text-muted-foreground"
               style={{ gridTemplateColumns: gridTemplate }}
@@ -398,7 +418,7 @@ export function DataTable<T>({
           </div>
 
           {/* Body */}
-          <div style={{ height: totalSize, position: "relative" }}>
+          <div style={{ height: totalSize, position: "relative", width: "max-content", minWidth: "100%" }}>
             {virtualRows.map((vr) => {
               const row = rows[vr.index];
               return (
@@ -406,13 +426,18 @@ export function DataTable<T>({
                   key={row.id}
                   onClick={() => onRowClick?.(row.original)}
                   className={cn(
-                    "absolute left-0 grid w-full items-center border-b text-sm transition-colors hover:bg-accent/50",
+                    // width:max-content (inline below), NOT w-full — w-full resolved
+                    // to the viewport width, so row borders/hover/background ended
+                    // mid-table once the columns overflowed horizontally.
+                    "absolute left-0 grid items-center border-b text-sm transition-colors hover:bg-accent/50",
                     onRowClick && "cursor-pointer",
                   )}
                   style={{
                     gridTemplateColumns: gridTemplate,
                     height: vr.size,
                     transform: `translateY(${vr.start}px)`,
+                    width: "max-content",
+                    minWidth: "100%",
                   }}
                 >
                   {row.getVisibleCells().map((cell) => {

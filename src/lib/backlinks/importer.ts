@@ -177,13 +177,15 @@ export async function commitParsedBacklinks(
       continue;
     }
 
-    // Replace-in-place: same tool + reportType + scope + asOf → delete the prior import first.
+    // Replace-in-place: same tool + reportType + scope + asOf. The prior import
+    // is deleted INSIDE the same transaction that writes the replacement (below)
+    // — deleting first in its own transaction meant any failure while writing
+    // the new rows (quota, etc.) lost the previous import with nothing to show.
     const priors = await db.backlinkImport
       .where("[projectId+tool+reportType]")
       .equals([projectId, tool, reportType])
       .filter((imp) => imp.targetScope === targetScope && imp.asOf === asOf)
       .toArray();
-    for (const p of priors) await deleteImportAndRows(p.id);
     const replaced = priors.length > 0;
 
     // Wrong-project guard (advisory only — still imports).
@@ -225,6 +227,11 @@ export async function commitParsedBacklinks(
     const rows: BacklinkRow[] = file.rows.map((r) => ({ id: uid(), importId, projectId, ...r }));
 
     await db.transaction("rw", [db.backlinkImport, db.backlinkRow], async () => {
+      // Atomic replace: old import goes away only if the new one lands.
+      for (const p of priors) {
+        await db.backlinkRow.where("importId").equals(p.id).delete();
+        await db.backlinkImport.delete(p.id);
+      }
       await db.backlinkImport.add(importRec);
       await bulkInsert(db.backlinkRow, rows);
     });

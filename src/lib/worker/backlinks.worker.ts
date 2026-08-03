@@ -67,6 +67,13 @@ function readXlsx(buffer: ArrayBuffer): RawTable[] {
 async function extractTables(file: InputFile): Promise<RawTable[]> {
   const lower = file.name.toLowerCase();
 
+  // Excel FIRST: .xlsx is itself a ZIP (PK magic), so the zip branch would
+  // swallow it, find no CSV entries among the OOXML parts, and silently import
+  // NOTHING — every direct Excel upload no-op'd.
+  if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
+    return readXlsx(file.buffer);
+  }
+
   if (lower.endsWith(".zip") || isZip(file.buffer)) {
     const zip = await JSZip.loadAsync(file.buffer);
     const tables: RawTable[] = [];
@@ -84,10 +91,6 @@ async function extractTables(file: InputFile): Promise<RawTable[]> {
       }
     }
     return tables;
-  }
-
-  if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
-    return readXlsx(file.buffer);
   }
 
   const { text, encoding } = decodeSmart(file.buffer);
@@ -328,6 +331,11 @@ function mergeRow(into: ParsedBacklinkRow, from: ParsedBacklinkRow): void {
     "domainRating",
     "urlRating",
     "pageAscore",
+    // Mangools/Majestic metrics — omitting them here silently wiped CF/TF (the
+    // very columns LinkMiner is fingerprinted by) whenever duplicate rows merged.
+    "citationFlow",
+    "trustFlow",
+    "lostDate",
     "externalLinks",
     "internalLinks",
     "domainTraffic",
@@ -499,6 +507,26 @@ function parseTable(table: RawTable, manualMapping?: BacklinkManualMapping): Par
   };
 }
 
+/** Stub for a file/table we could not read at all — keeps it visible in review. */
+function unreadableStub(name: string, reason: string): ParsedBacklinkFile {
+  return {
+    fileName: name,
+    tool: null,
+    reportType: null,
+    granularity: "link",
+    rowCount: 0,
+    truncated: false,
+    columnsDetected: [],
+    unmappedHeaders: [],
+    formatConfidence: "manual",
+    duplicatesMerged: 0,
+    skippedRows: 0,
+    encoding: "unknown",
+    parseNote: reason,
+    rows: [],
+  };
+}
+
 async function runParse(
   files: InputFile[],
   manualMappings?: Record<string, BacklinkManualMapping>,
@@ -506,24 +534,32 @@ async function runParse(
   post({ type: "progress", pct: 5, message: "Reading files…" });
 
   const tables: RawTable[] = [];
+  const out: ParsedBacklinkFile[] = [];
+
+  // NEVER let a dropped file vanish silently — a file that yields no tables at
+  // all (empty, unreadable archive, corrupt workbook) still gets a stub row so
+  // the review list accounts for everything the user handed us.
   for (const file of files) {
-    tables.push(...(await extractTables(file)));
+    const extracted = await extractTables(file);
+    if (extracted.length === 0) out.push(unreadableStub(file.name, "no readable table found in this file"));
+    tables.push(...extracted);
   }
 
   const total = tables.length || 1;
   let done = 0;
-  const out: ParsedBacklinkFile[] = [];
 
   for (const table of tables) {
     const parsed = parseTable(table, manualMappings?.[table.name]);
-    if (parsed) out.push(parsed);
+    // Same rule per table: junk (no header row / too little data) is reported,
+    // not dropped.
+    out.push(parsed ?? unreadableStub(table.name, "no usable header/data rows"));
     done++;
     post({
       type: "progress",
       pct: 10 + Math.round((done / total) * 85),
       message: parsed
         ? `Parsed ${parsed.fileName} (${parsed.reportType ?? "unrecognized"}) — ${parsed.rowCount} rows`
-        : `Skipped ${table.name}`,
+        : `Could not read ${table.name}`,
     });
   }
 

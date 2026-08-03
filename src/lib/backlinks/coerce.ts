@@ -47,6 +47,8 @@ export function coerceNumberLocale(raw: unknown): number | undefined {
   if (!s) return undefined;
   // Strip all whitespace (JS \s covers NBSP + narrow NBSP) used as thousands separators.
   s = s.replace(/\s/g, "");
+  // "85%" → 85 (value kept as-is; fields that are ratios pre-divide upstream).
+  if (s.endsWith("%")) s = s.slice(0, -1);
 
   const hasDot = s.includes(".");
   const hasComma = s.includes(",");
@@ -63,6 +65,14 @@ export function coerceNumberLocale(raw: unknown): number | undefined {
       s = parts[0] + "." + last; // decimal comma
     } else {
       s = s.replace(/,/g, ""); // thousands comma(s)
+    }
+  } else if (hasDot) {
+    // Dot-only: "1.234.567" (European thousands) — multiple dots, or a single
+    // dot whose trailing group has exactly 3 digits AND a leading group ≤ 3,
+    // is grouping, not a decimal. ("12.5" stays a decimal.)
+    const parts = s.split(".");
+    if (parts.length > 2 && parts.slice(1).every((p) => p.length === 3)) {
+      s = parts.join("");
     }
   }
 

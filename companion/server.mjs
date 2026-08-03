@@ -44,11 +44,16 @@ function intOr(v, dflt) {
 }
 
 const { port: PORT, origins: EXTRA_ORIGINS } = parseArgs(process.argv);
-const ALLOWED_ORIGINS = new Set([
-  "http://localhost:5173",
-  "http://127.0.0.1:5173",
-  ...EXTRA_ORIGINS,
-]);
+// Any localhost origin is allowed by default: Vite silently picks another port
+// when 5173 is busy (5174, 4173 for `vite preview`, …), and a hardcoded port
+// list made the app report "Companion unreachable" while the companion was
+// running fine. Non-localhost origins still require an explicit --origin flag.
+const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
+const ALLOWED_ORIGINS = new Set(EXTRA_ORIGINS);
+
+function isAllowedOrigin(origin) {
+  return LOCAL_ORIGIN_RE.test(origin) || ALLOWED_ORIGINS.has(origin);
+}
 
 // --- session token ----------------------------------------------------------
 
@@ -78,11 +83,20 @@ function hostOk(req) {
 }
 
 function originAllowed(origin) {
-  return !origin || ALLOWED_ORIGINS.has(origin);
+  if (!origin) return true;
+  const ok = isAllowedOrigin(origin);
+  if (!ok) {
+    // Make the failure diagnosable from the companion's terminal instead of a
+    // silent browser-side CORS block that reads as "Companion unreachable".
+    console.error(
+      `[companion] rejected Origin ${origin} — restart with: node companion/server.mjs --origin ${origin}`,
+    );
+  }
+  return ok;
 }
 
 function applyCors(res, origin) {
-  if (origin && ALLOWED_ORIGINS.has(origin)) {
+  if (origin && isAllowedOrigin(origin)) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
   }

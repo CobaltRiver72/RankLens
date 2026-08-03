@@ -30,16 +30,17 @@ function repScore(e: LinkEntity): number {
   return s;
 }
 
-/** Collapse to one representative link per referring domain (best repScore). */
-function collapseByDomain(links: LinkEntity[]): LinkEntity[] {
-  const best = new Map<string, LinkEntity>();
-  for (const e of links) {
-    const key = e.sourceDomainKey || e.id;
-    const cur = best.get(key);
-    if (!cur || repScore(e) > repScore(cur)) best.set(key, e);
-  }
-  return [...best.values()];
-}
+/** One-per-domain config for DataTable (collapse runs AFTER search/filters so a
+ *  filtered-for row can never be hidden behind a losing representative). */
+const COLLAPSE_BY_DOMAIN = {
+  key: (e: LinkEntity) => e.sourceDomainKey || e.id,
+  score: repScore,
+};
+
+/** Stable searchText (module-level: an inline lambda re-created per render
+ *  defeated DataTable's search memo and re-ranked every row on each keystroke). */
+const linkSearchText = (e: LinkEntity) => `${e.displayUrl} ${e.anchor ?? ""}`;
+const linkRowId = (e: LinkEntity) => e.id;
 
 type VerifyPhase = "idle" | "checking" | "confirm" | "running" | "done" | "error";
 
@@ -53,6 +54,7 @@ type VerifyPhase = "idle" | "checking" | "confirm" | "running" | "done" | "error
 function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities: LinkEntity[] }) {
   const [phase, setPhase] = React.useState<VerifyPhase>("idle");
   const [estimate, setEstimate] = React.useState<VerifyEstimate | null>(null);
+  const [force, setForce] = React.useState(false);
   const [pct, setPct] = React.useState(0);
   const [msg, setMsg] = React.useState("");
   const [result, setResult] = React.useState<{ checked: number; errors: number; firstError?: string } | null>(null);
@@ -68,9 +70,17 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
     setPhase("checking");
     setError("");
     setResult(null);
+    setForce(false);
     const status = await checkCompanion();
     if (!status.available) {
       setError(status.error ?? "Companion unavailable.");
+      setPhase("error");
+      return;
+    }
+    if (!status.hasToken) {
+      setError(
+        "No companion token yet — the companion prints one when it starts. Open Verify settings and paste it.",
+      );
       setPhase("error");
       return;
     }
@@ -89,15 +99,30 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
     }
   }
 
+  async function onToggleForce(next: boolean) {
+    setForce(next);
+    try {
+      setEstimate(await estimateVerify(projectId, entities, "index", { force: next }));
+    } catch {
+      /* keep the previous estimate; run still applies the toggle */
+    }
+  }
+
   async function onRun() {
     setPhase("running");
     setPct(0);
     setMsg("");
     try {
-      const res = await verifyLinks(projectId, entities, "index", (p, m) => {
-        setPct(p);
-        setMsg(m);
-      });
+      const res = await verifyLinks(
+        projectId,
+        entities,
+        "index",
+        (p, m) => {
+          setPct(p);
+          setMsg(m);
+        },
+        { force },
+      );
       setResult(res);
       setPhase("done");
     } catch (e) {
@@ -122,22 +147,34 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
         </div>
       )}
 
-      {/* Confirm — show scope + cost */}
+      {/* Confirm — show scope + cost; verified pages are cached (30 days) and
+          skipped unless the user explicitly opts into a re-check. */}
       {phase === "confirm" && estimate && (
-        <div className="flex items-center justify-between gap-3">
-          <span className="min-w-0 text-muted-foreground">
-            {estimate.toCheck} unique page{estimate.toCheck === 1 ? "" : "s"} to check · est $
-            {estimate.estUsd.toFixed(2)}
-            {estimate.cachedFresh > 0 ? ` · ${estimate.cachedFresh} already fresh (skipped)` : ""}
-          </span>
-          <div className="flex shrink-0 items-center gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setPhase("idle")}>
-              Cancel
-            </Button>
-            <Button size="sm" onClick={onRun} disabled={estimate.toCheck === 0}>
-              <ShieldCheck className="h-4 w-4" /> Run check
-            </Button>
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-3">
+            <span className="min-w-0 text-muted-foreground">
+              {estimate.toCheck} unique page{estimate.toCheck === 1 ? "" : "s"} to check · est $
+              {estimate.estUsd.toFixed(2)}
+              {estimate.cachedFresh > 0 ? ` · ${estimate.cachedFresh} already checked (skipped, saved)` : ""}
+            </span>
+            <div className="flex shrink-0 items-center gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setPhase("idle")}>
+                Cancel
+              </Button>
+              <Button size="sm" onClick={onRun} disabled={estimate.toCheck === 0}>
+                <ShieldCheck className="h-4 w-4" /> Run check
+              </Button>
+            </div>
           </div>
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={force}
+              onChange={(e) => void onToggleForce(e.target.checked)}
+              className="h-3.5 w-3.5 accent-primary"
+            />
+            Re-check pages that were already verified (paid again — results are otherwise cached for 30 days)
+          </label>
         </div>
       )}
 
@@ -207,11 +244,19 @@ export function AllLinks({ projectId }: { projectId: string }) {
   const [preset, setPreset] = React.useState<string | null>(saved.preset ?? null);
   const [search, setSearch] = React.useState(saved.search ?? "");
   const [onePerDomain, setOnePerDomain] = React.useState<boolean>(saved.onePerDomain ?? false);
-  const [selected, setSelected] = React.useState<LinkEntity | null>(null);
+  const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
 
   const all = useLinkEntities(projectId);
   const domains = useDomainEntities(projectId);
+
+  // Resolve the drawer's entity LIVE from the current data — holding the object
+  // captured at click time froze the drawer: "Verify this link" wrote results
+  // and recomputed buckets, but the drawer kept showing the stale snapshot.
+  const selected = React.useMemo(
+    () => (selectedId ? (all.find((e) => e.id === selectedId) ?? null) : null),
+    [all, selectedId],
+  );
 
   React.useEffect(() => {
     setFilter("backlinksLinks", { preset, search, onePerDomain });
@@ -225,7 +270,7 @@ export function AllLinks({ projectId }: { projectId: string }) {
     if (p.focusValue) {
       const row = all.find((r) => r.id === p.focusValue || r.displayUrl === p.focusValue);
       if (row) {
-        setSelected(row);
+        setSelectedId(row.id);
         setSheetOpen(true);
       }
     }
@@ -234,14 +279,13 @@ export function AllLinks({ projectId }: { projectId: string }) {
 
   const data = React.useMemo(() => {
     const def = preset ? BACKLINK_PRESETS.find((p) => p.key === preset) : null;
-    const filtered = def ? all.filter(def.predicate) : all;
-    return onePerDomain ? collapseByDomain(filtered) : filtered;
-  }, [all, preset, onePerDomain]);
+    return def ? all.filter(def.predicate) : all;
+  }, [all, preset]);
 
-  // Crawler-only followed links (found by Ahrefs/Semrush, absent from GSC) — the
-  // bucket that index verification can upgrade to crawler-indexed / -not-indexed.
+  // Crawler-only followed links (found by Ahrefs/Semrush/Mangools, absent from
+  // GSC) — the bucket index verification can upgrade to crawler-(not-)indexed.
   const crawlerOnly = React.useMemo(
-    () => all.filter((e) => e.gsc === "none" && (e.inAhrefs || e.inSemrush) && !e.nofollow),
+    () => all.filter((e) => e.gsc === "none" && (e.inAhrefs || e.inSemrush || e.inMangools) && !e.nofollow),
     [all],
   );
 
@@ -269,13 +313,14 @@ export function AllLinks({ projectId }: { projectId: string }) {
           <DataTable<LinkEntity>
             data={data}
             columns={linkColumns}
-            getRowId={(e) => e.id}
-            searchText={(e) => `${e.displayUrl} ${e.anchor ?? ""}`}
+            getRowId={linkRowId}
+            searchText={linkSearchText}
             search={search}
             onSearchChange={setSearch}
             searchPlaceholder="Search by referring page or anchor…"
             exportName="ranklens-backlinks"
             totalCount={all.length}
+            collapse={onePerDomain ? COLLAPSE_BY_DOMAIN : undefined}
             toolbarLeft={
               <div className="flex flex-wrap items-center gap-2">
                 <BacklinkPresetChips activeKey={preset} onChange={setPreset} />
@@ -295,7 +340,7 @@ export function AllLinks({ projectId }: { projectId: string }) {
               </div>
             }
             onRowClick={(e) => {
-              setSelected(e);
+              setSelectedId(e.id);
               setSheetOpen(true);
             }}
           />

@@ -7,7 +7,7 @@
 import * as React from "react";
 import { Info } from "lucide-react";
 import type { LinkBucket } from "@/lib/backlinks/types";
-import { useBacklinkStats } from "@/lib/useBacklinks";
+import { useBacklinkImports, useBacklinkStats } from "@/lib/useBacklinks";
 import { latestImportDiff, type ImportDiff } from "@/lib/backlinks/diff";
 import { ScrollView } from "@/components/ViewContainer";
 import { Card } from "@/components/ui/card";
@@ -34,8 +34,12 @@ const BUCKET_BAR_CLASS: Record<LinkBucket, string> = {
   "crawler-not-indexed": "bg-red-500",
 };
 
-/** Load the newest import-over-import diff for a project (async + Dexie). */
+/** Load the newest import-over-import diff for a project (async + Dexie).
+ *  Re-runs when a new import lands (everything else on Overview is live; this
+ *  card used to stay stale until the tab remounted). */
 function useLatestImportDiff(projectId: string): ImportDiff | null | undefined {
+  const imports = useBacklinkImports(projectId);
+  const latestImportedAt = imports.reduce((max, i) => Math.max(max, i.importedAt), 0);
   const [diff, setDiff] = React.useState<ImportDiff | null | undefined>(undefined);
   React.useEffect(() => {
     let alive = true;
@@ -46,7 +50,7 @@ function useLatestImportDiff(projectId: string): ImportDiff | null | undefined {
     return () => {
       alive = false;
     };
-  }, [projectId]);
+  }, [projectId, latestImportedAt]);
   return diff;
 }
 

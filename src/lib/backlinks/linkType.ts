@@ -99,45 +99,60 @@ const SUPPLEMENT: Record<string, LinkKind> = {
 };
 for (const [d, k] of Object.entries(SUPPLEMENT)) if (!DOMAIN_KIND.has(d)) DOMAIN_KIND.set(d, k);
 
-// URL-path markers. Editable = a profile/listing you own; content = editorial.
-const EDITABLE_PATHS = [
-  "/profile",
-  "/profiles",
-  "/user/",
-  "/users/",
-  "/members",
-  "/member/",
-  "/u/",
-  "/in/",
-  "/company/",
-  "/companies/",
-  "/business/",
-  "/biz/",
-  "/listing",
-  "/listings",
-  "/dir/",
-  "/directory",
-  "/place/",
-  "/places/",
-  "/account",
-  "/pages/",
-];
-const CONTENT_PATHS = [
-  "/blog",
-  "/story",
-  "/stories",
-  "/news",
-  "/article",
-  "/articles",
-  "/press",
-  "/press-release",
-  "/pr/",
-  "/category/",
-  "/tag/",
-];
+// URL-path SEGMENTS (exact path components, not substrings — "/account" as a
+// substring matched "accounting-services", "/profile" matched
+// "/profiles-of-10-great-installers").
+//
+// Strong editable markers are unambiguous profile/listing containers and win
+// even next to content words. Weak ones ("business", "company", "pages") also
+// appear in news-section URLs (bbc.com/news/business/…), so any content marker
+// beats them.
+const STRONG_EDITABLE_SEGMENTS = new Set([
+  "profile",
+  "profiles",
+  "user",
+  "users",
+  "member",
+  "members",
+  "u",
+  "in",
+  "biz",
+  "listing",
+  "listings",
+  "dir",
+  "directory",
+  "businessprofile",
+]);
+const WEAK_EDITABLE_SEGMENTS = new Set([
+  "company",
+  "companies",
+  "business",
+  "account",
+  "pages",
+  "place",
+  "places",
+]);
+const CONTENT_SEGMENTS = new Set([
+  "blog",
+  "story",
+  "stories",
+  "news",
+  "article",
+  "articles",
+  "press",
+  "press-release",
+  "press-releases",
+  "pr",
+]);
 // Domain-name hints for the long tail (news/blog outlets vs directories).
 const NEWS_HOST = /(news|times|daily|journal|magazine|herald|tribune|gazette|chronicle|dispatch|post\.|press\.|lifestyle|blog)/;
 const DIRECTORY_HOST = /(director|listing|local\.|localguide|citation|findus|find-us|yellow|bizlist)/;
+
+function contentKindOf(seg: string): LinkKind {
+  if (seg.startsWith("press") || seg === "pr") return "press";
+  if (seg === "news") return "news";
+  return "blog";
+}
 
 /** Classify one link entity into a kind + editability, best-effort. */
 export function classifyLinkKind(e: Pick<LinkEntity, "displayUrl" | "sourceDomainKey" | "platform">): LinkTypeResult {
@@ -148,35 +163,43 @@ export function classifyLinkKind(e: Pick<LinkEntity, "displayUrl" | "sourceDomai
   if (known) return { kind: known, editable: EDITABLE_KINDS.has(known), why: `known ${LINK_KIND_LABEL[known].toLowerCase()} platform` };
 
   const url = (e.displayUrl || "").toLowerCase();
-  const path = pathOf(url);
+  const segs = pathOf(url).split("/").filter(Boolean);
 
-  // 2. Editable path marker (profile/listing) beats content markers — a profile
-  //    hosted under a content-y domain is still editable.
-  for (const p of EDITABLE_PATHS) {
-    if (path.includes(p)) return { kind: "profile", editable: true, why: `profile/listing URL (${p})` };
+  // 2. Dated article URLs (/2024/07/…) are content regardless of other markers
+  //    — catches /company/blog/2024/07/… style paths.
+  if (segs.some((s) => /^(19|20)\d\d$/.test(s))) {
+    return { kind: "blog", editable: false, why: "dated article URL" };
   }
 
-  // 3. Content path marker → not editable.
-  for (const p of CONTENT_PATHS) {
-    if (path.includes(p)) {
-      const kind: LinkKind = p.includes("press") || p.includes("/pr/") ? "press" : p.includes("news") ? "news" : "blog";
-      return { kind, editable: false, why: `content URL (${p})` };
-    }
-  }
-  // Date path (/2024/07/…) is a strong blog/news signal.
-  if (/\/(19|20)\d\d\//.test(path)) return { kind: "blog", editable: false, why: "dated article URL" };
+  // 3. Strong profile/listing containers win outright (myanimelist.net/profile/x,
+  //    freelistingusa.com/listings/…).
+  const strong = segs.find((s) => STRONG_EDITABLE_SEGMENTS.has(s));
+  if (strong) return { kind: "profile", editable: true, why: `profile/listing URL (/${strong}/)` };
 
-  // 4. Domain-name heuristics for the long tail.
+  // 4. Content markers beat WEAK editable words — bbc.com/news/business/… and
+  //    sfchronicle.com/business/article/… are articles, not listings.
+  const content = segs.find((s) => CONTENT_SEGMENTS.has(s));
+  if (content) {
+    const kind = contentKindOf(content);
+    return { kind, editable: false, why: `content URL (/${content}/)` };
+  }
+
+  // 5. Weak editable markers (business/company/pages/…) apply only when no
+  //    content signal was present (bulkadspost.com/business/category/…).
+  const weak = segs.find((s) => WEAK_EDITABLE_SEGMENTS.has(s));
+  if (weak) return { kind: "profile", editable: true, why: `listing-style URL (/${weak}/)` };
+
+  // 6. Domain-name heuristics for the long tail.
   if (DIRECTORY_HOST.test(dk)) return { kind: "directory", editable: true, why: "directory-style domain" };
   if (NEWS_HOST.test(dk)) return { kind: "news", editable: false, why: "news/blog-style domain" };
 
-  // 5. Ahrefs "Platform" hint (weak).
+  // 7. Ahrefs "Platform" hint (weak).
   const plat = (e.platform || "").toLowerCase();
   if (plat.includes("blog") || plat.includes("wordpress") || plat.includes("cms")) {
     return { kind: "blog", editable: false, why: `platform: ${e.platform}` };
   }
 
-  // 6. Unknown → not confidently editable.
+  // 8. Unknown → not confidently editable.
   return { kind: "other", editable: false, why: "unclassified" };
 }
 

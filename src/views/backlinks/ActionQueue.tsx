@@ -244,6 +244,9 @@ function QueueRow({
 }) {
   const { action, entity } = item;
   const displayUrl = entity?.displayUrl ?? action.subjectKey;
+  // subjectKey is a scheme-less canonical key — without https:// the anchor
+  // resolves RELATIVE to the app and opens a blank SPA route.
+  const href = /^https?:\/\//i.test(displayUrl) ? displayUrl : `https://${displayUrl}`;
   const target = action.targetUrlKey ?? entity?.targetUrlKey;
 
   // The payoff: queued as unconfirmed, now confirmed live.
@@ -262,7 +265,7 @@ function QueueRow({
 
       <div className="min-w-0 flex-1">
         <a
-          href={displayUrl}
+          href={href}
           target="_blank"
           rel="noreferrer"
           className="flex items-center gap-1 text-sm text-primary hover:underline"
@@ -443,9 +446,11 @@ export function ActionQueue({ projectId: projectIdProp }: { projectId?: string }
   );
 
   function exportDisavow() {
-    // Prefer explicit disavow-review actions; otherwise fall back to everything
-    // currently queued so the user still gets a file to review.
-    const source = disavowActions.length > 0 ? disavowActions : queuedActions;
+    // ONLY explicit disavow-review actions. The old fallback ("everything
+    // queued") produced a disavow.txt of force-index links — the links the user
+    // WANTS Google to count — one upload away from disavowing their own profile.
+    const source = disavowActions;
+    if (source.length === 0) return;
     const domains: string[] = [];
     const urls: string[] = [];
     for (const a of source) {
@@ -485,8 +490,12 @@ export function ActionQueue({ projectId: projectIdProp }: { projectId?: string }
             variant="outline"
             size="sm"
             onClick={() => setConfirmDisavow((v) => !v)}
-            disabled={queuedActions.length === 0}
-            title="Export a Google disavow.txt"
+            disabled={disavowActions.length === 0}
+            title={
+              disavowActions.length === 0
+                ? "Mark links as 'Disavow review' first — only those are exported"
+                : "Export a Google disavow.txt of the disavow-review links"
+            }
           >
             <ShieldAlert className="h-4 w-4" /> Export disavow.txt
           </Button>

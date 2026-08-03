@@ -28,9 +28,13 @@ const INDEX_TTL_MS = 30 * DAY_MS;
 const LIVE_TTL_MS = 14 * DAY_MS;
 
 // --- Cost model (per SERP query; live-check is free) ------------------------
+// DataForSEO applies a ×5 surcharge to queries using search operators (our
+// site: queries always do). With depth 10: standard 0.0006×5 = $0.003/query,
+// live 0.002×5 = $0.01/query. The old constants ignored the surcharge and
+// under-quoted every run by 5×.
 
-const COST_DATAFORSEO_STANDARD = 0.0006;
-const COST_DATAFORSEO_LIVE = 0.002;
+const COST_DATAFORSEO_STANDARD = 0.003;
+const COST_DATAFORSEO_LIVE = 0.01;
 const COST_SERPER = 0.001;
 
 function indexQueryCost(): number {
@@ -118,6 +122,8 @@ interface JobStatusResponse {
 export interface CompanionStatus {
   available: boolean;
   capabilities: string[];
+  /** Is a companion token configured in this browser at all? */
+  hasToken: boolean;
   /** undefined = no token configured (couldn't validate); true/false = companion's verdict. */
   tokenValid?: boolean;
   error?: string;
@@ -141,15 +147,18 @@ export async function checkCompanion(): Promise<CompanionStatus> {
       headers: token ? { Authorization: "Bearer " + token } : undefined,
       signal: controller.signal,
     });
-    if (!resp.ok) return { available: false, capabilities: [], error: `HTTP ${resp.status}` };
+    if (!resp.ok) return { available: false, capabilities: [], hasToken: !!token, error: `HTTP ${resp.status}` };
     const body = (await resp.json()) as HealthResponse;
     if (body.app !== "ranklens-companion") {
-      return { available: false, capabilities: [], error: "Unexpected health response" };
+      return { available: false, capabilities: [], hasToken: !!token, error: "Unexpected health response" };
     }
-    return { available: true, capabilities: body.capabilities ?? [], tokenValid: body.tokenValid };
+    return { available: true, capabilities: body.capabilities ?? [], hasToken: !!token, tokenValid: body.tokenValid };
   } catch (err) {
-    const msg = err instanceof Error && err.name === "AbortError" ? "Companion did not respond" : "Companion unreachable";
-    return { available: false, capabilities: [], error: msg };
+    const msg =
+      err instanceof Error && err.name === "AbortError"
+        ? "Companion did not respond"
+        : "Companion unreachable — is it running? Start it in a terminal: node companion/server.mjs";
+    return { available: false, capabilities: [], hasToken: !!token, error: msg };
   } finally {
     clearTimeout(timer);
   }
@@ -209,15 +218,22 @@ export interface VerifyEstimate {
   estUsd: number;
 }
 
+export interface VerifyRunOptions {
+  /** Re-check pages even if a successful check is still fresh (paid again). */
+  force?: boolean;
+}
+
 /**
  * Estimate the scope + cost of a verify run: unique linking pages, how many are
  * still fresh (skipped), how many will actually be checked, and the SERP spend.
- * live-check is free, so estUsd is 0 for kind === "live".
+ * live-check is free, so estUsd is 0 for kind === "live". With `force`, fresh
+ * results are ignored and every page is (re-)checked.
  */
 export async function estimateVerify(
   projectId: string,
   entities: LinkEntity[],
   kind: "index" | "live",
+  opts: VerifyRunOptions = {},
 ): Promise<VerifyEstimate> {
   const pages = uniquePages(entities);
   const { verKind, ttl } = kindMeta(kind);
@@ -229,10 +245,10 @@ export async function estimateVerify(
     const at = latest.get(page.id);
     if (at !== undefined && now - at < ttl) cachedFresh += 1;
   }
-  const toCheck = pages.length - cachedFresh;
+  const toCheck = opts.force ? pages.length : pages.length - cachedFresh;
   const estUsd = kind === "index" ? toCheck * indexQueryCost() : 0;
 
-  return { uniquePages: pages.length, toCheck, cachedFresh, estUsd };
+  return { uniquePages: pages.length, toCheck, cachedFresh: opts.force ? 0 : cachedFresh, estUsd };
 }
 
 // --- Verify -----------------------------------------------------------------
@@ -265,23 +281,50 @@ function providerFromConfig(): JobProvider | undefined {
   return undefined;
 }
 
+/** Human message for a companion auth failure (token missing/rotated). */
+const TOKEN_HINT =
+  "the companion token is missing or stale — the companion prints a NEW token each time it starts; open Verify settings and paste the latest one";
+
+/** fetch with a hard timeout so a stalled loopback connection can't park the UI forever. */
+async function timedFetch(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function createJob(body: CreateJobBody): Promise<CreateJobResponse> {
-  const resp = await fetch(base() + "/v1/jobs", {
-    method: "POST",
-    headers: authHeaders(),
-    body: JSON.stringify(body),
-  });
-  if (!resp.ok) throw new Error(`Companion rejected job (HTTP ${resp.status}).`);
+  const resp = await timedFetch(
+    base() + "/v1/jobs",
+    { method: "POST", headers: authHeaders(), body: JSON.stringify(body) },
+    15_000,
+  );
+  if (resp.status === 401) throw new Error(`Companion rejected the job: ${TOKEN_HINT}.`);
+  if (!resp.ok) {
+    // The companion sends {error} JSON — surface the real reason, not a bare code.
+    let detail = "";
+    try {
+      detail = ((await resp.json()) as { error?: string }).error ?? "";
+    } catch {
+      /* keep generic */
+    }
+    throw new Error(detail ? `Companion rejected job: ${detail}` : `Companion rejected job (HTTP ${resp.status}).`);
+  }
   return (await resp.json()) as CreateJobResponse;
 }
 
 async function pollJob(jobId: string, onProgress?: ProgressFn, label = "Checking"): Promise<JobStatusResponse> {
   // Poll every 2s until the job is done or errors.
   for (;;) {
-    const resp = await fetch(base() + `/v1/jobs/${encodeURIComponent(jobId)}`, {
-      method: "GET",
-      headers: authHeaders(),
-    });
+    const resp = await timedFetch(
+      base() + `/v1/jobs/${encodeURIComponent(jobId)}`,
+      { method: "GET", headers: authHeaders() },
+      15_000,
+    );
+    if (resp.status === 401) throw new Error(`Lost access to the running job: ${TOKEN_HINT}.`);
     if (!resp.ok) throw new Error(`Companion job status failed (HTTP ${resp.status}).`);
     const status = (await resp.json()) as JobStatusResponse;
 
@@ -315,6 +358,23 @@ function mapIndexResult(projectId: string, method: string, r: IndexCheckResult):
 }
 
 function mapLiveResult(projectId: string, r: LiveCheckResult): VerificationResult {
+  // A FAILED fetch carries no signal: writing noindex=false/linkFound=false for
+  // it would let a timeout silently erase a previously VERIFIED noindex (the
+  // reconcile overlay takes the newest row). Record only the error envelope.
+  if (r.error !== undefined) {
+    const row: VerificationResult = {
+      id: uid(),
+      projectId,
+      kind: "page-fetch",
+      subjectKey: r.id,
+      checkedAt: r.fetchedAt,
+      method: "fetch:companion",
+      error: r.error,
+    };
+    if (r.httpStatus !== null) row.httpStatus = r.httpStatus;
+    return row;
+  }
+
   const matched = r.links.find((l) => l.found);
   const row: VerificationResult = {
     id: uid(),
@@ -334,7 +394,6 @@ function mapLiveResult(projectId: string, r: LiveCheckResult): VerificationResul
     if (matched.anchorText !== undefined) row.anchorFound = matched.anchorText;
   }
   if (r.canonical !== undefined) row.canonicalUrl = r.canonical;
-  if (r.error !== undefined) row.error = r.error;
   return row;
 }
 
@@ -348,12 +407,14 @@ async function runJob(
   entities: LinkEntity[],
   kind: "index" | "live",
   onProgress?: ProgressFn,
+  opts: VerifyRunOptions = {},
 ): Promise<{ rows: VerificationResult[]; checked: number; errors: number; firstError?: string }> {
   const { verKind, ttl } = kindMeta(kind);
   const latest = await latestCheckedAt(projectId, verKind);
   const now = Date.now();
 
   const pages = uniquePages(entities).filter((p) => {
+    if (opts.force) return true; // user explicitly asked to re-check
     const at = latest.get(p.id);
     return at === undefined || now - at >= ttl;
   });
@@ -415,6 +476,7 @@ export async function verifyLinks(
   entities: LinkEntity[],
   kind: "index" | "live" | "both",
   onProgress?: ProgressFn,
+  opts: VerifyRunOptions = {},
 ): Promise<{ checked: number; errors: number; firstError?: string }> {
   const kinds: Array<"index" | "live"> = kind === "both" ? ["index", "live"] : [kind];
 
@@ -422,7 +484,7 @@ export async function verifyLinks(
   let errors = 0;
   let firstError: string | undefined;
   for (const k of kinds) {
-    const result = await runJob(projectId, entities, k, onProgress);
+    const result = await runJob(projectId, entities, k, onProgress, opts);
     checked += result.checked;
     errors += result.errors;
     firstError ??= result.firstError;

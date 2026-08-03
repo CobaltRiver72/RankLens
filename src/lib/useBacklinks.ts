@@ -61,7 +61,8 @@ export interface BacklinkStats {
   totalLinks: number;
   totalDomains: number;
   matchedMultiTool: number;
-  gscCoverageOfDofollow: number;
+  /** null = no crawler-found dofollow links to measure against (unknown, not 0%). */
+  gscCoverageOfDofollow: number | null;
   hasGsc: boolean;
   hasAhrefs: boolean;
   hasSemrush: boolean;
@@ -75,8 +76,8 @@ export interface BacklinkStats {
   totalRefDomains: number;
   /** Domains present in >= 2 of the three tools. */
   domainsMultiTool: number;
-  /** (# domains in GSC AND Ahrefs) / (# domains in Ahrefs); 0 if denom 0. */
-  gscDomainCoverage: number;
+  /** (# domains in GSC AND Ahrefs) / (# domains in Ahrefs); null when no Ahrefs domains (unknown, not 0%). */
+  gscDomainCoverage: number | null;
   /** Referring-domain entities grouped by classification bucket. */
   domainBucketCounts: Record<string, number>;
   /** Whether any individual link entities were reconciled. */
@@ -155,7 +156,7 @@ export function useBacklinkStats(projectId: string | null): BacklinkStats {
       totalLinks: links.length,
       totalDomains: domains.length,
       matchedMultiTool,
-      gscCoverageOfDofollow: dofollowInCrawler > 0 ? dofollowInGsc / dofollowInCrawler : 0,
+      gscCoverageOfDofollow: dofollowInCrawler > 0 ? dofollowInGsc / dofollowInCrawler : null,
       hasGsc: tools.has("gsc"),
       hasAhrefs: tools.has("ahrefs"),
       hasSemrush: tools.has("semrush"),
@@ -163,7 +164,7 @@ export function useBacklinkStats(projectId: string | null): BacklinkStats {
       domainCounts,
       totalRefDomains: domains.length,
       domainsMultiTool,
-      gscDomainCoverage: domainsInAhrefs > 0 ? domainsInGscAndAhrefs / domainsInAhrefs : 0,
+      gscDomainCoverage: domainsInAhrefs > 0 ? domainsInGscAndAhrefs / domainsInAhrefs : null,
       domainBucketCounts,
       hasLinkData: links.length > 0,
     };

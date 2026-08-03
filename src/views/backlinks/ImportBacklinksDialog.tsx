@@ -303,9 +303,11 @@ export function ImportBacklinksDialog({
                         <div className="text-xs text-muted-foreground">
                           {wrongType === "gsc-performance"
                             ? "GSC Search-performance export — not a backlinks file"
-                            : unrecognized
-                              ? "unrecognized format"
-                              : `${TOOL_SHORT[f.tool!]} · ${f.reportType} — ${fmtInt(f.rowCount)} rows`}
+                            : f.parseNote
+                              ? `couldn't read: ${f.parseNote}`
+                              : unrecognized
+                                ? "unrecognized format"
+                                : `${TOOL_SHORT[f.tool!]} · ${f.reportType} — ${fmtInt(f.rowCount)} rows`}
                         </div>
                       </div>
                     </div>

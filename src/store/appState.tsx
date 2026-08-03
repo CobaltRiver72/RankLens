@@ -45,7 +45,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [filters, setFilters] = React.useState<Record<string, unknown>>({});
   const [focusedPage, setFocusedPage] = React.useState<string | null>(null);
   const navRef = React.useRef<NavPayload | null>(null);
-  const [, forceNav] = React.useState(0);
+  const [navSeq, forceNav] = React.useState(0);
 
   // Bootstrap: load persisted view state, or create a first project.
   React.useEffect(() => {
@@ -94,17 +94,22 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Persist view state whenever it changes (after ready).
+  // Persist view state whenever it changes (after ready). Debounced: filters
+  // update on EVERY keystroke in table search boxes, and an IndexedDB write per
+  // character caused visible typing lag on large projects.
   React.useEffect(() => {
     if (!ready) return;
-    void db.viewState.put({
-      id: VIEW_STATE_ID,
-      lastProjectId: projectId ?? undefined,
-      lastView: view,
-      activeSnapshotId: activeSnapshotId ?? undefined,
-      compareSnapshotId: compareSnapshotId ?? undefined,
-      filters,
-    });
+    const timer = setTimeout(() => {
+      void db.viewState.put({
+        id: VIEW_STATE_ID,
+        lastProjectId: projectId ?? undefined,
+        lastView: view,
+        activeSnapshotId: activeSnapshotId ?? undefined,
+        compareSnapshotId: compareSnapshotId ?? undefined,
+        filters,
+      });
+    }, 400);
+    return () => clearTimeout(timer);
   }, [ready, projectId, view, activeSnapshotId, compareSnapshotId, filters]);
 
   const setFilter = React.useCallback((key: string, value: unknown) => {
@@ -173,25 +178,50 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     [setProjectId],
   );
 
-  const value: AppStateContextValue = {
-    ready,
-    projectId,
-    view,
-    activeSnapshotId,
-    compareSnapshotId,
-    navPayload: navRef.current,
-    setProjectId,
-    setView,
-    setActiveSnapshotId: setActiveSnapshotIdState,
-    setCompareSnapshotId: setCompareSnapshotIdState,
-    consumeNavPayload,
-    createProject,
-    removeProject,
-    focusedPage,
-    openPageKeywords,
-    filters,
-    setFilter,
-  };
+  // Memoized: a fresh object every render forced EVERY useAppState() consumer
+  // (incl. one QueueButton per visible table row) to re-render on any state
+  // change — a large part of the search-box typing lag.
+  const value: AppStateContextValue = React.useMemo(
+    () => ({
+      ready,
+      projectId,
+      view,
+      activeSnapshotId,
+      compareSnapshotId,
+      navPayload: navRef.current,
+      setProjectId,
+      setView,
+      setActiveSnapshotId: setActiveSnapshotIdState,
+      setCompareSnapshotId: setCompareSnapshotIdState,
+      consumeNavPayload,
+      createProject,
+      removeProject,
+      focusedPage,
+      openPageKeywords,
+      filters,
+      setFilter,
+    }),
+    // navRef.current is intentionally read via navSeq (bumped by setView) so a
+    // new payload still propagates despite the ref not being reactive.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      ready,
+      projectId,
+      view,
+      activeSnapshotId,
+      compareSnapshotId,
+      navSeq,
+      setProjectId,
+      setView,
+      consumeNavPayload,
+      createProject,
+      removeProject,
+      focusedPage,
+      openPageKeywords,
+      filters,
+      setFilter,
+    ],
+  );
 
   return <AppStateContext.Provider value={value}>{children}</AppStateContext.Provider>;
 }

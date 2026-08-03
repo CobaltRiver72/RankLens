@@ -53,6 +53,15 @@ export function Backlinks() {
     setFilter("backlinks", { tab: next });
   };
 
+  // Child views switch tabs by writing the filter (e.g. All Links' "See the
+  // Domains tab" button). Without this sync the click silently did nothing —
+  // the filter persisted but local tab state never followed.
+  React.useEffect(() => {
+    const want = (filters.backlinks as { tab?: BacklinkTab } | undefined)?.tab;
+    if (want && want !== tab) setTab(want);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters.backlinks]);
+
   async function onLoadSample() {
     if (!projectId) return;
     setLoadingSample(true);

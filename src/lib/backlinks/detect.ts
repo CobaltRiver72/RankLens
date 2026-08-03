@@ -139,15 +139,24 @@ export function detectNonBacklinkKind(headers: string[], nameHint?: string): "gs
   if (has("clicks") && has("impressions") && (has("ctr") || has("position"))) {
     return "gsc-performance";
   }
-  // Filename signature — catches the export's metric-less members (Chart.csv,
-  // Filters.csv, Search appearance.csv). Strip any path + extension first.
+  // Filename signature — ONLY for the export's metric-less members (Chart.csv,
+  // Filters.csv, Search appearance.csv), which the header signature above can't
+  // catch. Queries/Pages/Countries/Devices/Dates all carry clicks+impressions
+  // headers and are caught above — keeping them OUT of this list means a real
+  // backlinks table that merely happens to be named "pages.csv" (or sits on an
+  // Excel sheet called "Pages") stays importable via column-mapping.
   const stem = (nameHint ?? "")
     .toLowerCase()
     .replace(/^.*[\\/]/, "")
     .replace(/\.[a-z0-9]+$/, "")
     .trim();
-  if (/^(queries|pages|countries|devices|dates|filters|search appearance|chart)$/.test(stem)) {
-    return "gsc-performance";
+  if (/^(filters|search appearance|chart)$/.test(stem)) {
+    // Extra guard: never reject a table with an identifiable backlink column.
+    const hasIdentity = headers.some((h) => {
+      const f = classifyBacklinkHeader(h);
+      return f === "sourceUrl" || f === "targetUrl" || f === "sourceDomain";
+    });
+    if (!hasIdentity) return "gsc-performance";
   }
   return null;
 }
@@ -211,7 +220,10 @@ export function headerPreview(
 export function scopeFromName(name?: string): string {
   const n = normHeader(name ?? "");
   if (!n) return "default";
-  if (n.includes("subdomains")) return "subdomains";
+  // Ahrefs writes the SINGULAR "-subdomain" and even truncates it ("-subdomai"
+  // in real exports) — matching only the plural made same-day imports of two
+  // different scopes collide and silently replace each other.
+  if (n.includes("subdomain") || n.includes("subdomai")) return "subdomains";
   if (n.includes("prefix")) return "prefix";
   return "default";
 }

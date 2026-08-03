@@ -74,9 +74,12 @@ const CSV_COLUMNS: CsvColumn<LinkEntity>[] = [
   { key: "in_gsc", label: "in_gsc", value: (r) => (r.gsc !== "none" ? "TRUE" : "FALSE") },
   { key: "in_ahrefs", label: "in_ahrefs", value: (r) => (r.inAhrefs ? "TRUE" : "FALSE") },
   { key: "in_semrush", label: "in_semrush", value: (r) => (r.inSemrush ? "TRUE" : "FALSE") },
+  { key: "in_mangools", label: "in_mangools", value: (r) => (r.inMangools ? "TRUE" : "FALSE") },
   { key: "first_seen", label: "first_seen", value: (r) => r.firstSeen ?? "" },
   { key: "dr", label: "dr", value: (r) => r.domainRating ?? "" },
   { key: "semrush_as", label: "semrush_as", value: (r) => r.pageAscore ?? "" },
+  { key: "trust_flow", label: "trust_flow", value: (r) => r.trustFlow ?? "" },
+  { key: "citation_flow", label: "citation_flow", value: (r) => r.citationFlow ?? "" },
   { key: "classification", label: "classification", value: (r) => BUCKET_LABEL[r.bucket] },
   { key: "verification", label: "verification", value: (r) => verificationOf(r) },
   { key: "note", label: "note", value: (r) => r.reasons.join("; ") },
@@ -127,17 +130,19 @@ export function ReportModal({
     if (!w) return; // popup blocked — nothing we can do silently
 
     const date = today();
-    const coveragePct = Math.round(stats.gscCoverageOfDofollow * 100);
+    const coverage =
+      stats.gscCoverageOfDofollow == null ? "—" : `${Math.round(stats.gscCoverageOfDofollow * 100)}%`;
     const confirmed = stats.bucketCounts["confirmed"] ?? 0;
 
     const kpiRows = [
       [`${TOOL_SHORT.gsc} links (in export)`, fmtInt(stats.toolCounts.gsc)],
       [`${TOOL_SHORT.ahrefs} links`, fmtInt(stats.toolCounts.ahrefs)],
       [`${TOOL_SHORT.semrush} links`, fmtInt(stats.toolCounts.semrush)],
+      ...(stats.hasMangools ? [[`${TOOL_SHORT.mangools} links`, fmtInt(stats.toolCounts.mangools)]] : []),
       ["Confirmed (in GSC + a crawler)", fmtInt(confirmed)],
       ["Referring domains", fmtInt(stats.totalDomains)],
       ["Matched across 2+ tools", fmtInt(stats.matchedMultiTool)],
-      ["GSC coverage of dofollow crawler links", `${coveragePct}%`],
+      ["GSC coverage of dofollow crawler links", coverage],
     ]
       .map(
         ([label, val]) =>

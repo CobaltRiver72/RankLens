@@ -288,8 +288,8 @@ export function VerifySettings({
                     onChange={(e) => update({ dataforseoMode: e.target.value as "standard" | "live" })}
                     className={selectClass}
                   >
-                    <option value="standard">Standard (queued, cheaper — ~$0.0006/query)</option>
-                    <option value="live">Live (instant — ~$0.002/query)</option>
+                    <option value="standard">Standard (queued, cheaper — ~$0.003/query)</option>
+                    <option value="live">Live (instant — ~$0.01/query)</option>
                   </select>
                 </label>
               </>
@@ -311,8 +311,9 @@ export function VerifySettings({
         <div className="flex items-start gap-2 rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
           <span>
-            Stored only in this browser. Never included in exports. Index checks cost money (DataForSEO ~$0.60
-            per 1,000 URLs on standard); live link checks are free.
+            Stored only in this browser. Never included in exports. Index checks cost money (DataForSEO ~$3
+            per 1,000 URLs on standard — site: queries carry a 5× operator surcharge); live link checks are
+            free. Results are cached for 30 days, so pages aren&apos;t re-billed unless you force a re-check.
           </span>
         </div>
 

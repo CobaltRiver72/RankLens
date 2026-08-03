@@ -113,6 +113,9 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
   const indexedBySubject = new Map<string, { indexed: boolean; at: number }>();
   const noindexBySubject = new Map<string, { noindex: boolean; at: number }>();
   for (const v of verifications) {
+    // A failed check is not evidence — it must neither assert a state nor
+    // overwrite an earlier SUCCESSFUL check (latest-wins below).
+    if (v.error) continue;
     if (v.kind === "page-indexed" && typeof v.indexed === "boolean") {
       const cur = indexedBySubject.get(v.subjectKey);
       if (!cur || v.checkedAt > cur.at) indexedBySubject.set(v.subjectKey, { indexed: v.indexed, at: v.checkedAt });
@@ -170,12 +173,17 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
 
     for (const row of rows) {
       noteRegDomain(row);
-      if (row.granularity !== "link" || !row.linkKey || !row.sourceUrlKey) continue;
+      if (row.granularity !== "link" || !row.sourceUrlKey) continue;
+      // A crawler row with a blank/unparseable TARGET is still a real link from
+      // a real page — requiring linkKey silently dropped it (and often its
+      // whole referring domain). Fall back to the source-page identity, the
+      // same convention the GSC pass already uses.
+      const identity = row.linkKey ?? row.sourceUrlKey;
 
-      let acc = byIdentity.get(row.linkKey);
+      let acc = byIdentity.get(identity);
       if (!acc) {
         acc = {
-          linkIdentity: row.linkKey,
+          linkIdentity: identity,
           sourceUrlKey: row.sourceUrlKey,
           sourceUrlLenient: row.sourceUrlLenient ?? "",
           targetUrlKey: row.targetUrlKey,
@@ -194,7 +202,7 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
           inSemrush: false,
           inMangools: false,
         };
-        byIdentity.set(row.linkKey, acc);
+        byIdentity.set(identity, acc);
         indexEntity(acc);
       }
 

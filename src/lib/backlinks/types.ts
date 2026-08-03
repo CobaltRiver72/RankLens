@@ -77,7 +77,8 @@ export type SourceCategory =
   | "other";
 
 export type SourceAppliesTo = "gmb" | "website" | "both";
-export type SourcePriority = "core" | "recommended" | "optional";
+/** "must-have" = pre-launch baseline: the site shouldn't go live without these. */
+export type SourcePriority = "must-have" | "core" | "recommended" | "optional";
 export type SourceOrigin = "seed" | "portfolio" | "manual";
 
 /** One curated source in the global library. */
@@ -405,6 +406,8 @@ export interface ParsedBacklinkFile {
    * since no mapping could produce valid backlinks.
    */
   notBacklinks?: "gsc-performance";
+  /** Why the file could not be parsed at all (empty/corrupt/no header) — shown in review. */
+  parseNote?: string;
   rows: ParsedBacklinkRow[];
 }
 
