@@ -21,6 +21,12 @@ import { BUCKET_LABEL } from "@/lib/backlinks/copy";
 import { useLinkActions } from "@/lib/useBacklinks";
 import { actionKeySet, queueLink, unqueueBySubject } from "@/lib/backlinks/actions";
 import { checkCompanion, verifyLinks } from "@/lib/backlinks/verify";
+import {
+  checkDomainRatingFree,
+  runDomainTraffic,
+  latestDomainMetrics,
+  UNITS_PER_TRAFFIC_CALL,
+} from "@/lib/backlinks/domainMetrics";
 import { useAppState } from "@/store/appState";
 import { cn, fmtInt } from "@/lib/utils";
 
@@ -336,10 +342,126 @@ function LinkDetail({ link, siblings }: { link: LinkEntity; siblings: LinkEntity
   );
 }
 
+/** Format a checked-at timestamp (epoch ms) as a short local date. */
+function checkedAtLabel(checkedAt: number): string {
+  return new Date(checkedAt).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+
+/**
+ * Live Ahrefs domain metrics (free DR + paid traffic) — deliberately separate
+ * from the "Best DR"/import-derived fields in the Counts section above, since
+ * they come from a different source (a live API call, not an imported CSV).
+ * A manual re-check here always forces (ignores the 30-day freshness cache):
+ * clicking is an explicit "check it now" ask, not a bulk sweep.
+ */
+function LiveAhrefsSection({ domain }: { domain: DomainEntity }) {
+  const { projectId } = useAppState();
+  const metrics = useLiveQuery(
+    () => (projectId ? latestDomainMetrics(projectId, domain.domainKey) : undefined),
+    [projectId, domain.domainKey],
+  );
+  const [drBusy, setDrBusy] = React.useState(false);
+  const [trafficBusy, setTrafficBusy] = React.useState(false);
+  const [error, setError] = React.useState("");
+
+  async function onCheckDr() {
+    if (!projectId) return;
+    setDrBusy(true);
+    setError("");
+    try {
+      const res = await checkDomainRatingFree(projectId, [domain], undefined, { force: true });
+      if (res.firstError) setError(res.firstError);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDrBusy(false);
+    }
+  }
+
+  async function onCheckTraffic() {
+    if (!projectId) return;
+    setTrafficBusy(true);
+    setError("");
+    try {
+      const res = await runDomainTraffic(projectId, [domain], undefined, { force: true });
+      if (res.firstError) setError(res.firstError);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setTrafficBusy(false);
+    }
+  }
+
+  const drFree = metrics?.drFree;
+  const traffic = metrics?.traffic;
+
+  return (
+    <Section title="Live Ahrefs data">
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-xs font-medium text-muted-foreground">Domain Rating</div>
+            {drFree?.error ? (
+              <div className="truncate text-xs text-amber-700" title={drFree.error}>
+                Check failed
+              </div>
+            ) : drFree?.domainRating != null ? (
+              <div className="text-sm">
+                {drFree.domainRating}{" "}
+                <span className="text-xs text-muted-foreground">· {checkedAtLabel(drFree.checkedAt)}</span>
+              </div>
+            ) : (
+              <div className="text-xs text-muted-foreground">Not checked yet</div>
+            )}
+          </div>
+          <Button variant="outline" size="sm" onClick={() => void onCheckDr()} disabled={drBusy || !projectId}>
+            {drBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+            {drBusy ? "Checking…" : "Check (free)"}
+          </Button>
+        </div>
+
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-xs font-medium text-muted-foreground">Organic traffic</div>
+            {traffic?.error ? (
+              <div className="truncate text-xs text-amber-700" title={traffic.error}>
+                Check failed
+              </div>
+            ) : traffic?.orgTraffic != null ? (
+              <div className="text-sm">
+                {fmtInt(traffic.orgTraffic)}/mo
+                {traffic.orgKeywords != null && (
+                  <span className="text-xs text-muted-foreground"> · {fmtInt(traffic.orgKeywords)} keywords</span>
+                )}
+                <span className="block text-xs text-muted-foreground">{checkedAtLabel(traffic.checkedAt)}</span>
+              </div>
+            ) : (
+              <div className="text-xs text-muted-foreground">Not checked yet</div>
+            )}
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void onCheckTraffic()}
+            disabled={trafficBusy || !projectId}
+          >
+            {trafficBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+            {trafficBusy ? "Checking…" : `Check (${UNITS_PER_TRAFFIC_CALL} units)`}
+          </Button>
+        </div>
+
+        {error && <p className="text-xs text-amber-700">{error}</p>}
+      </div>
+    </Section>
+  );
+}
+
 /** Body for a referring domain + the links under it. */
 function DomainDetail({ domain, links }: { domain: DomainEntity; links: LinkEntity[] }) {
   return (
     <>
+      <LiveAhrefsSection domain={domain} />
+
       <Section title="Presence">
         <div className="flex items-center justify-between">
           <ToolChips gsc={domain.inGsc ? "domain" : "none"} inAhrefs={domain.inAhrefs} inSemrush={domain.inSemrush} inMangools={domain.inMangools} />

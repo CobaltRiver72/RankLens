@@ -20,6 +20,8 @@ export interface VerifyConfig {
   dataforseoMode?: "standard" | "live";
   serperApiKey?: string;
   companionUrl: string;
+  /** Ahrefs API v3 key — powers the domain-rating-free + domain-traffic checks. */
+  ahrefsApiKey?: string;
 }
 
 const CONFIG_KEY = "ranklens:verify";
@@ -45,6 +47,7 @@ export function getVerifyConfig(): VerifyConfig {
       dataforseoMode: parsed.dataforseoMode,
       serperApiKey: parsed.serperApiKey,
       companionUrl: parsed.companionUrl?.trim() || DEFAULT_COMPANION_URL,
+      ahrefsApiKey: parsed.ahrefsApiKey,
     };
   } catch {
     return defaultConfig();

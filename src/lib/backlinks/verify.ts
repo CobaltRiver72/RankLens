@@ -18,6 +18,7 @@
 import { db, uid } from "@/lib/db";
 import { recomputeBacklinks } from "@/lib/backlinks/importer";
 import { getCompanionToken, getVerifyConfig } from "@/lib/backlinks/verifyConfig";
+import { authHeaders, companionBase as base, timedFetch, TOKEN_HINT } from "@/lib/backlinks/companionClient";
 import type { LinkEntity, VerificationResult } from "@/lib/backlinks/types";
 
 // --- Freshness (skip re-checking a page verified recently) ------------------
@@ -255,17 +256,6 @@ export async function estimateVerify(
 
 type ProgressFn = (pct: number, msg: string) => void;
 
-function authHeaders(): Record<string, string> {
-  return {
-    "Content-Type": "application/json",
-    Authorization: "Bearer " + getCompanionToken(),
-  };
-}
-
-function base(): string {
-  return getVerifyConfig().companionUrl.replace(/\/+$/, "");
-}
-
 /** Build the SERP provider block for an index-check job (undefined = no provider). */
 function providerFromConfig(): JobProvider | undefined {
   const cfg = getVerifyConfig();
@@ -279,21 +269,6 @@ function providerFromConfig(): JobProvider | undefined {
   }
   if (cfg.provider === "serper") return { name: "serper", apiKey: cfg.serperApiKey ?? "" };
   return undefined;
-}
-
-/** Human message for a companion auth failure (token missing/rotated). */
-const TOKEN_HINT =
-  "the companion token is missing or stale — the companion prints a NEW token each time it starts; open Verify settings and paste the latest one";
-
-/** fetch with a hard timeout so a stalled loopback connection can't park the UI forever. */
-async function timedFetch(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...init, signal: ctrl.signal });
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 async function createJob(body: CreateJobBody): Promise<CreateJobResponse> {

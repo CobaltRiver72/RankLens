@@ -1,5 +1,5 @@
 import * as React from "react";
-import { PlugZap, CheckCircle2, AlertCircle, Loader2, ShieldCheck, Eye, EyeOff, X } from "lucide-react";
+import { PlugZap, CheckCircle2, AlertCircle, Loader2, ShieldCheck, Eye, EyeOff, X, Gauge } from "lucide-react";
 import {
   getVerifyConfig,
   setVerifyConfig,
@@ -9,6 +9,8 @@ import {
   type VerifyConfig,
 } from "@/lib/backlinks/verifyConfig";
 import { checkCompanion, type CompanionStatus } from "@/lib/backlinks/verify";
+import { getAhrefsUsage, type AhrefsUsage } from "@/lib/backlinks/domainMetrics";
+import { fmtInt } from "@/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -94,6 +96,9 @@ export function VerifySettings({
   const [token, setToken] = React.useState<string>(getCompanionToken);
   const [testing, setTesting] = React.useState(false);
   const [status, setStatus] = React.useState<CompanionStatus | null>(null);
+  const [ahrefsUsage, setAhrefsUsage] = React.useState<AhrefsUsage | null>(null);
+  const [ahrefsUsageError, setAhrefsUsageError] = React.useState("");
+  const [checkingUsage, setCheckingUsage] = React.useState(false);
 
   // Re-read the stored config/token each time the dialog opens (another tab or a
   // prior session may have changed them) and clear any stale test result.
@@ -102,6 +107,8 @@ export function VerifySettings({
       setCfg(getVerifyConfig());
       setToken(getCompanionToken());
       setStatus(null);
+      setAhrefsUsage(null);
+      setAhrefsUsageError("");
     }
   }, [open]);
 
@@ -127,6 +134,19 @@ export function VerifySettings({
       setStatus(result);
     } finally {
       setTesting(false);
+    }
+  }
+
+  async function checkAhrefsUsage() {
+    setCheckingUsage(true);
+    setAhrefsUsageError("");
+    setAhrefsUsage(null);
+    try {
+      setAhrefsUsage(await getAhrefsUsage());
+    } catch (e) {
+      setAhrefsUsageError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCheckingUsage(false);
     }
   }
 
@@ -305,6 +325,60 @@ export function VerifySettings({
                 />
               </label>
             )}
+          </div>
+        </div>
+
+        {/* Ahrefs domain metrics */}
+        <div className="rounded-xl border bg-card p-4 shadow-soft">
+          <h3 className="font-semibold leading-tight">Domain metrics (Ahrefs)</h3>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Powers the Domain Rating and traffic checks on the Domains tab. Separate from the index-check
+            provider above — this is domain-level authority/traffic, not page indexation.
+          </p>
+
+          <div className="mt-3 grid gap-3">
+            <label className="space-y-1">
+              <span className="text-xs text-muted-foreground">Ahrefs API key</span>
+              <SecretInput
+                value={cfg.ahrefsApiKey ?? ""}
+                onChange={(v) => update({ ahrefsApiKey: v })}
+                placeholder="Ahrefs API v3 key"
+              />
+              <span className="block text-[11px] text-muted-foreground">
+                From Ahrefs Account settings → API keys (
+                <a
+                  href="https://docs.ahrefs.com/en/api/docs/api-keys-creation-and-management"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline hover:text-foreground"
+                >
+                  how to find it
+                </a>
+                ). Domain Rating checks are free (0 units); the traffic check costs 10 units/domain from your
+                account&apos;s shared monthly pool.
+              </span>
+            </label>
+
+            <div className="flex items-center justify-between gap-2">
+              <Button variant="outline" size="sm" onClick={checkAhrefsUsage} disabled={checkingUsage}>
+                {checkingUsage ? <Loader2 className="h-4 w-4 animate-spin" /> : <Gauge className="h-4 w-4" />}
+                {checkingUsage ? "Checking…" : "Check plan usage"}
+              </Button>
+              {ahrefsUsage && (
+                <span className="min-w-0 truncate text-right text-xs text-muted-foreground">
+                  {ahrefsUsage.subscription ?? "Ahrefs"}
+                  {ahrefsUsage.unitsLimitWorkspace != null && (
+                    <>
+                      {" · "}
+                      {fmtInt(ahrefsUsage.unitsUsageWorkspace ?? 0)}/{fmtInt(ahrefsUsage.unitsLimitWorkspace)} units
+                      used
+                    </>
+                  )}
+                  {ahrefsUsage.usageResetDate && <> · resets {ahrefsUsage.usageResetDate.slice(0, 10)}</>}
+                </span>
+              )}
+            </div>
+            {ahrefsUsageError && <p className="text-xs text-amber-700">{ahrefsUsageError}</p>}
           </div>
         </div>
 

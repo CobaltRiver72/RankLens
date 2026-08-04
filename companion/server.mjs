@@ -19,9 +19,16 @@ import { randomUUID, randomBytes, timingSafeEqual } from "node:crypto";
 import { runLiveCheck } from "./checks.mjs";
 import * as dataforseo from "./providers/dataforseo.mjs";
 import * as serper from "./providers/serper.mjs";
+import * as ahrefs from "./providers/ahrefs.mjs";
 
-const VERSION = "0.2.0";
-const CAPABILITIES = ["live-check", "serp:dataforseo", "serp:serper", "collect:dataforseo"];
+const VERSION = "0.3.0";
+const CAPABILITIES = [
+  "live-check",
+  "serp:dataforseo",
+  "serp:serper",
+  "collect:dataforseo",
+  "domain-metrics:ahrefs",
+];
 
 // --- CLI args ---------------------------------------------------------------
 
@@ -149,7 +156,8 @@ const COST_PER_QUERY = {
 
 function estimate(kind, items, provider) {
   const n = items.length;
-  if (kind === "live-check") return { requests: n, usd: 0 };
+  if (kind === "live-check" || kind === "domain-dr-free") return { requests: n, usd: 0, units: 0 };
+  if (kind === "domain-traffic") return { requests: n, usd: 0, units: n * ahrefs.UNITS_PER_TRAFFIC_CALL };
   let per = 0;
   if (provider?.name === "dataforseo") {
     per = provider.mode === "live" ? COST_PER_QUERY["dataforseo:live"] : COST_PER_QUERY["dataforseo:standard"];
@@ -176,6 +184,11 @@ async function processJob(job) {
       if (p.name === "dataforseo") await dataforseo.indexCheck(job.items, opts, onResult);
       else if (p.name === "serper") await serper.indexCheck(job.items, opts, onResult);
       else throw new Error(`Unknown provider: ${p.name}`);
+    } else if (job.kind === "domain-dr-free" || job.kind === "domain-traffic") {
+      const apiKey = job.provider?.apiKey;
+      if (!apiKey) throw new Error(`${job.kind} requires provider {apiKey}`);
+      if (job.kind === "domain-dr-free") await ahrefs.domainRatingFree(job.items, apiKey, onResult);
+      else await ahrefs.domainTraffic(job.items, apiKey, onResult);
     } else {
       throw new Error(`Unknown job kind: ${job.kind}`);
     }
@@ -188,6 +201,9 @@ async function processJob(job) {
 
 // --- request handling --------------------------------------------------------
 
+const PAGE_JOB_KINDS = new Set(["index-check", "live-check"]);
+const DOMAIN_JOB_KINDS = new Set(["domain-dr-free", "domain-traffic"]);
+
 function normalizeItems(raw) {
   if (!Array.isArray(raw)) return [];
   const out = [];
@@ -196,6 +212,16 @@ function normalizeItems(raw) {
     const item = { id: it.id, pageUrl: it.pageUrl };
     if (Array.isArray(it.targetUrls)) item.targetUrls = it.targetUrls.filter((u) => typeof u === "string");
     out.push(item);
+  }
+  return out;
+}
+
+function normalizeDomainItems(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const it of raw) {
+    if (!it || typeof it.id !== "string" || typeof it.domain !== "string") continue;
+    out.push({ id: it.id, domain: it.domain });
   }
   return out;
 }
@@ -256,13 +282,23 @@ async function handle(req, res) {
       return send(res, 400, { error: String(e?.message || e) });
     }
     const kind = body?.kind;
-    if (kind !== "index-check" && kind !== "live-check") {
-      return send(res, 400, { error: 'kind must be "index-check" or "live-check"' });
+    if (!PAGE_JOB_KINDS.has(kind) && !DOMAIN_JOB_KINDS.has(kind)) {
+      return send(res, 400, {
+        error: 'kind must be one of "index-check", "live-check", "domain-dr-free", "domain-traffic"',
+      });
     }
-    const items = normalizeItems(body?.items);
-    if (items.length === 0) return send(res, 400, { error: "items must be a non-empty array of {id,pageUrl}" });
+    const isDomainKind = DOMAIN_JOB_KINDS.has(kind);
+    const items = isDomainKind ? normalizeDomainItems(body?.items) : normalizeItems(body?.items);
+    if (items.length === 0) {
+      return send(res, 400, {
+        error: isDomainKind ? "items must be a non-empty array of {id,domain}" : "items must be a non-empty array of {id,pageUrl}",
+      });
+    }
     if (kind === "index-check" && !body?.provider?.name) {
       return send(res, 400, { error: "index-check requires provider {name,...}" });
+    }
+    if (isDomainKind && !body?.provider?.apiKey) {
+      return send(res, 400, { error: `${kind} requires provider {apiKey}` });
     }
 
     const jobId = randomUUID();
@@ -325,6 +361,27 @@ async function handle(req, res) {
       }
     })();
     return send(res, 200, { jobId, estimated: { requests: 0, usd: 0 } });
+  }
+
+  // POST /v1/ahrefs/usage — pass-through to Ahrefs' free subscription-info
+  // endpoint, so the app can show real remaining-budget numbers before a paid
+  // domain-traffic check runs. Synchronous (no job queue): it's a single fast
+  // free call, not something that needs progress polling.
+  if (method === "POST" && path === "/v1/ahrefs/usage") {
+    let body;
+    try {
+      body = await readBody(req);
+    } catch (e) {
+      return send(res, 400, { error: String(e?.message || e) });
+    }
+    const apiKey = body?.apiKey;
+    if (!apiKey) return send(res, 400, { error: "apiKey is required" });
+    try {
+      const usage = await ahrefs.usageInfo(apiKey);
+      return send(res, 200, usage);
+    } catch (e) {
+      return send(res, 502, { error: String(e?.message || e) });
+    }
   }
 
   // GET|DELETE /v1/jobs/:id

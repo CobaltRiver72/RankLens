@@ -5,6 +5,7 @@ import type {
   LinkEntity,
   DomainEntity,
   VerificationResult,
+  DomainMetricsResult,
   LinkAction,
   BacklinkMeta,
   SourceLibraryEntry,
@@ -18,6 +19,7 @@ export type {
   LinkEntity,
   DomainEntity,
   VerificationResult,
+  DomainMetricsResult,
   LinkAction,
   BacklinkMeta,
   SourceLibraryEntry,
@@ -213,6 +215,8 @@ export class RankLensDB extends Dexie {
   backlinkMeta!: EntityTable<BacklinkMeta, "id">;
   // Source Library (v4) — GLOBAL, not project-scoped.
   sourceLibrary!: EntityTable<SourceLibraryEntry, "id">;
+  // Live Ahrefs domain metrics (v5) — separate from DomainEntity's import-derived fields.
+  domainMetricsResult!: EntityTable<DomainMetricsResult, "id">;
 
   constructor() {
     super("ranklens");
@@ -251,6 +255,10 @@ export class RankLensDB extends Dexie {
     // Not project-scoped; matched against each project's imported referring domains.
     this.version(4).stores({
       sourceLibrary: "id, domainKey, category, priority",
+    });
+    // v5: live Ahrefs domain metrics (DR-free + paid traffic checks).
+    this.version(5).stores({
+      domainMetricsResult: "id, projectId, checkedAt, [projectId+kind+domainKey]",
     });
   }
 }

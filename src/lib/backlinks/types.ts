@@ -296,6 +296,30 @@ export interface VerificationResult {
   error?: string;
 }
 
+/**
+ * A live Ahrefs API result for a referring DOMAIN — deliberately separate from
+ * DomainEntity.bestDomainRating/domainTraffic (which come from imported CSVs).
+ * Keeping the live-API layer distinct from the reconciled layer means a fresh
+ * API check never overwrites — or gets silently overwritten by — import data,
+ * and the provenance of any number on screen stays unambiguous.
+ */
+export interface DomainMetricsResult {
+  id: string; // uid()
+  projectId: string;
+  domainKey: string;
+  kind: "dr-free" | "traffic";
+  checkedAt: number; // epoch ms
+  method: string; // "ahrefs:domain-rating-free" | "ahrefs:site-explorer-metrics"
+  // kind === "dr-free":
+  domainRating?: number;
+  // kind === "traffic" (Ahrefs Site Explorer "metrics", 10 units/request):
+  orgTraffic?: number;
+  orgKeywords?: number;
+  paidTraffic?: number;
+  unitsUsed?: number;
+  error?: string;
+}
+
 export interface LinkAction {
   id: string; // uid()
   projectId: string;
