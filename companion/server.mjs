@@ -248,6 +248,46 @@ async function diffByDimension(siteUrl, dimension, before, after, limit) {
   return { rows, truncated: beforeRows.length >= limit || afterRows.length >= limit };
 }
 
+/**
+ * Flag the single largest mover in a diffByDimension list when it's wildly
+ * out of proportion to everything else — a disproportionate swing is more
+ * often a data artifact (GSC reporting lag, a crawl glitch) or a spam/
+ * negative-SEO signal than organic movement, and reporting it with a
+ * straight face reads as a real win or a real collapse when it may be
+ * neither. Only fires when the runner-up test AND an absolute floor both
+ * clear, so a low-traffic property's normal noise (2 clicks vs 0) doesn't
+ * trip it on every call.
+ */
+const ANOMALY_MIN_ABS_CLICKS = 5;
+const ANOMALY_RATIO = 8;
+function noteMagnitudeOutlier(rows, dimensionKey, label, notes) {
+  if (rows.length < 1) return;
+  const top = rows[0];
+  const topAbs = Math.abs(top.clicks_delta);
+  if (topAbs < ANOMALY_MIN_ABS_CLICKS) return;
+  const secondAbs = rows.length > 1 ? Math.abs(rows[1].clicks_delta) : 0;
+  if (topAbs < ANOMALY_RATIO * Math.max(secondAbs, 1)) return;
+  const ratioText =
+    secondAbs === 0
+      ? "nothing else close"
+      : `${Math.round(topAbs / secondAbs)}x the next-largest move ("${rows[1][dimensionKey]}": ${rows[1].clicks_delta > 0 ? "+" : ""}${rows[1].clicks_delta})`;
+  notes.push(
+    `${label} "${top[dimensionKey]}" moved ${top.clicks_delta > 0 ? "+" : ""}${top.clicks_delta} clicks — ${ratioText}. ` +
+      "A swing this disproportionate is often a data artifact or a spam/negative-SEO signal rather than organic movement — worth a manual look before crediting or blaming any tactic for it.",
+  );
+}
+
+/** GSC's own reporting lag — recent days are provisional and can rise substantially after this window closes. Google states up to 3 days; err toward over-flagging, not under. */
+const GSC_LAG_DAYS = 3;
+function isPartialDate(dateStr, todayStr) {
+  return dateStr >= addDays(todayStr, -(GSC_LAG_DAYS - 1));
+}
+
+/** Accept ?client= (documented) or ?client_id= (what every response/error body actually calls the field) — indistinguishable friction otherwise. */
+function getClientParam(url) {
+  return url.searchParams.get("client") ?? url.searchParams.get("client_id");
+}
+
 function readBody(req, limitBytes = 5 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -706,8 +746,8 @@ async function handle(req, res) {
 
   // GET /v1/backlinks?client=&source=&since=
   if (method === "GET" && path === "/v1/backlinks") {
-    const clientId = url.searchParams.get("client");
-    if (!clientId) return sendClientError(res, 400, { source: "backlinks", code: "BAD_REQUEST", message: "client is required" });
+    const clientId = getClientParam(url);
+    if (!clientId) return sendClientError(res, 400, { source: "backlinks", code: "BAD_REQUEST", message: "client (or client_id) query param is required" });
     const client = registry.resolveClient(clientId);
     if (!client) {
       return sendClientError(res, 404, {
@@ -746,8 +786,8 @@ async function handle(req, res) {
   // sync state at all, which is what makes this callable with no browser tab
   // open (the "on-demand pull" the data-access spec asked for).
   if (method === "GET" && path === "/v1/gsc/performance") {
-    const clientId = url.searchParams.get("client");
-    if (!clientId) return sendClientError(res, 400, { source: "gsc", code: "BAD_REQUEST", message: "client is required" });
+    const clientId = getClientParam(url);
+    if (!clientId) return sendClientError(res, 400, { source: "gsc", code: "BAD_REQUEST", message: "client (or client_id) query param is required" });
     const client = registry.resolveClient(clientId);
     if (!client) {
       return sendClientError(res, 404, {
@@ -793,8 +833,28 @@ async function handle(req, res) {
         rowLimit: limit,
         startRow,
       });
-      const rows = gsc.namedRows(dimensions, rawRows).map((r) => ({ ...r, position: round1(r.position) }));
+      const today = isoDate(new Date());
+      const hasDateDim = dimensions.includes("date");
+      let partialCount = 0;
+      const rows = gsc.namedRows(dimensions, rawRows).map((r) => {
+        const shaped = { ...r, position: round1(r.position) };
+        // GSC's most recent ~3 days are provisional and can still rise — a
+        // day showing 1 click/507 impressions inside this window isn't a
+        // collapse, it's an incomplete count. Flag it explicitly rather than
+        // let it read as real, finalized data.
+        if (hasDateDim && typeof shaped.date === "string" && isPartialDate(shaped.date, today)) {
+          shaped.partial = true;
+          partialCount += 1;
+        }
+        return shaped;
+      });
       markGoodSync(clientId, "gsc");
+      const notes = [];
+      if (partialCount > 0) {
+        notes.push(
+          `${partialCount} row(s) fall within GSC's ~${GSC_LAG_DAYS}-day reporting lag and are flagged partial:true — their numbers are provisional and may still rise.`,
+        );
+      }
       return send(res, 200, {
         client_id: clientId,
         source: "gsc",
@@ -802,6 +862,7 @@ async function handle(req, res) {
         dimensions,
         row_count: rows.length,
         rows,
+        notes,
         // Not a silent cap: says exactly when there may be more to page through.
         next_start_row: rows.length >= limit ? startRow + limit : null,
         fetched_at: new Date().toISOString(),
@@ -824,8 +885,8 @@ async function handle(req, res) {
   // whatever the browser last pushed. GSC's half is always live; the backlinks
   // half is only as fresh as the last push — see the `notes` array for both.
   if (method === "GET" && path === "/v1/changes") {
-    const clientId = url.searchParams.get("client");
-    if (!clientId) return sendClientError(res, 400, { source: "changes", code: "BAD_REQUEST", message: "client is required" });
+    const clientId = getClientParam(url);
+    if (!clientId) return sendClientError(res, 400, { source: "changes", code: "BAD_REQUEST", message: "client (or client_id) query param is required" });
     const since = url.searchParams.get("since");
     if (!since) return sendClientError(res, 400, { clientId, source: "changes", code: "BAD_REQUEST", message: "since (YYYY-MM-DD) is required" });
     const client = registry.resolveClient(clientId);
@@ -856,15 +917,34 @@ async function handle(req, res) {
           diffByDimension(client.gscProperty, "query", beforeWindow, afterWindow, 5000),
           diffByDimension(client.gscProperty, "page", beforeWindow, afterWindow, 5000),
         ]);
+        const queriesGained = queries.rows.filter((r) => r.clicks_delta > 0 || r.new);
+        const queriesLost = queries.rows.filter((r) => r.clicks_delta < 0 || r.lost);
+        const pagesGained = pages.rows.filter((r) => r.clicks_delta > 0 || r.new);
+        const pagesLost = pages.rows.filter((r) => r.clicks_delta < 0 || r.lost);
         result.gsc = {
-          queries_gained: queries.rows.filter((r) => r.clicks_delta > 0 || r.new),
-          queries_lost: queries.rows.filter((r) => r.clicks_delta < 0 || r.lost),
-          pages_gained: pages.rows.filter((r) => r.clicks_delta > 0 || r.new),
-          pages_lost: pages.rows.filter((r) => r.clicks_delta < 0 || r.lost),
+          queries_gained: queriesGained,
+          queries_lost: queriesLost,
+          pages_gained: pagesGained,
+          pages_lost: pagesLost,
         };
         if (queries.truncated || pages.truncated) {
           result.notes.push("GSC comparison capped at 5000 rows per dimension per window — some movement may be omitted.");
         }
+        // The "after" window always ends today, which is always inside GSC's
+        // reporting lag — clicks_after is provisional for the tail of every
+        // /v1/changes call, not just /v1/gsc/performance's per-row case.
+        const lagDaysInAfterWindow = Math.min(spanDays, GSC_LAG_DAYS);
+        result.notes.push(
+          `The "after" window's most recent ${lagDaysInAfterWindow} day(s) fall within GSC's ~${GSC_LAG_DAYS}-day reporting lag — clicks_after totals for that tail may still rise, which can make a real gain look smaller (or a real loss look bigger) than it will settle to.`,
+        );
+        // Flag a single wildly disproportionate mover on each side — this is
+        // exactly the "arwah toto alternatif" case: a query/page moving many
+        // times more than anything else nearby is more often a data artifact
+        // or a spam/negative-SEO signal than a real win or loss.
+        noteMagnitudeOutlier(queriesGained, "query", "Query gained —", result.notes);
+        noteMagnitudeOutlier(queriesLost, "query", "Query lost —", result.notes);
+        noteMagnitudeOutlier(pagesGained, "page", "Page gained —", result.notes);
+        noteMagnitudeOutlier(pagesLost, "page", "Page lost —", result.notes);
         markGoodSync(clientId, "gsc");
       } catch (e) {
         const { code } = classifyGscError(e?.message);
