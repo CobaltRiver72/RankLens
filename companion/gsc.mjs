@@ -198,3 +198,21 @@ export async function searchAnalyticsQuery(siteUrl, body) {
   });
   return data?.rows ?? [];
 }
+
+/**
+ * GSC's searchAnalytics.query returns each row's dimension values as a
+ * positional `keys[]` array matching the request's `dimensions[]` order, not
+ * named fields. This maps them back to names (date/query/page/device/country/
+ * searchAppearance) so a consumer never has to know GSC's row shape at all.
+ * @param {string[]} dimensions
+ * @param {object[]} rows raw SaRow[] from searchAnalyticsQuery
+ */
+export function namedRows(dimensions, rows) {
+  return rows.map((r) => {
+    const out = { clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position };
+    dimensions.forEach((d, i) => {
+      out[d] = r.keys?.[i];
+    });
+    return out;
+  });
+}

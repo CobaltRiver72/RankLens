@@ -44,6 +44,8 @@ export interface Project {
   updatedAt: number;
   /** Selected GSC property (siteUrl) for the API source. */
   gscProperty?: string;
+  /** Stable slug for the companion's data-access API (client=... in every route). Assigned once, never regenerated on rename — see apiClientId.ts. */
+  apiClientId?: string;
   // Editable enrichment rules (override auto-derived defaults).
   brandTerms?: string[];
   serviceTerms?: string[];

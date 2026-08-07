@@ -3,6 +3,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
 import { silentlyRefreshGsc } from "@/lib/gsc/silentRefresh";
+import { pushClientRegistry } from "@/lib/backlinks/companionSync";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { NewProjectDialog } from "@/components/NewProjectDialog";
@@ -52,6 +53,19 @@ export default function App() {
     // re-fire this on every keystroke elsewhere in the app.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeProject?.id, activeProject?.gscProperty]);
+
+  // Push the client roster to the companion whenever ANY project's identity
+  // changes — this is what lets its data-access API (/v1/gsc/performance,
+  // /v1/backlinks, /v1/changes) resolve a `client` id with no browser tab
+  // open at all. Reactive to the whole table, not just the active project.
+  const allProjects = useLiveQuery(() => db.project.toArray(), []);
+  const projectFingerprint = allProjects
+    ?.map((p) => `${p.id}:${p.name}:${p.client ?? ""}:${p.gscProperty ?? ""}:${p.apiClientId ?? ""}`)
+    .join("|");
+  React.useEffect(() => {
+    if (allProjects) void pushClientRegistry(allProjects);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectFingerprint]);
 
   if (!ready) {
     return (

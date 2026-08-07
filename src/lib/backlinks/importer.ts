@@ -12,6 +12,7 @@
 import { db, uid } from "@/lib/db";
 import { keysForDomain, domainKeys } from "@/lib/backlinks/canonical";
 import { scopeFromName } from "@/lib/backlinks/detect";
+import { pushBacklinksSnapshot } from "@/lib/backlinks/companionSync";
 import type {
   BacklinkImport,
   BacklinkImportFileResult,
@@ -383,13 +384,17 @@ export async function recomputeBacklinks(
   onProgress?: ProgressFn,
 ): Promise<{ links: number; domains: number }> {
   const locks = (navigator as Navigator & { locks?: LockManager }).locks;
-  if (locks?.request) {
-    const result = await locks.request("ranklens:backlinks:recompute:" + projectId, () =>
-      recomputeInner(projectId, onProgress),
-    );
-    return result as { links: number; domains: number };
-  }
-  return recomputeInner(projectId, onProgress);
+  const result = locks?.request
+    ? ((await locks.request("ranklens:backlinks:recompute:" + projectId, () =>
+        recomputeInner(projectId, onProgress),
+      )) as { links: number; domains: number })
+    : await recomputeInner(projectId, onProgress);
+  // Every caller (import, verify, domain-metrics) funnels through here, so
+  // this is the one place that keeps the companion's data-access API cache
+  // fresh — fire-and-forget, best-effort (see companionSync.ts), never blocks
+  // or fails the recompute itself.
+  void pushBacklinksSnapshot(projectId);
+  return result;
 }
 
 // --- High-level entry points ------------------------------------------------

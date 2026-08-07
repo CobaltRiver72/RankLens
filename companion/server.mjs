@@ -24,8 +24,9 @@ import * as dataforseo from "./providers/dataforseo.mjs";
 import * as serper from "./providers/serper.mjs";
 import * as ahrefs from "./providers/ahrefs.mjs";
 import * as gsc from "./gsc.mjs";
+import * as registry from "./registry.mjs";
 
-const VERSION = "0.4.0";
+const VERSION = "0.5.0";
 const CAPABILITIES = [
   "live-check",
   "serp:dataforseo",
@@ -33,6 +34,10 @@ const CAPABILITIES = [
   "collect:dataforseo",
   "domain-metrics:ahrefs",
   "gsc:oauth",
+  "clients:registry",
+  "backlinks:api",
+  "gsc:performance-api",
+  "changes-feed",
 ];
 
 // --- CLI args ---------------------------------------------------------------
@@ -153,6 +158,94 @@ function gscCallbackPage(ok, message) {
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+// --- client-scoped data routes: shared error shape ---------------------------
+//
+// Per the data-access spec: real HTTP status, never 200-with-error-body, and
+// every error names the client+source so a caller polling several clients can
+// tell which one failed without re-deriving it from the request it sent.
+
+function sendClientError(res, status, { clientId, source, code, message, lastGoodSync }) {
+  const body = { error: true, client_id: clientId ?? null, source, code, message };
+  if (lastGoodSync !== undefined) body.last_good_sync = lastGoodSync;
+  send(res, status, body);
+}
+
+const CLIENT_ID_RE = /^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$|^[a-z0-9]$/;
+
+/** jobId-less rolling record of the last successful pull per client+source, purely informational (resets on restart). */
+const lastGoodSyncAt = new Map(); // `${clientId}:${source}` -> ms epoch
+function markGoodSync(clientId, source) {
+  lastGoodSyncAt.set(`${clientId}:${source}`, Date.now());
+}
+function getLastGoodSync(clientId, source) {
+  const ms = lastGoodSyncAt.get(`${clientId}:${source}`);
+  return ms ? new Date(ms).toISOString() : null;
+}
+
+/** Classify a thrown Error's message into the spec's error `code` taxonomy. */
+function classifyGscError(message) {
+  const m = String(message || "");
+  if (/not connected yet/i.test(m)) return { code: "NOT_CONNECTED", status: 401 };
+  if (/token refresh failed/i.test(m)) return { code: "AUTH_EXPIRED", status: 401 };
+  if (/rate.?limit|quota/i.test(m)) return { code: "RATE_LIMITED", status: 429 };
+  return { code: "UPSTREAM_ERROR", status: 502 };
+}
+
+/** Round to 1 decimal place — GSC's raw `position` is a float with far more precision than is meaningful. */
+function round1(n) {
+  return typeof n === "number" ? Math.round(n * 10) / 10 : n;
+}
+
+const ALLOWED_DIMENSIONS = new Set(["date", "query", "page", "device", "country", "searchAppearance"]);
+
+function isoDate(d) {
+  return d.toISOString().slice(0, 10);
+}
+function daysBetween(a, b) {
+  return Math.round((new Date(`${b}T00:00:00Z`) - new Date(`${a}T00:00:00Z`)) / 86_400_000);
+}
+function addDays(iso, n) {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return isoDate(d);
+}
+
+/**
+ * Pull one GSC dimension for two date windows and diff by that dimension's
+ * value — the core of GET /v1/changes. Rows present in only one window are
+ * flagged new/lost rather than silently treated as a zero baseline.
+ */
+async function diffByDimension(siteUrl, dimension, before, after, limit) {
+  const [beforeRows, afterRows] = await Promise.all([
+    gsc.searchAnalyticsQuery(siteUrl, { startDate: before.start, endDate: before.end, dimensions: [dimension], rowLimit: limit }),
+    gsc.searchAnalyticsQuery(siteUrl, { startDate: after.start, endDate: after.end, dimensions: [dimension], rowLimit: limit }),
+  ]);
+  const b = new Map(beforeRows.map((r) => [r.keys?.[0] ?? "", r]));
+  const a = new Map(afterRows.map((r) => [r.keys?.[0] ?? "", r]));
+  const keys = new Set([...b.keys(), ...a.keys()]);
+  const rows = [];
+  for (const key of keys) {
+    const bRow = b.get(key);
+    const aRow = a.get(key);
+    const clicksBefore = bRow?.clicks ?? 0;
+    const clicksAfter = aRow?.clicks ?? 0;
+    rows.push({
+      [dimension]: key,
+      clicks_before: clicksBefore,
+      clicks_after: clicksAfter,
+      clicks_delta: clicksAfter - clicksBefore,
+      impressions_before: bRow?.impressions ?? 0,
+      impressions_after: aRow?.impressions ?? 0,
+      position_before: bRow ? round1(bRow.position) : null,
+      position_after: aRow ? round1(aRow.position) : null,
+      new: !bRow && !!aRow,
+      lost: !!bRow && !aRow,
+    });
+  }
+  rows.sort((x, y) => Math.abs(y.clicks_delta) - Math.abs(x.clicks_delta));
+  return { rows, truncated: beforeRows.length >= limit || afterRows.length >= limit };
 }
 
 function readBody(req, limitBytes = 5 * 1024 * 1024) {
@@ -515,6 +608,293 @@ async function handle(req, res) {
     } catch (e) {
       return send(res, 502, { error: String(e?.message || e) });
     }
+  }
+
+  // POST /v1/clients/sync — the browser pushes its project list here whenever
+  // it changes (see src/lib/backlinks/companionSync.ts), so every route below
+  // that takes a `client` id can resolve it with no browser tab open at all.
+  if (method === "POST" && path === "/v1/clients/sync") {
+    let body;
+    try {
+      body = await readBody(req);
+    } catch (e) {
+      return send(res, 400, { error: String(e?.message || e) });
+    }
+    const raw = Array.isArray(body?.clients) ? body.clients : [];
+    const clients = raw
+      .filter((c) => c && typeof c.clientId === "string" && CLIENT_ID_RE.test(c.clientId) && typeof c.projectId === "string" && typeof c.name === "string")
+      .map((c) => ({
+        clientId: c.clientId,
+        projectId: c.projectId,
+        name: c.name,
+        domain: typeof c.domain === "string" ? c.domain : undefined,
+        gscProperty: typeof c.gscProperty === "string" ? c.gscProperty : undefined,
+      }));
+    registry.saveClients(clients);
+    return send(res, 200, { saved: clients.length, skipped: raw.length - clients.length });
+  }
+
+  // GET /v1/clients
+  if (method === "GET" && path === "/v1/clients") {
+    const { clients, pushedAt } = registry.getClientsRaw();
+    return send(res, 200, {
+      clients: clients.map((c) => ({
+        client_id: c.clientId,
+        name: c.name,
+        domain: c.domain ?? null,
+        gsc_property: c.gscProperty ?? null,
+      })),
+      // Explicit, not silently empty (data rule #5): null means "the browser
+      // has never pushed a client list" — distinct from "zero clients exist".
+      pushed_at: pushedAt ? new Date(pushedAt).toISOString() : null,
+    });
+  }
+
+  // GET /v1/health/clients — per client per source: connected / last_sync /
+  // last_error. Separate from the global, unauthenticated GET /v1/health
+  // (companion reachability) — this is the spec's per-client status surface.
+  if (method === "GET" && path === "/v1/health/clients") {
+    const { clients, pushedAt } = registry.getClientsRaw();
+    const gscStatus = gsc.status();
+    return send(res, 200, {
+      pushed_at: pushedAt ? new Date(pushedAt).toISOString() : null,
+      clients: clients.map((c) => {
+        const backlinksCache = registry.getBacklinksRaw(c.clientId);
+        return {
+          client_id: c.clientId,
+          sources: {
+            gsc: {
+              // GSC auth is one Google account for the whole companion (by
+              // design — see gsc.mjs), so "connected" is the same for every
+              // client; whether THIS client can actually be queried also
+              // needs a gscProperty assigned.
+              connected: gscStatus.connected && !!c.gscProperty,
+              last_sync: getLastGoodSync(c.clientId, "gsc"),
+            },
+            backlinks: {
+              connected: !!backlinksCache,
+              last_sync: backlinksCache ? new Date(backlinksCache.pushedAt).toISOString() : null,
+            },
+          },
+        };
+      }),
+    });
+  }
+
+  // POST /v1/backlinks/sync — the browser pushes a normalized backlinks
+  // snapshot here after every recompute (see src/lib/backlinks/companionSync.ts),
+  // so GET /v1/backlinks keeps working with no browser tab open. The client
+  // must already be registered (POST /v1/clients/sync first) — this refuses to
+  // create orphan cache files under arbitrary ids.
+  if (method === "POST" && path === "/v1/backlinks/sync") {
+    let body;
+    try {
+      body = await readBody(req, 50 * 1024 * 1024); // backlink exports can be large
+    } catch (e) {
+      return send(res, 400, { error: String(e?.message || e) });
+    }
+    const clientId = body?.clientId;
+    if (!clientId || !CLIENT_ID_RE.test(clientId)) return send(res, 400, { error: "clientId is required" });
+    if (!registry.resolveClient(clientId)) {
+      return send(res, 400, { error: `Unknown client "${clientId}" — call POST /v1/clients/sync first.` });
+    }
+    const rows = Array.isArray(body?.rows) ? body.rows : [];
+    registry.saveBacklinks(clientId, rows);
+    markGoodSync(clientId, "backlinks");
+    return send(res, 200, { clientId, rowCount: rows.length });
+  }
+
+  // GET /v1/backlinks?client=&source=&since=
+  if (method === "GET" && path === "/v1/backlinks") {
+    const clientId = url.searchParams.get("client");
+    if (!clientId) return sendClientError(res, 400, { source: "backlinks", code: "BAD_REQUEST", message: "client is required" });
+    const client = registry.resolveClient(clientId);
+    if (!client) {
+      return sendClientError(res, 404, {
+        clientId,
+        source: "backlinks",
+        code: "UNKNOWN_CLIENT",
+        message: `No client registered with id "${clientId}" — open RankLens once to push the client list.`,
+      });
+    }
+    const cache = registry.getBacklinksRaw(clientId);
+    if (!cache) {
+      // Not an error — genuinely not synced yet — but explicit per data rule #5.
+      return send(res, 200, {
+        client_id: clientId,
+        rows: [],
+        row_count: 0,
+        pushed_at: null,
+        note: "No backlinks have been pushed from the browser yet for this client — open RankLens once to populate this cache.",
+      });
+    }
+    const sourceFilter = url.searchParams.get("source");
+    const since = url.searchParams.get("since");
+    let rows = cache.rows;
+    if (sourceFilter && sourceFilter !== "all") rows = rows.filter((r) => r.source === sourceFilter);
+    if (since) rows = rows.filter((r) => (r.last_seen ?? r.first_seen ?? "") >= since);
+    return send(res, 200, {
+      client_id: clientId,
+      rows,
+      row_count: rows.length,
+      pushed_at: new Date(cache.pushedAt).toISOString(),
+    });
+  }
+
+  // GET /v1/gsc/performance?client=&start=&end=&dimensions=&limit=&start_row=
+  // Always pulls LIVE from Google — no dependency on the browser's Dexie/vault
+  // sync state at all, which is what makes this callable with no browser tab
+  // open (the "on-demand pull" the data-access spec asked for).
+  if (method === "GET" && path === "/v1/gsc/performance") {
+    const clientId = url.searchParams.get("client");
+    if (!clientId) return sendClientError(res, 400, { source: "gsc", code: "BAD_REQUEST", message: "client is required" });
+    const client = registry.resolveClient(clientId);
+    if (!client) {
+      return sendClientError(res, 404, {
+        clientId,
+        source: "gsc",
+        code: "UNKNOWN_CLIENT",
+        message: `No client registered with id "${clientId}" — open RankLens once to push the client list.`,
+      });
+    }
+    if (!client.gscProperty) {
+      return sendClientError(res, 400, {
+        clientId,
+        source: "gsc",
+        code: "NOT_CONFIGURED",
+        message: "This client has no GSC property assigned yet — set one in RankLens (Imports → Connect Google Search Console).",
+      });
+    }
+    const start = url.searchParams.get("start");
+    const end = url.searchParams.get("end");
+    if (!start || !end) {
+      return sendClientError(res, 400, { clientId, source: "gsc", code: "BAD_REQUEST", message: "start and end (YYYY-MM-DD) are required" });
+    }
+    const dimensions = (url.searchParams.get("dimensions") || "date")
+      .split(",")
+      .map((d) => d.trim())
+      .filter(Boolean);
+    const badDim = dimensions.find((d) => !ALLOWED_DIMENSIONS.has(d));
+    if (badDim) {
+      return sendClientError(res, 400, {
+        clientId,
+        source: "gsc",
+        code: "BAD_REQUEST",
+        message: `Unknown dimension "${badDim}" — allowed: ${[...ALLOWED_DIMENSIONS].join(", ")}`,
+      });
+    }
+    const limit = Math.min(intOr(url.searchParams.get("limit"), 25000), 25000);
+    const startRow = intOr(url.searchParams.get("start_row"), 0);
+    try {
+      const rawRows = await gsc.searchAnalyticsQuery(client.gscProperty, {
+        startDate: start,
+        endDate: end,
+        dimensions,
+        rowLimit: limit,
+        startRow,
+      });
+      const rows = gsc.namedRows(dimensions, rawRows).map((r) => ({ ...r, position: round1(r.position) }));
+      markGoodSync(clientId, "gsc");
+      return send(res, 200, {
+        client_id: clientId,
+        source: "gsc",
+        range: { start, end },
+        dimensions,
+        row_count: rows.length,
+        rows,
+        // Not a silent cap: says exactly when there may be more to page through.
+        next_start_row: rows.length >= limit ? startRow + limit : null,
+        fetched_at: new Date().toISOString(),
+      });
+    } catch (e) {
+      const { code, status } = classifyGscError(e?.message);
+      return sendClientError(res, status, {
+        clientId,
+        source: "gsc",
+        code,
+        message: String(e?.message || e),
+        lastGoodSync: getLastGoodSync(clientId, "gsc"),
+      });
+    }
+  }
+
+  // GET /v1/changes?client=&since= — the highest-value endpoint per the spec:
+  // what moved since a date. Diffs an equal-length "before" window against
+  // [since, today] for GSC queries/pages, and reads new/lost backlinks out of
+  // whatever the browser last pushed. GSC's half is always live; the backlinks
+  // half is only as fresh as the last push — see the `notes` array for both.
+  if (method === "GET" && path === "/v1/changes") {
+    const clientId = url.searchParams.get("client");
+    if (!clientId) return sendClientError(res, 400, { source: "changes", code: "BAD_REQUEST", message: "client is required" });
+    const since = url.searchParams.get("since");
+    if (!since) return sendClientError(res, 400, { clientId, source: "changes", code: "BAD_REQUEST", message: "since (YYYY-MM-DD) is required" });
+    const client = registry.resolveClient(clientId);
+    if (!client) {
+      return sendClientError(res, 404, {
+        clientId,
+        source: "changes",
+        code: "UNKNOWN_CLIENT",
+        message: `No client registered with id "${clientId}" — open RankLens once to push the client list.`,
+      });
+    }
+
+    const today = isoDate(new Date());
+    const spanDays = Math.max(1, daysBetween(since, today));
+    const afterWindow = { start: since, end: today };
+    const beforeWindow = { start: addDays(since, -spanDays), end: addDays(since, -1) };
+    const result = {
+      client_id: clientId,
+      since,
+      as_of: new Date().toISOString(),
+      compare_window: { before: beforeWindow, after: afterWindow },
+      notes: [],
+    };
+
+    if (client.gscProperty) {
+      try {
+        const [queries, pages] = await Promise.all([
+          diffByDimension(client.gscProperty, "query", beforeWindow, afterWindow, 5000),
+          diffByDimension(client.gscProperty, "page", beforeWindow, afterWindow, 5000),
+        ]);
+        result.gsc = {
+          queries_gained: queries.rows.filter((r) => r.clicks_delta > 0 || r.new),
+          queries_lost: queries.rows.filter((r) => r.clicks_delta < 0 || r.lost),
+          pages_gained: pages.rows.filter((r) => r.clicks_delta > 0 || r.new),
+          pages_lost: pages.rows.filter((r) => r.clicks_delta < 0 || r.lost),
+        };
+        if (queries.truncated || pages.truncated) {
+          result.notes.push("GSC comparison capped at 5000 rows per dimension per window — some movement may be omitted.");
+        }
+        markGoodSync(clientId, "gsc");
+      } catch (e) {
+        const { code } = classifyGscError(e?.message);
+        result.gsc = { error: true, code, message: String(e?.message || e), last_good_sync: getLastGoodSync(clientId, "gsc") };
+        result.notes.push(`GSC comparison failed: ${e?.message || e}`);
+      }
+    } else {
+      result.notes.push("No GSC property configured for this client — GSC comparison skipped.");
+    }
+
+    const backlinksCache = registry.getBacklinksRaw(clientId);
+    if (backlinksCache) {
+      const rows = backlinksCache.rows || [];
+      result.backlinks = {
+        new: rows.filter((r) => r.first_seen && r.first_seen >= since),
+        // "lost" only from a VERIFIED negative (is_live === false) — never
+        // inferred from absence, per this project's hard correctness rule.
+        lost: rows.filter((r) => r.is_live === false && r.last_seen && r.last_seen >= since),
+        cache_pushed_at: new Date(backlinksCache.pushedAt).toISOString(),
+      };
+      const staleMs = Date.now() - backlinksCache.pushedAt;
+      if (staleMs > 3 * 24 * 60 * 60 * 1000) {
+        result.notes.push(`Backlinks cache is ${Math.round(staleMs / 86400000)} day(s) old — open RankLens to refresh it.`);
+      }
+    } else {
+      result.backlinks = null;
+      result.notes.push("No backlinks have been pushed from the browser yet for this client.");
+    }
+
+    return send(res, 200, result);
   }
 
   // GET|DELETE /v1/jobs/:id
