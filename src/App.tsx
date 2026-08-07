@@ -1,5 +1,8 @@
 import * as React from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
+import { silentlyRefreshGsc } from "@/lib/gsc/silentRefresh";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { NewProjectDialog } from "@/components/NewProjectDialog";
@@ -22,7 +25,7 @@ function ViewFallback() {
 }
 
 export default function App() {
-  const { ready, view } = useAppState();
+  const { ready, view, projectId } = useAppState();
   const [newProjectOpen, setNewProjectOpen] = React.useState(false);
   const [commandOpen, setCommandOpen] = React.useState(false);
 
@@ -36,6 +39,19 @@ export default function App() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
+
+  // Silent daily GSC refresh — "opening RankLens" IS the trigger the user
+  // asked for; no button, no popup. See silentRefresh.ts for why this is safe
+  // to call on every project switch (it no-ops once today's data is fresh).
+  const activeProject = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  React.useEffect(() => {
+    if (activeProject) void silentlyRefreshGsc(activeProject);
+    // Only re-run when the project or its selected property actually changes —
+    // useLiveQuery hands back a new object reference on every unrelated field
+    // update too (e.g. updatedAt from other writes), which would otherwise
+    // re-fire this on every keystroke elsewhere in the app.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeProject?.id, activeProject?.gscProperty]);
 
   if (!ready) {
     return (

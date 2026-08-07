@@ -1,8 +1,10 @@
-// Thin client for the Search Console API. The 1,000-row limit is a UI/export
-// constraint only — here we paginate (rowLimit 25,000 + startRow) with no cap.
-import { ensureToken, signOut } from "./auth";
+// Thin client for the Search Console API — proxied through the local
+// companion (see companion/gsc.mjs), which holds the refresh token so this
+// never needs a browser-held access token or a reconnect popup. The 1,000-row
+// limit is a UI/export constraint only — here we paginate (rowLimit 25,000 +
+// startRow) with no cap.
+import { companionGet, companionPost } from "@/lib/backlinks/companionClient";
 
-const BASE = "https://www.googleapis.com/webmasters/v3";
 export const MAX_ROWS = 25000;
 
 export interface SiteEntry {
@@ -35,40 +37,18 @@ export interface SaRow {
   position: number;
 }
 
-async function authedFetch(path: string, init: RequestInit, retry = true): Promise<unknown> {
-  const token = await ensureToken();
-  const res = await fetch(`${BASE}${path}`, {
-    ...init,
-    headers: { ...init.headers, Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-  });
-  if (res.status === 401 && retry) {
-    signOut(); // token rejected/expired — re-consent once
-    return authedFetch(path, init, false);
-  }
-  if (!res.ok) {
-    let msg = `GSC API ${res.status}`;
-    try {
-      const body = (await res.json()) as { error?: { message?: string } };
-      if (body.error?.message) msg = body.error.message;
-    } catch {
-      /* ignore */
-    }
-    throw new Error(msg);
-  }
-  return res.json();
-}
-
 export async function listSites(): Promise<SiteEntry[]> {
-  const data = (await authedFetch("/sites", { method: "GET" })) as { siteEntry?: SiteEntry[] };
-  // Show everything the account can see; unverified entries simply can't be queried.
-  return (data.siteEntry ?? []).slice().sort((a, b) => a.siteUrl.localeCompare(b.siteUrl));
+  const data = await companionGet<{ sites?: SiteEntry[] }>("/v1/gsc/sites");
+  return (data.sites ?? []).slice().sort((a, b) => a.siteUrl.localeCompare(b.siteUrl));
 }
 
 export async function searchAnalytics(siteUrl: string, body: SearchAnalyticsBody): Promise<SaRow[]> {
-  const data = (await authedFetch(`/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`, {
-    method: "POST",
-    body: JSON.stringify({ type: "web", dataState: "all", ...body }),
-  })) as { rows?: SaRow[] };
+  const data = await companionPost<{ rows?: SaRow[] }>("/v1/gsc/query", {
+    siteUrl,
+    type: "web",
+    dataState: "all",
+    ...body,
+  });
   return data.rows ?? [];
 }
 

@@ -1,108 +1,64 @@
-// In-browser OAuth for Google Search Console via Google Identity Services (GIS).
-// No backend, no client secret: the public OAuth Client ID yields a short-lived
-// access token held in memory and used directly against the GSC API.
+// ---------------------------------------------------------------------------
+// Google Search Console auth — proxied through the local companion.
+//
+// This used to run entirely in the browser via Google Identity Services'
+// implicit token flow: a short-lived access token held in a plain JS variable
+// that vanished on every page reload and expired after ~1 hour, forcing a
+// fresh consent popup constantly. Implicit flow structurally cannot issue a
+// refresh token (that's an Authorization-Code-flow-only feature), so there was
+// no way to fix that from the browser alone.
+//
+// The companion now holds the refresh token instead (see companion/gsc.mjs):
+// connect once, and every future request — from this browser, a reload, or a
+// different tab — just works, silently, no popup. See companionClient.ts for
+// the shared bearer-auth/timeout plumbing this reuses.
+// ---------------------------------------------------------------------------
 
-const GIS_SRC = "https://accounts.google.com/gsi/client";
-const SCOPE = "https://www.googleapis.com/auth/webmasters.readonly";
-const CLIENT_ID_KEY = "ranklens.gsc.clientId";
+import { companionGet, companionPost } from "@/lib/backlinks/companionClient";
+import { checkCompanion, type CompanionStatus } from "@/lib/backlinks/verify";
 
-interface TokenResponse {
-  access_token?: string;
-  expires_in?: number;
-  error?: string;
-}
-interface TokenClient {
-  requestAccessToken(opts?: { prompt?: string }): void;
-}
-
-declare global {
-  interface Window {
-    google?: {
-      accounts: {
-        oauth2: {
-          initTokenClient(config: {
-            client_id: string;
-            scope: string;
-            callback: (resp: TokenResponse) => void;
-            error_callback?: (err: { type?: string; message?: string }) => void;
-          }): TokenClient;
-        };
-      };
-    };
-  }
+export interface GscStatus {
+  configured: boolean; // has a Client ID + Secret been saved?
+  connected: boolean; // is a refresh token stored (i.e. actually connected)?
 }
 
-let token: { value: string; expiresAt: number } | null = null;
-let tokenClient: TokenClient | null = null;
-let gisPromise: Promise<void> | null = null;
-
-export function getClientId(): string {
-  return localStorage.getItem(CLIENT_ID_KEY) ?? "";
-}
-export function setClientId(id: string): void {
-  localStorage.setItem(CLIENT_ID_KEY, id.trim());
-  tokenClient = null; // force re-init with the new id
-  token = null;
+/** Companion reachability + token validity — same check every other companion feature uses. */
+export async function checkGscCompanion(): Promise<CompanionStatus> {
+  return checkCompanion();
 }
 
-export function isConnected(): boolean {
-  return !!token && token.expiresAt > Date.now() + 10_000;
-}
-export function signOut(): void {
-  token = null;
+export async function getGscStatus(): Promise<GscStatus> {
+  return companionGet<GscStatus>("/v1/gsc/status");
 }
 
-function loadGis(): Promise<void> {
-  if (window.google?.accounts?.oauth2) return Promise.resolve();
-  if (gisPromise) return gisPromise;
-  gisPromise = new Promise<void>((resolve, reject) => {
-    const existing = document.querySelector(`script[src="${GIS_SRC}"]`);
-    const onload = () => (window.google?.accounts?.oauth2 ? resolve() : reject(new Error("GIS failed to initialize")));
-    if (existing) {
-      existing.addEventListener("load", onload);
-      existing.addEventListener("error", () => reject(new Error("Failed to load Google Identity Services")));
-      return;
-    }
-    const s = document.createElement("script");
-    s.src = GIS_SRC;
-    s.async = true;
-    s.defer = true;
-    s.onload = onload;
-    s.onerror = () => reject(new Error("Failed to load Google Identity Services"));
-    document.head.appendChild(s);
-  });
-  return gisPromise;
+/** One-time: save the Desktop-app OAuth Client ID + Secret. */
+export async function saveGscOAuthConfig(clientId: string, clientSecret: string): Promise<GscStatus> {
+  return companionPost<GscStatus>("/v1/gsc/setup", { clientId, clientSecret });
+}
+
+export async function disconnectGsc(): Promise<GscStatus> {
+  return companionPost<GscStatus>("/v1/gsc/disconnect", {});
 }
 
 /**
- * Trigger the consent/token popup and resolve once we hold a valid token.
- * `prompt: "select_account"` lets the user switch which Google account is used.
+ * Open Google's consent screen in a new tab, then poll the companion until it
+ * reports `connected: true` (the companion's own /v1/gsc/callback route
+ * completes the token exchange once the user approves — this function just
+ * waits for that to land). Rejects on timeout or if the tab is closed without
+ * completing (best-effort — we can't observe a popup closing from here, so a
+ * generous timeout is the only signal).
  */
-export async function connect(prompt: "consent" | "select_account" = "consent"): Promise<void> {
-  const clientId = getClientId();
-  if (!clientId) throw new Error("Add your Google OAuth Client ID first.");
-  await loadGis();
-  await new Promise<void>((resolve, reject) => {
-    tokenClient = window.google!.accounts.oauth2.initTokenClient({
-      client_id: clientId,
-      scope: SCOPE,
-      callback: (resp) => {
-        if (resp.error || !resp.access_token) {
-          reject(new Error(resp.error || "Authorization was cancelled"));
-          return;
-        }
-        token = { value: resp.access_token, expiresAt: Date.now() + (resp.expires_in ?? 3600) * 1000 };
-        resolve();
-      },
-      error_callback: (err) => reject(new Error(err.message || err.type || "Authorization failed")),
-    });
-    tokenClient.requestAccessToken({ prompt });
-  });
-}
+export async function startGscConnect(onProgress?: (msg: string) => void): Promise<void> {
+  const { url } = await companionGet<{ url: string }>("/v1/gsc/connect-url");
+  const popup = window.open(url, "_blank", "noopener");
+  if (!popup) throw new Error("Your browser blocked the popup — allow popups for this site and try again.");
 
-/** Return a valid access token, prompting for consent if needed/expired. */
-export async function ensureToken(): Promise<string> {
-  if (isConnected()) return token!.value;
-  await connect();
-  return token!.value;
+  onProgress?.("Waiting for you to approve access in the Google tab…");
+  const deadline = Date.now() + 5 * 60_000; // 5 minutes to complete the consent screen
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 1500));
+    const status = await getGscStatus().catch(() => null);
+    if (status?.connected) return;
+  }
+  throw new Error("Didn't detect a completed connection within 5 minutes — try again.");
 }

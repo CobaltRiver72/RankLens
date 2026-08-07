@@ -1,8 +1,15 @@
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { PlugZap, RefreshCw, CheckCircle2, AlertCircle, ExternalLink } from "lucide-react";
+import { PlugZap, RefreshCw, CheckCircle2, AlertCircle, ExternalLink, Loader2 } from "lucide-react";
 import { db } from "@/lib/db";
-import { getClientId, setClientId, connect, isConnected } from "@/lib/gsc/auth";
+import {
+  checkGscCompanion,
+  getGscStatus,
+  saveGscOAuthConfig,
+  startGscConnect,
+  disconnectGsc,
+  type GscStatus,
+} from "@/lib/gsc/auth";
 import { listSites as fetchSites, type SiteEntry } from "@/lib/gsc/api";
 import { syncGsc, type Coverage } from "@/lib/gsc/sync";
 import { setGscProperty } from "@/lib/projects";
@@ -11,7 +18,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { PropertyPicker } from "@/components/PropertyPicker";
+import { VerifySettings } from "@/views/backlinks/VerifySettings";
 import { fmtInt } from "@/lib/utils";
+import type { CompanionStatus } from "@/lib/backlinks/verify";
 
 function isoDaysAgo(n: number): string {
   const d = new Date();
@@ -19,68 +28,146 @@ function isoDaysAgo(n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-type Phase = "idle" | "connecting" | "ready" | "syncing" | "done" | "error";
+type SyncPhase = "idle" | "syncing" | "done" | "error";
 
+/**
+ * Connect + sync Google Search Console. Auth now lives in the companion (see
+ * companion/gsc.mjs): connect once, and every future request — this tab, a
+ * reload, a different project — just works, no reconnect popup. The old
+ * in-browser implicit-flow token (gone every reload, dead after ~1hr) is what
+ * used to force reconnecting constantly; that flow is retired entirely.
+ */
 export function GscConnect() {
   const { projectId, setActiveSnapshotId } = useAppState();
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
 
-  const [clientId, setClientIdState] = React.useState(getClientId());
-  const [editingId, setEditingId] = React.useState(!getClientId());
-  const [phase, setPhase] = React.useState<Phase>(isConnected() ? "ready" : "idle");
+  const [companion, setCompanion] = React.useState<CompanionStatus | null>(null);
+  const [gsc, setGsc] = React.useState<GscStatus | null>(null);
+  const [checking, setChecking] = React.useState(true);
+  const [settingsOpen, setSettingsOpen] = React.useState(false);
+
+  const [clientId, setClientId] = React.useState("");
+  const [clientSecret, setClientSecret] = React.useState("");
+  const [savingSetup, setSavingSetup] = React.useState(false);
+
+  const [connecting, setConnecting] = React.useState(false);
+  const [connectMsg, setConnectMsg] = React.useState("");
+
   const [sites, setSites] = React.useState<SiteEntry[]>([]);
   const [site, setSite] = React.useState("");
+  const [loadingSites, setLoadingSites] = React.useState(false);
   const [startDate, setStartDate] = React.useState(isoDaysAgo(485)); // ~16 months (GSC max)
   const [endDate, setEndDate] = React.useState(isoDaysAgo(2));
   const [coverage, setCoverage] = React.useState<Coverage>("querypage");
+
+  const [syncPhase, setSyncPhase] = React.useState<SyncPhase>("idle");
   const [pct, setPct] = React.useState(0);
   const [msg, setMsg] = React.useState("");
-  const [error, setError] = React.useState("");
   const [result, setResult] = React.useState("");
-  const [loadingSites, setLoadingSites] = React.useState(false);
+  const [error, setError] = React.useState("");
 
-  // Populate the property list. Re-auths only if not already connected.
-  const loadSites = React.useCallback(
-    async (forceConnect: boolean, prompt?: "consent" | "select_account") => {
-      setError("");
-      setLoadingSites(true);
+  const refreshStatus = React.useCallback(async () => {
+    setChecking(true);
+    setError("");
+    const c = await checkGscCompanion();
+    setCompanion(c);
+    if (c.available && c.hasToken && c.tokenValid === true) {
       try {
-        if (forceConnect || !isConnected()) {
-          setPhase("connecting");
-          await connect(prompt);
-        }
-        const list = await fetchSites();
-        setSites(list);
-        // Restore the project's saved property; otherwise require an explicit
-        // choice (never auto-pick — with 60+ properties that would be wrong).
-        setSite((prev) => {
-          if (prev && list.some((s) => s.siteUrl === prev)) return prev;
-          if (project?.gscProperty && list.some((s) => s.siteUrl === project.gscProperty)) return project.gscProperty;
-          return "";
-        });
-        setPhase("ready");
+        setGsc(await getGscStatus());
       } catch (e) {
+        setGsc(null);
         setError(e instanceof Error ? e.message : String(e));
-        setPhase("error");
-      } finally {
-        setLoadingSites(false);
       }
-    },
-    [project?.gscProperty],
-  );
-
-  // On mount/remount: if a valid token is still in memory, repopulate the
-  // property dropdown without forcing the user to re-authorize. (Fixes the
-  // "No verified properties found" + can't-sync-again-after-navigating bug.)
-  React.useEffect(() => {
-    if (isConnected() && sites.length === 0) void loadSites(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    } else {
+      setGsc(null);
+    }
+    setChecking(false);
   }, []);
+
+  React.useEffect(() => {
+    void refreshStatus();
+  }, [refreshStatus]);
+
+  const loadSites = React.useCallback(async () => {
+    setError("");
+    setLoadingSites(true);
+    try {
+      const list = await fetchSites();
+      setSites(list);
+      // Restore the project's saved property; otherwise require an explicit
+      // choice (never auto-pick — with 60+ properties that would be wrong).
+      setSite((prev) => {
+        if (prev && list.some((s) => s.siteUrl === prev)) return prev;
+        if (project?.gscProperty && list.some((s) => s.siteUrl === project.gscProperty)) return project.gscProperty;
+        return "";
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoadingSites(false);
+    }
+  }, [project?.gscProperty]);
+
+  // Once connected, populate the property list automatically — no popup needed.
+  React.useEffect(() => {
+    if (gsc?.connected && sites.length === 0) void loadSites();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gsc?.connected]);
+
+  async function onSaveSetup() {
+    setSavingSetup(true);
+    setError("");
+    try {
+      setGsc(await saveGscOAuthConfig(clientId, clientSecret));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSavingSetup(false);
+    }
+  }
+
+  async function onConnect() {
+    setConnecting(true);
+    setError("");
+    setConnectMsg("");
+    try {
+      await startGscConnect((m) => setConnectMsg(m));
+      await refreshStatus();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setConnecting(false);
+    }
+  }
+
+  async function onSwitchAccount() {
+    setConnecting(true);
+    setError("");
+    setConnectMsg("");
+    try {
+      await disconnectGsc();
+      setSites([]);
+      setSite("");
+      await startGscConnect((m) => setConnectMsg(m));
+      await refreshStatus();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setConnecting(false);
+    }
+  }
+
+  async function onDisconnect() {
+    await disconnectGsc();
+    setSites([]);
+    setSite("");
+    await refreshStatus();
+  }
 
   async function doSync() {
     if (!project || !site) return;
     setError("");
-    setPhase("syncing");
+    setSyncPhase("syncing");
     setPct(0);
     try {
       await setGscProperty(project.id, site);
@@ -100,14 +187,18 @@ export function GscConnect() {
         `${fmtInt(res.counts.queries)} keywords · ${fmtInt(res.counts.pages)} pages · ${fmtInt(res.counts.dates)} days` +
           (res.counts.queryPages ? ` · ${fmtInt(res.counts.queryPages)} keyword×page` : ""),
       );
-      setPhase("done");
+      setSyncPhase("done");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
-      setPhase("error");
+      setSyncPhase("error");
     }
   }
 
-  const connected = phase === "ready" || phase === "syncing" || phase === "done";
+  // tokenValid is undefined when NO token is configured at all (not "ok, unknown") —
+  // treating that as ok caused a blank render: this component would fall through
+  // every phase (companionOk true, but the /v1/gsc/status call 401'd so gsc stayed
+  // null, and there's no "companionOk but gsc is null" branch below).
+  const companionOk = !!companion?.available && !!companion.hasToken && companion.tokenValid === true;
 
   return (
     <div className="rounded-xl border bg-card p-5 shadow-soft">
@@ -118,72 +209,118 @@ export function GscConnect() {
         <div className="min-w-0 flex-1">
           <h3 className="font-semibold leading-tight">Connect Google Search Console</h3>
           <p className="text-xs text-muted-foreground">
-            Pull <span className="font-medium">all</span> keywords for a date range — no 1,000-row cap — straight from
-            your own GSC account. Stays on this device.
+            Pull <span className="font-medium">all</span> keywords for a date range — no 1,000-row cap. Connect once;
+            it refreshes silently after that, no reconnecting.
           </p>
         </div>
       </div>
 
-      {/* Client ID */}
-      <div className="mt-4 space-y-1.5">
-        <label className="flex items-center justify-between text-sm font-medium">
-          OAuth Client ID
-          <a
-            href="https://console.cloud.google.com/apis/credentials"
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 text-xs font-normal text-primary hover:underline"
-          >
-            Google Cloud Console <ExternalLink className="h-3 w-3" />
-          </a>
-        </label>
-        {editingId ? (
-          <div className="flex gap-2">
+      {checking && <p className="mt-4 text-sm text-muted-foreground">Checking companion…</p>}
+
+      {/* Companion offline/token issue — same prerequisite Ahrefs/DataForSEO need. */}
+      {!checking && !companionOk && (
+        <div className="mt-4 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              {companion?.available
+                ? "Companion is running, but the token is wrong or missing."
+                : companion?.error ?? "Companion not running."}{" "}
+              Search Console needs it, same as Ahrefs and DataForSEO.
+            </span>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
+            Companion settings
+          </Button>
+        </div>
+      )}
+
+      {/* One-time: paste the Desktop-app OAuth Client ID + Secret. */}
+      {!checking && companionOk && gsc && !gsc.configured && (
+        <div className="mt-4 space-y-3">
+          <div className="rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
+            <p className="font-medium text-foreground">One-time setup</p>
+            <p className="mt-1">
+              Create a <span className="font-medium">Desktop app</span> OAuth client at{" "}
+              <a
+                href="https://console.cloud.google.com/apis/credentials"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-0.5 text-primary hover:underline"
+              >
+                Google Cloud Console <ExternalLink className="h-3 w-3" />
+              </a>{" "}
+              — Create credentials → OAuth client ID → Application type <span className="font-medium">Desktop app</span>.
+              Desktop-app clients don&apos;t need a redirect URI registered (Google allows any loopback port
+              automatically), so there&apos;s nothing else to configure there. Paste the Client ID and Secret below —
+              you won&apos;t need to touch this again.
+            </p>
+          </div>
+          <label className="block space-y-1">
+            <span className="text-xs text-muted-foreground">Client ID</span>
             <Input
               value={clientId}
-              onChange={(e) => setClientIdState(e.target.value)}
+              onChange={(e) => setClientId(e.target.value)}
               placeholder="xxxxxxxx.apps.googleusercontent.com"
+              spellCheck={false}
+              autoComplete="off"
             />
-            <Button
-              variant="outline"
-              onClick={() => {
-                setClientId(clientId);
-                setEditingId(false);
-              }}
-              disabled={!clientId.trim()}
-            >
-              Save
-            </Button>
-          </div>
-        ) : (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <code className="truncate rounded bg-muted px-2 py-1 text-xs">{clientId}</code>
-            <button className="text-xs text-primary hover:underline" onClick={() => setEditingId(true)}>
-              change
-            </button>
-          </div>
-        )}
-      </div>
+          </label>
+          <label className="block space-y-1">
+            <span className="text-xs text-muted-foreground">Client secret</span>
+            <Input
+              type="password"
+              value={clientSecret}
+              onChange={(e) => setClientSecret(e.target.value)}
+              placeholder="GOCSPX-…"
+              spellCheck={false}
+              autoComplete="off"
+            />
+          </label>
+          <Button onClick={onSaveSetup} disabled={!clientId.trim() || !clientSecret.trim() || savingSetup}>
+            {savingSetup && <Loader2 className="h-4 w-4 animate-spin" />}
+            {savingSetup ? "Saving…" : "Save"}
+          </Button>
+        </div>
+      )}
 
-      {/* Connect */}
-      {!connected ? (
-        <Button className="mt-4" onClick={() => loadSites(true)} disabled={!getClientId() || phase === "connecting"}>
-          <PlugZap className="h-4 w-4" /> {phase === "connecting" ? "Connecting…" : "Connect & authorize"}
-        </Button>
-      ) : (
+      {/* Configured but not yet connected: the actual consent screen. */}
+      {!checking && companionOk && gsc?.configured && !gsc.connected && (
+        <div className="mt-4">
+          <Button onClick={() => void onConnect()} disabled={connecting}>
+            {connecting ? <Loader2 className="h-4 w-4 animate-spin" /> : <PlugZap className="h-4 w-4" />}
+            {connecting ? "Connecting…" : "Connect Google Search Console"}
+          </Button>
+          {connecting && connectMsg && <p className="mt-2 text-xs text-muted-foreground">{connectMsg}</p>}
+        </div>
+      )}
+
+      {/* Connected: property picker + sync, same as before. */}
+      {!checking && companionOk && gsc?.connected && (
         <>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+            <span className="flex items-center gap-1.5">
+              <CheckCircle2 className="h-3.5 w-3.5" /> Connected — refreshes automatically, no reconnecting.
+            </span>
+            <div className="flex shrink-0 items-center gap-3">
+              <button className="text-emerald-900 hover:underline" onClick={() => void onSwitchAccount()} disabled={connecting}>
+                Switch account
+              </button>
+              <button className="text-emerald-900 hover:underline" onClick={() => void onDisconnect()}>
+                Disconnect
+              </button>
+            </div>
+          </div>
+
           <div className="mt-3 flex items-center gap-3 text-xs">
-            <button className="text-primary hover:underline" onClick={() => loadSites(false)} disabled={loadingSites}>
+            <button className="text-primary hover:underline" onClick={() => void loadSites()} disabled={loadingSites}>
               {loadingSites ? "Refreshing…" : "Refresh properties"}
-            </button>
-            <button className="text-muted-foreground hover:underline" onClick={() => loadSites(true, "select_account")}>
-              Switch Google account
             </button>
           </div>
           {sites.length === 0 && !loadingSites && (
             <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-              No Search Console properties were found for this Google account. Make sure you authorized the account that
-              has access to your GSC properties — use <span className="font-medium">Switch Google account</span> above.
+              No Search Console properties were found for this Google account. Use{" "}
+              <span className="font-medium">Switch account</span> above if this isn&apos;t the right one.
             </p>
           )}
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -227,33 +364,60 @@ export function GscConnect() {
               </select>
             </label>
           </div>
-          <Button className="mt-3" onClick={doSync} disabled={!site || phase === "syncing"}>
-            <RefreshCw className={`h-4 w-4 ${phase === "syncing" ? "animate-spin" : ""}`} /> Sync now
+          <Button className="mt-3" onClick={doSync} disabled={!site || syncPhase === "syncing"}>
+            <RefreshCw className={`h-4 w-4 ${syncPhase === "syncing" ? "animate-spin" : ""}`} /> Sync now
           </Button>
           <p className="mt-2 text-[11px] text-muted-foreground">
-            GSC data covers the last 16 months. Each sync creates a dated API snapshot.
+            GSC data covers the last 16 months and lags 2–3 days behind real-time (a Google limit, not this app).
+            RankLens also refreshes the trailing 28 days silently whenever you open a project — no button needed for
+            that.
           </p>
         </>
       )}
 
-      {phase === "syncing" && (
+      {/* Defensive fallback: companion looks reachable+authed but the GSC
+          status call itself failed for some other reason (network blip,
+          companion restarted mid-request, …) — never render blank. */}
+      {!checking && companionOk && gsc === null && (
+        <div className="mt-4 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>Couldn&apos;t reach the companion&apos;s Search Console status just now.{error ? ` ${error}` : ""}</span>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => void refreshStatus()}>
+            Try again
+          </Button>
+        </div>
+      )}
+
+      {syncPhase === "syncing" && (
         <div className="mt-4">
           <Progress value={pct} />
           <p className="mt-1 text-xs text-muted-foreground">{msg}</p>
         </div>
       )}
-      {phase === "done" && (
+      {syncPhase === "done" && (
         <div className="mt-4 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
           <span>Synced: {result}</span>
         </div>
       )}
-      {phase === "error" && error && (
+      {error && (
         <div className="mt-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
+
+      <VerifySettings
+        open={settingsOpen}
+        onOpenChange={(v) => {
+          setSettingsOpen(v);
+          // Re-check once the dialog closes — a token pasted in there should
+          // reflect here immediately, not just on the next full page load.
+          if (!v) void refreshStatus();
+        }}
+      />
     </div>
   );
 }

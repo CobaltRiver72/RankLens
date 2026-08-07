@@ -17,6 +17,10 @@ npm-debug.log*
 # local folder-backed data vault (synced app data — never commit)
 /data/
 
+# companion secrets: GSC OAuth client id/secret, refresh token, current
+# bearer token — real Google credentials, never commit
+/companion/data/
+
 # client data — never commit GSC exports
 *.zip
 # real client backlink exports dropped at the repo root for local inspection

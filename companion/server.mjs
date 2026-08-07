@@ -14,20 +14,25 @@
 //   • request URLs / bodies (which may hold provider keys) are never logged
 
 import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { randomUUID, randomBytes, timingSafeEqual } from "node:crypto";
 
 import { runLiveCheck } from "./checks.mjs";
 import * as dataforseo from "./providers/dataforseo.mjs";
 import * as serper from "./providers/serper.mjs";
 import * as ahrefs from "./providers/ahrefs.mjs";
+import * as gsc from "./gsc.mjs";
 
-const VERSION = "0.3.0";
+const VERSION = "0.4.0";
 const CAPABILITIES = [
   "live-check",
   "serp:dataforseo",
   "serp:serper",
   "collect:dataforseo",
   "domain-metrics:ahrefs",
+  "gsc:oauth",
 ];
 
 // --- CLI args ---------------------------------------------------------------
@@ -66,6 +71,19 @@ function isAllowedOrigin(origin) {
 
 const TOKEN = (randomUUID && randomUUID()) || randomBytes(24).toString("hex");
 const TOKEN_BUF = Buffer.from(TOKEN);
+
+// Also drop the current token to a local file (gitignored, loopback-only
+// machine) so a Claude Code session running on this same machine can read it
+// directly — `cat companion/data/current-token.txt` — instead of needing it
+// pasted into chat. Anyone who can read this file already has the same local
+// access the companion itself trusts (it only ever binds 127.0.0.1).
+try {
+  const dataDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(path.join(dataDir, "current-token.txt"), TOKEN + "\n");
+} catch {
+  /* best-effort — the printed token still works either way */
+}
 
 function bearerOk(req) {
   const header = req.headers.authorization || "";
@@ -115,6 +133,26 @@ function send(res, status, obj) {
   res.statusCode = status;
   res.setHeader("content-type", "application/json");
   res.end(JSON.stringify(obj));
+}
+
+/** The tab Google's redirect lands in after consent — closeable, no app chrome needed. */
+function gscCallbackPage(ok, message) {
+  const title = ok ? "Connected" : "Connection failed";
+  const cleanMessage = (message || "unknown error").trim().replace(/\.+$/, "");
+  const body = ok
+    ? "Google Search Console is connected. You can close this tab and go back to RankLens."
+    : `Something went wrong: ${escapeHtml(cleanMessage)}. Close this tab and try again from RankLens.`;
+  const color = ok ? "#059669" : "#b91c1c";
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${title} — RankLens</title></head>
+<body style="font-family:system-ui,-apple-system,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;background:#f8fafc">
+<div style="max-width:28rem;padding:2rem;text-align:center">
+<h1 style="color:${color};font-size:1.25rem;margin:0 0 0.5rem">${title}</h1>
+<p style="color:#475569;font-size:0.95rem;line-height:1.5">${body}</p>
+</div></body></html>`;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 
 function readBody(req, limitBytes = 5 * 1024 * 1024) {
@@ -270,6 +308,32 @@ async function handle(req, res) {
     return send(res, 200, payload);
   }
 
+  // GET /v1/gsc/callback — Google's OAuth redirect lands here with NO
+  // Authorization header (it's a browser navigation Google controls, not a
+  // RankLens fetch()), so this must be reachable without the bearer token.
+  // Still gated by hostOk() above (loopback only) and by its own random
+  // `state` value (set when the connect link was issued, checked here) —
+  // together those are the actual security boundary for this one route.
+  if (method === "GET" && path === "/v1/gsc/callback") {
+    const code = url.searchParams.get("code");
+    const state = url.searchParams.get("state");
+    const err = url.searchParams.get("error");
+    const redirectUri = `http://127.0.0.1:${PORT}/v1/gsc/callback`;
+    res.setHeader("content-type", "text/html; charset=utf-8");
+    if (err) {
+      res.statusCode = 200;
+      return res.end(gscCallbackPage(false, `Google reported: ${err}`));
+    }
+    try {
+      await gsc.handleCallback(code, state, redirectUri);
+      res.statusCode = 200;
+      return res.end(gscCallbackPage(true));
+    } catch (e) {
+      res.statusCode = 200;
+      return res.end(gscCallbackPage(false, String(e?.message || e)));
+    }
+  }
+
   // Everything else requires the session token.
   if (!bearerOk(req)) return send(res, 401, { error: "Unauthorized" });
 
@@ -379,6 +443,75 @@ async function handle(req, res) {
     try {
       const usage = await ahrefs.usageInfo(apiKey);
       return send(res, 200, usage);
+    } catch (e) {
+      return send(res, 502, { error: String(e?.message || e) });
+    }
+  }
+
+  // GET /v1/gsc/status — {configured, connected}, so the app knows whether to
+  // show "paste your Client ID + Secret" or "Connect" or "Connected".
+  if (method === "GET" && path === "/v1/gsc/status") {
+    return send(res, 200, gsc.status());
+  }
+
+  // POST /v1/gsc/setup — one-time: paste the Desktop-app OAuth Client ID +
+  // Secret. Persisted to disk by gsc.mjs (companion/data/, gitignored).
+  if (method === "POST" && path === "/v1/gsc/setup") {
+    let body;
+    try {
+      body = await readBody(req);
+    } catch (e) {
+      return send(res, 400, { error: String(e?.message || e) });
+    }
+    try {
+      gsc.saveConfig({ clientId: body?.clientId, clientSecret: body?.clientSecret });
+      return send(res, 200, gsc.status());
+    } catch (e) {
+      return send(res, 400, { error: String(e?.message || e) });
+    }
+  }
+
+  // GET /v1/gsc/connect-url — the consent URL to open in a new tab. The
+  // browser opens it; Google redirects back to /v1/gsc/callback above.
+  if (method === "GET" && path === "/v1/gsc/connect-url") {
+    try {
+      const redirectUri = `http://127.0.0.1:${PORT}/v1/gsc/callback`;
+      return send(res, 200, { url: gsc.buildAuthUrl(redirectUri) });
+    } catch (e) {
+      return send(res, 400, { error: String(e?.message || e) });
+    }
+  }
+
+  // POST /v1/gsc/disconnect — clear the stored refresh token (e.g. to switch
+  // which Google account is connected).
+  if (method === "POST" && path === "/v1/gsc/disconnect") {
+    gsc.disconnect();
+    return send(res, 200, gsc.status());
+  }
+
+  // GET /v1/gsc/sites — proxies Search Console's sites.list using the stored
+  // refresh token. Works with no browser tab open at all.
+  if (method === "GET" && path === "/v1/gsc/sites") {
+    try {
+      return send(res, 200, { sites: await gsc.listSites() });
+    } catch (e) {
+      return send(res, 502, { error: String(e?.message || e) });
+    }
+  }
+
+  // POST /v1/gsc/query — proxies searchAnalytics.query for one site. Same
+  // request/response shape as the GSC API itself (siteUrl + the query body).
+  if (method === "POST" && path === "/v1/gsc/query") {
+    let body;
+    try {
+      body = await readBody(req);
+    } catch (e) {
+      return send(res, 400, { error: String(e?.message || e) });
+    }
+    if (!body?.siteUrl) return send(res, 400, { error: "siteUrl is required" });
+    try {
+      const rows = await gsc.searchAnalyticsQuery(body.siteUrl, body);
+      return send(res, 200, { rows });
     } catch (e) {
       return send(res, 502, { error: String(e?.message || e) });
     }
