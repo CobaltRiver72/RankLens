@@ -15,6 +15,7 @@ import {
   Trash2,
   Tags,
   Download,
+  Store,
 } from "lucide-react";
 import { downloadProjectJson } from "@/lib/exportData";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
@@ -34,6 +35,13 @@ const NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "backlinks", label: "Backlinks", icon: Link2 },
   { key: "gameplan", label: "Game Plan", icon: ListChecks },
   { key: "imports", label: "Imports", icon: Upload },
+];
+
+// Shown regardless of which client project is active — a shared, agency-wide
+// resource, not part of any one client's workspace. Kept in its own group
+// (below a divider) so that distinction is visible, not just conceptual.
+const GLOBAL_NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
+  { key: "marketplace", label: "Link Marketplace", icon: Store },
 ];
 
 /** Tiny folder-sync indicator. Hidden entirely when sync is off (prod build /
@@ -149,6 +157,26 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
       {/* Nav */}
       <nav className="mt-4 flex-1 space-y-1 px-3">
         {NAV.map(({ key, label, icon: Icon }) => (
+          <button
+            key={key}
+            onClick={() => setView(key)}
+            className={cn(
+              "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+              view === key
+                ? "bg-primary/10 text-primary"
+                : "text-muted-foreground hover:bg-accent hover:text-foreground",
+            )}
+          >
+            <Icon className="h-4 w-4" />
+            {label}
+          </button>
+        ))}
+
+        <div className="my-3 border-t" />
+        <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+          All clients
+        </p>
+        {GLOBAL_NAV.map(({ key, label, icon: Icon }) => (
           <button
             key={key}
             onClick={() => setView(key)}

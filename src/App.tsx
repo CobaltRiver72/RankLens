@@ -18,6 +18,7 @@ const GamePlan = React.lazy(() => import("@/views/GamePlan").then((m) => ({ defa
 const Backlinks = React.lazy(() => import("@/views/Backlinks").then((m) => ({ default: m.Backlinks })));
 const Imports = React.lazy(() => import("@/views/Imports").then((m) => ({ default: m.Imports })));
 const PageKeywords = React.lazy(() => import("@/views/PageKeywords").then((m) => ({ default: m.PageKeywords })));
+const LinkMarketplace = React.lazy(() => import("@/views/LinkMarketplace").then((m) => ({ default: m.LinkMarketplace })));
 const DetailDrawer = React.lazy(() => import("@/components/DetailDrawer").then((m) => ({ default: m.DetailDrawer })));
 const CommandBar = React.lazy(() => import("@/components/CommandBar").then((m) => ({ default: m.CommandBar })));
 
@@ -90,6 +91,7 @@ export default function App() {
             {view === "pagekeywords" && <PageKeywords />}
             {view === "gameplan" && <GamePlan />}
             {view === "imports" && <Imports />}
+            {view === "marketplace" && <LinkMarketplace />}
           </React.Suspense>
         </main>
       </div>

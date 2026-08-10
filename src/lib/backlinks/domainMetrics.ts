@@ -33,14 +33,14 @@ export interface AhrefsUsage {
   unitsUsageApiKey: number | null;
 }
 
-type ProgressFn = (pct: number, msg: string) => void;
+export type ProgressFn = (pct: number, msg: string) => void;
 
-interface DomainJobItem {
+export interface DomainJobItem {
   id: string;
   domain: string;
 }
 
-interface DomainJobResult {
+export interface DomainJobResult {
   id: string;
   domain: string;
   kind: "dr-free" | "traffic";
@@ -53,7 +53,7 @@ interface DomainJobResult {
   error?: string;
 }
 
-interface DomainJobStatus {
+export interface DomainJobStatus {
   status: "running" | "done" | "error";
   done: number;
   total: number;
@@ -61,7 +61,7 @@ interface DomainJobStatus {
   error?: string;
 }
 
-function requireApiKey(): string {
+export function requireApiKey(): string {
   const key = getVerifyConfig().ahrefsApiKey?.trim();
   if (!key) throw new Error("No Ahrefs API key configured — open Verify settings and paste one.");
   return key;
@@ -72,7 +72,13 @@ export async function getAhrefsUsage(): Promise<AhrefsUsage> {
   return companionPost<AhrefsUsage>("/v1/ahrefs/usage", { apiKey: requireApiKey() });
 }
 
-async function pollDomainJob(jobId: string, onProgress?: ProgressFn, label = "Checking"): Promise<DomainJobStatus> {
+/**
+ * Poll a companion job to completion. Exported so other Ahrefs-domain-check
+ * consumers (see marketplace/vendorMetrics.ts) reuse the exact same job kinds
+ * (domain-dr-free/domain-traffic are already generic {id,domain} pairs, not
+ * coupled to DomainEntity) instead of re-implementing this loop a third time.
+ */
+export async function pollDomainJob(jobId: string, onProgress?: ProgressFn, label = "Checking"): Promise<DomainJobStatus> {
   for (;;) {
     const status = await companionGet<DomainJobStatus>(`/v1/jobs/${encodeURIComponent(jobId)}`);
     if (status.total > 0) {

@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Command } from "cmdk";
 import { useLiveQuery } from "dexie-react-hooks";
-import { LayoutDashboard, Search, FileText, ListChecks, Link2, Upload } from "lucide-react";
+import { LayoutDashboard, Search, FileText, ListChecks, Link2, Upload, Store } from "lucide-react";
 import { db } from "@/lib/db";
 import { rankStrings } from "@/lib/engine/search";
 import { pageSearchText } from "@/lib/utils";
@@ -16,6 +16,7 @@ const VIEWS: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "backlinks", label: "Backlinks", icon: Link2 },
   { key: "gameplan", label: "Game Plan", icon: ListChecks },
   { key: "imports", label: "Imports", icon: Upload },
+  { key: "marketplace", label: "Link Marketplace", icon: Store },
 ];
 
 export function CommandBar({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
