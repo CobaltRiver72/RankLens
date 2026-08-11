@@ -155,7 +155,19 @@ function ContactsSection({ vendor }: { vendor: LinkVendor }) {
           {vendor.contacts.map((c) => (
             <li key={c.id} className="flex items-center justify-between gap-2 rounded-lg border p-2 text-sm">
               <div className="min-w-0">
-                {c.label && <div className="truncate text-xs text-muted-foreground">{c.label}</div>}
+                {(c.label || c.badge) && (
+                  <div className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
+                    {c.label && <span className="truncate">{c.label}</span>}
+                    {c.badge && (
+                      <span
+                        title={c.badgeReason}
+                        className="shrink-0 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700"
+                      >
+                        {c.badge}
+                      </span>
+                    )}
+                  </div>
+                )}
                 {c.email && (
                   <a href={`mailto:${c.email}`} className="truncate text-primary hover:underline" onClick={(e) => e.stopPropagation()}>
                     {c.email}

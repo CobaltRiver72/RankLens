@@ -35,11 +35,11 @@ export async function timedFetch(url: string, init: RequestInit, timeoutMs: numb
 }
 
 /** POST to a companion route and return its parsed JSON, with the standard 401/error handling. */
-export async function companionPost<T>(path: string, body: unknown): Promise<T> {
+export async function companionPost<T>(path: string, body: unknown, timeoutMs = 15_000): Promise<T> {
   const resp = await timedFetch(
     companionBase() + path,
     { method: "POST", headers: authHeaders(), body: JSON.stringify(body) },
-    15_000,
+    timeoutMs,
   );
   if (resp.status === 401) throw new Error(`Companion rejected the request: ${TOKEN_HINT}.`);
   if (!resp.ok) {

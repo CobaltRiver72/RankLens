@@ -22,6 +22,8 @@ export interface VerifyConfig {
   companionUrl: string;
   /** Ahrefs API v3 key — powers the domain-rating-free + domain-traffic checks. */
   ahrefsApiKey?: string;
+  /** LinkDetective Bearer token (from the user's LinkDetective Profile page) — powers Link Marketplace lookups/refresh. */
+  linkDetectiveApiKey?: string;
 }
 
 const CONFIG_KEY = "ranklens:verify";
@@ -48,6 +50,7 @@ export function getVerifyConfig(): VerifyConfig {
       serperApiKey: parsed.serperApiKey,
       companionUrl: parsed.companionUrl?.trim() || DEFAULT_COMPANION_URL,
       ahrefsApiKey: parsed.ahrefsApiKey,
+      linkDetectiveApiKey: parsed.linkDetectiveApiKey,
     };
   } catch {
     return defaultConfig();

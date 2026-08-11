@@ -9,11 +9,12 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Upload, Plus, Store } from "lucide-react";
+import { Upload, Plus, Store, Search, RefreshCw, Loader2 } from "lucide-react";
 import { db, uid } from "@/lib/db";
 import type { LinkVendor, VendorStatus } from "@/lib/marketplace/types";
 import { VENDOR_STATUS_LABEL } from "@/lib/marketplace/types";
 import { importVendorCsv } from "@/lib/marketplace/importCsv";
+import { upsertVendorsFromLinkDetective, type LinkDetectiveQuota } from "@/lib/marketplace/linkDetective";
 import { useAppState } from "@/store/appState";
 import { DataTable } from "@/components/DataTable";
 import { vendorColumns } from "@/views/marketplace/columns";
@@ -100,6 +101,90 @@ function AddVendorDialog({ open, onOpenChange, onAdded }: { open: boolean; onOpe
   );
 }
 
+function formatQuota(q: LinkDetectiveQuota | null): string {
+  if (!q) return "";
+  return ` LinkDetective quota: ${q.used}/${q.limit} used this ${q.period} (${q.remaining} left).`;
+}
+
+/** Paste a list of domains (one per line, or comma/space-separated) and upsert them from LinkDetective's live API — same code path as "Refresh", so a domain not yet in the marketplace gets added, one already here gets refreshed. */
+function LookupDomainsDialog({
+  open,
+  onOpenChange,
+  onDone,
+}: {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  onDone: (msg: string) => void;
+}) {
+  const [text, setText] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState("");
+
+  React.useEffect(() => {
+    if (open) {
+      setText("");
+      setError("");
+    }
+  }, [open]);
+
+  async function onLookup() {
+    const domains = text
+      .split(/[\s,]+/)
+      .map((d) => d.trim())
+      .filter(Boolean);
+    if (domains.length === 0) {
+      setError("Paste at least one domain.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const res = await upsertVendorsFromLinkDetective(domains);
+      onOpenChange(false);
+      onDone(
+        `${res.added} added, ${res.updated} updated` +
+          (res.notFound.length ? `, ${res.notFound.length} not found (${res.notFound.slice(0, 5).join(", ")}${res.notFound.length > 5 ? "…" : ""})` : "") +
+          `.${formatQuota(res.quota)}`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Look up domains on LinkDetective</DialogTitle>
+          <DialogDescription>
+            One domain per line (or comma-separated). New domains are added to the marketplace; ones already
+            here get their pricing, metrics, and seller contacts refreshed.
+          </DialogDescription>
+        </DialogHeader>
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder={"example.com\nanother.org"}
+          rows={6}
+          className="w-full resize-y rounded-md border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+        />
+        {error && <p className="text-xs text-destructive">{error}</p>}
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
+            Cancel
+          </Button>
+          <Button onClick={() => void onLookup()} disabled={busy || !text.trim()}>
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+            {busy ? "Looking up…" : "Look up"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function LinkMarketplace() {
   const { filters, setFilter } = useAppState();
   const saved = (filters.marketplace as { search?: string; status?: string } | undefined) ?? {};
@@ -110,6 +195,8 @@ export function LinkMarketplace() {
   const [addOpen, setAddOpen] = React.useState(false);
   const [importMsg, setImportMsg] = React.useState("");
   const [importing, setImporting] = React.useState(false);
+  const [lookupOpen, setLookupOpen] = React.useState(false);
+  const [refreshing, setRefreshing] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   const all = useLiveQuery(() => db.linkVendor.toArray(), []) ?? [];
@@ -145,6 +232,26 @@ export function LinkMarketplace() {
     }
   }
 
+  /** Refreshes whatever the status filter currently shows — filtering to "Available" first, say, lets the agency control how much LinkDetective quota one refresh spends. */
+  async function onRefreshFromLinkDetective() {
+    if (data.length === 0) return;
+    setRefreshing(true);
+    setImportMsg("");
+    try {
+      const res = await upsertVendorsFromLinkDetective(data.map((v) => v.domain));
+      setImportMsg(
+        `Refreshed ${res.updated} vendor(s)` +
+          (res.added ? `, added ${res.added} new` : "") +
+          (res.notFound.length ? `, ${res.notFound.length} not found on LinkDetective` : "") +
+          `.${formatQuota(res.quota)}`,
+      );
+    } catch (err) {
+      setImportMsg(`Refresh failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 p-6">
       <div className="flex items-start justify-between gap-4">
@@ -161,6 +268,18 @@ export function LinkMarketplace() {
           <input ref={fileInputRef} type="file" accept=".csv" className="hidden" onChange={(e) => void onImportFile(e)} />
           <Button variant="outline" onClick={() => fileInputRef.current?.click()} disabled={importing}>
             <Upload className="h-4 w-4" /> {importing ? "Importing…" : "Import CSV"}
+          </Button>
+          <Button variant="outline" onClick={() => setLookupOpen(true)}>
+            <Search className="h-4 w-4" /> Look up domains
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => void onRefreshFromLinkDetective()}
+            disabled={refreshing || data.length === 0}
+            title="Refresh pricing, metrics, and contacts for the vendors currently shown below from LinkDetective"
+          >
+            {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+            {refreshing ? "Refreshing…" : `Refresh${statusFilter !== "all" ? " filtered" : ""} from LinkDetective`}
           </Button>
           <Button onClick={() => setAddOpen(true)}>
             <Plus className="h-4 w-4" /> Add vendor
@@ -209,6 +328,7 @@ export function LinkMarketplace() {
       </div>
 
       <VendorDetailSheet open={sheetOpen} onOpenChange={setSheetOpen} vendor={selected} />
+      <LookupDomainsDialog open={lookupOpen} onOpenChange={setLookupOpen} onDone={setImportMsg} />
       <AddVendorDialog
         open={addOpen}
         onOpenChange={setAddOpen}

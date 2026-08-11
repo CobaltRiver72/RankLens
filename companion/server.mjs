@@ -23,10 +23,11 @@ import { runLiveCheck } from "./checks.mjs";
 import * as dataforseo from "./providers/dataforseo.mjs";
 import * as serper from "./providers/serper.mjs";
 import * as ahrefs from "./providers/ahrefs.mjs";
+import * as linkdetective from "./providers/linkdetective.mjs";
 import * as gsc from "./gsc.mjs";
 import * as registry from "./registry.mjs";
 
-const VERSION = "0.5.0";
+const VERSION = "0.6.0";
 const CAPABILITIES = [
   "live-check",
   "serp:dataforseo",
@@ -38,6 +39,7 @@ const CAPABILITIES = [
   "backlinks:api",
   "gsc:performance-api",
   "changes-feed",
+  "marketplace:linkdetective",
 ];
 
 // --- CLI args ---------------------------------------------------------------
@@ -576,6 +578,32 @@ async function handle(req, res) {
     try {
       const usage = await ahrefs.usageInfo(apiKey);
       return send(res, 200, usage);
+    } catch (e) {
+      return send(res, 502, { error: String(e?.message || e) });
+    }
+  }
+
+  // POST /v1/linkdetective/lookup — batch domain lookup (price/DR/traffic/
+  // seller contacts). Single synchronous call, no job queue — LinkDetective's
+  // own API is synchronous per batch, unlike Ahrefs' checks.
+  if (method === "POST" && path === "/v1/linkdetective/lookup") {
+    let body;
+    try {
+      body = await readBody(req);
+    } catch (e) {
+      return send(res, 400, { error: String(e?.message || e) });
+    }
+    const token = body?.token;
+    const domains = Array.isArray(body?.domains) ? body.domains.filter((d) => typeof d === "string" && d) : [];
+    const version = body?.version === "v1" ? "v1" : "v2";
+    if (!token) return send(res, 400, { error: "token is required" });
+    if (domains.length === 0) return send(res, 400, { error: "domains must be a non-empty array of strings" });
+    try {
+      const result =
+        version === "v1"
+          ? await linkdetective.lookupDomainsV1(token, domains)
+          : await linkdetective.lookupDomainsV2(token, domains);
+      return send(res, 200, result);
     } catch (e) {
       return send(res, 502, { error: String(e?.message || e) });
     }

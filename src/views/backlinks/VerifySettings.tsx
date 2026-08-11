@@ -382,6 +382,30 @@ export function VerifySettings({
           </div>
         </div>
 
+        {/* Link Marketplace lookups */}
+        <div className="rounded-xl border bg-card p-4 shadow-soft">
+          <h3 className="font-semibold leading-tight">Link Marketplace (LinkDetective)</h3>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Powers "Look up domains" and "Refresh from LinkDetective" on the Link Marketplace page — live
+            price/DR/traffic and seller contacts, no CSV export needed.
+          </p>
+
+          <div className="mt-3 grid gap-3">
+            <label className="space-y-1">
+              <span className="text-xs text-muted-foreground">LinkDetective API token</span>
+              <SecretInput
+                value={cfg.linkDetectiveApiKey ?? ""}
+                onChange={(v) => update({ linkDetectiveApiKey: v })}
+                placeholder="LinkDetective Bearer token"
+              />
+              <span className="block text-[11px] text-muted-foreground">
+                Generate one on your LinkDetective Profile page (requires a paid plan with API access — their
+                v2 endpoint returns 403 otherwise).
+              </span>
+            </label>
+          </div>
+        </div>
+
         <div className="flex items-start gap-2 rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
           <span>

@@ -21,6 +21,10 @@ export interface VendorContact {
   label?: string; // e.g. "Outreach Freaks", "John (Equote)"
   email?: string;
   url?: string; // website / contact form, whichever the provider gave
+  // Responsiveness signal from LinkDetective's live API (v2 /domains) — not
+  // present on CSV-imported or manually-added contacts.
+  badge?: string; // e.g. "responsive"
+  badgeReason?: string; // e.g. "Replies to most inquiries within 48 hours"
 }
 
 export interface LinkVendor {
