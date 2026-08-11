@@ -9,7 +9,7 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Upload, Plus, Store, Search, RefreshCw, Loader2 } from "lucide-react";
+import { Upload, Plus, Store, Search, RefreshCw, Loader2, ShieldCheck } from "lucide-react";
 import { db, uid } from "@/lib/db";
 import type { LinkVendor, VendorStatus } from "@/lib/marketplace/types";
 import { VENDOR_STATUS_LABEL } from "@/lib/marketplace/types";
@@ -19,6 +19,7 @@ import { useAppState } from "@/store/appState";
 import { DataTable } from "@/components/DataTable";
 import { vendorColumns } from "@/views/marketplace/columns";
 import { VendorDetailSheet } from "@/views/marketplace/VendorDetailSheet";
+import { VerifySettings } from "@/views/backlinks/VerifySettings";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -197,6 +198,7 @@ export function LinkMarketplace() {
   const [importing, setImporting] = React.useState(false);
   const [lookupOpen, setLookupOpen] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
+  const [settingsOpen, setSettingsOpen] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   const all = useLiveQuery(() => db.linkVendor.toArray(), []) ?? [];
@@ -265,6 +267,9 @@ export function LinkMarketplace() {
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          <Button variant="outline" size="icon" title="Verify settings" aria-label="Verify settings" onClick={() => setSettingsOpen(true)}>
+            <ShieldCheck className="h-4 w-4" />
+          </Button>
           <input ref={fileInputRef} type="file" accept=".csv" className="hidden" onChange={(e) => void onImportFile(e)} />
           <Button variant="outline" onClick={() => fileInputRef.current?.click()} disabled={importing}>
             <Upload className="h-4 w-4" /> {importing ? "Importing…" : "Import CSV"}
@@ -329,6 +334,7 @@ export function LinkMarketplace() {
 
       <VendorDetailSheet open={sheetOpen} onOpenChange={setSheetOpen} vendor={selected} />
       <LookupDomainsDialog open={lookupOpen} onOpenChange={setLookupOpen} onDone={setImportMsg} />
+      <VerifySettings open={settingsOpen} onOpenChange={setSettingsOpen} />
       <AddVendorDialog
         open={addOpen}
         onOpenChange={setAddOpen}

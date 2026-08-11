@@ -27,7 +27,7 @@ import * as linkdetective from "./providers/linkdetective.mjs";
 import * as gsc from "./gsc.mjs";
 import * as registry from "./registry.mjs";
 
-const VERSION = "0.6.0";
+const VERSION = "0.7.0";
 const CAPABILITIES = [
   "live-check",
   "serp:dataforseo",
@@ -40,6 +40,7 @@ const CAPABILITIES = [
   "gsc:performance-api",
   "changes-feed",
   "marketplace:linkdetective",
+  "serp-tracker:dataforseo",
 ];
 
 // --- CLI args ---------------------------------------------------------------
@@ -357,6 +358,12 @@ async function processJob(job) {
       if (p.name === "dataforseo") await dataforseo.indexCheck(job.items, opts, onResult);
       else if (p.name === "serper") await serper.indexCheck(job.items, opts, onResult);
       else throw new Error(`Unknown provider: ${p.name}`);
+    } else if (job.kind === "serp-check") {
+      const p = job.provider;
+      if (!p || !p.name) throw new Error("serp-check requires a provider {name,...}");
+      if (p.name !== "dataforseo") throw new Error(`serp-check only supports the dataforseo provider, got: ${p.name}`);
+      const opts = { ...p, language: job.settings.language };
+      await dataforseo.serpCheck(job.items, opts, onResult);
     } else if (job.kind === "domain-dr-free" || job.kind === "domain-traffic") {
       const apiKey = job.provider?.apiKey;
       if (!apiKey) throw new Error(`${job.kind} requires provider {apiKey}`);
@@ -376,6 +383,7 @@ async function processJob(job) {
 
 const PAGE_JOB_KINDS = new Set(["index-check", "live-check"]);
 const DOMAIN_JOB_KINDS = new Set(["domain-dr-free", "domain-traffic"]);
+const KEYWORD_JOB_KINDS = new Set(["serp-check"]);
 
 function normalizeItems(raw) {
   if (!Array.isArray(raw)) return [];
@@ -395,6 +403,24 @@ function normalizeDomainItems(raw) {
   for (const it of raw) {
     if (!it || typeof it.id !== "string" || typeof it.domain !== "string") continue;
     out.push({ id: it.id, domain: it.domain });
+  }
+  return out;
+}
+
+/** {id, keyword, locationCode?, locationName?, device?} — locationCode/Name
+ *  mirror DataForSEO's own mutually-exclusive pair; we don't enforce "exactly
+ *  one" here (the provider already falls back to a default location_name
+ *  when neither is given), just type/shape validation. */
+function normalizeKeywordItems(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const it of raw) {
+    if (!it || typeof it.id !== "string" || typeof it.keyword !== "string" || !it.keyword.trim()) continue;
+    const item = { id: it.id, keyword: it.keyword };
+    if (typeof it.locationCode === "number") item.locationCode = it.locationCode;
+    if (typeof it.locationName === "string" && it.locationName.trim()) item.locationName = it.locationName;
+    if (it.device === "mobile") item.device = "mobile";
+    out.push(item);
   }
   return out;
 }
@@ -481,20 +507,30 @@ async function handle(req, res) {
       return send(res, 400, { error: String(e?.message || e) });
     }
     const kind = body?.kind;
-    if (!PAGE_JOB_KINDS.has(kind) && !DOMAIN_JOB_KINDS.has(kind)) {
+    if (!PAGE_JOB_KINDS.has(kind) && !DOMAIN_JOB_KINDS.has(kind) && !KEYWORD_JOB_KINDS.has(kind)) {
       return send(res, 400, {
-        error: 'kind must be one of "index-check", "live-check", "domain-dr-free", "domain-traffic"',
+        error:
+          'kind must be one of "index-check", "live-check", "domain-dr-free", "domain-traffic", "serp-check"',
       });
     }
     const isDomainKind = DOMAIN_JOB_KINDS.has(kind);
-    const items = isDomainKind ? normalizeDomainItems(body?.items) : normalizeItems(body?.items);
+    const isKeywordKind = KEYWORD_JOB_KINDS.has(kind);
+    const items = isDomainKind
+      ? normalizeDomainItems(body?.items)
+      : isKeywordKind
+        ? normalizeKeywordItems(body?.items)
+        : normalizeItems(body?.items);
     if (items.length === 0) {
       return send(res, 400, {
-        error: isDomainKind ? "items must be a non-empty array of {id,domain}" : "items must be a non-empty array of {id,pageUrl}",
+        error: isDomainKind
+          ? "items must be a non-empty array of {id,domain}"
+          : isKeywordKind
+            ? "items must be a non-empty array of {id,keyword}"
+            : "items must be a non-empty array of {id,pageUrl}",
       });
     }
-    if (kind === "index-check" && !body?.provider?.name) {
-      return send(res, 400, { error: "index-check requires provider {name,...}" });
+    if ((kind === "index-check" || kind === "serp-check") && !body?.provider?.name) {
+      return send(res, 400, { error: `${kind} requires provider {name,...}` });
     }
     if (isDomainKind && !body?.provider?.apiKey) {
       return send(res, 400, { error: `${kind} requires provider {apiKey}` });

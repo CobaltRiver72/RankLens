@@ -11,6 +11,7 @@ import type {
   SourceLibraryEntry,
 } from "@/lib/backlinks/types";
 import type { LinkVendor } from "@/lib/marketplace/types";
+import type { SerpCheck } from "@/lib/serp/types";
 
 // Re-export the backlink record types so consumers can import them from either
 // module. Their definitions + rationale live in src/lib/backlinks/types.ts.
@@ -26,6 +27,7 @@ export type {
   SourceLibraryEntry,
 } from "@/lib/backlinks/types";
 export type { LinkVendor, VendorContact, VendorStatus } from "@/lib/marketplace/types";
+export type { SerpCheck, SerpResultItem, SerpDevice, SerpLocationScope } from "@/lib/serp/types";
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -223,6 +225,8 @@ export class RankLensDB extends Dexie {
   domainMetricsResult!: EntityTable<DomainMetricsResult, "id">;
   // Link Marketplace (v6) — GLOBAL vendor directory, not project-scoped (see marketplace/types.ts).
   linkVendor!: EntityTable<LinkVendor, "id">;
+  // SERP Tracker (v7) — project-scoped keyword SERP history (local + state-level).
+  serpCheck!: EntityTable<SerpCheck, "id">;
 
   constructor() {
     super("ranklens");
@@ -270,6 +274,12 @@ export class RankLensDB extends Dexie {
     // authority/traffic), shared across every client, not tied to a project.
     this.version(6).stores({
       linkVendor: "id, domain, status",
+    });
+    // v7: SERP Tracker — permanent per-project keyword SERP history (each run
+    // adds new rows, never overwrites a prior check — same rule as
+    // verificationResult/domainMetricsResult).
+    this.version(7).stores({
+      serpCheck: "id, projectId, keyword, checkedAt, [projectId+keyword]",
     });
   }
 }

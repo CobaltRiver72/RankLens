@@ -1,7 +1,18 @@
-// DataForSEO index-check provider.
+// DataForSEO — Google Organic SERP Advanced provider.
 //
-// Uses the Google Organic SERP endpoint with a `site:<url>` query: a page is
-// "indexed" when an organic result URL normalizes to the page URL. Two modes:
+// Two consumers share the same request/poll plumbing against ONE endpoint
+// family (`serp/google/organic/{task_post,task_get/advanced,live/advanced}`):
+//   • indexCheck — is a page indexed? via a `site:<url>` query, narrowed to a
+//     match/no-match verdict (see verify.ts).
+//   • serpCheck  — real keyword SERP pull for the SERP Tracker feature. Google
+//     Organic Advanced embeds `local_pack` as one of the returned item types
+//     automatically whenever Google's real SERP shows one for that keyword+
+//     location — no separate Maps/Local Finder endpoint call needed to get a
+//     local-pack snapshot alongside organic rank. "Local" vs "state-level" is
+//     just which location_code/location_name the caller passes in; there is
+//     no different call shape for either.
+//
+// Two modes, shared by both consumers:
 //   • standard — POST a task, poll task_get/advanced until it is ready (cheaper)
 //   • live     — POST to live/advanced and read results in the same response
 //
@@ -59,6 +70,130 @@ async function dfsRequest(path, method, auth, body) {
   return json || {};
 }
 
+/** Pull the organic items array out of a task object, defensively. */
+function organicItems(task) {
+  const items = task?.result?.[0]?.items;
+  return Array.isArray(items) ? items : [];
+}
+
+// --- shared request + poll plumbing -----------------------------------------
+//
+// Both consumers POST an array of task objects (built by their own
+// `payloadFn`) and turn each task's outcome into their own result shape (via
+// `resultBuilder(item, items, error)` — exactly one of `items` (an array,
+// possibly empty) or `error` (a string) is defined per call).
+
+// A freshly-posted task isn't always immediately queryable via task_get —
+// DataForSEO's write (task_post) and read (task_get) paths can lag by a few
+// seconds. Polling at t=0 can get back a literal "Task Not Found" that has
+// nothing to do with the task being invalid — it just hasn't propagated yet.
+// Confirmed live (2026-08-10): a real task_post succeeded (valid id returned)
+// and the very first task_get call immediately after threw "Task Not Found."
+// Treat that specific message as transient for a grace window, same as the
+// documented pending status codes, instead of failing fast on it.
+const NOT_FOUND_GRACE_MS = 2 * 60 * 1000;
+
+/** Poll one task until ready or the batch deadline passes. Returns organic
+ *  items, [] for "no results", or throws on a real failure/timeout. */
+async function pollTaskItems(id, auth, deadline) {
+  // Give DataForSEO a moment to make the task queryable before asking at all
+  // — the first real progress rarely happens in under a few seconds anyway,
+  // so this costs nothing and avoids the race entirely in the common case.
+  await sleep(POLL_DELAY_MS);
+  let notFoundSince = 0;
+  while (Date.now() < deadline) {
+    const json = await dfsRequest(`/v3/serp/google/organic/task_get/advanced/${id}`, "GET", auth);
+    const task = Array.isArray(json.tasks) ? json.tasks[0] : null;
+    const code = task?.status_code;
+    // 20000 = ok/ready. 40102 = "No Search Results" — a definitive empty
+    // answer for the query, not an error.
+    if (code === 20000) return organicItems(task);
+    if (code === 40102) return [];
+    // Pending states → keep polling: 20100 created, 40601 handed (pre-queue),
+    // 40602 in queue.
+    const isPending = code === 20100 || code === 40601 || code === 40602;
+    const isNotFoundYet = !isPending && /not found/i.test(task?.status_message || "");
+    if (isNotFoundYet) {
+      notFoundSince ||= Date.now();
+      if (Date.now() - notFoundSince > NOT_FOUND_GRACE_MS) {
+        throw new Error(`${task.status_message} (persisted past the ${NOT_FOUND_GRACE_MS / 1000}s grace window)`);
+      }
+    } else if (!isPending && code) {
+      throw new Error(task?.status_message || `task_get status ${code}`);
+    }
+    await sleep(POLL_DELAY_MS);
+  }
+  throw new Error(`Timed out waiting for DataForSEO task ${id} — it stays retrievable (free) for 30 days`);
+}
+
+async function liveBatch(batch, auth, payloadFn, resultBuilder) {
+  const body = batch.map(payloadFn);
+  const json = await dfsRequest("/v3/serp/google/organic/live/advanced", "POST", auth, body);
+  const tasks = Array.isArray(json.tasks) ? json.tasks : [];
+  return batch.map((it, i) => {
+    const task = tasks[i];
+    // 40102 "No Search Results" IS a valid answer (e.g. a site: query on an
+    // unindexed page, or a keyword with no results at that location) — record
+    // it as an empty result, never an error (an error would be re-billed on
+    // every subsequent run).
+    if (task?.status_code === 40102) return resultBuilder(it, []);
+    if (!task || (task.status_code && task.status_code >= 40000)) {
+      return resultBuilder(it, undefined, task?.status_message || "No task result returned");
+    }
+    return resultBuilder(it, organicItems(task));
+  });
+}
+
+async function standardBatch(batch, auth, payloadFn, resultBuilder) {
+  const body = batch.map(payloadFn);
+  const json = await dfsRequest("/v3/serp/google/organic/task_post", "POST", auth, body);
+  const tasks = Array.isArray(json.tasks) ? json.tasks : [];
+  const deadline = Date.now() + BATCH_DEADLINE_MS;
+  const out = [];
+  for (let i = 0; i < batch.length; i++) {
+    const it = batch[i];
+    const id = tasks[i]?.id;
+    if (!id) {
+      out.push(resultBuilder(it, undefined, tasks[i]?.status_message || "DataForSEO returned no task id"));
+      continue;
+    }
+    try {
+      out.push(resultBuilder(it, await pollTaskItems(id, auth, deadline)));
+    } catch (e) {
+      out.push(resultBuilder(it, undefined, e?.message || e));
+    }
+  }
+  return out;
+}
+
+/** `onResult`, if given, fires as each BATCH finishes (not at the very end) —
+ *  callers use it to stream progress (job.done/job.results) incrementally
+ *  across a large multi-batch run, matching the pre-refactor timing exactly. */
+async function runBatched(items, auth, mode, payloadFn, resultBuilder, onErrorResult, onResult) {
+  const results = [];
+  for (let i = 0; i < items.length; i += 100) {
+    const batch = items.slice(i, i + 100);
+    let batchResults;
+    try {
+      batchResults =
+        mode === "live"
+          ? await liveBatch(batch, auth, payloadFn, resultBuilder)
+          : await standardBatch(batch, auth, payloadFn, resultBuilder);
+    } catch (e) {
+      // A batch-level failure (auth, network) is reported per item so the job
+      // still returns a complete result set rather than aborting outright.
+      batchResults = batch.map((it) => onErrorResult(it, e?.message || e));
+    }
+    for (const r of batchResults) {
+      results.push(r);
+      onResult?.(r);
+    }
+  }
+  return results;
+}
+
+// --- index-check (site: query → indexed/not_found) --------------------------
+
 function taskPayload(item, location, language) {
   return {
     keyword: "site:" + String(item.pageUrl),
@@ -69,12 +204,6 @@ function taskPayload(item, location, language) {
     // of every check for nothing.
     depth: 10,
   };
-}
-
-/** Pull the organic items array out of a task object, defensively. */
-function organicItems(task) {
-  const items = task?.result?.[0]?.items;
-  return Array.isArray(items) ? items : [];
 }
 
 function matchResult(item, items) {
@@ -110,64 +239,8 @@ function errResult(item, error) {
   };
 }
 
-async function liveBatch(batch, auth, location, language) {
-  const body = batch.map((it) => taskPayload(it, location, language));
-  const json = await dfsRequest("/v3/serp/google/organic/live/advanced", "POST", auth, body);
-  const tasks = Array.isArray(json.tasks) ? json.tasks : [];
-  return batch.map((it, i) => {
-    const task = tasks[i];
-    // 40102 "No Search Results" IS the answer for a site: query on an unindexed
-    // page — record not_found (indexed=false), never an error (an error would
-    // be re-billed on every subsequent run).
-    if (task?.status_code === 40102) return matchResult(it, []);
-    if (!task || (task.status_code && task.status_code >= 40000)) {
-      return errResult(it, task?.status_message || "No task result returned");
-    }
-    return matchResult(it, organicItems(task));
-  });
-}
-
-/** Poll one task until ready or the batch deadline passes. Returns organic
- *  items, [] for "no results", or throws on a real failure/timeout. */
-async function pollTaskItems(id, auth, deadline) {
-  while (Date.now() < deadline) {
-    const json = await dfsRequest(`/v3/serp/google/organic/task_get/advanced/${id}`, "GET", auth);
-    const task = Array.isArray(json.tasks) ? json.tasks[0] : null;
-    const code = task?.status_code;
-    // 20000 = ok/ready. 40102 = "No Search Results" — a definitive NOT-INDEXED
-    // answer for site: queries, not an error.
-    if (code === 20000) return organicItems(task);
-    if (code === 40102) return [];
-    // Pending states → keep polling: 20100 created, 40601 handed (pre-queue),
-    // 40602 in queue.
-    if (code && code !== 20100 && code !== 40601 && code !== 40602) {
-      throw new Error(task?.status_message || `task_get status ${code}`);
-    }
-    await sleep(POLL_DELAY_MS);
-  }
-  throw new Error(`Timed out waiting for DataForSEO task ${id} — it stays retrievable (free) for 30 days`);
-}
-
-async function standardBatch(batch, auth, location, language) {
-  const body = batch.map((it) => taskPayload(it, location, language));
-  const json = await dfsRequest("/v3/serp/google/organic/task_post", "POST", auth, body);
-  const tasks = Array.isArray(json.tasks) ? json.tasks : [];
-  const deadline = Date.now() + BATCH_DEADLINE_MS;
-  const out = [];
-  for (let i = 0; i < batch.length; i++) {
-    const it = batch[i];
-    const id = tasks[i]?.id;
-    if (!id) {
-      out.push(errResult(it, tasks[i]?.status_message || "DataForSEO returned no task id"));
-      continue;
-    }
-    try {
-      out.push(matchResult(it, await pollTaskItems(id, auth, deadline)));
-    } catch (e) {
-      out.push(errResult(it, e?.message || e));
-    }
-  }
-  return out;
+function buildIndexResult(item, items, error) {
+  return error !== undefined ? errResult(item, error) : matchResult(item, items || []);
 }
 
 /**
@@ -180,7 +253,10 @@ async function standardBatch(batch, auth, location, language) {
  *
  * We rebuild each result's identity from its own keyword (`site:<url>`), so
  * this recovers tasks whose ids were never stored locally — e.g. runs that
- * timed out client-side and were billed but discarded.
+ * timed out client-side and were billed but discarded. Only index-check tasks
+ * match the `site:` prefix this sweep looks for; any serpCheck (real keyword)
+ * task sitting in the ready queue is fetched (a free GET) and then skipped —
+ * safe, just not recovered by this sweep (see serpCheck's own header comment).
  *
  * @returns {Promise<object[]>} IndexCheckResult[] (pageUrl carries the URL)
  */
@@ -230,24 +306,112 @@ export async function indexCheck(items, opts = {}, onResult) {
     throw new Error("DataForSEO requires login and password.");
   }
   const auth = authHeader(login, password);
-  const results = [];
-  for (let i = 0; i < items.length; i += 100) {
-    const batch = items.slice(i, i + 100);
-    let batchResults;
-    try {
-      batchResults =
-        mode === "live"
-          ? await liveBatch(batch, auth, location, language)
-          : await standardBatch(batch, auth, location, language);
-    } catch (e) {
-      // A batch-level failure (auth, network) is reported per item so the job
-      // still returns a complete result set rather than aborting outright.
-      batchResults = batch.map((it) => errResult(it, e?.message || e));
+  const payloadFn = (it) => taskPayload(it, location, language);
+  return runBatched(items, auth, mode, payloadFn, buildIndexResult, (it, e) => errResult(it, e), onResult);
+}
+
+// --- serpCheck (real keyword → raw organic + local_pack snapshot) ----------
+
+/** Build a Google Organic Advanced task payload for a real keyword search
+ *  (not a `site:` query) — this is what the SERP Tracker feature runs. */
+function serpTaskPayload(item, language) {
+  const payload = {
+    keyword: String(item.keyword),
+    language_code: language,
+    device: item.device === "mobile" ? "mobile" : "desktop",
+    // depth 10 (one SERP page) is enough to see the local_pack (always at the
+    // top) plus the top organic results — matches the index-check depth
+    // convention above rather than introducing a second cost-per-depth rule.
+    depth: 10,
+  };
+  // location_code and location_name are mutually exclusive per DataForSEO's
+  // docs — prefer the numeric code (exact, no ambiguity) when the caller has
+  // one (e.g. a US state picked from a verified list); fall back to the free-
+  // text name for arbitrary "local" city/place entries.
+  if (item.locationCode != null) payload.location_code = item.locationCode;
+  else payload.location_name = item.locationName || DEFAULT_LOCATION;
+  return payload;
+}
+
+/** Trim a raw DataForSEO items array to what the SERP Tracker UI needs. Keeps
+ *  the full SERP module structure (organic + local_pack + whatever else
+ *  Google showed — never collapsed to a single number) but drops SERP-layout
+ *  metadata (xpath/rectangle/position/page) nothing here reads. */
+function trimSerpItems(rawItems) {
+  const out = [];
+  for (const it of rawItems) {
+    if (!it || typeof it.type !== "string") continue;
+    const row = {
+      type: it.type,
+      rankGroup: it.rank_group,
+      rankAbsolute: it.rank_absolute,
+    };
+    if (it.title) row.title = it.title;
+    if (it.url) row.url = it.url;
+    if (it.domain) row.domain = it.domain;
+    if (it.description) row.description = it.description;
+    if (it.phone) row.phone = it.phone;
+    if (it.rating && typeof it.rating === "object") {
+      if (it.rating.value != null) row.ratingValue = it.rating.value;
+      if (it.rating.votes_count != null) row.ratingVotes = it.rating.votes_count;
     }
-    for (const r of batchResults) {
-      results.push(r);
-      if (onResult) onResult(r);
-    }
+    if (it.cid) row.cid = it.cid;
+    out.push(row);
   }
-  return results;
+  return out;
+}
+
+function serpResult(item, rawItems) {
+  const items = trimSerpItems(rawItems || []);
+  return {
+    id: item.id,
+    keyword: item.keyword,
+    checkedAt: Date.now(),
+    items,
+    itemTypes: [...new Set(items.map((it) => it.type))],
+  };
+}
+
+function serpErrResult(item, error) {
+  return {
+    id: item.id,
+    keyword: item.keyword,
+    checkedAt: Date.now(),
+    items: [],
+    itemTypes: [],
+    error: String(error),
+  };
+}
+
+function buildSerpResult(item, items, error) {
+  return error !== undefined ? serpErrResult(item, error) : serpResult(item, items);
+}
+
+/**
+ * Real keyword SERP pull — the SERP Tracker feature (local + state-level).
+ * Returns the raw SERP module snapshot (organic + local_pack + anything else
+ * Google showed) for each {keyword, location} pair; the caller (browser)
+ * decides what "local" vs "state" means by which location_code/location_name
+ * it puts in each item — this function and the DataForSEO endpoint behind it
+ * treat every call identically regardless of location granularity.
+ *
+ * NOTE: unlike indexCheck, there is no `collectReady` recovery path for
+ * serpCheck tasks (see collectReady's header comment) — same accepted
+ * trade-off already made for the Ahrefs domain-check job kinds: the
+ * companion's job store is ephemeral, and a client crash mid-poll means that
+ * task's result isn't automatically recovered on the next run, even though
+ * DataForSEO keeps it retrievable server-side for 30 days.
+ *
+ * @param {{id:string,keyword:string,locationCode?:number,locationName?:string,device?:"desktop"|"mobile"}[]} items
+ * @param {{login?:string,password?:string,mode?:"standard"|"live",language?:string}} opts
+ * @param {(r:object)=>void} [onResult] called as each result is produced
+ */
+export async function serpCheck(items, opts = {}, onResult) {
+  const { login, password, mode = "standard", language = DEFAULT_LANGUAGE } = opts;
+  if (!login || !password) {
+    throw new Error("DataForSEO requires login and password.");
+  }
+  const auth = authHeader(login, password);
+  const payloadFn = (it) => serpTaskPayload(it, language);
+  return runBatched(items, auth, mode, payloadFn, buildSerpResult, (it, e) => serpErrResult(it, e), onResult);
 }

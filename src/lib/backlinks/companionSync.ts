@@ -17,7 +17,7 @@ import { companionPost } from "@/lib/backlinks/companionClient";
 import { ensureApiClientId } from "@/lib/apiClientId";
 
 /** Strip scheme/trailing-slash/sc-domain: prefix so a URL-ish value reads as a bare domain. */
-function bareDomain(value: string | undefined): string | undefined {
+export function bareDomain(value: string | undefined): string | undefined {
   if (!value) return undefined;
   return value.replace(/^sc-domain:/, "").replace(/^https?:\/\//, "").replace(/\/+$/, "");
 }
@@ -28,8 +28,12 @@ function bareDomain(value: string | undefined): string | undefined {
  * "acme.com" — so it's the best domain source when set; gscProperty (also a
  * URL, e.g. "https://nvscustoms.com/" or "sc-domain:nvscustoms.com") is the
  * fallback. project.name is the human display name and is never a domain.
+ *
+ * Exported: also used by serp/serpCheck.ts to highlight the project's own
+ * domain within a SERP snapshot — same "which field is actually the domain"
+ * resolution either consumer needs, kept in one place.
  */
-function domainFor(p: Project): string | undefined {
+export function domainFor(p: Project): string | undefined {
   return bareDomain(p.client) ?? bareDomain(p.gscProperty);
 }
 

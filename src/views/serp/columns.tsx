@@ -1,0 +1,118 @@
+// ---------------------------------------------------------------------------
+// SERP Tracker — table column definitions. Mirrors marketplace/columns.tsx's
+// conventions (module-level defs, ColumnMetaRL, sortUndefined:"last").
+// ---------------------------------------------------------------------------
+
+import type { ColumnDef } from "@tanstack/react-table";
+import type { SerpCheck, SerpLocationScope } from "@/lib/db";
+import type { DomainMatch } from "@/lib/serp/serpCheck";
+import type { ColumnMetaRL } from "@/components/DataTable";
+import { Badge } from "@/components/ui/badge";
+
+/** A SerpCheck row with the project-domain match pre-computed (see SerpTracker.tsx) — kept out of the stored row itself since it's derived, not raw data. */
+export type SerpCheckRow = SerpCheck & { domainMatch: DomainMatch };
+
+const SCOPE_LABEL: Record<SerpLocationScope, string> = { local: "Local", state: "State" };
+
+function fmtDate(ms: number): string {
+  return new Date(ms).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+export const serpCheckColumns: ColumnDef<SerpCheckRow, unknown>[] = [
+  {
+    id: "keyword",
+    accessorFn: (r) => r.keyword,
+    header: "Keyword",
+    size: 220,
+    meta: { label: "Keyword", filterType: "text" } satisfies ColumnMetaRL,
+    cell: ({ row }) => <span className="truncate font-medium">{row.original.keyword}</span>,
+  },
+  {
+    id: "scope",
+    accessorFn: (r) => r.locationScope,
+    header: "Scope",
+    size: 90,
+    meta: { label: "Scope" } satisfies ColumnMetaRL,
+    cell: ({ row }) => (
+      <Badge variant={row.original.locationScope === "state" ? "default" : "outline"}>
+        {SCOPE_LABEL[row.original.locationScope]}
+      </Badge>
+    ),
+  },
+  {
+    id: "location",
+    accessorFn: (r) => r.locationName,
+    header: "Location",
+    size: 220,
+    meta: { label: "Location", filterType: "text" } satisfies ColumnMetaRL,
+    cell: ({ row }) => <span className="truncate text-muted-foreground">{row.original.locationName}</span>,
+  },
+  {
+    id: "device",
+    accessorFn: (r) => r.device,
+    header: "Device",
+    size: 90,
+    meta: { label: "Device" } satisfies ColumnMetaRL,
+    cell: ({ row }) => <span className="capitalize text-muted-foreground">{row.original.device}</span>,
+  },
+  {
+    id: "organic",
+    accessorFn: (r) => r.domainMatch.organicPosition ?? null,
+    header: "Organic #",
+    size: 100,
+    sortUndefined: "last",
+    meta: { label: "Organic position", align: "right" } satisfies ColumnMetaRL,
+    cell: ({ row }) => {
+      const pos = row.original.domainMatch.organicPosition;
+      return pos != null ? (
+        <span className="tabular-nums font-medium text-emerald-700">#{pos}</span>
+      ) : (
+        <span className="text-muted-foreground">—</span>
+      );
+    },
+  },
+  {
+    id: "localPack",
+    // Sorts: your position first, then "shown but not you" (-1), then "not shown" (null, sorted last).
+    accessorFn: (r) => r.domainMatch.localPackPosition ?? (r.itemTypes.includes("local_pack") ? -1 : null),
+    header: "Local pack",
+    size: 140,
+    sortUndefined: "last",
+    meta: { label: "Local pack" } satisfies ColumnMetaRL,
+    cell: ({ row }) => {
+      const mine = row.original.domainMatch.localPackPosition;
+      const present = row.original.itemTypes.includes("local_pack");
+      if (mine != null) return <span className="tabular-nums font-medium text-emerald-700">#{mine} in pack</span>;
+      if (present) return <span className="text-muted-foreground">Shown (not you)</span>;
+      return <span className="text-muted-foreground">Not shown</span>;
+    },
+  },
+  {
+    id: "checkedAt",
+    accessorFn: (r) => r.checkedAt,
+    header: "Checked",
+    size: 150,
+    meta: { label: "Checked" } satisfies ColumnMetaRL,
+    cell: ({ row }) => <span className="text-muted-foreground">{fmtDate(row.original.checkedAt)}</span>,
+  },
+  {
+    id: "status",
+    accessorFn: (r) => (r.error ? "error" : "ok"),
+    header: "Status",
+    size: 90,
+    meta: { label: "Status", defaultHidden: true } satisfies ColumnMetaRL,
+    cell: ({ row }) =>
+      row.original.error ? (
+        <span className="text-amber-700" title={row.original.error}>
+          Error
+        </span>
+      ) : (
+        <span className="text-emerald-700">OK</span>
+      ),
+  },
+];
