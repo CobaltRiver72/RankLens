@@ -184,6 +184,9 @@ function ContactsSection({ vendor }: { vendor: LinkVendor }) {
                     <ExternalLink className="h-3 w-3 shrink-0" /> {c.url}
                   </a>
                 )}
+                {c.priceUpdatedAt && (
+                  <div className="truncate text-[11px] text-muted-foreground">Price updated {c.priceUpdatedAt}</div>
+                )}
               </div>
               <button
                 type="button"
@@ -274,6 +277,27 @@ export function VendorDetailSheet({
             <Field label="Ref. domains">{num(vendor.refDomains)}</Field>
             <Field label="Backlinks">{num(vendor.backlinksCount)}</Field>
             <Field label="Keywords">{num(vendor.keywordsCount)}</Field>
+            {vendor.topTrafficCountry && <Field label="Top traffic country">{vendor.topTrafficCountry}</Field>}
+            {(vendor.dnsError || vendor.googleNews) && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {vendor.dnsError && (
+                  <span
+                    title="LinkDetective flagged a DNS issue on this domain — worth checking before buying a link here."
+                    className="rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-medium text-red-700"
+                  >
+                    DNS error
+                  </span>
+                )}
+                {vendor.googleNews && (
+                  <span
+                    title="This domain is included in Google News."
+                    className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700"
+                  >
+                    Google News
+                  </span>
+                )}
+              </div>
+            )}
           </Section>
 
           <ContactsSection vendor={vendor} />

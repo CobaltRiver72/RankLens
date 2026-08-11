@@ -55,14 +55,16 @@ export async function lookupDomainsV2(token, domains) {
   const notFound = [];
   let quota = null;
   let isPro = undefined;
+  let truncated = false; // if ANY batch was truncated, the aggregate is incomplete — never silently hide that.
   for (const batch of chunks) {
     const json = await ldRequest("/api/v2/domains", token, batch);
     if (Array.isArray(json.results)) results.push(...json.results);
     if (Array.isArray(json.notFound)) notFound.push(...json.notFound);
     if (json.quota) quota = json.quota;
     if (json.isPro !== undefined) isPro = json.isPro;
+    if (json.truncated) truncated = true;
   }
-  return { results, notFound, count: results.length, quota, isPro };
+  return { results, notFound, count: results.length, quota, isPro, truncated };
 }
 
 /** v1 — legacy, price-only (min/avg/median), keyed by domain. */

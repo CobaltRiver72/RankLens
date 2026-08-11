@@ -26,6 +26,11 @@ export interface LinkDetectiveSeller {
   badgeReason?: string;
 }
 
+export interface LinkDetectiveFlags {
+  dnsError?: boolean;
+  googleNews?: boolean;
+}
+
 export interface LinkDetectiveDomainResult {
   domain: string;
   price?: number;
@@ -38,6 +43,7 @@ export interface LinkDetectiveDomainResult {
   referringDomains?: number;
   backlinks?: number;
   organicKeywords?: number;
+  flags?: LinkDetectiveFlags;
   sellers?: LinkDetectiveSeller[];
 }
 
@@ -54,6 +60,8 @@ export interface LinkDetectiveLookupResponse {
   count: number;
   quota: LinkDetectiveQuota | null;
   isPro?: boolean;
+  /** If true, this batch response is incomplete per LinkDetective's own docs — never silently treat it as a full result set. */
+  truncated?: boolean;
 }
 
 export function requireLinkDetectiveKey(): string {
@@ -87,6 +95,7 @@ function contactFromSeller(seller: LinkDetectiveSeller): VendorContact {
     url: seller.websiteUrl ?? undefined,
     badge: seller.badge,
     badgeReason: seller.badgeReason,
+    priceUpdatedAt: seller.priceUpdatedAt,
   };
 }
 
@@ -126,6 +135,7 @@ export interface LinkDetectiveUpsertResult {
   updated: number;
   notFound: string[];
   quota: LinkDetectiveQuota | null;
+  truncated: boolean;
 }
 
 /**
@@ -157,9 +167,12 @@ export async function upsertVendorsFromLinkDetective(domains: string[]): Promise
         sellersCount: r.sellerCount ?? existing.sellersCount,
         importDomainRating: r.dr ?? existing.importDomainRating,
         importTraffic: r.organicTraffic ?? existing.importTraffic,
+        topTrafficCountry: r.topTrafficCountry ?? existing.topTrafficCountry,
         refDomains: r.referringDomains ?? existing.refDomains,
         backlinksCount: r.backlinks ?? existing.backlinksCount,
         keywordsCount: r.organicKeywords ?? existing.keywordsCount,
+        dnsError: r.flags?.dnsError ?? existing.dnsError,
+        googleNews: r.flags?.googleNews ?? existing.googleNews,
         contacts,
         updatedAt: now,
       });
@@ -174,9 +187,12 @@ export async function upsertVendorsFromLinkDetective(domains: string[]): Promise
         sellersCount: r.sellerCount,
         importDomainRating: r.dr,
         importTraffic: r.organicTraffic,
+        topTrafficCountry: r.topTrafficCountry,
         refDomains: r.referringDomains,
         backlinksCount: r.backlinks,
         keywordsCount: r.organicKeywords,
+        dnsError: r.flags?.dnsError,
+        googleNews: r.flags?.googleNews,
         contacts: mergeContacts([], r.sellers),
         status: "available",
         source: "import:linkdetective-api",
@@ -189,5 +205,5 @@ export async function upsertVendorsFromLinkDetective(domains: string[]): Promise
   }
   if (toAdd.length > 0) await db.linkVendor.bulkAdd(toAdd);
 
-  return { added: toAdd.length, updated, notFound: resp.notFound, quota: resp.quota };
+  return { added: toAdd.length, updated, notFound: resp.notFound, quota: resp.quota, truncated: !!resp.truncated };
 }

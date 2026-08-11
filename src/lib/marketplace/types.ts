@@ -25,6 +25,8 @@ export interface VendorContact {
   // present on CSV-imported or manually-added contacts.
   badge?: string; // e.g. "responsive"
   badgeReason?: string; // e.g. "Replies to most inquiries within 48 hours"
+  /** When this seller's price was last updated, per LinkDetective (ISO-ish string, as they send it — not reformatted). */
+  priceUpdatedAt?: string;
 }
 
 export interface LinkVendor {
@@ -41,6 +43,11 @@ export interface LinkVendor {
   refDomains?: number;
   backlinksCount?: number;
   keywordsCount?: number;
+  /** LinkDetective-only signal: the country most of this domain's organic traffic comes from. */
+  topTrafficCountry?: string;
+  /** LinkDetective-only quality/authority flags — worth a warning (dnsError) or a callout (googleNews) in the UI, not just discarded. */
+  dnsError?: boolean;
+  googleNews?: boolean;
   // Import-derived metrics (whatever the CSV said at import time):
   importDomainRating?: number;
   importTraffic?: number;

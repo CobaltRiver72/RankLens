@@ -107,6 +107,11 @@ function formatQuota(q: LinkDetectiveQuota | null): string {
   return ` LinkDetective quota: ${q.used}/${q.limit} used this ${q.period} (${q.remaining} left).`;
 }
 
+/** LinkDetective's own docs define `truncated` as "this response is incomplete" — never fold that into a plain success message, always call it out separately. */
+function truncatedWarning(truncated: boolean): string {
+  return truncated ? " ⚠️ LinkDetective marked this response truncated — not everything you asked for was returned; try a smaller batch." : "";
+}
+
 /** Paste a list of domains (one per line, or comma/space-separated) and upsert them from LinkDetective's live API — same code path as "Refresh", so a domain not yet in the marketplace gets added, one already here gets refreshed. */
 function LookupDomainsDialog({
   open,
@@ -145,7 +150,7 @@ function LookupDomainsDialog({
       onDone(
         `${res.added} added, ${res.updated} updated` +
           (res.notFound.length ? `, ${res.notFound.length} not found (${res.notFound.slice(0, 5).join(", ")}${res.notFound.length > 5 ? "…" : ""})` : "") +
-          `.${formatQuota(res.quota)}`,
+          `.${formatQuota(res.quota)}${truncatedWarning(res.truncated)}`,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -245,7 +250,7 @@ export function LinkMarketplace() {
         `Refreshed ${res.updated} vendor(s)` +
           (res.added ? `, added ${res.added} new` : "") +
           (res.notFound.length ? `, ${res.notFound.length} not found on LinkDetective` : "") +
-          `.${formatQuota(res.quota)}`,
+          `.${formatQuota(res.quota)}${truncatedWarning(res.truncated)}`,
       );
     } catch (err) {
       setImportMsg(`Refresh failed: ${err instanceof Error ? err.message : String(err)}`);
