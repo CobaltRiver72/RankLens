@@ -98,3 +98,16 @@ export function vendorNeedsData(v: LinkVendor): boolean {
     v.liveTraffic == null
   );
 }
+
+/**
+ * Outreach-ready, specifically: a vendor can have DR/traffic on file (from a
+ * live Ahrefs check or an Ahrefs metrics import) and still have no min/avg
+ * price at all — LinkDetective simply never found a priced, contactable
+ * seller for it. That vendor is NOT "needs data" (vendorNeedsData is false —
+ * it has real data), but there's nothing to act on: no price, no seller to
+ * email. This is the narrower, pricing-specific check for "is there actually
+ * something here to outreach on," independent of vendorNeedsData().
+ */
+export function vendorHasPricing(v: LinkVendor): boolean {
+  return v.minPrice != null || v.avgPrice != null;
+}
