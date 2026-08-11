@@ -8,7 +8,7 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { ExternalLink } from "lucide-react";
 import type { LinkVendor } from "@/lib/marketplace/types";
-import { VENDOR_STATUS_LABEL } from "@/lib/marketplace/types";
+import { VENDOR_STATUS_LABEL, vendorNeedsData } from "@/lib/marketplace/types";
 import type { ColumnMetaRL } from "@/components/DataTable";
 import { Badge } from "@/components/ui/badge";
 import { fmtInt } from "@/lib/utils";
@@ -56,9 +56,9 @@ export const vendorColumns: ColumnDef<LinkVendor, unknown>[] = [
             <ExternalLink className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">{v.domain}</span>
           </a>
-          {v.linkDetectiveNotFound && (
+          {vendorNeedsData(v) && (
             <span
-              title="LinkDetective had no pricing for this domain — check Ahrefs/outreach manually"
+              title="No pricing, DR, or traffic on file for this domain — check Ahrefs/outreach manually"
               className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700"
             >
               needs data

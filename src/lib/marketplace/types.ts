@@ -48,15 +48,6 @@ export interface LinkVendor {
   /** LinkDetective-only quality/authority flags — worth a warning (dnsError) or a callout (googleNews) in the UI, not just discarded. */
   dnsError?: boolean;
   googleNews?: boolean;
-  /**
-   * True when LinkDetective had no priced, contactable seller for this
-   * domain as of the last lookup — a prospect to check/outreach manually
-   * (Ahrefs traffic, direct contact), not a data gap to hide. Cleared back
-   * to false the moment a later lookup DOES find data for it. Never implies
-   * missing pricing fields on its own — a manually-added vendor has no
-   * pricing either but was never actually looked up.
-   */
-  linkDetectiveNotFound?: boolean;
   // Import-derived metrics (whatever the CSV said at import time):
   importDomainRating?: number;
   importTraffic?: number;
@@ -75,4 +66,35 @@ export interface LinkVendor {
   source: string;
   createdAt: number;
   updatedAt: number;
+}
+
+/**
+ * "Needs data" is deliberately NOT a stored flag — it's derived fresh from
+ * whatever fields are actually filled in, from ANY source (CSV row, live
+ * LinkDetective lookup, or an Ahrefs check). That means:
+ *   - a bare CSV row with only a domain name lands here with zero extra code
+ *   - a LinkDetective "not found" domain lands here (it's a bare row too)
+ *   - running an Ahrefs check on either one clears it the instant real data
+ *     lands, with no flag to remember to update
+ * A stored boolean would drift the moment data arrived through a DIFFERENT
+ * path than whichever one last set it — this can't drift because there's
+ * nothing to keep in sync.
+ */
+export function vendorNeedsData(v: LinkVendor): boolean {
+  return (
+    v.minPrice == null &&
+    v.avgPrice == null &&
+    v.medianPrice == null &&
+    v.sellersCount == null &&
+    v.refDomains == null &&
+    v.backlinksCount == null &&
+    v.keywordsCount == null &&
+    v.topTrafficCountry == null &&
+    v.dnsError == null &&
+    v.googleNews == null &&
+    v.importDomainRating == null &&
+    v.importTraffic == null &&
+    v.liveDomainRating == null &&
+    v.liveTraffic == null
+  );
 }

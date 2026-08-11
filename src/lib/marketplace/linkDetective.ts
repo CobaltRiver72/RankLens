@@ -133,11 +133,27 @@ export async function lookupDomains(domains: string[]): Promise<LinkDetectiveLoo
 export interface LinkDetectiveUpsertResult {
   added: number;
   updated: number;
-  /** Of `added`+`updated`, how many carry no LinkDetective pricing (notFound domains persisted as manual-outreach prospects, not just reported). */
+  /** Of the domains actually checked this round, how many came back with no LinkDetective pricing (persisted as bare prospect rows, not discarded). */
   noData: number;
   notFound: string[];
+  /** Already a vendor row (any source) — not sent to LinkDetective at all, to save quota. Zero unless `force` was left false. */
+  skipped: number;
+  /** How many domains were actually sent to LinkDetective this round (0 means the API wasn't called at all — every domain was already known). */
+  checked: number;
   quota: LinkDetectiveQuota | null;
   truncated: boolean;
+}
+
+export interface UpsertOptions {
+  /**
+   * Send EVERY domain to LinkDetective, including ones already in the
+   * marketplace (from a CSV import, a prior lookup, anything). Off by
+   * default: once a domain is in the database at all, it's treated as
+   * already-known and skipped to save quota — re-checking it is an
+   * explicit, deliberate choice, not something that happens automatically
+   * on every "Refresh" or "Look up domains" run.
+   */
+  force?: boolean;
 }
 
 /**
@@ -149,14 +165,27 @@ export interface LinkDetectiveUpsertResult {
  * since upsert already does the right thing in either direction.
  *
  * Domains LinkDetective can't price are NOT discarded — they're persisted as
- * bare prospect rows (linkDetectiveNotFound: true, no fabricated pricing) so
- * the agency can run its own Ahrefs traffic check and add contacts manually,
+ * bare prospect rows (no fabricated pricing; see vendorNeedsData() in
+ * types.ts for how they're surfaced as a "Needs data" section) so the
+ * agency can run its own Ahrefs traffic check and add contacts manually,
  * instead of losing the list the moment the page reloads.
  */
-export async function upsertVendorsFromLinkDetective(domains: string[]): Promise<LinkDetectiveUpsertResult> {
-  const resp = await lookupDomains(domains);
+export async function upsertVendorsFromLinkDetective(
+  domains: string[],
+  opts: UpsertOptions = {},
+): Promise<LinkDetectiveUpsertResult> {
   const existingRows = await db.linkVendor.toArray();
   const byDomain = new Map(existingRows.map((v) => [v.domain, v]));
+
+  const requested = [...new Set(domains.map(normalizeDomain).filter(Boolean))];
+  const toCheck = opts.force ? requested : requested.filter((d) => !byDomain.has(d));
+  const skipped = requested.length - toCheck.length;
+
+  if (toCheck.length === 0) {
+    return { added: 0, updated: 0, noData: 0, notFound: [], skipped, checked: 0, quota: null, truncated: false };
+  }
+
+  const resp = await lookupDomains(toCheck);
 
   const now = Date.now();
   const toAdd: LinkVendor[] = [];
@@ -182,7 +211,6 @@ export async function upsertVendorsFromLinkDetective(domains: string[]): Promise
         dnsError: r.flags?.dnsError ?? existing.dnsError,
         googleNews: r.flags?.googleNews ?? existing.googleNews,
         contacts,
-        linkDetectiveNotFound: false, // this lookup DID find it — clear any earlier not-found flag
         updatedAt: now,
       });
       updated += 1;
@@ -218,12 +246,10 @@ export async function upsertVendorsFromLinkDetective(domains: string[]): Promise
     if (!domain) continue;
     const existing = byDomain.get(domain);
     if (existing) {
-      // Already a vendor (e.g. from an earlier CSV import) — flag it, but
-      // never touch its pricing/contacts just because THIS lookup missed it.
-      if (!existing.linkDetectiveNotFound) {
-        await db.linkVendor.update(existing.id, { linkDetectiveNotFound: true, updatedAt: now });
-        updated += 1;
-      }
+      // Only reachable with force:true (an unforced run never sends an
+      // already-known domain to LinkDetective in the first place). Nothing
+      // to write — "needs data" is derived from the fields it already has,
+      // and a miss this round doesn't erase data from another source.
       noData += 1;
     } else {
       const vendor: LinkVendor = {
@@ -232,7 +258,6 @@ export async function upsertVendorsFromLinkDetective(domains: string[]): Promise
         contacts: [],
         status: "available",
         source: "lookup:linkdetective-not-found",
-        linkDetectiveNotFound: true,
         createdAt: now,
         updatedAt: now,
       };
@@ -244,5 +269,14 @@ export async function upsertVendorsFromLinkDetective(domains: string[]): Promise
 
   if (toAdd.length > 0) await db.linkVendor.bulkAdd(toAdd);
 
-  return { added: toAdd.length, updated, noData, notFound: resp.notFound, quota: resp.quota, truncated: !!resp.truncated };
+  return {
+    added: toAdd.length,
+    updated,
+    noData,
+    notFound: resp.notFound,
+    skipped,
+    checked: toCheck.length,
+    quota: resp.quota,
+    truncated: !!resp.truncated,
+  };
 }

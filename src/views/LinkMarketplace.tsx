@@ -12,7 +12,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Upload, Plus, Store, Search, RefreshCw, Loader2, ShieldCheck, ChevronRight, ChevronDown, X } from "lucide-react";
 import { db, uid } from "@/lib/db";
 import type { LinkVendor, VendorStatus } from "@/lib/marketplace/types";
-import { VENDOR_STATUS_LABEL } from "@/lib/marketplace/types";
+import { VENDOR_STATUS_LABEL, vendorNeedsData } from "@/lib/marketplace/types";
 import { importVendorCsv } from "@/lib/marketplace/importCsv";
 import { upsertVendorsFromLinkDetective, type LinkDetectiveQuota } from "@/lib/marketplace/linkDetective";
 import { downloadCsv, copyToClipboard } from "@/lib/export";
@@ -32,7 +32,15 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 
-const STATUS_CHIPS: Array<{ key: VendorStatus | "all"; label: string }> = [
+/**
+ * "Needs data" is a tab, not a toggle layered on top of the others — a
+ * vendor with no pricing/DR/traffic stays OUT of All/Available/Shortlisted/
+ * etc. entirely and only shows up here, so those tabs read as "vendors I
+ * actually have something on" and this one reads as "my to-research queue."
+ */
+type MarketplaceTab = VendorStatus | "all" | "needsData";
+
+const TABS: Array<{ key: MarketplaceTab; label: string }> = [
   { key: "all", label: "All" },
   { key: "available", label: VENDOR_STATUS_LABEL.available },
   { key: "shortlisted", label: VENDOR_STATUS_LABEL.shortlisted },
@@ -116,10 +124,10 @@ function truncatedWarning(truncated: boolean): string {
 /**
  * The full not-found list (not just a truncated preview) — parity with
  * LinkDetective's own "Download list" for unmatched domains. These domains
- * ARE persisted as bare vendor rows (linkDetectiveNotFound: true, no
- * fabricated pricing) so they're not lost the moment this banner is
- * dismissed — this is just the fast copy/export path for checking them on
- * another platform right after a run.
+ * ARE persisted as bare vendor rows (no fabricated pricing — they land in
+ * the "Needs data" section, see vendorNeedsData()) so they're not lost the
+ * moment this banner is dismissed — this is just the fast copy/export path
+ * for checking them on another platform right after a run.
  */
 function NotFoundBanner({ notFound }: { notFound: string[] }) {
   const [expanded, setExpanded] = React.useState(false);
@@ -210,15 +218,27 @@ function NotFoundBanner({ notFound }: { notFound: string[] }) {
   );
 }
 
-/** Paste a list of domains (one per line, or comma/space-separated) and upsert them from LinkDetective's live API — same code path as "Refresh", so a domain not yet in the marketplace gets added, one already here gets refreshed. */
+/**
+ * Paste a list of domains (one per line, or comma/space-separated) and
+ * upsert them from LinkDetective's live API — same code path as "Refresh",
+ * so a domain not yet in the marketplace gets added, one already here gets
+ * refreshed. `force` (shared with the toolbar's toggle) controls whether
+ * domains ALREADY in the marketplace get sent to LinkDetective at all —
+ * off by default to save quota, since re-asking about something we already
+ * have an answer for (found or not) is a deliberate choice, not automatic.
+ */
 function LookupDomainsDialog({
   open,
   onOpenChange,
   onDone,
+  force,
+  onForceChange,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   onDone: (msg: string, notFound: string[]) => void;
+  force: boolean;
+  onForceChange: (v: boolean) => void;
 }) {
   const [text, setText] = React.useState("");
   const [busy, setBusy] = React.useState(false);
@@ -243,11 +263,12 @@ function LookupDomainsDialog({
     setBusy(true);
     setError("");
     try {
-      const res = await upsertVendorsFromLinkDetective(domains);
+      const res = await upsertVendorsFromLinkDetective(domains, { force });
       onOpenChange(false);
       onDone(
         `${res.added} added, ${res.updated} updated` +
           (res.noData ? ` (${res.noData} with no LinkDetective pricing — see below)` : "") +
+          (res.skipped ? `, ${res.skipped} already known — skipped` : "") +
           `.${formatQuota(res.quota)}${truncatedWarning(res.truncated)}`,
         res.notFound,
       );
@@ -265,7 +286,7 @@ function LookupDomainsDialog({
           <DialogTitle>Look up domains on LinkDetective</DialogTitle>
           <DialogDescription>
             One domain per line (or comma-separated). New domains are added to the marketplace; ones already
-            here get their pricing, metrics, and seller contacts refreshed.
+            here are skipped to save quota unless "Force re-check" is on below.
           </DialogDescription>
         </DialogHeader>
         <textarea
@@ -275,6 +296,15 @@ function LookupDomainsDialog({
           rows={6}
           className="w-full resize-y rounded-md border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
         />
+        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+          <input
+            type="checkbox"
+            checked={force}
+            onChange={(e) => onForceChange(e.target.checked)}
+            className="h-3.5 w-3.5 rounded border-input"
+          />
+          Force re-check — also spend quota on domains already in the marketplace
+        </label>
         {error && <p className="text-xs text-destructive">{error}</p>}
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
@@ -292,10 +322,9 @@ function LookupDomainsDialog({
 
 export function LinkMarketplace() {
   const { filters, setFilter } = useAppState();
-  const saved = (filters.marketplace as { search?: string; status?: string; noDataOnly?: boolean } | undefined) ?? {};
+  const saved = (filters.marketplace as { search?: string; tab?: string } | undefined) ?? {};
   const [search, setSearch] = React.useState(saved.search ?? "");
-  const [statusFilter, setStatusFilter] = React.useState<VendorStatus | "all">((saved.status as VendorStatus) ?? "all");
-  const [noDataOnly, setNoDataOnly] = React.useState(!!saved.noDataOnly);
+  const [tab, setTab] = React.useState<MarketplaceTab>((saved.tab as MarketplaceTab) ?? "all");
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const [addOpen, setAddOpen] = React.useState(false);
@@ -309,6 +338,10 @@ export function LinkMarketplace() {
   const [lookupOpen, setLookupOpen] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
+  // Shared by both LinkDetective entry points (Refresh + the Look up dialog)
+  // — off by default so neither one automatically re-spends quota on a
+  // domain already in the database, whatever its source.
+  const [forceRecheck, setForceRecheck] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   const all = useLiveQuery(() => db.linkVendor.toArray(), []) ?? [];
@@ -318,16 +351,19 @@ export function LinkMarketplace() {
   const selected = React.useMemo(() => (selectedId ? (all.find((v) => v.id === selectedId) ?? null) : null), [all, selectedId]);
 
   React.useEffect(() => {
-    setFilter("marketplace", { search, status: statusFilter, noDataOnly });
-  }, [search, statusFilter, noDataOnly, setFilter]);
+    setFilter("marketplace", { search, tab });
+  }, [search, tab, setFilter]);
 
-  const noDataCount = React.useMemo(() => all.filter((v) => v.linkDetectiveNotFound).length, [all]);
+  const noDataCount = React.useMemo(() => all.filter(vendorNeedsData).length, [all]);
 
+  // "Needs data" is its own bucket: All/Available/Shortlisted/etc. only ever
+  // show vendors that AREN'T in it, so those tabs read as "things I actually
+  // have something on" — the needsData tab is the one place they're visible.
   const data = React.useMemo(() => {
-    let rows = statusFilter === "all" ? all : all.filter((v) => v.status === statusFilter);
-    if (noDataOnly) rows = rows.filter((v) => v.linkDetectiveNotFound);
-    return rows;
-  }, [all, statusFilter, noDataOnly]);
+    if (tab === "needsData") return all.filter(vendorNeedsData);
+    const known = all.filter((v) => !vendorNeedsData(v));
+    return tab === "all" ? known : known.filter((v) => v.status === tab);
+  }, [all, tab]);
 
   // Any operation running blocks starting another — the old independent
   // importing/refreshing/dialog-busy flags let a second operation resolve
@@ -355,18 +391,28 @@ export function LinkMarketplace() {
     }
   }
 
-  /** Refreshes whatever the status filter currently shows — filtering to "Available" first, say, lets the agency control how much LinkDetective quota one refresh spends. */
+  /**
+   * Refreshes whatever the status filter currently shows — filtering to
+   * "Available" first, say, lets the agency control how much LinkDetective
+   * quota one refresh spends. Without forceRecheck, this only actually
+   * calls the API for domains never checked before at all (everything else
+   * shown is already-known and gets skipped) — so a plain "Refresh" on a
+   * view that's entirely already-known domains does nothing and says so,
+   * by design.
+   */
   async function onRefreshFromLinkDetective() {
     if (data.length === 0) return;
     setRefreshing(true);
     setResult(null);
     try {
-      const res = await upsertVendorsFromLinkDetective(data.map((v) => v.domain));
+      const res = await upsertVendorsFromLinkDetective(data.map((v) => v.domain), { force: forceRecheck });
       setResult({
         msg:
-          `Refreshed ${res.updated} vendor(s)` +
-          (res.added ? `, added ${res.added} new` : "") +
+          (res.checked === 0
+            ? "Nothing to check — every vendor shown is already known"
+            : `Refreshed ${res.updated} vendor(s)${res.added ? `, added ${res.added} new` : ""}`) +
           (res.noData ? ` (${res.noData} with no LinkDetective pricing — see below)` : "") +
+          (res.skipped ? `, ${res.skipped} already known — skipped` : "") +
           `.${formatQuota(res.quota)}${truncatedWarning(res.truncated)}`,
         notFound: res.notFound,
       });
@@ -404,10 +450,14 @@ export function LinkMarketplace() {
             variant="outline"
             onClick={() => void onRefreshFromLinkDetective()}
             disabled={busy || data.length === 0}
-            title="Refresh pricing, metrics, and contacts for the vendors currently shown below from LinkDetective"
+            title={
+              forceRecheck
+                ? "Re-check every vendor shown below against LinkDetective, spending quota even on ones already known"
+                : "Check only vendors shown below never looked up before — already-known ones are skipped to save quota"
+            }
           >
             {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-            {refreshing ? "Refreshing…" : `Refresh${statusFilter !== "all" ? " filtered" : ""} from LinkDetective`}
+            {refreshing ? "Refreshing…" : `Refresh${tab !== "all" ? " filtered" : ""} from LinkDetective`}
           </Button>
           <Button onClick={() => setAddOpen(true)}>
             <Plus className="h-4 w-4" /> Add vendor
@@ -415,42 +465,50 @@ export function LinkMarketplace() {
         </div>
       </div>
 
+      <label className="flex w-fit items-center gap-2 text-xs text-muted-foreground" title="Applies to both 'Look up domains' and 'Refresh from LinkDetective'">
+        <input
+          type="checkbox"
+          checked={forceRecheck}
+          onChange={(e) => setForceRecheck(e.target.checked)}
+          className="h-3.5 w-3.5 rounded border-input"
+        />
+        Force re-check — also spend quota on domains already in the marketplace
+      </label>
+
       {result?.msg && (
         <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">{result.msg}</div>
       )}
       <NotFoundBanner notFound={result?.notFound ?? []} />
 
       <div className="flex flex-wrap items-center gap-1.5">
-        {STATUS_CHIPS.map((c) => (
+        {TABS.map((t) => (
           <button
-            key={c.key}
+            key={t.key}
             type="button"
-            onClick={() => setStatusFilter(c.key)}
+            onClick={() => setTab(t.key)}
             className={
               "rounded-full border px-3 py-1 text-xs font-medium transition-colors " +
-              (statusFilter === c.key
+              (tab === t.key
                 ? "border-primary bg-primary text-primary-foreground"
                 : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground")
             }
           >
-            {c.label}
+            {t.label}
           </button>
         ))}
-        {noDataCount > 0 && (
-          <button
-            type="button"
-            onClick={() => setNoDataOnly((v) => !v)}
-            title="Vendors LinkDetective had no pricing for — added as prospects to check on Ahrefs and outreach manually"
-            className={
-              "ml-1 rounded-full border px-3 py-1 text-xs font-medium transition-colors " +
-              (noDataOnly
-                ? "border-amber-400 bg-amber-100 text-amber-800"
-                : "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100")
-            }
-          >
-            Needs data ({noDataCount})
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => setTab("needsData")}
+          title="No pricing, DR, or traffic on file — hidden from every other tab until you research and update them"
+          className={
+            "ml-1 rounded-full border px-3 py-1 text-xs font-medium transition-colors " +
+            (tab === "needsData"
+              ? "border-amber-400 bg-amber-100 text-amber-800"
+              : "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100")
+          }
+        >
+          Needs data ({noDataCount})
+        </button>
       </div>
 
       <div className="min-h-0 flex-1">
@@ -476,6 +534,8 @@ export function LinkMarketplace() {
         open={lookupOpen}
         onOpenChange={setLookupOpen}
         onDone={(msg, notFound) => setResult({ msg, notFound })}
+        force={forceRecheck}
+        onForceChange={setForceRecheck}
       />
       <VerifySettings open={settingsOpen} onOpenChange={setSettingsOpen} />
       <AddVendorDialog

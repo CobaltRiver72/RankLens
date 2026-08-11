@@ -10,7 +10,7 @@ import * as React from "react";
 import { ExternalLink, Loader2, Plus, Trash2 } from "lucide-react";
 import { db, uid } from "@/lib/db";
 import type { LinkVendor, VendorStatus } from "@/lib/marketplace/types";
-import { VENDOR_STATUS_LABEL } from "@/lib/marketplace/types";
+import { VENDOR_STATUS_LABEL, vendorNeedsData } from "@/lib/marketplace/types";
 import { checkVendorDrFree, checkVendorTraffic, UNITS_PER_TRAFFIC_CALL } from "@/lib/marketplace/vendorMetrics";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
@@ -248,9 +248,10 @@ export function VendorDetailSheet({
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
             Added {new Date(vendor.createdAt).toLocaleDateString()} · {vendor.source}
           </p>
-          {vendor.linkDetectiveNotFound && (
+          {vendorNeedsData(vendor) && (
             <p className="mt-1.5 text-xs font-medium text-amber-700">
-              LinkDetective has no pricing for this domain — check Ahrefs traffic below and add contacts manually.
+              No pricing, DR, or traffic on file for this domain yet — check Ahrefs traffic below and add contacts
+              manually.
             </p>
           )}
         </div>
