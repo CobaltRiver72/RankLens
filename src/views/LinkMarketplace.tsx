@@ -9,12 +9,13 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Upload, Plus, Store, Search, RefreshCw, Loader2, ShieldCheck } from "lucide-react";
+import { Upload, Plus, Store, Search, RefreshCw, Loader2, ShieldCheck, ChevronRight, ChevronDown, X } from "lucide-react";
 import { db, uid } from "@/lib/db";
 import type { LinkVendor, VendorStatus } from "@/lib/marketplace/types";
 import { VENDOR_STATUS_LABEL } from "@/lib/marketplace/types";
 import { importVendorCsv } from "@/lib/marketplace/importCsv";
 import { upsertVendorsFromLinkDetective, type LinkDetectiveQuota } from "@/lib/marketplace/linkDetective";
+import { downloadCsv, copyToClipboard } from "@/lib/export";
 import { useAppState } from "@/store/appState";
 import { DataTable } from "@/components/DataTable";
 import { vendorColumns } from "@/views/marketplace/columns";
@@ -112,6 +113,100 @@ function truncatedWarning(truncated: boolean): string {
   return truncated ? " ⚠️ LinkDetective marked this response truncated — not everything you asked for was returned; try a smaller batch." : "";
 }
 
+/**
+ * The full not-found list (not just a truncated preview) — parity with
+ * LinkDetective's own "Download list" for unmatched domains. A domain
+ * landing here was never added/updated in the marketplace at all; this is
+ * the only place it's visible, so don't bury it in a one-line message.
+ */
+function NotFoundBanner({ notFound }: { notFound: string[] }) {
+  const [expanded, setExpanded] = React.useState(false);
+  const [copied, setCopied] = React.useState(false);
+  const [dismissed, setDismissed] = React.useState(false);
+  const listId = React.useId();
+
+  // A fresh not-found list (from a new run) un-dismisses and re-collapses —
+  // otherwise a dismissal from a PREVIOUS run would silently hide this one.
+  React.useEffect(() => {
+    setDismissed(false);
+    setExpanded(false);
+  }, [notFound]);
+
+  if (notFound.length === 0 || dismissed) return null;
+
+  async function onCopy() {
+    if (await copyToClipboard(notFound.join("\n"))) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+  }
+
+  return (
+    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          aria-controls={listId}
+          className="flex min-w-0 items-center gap-1 font-medium text-amber-800 hover:underline"
+        >
+          {expanded ? (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          )}
+          <span className="truncate">
+            {notFound.length} domain{notFound.length === 1 ? "" : "s"} not found on LinkDetective — not added
+          </span>
+        </button>
+        <div className="flex shrink-0 items-center gap-3">
+          <button
+            type="button"
+            onClick={() => void onCopy()}
+            aria-live="polite"
+            className="rounded border border-amber-300 px-2 py-1 text-amber-800 hover:bg-amber-100"
+          >
+            {copied ? "Copied!" : "Copy list"}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              downloadCsv(
+                "linkdetective-not-found",
+                [{ key: "domain", label: "domain", value: (d: string) => d }],
+                notFound,
+              )
+            }
+            className="rounded border border-amber-300 px-2 py-1 text-amber-800 hover:bg-amber-100"
+          >
+            Download .csv
+          </button>
+          <button
+            type="button"
+            onClick={() => setDismissed(true)}
+            title="Dismiss"
+            aria-label="Dismiss"
+            className="text-amber-700 hover:text-amber-900"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+      {expanded && (
+        <div
+          id={listId}
+          role="region"
+          aria-label={`${notFound.length} domains not found on LinkDetective`}
+          className="mt-2 max-h-40 overflow-auto whitespace-pre-line rounded border border-amber-200 bg-white p-2 font-mono text-[11px] text-muted-foreground"
+        >
+          {notFound.join("\n")}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Paste a list of domains (one per line, or comma/space-separated) and upsert them from LinkDetective's live API — same code path as "Refresh", so a domain not yet in the marketplace gets added, one already here gets refreshed. */
 function LookupDomainsDialog({
   open,
@@ -120,7 +215,7 @@ function LookupDomainsDialog({
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
-  onDone: (msg: string) => void;
+  onDone: (msg: string, notFound: string[]) => void;
 }) {
   const [text, setText] = React.useState("");
   const [busy, setBusy] = React.useState(false);
@@ -149,8 +244,9 @@ function LookupDomainsDialog({
       onOpenChange(false);
       onDone(
         `${res.added} added, ${res.updated} updated` +
-          (res.notFound.length ? `, ${res.notFound.length} not found (${res.notFound.slice(0, 5).join(", ")}${res.notFound.length > 5 ? "…" : ""})` : "") +
+          (res.notFound.length ? `, ${res.notFound.length} not found (see below)` : "") +
           `.${formatQuota(res.quota)}${truncatedWarning(res.truncated)}`,
+        res.notFound,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -199,7 +295,12 @@ export function LinkMarketplace() {
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const [addOpen, setAddOpen] = React.useState(false);
-  const [importMsg, setImportMsg] = React.useState("");
+  // One atomic object, not two separate setState calls — a message and its
+  // not-found list must never be settable independently (that's exactly how
+  // one operation's result clobbered another's list in review: message from
+  // op A landing over a stale list from op B). Every write below sets both
+  // fields together, always.
+  const [result, setResult] = React.useState<{ msg: string; notFound: string[] } | null>(null);
   const [importing, setImporting] = React.useState(false);
   const [lookupOpen, setLookupOpen] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
@@ -221,19 +322,27 @@ export function LinkMarketplace() {
     [all, statusFilter],
   );
 
+  // Any operation running blocks starting another — the old independent
+  // importing/refreshing/dialog-busy flags let a second operation resolve
+  // in between a first one's start and finish, clobbering its message while
+  // leaving its (unrelated) not-found list behind. One shared flag closes
+  // that window rather than patching each result handler individually.
+  const busy = importing || refreshing;
+
   async function onImportFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = ""; // allow re-selecting the same file later
     if (!file) return;
     setImporting(true);
-    setImportMsg("");
+    setResult(null);
     try {
       const res = await importVendorCsv(file);
-      setImportMsg(
-        `${res.added} added, ${res.updated} updated${res.skipped ? `, ${res.skipped} row(s) skipped (no domain)` : ""}.`,
-      );
+      setResult({
+        msg: `${res.added} added, ${res.updated} updated${res.skipped ? `, ${res.skipped} row(s) skipped (no domain)` : ""}.`,
+        notFound: [],
+      });
     } catch (err) {
-      setImportMsg(`Import failed: ${err instanceof Error ? err.message : String(err)}`);
+      setResult({ msg: `Import failed: ${err instanceof Error ? err.message : String(err)}`, notFound: [] });
     } finally {
       setImporting(false);
     }
@@ -243,17 +352,19 @@ export function LinkMarketplace() {
   async function onRefreshFromLinkDetective() {
     if (data.length === 0) return;
     setRefreshing(true);
-    setImportMsg("");
+    setResult(null);
     try {
       const res = await upsertVendorsFromLinkDetective(data.map((v) => v.domain));
-      setImportMsg(
-        `Refreshed ${res.updated} vendor(s)` +
+      setResult({
+        msg:
+          `Refreshed ${res.updated} vendor(s)` +
           (res.added ? `, added ${res.added} new` : "") +
-          (res.notFound.length ? `, ${res.notFound.length} not found on LinkDetective` : "") +
+          (res.notFound.length ? `, ${res.notFound.length} not found on LinkDetective (see below)` : "") +
           `.${formatQuota(res.quota)}${truncatedWarning(res.truncated)}`,
-      );
+        notFound: res.notFound,
+      });
     } catch (err) {
-      setImportMsg(`Refresh failed: ${err instanceof Error ? err.message : String(err)}`);
+      setResult({ msg: `Refresh failed: ${err instanceof Error ? err.message : String(err)}`, notFound: [] });
     } finally {
       setRefreshing(false);
     }
@@ -276,16 +387,16 @@ export function LinkMarketplace() {
             <ShieldCheck className="h-4 w-4" />
           </Button>
           <input ref={fileInputRef} type="file" accept=".csv" className="hidden" onChange={(e) => void onImportFile(e)} />
-          <Button variant="outline" onClick={() => fileInputRef.current?.click()} disabled={importing}>
+          <Button variant="outline" onClick={() => fileInputRef.current?.click()} disabled={busy}>
             <Upload className="h-4 w-4" /> {importing ? "Importing…" : "Import CSV"}
           </Button>
-          <Button variant="outline" onClick={() => setLookupOpen(true)}>
+          <Button variant="outline" onClick={() => setLookupOpen(true)} disabled={busy}>
             <Search className="h-4 w-4" /> Look up domains
           </Button>
           <Button
             variant="outline"
             onClick={() => void onRefreshFromLinkDetective()}
-            disabled={refreshing || data.length === 0}
+            disabled={busy || data.length === 0}
             title="Refresh pricing, metrics, and contacts for the vendors currently shown below from LinkDetective"
           >
             {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
@@ -297,9 +408,10 @@ export function LinkMarketplace() {
         </div>
       </div>
 
-      {importMsg && (
-        <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">{importMsg}</div>
+      {result?.msg && (
+        <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">{result.msg}</div>
       )}
+      <NotFoundBanner notFound={result?.notFound ?? []} />
 
       <div className="flex flex-wrap items-center gap-1.5">
         {STATUS_CHIPS.map((c) => (
@@ -338,7 +450,11 @@ export function LinkMarketplace() {
       </div>
 
       <VendorDetailSheet open={sheetOpen} onOpenChange={setSheetOpen} vendor={selected} />
-      <LookupDomainsDialog open={lookupOpen} onOpenChange={setLookupOpen} onDone={setImportMsg} />
+      <LookupDomainsDialog
+        open={lookupOpen}
+        onOpenChange={setLookupOpen}
+        onDone={(msg, notFound) => setResult({ msg, notFound })}
+      />
       <VerifySettings open={settingsOpen} onOpenChange={setSettingsOpen} />
       <AddVendorDialog
         open={addOpen}
