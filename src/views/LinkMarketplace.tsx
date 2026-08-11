@@ -9,11 +9,12 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Upload, Plus, Store, Search, RefreshCw, Loader2, ShieldCheck, ChevronRight, ChevronDown, X } from "lucide-react";
+import { Upload, Plus, Store, Search, RefreshCw, Loader2, ShieldCheck, ChevronRight, ChevronDown, X, FileSpreadsheet } from "lucide-react";
 import { db, uid } from "@/lib/db";
 import type { LinkVendor, VendorStatus } from "@/lib/marketplace/types";
 import { VENDOR_STATUS_LABEL, vendorNeedsData } from "@/lib/marketplace/types";
 import { importVendorCsv } from "@/lib/marketplace/importCsv";
+import { importAhrefsMetricsCsv } from "@/lib/marketplace/importAhrefsMetrics";
 import { upsertVendorsFromLinkDetective, type LinkDetectiveQuota } from "@/lib/marketplace/linkDetective";
 import { downloadCsv, copyToClipboard } from "@/lib/export";
 import { useAppState } from "@/store/appState";
@@ -129,7 +130,14 @@ function truncatedWarning(truncated: boolean): string {
  * moment this banner is dismissed — this is just the fast copy/export path
  * for checking them on another platform right after a run.
  */
-function NotFoundBanner({ notFound }: { notFound: string[] }) {
+function NotFoundBanner({
+  notFound,
+  label = "had no LinkDetective pricing — added as prospects to check manually",
+}: {
+  notFound: string[];
+  /** The tail of the toggle summary, right after "N domain(s) " — defaults to the original LinkDetective-lookup wording so that call site is untouched. */
+  label?: string;
+}) {
   const [expanded, setExpanded] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
   const [dismissed, setDismissed] = React.useState(false);
@@ -167,8 +175,7 @@ function NotFoundBanner({ notFound }: { notFound: string[] }) {
             <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           )}
           <span className="truncate">
-            {notFound.length} domain{notFound.length === 1 ? "" : "s"} had no LinkDetective pricing — added as
-            prospects to check manually
+            {notFound.length} domain{notFound.length === 1 ? "" : "s"} {label}
           </span>
         </button>
         <div className="flex shrink-0 items-center gap-3">
@@ -333,8 +340,22 @@ export function LinkMarketplace() {
   // one operation's result clobbered another's list in review: message from
   // op A landing over a stale list from op B). Every write below sets both
   // fields together, always.
-  const [result, setResult] = React.useState<{ msg: string; notFound: string[] } | null>(null);
+  // `notFoundLabel` rides along on the same atomic object so the one shared
+  // NotFoundBanner render below can show the right copy for whichever
+  // operation produced this list — undefined for the LinkDetective-sourced
+  // ops (the banner's own default wording), a marketplace-specific label for
+  // the Ahrefs metrics import below.
+  const [result, setResult] = React.useState<{ msg: string; notFound: string[]; notFoundLabel?: string } | null>(
+    null,
+  );
   const [importing, setImporting] = React.useState(false);
+  // Which import is behind the shared `importing` busy flag, purely for
+  // button LABEL text — CSV import and Ahrefs metrics import both gate on
+  // `importing` (see busy below) so the OTHER button also disables during
+  // either, but reusing that one boolean for both labels made them read
+  // "Importing…" simultaneously with no way to tell which is actually
+  // running. This tracks that without adding a second busy flag.
+  const [activeImport, setActiveImport] = React.useState<"csv" | "ahrefs" | null>(null);
   const [lookupOpen, setLookupOpen] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
@@ -343,6 +364,7 @@ export function LinkMarketplace() {
   // domain already in the database, whatever its source.
   const [forceRecheck, setForceRecheck] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const ahrefsFileInputRef = React.useRef<HTMLInputElement>(null);
 
   const all = useLiveQuery(() => db.linkVendor.toArray(), []) ?? [];
 
@@ -377,6 +399,7 @@ export function LinkMarketplace() {
     e.target.value = ""; // allow re-selecting the same file later
     if (!file) return;
     setImporting(true);
+    setActiveImport("csv");
     setResult(null);
     try {
       const res = await importVendorCsv(file);
@@ -388,6 +411,44 @@ export function LinkMarketplace() {
       setResult({ msg: `Import failed: ${err instanceof Error ? err.message : String(err)}`, notFound: [] });
     } finally {
       setImporting(false);
+      setActiveImport(null);
+    }
+  }
+
+  /**
+   * Ahrefs report exports (Referring domains, Best by links, etc.) — reuses
+   * `importing` (not a new flag) so this shares the same busy gate as the
+   * LinkDetective CSV import. Deliberately match-only: a domain from the
+   * sheet that isn't already a vendor here is reported in notInMarketplace
+   * and otherwise dropped — see importAhrefsMetrics.ts for why it never
+   * adds a row.
+   */
+  async function onImportAhrefsMetricsFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // allow re-selecting the same file later
+    if (!file) return;
+    setImporting(true);
+    setActiveImport("ahrefs");
+    setResult(null);
+    try {
+      const text = await file.text();
+      const res = await importAhrefsMetricsCsv(text);
+      setResult({
+        msg:
+          `${res.matched} of ${res.totalRows} row(s) matched an existing vendor, ${res.updated} updated` +
+          (res.notInMarketplace.length
+            ? `, ${res.notInMarketplace.length} domain(s) from this sheet aren't in your marketplace yet — skipped, not added`
+            : "") +
+          (res.invalidRows ? `, ${res.invalidRows} row(s) skipped (no domain)` : "") +
+          ".",
+        notFound: res.notInMarketplace,
+        notFoundLabel: "from this sheet aren't in your marketplace yet — skipped, not added",
+      });
+    } catch (err) {
+      setResult({ msg: `Import failed: ${err instanceof Error ? err.message : String(err)}`, notFound: [] });
+    } finally {
+      setImporting(false);
+      setActiveImport(null);
     }
   }
 
@@ -441,7 +502,22 @@ export function LinkMarketplace() {
           </Button>
           <input ref={fileInputRef} type="file" accept=".csv" className="hidden" onChange={(e) => void onImportFile(e)} />
           <Button variant="outline" onClick={() => fileInputRef.current?.click()} disabled={busy}>
-            <Upload className="h-4 w-4" /> {importing ? "Importing…" : "Import CSV"}
+            <Upload className="h-4 w-4" /> {activeImport === "csv" ? "Importing…" : "Import CSV"}
+          </Button>
+          <input
+            ref={ahrefsFileInputRef}
+            type="file"
+            accept=".csv"
+            className="hidden"
+            onChange={(e) => void onImportAhrefsMetricsFile(e)}
+          />
+          <Button
+            variant="outline"
+            onClick={() => ahrefsFileInputRef.current?.click()}
+            disabled={busy}
+            title="Match an Ahrefs report export (Referring domains, Best by links, etc.) against vendors already in the marketplace and top up their DR/Traffic — never adds new vendors"
+          >
+            <FileSpreadsheet className="h-4 w-4" /> {activeImport === "ahrefs" ? "Importing…" : "Import Ahrefs metrics"}
           </Button>
           <Button variant="outline" onClick={() => setLookupOpen(true)} disabled={busy}>
             <Search className="h-4 w-4" /> Look up domains
@@ -478,7 +554,7 @@ export function LinkMarketplace() {
       {result?.msg && (
         <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">{result.msg}</div>
       )}
-      <NotFoundBanner notFound={result?.notFound ?? []} />
+      <NotFoundBanner notFound={result?.notFound ?? []} label={result?.notFoundLabel} />
 
       <div className="flex flex-wrap items-center gap-1.5">
         {TABS.map((t) => (

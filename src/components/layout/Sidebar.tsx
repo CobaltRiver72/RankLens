@@ -56,13 +56,19 @@ function SyncStatus() {
     synced: { label: "Synced to folder", dot: "bg-emerald-500" },
     saving: { label: "Saving…", dot: "bg-amber-500 animate-pulse" },
     loading: { label: "Syncing…", dot: "bg-primary animate-pulse" },
+    // Deliberately loud, not silently swallowed — a save/pull failure used
+    // to still report "Synced to folder" here, which meant a real problem
+    // (disk full, folder unreachable, …) could hide behind a green dot
+    // indefinitely. This is the one status that keeps retrying on its own.
+    error: { label: "Backup failed — retrying…", dot: "bg-red-500 animate-pulse" },
   };
   const { label, dot } = cfg[status];
+  const title =
+    status === "error"
+      ? "The local folder backup couldn't save or load just now — retrying automatically. Your data in this browser is safe; it just isn't mirrored to disk yet."
+      : "Your data is mirrored to a local folder and shared across every browser that opens this app.";
   return (
-    <div
-      className="mt-3 flex items-center gap-1.5 px-1 text-[11px] text-muted-foreground"
-      title="Your data is mirrored to a local folder and shared across every browser that opens this app."
-    >
+    <div className="mt-3 flex items-center gap-1.5 px-1 text-[11px] text-muted-foreground" title={title}>
       <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />
       {label}
     </div>
