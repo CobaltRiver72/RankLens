@@ -45,16 +45,26 @@ export const vendorColumns: ColumnDef<LinkVendor, unknown>[] = [
     cell: ({ row }) => {
       const v = row.original;
       return (
-        <a
-          href={hrefOf(v.domain)}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(e) => e.stopPropagation()}
-          className="inline-flex min-w-0 items-center gap-1 text-primary hover:underline"
-        >
-          <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{v.domain}</span>
-        </a>
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          <a
+            href={hrefOf(v.domain)}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="inline-flex min-w-0 items-center gap-1 text-primary hover:underline"
+          >
+            <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{v.domain}</span>
+          </a>
+          {v.linkDetectiveNotFound && (
+            <span
+              title="LinkDetective had no pricing for this domain — check Ahrefs/outreach manually"
+              className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700"
+            >
+              needs data
+            </span>
+          )}
+        </span>
       );
     },
   },

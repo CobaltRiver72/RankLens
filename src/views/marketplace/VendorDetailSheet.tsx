@@ -248,6 +248,11 @@ export function VendorDetailSheet({
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
             Added {new Date(vendor.createdAt).toLocaleDateString()} · {vendor.source}
           </p>
+          {vendor.linkDetectiveNotFound && (
+            <p className="mt-1.5 text-xs font-medium text-amber-700">
+              LinkDetective has no pricing for this domain — check Ahrefs traffic below and add contacts manually.
+            </p>
+          )}
         </div>
         <div className="min-h-0 flex-1 overflow-auto scrollbar-thin py-1">
           <Section title="Status">

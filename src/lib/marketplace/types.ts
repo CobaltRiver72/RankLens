@@ -48,6 +48,15 @@ export interface LinkVendor {
   /** LinkDetective-only quality/authority flags — worth a warning (dnsError) or a callout (googleNews) in the UI, not just discarded. */
   dnsError?: boolean;
   googleNews?: boolean;
+  /**
+   * True when LinkDetective had no priced, contactable seller for this
+   * domain as of the last lookup — a prospect to check/outreach manually
+   * (Ahrefs traffic, direct contact), not a data gap to hide. Cleared back
+   * to false the moment a later lookup DOES find data for it. Never implies
+   * missing pricing fields on its own — a manually-added vendor has no
+   * pricing either but was never actually looked up.
+   */
+  linkDetectiveNotFound?: boolean;
   // Import-derived metrics (whatever the CSV said at import time):
   importDomainRating?: number;
   importTraffic?: number;

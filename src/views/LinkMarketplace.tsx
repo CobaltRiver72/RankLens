@@ -115,9 +115,11 @@ function truncatedWarning(truncated: boolean): string {
 
 /**
  * The full not-found list (not just a truncated preview) — parity with
- * LinkDetective's own "Download list" for unmatched domains. A domain
- * landing here was never added/updated in the marketplace at all; this is
- * the only place it's visible, so don't bury it in a one-line message.
+ * LinkDetective's own "Download list" for unmatched domains. These domains
+ * ARE persisted as bare vendor rows (linkDetectiveNotFound: true, no
+ * fabricated pricing) so they're not lost the moment this banner is
+ * dismissed — this is just the fast copy/export path for checking them on
+ * another platform right after a run.
  */
 function NotFoundBanner({ notFound }: { notFound: string[] }) {
   const [expanded, setExpanded] = React.useState(false);
@@ -157,7 +159,8 @@ function NotFoundBanner({ notFound }: { notFound: string[] }) {
             <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           )}
           <span className="truncate">
-            {notFound.length} domain{notFound.length === 1 ? "" : "s"} not found on LinkDetective — not added
+            {notFound.length} domain{notFound.length === 1 ? "" : "s"} had no LinkDetective pricing — added as
+            prospects to check manually
           </span>
         </button>
         <div className="flex shrink-0 items-center gap-3">
@@ -244,7 +247,7 @@ function LookupDomainsDialog({
       onOpenChange(false);
       onDone(
         `${res.added} added, ${res.updated} updated` +
-          (res.notFound.length ? `, ${res.notFound.length} not found (see below)` : "") +
+          (res.noData ? ` (${res.noData} with no LinkDetective pricing — see below)` : "") +
           `.${formatQuota(res.quota)}${truncatedWarning(res.truncated)}`,
         res.notFound,
       );
@@ -289,9 +292,10 @@ function LookupDomainsDialog({
 
 export function LinkMarketplace() {
   const { filters, setFilter } = useAppState();
-  const saved = (filters.marketplace as { search?: string; status?: string } | undefined) ?? {};
+  const saved = (filters.marketplace as { search?: string; status?: string; noDataOnly?: boolean } | undefined) ?? {};
   const [search, setSearch] = React.useState(saved.search ?? "");
   const [statusFilter, setStatusFilter] = React.useState<VendorStatus | "all">((saved.status as VendorStatus) ?? "all");
+  const [noDataOnly, setNoDataOnly] = React.useState(!!saved.noDataOnly);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const [addOpen, setAddOpen] = React.useState(false);
@@ -314,13 +318,16 @@ export function LinkMarketplace() {
   const selected = React.useMemo(() => (selectedId ? (all.find((v) => v.id === selectedId) ?? null) : null), [all, selectedId]);
 
   React.useEffect(() => {
-    setFilter("marketplace", { search, status: statusFilter });
-  }, [search, statusFilter, setFilter]);
+    setFilter("marketplace", { search, status: statusFilter, noDataOnly });
+  }, [search, statusFilter, noDataOnly, setFilter]);
 
-  const data = React.useMemo(
-    () => (statusFilter === "all" ? all : all.filter((v) => v.status === statusFilter)),
-    [all, statusFilter],
-  );
+  const noDataCount = React.useMemo(() => all.filter((v) => v.linkDetectiveNotFound).length, [all]);
+
+  const data = React.useMemo(() => {
+    let rows = statusFilter === "all" ? all : all.filter((v) => v.status === statusFilter);
+    if (noDataOnly) rows = rows.filter((v) => v.linkDetectiveNotFound);
+    return rows;
+  }, [all, statusFilter, noDataOnly]);
 
   // Any operation running blocks starting another — the old independent
   // importing/refreshing/dialog-busy flags let a second operation resolve
@@ -359,7 +366,7 @@ export function LinkMarketplace() {
         msg:
           `Refreshed ${res.updated} vendor(s)` +
           (res.added ? `, added ${res.added} new` : "") +
-          (res.notFound.length ? `, ${res.notFound.length} not found on LinkDetective (see below)` : "") +
+          (res.noData ? ` (${res.noData} with no LinkDetective pricing — see below)` : "") +
           `.${formatQuota(res.quota)}${truncatedWarning(res.truncated)}`,
         notFound: res.notFound,
       });
@@ -429,6 +436,21 @@ export function LinkMarketplace() {
             {c.label}
           </button>
         ))}
+        {noDataCount > 0 && (
+          <button
+            type="button"
+            onClick={() => setNoDataOnly((v) => !v)}
+            title="Vendors LinkDetective had no pricing for — added as prospects to check on Ahrefs and outreach manually"
+            className={
+              "ml-1 rounded-full border px-3 py-1 text-xs font-medium transition-colors " +
+              (noDataOnly
+                ? "border-amber-400 bg-amber-100 text-amber-800"
+                : "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100")
+            }
+          >
+            Needs data ({noDataCount})
+          </button>
+        )}
       </div>
 
       <div className="min-h-0 flex-1">

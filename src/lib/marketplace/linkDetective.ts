@@ -133,6 +133,8 @@ export async function lookupDomains(domains: string[]): Promise<LinkDetectiveLoo
 export interface LinkDetectiveUpsertResult {
   added: number;
   updated: number;
+  /** Of `added`+`updated`, how many carry no LinkDetective pricing (notFound domains persisted as manual-outreach prospects, not just reported). */
+  noData: number;
   notFound: string[];
   quota: LinkDetectiveQuota | null;
   truncated: boolean;
@@ -145,6 +147,11 @@ export interface LinkDetectiveUpsertResult {
  * Used for BOTH "Refresh from LinkDetective" (pass existing vendors' domains)
  * and "Look up domains" (pass a pasted list of new ones) — same code path,
  * since upsert already does the right thing in either direction.
+ *
+ * Domains LinkDetective can't price are NOT discarded — they're persisted as
+ * bare prospect rows (linkDetectiveNotFound: true, no fabricated pricing) so
+ * the agency can run its own Ahrefs traffic check and add contacts manually,
+ * instead of losing the list the moment the page reloads.
  */
 export async function upsertVendorsFromLinkDetective(domains: string[]): Promise<LinkDetectiveUpsertResult> {
   const resp = await lookupDomains(domains);
@@ -154,6 +161,7 @@ export async function upsertVendorsFromLinkDetective(domains: string[]): Promise
   const now = Date.now();
   const toAdd: LinkVendor[] = [];
   let updated = 0;
+  let noData = 0;
 
   for (const r of resp.results) {
     const domain = normalizeDomain(r.domain);
@@ -174,6 +182,7 @@ export async function upsertVendorsFromLinkDetective(domains: string[]): Promise
         dnsError: r.flags?.dnsError ?? existing.dnsError,
         googleNews: r.flags?.googleNews ?? existing.googleNews,
         contacts,
+        linkDetectiveNotFound: false, // this lookup DID find it — clear any earlier not-found flag
         updatedAt: now,
       });
       updated += 1;
@@ -203,7 +212,37 @@ export async function upsertVendorsFromLinkDetective(domains: string[]): Promise
       byDomain.set(domain, vendor); // guards a duplicate domain within one pasted list
     }
   }
+
+  for (const raw of resp.notFound) {
+    const domain = normalizeDomain(raw);
+    if (!domain) continue;
+    const existing = byDomain.get(domain);
+    if (existing) {
+      // Already a vendor (e.g. from an earlier CSV import) — flag it, but
+      // never touch its pricing/contacts just because THIS lookup missed it.
+      if (!existing.linkDetectiveNotFound) {
+        await db.linkVendor.update(existing.id, { linkDetectiveNotFound: true, updatedAt: now });
+        updated += 1;
+      }
+      noData += 1;
+    } else {
+      const vendor: LinkVendor = {
+        id: uid(),
+        domain,
+        contacts: [],
+        status: "available",
+        source: "lookup:linkdetective-not-found",
+        linkDetectiveNotFound: true,
+        createdAt: now,
+        updatedAt: now,
+      };
+      toAdd.push(vendor);
+      byDomain.set(domain, vendor);
+      noData += 1;
+    }
+  }
+
   if (toAdd.length > 0) await db.linkVendor.bulkAdd(toAdd);
 
-  return { added: toAdd.length, updated, notFound: resp.notFound, quota: resp.quota, truncated: !!resp.truncated };
+  return { added: toAdd.length, updated, noData, notFound: resp.notFound, quota: resp.quota, truncated: !!resp.truncated };
 }
