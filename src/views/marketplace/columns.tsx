@@ -172,6 +172,26 @@ export const vendorColumns: ColumnDef<LinkVendor, unknown>[] = [
     cell: ({ row }) => fmtNum(row.original.contacts.length),
   },
   {
+    // Logged from a filename via "Log backlink scans" — see backlinkScanLog.ts.
+    // Independent of pricing/DR/traffic: a vendor can be fully priced and
+    // never have had its own backlink profile pulled, or the reverse.
+    id: "lastBacklinkScan",
+    accessorFn: (v) => v.lastBacklinkScanAt ?? null,
+    header: "Last backlink scan",
+    size: 140,
+    sortUndefined: "last",
+    meta: { label: "Last backlink scan", align: "right" } satisfies ColumnMetaRL,
+    cell: ({ row }) => {
+      const ms = row.original.lastBacklinkScanAt;
+      if (ms == null) return <span className="text-muted-foreground">—</span>;
+      return (
+        <span title={row.original.lastBacklinkScanFile} className="tabular-nums">
+          {new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}
+        </span>
+      );
+    },
+  },
+  {
     id: "notes",
     accessorFn: (v) => v.notes ?? "",
     header: "Notes",

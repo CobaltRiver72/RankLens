@@ -280,6 +280,13 @@ export function VendorDetailSheet({
           </Section>
 
           <Section title="Link profile (from import)">
+            <Field label="Last backlink scan">
+              {vendor.lastBacklinkScanAt != null ? (
+                <span title={vendor.lastBacklinkScanFile}>{checkedAtLabel(vendor.lastBacklinkScanAt)}</span>
+              ) : (
+                <span className="text-muted-foreground">Not logged yet</span>
+              )}
+            </Field>
             <Field label="Ref. domains">{num(vendor.refDomains)}</Field>
             <Field label="Backlinks">{num(vendor.backlinksCount)}</Field>
             <Field label="Keywords">{num(vendor.keywordsCount)}</Field>

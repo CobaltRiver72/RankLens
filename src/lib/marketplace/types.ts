@@ -59,6 +59,17 @@ export interface LinkVendor {
   liveDrCheckedAt?: number;
   liveTraffic?: number;
   liveTrafficCheckedAt?: number;
+  /**
+   * When you last pulled a full Ahrefs backlink-profile export (Referring
+   * domains, etc.) for THIS domain as the target — logged from the filename
+   * of an Ahrefs export you already downloaded, via
+   * backlinkScanLog.ts. Independent of everything else on this record: a
+   * vendor can be fully priced and still never have had its own backlink
+   * profile pulled, or vice versa.
+   */
+  lastBacklinkScanAt?: number;
+  /** The exact filename that produced lastBacklinkScanAt, for provenance/debugging. */
+  lastBacklinkScanFile?: string;
   contacts: VendorContact[];
   status: VendorStatus;
   notes?: string;

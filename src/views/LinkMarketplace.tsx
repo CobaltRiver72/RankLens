@@ -9,12 +9,13 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Upload, Plus, Store, Search, RefreshCw, Loader2, ShieldCheck, ChevronRight, ChevronDown, X, FileSpreadsheet } from "lucide-react";
+import { Upload, Plus, Store, Search, RefreshCw, Loader2, ShieldCheck, ChevronRight, ChevronDown, X, FileSpreadsheet, FileCheck } from "lucide-react";
 import { db, uid } from "@/lib/db";
 import type { LinkVendor, VendorStatus } from "@/lib/marketplace/types";
 import { VENDOR_STATUS_LABEL, vendorNeedsData } from "@/lib/marketplace/types";
 import { importVendorCsv } from "@/lib/marketplace/importCsv";
 import { importAhrefsMetricsCsv } from "@/lib/marketplace/importAhrefsMetrics";
+import { logBacklinkScansFromFilenames } from "@/lib/marketplace/backlinkScanLog";
 import { upsertVendorsFromLinkDetective, type LinkDetectiveQuota } from "@/lib/marketplace/linkDetective";
 import { downloadCsv, copyToClipboard } from "@/lib/export";
 import { useAppState } from "@/store/appState";
@@ -355,7 +356,7 @@ export function LinkMarketplace() {
   // either, but reusing that one boolean for both labels made them read
   // "Importing…" simultaneously with no way to tell which is actually
   // running. This tracks that without adding a second busy flag.
-  const [activeImport, setActiveImport] = React.useState<"csv" | "ahrefs" | null>(null);
+  const [activeImport, setActiveImport] = React.useState<"csv" | "ahrefs" | "scanlog" | null>(null);
   const [lookupOpen, setLookupOpen] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
@@ -365,6 +366,7 @@ export function LinkMarketplace() {
   const [forceRecheck, setForceRecheck] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const ahrefsFileInputRef = React.useRef<HTMLInputElement>(null);
+  const scanLogFileInputRef = React.useRef<HTMLInputElement>(null);
 
   const all = useLiveQuery(() => db.linkVendor.toArray(), []) ?? [];
 
@@ -455,6 +457,43 @@ export function LinkMarketplace() {
   }
 
   /**
+   * Bulk-logs "I already pulled a full Ahrefs backlink scan for this vendor"
+   * from the FILENAMES of exports you've already downloaded — file content
+   * is never read, so this accepts as many files at once as you select and
+   * finishes instantly regardless of file size. Reuses `importing` (not a
+   * new flag), same busy gate as the other three import buttons.
+   */
+  async function onLogBacklinkScans(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = ""; // allow re-selecting the same files later
+    if (files.length === 0) return;
+    setImporting(true);
+    setActiveImport("scanlog");
+    setResult(null);
+    try {
+      const res = await logBacklinkScansFromFilenames(files.map((f) => f.name));
+      setResult({
+        msg:
+          `${res.matched} of ${res.totalFiles} file(s) matched a known vendor, ${res.updated} scan date(s) recorded` +
+          (res.noMatchingVendor.length
+            ? `, ${res.noMatchingVendor.length} domain(s) detected but not in your marketplace — not logged`
+            : "") +
+          (res.noDomainDetected.length
+            ? `, ${res.noDomainDetected.length} file(s) had no domain-shaped filename — check they're really Ahrefs exports`
+            : "") +
+          ".",
+        notFound: res.noMatchingVendor,
+        notFoundLabel: "detected in a filename but not in your marketplace — not logged",
+      });
+    } catch (err) {
+      setResult({ msg: `Log failed: ${err instanceof Error ? err.message : String(err)}`, notFound: [] });
+    } finally {
+      setImporting(false);
+      setActiveImport(null);
+    }
+  }
+
+  /**
    * Refreshes whatever the status filter currently shows — filtering to
    * "Available" first, say, lets the agency control how much LinkDetective
    * quota one refresh spends. Without forceRecheck, this only actually
@@ -520,6 +559,21 @@ export function LinkMarketplace() {
             title="Match an Ahrefs report export (Referring domains, Best by links, etc.) against vendors already in the marketplace and top up their DR/Traffic — never adds new vendors"
           >
             <FileSpreadsheet className="h-4 w-4" /> {activeImport === "ahrefs" ? "Importing…" : "Import Ahrefs metrics"}
+          </Button>
+          <input
+            ref={scanLogFileInputRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(e) => void onLogBacklinkScans(e)}
+          />
+          <Button
+            variant="outline"
+            onClick={() => scanLogFileInputRef.current?.click()}
+            disabled={busy}
+            title="Select every Ahrefs export you've already downloaded for vendors here — only the filenames are read (never the file content), matched by domain, and logged as 'already scanned' with the date so you don't redo the same backlink pull"
+          >
+            <FileCheck className="h-4 w-4" /> {activeImport === "scanlog" ? "Logging…" : "Log backlink scans"}
           </Button>
           <Button variant="outline" onClick={() => setLookupOpen(true)} disabled={busy}>
             <Search className="h-4 w-4" /> Look up domains
