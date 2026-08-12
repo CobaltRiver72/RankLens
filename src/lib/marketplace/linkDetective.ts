@@ -165,10 +165,11 @@ export interface UpsertOptions {
  * since upsert already does the right thing in either direction.
  *
  * Domains LinkDetective can't price are NOT discarded — they're persisted as
- * bare prospect rows (no fabricated pricing; see vendorNeedsData() in
- * types.ts for how they're surfaced as a "Needs data" section) so the
- * agency can run its own Ahrefs traffic check and add contacts manually,
- * instead of losing the list the moment the page reloads.
+ * bare prospect rows (no fabricated pricing, status "available"; those two
+ * together are what surfaces them in the "Needs data" queue — see
+ * vendorInResearchQueue() in types.ts) so the agency can run its own Ahrefs
+ * traffic check and add contacts manually, instead of losing the list the
+ * moment the page reloads.
  */
 export async function upsertVendorsFromLinkDetective(
   domains: string[],
@@ -248,8 +249,9 @@ export async function upsertVendorsFromLinkDetective(
     if (existing) {
       // Only reachable with force:true (an unforced run never sends an
       // already-known domain to LinkDetective in the first place). Nothing
-      // to write — "needs data" is derived from the fields it already has,
-      // and a miss this round doesn't erase data from another source.
+      // to write — "needs data" is derived from the pricing fields it already
+      // has (and its status), and a miss this round doesn't erase data from
+      // another source, nor undo a triage decision the user has since made.
       noData += 1;
     } else {
       const vendor: LinkVendor = {

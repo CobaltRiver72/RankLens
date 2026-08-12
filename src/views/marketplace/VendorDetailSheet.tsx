@@ -12,6 +12,7 @@ import { db, uid } from "@/lib/db";
 import type { LinkVendor, VendorStatus } from "@/lib/marketplace/types";
 import { VENDOR_STATUS_LABEL, vendorNeedsData } from "@/lib/marketplace/types";
 import { checkVendorDrFree, checkVendorTraffic, UNITS_PER_TRAFFIC_CALL } from "@/lib/marketplace/vendorMetrics";
+import { VendorStarButton } from "@/views/marketplace/VendorStar";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -216,6 +217,23 @@ function ContactsSection({ vendor }: { vendor: LinkVendor }) {
   );
 }
 
+/**
+ * Where this no-price vendor currently sits relative to the "Needs data"
+ * queue — which depends on its STATUS, so the sentence has to as well.
+ *
+ * One flat sentence ("shortlisting it moves it out of the Needs data queue")
+ * was wrong two ways: it told someone looking at a Purchased vendor about
+ * leaving a queue it left long ago, and it described setting the status to
+ * Available — the one status that puts an unpriced vendor back INTO the queue —
+ * as moving it out.
+ */
+function needsDataBucketNote(v: LinkVendor): string {
+  if (v.status === "available") {
+    return 'With no price and no call made on it, it currently sits in the "Needs data" queue and nowhere else. Give it any other status — starring it for Shortlisted, say — and it moves into that status\'s tab instead, this note along with it.';
+  }
+  return `It's already triaged (${VENDOR_STATUS_LABEL[v.status]}), so it lives under that tab rather than in the "Needs data" queue — this note just travels with it. Setting it back to Available returns it to the queue.`;
+}
+
 export function VendorDetailSheet({
   open,
   onOpenChange,
@@ -244,14 +262,19 @@ export function VendorDetailSheet({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent width="max-w-lg">
         <div className="border-b px-6 py-4 pr-12">
-          <h3 className="truncate text-base font-semibold">{vendor.domain}</h3>
+          {/* Same star as the table's leading column, same component — the two
+              entry points are one behaviour, and both are just `status`. */}
+          <div className="flex min-w-0 items-center gap-1.5">
+            <VendorStarButton vendor={vendor} className="-ml-1 shrink-0" />
+            <h3 className="truncate text-base font-semibold">{vendor.domain}</h3>
+          </div>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
             Added {new Date(vendor.createdAt).toLocaleDateString()} · {vendor.source}
           </p>
           {vendorNeedsData(vendor) && (
             <p className="mt-1.5 text-xs font-medium text-amber-700">
               No price on file for this domain yet — nothing to outreach on until one turns up, even if DR/traffic
-              is already known below.
+              is already known below. {needsDataBucketNote(vendor)}
             </p>
           )}
         </div>

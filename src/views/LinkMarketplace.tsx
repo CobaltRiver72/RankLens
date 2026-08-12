@@ -12,14 +12,17 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Upload, Plus, Store, Search, RefreshCw, Loader2, ShieldCheck, ChevronRight, ChevronDown, X, FileSpreadsheet } from "lucide-react";
 import { db, uid } from "@/lib/db";
 import type { LinkVendor, VendorStatus } from "@/lib/marketplace/types";
-import { VENDOR_STATUS_LABEL, vendorNeedsData } from "@/lib/marketplace/types";
+import { VENDOR_STATUS_LABEL, vendorInResearchQueue } from "@/lib/marketplace/types";
 import { importVendorCsv } from "@/lib/marketplace/importCsv";
 import { importAhrefsFiles } from "@/lib/marketplace/importAhrefsFiles";
 import { upsertVendorsFromLinkDetective, type LinkDetectiveQuota } from "@/lib/marketplace/linkDetective";
 import { downloadCsv, copyToClipboard } from "@/lib/export";
+import { fmtInt } from "@/lib/utils";
 import { useAppState } from "@/store/appState";
 import { DataTable } from "@/components/DataTable";
 import { vendorColumns } from "@/views/marketplace/columns";
+import { KeepRowVisibleProvider } from "@/views/marketplace/VendorStar";
+import { ImportDropOverlay } from "@/views/marketplace/ImportDropZone";
 import { VendorDetailSheet } from "@/views/marketplace/VendorDetailSheet";
 import { VerifySettings } from "@/views/backlinks/VerifySettings";
 import { Button } from "@/components/ui/button";
@@ -34,20 +37,41 @@ import {
 } from "@/components/ui/dialog";
 
 /**
- * "Needs data" is a tab, not a toggle layered on top of the others — a
- * vendor with no pricing/DR/traffic stays OUT of All/Available/Shortlisted/
- * etc. entirely and only shows up here, so those tabs read as "vendors I
- * actually have something on" and this one reads as "my to-research queue."
+ * "Needs data" is a tab, not a toggle layered on top of the others — an
+ * untriaged vendor with no pricing stays OUT of All/Available/Shortlisted/etc.
+ * entirely and only shows up here, so this tab reads as "my to-research
+ * queue."
+ *
+ * "Untriaged" is the load-bearing word: the bucket is no-pricing AND still at
+ * the default Available status (vendorInResearchQueue), NOT no-pricing alone.
+ * The moment you make a call on a vendor — star it, contact it, reject it —
+ * it leaves this queue and shows up under the status you gave it, price or no
+ * price, with its "needs data" badge riding along. Bucketing on pricing alone
+ * meant one-click shortlisting a no-pricing vendor wrote the status and then
+ * the row appeared nowhere it was expected: an explicit user decision eaten by
+ * automatic bucketing.
+ *
+ * Every pill carries a live count, and the counts are what make the buckets
+ * legible rather than something to be taken on trust: All + Needs data = every
+ * vendor in the database, and All is exactly the sum of the five status pills.
+ * A star click therefore SHOWS itself — one leaves Available, one arrives in
+ * Shortlisted — which is the answer to "the row changed, where did it go?" in
+ * an app with no toast system.
  */
 type MarketplaceTab = VendorStatus | "all" | "needsData";
 
-const TABS: Array<{ key: MarketplaceTab; label: string }> = [
-  { key: "all", label: "All" },
-  { key: "available", label: VENDOR_STATUS_LABEL.available },
-  { key: "shortlisted", label: VENDOR_STATUS_LABEL.shortlisted },
-  { key: "contacted", label: VENDOR_STATUS_LABEL.contacted },
-  { key: "purchased", label: VENDOR_STATUS_LABEL.purchased },
-  { key: "rejected", label: VENDOR_STATUS_LABEL.rejected },
+const TABS: Array<{ key: MarketplaceTab; label: string; title: string }> = [
+  {
+    key: "all",
+    label: "All",
+    title:
+      "Every vendor you've either got a price for or already made a call on. Untriaged vendors with no price aren't hidden — they're the 'Needs data' pill's count, and the two together are the whole database.",
+  },
+  { key: "available", label: VENDOR_STATUS_LABEL.available, title: "Priced, and you haven't made a call on it yet. (No price and untriaged? That's 'Needs data'.)" },
+  { key: "shortlisted", label: VENDOR_STATUS_LABEL.shortlisted, title: "Starred — the ones you want to reach out about, price or no price." },
+  { key: "contacted", label: VENDOR_STATUS_LABEL.contacted, title: "You've reached out. The row star goes inert here so a stray click can't knock it back to Shortlisted." },
+  { key: "purchased", label: VENDOR_STATUS_LABEL.purchased, title: "Bought. The row star goes inert here so a stray click can't knock it back to Shortlisted." },
+  { key: "rejected", label: VENDOR_STATUS_LABEL.rejected, title: "Ruled out. The row star goes inert here so a stray click can't knock it back to Shortlisted." },
 ];
 
 function AddVendorDialog({ open, onOpenChange, onAdded }: { open: boolean; onOpenChange: (v: boolean) => void; onAdded: (id: string) => void }) {
@@ -125,10 +149,11 @@ function truncatedWarning(truncated: boolean): string {
 /**
  * The full not-found list (not just a truncated preview) — parity with
  * LinkDetective's own "Download list" for unmatched domains. These domains
- * ARE persisted as bare vendor rows (no fabricated pricing — they land in
- * the "Needs data" section, see vendorNeedsData()) so they're not lost the
- * moment this banner is dismissed — this is just the fast copy/export path
- * for checking them on another platform right after a run.
+ * ARE persisted as bare vendor rows (no fabricated pricing, status
+ * "available" — so they land in the "Needs data" queue, see
+ * vendorInResearchQueue()) so they're not lost the moment this banner is
+ * dismissed — this is just the fast copy/export path for checking them on
+ * another platform right after a run.
  */
 const BANNER_TONE = {
   warning: {
@@ -401,18 +426,86 @@ export function LinkMarketplace() {
     setFilter("marketplace", { search, tab });
   }, [search, tab, setFilter]);
 
-  const noDataCount = React.useMemo(() => all.filter(vendorNeedsData).length, [all]);
+  // One pass for every pill's count. All is the sum of the five status counts,
+  // and All + needsData is every row in the database — see the TABS comment.
+  const tabCounts = React.useMemo(() => {
+    const counts: Record<MarketplaceTab, number> = {
+      all: 0,
+      available: 0,
+      shortlisted: 0,
+      contacted: 0,
+      purchased: 0,
+      rejected: 0,
+      needsData: 0,
+    };
+    for (const v of all) {
+      if (vendorInResearchQueue(v)) {
+        counts.needsData += 1;
+        continue;
+      }
+      counts.all += 1;
+      // A row with a status outside VendorStatus (corrupt/older data) still
+      // counts under All and still renders there — it just has no status pill.
+      if (v.status in counts) counts[v.status] += 1;
+    }
+    return counts;
+  }, [all]);
+
+  /**
+   * Rows held on screen for the rest of this tab visit even though their
+   * status no longer matches the tab.
+   *
+   * Toggling a star necessarily moves a vendor between tabs, and in a
+   * VIRTUALIZED list a row leaving mid-triage is actively dangerous: every row
+   * below slides up 44px under a stationary cursor, so the next click at the
+   * same screen position hits a vendor the user never evaluated and writes a
+   * status onto it — silently, because the star deliberately doesn't open the
+   * sheet, and the counts move by one either way. Held rows keep the list
+   * still: the toggled row stays exactly where it was with its star and Status
+   * badge updated in place, so the next click lands where the user aimed.
+   *
+   * Nothing is faked — a held row's status IS what the badge says, and the
+   * counts already reflect it. The holds are dropped when the tab changes, so
+   * the tab settles to its true contents the moment the user leaves and comes
+   * back.
+   *
+   * Limit worth knowing: this holds a row in the LIST, not at a fixed pixel.
+   * Sorting by the star or Status column sorts on the very value a toggle
+   * changes, so under those two sorts a toggled row still moves (to the top,
+   * for an asc star sort — which is that sort's whole point). Under any other
+   * sort — traffic, DR, price, the actual triage workflow — the row does not
+   * move at all.
+   */
+  const [heldIds, setHeldIds] = React.useState<ReadonlySet<string>>(() => new Set());
+  const keepRowVisible = React.useCallback((id: string) => {
+    setHeldIds((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
+  }, []);
+  React.useEffect(() => {
+    setHeldIds((prev) => (prev.size === 0 ? prev : new Set()));
+  }, [tab]);
 
   // "Needs data" is its own bucket: All/Available/Shortlisted/etc. only ever
-  // show vendors that AREN'T in it (i.e. that have real pricing — see
-  // vendorNeedsData's doc comment for why that's the gate), so those tabs
-  // read as "vendors I can actually act on" — the needsData tab is the one
-  // place the rest are visible.
+  // show vendors that AREN'T in it (see vendorInResearchQueue for the gate —
+  // no pricing AND untriaged), so those tabs read as "vendors I've either got
+  // a price for or have made a call on," and the needsData tab is the one
+  // place the untouched no-pricing rows live.
+  //
+  // These two branches are exact complements, which is the invariant that
+  // matters most here: every vendor is in the queue or out of it, an out-of-
+  // queue vendor is always in "All" AND in exactly one status tab, so no
+  // vendor can ever be invisible under every tab.
+  //
+  // Filtering `all` in place (rather than concatenating held rows on the end)
+  // is what keeps a held row in its original position instead of teleporting
+  // it to the bottom of the list.
   const data = React.useMemo(() => {
-    if (tab === "needsData") return all.filter(vendorNeedsData);
-    const known = all.filter((v) => !vendorNeedsData(v));
-    return tab === "all" ? known : known.filter((v) => v.status === tab);
-  }, [all, tab]);
+    const inTab = (v: LinkVendor) => {
+      if (tab === "needsData") return vendorInResearchQueue(v);
+      if (vendorInResearchQueue(v)) return false;
+      return tab === "all" || v.status === tab;
+    };
+    return all.filter((v) => inTab(v) || heldIds.has(v.id));
+  }, [all, tab, heldIds]);
 
   // Any operation running blocks starting another — the old independent
   // importing/refreshing/dialog-busy flags let a second operation resolve
@@ -421,17 +514,35 @@ export function LinkMarketplace() {
   // that window rather than patching each result handler individually.
   const busy = importing || refreshing;
 
-  async function onImportFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = ""; // allow re-selecting the same file later
-    if (!file) return;
+  /**
+   * Price-sheet import. Takes File[] rather than the input event so the
+   * toolbar's file picker and the drag-and-drop overlay run the exact same
+   * code — a second copy of this logic for the drop path is how the two
+   * entry points would quietly grow different behaviour.
+   *
+   * Multiple sheets are imported sequentially (not in parallel): the importer
+   * is upsert-by-domain, so overlapping sheets are safe, but concurrent runs
+   * would interleave their read-modify-write on the same rows.
+   */
+  async function onImportPriceSheets(files: File[]) {
+    if (files.length === 0) return;
     setImporting(true);
     setActiveImport("csv");
     setResult(null);
     try {
-      const res = await importVendorCsv(file);
+      let added = 0;
+      let updated = 0;
+      let skipped = 0;
+      for (const file of files) {
+        const res = await importVendorCsv(file);
+        added += res.added;
+        updated += res.updated;
+        skipped += res.skipped;
+      }
       setResult({
-        msg: `${res.added} added, ${res.updated} updated${res.skipped ? `, ${res.skipped} row(s) skipped (no domain)` : ""}.`,
+        msg:
+          (files.length > 1 ? `${files.length} sheet(s) — ` : "") +
+          `${added} added, ${updated} updated${skipped ? `, ${skipped} row(s) skipped (no domain)` : ""}.`,
         notFound: [],
       });
     } catch (err) {
@@ -450,10 +561,10 @@ export function LinkMarketplace() {
    * multi-domain metrics sheet, gets its rows' DR/Traffic imported — a
    * single per-target "referring domains" export genuinely carries both.
    * Reuses `importing` (not a new flag), same busy gate as the CSV import.
+   * Takes File[] rather than the input event so the toolbar picker and the
+   * drag-and-drop overlay share this one implementation.
    */
-  async function onImportAhrefsFiles(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []);
-    e.target.value = ""; // allow re-selecting the same files later
+  async function onImportAhrefsFiles(files: File[]) {
     if (files.length === 0) return;
     setImporting(true);
     setActiveImport("ahrefsFiles");
@@ -517,6 +628,16 @@ export function LinkMarketplace() {
   }
 
   return (
+    // Both stars (table cell + sheet header) get the row-hold callback through
+    // here, so neither one can drop a row out from under the cursor mid-triage.
+    <KeepRowVisibleProvider value={keepRowVisible}>
+    {/* Renders nothing until files are dragged over the window; the two
+        toolbar pickers below stay exactly as they were. */}
+    <ImportDropOverlay
+      onPriceSheetFiles={(files) => void onImportPriceSheets(files)}
+      onAhrefsFiles={(files) => void onImportAhrefsFiles(files)}
+      busy={busy}
+    />
     <div className="flex h-full min-h-0 flex-col gap-3 p-6">
       <div className="flex items-start justify-between gap-4">
         <div>
@@ -527,12 +648,28 @@ export function LinkMarketplace() {
             One vendor directory shared across every client — pricing, contacts, and authority, kept up here instead
             of inside any one project.
           </p>
+          {/* Drag-and-drop is otherwise invisible — nothing on screen suggests
+              the page accepts a drop until you're already mid-drag. */}
+          <p className="mt-1 text-xs text-muted-foreground">
+            Tip: drag CSVs or Ahrefs exports anywhere onto this page to import them.
+          </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Button variant="outline" size="icon" title="Verify settings" aria-label="Verify settings" onClick={() => setSettingsOpen(true)}>
             <ShieldCheck className="h-4 w-4" />
           </Button>
-          <input ref={fileInputRef} type="file" accept=".csv" className="hidden" onChange={(e) => void onImportFile(e)} />
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".csv"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              const files = Array.from(e.target.files ?? []);
+              e.target.value = ""; // allow re-selecting the same file later
+              void onImportPriceSheets(files);
+            }}
+          />
           <Button variant="outline" onClick={() => fileInputRef.current?.click()} disabled={busy}>
             <Upload className="h-4 w-4" /> {activeImport === "csv" ? "Importing…" : "Import CSV"}
           </Button>
@@ -541,7 +678,11 @@ export function LinkMarketplace() {
             type="file"
             multiple
             className="hidden"
-            onChange={(e) => void onImportAhrefsFiles(e)}
+            onChange={(e) => {
+              const files = Array.from(e.target.files ?? []);
+              e.target.value = ""; // allow re-selecting the same files later
+              void onImportAhrefsFiles(files);
+            }}
           />
           <Button
             variant="outline"
@@ -602,6 +743,7 @@ export function LinkMarketplace() {
             key={t.key}
             type="button"
             onClick={() => setTab(t.key)}
+            title={t.title}
             className={
               "rounded-full border px-3 py-1 text-xs font-medium transition-colors " +
               (tab === t.key
@@ -609,13 +751,13 @@ export function LinkMarketplace() {
                 : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground")
             }
           >
-            {t.label}
+            {t.label} ({fmtInt(tabCounts[t.key])})
           </button>
         ))}
         <button
           type="button"
           onClick={() => setTab("needsData")}
-          title="No price on file yet — hidden from every other tab until one turns up, even if DR/traffic is already known"
+          title="Your to-research queue: no price on file AND you haven't triaged it yet, even if DR/traffic is already known. Shortlisting one — or moving it to any other status — takes it out of here and into that status's tab, price or no price; watch this count and that tab's count move together."
           className={
             "ml-1 rounded-full border px-3 py-1 text-xs font-medium transition-colors " +
             (tab === "needsData"
@@ -623,7 +765,7 @@ export function LinkMarketplace() {
               : "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100")
           }
         >
-          Needs data ({noDataCount})
+          Needs data ({fmtInt(tabCounts.needsData)})
         </button>
       </div>
 
@@ -663,5 +805,6 @@ export function LinkMarketplace() {
         }}
       />
     </div>
+    </KeepRowVisibleProvider>
   );
 }

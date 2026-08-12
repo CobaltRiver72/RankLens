@@ -120,6 +120,18 @@ export interface ColumnMetaRL {
   filterType?: "text" | "number";
   /** Hidden by default (shown via the Columns control). */
   defaultHidden?: boolean;
+  /**
+   * Leave this column out of the CSV export.
+   *
+   * For columns whose accessor exists to drive SORTING, not to be read — e.g.
+   * the marketplace's shortlist star, whose accessor is a 0/1 sort key (0 =
+   * starred, so an asc sort puts the shortlist on top). Exported raw, that
+   * lands an inverted, legend-less "1 = not shortlisted" column in a file
+   * someone else filters on, right next to a Status column that already says
+   * "Shortlisted" in words. The column still sorts and still toggles; it just
+   * doesn't claim to be data.
+   */
+  exportSkip?: boolean;
 }
 
 interface DataTableProps<T> {
@@ -258,10 +270,12 @@ export function DataTable<T>({
   const anyFilterable = columns.some((c) => (c.meta as ColumnMetaRL | undefined)?.filterType);
 
   function exportCsv() {
-    const cols: CsvColumn<(typeof rows)[number]>[] = visibleLeaf.map((c) => {
-      const meta = c.columnDef.meta as ColumnMetaRL | undefined;
-      return { key: c.id, label: meta?.label ?? c.id, value: (r) => r.getValue(c.id) };
-    });
+    const cols: CsvColumn<(typeof rows)[number]>[] = visibleLeaf
+      .filter((c) => !(c.columnDef.meta as ColumnMetaRL | undefined)?.exportSkip)
+      .map((c) => {
+        const meta = c.columnDef.meta as ColumnMetaRL | undefined;
+        return { key: c.id, label: meta?.label ?? c.id, value: (r) => r.getValue(c.id) };
+      });
     downloadCsv(exportName ?? "ranklens-export", cols, rows);
   }
 

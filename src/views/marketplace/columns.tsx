@@ -6,10 +6,11 @@
 // ---------------------------------------------------------------------------
 
 import type { ColumnDef } from "@tanstack/react-table";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, Star } from "lucide-react";
 import type { LinkVendor } from "@/lib/marketplace/types";
-import { VENDOR_STATUS_LABEL, vendorNeedsData } from "@/lib/marketplace/types";
+import { VENDOR_STATUS_LABEL, vendorIsStarred, vendorNeedsData } from "@/lib/marketplace/types";
 import type { ColumnMetaRL } from "@/components/DataTable";
+import { VendorStarButton } from "@/views/marketplace/VendorStar";
 import { Badge } from "@/components/ui/badge";
 import { fmtInt } from "@/lib/utils";
 
@@ -37,6 +38,40 @@ const STATUS_VARIANT: Record<LinkVendor["status"], "outline" | "default" | "warn
 
 export const vendorColumns: ColumnDef<LinkVendor, unknown>[] = [
   {
+    // One-click shortlisting straight from the row — the point is to work a
+    // traffic-sorted list of thousands without opening the sidebar for each
+    // one. Leading position so it's the same target on every row. All of the
+    // behaviour (toggle, inert-past-triage, copy) lives in VendorStar.tsx,
+    // shared with the detail sheet's header star.
+    id: "star",
+    // Binary on purpose: an asc sort puts every shortlisted row on top and
+    // that's the whole job. Ordering by how far along a vendor is already has
+    // a column — this one only ever claims to be about the star.
+    //
+    // It's a SORT KEY, not data, hence exportSkip below: 0/1 is inverted
+    // relative to what any reader of a CSV expects, and Status already spells
+    // "Shortlisted" out in words for whoever gets the file.
+    accessorFn: (v) => (vendorIsStarred(v) ? 0 : 1),
+    // Filled + amber so the header reads as a legend for the column. An
+    // unfilled grey star up here looked exactly like an unstarred row cell,
+    // i.e. a faint glyph atop a stack of identical faint glyphs.
+    header: () => (
+      <span title="Shortlisted — click a row's star to shortlist that vendor">
+        <Star className="h-3.5 w-3.5 fill-amber-600 text-amber-600" aria-hidden="true" />
+        <span className="sr-only">Shortlisted</span>
+      </span>
+    ),
+    // 56, not 48: minus the cell's px-3 that leaves a 32px content box for a
+    // 32px button, so the star is a real target instead of a 20px one floating
+    // in a 44px row where every near-miss opens the modal detail sheet.
+    size: 56,
+    // "Shortlisted", not "Star" — every other surface (tab pill, status badge,
+    // tooltips) calls the concept Shortlisted, and the Columns menu shouldn't
+    // be the one place it has a second name.
+    meta: { label: "Shortlisted", exportSkip: true } satisfies ColumnMetaRL,
+    cell: ({ row }) => <VendorStarButton vendor={row.original} />,
+  },
+  {
     id: "domain",
     accessorFn: (v) => v.domain,
     header: "Domain",
@@ -58,7 +93,7 @@ export const vendorColumns: ColumnDef<LinkVendor, unknown>[] = [
           </a>
           {vendorNeedsData(v) && (
             <span
-              title="No price on file for this domain — nothing to outreach on yet, even if DR/traffic is known"
+              title="No price on file for this domain — nothing to outreach on yet, even if DR/traffic is known. Flagged at any status: the Needs data tab only holds the ones you haven't triaged yet."
               className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700"
             >
               needs data
