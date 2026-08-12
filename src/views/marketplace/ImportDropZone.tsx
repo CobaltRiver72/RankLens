@@ -28,8 +28,12 @@ import { Upload, FileSpreadsheet } from "lucide-react";
  * TEXT around the page (or a link out of the table) doesn't raise an import
  * overlay at someone who wasn't importing anything.
  */
-function useWindowFileDrag(): [boolean, () => void] {
+function useWindowFileDrag(): [boolean, number, () => void] {
   const [dragging, setDragging] = React.useState(false);
+  // How many files the drag carries. Available pre-drop via dataTransfer.items
+  // (filenames deliberately are NOT — the browser withholds them until drop),
+  // which is enough to grey out the additive importer when it can't apply.
+  const [fileCount, setFileCount] = React.useState(0);
   const depth = React.useRef(0);
 
   // A drop landing ON a target stops propagation (so the drop isn't also
@@ -39,6 +43,7 @@ function useWindowFileDrag(): [boolean, () => void] {
   const reset = React.useCallback(() => {
     depth.current = 0;
     setDragging(false);
+    setFileCount(0);
   }, []);
 
   React.useEffect(() => {
@@ -51,11 +56,16 @@ function useWindowFileDrag(): [boolean, () => void] {
       if (!carriesFiles(e)) return;
       depth.current += 1;
       setDragging(true);
+      const items = e.dataTransfer?.items;
+      if (items) setFileCount(Array.prototype.filter.call(items, (i: DataTransferItem) => i.kind === "file").length);
     }
     function onLeave(e: DragEvent) {
       if (!carriesFiles(e)) return;
       depth.current = Math.max(0, depth.current - 1);
-      if (depth.current === 0) setDragging(false);
+      if (depth.current === 0) {
+        setDragging(false);
+        setFileCount(0);
+      }
     }
     function onDragOver(e: DragEvent) {
       // Without this the browser treats the whole window as a navigation
@@ -83,7 +93,12 @@ function useWindowFileDrag(): [boolean, () => void] {
     };
   }, []);
 
-  return [dragging, reset];
+  return [dragging, fileCount, reset];
+}
+
+/** A single .csv — the only shape the additive price-sheet importer accepts. */
+function isSinglePriceSheet(files: File[]): boolean {
+  return files.length === 1 && files[0].name.toLowerCase().endsWith(".csv");
 }
 
 function Target({
@@ -154,23 +169,51 @@ function Target({
 export function ImportDropOverlay({
   onPriceSheetFiles,
   onAhrefsFiles,
+  onRejected,
   busy,
 }: {
   onPriceSheetFiles: (files: File[]) => void;
   onAhrefsFiles: (files: File[]) => void;
+  /** Told why a drop was refused, so the page can say so instead of silently doing nothing. */
+  onRejected: (msg: string) => void;
   busy: boolean;
 }) {
-  const [dragging, reset] = useWindowFileDrag();
+  const [dragging, fileCount, reset] = useWindowFileDrag();
   if (!dragging) return null;
 
-  // Dismiss the overlay on EVERY drop attempt, including one that lands while
-  // busy and imports nothing — otherwise a mistimed drop leaves the user stuck
+  // The two importers are NOT equally safe to get wrong, so they don't get
+  // equal treatment. importAhrefsFiles is match-only — it never creates a
+  // vendor, so the worst case of a misdirected drop is nothing happening.
+  // The price-sheet importer ADDS rows to a directory shared across every
+  // client, so a wrong drop there pollutes global data for everyone. It's
+  // therefore restricted to the one unambiguous shape: a single .csv.
+  const priceSheetPossible = fileCount === 1;
+
+  // Dismiss the overlay on EVERY drop attempt, including one that imports
+  // nothing — otherwise a mistimed or refused drop leaves the user stuck
   // behind a full-screen overlay with no way out.
-  function handle(run: (files: File[]) => void) {
-    return (files: File[]) => {
-      reset();
-      if (!busy && files.length > 0) run(files);
-    };
+  function handleAhrefs(files: File[]) {
+    reset();
+    if (busy || files.length === 0) return;
+    onAhrefsFiles(files);
+  }
+
+  function handlePriceSheet(files: File[]) {
+    reset();
+    if (busy || files.length === 0) return;
+    // The real guarantee lives here, not in the greyed-out styling: filenames
+    // aren't readable until the drop lands, so pre-drop we can only count
+    // files. Validate for real now, and refuse out loud rather than importing
+    // something ambiguous into shared data.
+    if (!isSinglePriceSheet(files)) {
+      onRejected(
+        files.length > 1
+          ? `Price-sheet import takes one CSV at a time (got ${files.length} files) — it adds vendors to the shared directory, so it won't guess. Drop them on "Ahrefs data" instead, or one at a time.`
+          : `"${files[0].name}" isn't a .csv — the price-sheet import only accepts a single CSV.`,
+      );
+      return;
+    }
+    onPriceSheetFiles(files);
   }
 
   return (
@@ -188,18 +231,22 @@ export function ImportDropOverlay({
         </div>
         <div className="flex flex-col gap-3 sm:flex-row">
           <Target
-            disabled={busy}
+            disabled={busy || !priceSheetPossible}
             icon={<Upload className="h-7 w-7" />}
             title="Price sheet CSV"
-            hint="LinkDetective-style export — pricing, seller contacts, DR/traffic. Adds vendors that aren't here yet."
-            onFiles={handle(onPriceSheetFiles)}
+            hint={
+              priceSheetPossible
+                ? "LinkDetective-style export — pricing, seller contacts, DR/traffic. Adds vendors that aren't here yet."
+                : `One CSV at a time. This adds vendors to the directory shared across every client, so it won't take ${fileCount} files at once.`
+            }
+            onFiles={handlePriceSheet}
           />
           <Target
             disabled={busy}
             icon={<FileSpreadsheet className="h-7 w-7" />}
             title="Ahrefs data"
             hint="Any number of Ahrefs exports. Updates DR/Traffic from the contents and logs a backlink scan from each filename. Never adds new vendors."
-            onFiles={handle(onAhrefsFiles)}
+            onFiles={handleAhrefs}
           />
         </div>
       </div>

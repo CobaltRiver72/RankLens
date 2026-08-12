@@ -636,6 +636,7 @@ export function LinkMarketplace() {
     <ImportDropOverlay
       onPriceSheetFiles={(files) => void onImportPriceSheets(files)}
       onAhrefsFiles={(files) => void onImportAhrefsFiles(files)}
+      onRejected={(msg) => setResult({ msg, notFound: [] })}
       busy={busy}
     />
     <div className="flex h-full min-h-0 flex-col gap-3 p-6">
