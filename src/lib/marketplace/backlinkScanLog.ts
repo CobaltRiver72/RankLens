@@ -55,10 +55,12 @@ export function extractScanTimestampFromFilename(rawName: string): number | unde
 
 export interface AhrefsScanLogResult {
   totalFiles: number;
-  /** Filenames whose detected domain matched an existing vendor (whether or not the logged date actually advanced — see `updated`). */
+  /** Filenames whose detected domain matched an existing vendor (whether or not the logged date actually advanced — see `updated`). Same count as matchedDomains.length. */
   matched: number;
   /** Of the matched files, how many actually moved lastBacklinkScanAt forward (a re-upload of an older/duplicate file is matched but not updated). */
   updated: number;
+  /** The vendor domains this batch actually recognized and logged — so you can confirm exactly which sites it processed, not just a count. */
+  matchedDomains: string[];
   /** Domains detected in a filename that aren't an existing vendor — never added, only reported, so you can check the filename or paste them into "Look up domains" if they're worth adding. */
   noMatchingVendor: string[];
   /** Filenames that didn't have a domain-shaped prefix at all — check they're really Ahrefs exports. */
@@ -69,8 +71,8 @@ export async function logBacklinkScansFromFilenames(filenames: string[]): Promis
   const rows = await db.linkVendor.toArray();
   const byDomain = new Map(rows.map((v) => [v.domain, v] as const));
 
-  let matched = 0;
   let updated = 0;
+  const matchedDomains: string[] = [];
   const noMatchingVendor: string[] = [];
   const noDomainDetected: string[] = [];
 
@@ -85,7 +87,7 @@ export async function logBacklinkScansFromFilenames(filenames: string[]): Promis
       noMatchingVendor.push(domain);
       continue; // never db.linkVendor.add — match-only, by design
     }
-    matched += 1;
+    matchedDomains.push(domain);
     const scannedAt = extractScanTimestampFromFilename(name) ?? Date.now();
     if (vendor.lastBacklinkScanAt != null && vendor.lastBacklinkScanAt >= scannedAt) {
       continue; // already have an equally- or more-recent scan logged — don't regress it
@@ -95,5 +97,5 @@ export async function logBacklinkScansFromFilenames(filenames: string[]): Promis
     updated += 1;
   }
 
-  return { totalFiles: filenames.length, matched, updated, noMatchingVendor, noDomainDetected };
+  return { totalFiles: filenames.length, matched: matchedDomains.length, updated, matchedDomains, noMatchingVendor, noDomainDetected };
 }

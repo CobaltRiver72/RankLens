@@ -9,13 +9,12 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Upload, Plus, Store, Search, RefreshCw, Loader2, ShieldCheck, ChevronRight, ChevronDown, X, FileSpreadsheet, FileCheck } from "lucide-react";
+import { Upload, Plus, Store, Search, RefreshCw, Loader2, ShieldCheck, ChevronRight, ChevronDown, X, FileSpreadsheet } from "lucide-react";
 import { db, uid } from "@/lib/db";
 import type { LinkVendor, VendorStatus } from "@/lib/marketplace/types";
 import { VENDOR_STATUS_LABEL, vendorNeedsData } from "@/lib/marketplace/types";
 import { importVendorCsv } from "@/lib/marketplace/importCsv";
-import { importAhrefsMetricsCsv } from "@/lib/marketplace/importAhrefsMetrics";
-import { logBacklinkScansFromFilenames } from "@/lib/marketplace/backlinkScanLog";
+import { importAhrefsFiles } from "@/lib/marketplace/importAhrefsFiles";
 import { upsertVendorsFromLinkDetective, type LinkDetectiveQuota } from "@/lib/marketplace/linkDetective";
 import { downloadCsv, copyToClipboard } from "@/lib/export";
 import { useAppState } from "@/store/appState";
@@ -131,44 +130,75 @@ function truncatedWarning(truncated: boolean): string {
  * moment this banner is dismissed — this is just the fast copy/export path
  * for checking them on another platform right after a run.
  */
-function NotFoundBanner({
-  notFound,
+const BANNER_TONE = {
+  warning: {
+    border: "border-amber-200",
+    bg: "bg-amber-50",
+    text: "text-amber-800",
+    btnBorder: "border-amber-300",
+    btnHover: "hover:bg-amber-100",
+    dismiss: "text-amber-700 hover:text-amber-900",
+  },
+  success: {
+    border: "border-emerald-200",
+    bg: "bg-emerald-50",
+    text: "text-emerald-800",
+    btnBorder: "border-emerald-300",
+    btnHover: "hover:bg-emerald-100",
+    dismiss: "text-emerald-700 hover:text-emerald-900",
+  },
+} as const;
+
+/**
+ * A dismissible, expandable domain list with copy/download — reused for both
+ * "here's what didn't match" (warning tone, e.g. LinkDetective/Ahrefs-metrics
+ * not-found lists) and "here's what DID match" (success tone, e.g. which
+ * vendors a backlink-scan-log batch actually recognized) so either kind of
+ * result from a bulk operation stays inspectable, not just a bare count.
+ */
+function DomainListBanner({
+  domains,
   label = "had no LinkDetective pricing — added as prospects to check manually",
+  tone = "warning",
+  downloadName = "ranklens-domains",
 }: {
-  notFound: string[];
-  /** The tail of the toggle summary, right after "N domain(s) " — defaults to the original LinkDetective-lookup wording so that call site is untouched. */
+  domains: string[];
+  /** The tail of the toggle summary, right after "N domain(s) ". */
   label?: string;
+  tone?: "warning" | "success";
+  downloadName?: string;
 }) {
   const [expanded, setExpanded] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
   const [dismissed, setDismissed] = React.useState(false);
   const listId = React.useId();
+  const c = BANNER_TONE[tone];
 
-  // A fresh not-found list (from a new run) un-dismisses and re-collapses —
-  // otherwise a dismissal from a PREVIOUS run would silently hide this one.
+  // A fresh list (from a new run) un-dismisses and re-collapses — otherwise
+  // a dismissal from a PREVIOUS run would silently hide this one.
   React.useEffect(() => {
     setDismissed(false);
     setExpanded(false);
-  }, [notFound]);
+  }, [domains]);
 
-  if (notFound.length === 0 || dismissed) return null;
+  if (domains.length === 0 || dismissed) return null;
 
   async function onCopy() {
-    if (await copyToClipboard(notFound.join("\n"))) {
+    if (await copyToClipboard(domains.join("\n"))) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }
   }
 
   return (
-    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs">
+    <div className={`rounded-lg border ${c.border} ${c.bg} px-3 py-2 text-xs`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
           aria-controls={listId}
-          className="flex min-w-0 items-center gap-1 font-medium text-amber-800 hover:underline"
+          className={`flex min-w-0 items-center gap-1 font-medium ${c.text} hover:underline`}
         >
           {expanded ? (
             <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -176,7 +206,7 @@ function NotFoundBanner({
             <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           )}
           <span className="truncate">
-            {notFound.length} domain{notFound.length === 1 ? "" : "s"} {label}
+            {domains.length} domain{domains.length === 1 ? "" : "s"} {label}
           </span>
         </button>
         <div className="flex shrink-0 items-center gap-3">
@@ -184,30 +214,20 @@ function NotFoundBanner({
             type="button"
             onClick={() => void onCopy()}
             aria-live="polite"
-            className="rounded border border-amber-300 px-2 py-1 text-amber-800 hover:bg-amber-100"
+            className={`rounded border ${c.btnBorder} px-2 py-1 ${c.text} ${c.btnHover}`}
           >
             {copied ? "Copied!" : "Copy list"}
           </button>
           <button
             type="button"
             onClick={() =>
-              downloadCsv(
-                "linkdetective-not-found",
-                [{ key: "domain", label: "domain", value: (d: string) => d }],
-                notFound,
-              )
+              downloadCsv(downloadName, [{ key: "domain", label: "domain", value: (d: string) => d }], domains)
             }
-            className="rounded border border-amber-300 px-2 py-1 text-amber-800 hover:bg-amber-100"
+            className={`rounded border ${c.btnBorder} px-2 py-1 ${c.text} ${c.btnHover}`}
           >
             Download .csv
           </button>
-          <button
-            type="button"
-            onClick={() => setDismissed(true)}
-            title="Dismiss"
-            aria-label="Dismiss"
-            className="text-amber-700 hover:text-amber-900"
-          >
+          <button type="button" onClick={() => setDismissed(true)} title="Dismiss" aria-label="Dismiss" className={c.dismiss}>
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -216,10 +236,10 @@ function NotFoundBanner({
         <div
           id={listId}
           role="region"
-          aria-label={`${notFound.length} domains not found on LinkDetective`}
-          className="mt-2 max-h-40 overflow-auto whitespace-pre-line rounded border border-amber-200 bg-white p-2 font-mono text-[11px] text-muted-foreground"
+          aria-label={`${domains.length} domains — ${label}`}
+          className={`mt-2 max-h-40 overflow-auto whitespace-pre-line rounded border ${c.border} bg-white p-2 font-mono text-[11px] text-muted-foreground`}
         >
-          {notFound.join("\n")}
+          {domains.join("\n")}
         </div>
       )}
     </div>
@@ -341,22 +361,26 @@ export function LinkMarketplace() {
   // one operation's result clobbered another's list in review: message from
   // op A landing over a stale list from op B). Every write below sets both
   // fields together, always.
-  // `notFoundLabel` rides along on the same atomic object so the one shared
-  // NotFoundBanner render below can show the right copy for whichever
-  // operation produced this list — undefined for the LinkDetective-sourced
-  // ops (the banner's own default wording), a marketplace-specific label for
-  // the Ahrefs metrics import below.
-  const [result, setResult] = React.useState<{ msg: string; notFound: string[]; notFoundLabel?: string } | null>(
-    null,
-  );
+  // `notFoundLabel`/`matched`/`matchedLabel` ride along on the same atomic
+  // object so the one shared pair of banners below can show the right copy
+  // for whichever operation produced this result — `notFoundLabel` defaults
+  // to the LinkDetective-lookup wording so that call site is untouched;
+  // `matched` is undefined for ops that don't have a positive list to show.
+  const [result, setResult] = React.useState<{
+    msg: string;
+    notFound: string[];
+    notFoundLabel?: string;
+    matched?: string[];
+    matchedLabel?: string;
+  } | null>(null);
   const [importing, setImporting] = React.useState(false);
   // Which import is behind the shared `importing` busy flag, purely for
-  // button LABEL text — CSV import and Ahrefs metrics import both gate on
+  // button LABEL text — CSV import and Ahrefs import both gate on
   // `importing` (see busy below) so the OTHER button also disables during
   // either, but reusing that one boolean for both labels made them read
   // "Importing…" simultaneously with no way to tell which is actually
   // running. This tracks that without adding a second busy flag.
-  const [activeImport, setActiveImport] = React.useState<"csv" | "ahrefs" | "scanlog" | null>(null);
+  const [activeImport, setActiveImport] = React.useState<"csv" | "ahrefsFiles" | null>(null);
   const [lookupOpen, setLookupOpen] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
@@ -365,8 +389,7 @@ export function LinkMarketplace() {
   // domain already in the database, whatever its source.
   const [forceRecheck, setForceRecheck] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
-  const ahrefsFileInputRef = React.useRef<HTMLInputElement>(null);
-  const scanLogFileInputRef = React.useRef<HTMLInputElement>(null);
+  const ahrefsFilesInputRef = React.useRef<HTMLInputElement>(null);
 
   const all = useLiveQuery(() => db.linkVendor.toArray(), []) ?? [];
 
@@ -420,73 +443,41 @@ export function LinkMarketplace() {
   }
 
   /**
-   * Ahrefs report exports (Referring domains, Best by links, etc.) — reuses
-   * `importing` (not a new flag) so this shares the same busy gate as the
-   * LinkDetective CSV import. Deliberately match-only: a domain from the
-   * sheet that isn't already a vendor here is reported in notInMarketplace
-   * and otherwise dropped — see importAhrefsMetrics.ts for why it never
-   * adds a row.
+   * One combined entry point for any Ahrefs export(s) — select as many files
+   * at once as you want. Every file gets BOTH treatments attempted
+   * independently (see importAhrefsFiles.ts): its FILENAME'S target domain
+   * gets a backlink-scan date logged, and its CONTENT, if it's shaped like a
+   * multi-domain metrics sheet, gets its rows' DR/Traffic imported — a
+   * single per-target "referring domains" export genuinely carries both.
+   * Reuses `importing` (not a new flag), same busy gate as the CSV import.
    */
-  async function onImportAhrefsMetricsFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = ""; // allow re-selecting the same file later
-    if (!file) return;
-    setImporting(true);
-    setActiveImport("ahrefs");
-    setResult(null);
-    try {
-      const text = await file.text();
-      const res = await importAhrefsMetricsCsv(text);
-      setResult({
-        msg:
-          `${res.matched} of ${res.totalRows} row(s) matched an existing vendor, ${res.updated} updated` +
-          (res.notInMarketplace.length
-            ? `, ${res.notInMarketplace.length} domain(s) from this sheet aren't in your marketplace yet — skipped, not added`
-            : "") +
-          (res.invalidRows ? `, ${res.invalidRows} row(s) skipped (no domain)` : "") +
-          ".",
-        notFound: res.notInMarketplace,
-        notFoundLabel: "from this sheet aren't in your marketplace yet — skipped, not added",
-      });
-    } catch (err) {
-      setResult({ msg: `Import failed: ${err instanceof Error ? err.message : String(err)}`, notFound: [] });
-    } finally {
-      setImporting(false);
-      setActiveImport(null);
-    }
-  }
-
-  /**
-   * Bulk-logs "I already pulled a full Ahrefs backlink scan for this vendor"
-   * from the FILENAMES of exports you've already downloaded — file content
-   * is never read, so this accepts as many files at once as you select and
-   * finishes instantly regardless of file size. Reuses `importing` (not a
-   * new flag), same busy gate as the other three import buttons.
-   */
-  async function onLogBacklinkScans(e: React.ChangeEvent<HTMLInputElement>) {
+  async function onImportAhrefsFiles(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []);
     e.target.value = ""; // allow re-selecting the same files later
     if (files.length === 0) return;
     setImporting(true);
-    setActiveImport("scanlog");
+    setActiveImport("ahrefsFiles");
     setResult(null);
     try {
-      const res = await logBacklinkScansFromFilenames(files.map((f) => f.name));
+      const res = await importAhrefsFiles(files);
       setResult({
         msg:
-          `${res.matched} of ${res.totalFiles} file(s) matched a known vendor, ${res.updated} scan date(s) recorded` +
-          (res.noMatchingVendor.length
-            ? `, ${res.noMatchingVendor.length} domain(s) detected but not in your marketplace — not logged`
+          `${res.totalFiles} file(s) processed — ${res.scanLogUpdated} backlink-scan date(s) logged` +
+          (res.metricsFilesRecognized
+            ? `, ${res.metricsFilesRecognized} file(s) had metrics content — ${res.metricsUpdated} vendor(s) got DR/Traffic updated`
             : "") +
-          (res.noDomainDetected.length
-            ? `, ${res.noDomainDetected.length} file(s) had no domain-shaped filename — check they're really Ahrefs exports`
+          (res.notInMarketplace.length
+            ? `, ${res.notInMarketplace.length} domain(s) recognized but not in your marketplace — not added`
             : "") +
+          (res.unrecognized.length ? `, ${res.unrecognized.length} file(s) not recognized as Ahrefs exports` : "") +
           ".",
-        notFound: res.noMatchingVendor,
-        notFoundLabel: "detected in a filename but not in your marketplace — not logged",
+        notFound: res.notInMarketplace,
+        notFoundLabel: "recognized but not in your marketplace — not added",
+        matched: res.matchedDomains,
+        matchedLabel: "recognized and processed",
       });
     } catch (err) {
-      setResult({ msg: `Log failed: ${err instanceof Error ? err.message : String(err)}`, notFound: [] });
+      setResult({ msg: `Import failed: ${err instanceof Error ? err.message : String(err)}`, notFound: [] });
     } finally {
       setImporting(false);
       setActiveImport(null);
@@ -546,34 +537,19 @@ export function LinkMarketplace() {
             <Upload className="h-4 w-4" /> {activeImport === "csv" ? "Importing…" : "Import CSV"}
           </Button>
           <input
-            ref={ahrefsFileInputRef}
-            type="file"
-            accept=".csv"
-            className="hidden"
-            onChange={(e) => void onImportAhrefsMetricsFile(e)}
-          />
-          <Button
-            variant="outline"
-            onClick={() => ahrefsFileInputRef.current?.click()}
-            disabled={busy}
-            title="Match an Ahrefs report export (Referring domains, Best by links, etc.) against vendors already in the marketplace and top up their DR/Traffic — never adds new vendors"
-          >
-            <FileSpreadsheet className="h-4 w-4" /> {activeImport === "ahrefs" ? "Importing…" : "Import Ahrefs metrics"}
-          </Button>
-          <input
-            ref={scanLogFileInputRef}
+            ref={ahrefsFilesInputRef}
             type="file"
             multiple
             className="hidden"
-            onChange={(e) => void onLogBacklinkScans(e)}
+            onChange={(e) => void onImportAhrefsFiles(e)}
           />
           <Button
             variant="outline"
-            onClick={() => scanLogFileInputRef.current?.click()}
+            onClick={() => ahrefsFilesInputRef.current?.click()}
             disabled={busy}
-            title="Select every Ahrefs export you've already downloaded for vendors here — only the filenames are read (never the file content), matched by domain, and logged as 'already scanned' with the date so you don't redo the same backlink pull"
+            title="Select any Ahrefs export(s) for vendors here — a report's own DR/Traffic content and its filename's target domain (for backlink-scan logging) are both used, whichever apply. Never adds new vendors."
           >
-            <FileCheck className="h-4 w-4" /> {activeImport === "scanlog" ? "Logging…" : "Log backlink scans"}
+            <FileSpreadsheet className="h-4 w-4" /> {activeImport === "ahrefsFiles" ? "Importing…" : "Import Ahrefs data"}
           </Button>
           <Button variant="outline" onClick={() => setLookupOpen(true)} disabled={busy}>
             <Search className="h-4 w-4" /> Look up domains
@@ -610,7 +586,15 @@ export function LinkMarketplace() {
       {result?.msg && (
         <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">{result.msg}</div>
       )}
-      <NotFoundBanner notFound={result?.notFound ?? []} label={result?.notFoundLabel} />
+      {result?.matched && (
+        <DomainListBanner
+          domains={result.matched}
+          label={result.matchedLabel}
+          tone="success"
+          downloadName="ranklens-matched"
+        />
+      )}
+      <DomainListBanner domains={result?.notFound ?? []} label={result?.notFoundLabel} downloadName="ranklens-not-found" />
 
       <div className="flex flex-wrap items-center gap-1.5">
         {TABS.map((t) => (

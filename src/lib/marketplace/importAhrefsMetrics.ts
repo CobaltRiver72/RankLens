@@ -21,10 +21,12 @@ import { bareDomain } from "@/lib/backlinks/companionSync";
 
 export interface AhrefsMetricsImportResult {
   totalRows: number;
-  /** Sheet rows whose domain matched an existing vendor (whether or not that row actually carried a usable DR/Traffic value). */
+  /** Sheet rows whose domain matched an existing vendor (whether or not that row actually carried a usable DR/Traffic value). Same count as matchedDomains.length. */
   matched: number;
   /** Of the matched rows, how many actually wrote a new importDomainRating/importTraffic (excludes matches where the row had neither value). */
   updated: number;
+  /** The vendor domains this file actually recognized — so a caller combining several files can show exactly what got processed, not just a count. */
+  matchedDomains: string[];
   /** Domains from the sheet that aren't vendors in the marketplace — never added, only reported. One entry per sheet row, not deduped. */
   notInMarketplace: string[];
   /** Rows whose domain cell was empty or didn't normalize to anything usable. */
@@ -107,9 +109,9 @@ export async function importAhrefsMetricsCsv(csvText: string): Promise<AhrefsMet
     existingRows.map((v) => [normalizeDomain(v.domain) ?? v.domain, v] as const),
   );
 
-  let matched = 0;
   let updated = 0;
   let invalidRows = 0;
+  const matchedDomains: string[] = [];
   const notInMarketplace: string[] = [];
 
   for (const row of parsed.data) {
@@ -125,7 +127,7 @@ export async function importAhrefsMetricsCsv(csvText: string): Promise<AhrefsMet
       continue; // never db.linkVendor.add/bulkAdd — match-only, by design
     }
 
-    matched += 1;
+    matchedDomains.push(normalized);
     const dr = parseMetric(drCol ? row[drCol] : undefined);
     const traffic = parseMetric(trafficCol ? row[trafficCol] : undefined);
     if (dr === undefined && traffic === undefined) continue; // matched, but nothing new to write this row
@@ -148,8 +150,9 @@ export async function importAhrefsMetricsCsv(csvText: string): Promise<AhrefsMet
 
   return {
     totalRows: parsed.data.length,
-    matched,
+    matched: matchedDomains.length,
     updated,
+    matchedDomains,
     notInMarketplace,
     invalidRows,
   };
