@@ -634,14 +634,60 @@ async function handle(req, res) {
     const version = body?.version === "v1" ? "v1" : "v2";
     if (!token) return send(res, 400, { error: "token is required" });
     if (domains.length === 0) return send(res, 400, { error: "domains must be a non-empty array of strings" });
+    // ONE request ⇒ ONE upstream call, enforced on this side too.
+    //
+    // lookupDomainsV2 still loops, and that loop is the original bug's home: it
+    // discards every batch it has already accumulated when a later one throws,
+    // so a 25,000-domain request could be billed for thousands of domains and
+    // return none of them, under a client timeout long enough to hide it for an
+    // hour. The browser now chunks to exactly MAX_DOMAINS_PER_CALL, but a client
+    // that forgets to would silently re-open that window. Refusing the request
+    // costs nothing; serving it can cost the user real money.
+    if (domains.length > linkdetective.MAX_DOMAINS_PER_CALL) {
+      return send(res, 400, {
+        error: `Too many domains in one request (${domains.length}). Send at most ${linkdetective.MAX_DOMAINS_PER_CALL} — one request must map to exactly one upstream call, so a failure can never discard results that were already charged for.`,
+      });
+    }
+    // Stop spending quota the moment the browser stops listening. A client that
+    // times out or closes its tab used to leave this route running every
+    // remaining upstream call — real money spent on results with no consumer,
+    // and no way to stop it but killing the process.
+    //
+    // The listener is on `res`, NOT `req`, and that is the whole fix. By this
+    // point `await readBody(req)` has consumed the request stream, so `req` is
+    // already destroyed and readableEnded — it emitted and discarded its own
+    // 'close' before we could subscribe, and a `req.on("close")` handler here
+    // never fired at all (verified on Node 22: req.destroyed === true here).
+    // `res` stays open until the response is written or the socket dies, so its
+    // 'close' is the event that actually means "the client is gone".
+    const upstream = new AbortController();
+    let settled = false;
+    // 'close' also fires on a NORMAL response end; aborting then is a no-op
+    // because the upstream call has already resolved, but the flag keeps that
+    // explicit rather than incidental.
+    const onClientGone = () => {
+      if (!settled) upstream.abort();
+    };
+    res.on("close", onClientGone);
     try {
       const result =
         version === "v1"
-          ? await linkdetective.lookupDomainsV1(token, domains)
-          : await linkdetective.lookupDomainsV2(token, domains);
+          ? await linkdetective.lookupDomainsV1(token, domains, upstream.signal)
+          : await linkdetective.lookupDomainsV2(token, domains, upstream.signal);
+      settled = true;
       return send(res, 200, result);
     } catch (e) {
-      return send(res, 502, { error: String(e?.message || e) });
+      settled = true;
+      // Relay the UPSTREAM status and Retry-After alongside the message. A bulk
+      // client has to tell a retryable 429/5xx from a fatal 403-no-plan, and
+      // the only alternative is substring-matching LinkDetective's error prose.
+      return send(res, 502, {
+        error: String(e?.message || e),
+        ...(typeof e?.upstreamStatus === "number" ? { upstreamStatus: e.upstreamStatus } : {}),
+        ...(typeof e?.retryAfterMs === "number" ? { retryAfterMs: e.retryAfterMs } : {}),
+      });
+    } finally {
+      res.off("close", onClientGone);
     }
   }
 

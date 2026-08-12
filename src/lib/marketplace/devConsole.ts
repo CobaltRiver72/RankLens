@@ -1,0 +1,35 @@
+// ---------------------------------------------------------------------------
+// The operator's console handle for the one-shot marketplace backfills.
+//
+// Why a console handle and not a button: both backfills rewrite up to 14,643
+// rows in one go, are meant to be run ONCE ever, and have no undo. A button is
+// something a user clicks by accident on the way to something else; a devtools
+// call is not. The requirement was explicitly "invoked once, explicitly, by the
+// operator" — this is the smallest surface that satisfies it, and it has zero
+// presence in the shipped UI.
+//
+// DEV-ONLY, gated at the call site in main.tsx on import.meta.env.DEV, so a
+// production bundle carries no path to either function at all.
+//
+// Usage, in the browser console:
+//   await __ranklens.backfillTag("PPF")
+//   await __ranklens.backfillLinkDetectiveCheckedFromSource()
+// ---------------------------------------------------------------------------
+
+import { backfillTag, backfillLinkDetectiveCheckedFromSource } from "@/lib/marketplace/tags";
+import { findResumableRun, discardRun, pruneFinishedRuns } from "@/lib/marketplace/importRun";
+import { getObservedQuota } from "@/lib/marketplace/linkDetective";
+
+export function registerMarketplaceDevConsole(): void {
+  if (typeof window === "undefined") return;
+  (window as unknown as Record<string, unknown>).__ranklens = {
+    backfillTag,
+    backfillLinkDetectiveCheckedFromSource,
+    // Read-only inspection helpers, so diagnosing a stuck run doesn't require
+    // hand-writing Dexie queries in the console.
+    findResumableRun,
+    discardRun,
+    pruneFinishedRuns,
+    getObservedQuota,
+  };
+}

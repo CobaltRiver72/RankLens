@@ -28,6 +28,15 @@ const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])
  * both simple TLDs ("example.com-refdomains") and compound ones
  * ("example.co.uk-refdomains") the same way without guessing which hyphen
  * actually separates the domain from the report slug.
+ *
+ * The `www.` strip at the end is not cosmetic — it was a silent bug. Ahrefs
+ * names an export after the property as configured, so real files in the user's
+ * Downloads are literally "www.xpel.com-refdomains-subdomains_….csv" and
+ * "www.cornerstonetint.com-refdomains-….csv", while EVERY writer of
+ * vendor.domain stores the bare form (0 of 14,643 live rows carry a `www.`).
+ * Without the fold, byDomain.get("www.xpel.com") could never hit: those files
+ * logged nothing and were reported as "no matching vendor", which reads as
+ * "you don't track that site" rather than "the lookup key was wrong".
  */
 export function extractDomainFromFilename(rawName: string): string | undefined {
   const withoutExt = rawName.replace(/\.(csv|xlsx?|tsv|txt|json)$/i, "");
@@ -41,7 +50,9 @@ export function extractDomainFromFilename(rawName: string): string | undefined {
     const candidate = lower.slice(0, m.index + m[0].length);
     if (DOMAIN_RE.test(candidate)) best = candidate;
   }
-  return best;
+  // Applied AFTER the longest-valid-prefix scan, not before: "www.xpel.com" has
+  // to validate as a domain on its own for the scan to select it at all.
+  return best?.replace(/^www\./, "") || undefined;
 }
 
 /** Parses the "_YYYY-MM-DD_HH-MM-SS" suffix Ahrefs appends, as local time — the actual moment you ran the export, more accurate than "now" if you're logging a batch you downloaded earlier. */

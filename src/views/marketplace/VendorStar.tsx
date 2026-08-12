@@ -38,20 +38,30 @@ import { cn } from "@/lib/utils";
  *
  * Default is a no-op so the sheet's star (and any future host) works unwrapped.
  */
-const KeepRowVisible = React.createContext<(vendorId: string) => void>(() => {});
+// Exported so the reject button (VendorReject.tsx) shares the exact same hold,
+// not a second copy of the mechanism — it drops rows out of the current tab for
+// the same reason and would hit the same cursor-shift foot-gun without it.
+export const KeepRowVisible = React.createContext<(vendorId: string) => void>(() => {});
 export const KeepRowVisibleProvider = KeepRowVisible.Provider;
 
 /**
- * Past triage ("contacted" | "purchased" | "rejected") the star goes visibly
- * inert instead of toggling. In a 14k-row table the user is clicking fast down
- * a traffic-sorted list, and one stray click must never silently knock a
+ * Past triage ("contacted" | "purchased") the star goes visibly inert instead
+ * of toggling. In a 14k-row table the user is clicking fast down a
+ * traffic-sorted list, and one stray click must never silently knock a
  * Contacted or Purchased vendor backwards to Shortlisted — that's real work
  * lost with no undo. Moving a vendor that's already further along is a
  * deliberate act, so it stays where deliberate acts live: the Status field in
  * the detail sheet.
+ *
+ * "rejected" is deliberately NOT locked, and it's the one exception worth
+ * spelling out. Rejection hides a vendor from every tab but Rejected and stops
+ * it ever being priced again, so it needs an obvious one-click way back or it's
+ * a trap — and the star IS that way back (reject with the thumbs-down, undo
+ * with the star). The asymmetry is the point: locking protects work that can't
+ * be recovered, and a rejected vendor has none to lose.
  */
 function starLocked(v: LinkVendor): boolean {
-  return v.status !== "available" && v.status !== "shortlisted";
+  return v.status === "contacted" || v.status === "purchased";
 }
 
 /** Tolerates a status string that isn't one of ours rather than printing "undefined" at the user. */

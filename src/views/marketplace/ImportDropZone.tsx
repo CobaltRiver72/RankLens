@@ -1,19 +1,35 @@
 // ---------------------------------------------------------------------------
-// Drag-and-drop file import for the Link Marketplace, alongside (never
-// instead of) the existing toolbar file-picker buttons — same handlers, second
-// entry point.
+// Drag-and-drop import for the Link Marketplace — now ONE target: an Ahrefs
+// referring-domains / backlink-profile CSV.
 //
-// Why two drop targets instead of one: a dropped file is genuinely ambiguous
-// between the two importers. A LinkDetective price sheet and an Ahrefs report
-// export are both "a CSV with a Domain column", and feeding one to the other's
-// parser writes wrong numbers onto real vendor rows. Content-sniffing would be
-// a guess, and a wrong guess here is a data-integrity bug, so the drop surface
-// asks instead: drag anywhere over the page, get two labelled targets, drop on
-// the one you mean. One gesture, no guessing.
+// This file used to argue at length FOR two targets, on the grounds that a
+// dropped CSV is ambiguous between the price-sheet importer and the Ahrefs
+// metrics importer, and that guessing wrong writes bad numbers onto real
+// vendors. That reasoning was sound about the OLD pair of importers and is now
+// obsolete, for a specific reason: the unified importer never infers pricing
+// from a header alias. It reads Domain / DR / Traffic, treats every price as
+// something only LinkDetective may supply, and shows a full pre-flight plan
+// before writing anything — so there is no longer a wrong-parser outcome to
+// protect against, and nothing to ask the user to disambiguate.
+//
+// The old two-target surface was also actively dangerous, which is what settled
+// it. importCsv.ts's aliases match `Domain` / `DR` / `Traffic ` — the real
+// Ahrefs refdomains headers — so dropping a refdomains export on the left-hand
+// "Price sheet CSV" target silently added its rows as priceless vendors to a
+// directory shared across every client. That has already happened once in the
+// live database: 549 rows carry
+// `source: "import:www.xpel.com-refdomains-subdomains_…csv"`. Unifying the drop
+// removes that gun.
+//
+// The price-sheet importer itself is deliberately KEPT and untouched, behind the
+// toolbar's "Import CSV" button. The request was to unify drag-and-drop, not to
+// delete a working importer nobody asked to remove — a genuine LinkDetective
+// price-sheet export is still a real thing the agency receives, and the toolbar
+// button is an unambiguous, deliberately-chosen path to it.
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
-import { Upload, FileSpreadsheet } from "lucide-react";
+import { FileSpreadsheet } from "lucide-react";
 
 /**
  * True while a drag carrying FILES is anywhere over the window.
@@ -32,11 +48,11 @@ function useWindowFileDrag(): [boolean, number, () => void] {
   const [dragging, setDragging] = React.useState(false);
   // How many files the drag carries. Available pre-drop via dataTransfer.items
   // (filenames deliberately are NOT — the browser withholds them until drop),
-  // which is enough to grey out the additive importer when it can't apply.
+  // which is enough to say up front that this importer takes one file.
   const [fileCount, setFileCount] = React.useState(0);
   const depth = React.useRef(0);
 
-  // A drop landing ON a target stops propagation (so the drop isn't also
+  // A drop landing ON the target stops propagation (so the drop isn't also
   // handled as a stray window drop), which means the window-level reset below
   // never runs and the overlay would stay up forever. The target calls this
   // instead — explicit, rather than depending on listener ordering.
@@ -96,158 +112,125 @@ function useWindowFileDrag(): [boolean, number, () => void] {
   return [dragging, fileCount, reset];
 }
 
-/** A single .csv — the only shape the additive price-sheet importer accepts. */
-function isSinglePriceSheet(files: File[]): boolean {
-  return files.length === 1 && files[0].name.toLowerCase().endsWith(".csv");
-}
-
-function Target({
-  icon,
-  title,
-  hint,
-  onFiles,
-  disabled,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  hint: string;
-  onFiles: (files: File[]) => void;
-  disabled: boolean;
-}) {
-  const [over, setOver] = React.useState(false);
-
-  return (
-    <div
-      onDragOver={(e) => {
-        if (disabled) return;
-        e.preventDefault();
-        e.stopPropagation();
-        // "copy" (not the default "move") so the cursor shows the right affordance.
-        e.dataTransfer.dropEffect = "copy";
-        setOver(true);
-      }}
-      onDragLeave={(e) => {
-        e.stopPropagation();
-        setOver(false);
-      }}
-      onDrop={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        setOver(false);
-        const files = Array.from(e.dataTransfer.files ?? []);
-        // A dropped FOLDER shows up as a zero-size entry with no type rather
-        // than its contents; there's no reliable synchronous way to expand it
-        // here, so drop it and let the caller's "N files processed" message
-        // reflect only what actually arrived.
-        const real = files.filter((f) => f.size > 0 || f.type !== "");
-        // Always call back, even when disabled or empty — the parent owns both
-        // dismissing the overlay and the busy check. Returning early here is
-        // what previously left the overlay stranded on a mistimed drop.
-        onFiles(real);
-      }}
-      className={
-        "flex flex-1 flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-6 py-10 text-center transition-colors " +
-        (disabled
-          ? "cursor-not-allowed border-border bg-muted/30 opacity-60"
-          : over
-            ? "border-primary bg-primary/10"
-            : "border-border bg-card hover:border-primary/50")
-      }
-    >
-      <div className={over && !disabled ? "text-primary" : "text-muted-foreground"}>{icon}</div>
-      <div className="text-sm font-medium">{title}</div>
-      <div className="max-w-[22rem] text-xs text-muted-foreground">{hint}</div>
-    </div>
-  );
-}
-
 /**
- * Renders nothing until files are dragged over the window, then covers the
- * page with the two drop targets. `busy` mirrors the toolbar's shared import
- * gate so a drop can't start a second import while one is already running.
+ * Renders nothing until files are dragged over the window, then covers the page
+ * with the single drop target. `busy` mirrors the toolbar's shared import gate
+ * so a drop can't start a second import while one is already running.
+ *
+ * ONE file at a time, enforced for real at drop time (filenames aren't readable
+ * before then): the confirm dialog shows one file's classification and one
+ * quota figure, and a multi-file drop would either need N dialogs or a merged
+ * plan whose per-file provenance — the `source` string and the backlink-scan
+ * log's target domain — no longer exists.
  */
 export function ImportDropOverlay({
-  onPriceSheetFiles,
-  onAhrefsFiles,
+  onRefDomainsFile,
   onRejected,
   busy,
 }: {
-  onPriceSheetFiles: (files: File[]) => void;
-  onAhrefsFiles: (files: File[]) => void;
+  onRefDomainsFile: (file: File) => void;
   /** Told why a drop was refused, so the page can say so instead of silently doing nothing. */
   onRejected: (msg: string) => void;
   busy: boolean;
 }) {
   const [dragging, fileCount, reset] = useWindowFileDrag();
+  const [over, setOver] = React.useState(false);
   if (!dragging) return null;
 
-  // The two importers are NOT equally safe to get wrong, so they don't get
-  // equal treatment. importAhrefsFiles is match-only — it never creates a
-  // vendor, so the worst case of a misdirected drop is nothing happening.
-  // The price-sheet importer ADDS rows to a directory shared across every
-  // client, so a wrong drop there pollutes global data for everyone. It's
-  // therefore restricted to the one unambiguous shape: a single .csv.
-  const priceSheetPossible = fileCount === 1;
-
-  // Dismiss the overlay on EVERY drop attempt, including one that imports
-  // nothing — otherwise a mistimed or refused drop leaves the user stuck
-  // behind a full-screen overlay with no way out.
-  function handleAhrefs(files: File[]) {
+  function handleFiles(files: File[]) {
+    // Dismiss the overlay on EVERY drop attempt, including one that imports
+    // nothing — otherwise a mistimed or refused drop leaves the user stuck
+    // behind a full-screen overlay with no way out.
     reset();
-    if (busy || files.length === 0) return;
-    onAhrefsFiles(files);
-  }
-
-  function handlePriceSheet(files: File[]) {
-    reset();
-    if (busy || files.length === 0) return;
-    // The real guarantee lives here, not in the greyed-out styling: filenames
-    // aren't readable until the drop lands, so pre-drop we can only count
-    // files. Validate for real now, and refuse out loud rather than importing
-    // something ambiguous into shared data.
-    if (!isSinglePriceSheet(files)) {
+    setOver(false);
+    if (busy) return;
+    if (files.length === 0) {
+      // A folder reports size 0 with an empty type and is filtered out at the
+      // drop site, as is a 0-byte file — so this branch is reachable, and it used
+      // to return silently: the overlay vanished and nothing happened at all,
+      // while the comment at the drop site claimed "the rejection message covers
+      // it." There was no message.
+      onRejected("Nothing usable in that drop — if it was a folder, drop the .csv file inside it instead.");
+      return;
+    }
+    if (files.length > 1) {
       onRejected(
-        files.length > 1
-          ? `Price-sheet import takes one CSV at a time (got ${files.length} files) — it adds vendors to the shared directory, so it won't guess. Drop them on "Ahrefs data" instead, or one at a time.`
-          : `"${files[0].name}" isn't a .csv — the price-sheet import only accepts a single CSV.`,
+        `Drop one CSV at a time (got ${files.length}). Each import gets its own pre-flight with its own quota cost, and each file's own target domain is logged separately.`,
       );
       return;
     }
-    onPriceSheetFiles(files);
+    const file = files[0];
+    if (!file.name.toLowerCase().endsWith(".csv")) {
+      onRejected(`"${file.name}" isn't a .csv — this importer reads an Ahrefs referring-domains export.`);
+      return;
+    }
+    onRefDomainsFile(file);
   }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-8 backdrop-blur-sm">
-      <div className="w-full max-w-3xl space-y-3">
+      <div className="w-full max-w-2xl space-y-3">
         <div className="text-center">
           <h2 className="text-base font-semibold">
-            {busy ? "An import is already running…" : "Drop onto the importer you want"}
+            {busy ? "An import is already running…" : "Drop an Ahrefs referring-domains export"}
           </h2>
           <p className="mt-1 text-xs text-muted-foreground">
             {busy
               ? "Wait for it to finish, then drop again."
-              : "A price sheet and an Ahrefs export are both just “a CSV with a Domain column” — picking for you could write the wrong numbers onto real vendors, so choose the one you mean."}
+              : "Nothing is imported on drop — you'll see exactly what it would add, update, and spend before anything is written."}
           </p>
         </div>
-        <div className="flex flex-col gap-3 sm:flex-row">
-          <Target
-            disabled={busy || !priceSheetPossible}
-            icon={<Upload className="h-7 w-7" />}
-            title="Price sheet CSV"
-            hint={
-              priceSheetPossible
-                ? "LinkDetective-style export — pricing, seller contacts, DR/traffic. Adds vendors that aren't here yet."
-                : `One CSV at a time. This adds vendors to the directory shared across every client, so it won't take ${fileCount} files at once.`
-            }
-            onFiles={handlePriceSheet}
-          />
-          <Target
-            disabled={busy}
-            icon={<FileSpreadsheet className="h-7 w-7" />}
-            title="Ahrefs data"
-            hint="Any number of Ahrefs exports. Updates DR/Traffic from the contents and logs a backlink scan from each filename. Never adds new vendors."
-            onFiles={handleAhrefs}
-          />
+        <div
+          onDragOver={(e) => {
+            if (busy) return;
+            e.preventDefault();
+            e.stopPropagation();
+            // "copy" (not the default "move") so the cursor shows the right affordance.
+            e.dataTransfer.dropEffect = "copy";
+            setOver(true);
+          }}
+          onDragLeave={(e) => {
+            e.stopPropagation();
+            // dragenter/dragleave bubble, so crossing from the zone onto its own
+            // icon or text retargets and fires a leave on the zone — the
+            // highlight strobed for the whole drag. Same failure useWindowFileDrag
+            // solves with a depth counter at the window level; a containment check
+            // is the cheaper equivalent for a single element.
+            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+            setOver(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const files = Array.from(e.dataTransfer.files ?? []);
+            // A dropped FOLDER shows up as a zero-size entry with no type rather
+            // than its contents; there's no reliable synchronous way to expand it
+            // here, so it's dropped and the rejection message covers it.
+            handleFiles(files.filter((f) => f.size > 0 || f.type !== ""));
+          }}
+          className={
+            "flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-6 py-12 text-center transition-colors " +
+            (busy
+              ? "cursor-not-allowed border-border bg-muted/30 opacity-60"
+              : over
+                ? "border-primary bg-primary/10"
+                : "border-border bg-card hover:border-primary/50")
+          }
+        >
+          <div className={over && !busy ? "text-primary" : "text-muted-foreground"}>
+            <FileSpreadsheet className="h-8 w-8" />
+          </div>
+          <div className="text-sm font-medium">Referring domains CSV</div>
+          <div className="max-w-[30rem] text-xs text-muted-foreground">
+            One file. Every domain gets the file's DR/Traffic and your tags; ones with no price on file can be priced
+            via LinkDetective in the same run, or skipped entirely for free. The file's own target domain gets its
+            backlink-scan date logged.
+          </div>
+          {fileCount > 1 && !busy && (
+            <div className="text-xs font-medium text-amber-700">
+              {fileCount} files selected — this importer takes one at a time.
+            </div>
+          )}
         </div>
       </div>
     </div>

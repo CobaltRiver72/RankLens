@@ -1,20 +1,23 @@
 // ---------------------------------------------------------------------------
-// LinkDetective live lookups — refreshes marketplace vendors (or adds new
-// ones) straight from LinkDetective's own API (see companion/providers/
-// linkdetective.mjs) instead of a manual CSV export. One companion round-trip
-// returns price/DR/traffic AND up to 3 seller contacts (with responsiveness
-// badges) per domain — richer than the CSV, which only ever carried a single
-// seller-contact column.
+// LinkDetective's wire protocol: response shapes, the credential, the observed
+// quota cache, the seller-contact merge, and ONE way to send a batch.
 //
-// Shares the exact upsert-by-domain semantics as importCsv.ts (refresh
-// pricing/metrics, preserve status/notes, merge-not-replace contacts) so a
-// vendor behaves identically whether it arrived via CSV or via this API.
+// Deliberately does NO database work and owns no multi-batch loop. It used to
+// own both — `lookupDomains()` posted an arbitrary number of domains in a single
+// request, and `upsertVendorsFromLinkDetective()` wrote its rows once at the
+// end. That pairing is the bug that cost real quota for zero saved rows (see
+// vendorRefresh.ts's header for the measured numbers), and the only way to
+// guarantee it can't come back is for the unbounded entry point not to exist.
+//
+// Everything that spends quota now goes through lookupDomainsChunk() — one
+// request, exactly one upstream call, no partial-charge window — and the two
+// callers that batch (importRun.ts, vendorRefresh.ts) share chunkedLookup.ts.
 // ---------------------------------------------------------------------------
 
-import { db, uid } from "@/lib/db";
+import { uid } from "@/lib/db";
 import { getVerifyConfig } from "@/lib/backlinks/verifyConfig";
 import { companionPost } from "@/lib/backlinks/companionClient";
-import type { LinkVendor, VendorContact } from "@/lib/marketplace/types";
+import type { VendorContact } from "@/lib/marketplace/types";
 
 export interface LinkDetectiveSeller {
   name?: string;
@@ -74,15 +77,6 @@ export function requireLinkDetectiveKey(): string {
   return key;
 }
 
-function normalizeDomain(raw: string): string {
-  return raw
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\//, "")
-    .replace(/^www\./, "")
-    .replace(/\/.*$/, "");
-}
-
 function sameContact(a: VendorContact, b: VendorContact): boolean {
   return (!!a.email && a.email === b.email) || (!!a.url && a.url === b.url);
 }
@@ -105,7 +99,10 @@ function contactFromSeller(seller: LinkDetectiveSeller): VendorContact {
  * new, and never drops a manually-added contact LinkDetective doesn't know
  * about (e.g. a direct relationship the agency has outside the marketplace).
  */
-function mergeContacts(existing: VendorContact[], sellers: LinkDetectiveSeller[] | undefined): VendorContact[] {
+export function mergeSellerContacts(
+  existing: VendorContact[],
+  sellers: LinkDetectiveSeller[] | undefined,
+): VendorContact[] {
   if (!sellers || sellers.length === 0) return existing;
   const merged = existing.slice();
   for (const raw of sellers) {
@@ -118,167 +115,114 @@ function mergeContacts(existing: VendorContact[], sellers: LinkDetectiveSeller[]
 }
 
 /**
- * Raw companion call — dedup + chunking (100/domains per HTTP call to
- * LinkDetective) happens companion-side. 60s timeout: a large pasted list can
- * span several sequential upstream calls, well past the companion client's
- * usual 15s default for single-shot routes.
+ * The companion's own upstream batch size (MAX_DOMAINS_PER_CALL in
+ * companion/providers/linkdetective.mjs). Mirrored here because the CLIENT's
+ * chunk size and its per-request timeout both have to be derived from it — see
+ * PRICING_CHUNK_SIZE in importRun.ts and lookupTimeoutMs below.
  */
-export async function lookupDomains(domains: string[]): Promise<LinkDetectiveLookupResponse> {
-  const token = requireLinkDetectiveKey();
-  const clean = [...new Set(domains.map(normalizeDomain).filter(Boolean))];
-  if (clean.length === 0) return { results: [], notFound: [], count: 0, quota: null };
-  return companionPost<LinkDetectiveLookupResponse>("/v1/linkdetective/lookup", { token, domains: clean }, 60_000);
+export const LD_DOMAINS_PER_UPSTREAM_CALL = 100;
+
+/**
+ * Per-request timeout SIZED TO THE REQUEST, never a flat constant.
+ *
+ * The bug this replaces: one flat 60s abort covered an entire server-side loop
+ * of sequential upstream calls, so a 25,000-domain request was guaranteed to
+ * abort ~59 minutes early — after LinkDetective had already been paid for every
+ * batch that completed. Written against ceil(n / per-call) rather than a
+ * hardcoded number so raising the chunk size can't silently reintroduce that.
+ *
+ * 45s per upstream call is deliberately generous (LinkDetective aggregates
+ * price/DR/traffic/sellers for 100 domains) because the cost of being wrong is
+ * asymmetric: too long merely delays a failure report, while too short spends
+ * quota and throws the answer away. The real distribution is unknown — measuring
+ * it costs quota — so the runner records per-chunk elapsed ms into
+ * `chunkMsSamples` and the progress panel surfaces p50/p95, to tune this from
+ * evidence after the first run instead of from a guess.
+ */
+export function lookupTimeoutMs(domainCount: number): number {
+  const upstreamCalls = Math.max(1, Math.ceil(domainCount / LD_DOMAINS_PER_UPSTREAM_CALL));
+  return 5_000 + upstreamCalls * 45_000;
 }
 
-export interface LinkDetectiveUpsertResult {
-  added: number;
-  updated: number;
-  /** Of the domains actually checked this round, how many came back with no LinkDetective pricing (persisted as bare prospect rows, not discarded). */
-  noData: number;
-  notFound: string[];
-  /** Already a vendor row (any source) — not sent to LinkDetective at all, to save quota. Zero unless `force` was left false. */
-  skipped: number;
-  /** How many domains were actually sent to LinkDetective this round (0 means the API wasn't called at all — every domain was already known). */
-  checked: number;
-  quota: LinkDetectiveQuota | null;
-  truncated: boolean;
-}
+const QUOTA_STORAGE_KEY = "ranklens:linkdetective-quota";
 
-export interface UpsertOptions {
-  /**
-   * Send EVERY domain to LinkDetective, including ones already in the
-   * marketplace (from a CSV import, a prior lookup, anything). Off by
-   * default: once a domain is in the database at all, it's treated as
-   * already-known and skipped to save quota — re-checking it is an
-   * explicit, deliberate choice, not something that happens automatically
-   * on every "Refresh" or "Look up domains" run.
-   */
-  force?: boolean;
+export interface ObservedQuota {
+  quota: LinkDetectiveQuota;
+  observedAt: number;
 }
 
 /**
- * Upsert-by-domain against the live API — same semantics as importVendorCsv:
- * refreshes pricing/metrics for domains already on file (preserving
- * status/notes), adds any domain not yet in the marketplace as a new vendor.
- * Used for BOTH "Refresh from LinkDetective" (pass existing vendors' domains)
- * and "Look up domains" (pass a pasted list of new ones) — same code path,
- * since upsert already does the right thing in either direction.
+ * Remember the quota figure LinkDetective just reported.
  *
- * Domains LinkDetective can't price are NOT discarded — they're persisted as
- * bare prospect rows (no fabricated pricing, status "available"; those two
- * together are what surfaces them in the "Needs data" queue — see
- * vendorInResearchQueue() in types.ts) so the agency can run its own Ahrefs
- * traffic check and add contacts manually, instead of losing the list the
- * moment the page reloads.
+ * Their lookup response carries `quota` but nothing persisted it, so the import
+ * confirm dialog had no honest way to say "you have N left" before spending.
+ * localStorage, not Dexie: this is a cache of a remote counter, per-browser,
+ * worthless if stale, and emphatically not something to mirror into the shared
+ * vault where another browser would read it as current.
+ *
+ * Called from EVERY lookup path (the paste dialog, Refresh, and the bulk
+ * runner) so the figure stays as fresh as the account's actual usage.
  */
-export async function upsertVendorsFromLinkDetective(
-  domains: string[],
-  opts: UpsertOptions = {},
-): Promise<LinkDetectiveUpsertResult> {
-  const existingRows = await db.linkVendor.toArray();
-  const byDomain = new Map(existingRows.map((v) => [v.domain, v]));
-
-  const requested = [...new Set(domains.map(normalizeDomain).filter(Boolean))];
-  const toCheck = opts.force ? requested : requested.filter((d) => !byDomain.has(d));
-  const skipped = requested.length - toCheck.length;
-
-  if (toCheck.length === 0) {
-    return { added: 0, updated: 0, noData: 0, notFound: [], skipped, checked: 0, quota: null, truncated: false };
+export function recordObservedQuota(quota: LinkDetectiveQuota | null | undefined): void {
+  if (!quota || typeof quota.remaining !== "number") return;
+  try {
+    localStorage.setItem(QUOTA_STORAGE_KEY, JSON.stringify({ quota, observedAt: Date.now() }));
+  } catch {
+    // A full or blocked localStorage must never fail a lookup whose results we
+    // already paid for. The dialog just says "never observed" instead.
   }
+}
 
-  const resp = await lookupDomains(toCheck);
-
-  const now = Date.now();
-  const toAdd: LinkVendor[] = [];
-  let updated = 0;
-  let noData = 0;
-
-  for (const r of resp.results) {
-    const domain = normalizeDomain(r.domain);
-    const existing = byDomain.get(domain);
-    if (existing) {
-      const contacts = mergeContacts(existing.contacts, r.sellers);
-      await db.linkVendor.update(existing.id, {
-        minPrice: r.price ?? existing.minPrice,
-        avgPrice: r.avg ?? existing.avgPrice,
-        medianPrice: r.median ?? existing.medianPrice,
-        sellersCount: r.sellerCount ?? existing.sellersCount,
-        importDomainRating: r.dr ?? existing.importDomainRating,
-        importTraffic: r.organicTraffic ?? existing.importTraffic,
-        topTrafficCountry: r.topTrafficCountry ?? existing.topTrafficCountry,
-        refDomains: r.referringDomains ?? existing.refDomains,
-        backlinksCount: r.backlinks ?? existing.backlinksCount,
-        keywordsCount: r.organicKeywords ?? existing.keywordsCount,
-        dnsError: r.flags?.dnsError ?? existing.dnsError,
-        googleNews: r.flags?.googleNews ?? existing.googleNews,
-        contacts,
-        updatedAt: now,
-      });
-      updated += 1;
-    } else {
-      const vendor: LinkVendor = {
-        id: uid(),
-        domain,
-        minPrice: r.price,
-        avgPrice: r.avg,
-        medianPrice: r.median,
-        sellersCount: r.sellerCount,
-        importDomainRating: r.dr,
-        importTraffic: r.organicTraffic,
-        topTrafficCountry: r.topTrafficCountry,
-        refDomains: r.referringDomains,
-        backlinksCount: r.backlinks,
-        keywordsCount: r.organicKeywords,
-        dnsError: r.flags?.dnsError,
-        googleNews: r.flags?.googleNews,
-        contacts: mergeContacts([], r.sellers),
-        status: "available",
-        source: "import:linkdetective-api",
-        createdAt: now,
-        updatedAt: now,
-      };
-      toAdd.push(vendor);
-      byDomain.set(domain, vendor); // guards a duplicate domain within one pasted list
-    }
+/**
+ * The last quota figure actually SEEN, with when it was seen — or null if this
+ * browser has never seen one. Null is a real answer the UI must show plainly:
+ * a fabricated or stale-as-current remaining balance is how someone approves a
+ * spend they can't cover.
+ */
+export function getObservedQuota(): ObservedQuota | null {
+  try {
+    const raw = localStorage.getItem(QUOTA_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ObservedQuota>;
+    const q = parsed.quota;
+    if (!q || typeof q.remaining !== "number" || typeof parsed.observedAt !== "number") return null;
+    return { quota: q as LinkDetectiveQuota, observedAt: parsed.observedAt };
+  } catch {
+    return null;
   }
+}
 
-  for (const raw of resp.notFound) {
-    const domain = normalizeDomain(raw);
-    if (!domain) continue;
-    const existing = byDomain.get(domain);
-    if (existing) {
-      // Only reachable with force:true (an unforced run never sends an
-      // already-known domain to LinkDetective in the first place). Nothing
-      // to write — "needs data" is derived from the pricing fields it already
-      // has (and its status), and a miss this round doesn't erase data from
-      // another source, nor undo a triage decision the user has since made.
-      noData += 1;
-    } else {
-      const vendor: LinkVendor = {
-        id: uid(),
-        domain,
-        contacts: [],
-        status: "available",
-        source: "lookup:linkdetective-not-found",
-        createdAt: now,
-        updatedAt: now,
-      };
-      toAdd.push(vendor);
-      byDomain.set(domain, vendor);
-      noData += 1;
-    }
+/**
+ * One bulk-run chunk — a single request that maps to exactly ONE upstream
+ * LinkDetective call.
+ *
+ * Distinct from lookupDomains() in two ways that matter to the runner:
+ *
+ *  - The domain array is passed through UNCHANGED (it arrives already
+ *    normalized and deduped from the approved pricing queue). Re-deduping here
+ *    could silently shrink a chunk, and then `cursor` would advance past
+ *    domains that were never actually asked about.
+ *  - The error is left to propagate as-is, so the caller can read
+ *    CompanionHttpError's upstreamStatus/retryAfterMs and decide whether
+ *    retrying is even sane. Wrapping it in a friendlier message here would
+ *    reduce that back to a string.
+ */
+export async function lookupDomainsChunk(domains: string[]): Promise<LinkDetectiveLookupResponse> {
+  const token = requireLinkDetectiveKey();
+  if (domains.length === 0) return { results: [], notFound: [], count: 0, quota: null };
+  if (domains.length > LD_DOMAINS_PER_UPSTREAM_CALL) {
+    // A caller that oversends silently reintroduces the multi-batch
+    // partial-charge window this whole design exists to close, so it's a
+    // programming error, not something to paper over.
+    throw new Error(
+      `lookupDomainsChunk got ${domains.length} domains; the maximum that maps to one upstream call is ${LD_DOMAINS_PER_UPSTREAM_CALL}.`,
+    );
   }
-
-  if (toAdd.length > 0) await db.linkVendor.bulkAdd(toAdd);
-
-  return {
-    added: toAdd.length,
-    updated,
-    noData,
-    notFound: resp.notFound,
-    skipped,
-    checked: toCheck.length,
-    quota: resp.quota,
-    truncated: !!resp.truncated,
-  };
+  const resp = await companionPost<LinkDetectiveLookupResponse>(
+    "/v1/linkdetective/lookup",
+    { token, domains },
+    lookupTimeoutMs(domains.length),
+  );
+  recordObservedQuota(resp.quota);
+  return resp;
 }

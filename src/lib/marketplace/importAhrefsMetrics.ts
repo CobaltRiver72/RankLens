@@ -17,17 +17,28 @@
 
 import Papa from "papaparse";
 import { db } from "@/lib/db";
+import type { LinkVendor } from "@/lib/marketplace/types";
 import { bareDomain } from "@/lib/backlinks/companionSync";
+
+/** Rows per bulkPut. Matches the bulk importer's batch size for the same reason: bounded transaction size, one save-schedule per batch. */
+const WRITE_BATCH_SIZE = 1000;
 
 export interface AhrefsMetricsImportResult {
   totalRows: number;
-  /** Sheet rows whose domain matched an existing vendor (whether or not that row actually carried a usable DR/Traffic value). Same count as matchedDomains.length. */
+  /** DISTINCT vendor domains this file matched (whether or not the row carried a usable DR/Traffic value). Same count as matchedDomains.length. */
   matched: number;
-  /** Of the matched rows, how many actually wrote a new importDomainRating/importTraffic (excludes matches where the row had neither value). */
+  /** Of the matched vendors, how many actually got a new importDomainRating/importTraffic written (excludes matches where no row had either value). */
   updated: number;
-  /** The vendor domains this file actually recognized — so a caller combining several files can show exactly what got processed, not just a count. */
+  /** The vendor domains this file actually recognized, deduped — so a caller combining several files can show exactly what got processed, not just a count. */
   matchedDomains: string[];
-  /** Domains from the sheet that aren't vendors in the marketplace — never added, only reported. One entry per sheet row, not deduped. */
+  /**
+   * Domains from the sheet that aren't vendors in the marketplace — never
+   * added, only reported. DEDUPED, deliberately: this used to push one entry
+   * per sheet row, so a 13,665-row export with no matches handed a
+   * 13,665-element array to DomainListBanner, which renders `domains.join("\n")`
+   * straight into the DOM when expanded. The count is also more honest deduped —
+   * "N domains you don't track", not "N rows that didn't match".
+   */
   notInMarketplace: string[];
   /** Rows whose domain cell was empty or didn't normalize to anything usable. */
   invalidRows: number;
@@ -109,10 +120,14 @@ export async function importAhrefsMetricsCsv(csvText: string): Promise<AhrefsMet
     existingRows.map((v) => [normalizeDomain(v.domain) ?? v.domain, v] as const),
   );
 
-  let updated = 0;
   let invalidRows = 0;
-  const matchedDomains: string[] = [];
-  const notInMarketplace: string[] = [];
+  // Both deduped: a per-backlink export can name the same domain hundreds of
+  // times, and these arrays are rendered into the DOM by DomainListBanner.
+  const matchedDomains = new Set<string>();
+  const notInMarketplace = new Set<string>();
+  // Keyed by vendor id, so a report that lists the same domain twice collapses
+  // to ONE write carrying the merged result rather than two racing writes.
+  const pending = new Map<string, LinkVendor>();
 
   for (const row of parsed.data) {
     const normalized = normalizeDomain(row[domainCol]);
@@ -123,37 +138,44 @@ export async function importAhrefsMetricsCsv(csvText: string): Promise<AhrefsMet
 
     const existing = byDomain.get(normalized);
     if (!existing) {
-      notInMarketplace.push(normalized);
+      notInMarketplace.add(normalized);
       continue; // never db.linkVendor.add/bulkAdd — match-only, by design
     }
 
-    matchedDomains.push(normalized);
+    matchedDomains.add(normalized);
     const dr = parseMetric(drCol ? row[drCol] : undefined);
     const traffic = parseMetric(trafficCol ? row[trafficCol] : undefined);
     if (dr === undefined && traffic === undefined) continue; // matched, but nothing new to write this row
 
     const mergedDr = dr ?? existing.importDomainRating;
     const mergedTraffic = traffic ?? existing.importTraffic;
-    await db.linkVendor.update(existing.id, {
-      importDomainRating: mergedDr,
-      importTraffic: mergedTraffic,
-    });
-    // Keep the cached `existing` object (shared via byDomain across every
-    // row of this run) in sync with what was just written — a per-backlink
-    // report can list the same domain twice, and without this a second
-    // row's blank-DR/blank-Traffic fallback would read the stale
-    // pre-import snapshot and silently revert the first row's update.
+    // Mutating the cached `existing` object (shared via byDomain across every
+    // row of this run) is what keeps a repeated domain correct: a second row's
+    // blank-DR/blank-Traffic fallback must read the value the first row set,
+    // not the stale pre-import snapshot.
     existing.importDomainRating = mergedDr;
     existing.importTraffic = mergedTraffic;
-    updated += 1;
+    pending.set(existing.id, existing);
+  }
+
+  // ONE bulkPut instead of one transaction per matched row. Every Dexie write
+  // arms the vault's debounced full-database snapshot, so 3,000 sequential
+  // single-row transactions meant 3,000 scheduleSave() calls against a ~15MB
+  // dump — minutes of dev-server work to accomplish one logical import.
+  const updated = pending.size;
+  if (updated > 0) {
+    const rows = [...pending.values()];
+    for (let i = 0; i < rows.length; i += WRITE_BATCH_SIZE) {
+      await db.linkVendor.bulkPut(rows.slice(i, i + WRITE_BATCH_SIZE));
+    }
   }
 
   return {
     totalRows: parsed.data.length,
-    matched: matchedDomains.length,
+    matched: matchedDomains.size,
     updated,
-    matchedDomains,
-    notInMarketplace,
+    matchedDomains: [...matchedDomains],
+    notInMarketplace: [...notInMarketplace],
     invalidRows,
   };
 }

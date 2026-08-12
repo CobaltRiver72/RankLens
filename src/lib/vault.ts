@@ -31,9 +31,20 @@ const SAVE_DEBOUNCE_MS = 400;
 const POLL_MS = 4000;
 const RETRY_DELAY_MS = 5000; // a failed save retries on its own, not just on the next edit
 
-/** Tables to mirror to the folder (everything except the UI-cursor table). */
+/**
+ * Tables to mirror to the folder.
+ *
+ * `viewState` is the per-browser UI cursor (see the header comment).
+ * `marketplaceImportRun` is excluded for a sharper reason: it's the resume
+ * checkpoint for a run that SPENDS MONEY. Mirrored, a second browser would
+ * hydrate it, see an unfinished run, and offer to resume the same queue — two
+ * browsers then race the same cursor and double-spend LinkDetective quota. Run
+ * state is per-browser by nature; the vendor rows it produces are what belongs
+ * in the shared file, and those sync normally.
+ */
+const UNSYNCED_TABLES = new Set(["viewState", "marketplaceImportRun"]);
 function syncTables() {
-  return db.tables.filter((t) => t.name !== "viewState");
+  return db.tables.filter((t) => !UNSYNCED_TABLES.has(t.name));
 }
 
 // --- status (for a small UI indicator) --------------------------------------
@@ -58,7 +69,6 @@ export function subscribeSync(fn: (s: SyncStatus, at: number) => void): () => vo
 // --- internal state ---------------------------------------------------------
 
 let enabled = false;
-let suspend = false; // true while hydrating, so restore writes don't trigger a save
 let saving = false;
 let hydrating = false;
 let dirty = false;
@@ -66,6 +76,106 @@ let lastMtime = 0;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let consecutiveFailures = 0;
+
+// --- sync suspension -------------------------------------------------------
+//
+// One save is a FULL-DATABASE snapshot: dumpData() reads ~39k rows across 18
+// tables, JSON.stringify's ~15MB, PUTs it, and the dev-server plugin then
+// re-parses it, reads the previous 15MB file, and runs maybeBackup()'s further
+// full parses — all on Vite's single event loop. Fine for a single vendor edit
+// (the 400ms debounce coalesces a burst into one). Ruinous during a bulk
+// import that commits 250 times.
+
+const SUSPEND_DEFAULT_MAX_MS = 60 * 60 * 1000; // an hour: past any plausible 25k run, short of "forever"
+
+let suspendDepth = 0;
+let suspendUntil = 0; // absolute deadline; 0 = no active suspension
+let suspendMarksDirty = false;
+
+/**
+ * True while writes should NOT arm the debounced snapshot.
+ *
+ * Reads the DEADLINE as well as the depth, which is what makes a lost release
+ * survivable: once `suspendUntil` passes, the guard is force-dropped and
+ * normal save-on-write resumes. A permanently-suspended sync is silent data
+ * loss (every edit stays browser-local while the sidebar says "synced"), so it
+ * must not be reachable by any single bug.
+ */
+function syncSuspended(): boolean {
+  if (suspendDepth === 0) return false;
+  if (Date.now() > suspendUntil) {
+    suspendDepth = 0;
+    suspendUntil = 0;
+    if (suspendMarksDirty) {
+      suspendMarksDirty = false;
+      dirty = true;
+      // Deferred out of the current task, NOT called inline. The only caller of
+      // this predicate is scheduleSave(), which runs from Dexie's
+      // creating/updating/deleting hooks — inside the caller's transaction zone.
+      // saveNow() starts with dumpData(), an 18-table toArray(), and tables
+      // outside that transaction's rw scope reject. saveNow() catches it, so the
+      // symptom was a spurious "error" status and a retry loop rather than an
+      // aborted write, but issuing database reads from inside a write hook is
+      // not something to leave in. A setTimeout leaves the zone.
+      setTimeout(() => void saveNow(), 0);
+    }
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Hold off the debounced full-DB snapshot for the duration of a bulk write.
+ * Returns the release — always call it from a `finally`.
+ *
+ * DEPTH-counted, not a boolean, and that is load-bearing: the poll loop's
+ * hydrate also suspends, so a hydrate landing mid-import and clearing a shared
+ * boolean in its own `finally` would silently re-arm save-on-write for the rest
+ * of the import — thousands of 15MB snapshots.
+ *
+ * Self-healing three ways, because a stuck suspension loses data silently:
+ *   1. the returned release is idempotent and called from a `finally`;
+ *   2. `maxMs` is an absolute deadline — past it the guard is ignored AND the
+ *      pending work is flushed, so a lost release costs one late save rather
+ *      than every future save;
+ *   3. all of this is module-level in-memory state, so a crash, reload, or
+ *      closed tab clears it by construction. Nothing is persisted that a crash
+ *      could leave stuck.
+ *
+ * `markDirty` distinguishes the two callers: a bulk import CHANGES data and
+ * must flush when it finishes, while a hydrate is writing data that came FROM
+ * the folder and must not push it straight back.
+ */
+export function suspendSync(opts: { maxMs?: number; markDirty?: boolean } = {}): () => void {
+  const deadline = Date.now() + (opts.maxMs ?? SUSPEND_DEFAULT_MAX_MS);
+  // Longest-deadline-wins, so a short hydrate nested inside a long import
+  // can't shorten the import's window.
+  suspendUntil = Math.max(suspendUntil, deadline);
+  if (opts.markDirty) suspendMarksDirty = true;
+  suspendDepth += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    suspendDepth = Math.max(0, suspendDepth - 1);
+    if (suspendDepth === 0) {
+      suspendUntil = 0;
+      if (suspendMarksDirty) {
+        suspendMarksDirty = false;
+        dirty = true; // the caller's writes never armed a save; make sure flushSync/poll sees them
+      }
+    }
+  };
+}
+
+/**
+ * Force the pending snapshot out NOW rather than waiting on the debounce —
+ * the end-of-run save for a bulk import, and its periodic safety flush.
+ * Resolves false when sync is off or the PUT failed (which self-retries).
+ */
+export async function flushSync(): Promise<boolean> {
+  return saveNow();
+}
 
 interface MetaResp {
   ok?: boolean;
@@ -111,7 +221,9 @@ async function dumpData(): Promise<Record<string, unknown[]>> {
 
 async function restoreData(data: Record<string, unknown[]>): Promise<void> {
   const tables = syncTables();
-  suspend = true;
+  // markDirty deliberately omitted: these writes came FROM the folder, so
+  // pushing them back would be a pointless 15MB round-trip.
+  const release = suspendSync({ maxMs: 10 * 60 * 1000 });
   try {
     await db.transaction("rw", tables, async () => {
       for (const t of tables) {
@@ -136,7 +248,7 @@ async function restoreData(data: Record<string, unknown[]>): Promise<void> {
       }
     });
   } finally {
-    suspend = false;
+    release();
   }
 }
 
@@ -249,7 +361,7 @@ export async function restoreBackup(name: string): Promise<void> {
 }
 
 function scheduleSave(): void {
-  if (!enabled || suspend) return;
+  if (!enabled || syncSuspended()) return;
   dirty = true;
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
@@ -266,8 +378,12 @@ function registerHooks(): void {
   }
 }
 
+// Gating poll() on the suspension is not decoration — it closes a live
+// data-loss path. restoreData() bulkPuts WHOLE records, so if a second browser
+// saves mid-import, an unguarded poll would hydrate its pre-import snapshot and
+// overwrite the tags/prices this run just wrote onto thousands of existing rows.
 async function poll(): Promise<void> {
-  if (!enabled || suspend || saving || dirty || hydrating) return; // don't clobber unsaved local edits
+  if (!enabled || syncSuspended() || saving || dirty || hydrating) return; // don't clobber unsaved local edits
   try {
     const m = await api<MetaResp>(`${BASE}/meta`);
     // +1ms guard against float mtime jitter equal to our own last write.

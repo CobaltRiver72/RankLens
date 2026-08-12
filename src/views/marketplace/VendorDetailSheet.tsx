@@ -12,7 +12,11 @@ import { db, uid } from "@/lib/db";
 import type { LinkVendor, VendorStatus } from "@/lib/marketplace/types";
 import { VENDOR_STATUS_LABEL, vendorNeedsData } from "@/lib/marketplace/types";
 import { checkVendorDrFree, checkVendorTraffic, UNITS_PER_TRAFFIC_CALL } from "@/lib/marketplace/vendorMetrics";
+import { normalizeTags } from "@/lib/marketplace/tags";
 import { VendorStarButton } from "@/views/marketplace/VendorStar";
+import { VendorRejectButton } from "@/views/marketplace/VendorReject";
+import { VendorPricingEditor } from "@/views/marketplace/VendorPricingEditor";
+import { TagPicker } from "@/views/marketplace/TagPicker";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -43,9 +47,6 @@ function num(v: number | undefined) {
   return v == null || Number.isNaN(v) ? <span className="text-muted-foreground">—</span> : <span className="tabular-nums">{fmtInt(v)}</span>;
 }
 
-function price(v: number | undefined) {
-  return v == null ? <span className="text-muted-foreground">—</span> : <span className="tabular-nums">${v.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>;
-}
 
 function checkedAtLabel(ms: number): string {
   return new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
@@ -124,6 +125,37 @@ function LiveMetricsSection({ vendor }: { vendor: LinkVendor }) {
 
         {error && <p className="text-xs text-amber-700">{error}</p>}
       </div>
+    </Section>
+  );
+}
+
+/**
+ * Per-vendor tag editing. Writes through immediately on every change rather
+ * than behind a Save button, matching how status and contacts already behave in
+ * this sheet — a pending edit that looks applied but isn't is worse than an
+ * extra write, and the sheet's vendor prop is resolved live so the chips
+ * re-render from what actually landed.
+ */
+function TagsSection({ vendor, suggestions }: { vendor: LinkVendor; suggestions: string[] }) {
+  const [error, setError] = React.useState("");
+  const tags = vendor.tags ?? [];
+
+  async function save(next: string[]) {
+    setError("");
+    try {
+      await db.linkVendor.update(vendor.id, { tags: normalizeTags(next), updatedAt: Date.now() });
+    } catch (e) {
+      // Dexie can genuinely reject here (a version upgrade in another tab, a
+      // full origin). Silently losing a tag edit is the class of quiet loss
+      // this module keeps designing out.
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  return (
+    <Section title={`Tags (${tags.length})`}>
+      <TagPicker value={tags} onChange={(next) => void save(next)} suggestions={suggestions} />
+      {error && <p className="mt-1 text-xs text-destructive">Couldn't save tags — {error}</p>}
     </Section>
   );
 }
@@ -238,10 +270,13 @@ export function VendorDetailSheet({
   open,
   onOpenChange,
   vendor,
+  /** Tags already in use across the directory, so editing one vendor reuses existing labels instead of minting near-duplicates. */
+  tagSuggestions = [],
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   vendor: LinkVendor | null;
+  tagSuggestions?: string[];
 }) {
   const [notes, setNotes] = React.useState(vendor?.notes ?? "");
   React.useEffect(() => setNotes(vendor?.notes ?? ""), [vendor?.id, vendor?.notes]);
@@ -266,6 +301,9 @@ export function VendorDetailSheet({
               entry points are one behaviour, and both are just `status`. */}
           <div className="flex min-w-0 items-center gap-1.5">
             <VendorStarButton vendor={vendor} className="-ml-1 shrink-0" />
+            {/* Same keep/kill pair as the table row, so the two surfaces offer
+                the same two decisions in the same order. */}
+            <VendorRejectButton vendor={vendor} className="shrink-0" />
             <h3 className="truncate text-base font-semibold">{vendor.domain}</h3>
           </div>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
@@ -293,13 +331,29 @@ export function VendorDetailSheet({
             </select>
           </Section>
 
+          <TagsSection vendor={vendor} suggestions={tagSuggestions} />
+
           <LiveMetricsSection vendor={vendor} />
 
           <Section title="Pricing">
-            <Field label="Min price">{price(vendor.minPrice)}</Field>
-            <Field label="Avg price">{price(vendor.avgPrice)}</Field>
-            <Field label="Median price">{price(vendor.medianPrice)}</Field>
-            <Field label="Sellers">{num(vendor.sellersCount)}</Field>
+            {/* Editable, not read-only: LinkDetective has no price for ~11k of
+                these domains and the agency gets one by emailing the site
+                directly. That number had nowhere to live, so a negotiated
+                price stayed in an inbox and the vendor sat in Needs data
+                forever. Writes the same fields the importers write — see the
+                header comment in VendorPricingEditor for why that's deliberate
+                rather than a parallel "manual price". */}
+            <VendorPricingEditor vendor={vendor} />
+            {/* "Never asked" and "asked, no pricing" are different facts, and a
+                bulk import spends quota on only one of them — so the sheet has
+                to be able to say which this vendor is. */}
+            <Field label="LinkDetective checked">
+              {vendor.lastLinkDetectiveCheckAt != null ? (
+                <span>{checkedAtLabel(vendor.lastLinkDetectiveCheckAt)}</span>
+              ) : (
+                <span className="text-muted-foreground">Never asked</span>
+              )}
+            </Field>
           </Section>
 
           <Section title="Link profile (from import)">

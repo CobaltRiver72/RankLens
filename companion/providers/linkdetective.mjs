@@ -13,13 +13,42 @@
 // not something this code can route around.
 
 const BASE = "https://linkdetective.pro";
-const MAX_DOMAINS_PER_CALL = 100; // conservative chunk size; their docs don't state an explicit cap, just "oversized" -> 400
+export const MAX_DOMAINS_PER_CALL = 100; // conservative chunk size; their docs don't state an explicit cap, just "oversized" -> 400
 
-async function ldRequest(path, token, domains) {
+/**
+ * `Retry-After` is either delta-seconds or an HTTP date. Returns ms, or
+ * undefined when the header is absent/garbage — the caller then falls back to
+ * its own backoff rather than treating "no header" as "retry immediately".
+ */
+function parseRetryAfter(header) {
+  if (!header) return undefined;
+  const secs = Number(header);
+  if (Number.isFinite(secs) && secs >= 0) return Math.round(secs * 1000);
+  const when = Date.parse(header);
+  if (Number.isNaN(when)) return undefined;
+  return Math.max(0, when - Date.now());
+}
+
+/**
+ * Throws an Error CARRYING the upstream status and Retry-After, not just prose.
+ * The browser has to distinguish "429, wait and retry, nothing was charged"
+ * from "403, no API plan, every remaining chunk will fail identically" — and
+ * during a 250-chunk run getting that wrong costs either the whole run or 250
+ * pointless attempts. Flattening both into a message string made the only
+ * available test a substring match on a third party's error copy.
+ *
+ * `signal` is threaded through so a browser that gives up (tab closed, request
+ * aborted) actually STOPS this provider. Without it, an aborted 25k lookup left
+ * the companion looping through 250 upstream calls for another 15 minutes,
+ * spending real quota with nobody left to receive the results — unstoppable
+ * short of killing the process.
+ */
+async function ldRequest(path, token, domains, signal) {
   const res = await fetch(`${BASE}${path}`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify({ domains }),
+    signal,
   });
   let json = null;
   try {
@@ -29,9 +58,26 @@ async function ldRequest(path, token, domains) {
   }
   if (!res.ok) {
     const msg = json?.error || json?.message || `HTTP ${res.status}`;
-    throw new Error(`LinkDetective ${path} failed: ${msg}`);
+    const err = new Error(`LinkDetective ${path} failed: ${msg}`);
+    err.upstreamStatus = res.status;
+    const retryAfterMs = parseRetryAfter(res.headers.get("retry-after"));
+    if (retryAfterMs !== undefined) err.retryAfterMs = retryAfterMs;
+    throw err;
   }
-  return json || {};
+  // A 2xx whose body didn't parse used to `return json || {}` — which the caller
+  // then read as "zero results, zero notFound" and the browser committed as a
+  // SUCCESSFUL chunk, advancing its cursor past 100 domains LinkDetective had
+  // already served and billed. Silent paid-for loss, reported as success. The
+  // status is relayed as-is (a 2xx) precisely so the client can classify it as
+  // "upstream answered, we couldn't use it" — charged, and never auto-retried.
+  if (!json || typeof json !== "object" || Array.isArray(json)) {
+    const err = new Error(
+      `LinkDetective ${path} returned HTTP ${res.status} with an unreadable body — the domains in this batch may already have been charged.`,
+    );
+    err.upstreamStatus = res.status;
+    throw err;
+  }
+  return json;
 }
 
 function chunk(arr, size) {
@@ -46,10 +92,18 @@ function chunk(arr, size) {
  * contacts with badges. Chunks large domain lists across multiple calls and
  * merges the results (results/notFound concatenated, quota from the LAST
  * call — quota is cumulative server-side, the last response reflects it).
+ *
+ * The browser's bulk importer deliberately sends exactly MAX_DOMAINS_PER_CALL
+ * domains per request, so this loop runs ONCE per request there. That's not an
+ * accident of tuning: this function discards `results` if any later batch
+ * throws, so a multi-batch call can lose (and still be billed for) every batch
+ * that already succeeded. One batch per request means a request either commits
+ * its results or was never served — there is no partially-paid-for state.
  * @param {string} token
  * @param {string[]} domains
+ * @param {AbortSignal} [signal] aborts the in-flight upstream call when the browser disconnects
  */
-export async function lookupDomainsV2(token, domains) {
+export async function lookupDomainsV2(token, domains, signal) {
   const chunks = chunk([...new Set(domains)], MAX_DOMAINS_PER_CALL);
   const results = [];
   const notFound = [];
@@ -57,7 +111,18 @@ export async function lookupDomainsV2(token, domains) {
   let isPro = undefined;
   let truncated = false; // if ANY batch was truncated, the aggregate is incomplete — never silently hide that.
   for (const batch of chunks) {
-    const json = await ldRequest("/api/v2/domains", token, batch);
+    const json = await ldRequest("/api/v2/domains", token, batch, signal);
+    // Neither array present is not "everything missed" — it's a response shape
+    // we don't understand, for domains that were just billed. Throwing hands the
+    // browser a chunk failure it will surface and offer to retry deliberately,
+    // instead of a silent zero-answer success that advances the cursor.
+    if (!Array.isArray(json.results) && !Array.isArray(json.notFound)) {
+      const err = new Error(
+        `LinkDetective /api/v2/domains returned no results/notFound arrays for ${batch.length} domain(s) — the batch may already have been charged.`,
+      );
+      err.upstreamStatus = 200;
+      throw err;
+    }
     if (Array.isArray(json.results)) results.push(...json.results);
     if (Array.isArray(json.notFound)) notFound.push(...json.notFound);
     if (json.quota) quota = json.quota;
@@ -68,11 +133,11 @@ export async function lookupDomainsV2(token, domains) {
 }
 
 /** v1 — legacy, price-only (min/avg/median), keyed by domain. */
-export async function lookupDomainsV1(token, domains) {
+export async function lookupDomainsV1(token, domains, signal) {
   const chunks = chunk([...new Set(domains)], MAX_DOMAINS_PER_CALL);
   const results = {};
   for (const batch of chunks) {
-    const json = await ldRequest("/api/v1/domains", token, batch);
+    const json = await ldRequest("/api/v1/domains", token, batch, signal);
     Object.assign(results, json.results || {});
   }
   return { results };

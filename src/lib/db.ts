@@ -10,7 +10,7 @@ import type {
   BacklinkMeta,
   SourceLibraryEntry,
 } from "@/lib/backlinks/types";
-import type { LinkVendor } from "@/lib/marketplace/types";
+import type { LinkVendor, MarketplaceImportRun } from "@/lib/marketplace/types";
 import type { SerpCheck } from "@/lib/serp/types";
 
 // Re-export the backlink record types so consumers can import them from either
@@ -26,7 +26,7 @@ export type {
   BacklinkMeta,
   SourceLibraryEntry,
 } from "@/lib/backlinks/types";
-export type { LinkVendor, VendorContact, VendorStatus } from "@/lib/marketplace/types";
+export type { LinkVendor, VendorContact, VendorStatus, MarketplaceImportRun } from "@/lib/marketplace/types";
 export type { SerpCheck, SerpResultItem, SerpDevice, SerpLocationScope } from "@/lib/serp/types";
 
 // ---------------------------------------------------------------------------
@@ -227,6 +227,8 @@ export class RankLensDB extends Dexie {
   linkVendor!: EntityTable<LinkVendor, "id">;
   // SERP Tracker (v7) — project-scoped keyword SERP history (local + state-level).
   serpCheck!: EntityTable<SerpCheck, "id">;
+  // Bulk-import run checkpoints (v8) — per-browser, deliberately NOT vault-synced.
+  marketplaceImportRun!: EntityTable<MarketplaceImportRun, "id">;
 
   constructor() {
     super("ranklens");
@@ -280,6 +282,26 @@ export class RankLensDB extends Dexie {
     // verificationResult/domainMetricsResult).
     this.version(7).stores({
       serpCheck: "id, projectId, keyword, checkedAt, [projectId+keyword]",
+    });
+    // v8: Link Marketplace bulk-import run state — the resume checkpoint for a
+    // chunked LinkDetective pricing run, so an interrupted 25k-domain run picks
+    // up at its cursor instead of re-spending quota from zero.
+    //
+    // Additive, exactly like every version above it: only the NEW store is
+    // named, and Dexie alters only the tables a version explicitly mentions —
+    // so v1–v7's stores (linkVendor's 14k real rows included) are untouched by
+    // this upgrade. Nothing here rewrites, renames, or re-indexes an existing
+    // store, which is the one property that makes a version bump safe on a
+    // database that has already lost data once.
+    //
+    // `tags` and `lastLinkDetectiveCheckAt` on LinkVendor deliberately do NOT
+    // appear here and need no bump of their own: a stores() string declares
+    // INDEXES, not columns, and the object store holds whole structured-clone
+    // records — so a new optional property is readable and writable at the
+    // current version. Only a multiEntry `*tags` index would require one, and
+    // tag filtering runs in memory over the rows useLiveQuery already has.
+    this.version(8).stores({
+      marketplaceImportRun: "id, status, createdAt",
     });
   }
 }
