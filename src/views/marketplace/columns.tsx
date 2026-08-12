@@ -58,7 +58,7 @@ export const vendorColumns: ColumnDef<LinkVendor, unknown>[] = [
           </a>
           {vendorNeedsData(v) && (
             <span
-              title="No pricing, DR, or traffic on file for this domain — check Ahrefs/outreach manually"
+              title="No price on file for this domain — nothing to outreach on yet, even if DR/traffic is known"
               className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700"
             >
               needs data

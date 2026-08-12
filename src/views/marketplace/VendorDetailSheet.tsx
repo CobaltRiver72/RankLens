@@ -250,8 +250,8 @@ export function VendorDetailSheet({
           </p>
           {vendorNeedsData(vendor) && (
             <p className="mt-1.5 text-xs font-medium text-amber-700">
-              No pricing, DR, or traffic on file for this domain yet — check Ahrefs traffic below and add contacts
-              manually.
+              No price on file for this domain yet — nothing to outreach on until one turns up, even if DR/traffic
+              is already known below.
             </p>
           )}
         </div>

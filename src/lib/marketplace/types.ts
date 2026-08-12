@@ -70,44 +70,21 @@ export interface LinkVendor {
 
 /**
  * "Needs data" is deliberately NOT a stored flag — it's derived fresh from
- * whatever fields are actually filled in, from ANY source (CSV row, live
- * LinkDetective lookup, or an Ahrefs check). That means:
- *   - a bare CSV row with only a domain name lands here with zero extra code
- *   - a LinkDetective "not found" domain lands here (it's a bare row too)
- *   - running an Ahrefs check on either one clears it the instant real data
- *     lands, with no flag to remember to update
- * A stored boolean would drift the moment data arrived through a DIFFERENT
- * path than whichever one last set it — this can't drift because there's
- * nothing to keep in sync.
+ * whatever's actually on file, from ANY source (CSV row, live LinkDetective
+ * lookup, an Ahrefs check, an Ahrefs metrics import). A stored boolean would
+ * drift the moment data arrived through a DIFFERENT path than whichever one
+ * last set it — this can't drift because there's nothing to keep in sync.
+ *
+ * The gate is specifically PRICING (min or avg price), not "any field at
+ * all." A vendor can have DR/traffic on file (from a live Ahrefs check or an
+ * Ahrefs metrics import) and still have no priced, contactable seller —
+ * LinkDetective simply never found one. For outreach that vendor is exactly
+ * as unactionable as one we know nothing about at all: no price, no one to
+ * email, nothing to do but keep researching. Gating on pricing alone keeps
+ * that outcome consistent regardless of what else happens to be on file, and
+ * keeps every other tab (All/Available/Shortlisted/etc.) reading as "vendors
+ * I can actually act on" without a second toggle layered on top to get there.
  */
 export function vendorNeedsData(v: LinkVendor): boolean {
-  return (
-    v.minPrice == null &&
-    v.avgPrice == null &&
-    v.medianPrice == null &&
-    v.sellersCount == null &&
-    v.refDomains == null &&
-    v.backlinksCount == null &&
-    v.keywordsCount == null &&
-    v.topTrafficCountry == null &&
-    v.dnsError == null &&
-    v.googleNews == null &&
-    v.importDomainRating == null &&
-    v.importTraffic == null &&
-    v.liveDomainRating == null &&
-    v.liveTraffic == null
-  );
-}
-
-/**
- * Outreach-ready, specifically: a vendor can have DR/traffic on file (from a
- * live Ahrefs check or an Ahrefs metrics import) and still have no min/avg
- * price at all — LinkDetective simply never found a priced, contactable
- * seller for it. That vendor is NOT "needs data" (vendorNeedsData is false —
- * it has real data), but there's nothing to act on: no price, no seller to
- * email. This is the narrower, pricing-specific check for "is there actually
- * something here to outreach on," independent of vendorNeedsData().
- */
-export function vendorHasPricing(v: LinkVendor): boolean {
-  return v.minPrice != null || v.avgPrice != null;
+  return v.minPrice == null && v.avgPrice == null;
 }

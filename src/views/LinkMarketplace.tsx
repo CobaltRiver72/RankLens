@@ -12,7 +12,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Upload, Plus, Store, Search, RefreshCw, Loader2, ShieldCheck, ChevronRight, ChevronDown, X, FileSpreadsheet } from "lucide-react";
 import { db, uid } from "@/lib/db";
 import type { LinkVendor, VendorStatus } from "@/lib/marketplace/types";
-import { VENDOR_STATUS_LABEL, vendorNeedsData, vendorHasPricing } from "@/lib/marketplace/types";
+import { VENDOR_STATUS_LABEL, vendorNeedsData } from "@/lib/marketplace/types";
 import { importVendorCsv } from "@/lib/marketplace/importCsv";
 import { importAhrefsMetricsCsv } from "@/lib/marketplace/importAhrefsMetrics";
 import { upsertVendorsFromLinkDetective, type LinkDetectiveQuota } from "@/lib/marketplace/linkDetective";
@@ -329,17 +329,9 @@ function LookupDomainsDialog({
 
 export function LinkMarketplace() {
   const { filters, setFilter } = useAppState();
-  const saved = (filters.marketplace as { search?: string; tab?: string; pricingOnly?: boolean } | undefined) ?? {};
+  const saved = (filters.marketplace as { search?: string; tab?: string } | undefined) ?? {};
   const [search, setSearch] = React.useState(saved.search ?? "");
   const [tab, setTab] = React.useState<MarketplaceTab>((saved.tab as MarketplaceTab) ?? "all");
-  // Outreach view: within whichever status tab is active, further narrow to
-  // vendors that actually have a price on file — a vendor can have DR/traffic
-  // (so it's not "needs data") and still have no seller LinkDetective could
-  // price, which means nothing to outreach on. Deliberately independent of
-  // `tab` (composes with it) rather than another exclusive tab, since it's a
-  // "within this view, show me only the actionable ones" refinement, not a
-  // separate bucket of vendors.
-  const [pricingOnly, setPricingOnly] = React.useState<boolean>(saved.pricingOnly ?? false);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const [addOpen, setAddOpen] = React.useState(false);
@@ -381,33 +373,21 @@ export function LinkMarketplace() {
   const selected = React.useMemo(() => (selectedId ? (all.find((v) => v.id === selectedId) ?? null) : null), [all, selectedId]);
 
   React.useEffect(() => {
-    setFilter("marketplace", { search, tab, pricingOnly });
-  }, [search, tab, pricingOnly, setFilter]);
+    setFilter("marketplace", { search, tab });
+  }, [search, tab, setFilter]);
 
   const noDataCount = React.useMemo(() => all.filter(vendorNeedsData).length, [all]);
 
   // "Needs data" is its own bucket: All/Available/Shortlisted/etc. only ever
-  // show vendors that AREN'T in it, so those tabs read as "things I actually
-  // have something on" — the needsData tab is the one place they're visible.
-  // This stays the FULL tab-bucketed set (no pricingOnly applied) since it's
-  // also what "Refresh from LinkDetective" targets below — refreshing should
-  // be able to reach vendors that don't have pricing yet, not just the ones
-  // that already do.
+  // show vendors that AREN'T in it (i.e. that have real pricing — see
+  // vendorNeedsData's doc comment for why that's the gate), so those tabs
+  // read as "vendors I can actually act on" — the needsData tab is the one
+  // place the rest are visible.
   const data = React.useMemo(() => {
     if (tab === "needsData") return all.filter(vendorNeedsData);
     const known = all.filter((v) => !vendorNeedsData(v));
     return tab === "all" ? known : known.filter((v) => v.status === tab);
   }, [all, tab]);
-
-  // How many of the current tab WOULD show with the toggle on — shown in the
-  // checkbox label regardless of its current state, so switching tabs always
-  // previews the count before deciding to check it.
-  const pricingCount = React.useMemo(() => data.filter(vendorHasPricing).length, [data]);
-
-  // What actually reaches the table (and therefore Export, which exports
-  // whatever DataTable currently renders) — `data` further narrowed by the
-  // pricing toggle. Kept separate from `data` on purpose; see above.
-  const tableData = React.useMemo(() => (pricingOnly ? data.filter(vendorHasPricing) : data), [data, pricingOnly]);
 
   // Any operation running blocks starting another — the old independent
   // importing/refreshing/dialog-busy flags let a second operation resolve
@@ -563,34 +543,15 @@ export function LinkMarketplace() {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-4">
-        <label className="flex w-fit items-center gap-2 text-xs text-muted-foreground" title="Applies to both 'Look up domains' and 'Refresh from LinkDetective'">
-          <input
-            type="checkbox"
-            checked={forceRecheck}
-            onChange={(e) => setForceRecheck(e.target.checked)}
-            className="h-3.5 w-3.5 rounded border-input"
-          />
-          Force re-check — also spend quota on domains already in the marketplace
-        </label>
-        <label
-          className={"flex w-fit items-center gap-2 text-xs text-muted-foreground" + (tab === "needsData" ? " opacity-50" : "")}
-          title={
-            tab === "needsData"
-              ? "Needs data vendors never have pricing by definition — this has nothing to do on this tab"
-              : "A vendor can have DR/traffic on file and still have no priced, contactable seller — this narrows to the ones with an actual price to outreach on"
-          }
-        >
-          <input
-            type="checkbox"
-            checked={pricingOnly}
-            onChange={(e) => setPricingOnly(e.target.checked)}
-            disabled={tab === "needsData"}
-            className="h-3.5 w-3.5 rounded border-input"
-          />
-          Only vendors with pricing on file ({pricingCount}) — for outreach
-        </label>
-      </div>
+      <label className="flex w-fit items-center gap-2 text-xs text-muted-foreground" title="Applies to both 'Look up domains' and 'Refresh from LinkDetective'">
+        <input
+          type="checkbox"
+          checked={forceRecheck}
+          onChange={(e) => setForceRecheck(e.target.checked)}
+          className="h-3.5 w-3.5 rounded border-input"
+        />
+        Force re-check — also spend quota on domains already in the marketplace
+      </label>
 
       {result?.msg && (
         <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">{result.msg}</div>
@@ -616,7 +577,7 @@ export function LinkMarketplace() {
         <button
           type="button"
           onClick={() => setTab("needsData")}
-          title="No pricing, DR, or traffic on file — hidden from every other tab until you research and update them"
+          title="No price on file yet — hidden from every other tab until one turns up, even if DR/traffic is already known"
           className={
             "ml-1 rounded-full border px-3 py-1 text-xs font-medium transition-colors " +
             (tab === "needsData"
@@ -630,7 +591,7 @@ export function LinkMarketplace() {
 
       <div className="min-h-0 flex-1">
         <DataTable<LinkVendor>
-          data={tableData}
+          data={data}
           columns={vendorColumns}
           getRowId={(v) => v.id}
           searchText={(v) => `${v.domain} ${v.notes ?? ""}`}
