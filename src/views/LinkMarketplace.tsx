@@ -1049,19 +1049,16 @@ export function LinkMarketplace() {
     <div className="flex h-full min-h-0 flex-col gap-3 p-6">
       <div className="flex items-start justify-between gap-4">
         <div>
+          {/* Title only. The standing description and the drag-and-drop tip
+              both used to live here and cost ~9 lines above the fold — real
+              estate paid for on every visit by someone who works this table
+              all day and has long since read them. The drag hint moved into
+              the importer button's own tooltip, which is where a reminder
+              belongs: attached to the control it describes, free when you
+              don't need it. */}
           <h1 className="flex items-center gap-2 text-xl font-semibold">
             <Store className="h-5 w-5 text-primary" /> Link Marketplace
           </h1>
-          <p className="text-sm text-muted-foreground">
-            One vendor directory shared across every client — pricing, contacts, and authority, kept up here instead
-            of inside any one project.
-          </p>
-          {/* Drag-and-drop is otherwise invisible — nothing on screen suggests
-              the page accepts a drop until you're already mid-drag. */}
-          <p className="mt-1 text-xs text-muted-foreground">
-            Tip: "Import referring domains" also accepts a drag — drop an Ahrefs referring-domains CSV anywhere on this
-            page. Either way you'll see exactly what it would add, update, and spend before anything is written.
-          </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Button variant="outline" size="icon" title="Verify settings" aria-label="Verify settings" onClick={() => setSettingsOpen(true)}>
@@ -1086,7 +1083,13 @@ export function LinkMarketplace() {
               if (file) void onRefDomainsFile(file);
             }}
           />
-          <Button onClick={() => refDomainsInputRef.current?.click()} disabled={busy} variant="outline">
+          <Button
+            onClick={() => refDomainsInputRef.current?.click()}
+            disabled={busy}
+            variant="outline"
+            // Carries the drag hint that used to be a paragraph above the fold.
+            title="Import an Ahrefs referring-domains CSV — or just drop one anywhere on this page. Either way you see exactly what it would add, update and spend before anything is written."
+          >
             <FileUp className="h-4 w-4" /> {activeImport === "refDomains" ? "Importing…" : "Import referring domains"}
           </Button>
           <input
