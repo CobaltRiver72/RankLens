@@ -10,19 +10,46 @@
 // Results are written to db.domainMetricsResult, NEVER to DomainEntity's
 // bestDomainRating/domainTraffic (those are import-derived — see the
 // provenance note on DomainMetricsResult in types.ts).
+//
+// WHAT CHANGED WITH THE SHARED CACHE (lib/metricsCache.ts):
+//
+//   • Freshness reads are GLOBAL and keyed on the EXACT HOST, not on
+//     (projectId, domainKey). A DR check paid for while working one client now
+//     covers every other client and the Link Marketplace too — and a check on
+//     mymotherlode.com no longer answers for money.mymotherlode.com, which the
+//     old registrable-domain key silently allowed.
+//   • Only `source: "live"` rows satisfy the window. An imported CSV number is
+//     stored in the same table and readable in both modules, but can never stand
+//     in for a check.
+//   • Every result written here is ALSO denormalized onto any linkVendor row
+//     with the same exact host, under the never-clobber rules in metricsCache.ts
+//     — so a Backlinks check stops the Marketplace re-buying the same number.
 // ---------------------------------------------------------------------------
 
-import { db, uid } from "@/lib/db";
 import { getVerifyConfig } from "@/lib/backlinks/verifyConfig";
 import { companionGet, companionPost } from "@/lib/backlinks/companionClient";
+import { domainKeys } from "@/lib/backlinks/canonical";
 import type { DomainEntity, DomainMetricsResult } from "@/lib/backlinks/types";
+import {
+  METRIC_TTL_MS,
+  UNITS_PER_TRAFFIC_CALL,
+  appendMetricResults,
+  applyLiveMetricsToVendors,
+  cacheKey,
+  indexMetricRows,
+  isLiveFresh,
+  metricsHost,
+  metricValue,
+  readMetricsCache,
+  rowsForHost,
+  unitsFor,
+  unstampedRowsForDomain,
+  type IncomingMetric,
+  type MetricKind,
+  type MetricWrite,
+} from "@/lib/metricsCache";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-/** Neither DR nor traffic moves hour to hour — 30 days matches the index-check TTL. */
-const METRIC_TTL_MS = 30 * DAY_MS;
-
-/** API units Ahrefs charges per site-explorer/metrics request. Mirrors the companion's constant for display before a call is made. */
-export const UNITS_PER_TRAFFIC_CALL = 10;
+export { METRIC_TTL_MS, UNITS_PER_TRAFFIC_CALL };
 
 export interface AhrefsUsage {
   subscription: string | null;
@@ -61,6 +88,23 @@ export interface DomainJobStatus {
   error?: string;
 }
 
+/** What a sweep actually did — including what it DIDN'T have to buy. */
+export interface DomainMetricsRunResult {
+  /** Domains a live Ahrefs call was made for. */
+  checked: number;
+  errors: number;
+  firstError?: string;
+  /**
+   * Domains skipped because a LIVE result younger than METRIC_TTL_MS already
+   * existed for that exact host — in ANY project, or from a Marketplace check.
+   */
+  reused: number;
+  /** Ahrefs units those reuses avoided. 0 for the free DR check, 10/domain for traffic. */
+  unitsSaved: number;
+  /** linkVendor rows the fresh numbers were denormalized onto. */
+  vendorsSynced: number;
+}
+
 export function requireApiKey(): string {
   const key = getVerifyConfig().ahrefsApiKey?.trim();
   if (!key) throw new Error("No Ahrefs API key configured — open Verify settings and paste one.");
@@ -91,49 +135,127 @@ export async function pollDomainJob(jobId: string, onProgress?: ProgressFn, labe
   }
 }
 
-/** Collapse domains to {id, domain} + drop ones already fresh for this kind (unless forced). */
+/**
+ * One domain we are about to (or have decided not to) buy.
+ *
+ * `host` is the cache key AND the string sent to Ahrefs, which is the property
+ * that matters: the value BILLED and the value CACHED cannot drift apart if
+ * they're the same variable.
+ *
+ * `id` is a correlation token and nothing else — the companion echoes it back
+ * on each result so writeResults() can find the candidate the answer belongs
+ * to. It is therefore the HOST, which is unique per candidate by construction
+ * (candidates are keyed by host). It used to be `domainKey`, which is NOT
+ * unique per candidate: two hosts under one registrable domain
+ * (money.mymotherlode.com, news.mymotherlode.com) got the same id, the byId
+ * lookup collapsed them to one entry, and BOTH answers were then stored under
+ * whichever host won the map — a paid-for DR attached to a domain it isn't
+ * about. `domainKey` is still carried on the candidate for provenance; it just
+ * isn't the identity any more.
+ */
+interface MetricCandidate {
+  id: string;
+  domain: string;
+  domainKey: string;
+  host: string;
+}
+
+/**
+ * Collapse domains to one candidate per EXACT HOST, then drop the ones a live
+ * result already covers (unless forced).
+ *
+ * Deduping by host rather than by domainKey is not cosmetic: two DomainEntity
+ * rows that resolve to the same host would otherwise be sent — and billed —
+ * twice in a single sweep for one number.
+ */
 async function candidates(
-  projectId: string,
-  domains: DomainEntity[],
-  kind: "dr-free" | "traffic",
+  domains: readonly DomainEntity[],
+  kind: MetricKind,
   force: boolean,
-): Promise<DomainJobItem[]> {
-  const rows = await db.domainMetricsResult.where("projectId").equals(projectId).toArray();
-  const latest = new Map<string, number>();
-  for (const r of rows) {
-    if (r.kind !== kind || r.error) continue;
-    const prev = latest.get(r.domainKey);
-    if (prev === undefined || r.checkedAt > prev) latest.set(r.domainKey, r.checkedAt);
+): Promise<{ items: MetricCandidate[]; reused: number }> {
+  const wanted = new Map<string, MetricCandidate>();
+  for (const d of domains) {
+    // displayHost is the exact host ("money.mymotherlode.com"); domainKey is the
+    // registrable roll-up. The host is what Ahrefs was asked about and what the
+    // answer is about, so it is what the cache is keyed on.
+    const host = metricsHost(d.displayHost || d.domainKey);
+    if (!host) continue;
+    if (!wanted.has(host)) wanted.set(host, { id: host, domain: host, domainKey: d.domainKey, host });
   }
+  const all = [...wanted.values()];
+  if (force) return { items: all, reused: 0 };
+
+  // GLOBAL read — no projectId filter. This is the whole point: a check is a
+  // fact about a host, not about a client.
+  const cache = await readMetricsCache(wanted.keys());
   const now = Date.now();
-  return domains
-    .filter((d) => force || !latest.has(d.domainKey) || now - (latest.get(d.domainKey) ?? 0) >= METRIC_TTL_MS)
-    .map((d) => ({ id: d.domainKey, domain: d.displayHost || d.domainKey }));
+  const items = all.filter((c) => !isLiveFresh(cache.get(cacheKey(c.host, kind)), now));
+  return { items, reused: all.length - items.length };
 }
 
 async function writeResults(
   projectId: string,
-  kind: "dr-free" | "traffic",
-  results: DomainJobResult[],
-): Promise<{ checked: number; errors: number; firstError?: string }> {
+  kind: MetricKind,
+  results: readonly DomainJobResult[],
+  byId: ReadonlyMap<string, MetricCandidate>,
+): Promise<{ checked: number; errors: number; firstError?: string; vendorsSynced: number }> {
   const method = kind === "dr-free" ? "ahrefs:domain-rating-free" : "ahrefs:site-explorer-metrics";
-  const rows: DomainMetricsResult[] = results.map((r) => ({
-    id: uid(),
-    projectId,
-    domainKey: r.id,
-    kind,
-    checkedAt: r.checkedAt,
-    method,
-    domainRating: r.domainRating,
-    orgTraffic: r.orgTraffic,
-    orgKeywords: r.orgKeywords,
-    paidTraffic: r.paidTraffic,
-    unitsUsed: r.unitsUsed,
-    error: r.error,
-  }));
-  if (rows.length > 0) await db.domainMetricsResult.bulkAdd(rows);
-  const errors = rows.filter((r) => r.error).length;
-  return { checked: rows.length, errors, firstError: rows.find((r) => r.error)?.error };
+  const writes: MetricWrite[] = [];
+  /** host → the result to denormalize onto a matching vendor row, if any. */
+  const vendorSync = new Map<string, IncomingMetric>();
+
+  for (const r of results) {
+    const cand = byId.get(r.id);
+    // A companion result whose id we never sent gets its host from the domain
+    // the companion reported, and its domainKey derived from that — rather than
+    // from an id we can't vouch for. If neither reduces to a host the row is
+    // still appended, hostless: it is the receipt for a call that was made.
+    const host = cand?.host ?? metricsHost(r.domain);
+    const domainKey = cand?.domainKey ?? (host ? domainKeys(host).domainKey || host : r.id);
+    writes.push({
+      projectId,
+      domainKey,
+      host,
+      kind,
+      source: "live", // a real Ahrefs call, timed by us — the only thing that can satisfy the TTL
+      checkedAt: r.checkedAt,
+      method,
+      domainRating: r.domainRating,
+      orgTraffic: r.orgTraffic,
+      orgKeywords: r.orgKeywords,
+      paidTraffic: r.paidTraffic,
+      unitsUsed: r.unitsUsed,
+      error: r.error,
+    });
+    if (!r.error && host) {
+      const value = kind === "traffic" ? r.orgTraffic : r.domainRating;
+      if (value != null) {
+        const prev = vendorSync.get(host);
+        // Within one batch, keep the freshest observation per host — the same
+        // never-clobber rule the vendor write itself applies, applied one step
+        // earlier so a duplicate can't win by arriving last.
+        if (!prev || r.checkedAt > prev.checkedAt) {
+          vendorSync.set(host, {
+            kind,
+            source: "live",
+            checkedAt: r.checkedAt,
+            domainRating: kind === "dr-free" ? r.domainRating : undefined,
+            traffic: kind === "traffic" ? r.orgTraffic : undefined,
+          });
+        }
+      }
+    }
+  }
+
+  await appendMetricResults(writes);
+  // Two-way sync: a Backlinks check lands on the matching marketplace vendor
+  // too, so the Marketplace never re-buys a number this project just paid for.
+  // applyLiveMetricsToVendors() re-reads each row inside its own transaction and
+  // refuses any write that would replace a newer value with an older one.
+  const vendorsSynced = await applyLiveMetricsToVendors(vendorSync);
+
+  const errors = writes.filter((w) => w.error).length;
+  return { checked: writes.length, errors, firstError: writes.find((w) => w.error)?.error, vendorsSynced };
 }
 
 /** FREE — run immediately, no estimate/confirm needed (mirrors "Collect paid results"). */
@@ -142,26 +264,31 @@ export async function checkDomainRatingFree(
   domains: DomainEntity[],
   onProgress?: ProgressFn,
   opts: { force?: boolean } = {},
-): Promise<{ checked: number; errors: number; firstError?: string }> {
+): Promise<DomainMetricsRunResult> {
   const apiKey = requireApiKey();
-  const items = await candidates(projectId, domains, "dr-free", !!opts.force);
-  if (items.length === 0) return { checked: 0, errors: 0 };
+  const { items, reused } = await candidates(domains, "dr-free", !!opts.force);
+  const unitsSaved = reused * unitsFor("dr-free");
+  if (items.length === 0) return { checked: 0, errors: 0, reused, unitsSaved, vendorsSynced: 0 };
 
   onProgress?.(1, `Checking Domain Rating for ${items.length} domain(s)…`);
   const { jobId } = await companionPost<{ jobId: string }>("/v1/jobs", {
     kind: "domain-dr-free",
-    items,
+    items: items.map(({ id, domain }): DomainJobItem => ({ id, domain })),
     provider: { name: "ahrefs", apiKey },
   });
   const status = await pollDomainJob(jobId, onProgress, "Checking DR");
-  return writeResults(projectId, "dr-free", status.results);
+  const written = await writeResults(projectId, "dr-free", status.results, new Map(items.map((i) => [i.id, i])));
+  return { ...written, reused, unitsSaved };
 }
 
 export interface TrafficEstimate {
   uniqueDomains: number;
   toCheck: number;
+  /** Covered by a live check younger than 30 days — in any project, or from the Marketplace. */
   cachedFresh: number;
   estUnits: number;
+  /** What those cache hits are worth, so the confirm dialog can show the saving in the same units it charges in. */
+  unitsSaved: number;
 }
 
 /** PAID — estimate before running (10 units/domain, drawn from the shared monthly pool). */
@@ -170,14 +297,15 @@ export async function estimateDomainTraffic(
   domains: DomainEntity[],
   opts: { force?: boolean } = {},
 ): Promise<TrafficEstimate> {
+  void projectId; // kept for call-site symmetry; freshness is global, not per-project
   requireApiKey();
-  const items = await candidates(projectId, domains, "traffic", !!opts.force);
-  const toCheck = items.length;
+  const { items, reused } = await candidates(domains, "traffic", !!opts.force);
   return {
     uniqueDomains: domains.length,
-    toCheck,
-    cachedFresh: opts.force ? 0 : domains.length - toCheck,
-    estUnits: toCheck * UNITS_PER_TRAFFIC_CALL,
+    toCheck: items.length,
+    cachedFresh: reused,
+    estUnits: items.length * UNITS_PER_TRAFFIC_CALL,
+    unitsSaved: reused * UNITS_PER_TRAFFIC_CALL,
   };
 }
 
@@ -187,32 +315,95 @@ export async function runDomainTraffic(
   domains: DomainEntity[],
   onProgress?: ProgressFn,
   opts: { force?: boolean } = {},
-): Promise<{ checked: number; errors: number; firstError?: string }> {
+): Promise<DomainMetricsRunResult> {
   const apiKey = requireApiKey();
-  const items = await candidates(projectId, domains, "traffic", !!opts.force);
-  if (items.length === 0) return { checked: 0, errors: 0 };
+  const { items, reused } = await candidates(domains, "traffic", !!opts.force);
+  const unitsSaved = reused * unitsFor("traffic");
+  if (items.length === 0) return { checked: 0, errors: 0, reused, unitsSaved, vendorsSynced: 0 };
 
   onProgress?.(1, `Checking traffic for ${items.length} domain(s)…`);
   const { jobId } = await companionPost<{ jobId: string }>("/v1/jobs", {
     kind: "domain-traffic",
-    items,
+    items: items.map(({ id, domain }): DomainJobItem => ({ id, domain })),
     provider: { name: "ahrefs", apiKey },
   });
   const status = await pollDomainJob(jobId, onProgress, "Checking traffic");
-  return writeResults(projectId, "traffic", status.results);
+  const written = await writeResults(projectId, "traffic", status.results, new Map(items.map((i) => [i.id, i])));
+  return { ...written, reused, unitsSaved };
 }
 
-/** Latest live result of each kind for one domain (for the sidebar). */
+/**
+ * Latest result of each kind for one HOST (for the sidebar), read globally.
+ *
+ * Takes a host rather than (projectId, domainKey) since v9: the sidebar should
+ * show the check that exists, wherever it was made — the Marketplace's check for
+ * the same host is the same fact about the same domain.
+ *
+ * `legacy` is the (projectId, domainKey) of the DomainEntity this sidebar is
+ * showing, and it is what keeps pre-v9 checks visible. Those rows carry no
+ * `host`, so the host-keyed read cannot see them; without this the 454 checks
+ * this user has already made would all read "Not checked yet" until someone
+ * ran a devtools command. They are shown but never counted as fresh — see
+ * unstampedRowsForDomain().
+ */
 export async function latestDomainMetrics(
-  projectId: string,
-  domainKey: string,
-): Promise<{ drFree?: DomainMetricsResult; traffic?: DomainMetricsResult }> {
-  const rows = await db.domainMetricsResult
-    .where("projectId")
-    .equals(projectId)
-    .filter((r) => r.domainKey === domainKey)
-    .toArray();
-  const pick = (kind: "dr-free" | "traffic") =>
-    rows.filter((r) => r.kind === kind).sort((a, b) => b.checkedAt - a.checkedAt)[0];
-  return { drFree: pick("dr-free"), traffic: pick("traffic") };
+  host: string,
+  legacy?: { projectId?: string; domainKey?: string },
+): Promise<{
+  drFree?: DomainMetricsResult;
+  traffic?: DomainMetricsResult;
+  /** True when a live check exists and is young enough that a re-check would be re-buying it. */
+  drFresh: boolean;
+  trafficFresh: boolean;
+  /**
+   * When the value a reuse would actually hand back was checked — which is the
+   * row freshness was computed from, not necessarily the row on display. The UI
+   * must date its "already on file" line from this, or it can advertise one
+   * check's age while offering to reuse a different one.
+   */
+  drFreshAt?: number;
+  trafficFreshAt?: number;
+}> {
+  const key = metricsHost(host);
+  const [stamped, unstamped] = await Promise.all([
+    key ? rowsForHost(key) : Promise.resolve([]),
+    legacy?.projectId && legacy?.domainKey
+      ? unstampedRowsForDomain(legacy.projectId, legacy.domainKey)
+      : Promise.resolve([]),
+  ]);
+  const rows = [...stamped, ...unstamped].sort((a, b) => b.checkedAt - a.checkedAt);
+  if (rows.length === 0) return { drFresh: false, trafficFresh: false };
+
+  // Displayed under a heading that says "Live Ahrefs data", so `source:
+  // "import"` rows are excluded — an imported number is a different kind of
+  // claim and the Backlinks module already surfaces those as DomainEntity's
+  // "Best DR". `!== "import"` rather than `=== "live"` so the pre-v9 rows,
+  // which have no source but were all real API calls, still show. (The
+  // freshness cache keeps the stricter `=== "live"`: displaying an unsourced
+  // row costs nothing, trusting one to stop a paid check would.)
+  //
+  // Prefer the newest row that actually CARRIES AN ANSWER, falling back to the
+  // newest attempt so a domain whose only checks failed still reads "Check
+  // failed". Without that preference a failure newer than a success displayed
+  // "Check failed" while the buttons beside it offered a free reuse of the
+  // older success — the panel and its own buttons disagreeing about whether
+  // there is a number on file.
+  const pick = (kind: MetricKind) => {
+    const candidates = rows.filter((r) => r.kind === kind && r.source !== "import");
+    return candidates.find((r) => !r.error && metricValue(r) !== undefined) ?? candidates[0];
+  };
+  const cache = indexMetricRows(rows);
+  const now = Date.now();
+  const drEntry = key ? cache.get(cacheKey(key, "dr-free")) : undefined;
+  const trafficEntry = key ? cache.get(cacheKey(key, "traffic")) : undefined;
+  const drFresh = isLiveFresh(drEntry, now);
+  const trafficFresh = isLiveFresh(trafficEntry, now);
+  return {
+    drFree: pick("dr-free"),
+    traffic: pick("traffic"),
+    drFresh,
+    trafficFresh,
+    drFreshAt: drFresh ? drEntry?.live?.checkedAt : undefined,
+    trafficFreshAt: trafficFresh ? trafficEntry?.live?.checkedAt : undefined,
+  };
 }

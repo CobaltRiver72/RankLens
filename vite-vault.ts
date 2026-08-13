@@ -24,8 +24,10 @@
 //
 // DURABILITY: every successful save also writes an immutable, timestamped
 // snapshot into vault/backups/ (throttled to at most one every
-// BACKUP_MIN_INTERVAL_MS — except a row-count SHRINK on linkVendor always
-// forces an immediate extra snapshot first, since a shrink is exactly the
+// BACKUP_MIN_INTERVAL_MS — except a row-count SHRINK on any of the guarded
+// tables (see SHRINK_GUARDED_TABLES: linkVendor, domainMetricsResult,
+// domainEntity) always forces an immediate extra snapshot first, since a
+// shrink is exactly the
 // failure mode that caused real data loss once already). A simple retention
 // policy keeps the folder from growing without bound. Restoring from a backup
 // is a plain file copy — see /__vault/backups (list) and
@@ -71,7 +73,7 @@ export function vaultPlugin(): Plugin {
   }
 
   let lastBackupAt = 0;
-  let lastLinkVendorCount = -1; // -1 = unknown yet, not "empty"
+  let lastGuardedCounts: Record<string, number> | null = null; // null = unknown yet, not "empty"
 
   async function mtime(): Promise<number | null> {
     try {
@@ -98,13 +100,36 @@ export function vaultPlugin(): Plugin {
     });
   }
 
-  function linkVendorCount(dataStr: string): number {
+  /**
+   * The tables whose row count must never go DOWN without a snapshot being
+   * taken first.
+   *
+   * linkVendor is the 25,688-row directory whose loss started all of this.
+   * domainMetricsResult is append-only by contract — it is the record of which
+   * Ahrefs checks were paid for and when, and a row missing from it is quota
+   * that can be spent twice — so a shrink there is a bug by definition, and it
+   * is now also the fastest-growing table in the vault (CSV imports mirror
+   * DR/traffic into it). domainEntity is the reconciled referring-domain set
+   * each of those checks hangs off.
+   */
+  const SHRINK_GUARDED_TABLES = ["linkVendor", "domainMetricsResult", "domainEntity"] as const;
+
+  /** Row counts for the guarded tables, or null when the payload can't be parsed. */
+  function guardedCounts(dataStr: string): Record<string, number> | null {
     try {
-      const parsed = JSON.parse(dataStr) as { linkVendor?: unknown };
-      return Array.isArray(parsed.linkVendor) ? parsed.linkVendor.length : 0;
+      const parsed = JSON.parse(dataStr) as Record<string, unknown>;
+      const out: Record<string, number> = {};
+      for (const t of SHRINK_GUARDED_TABLES) out[t] = Array.isArray(parsed[t]) ? (parsed[t] as unknown[]).length : 0;
+      return out;
     } catch {
-      return -1;
+      return null;
     }
+  }
+
+  /** The guarded tables that lost rows between two snapshots, as "name 25688→25100". */
+  function shrunkTables(prev: Record<string, number> | null, next: Record<string, number> | null): string[] {
+    if (!prev || !next) return [];
+    return SHRINK_GUARDED_TABLES.filter((t) => next[t] < prev[t]).map((t) => `${t} ${prev[t]}→${next[t]}`);
   }
 
   /** Write one immutable timestamped snapshot into backups/ and prune old ones. */
@@ -133,21 +158,27 @@ export function vaultPlugin(): Plugin {
    */
   async function maybeBackup(previousStr: string | null, nextStr: string): Promise<void> {
     try {
-      const prevCount = previousStr !== null ? linkVendorCount(previousStr) : lastLinkVendorCount;
-      const nextCount = linkVendorCount(nextStr);
-      const shrank = prevCount >= 0 && nextCount >= 0 && nextCount < prevCount;
+      const prevCounts = previousStr !== null ? guardedCounts(previousStr) : lastGuardedCounts;
+      const nextCounts = guardedCounts(nextStr);
+      const shrank = shrunkTables(prevCounts, nextCounts);
 
-      if (shrank && previousStr !== null) {
+      if (shrank.length > 0) {
+        // Named, not just counted: "which table lost rows" is the first thing
+        // anyone needs when this fires, and it is the only place the answer
+        // exists at the moment it happens.
+        console.warn(`[vault] row-count shrink detected — ${shrank.join(", ")}; snapshotting the outgoing state first`);
+      }
+      if (shrank.length > 0 && previousStr !== null) {
         // The outgoing, larger, still-good content — snapshotted before it's gone for good.
         await writeBackup(previousStr, "pre-shrink");
       }
 
       const now = Date.now();
-      if (shrank || now - lastBackupAt >= BACKUP_MIN_INTERVAL_MS) {
+      if (shrank.length > 0 || now - lastBackupAt >= BACKUP_MIN_INTERVAL_MS) {
         lastBackupAt = now;
         await writeBackup(nextStr);
       }
-      lastLinkVendorCount = nextCount;
+      if (nextCounts) lastGuardedCounts = nextCounts;
     } catch {
       // never let backup bookkeeping take down the live save path
     }

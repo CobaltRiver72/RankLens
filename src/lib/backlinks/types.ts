@@ -297,19 +297,52 @@ export interface VerificationResult {
 }
 
 /**
- * A live Ahrefs API result for a referring DOMAIN — deliberately separate from
- * DomainEntity.bestDomainRating/domainTraffic (which come from imported CSVs).
- * Keeping the live-API layer distinct from the reconciled layer means a fresh
- * API check never overwrites — or gets silently overwritten by — import data,
- * and the provenance of any number on screen stays unambiguous.
+ * A DR / organic-traffic observation for a referring DOMAIN — deliberately
+ * separate from DomainEntity.bestDomainRating/domainTraffic (which come from
+ * imported CSVs). Keeping this layer distinct from the reconciled layer means a
+ * fresh API check never overwrites — or gets silently overwritten by — import
+ * data, and the provenance of any number on screen stays unambiguous.
+ *
+ * As of v9 this is also the SHARED, GLOBAL cache the Link Marketplace reads
+ * before it spends Ahrefs units, keyed on `host`. See lib/metricsCache.ts for
+ * the key derivation, the freshness rule, and the two write rules.
  */
 export interface DomainMetricsResult {
   id: string; // uid()
-  projectId: string;
+  /**
+   * PROVENANCE, not identity: which project's Backlinks module initiated the
+   * check. Optional since v9 — a Marketplace check has no project at all, and
+   * the vendor directory is global. Existing rows all carry it and the
+   * `projectId` index is unchanged, so companionSync.ts's per-project push is
+   * unaffected (a row with no projectId simply isn't in that index).
+   */
+  projectId?: string;
+  /** PROVENANCE: the PSL registrable domain this rolled up to. NOT what reads match on — see `host`. */
   domainKey: string;
+  /**
+   * IDENTITY: the exact host, lowercased, `www.` stripped (metricsHost()).
+   * Indexed, and the only thing a cache read matches on.
+   *
+   * Exact host rather than registrable domain because Ahrefs reports subdomains
+   * separately and they genuinely differ — money.mymotherlode.com has its own
+   * DR, unrelated to mymotherlode.com's — so a check on the parent must not
+   * answer for the child. Optional because the 454 rows that predate v9 have no
+   * host until backfillMetricsHosts() stamps them; an unstamped row is simply
+   * invisible to the cache rather than wrongly matched.
+   */
+  host?: string;
+  /**
+   * How this number was obtained. "live" = an Ahrefs call RankLens made and
+   * timed; "import" = a CSV/marketplace export of unknown recency.
+   *
+   * ONLY "live" satisfies the 30-day reuse window. An import row is stored and
+   * readable in both modules but can never stand in for a paid check — a stale
+   * sheet is not evidence that a domain was verified.
+   */
+  source?: "live" | "import";
   kind: "dr-free" | "traffic";
   checkedAt: number; // epoch ms
-  method: string; // "ahrefs:domain-rating-free" | "ahrefs:site-explorer-metrics"
+  method: string; // "ahrefs:domain-rating-free" | "ahrefs:site-explorer-metrics" | "import:<file>"
   // kind === "dr-free":
   domainRating?: number;
   // kind === "traffic" (Ahrefs Site Explorer "metrics", 10 units/request):

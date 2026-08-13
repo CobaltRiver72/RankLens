@@ -71,6 +71,14 @@ import {
   requestCancel,
 } from "@/lib/marketplace/chunkedLookup";
 import { logBacklinkScansFromFilenames } from "@/lib/marketplace/backlinkScanLog";
+import { domainKeys } from "@/lib/backlinks/canonical";
+import {
+  appendMetricResults,
+  indexMetricRows,
+  metricsHost,
+  planImportAppends,
+  type MetricWrite,
+} from "@/lib/metricsCache";
 import type { ImportPlan, RefDomainRow } from "@/lib/marketplace/ahrefsRefDomains";
 import { normalizeVendorDomain } from "@/lib/marketplace/ahrefsRefDomains";
 
@@ -150,6 +158,12 @@ export interface MetricsPhaseResult {
   rowsCreated: number;
   rowsUpdated: number;
   scanLoggedDomain?: string;
+  /**
+   * Rows appended to the shared metrics cache with `source: "import"`, so this
+   * export's DR/Traffic is visible in the Backlinks module too. Never counts as
+   * a check: an import row cannot satisfy the 30-day TTL that gates a spend.
+   */
+  metricRowsLogged: number;
 }
 
 export interface PricingPhaseResult {
@@ -195,11 +209,12 @@ async function runMetricsPhase(
   tags: readonly string[],
   sourceFile: string,
   onProgress?: ProgressFn,
-): Promise<{ rowsCreated: number; rowsUpdated: number }> {
+): Promise<{ rowsCreated: number; rowsUpdated: number; metricRowsLogged: number }> {
   const cleanTags = normalizeTags(tags);
   const now = Date.now();
   let rowsCreated = 0;
   let rowsUpdated = 0;
+  let metricRowsLogged = 0;
 
   for (let i = 0; i < rows.length; i += METRICS_BATCH_SIZE) {
     const batch = rows.slice(i, i + METRICS_BATCH_SIZE);
@@ -255,6 +270,18 @@ async function runMetricsPhase(
       if (toPut.length) await db.linkVendor.bulkPut(toPut);
     });
 
+    // Mirror this batch's CSV numbers into the shared metrics cache, tagged
+    // `source: "import"` so the Backlinks module can SEE them while they remain
+    // incapable of satisfying the TTL that gates a paid check (only
+    // `source: "live"` does — see indexMetricRows/isLiveFresh).
+    //
+    // Deliberately OUTSIDE the vendor transaction above, and never allowed to
+    // throw: the vendor rows are the load-bearing write and a cache mirror must
+    // never be able to roll them back or abort the import before phase 2. A
+    // failure here costs an out-of-date mirror; a failure inside the transaction
+    // would cost the batch.
+    metricRowsLogged += await mirrorImportedMetrics(batch, sourceFile, now);
+
     onProgress?.({
       phase: "metrics",
       metricsWritten: Math.min(i + METRICS_BATCH_SIZE, rows.length),
@@ -266,7 +293,58 @@ async function runMetricsPhase(
     await sleep(0);
   }
 
-  return { rowsCreated, rowsUpdated };
+  return { rowsCreated, rowsUpdated, metricRowsLogged };
+}
+
+/**
+ * Append one batch of CSV DR/Traffic to the shared metrics cache as
+ * `source: "import"` rows.
+ *
+ * Re-dropping the same 25,688-row export is a normal thing to do, so a row is
+ * only appended when it says something the newest row for that (host, kind)
+ * doesn't already say — a first observation, or a genuinely changed number.
+ * Nothing is rewritten and nothing is deleted to achieve that; the log stays
+ * append-only (see planImportAppends). A second run of the same file therefore
+ * logs 0.
+ *
+ * NOT DONE FOR PHASE 2 (the LinkDetective pricing chunks), on purpose. That
+ * loop's one invariant is "quota already spent is always reflected in the
+ * database": its rows and its cursor commit in a single transaction, and a
+ * rollback there means a chunk is re-sent and re-charged. Adding a cache write
+ * to that transaction puts real money behind a mirror's failure mode, and
+ * buys nothing measurable — LinkDetective's DR is import-grade either way, it
+ * already lands on the vendor row's importDomainRating/importTraffic, and an
+ * import row can never satisfy the TTL, so no check is ever avoided by logging
+ * it. The user's own dated Ahrefs export — which IS worth mirroring — is
+ * exactly what phase 1 above handles.
+ */
+async function mirrorImportedMetrics(
+  batch: readonly RefDomainRow[],
+  sourceFile: string,
+  checkedAt: number,
+): Promise<number> {
+  const writes: MetricWrite[] = [];
+  for (const r of batch) {
+    const host = metricsHost(r.domain);
+    if (!host) continue;
+    const domainKey = domainKeys(host).domainKey;
+    const method = `import:${sourceFile}`;
+    if (r.dr !== undefined) {
+      writes.push({ domainKey, host, kind: "dr-free", source: "import", checkedAt, method, domainRating: r.dr });
+    }
+    if (r.organicTraffic !== undefined) {
+      writes.push({ domainKey, host, kind: "traffic", source: "import", checkedAt, method, orgTraffic: r.organicTraffic });
+    }
+  }
+  if (writes.length === 0) return 0;
+  try {
+    const hosts = [...new Set(writes.map((w) => w.host))];
+    const existing = indexMetricRows(await db.domainMetricsResult.where("host").anyOf(hosts).toArray());
+    return await appendMetricResults(planImportAppends(writes, existing));
+  } catch (e) {
+    console.warn("[importRun] metrics-cache mirror skipped for this batch:", e instanceof Error ? e.message : e);
+    return 0;
+  }
 }
 
 // --- phase 2: chunked, checkpointed pricing --------------------------------

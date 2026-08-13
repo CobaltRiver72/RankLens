@@ -409,7 +409,7 @@ function describePricing(p: PricingPhaseResult): string {
 
 function describeRun(
   filename: string,
-  metrics: { rowsCreated: number; rowsUpdated: number; scanLoggedDomain?: string },
+  metrics: { rowsCreated: number; rowsUpdated: number; scanLoggedDomain?: string; metricRowsLogged?: number },
   pricing: PricingPhaseResult | undefined,
   tags: string[],
 ): string {
@@ -418,6 +418,14 @@ function describeRun(
       tags.length ? ` and tagged ${tags.join(", ")}` : ""
     }`,
   ];
+  // The mirror into the shared cache, said out loud with its one caveat: these
+  // are IMPORTED values, so they show up in Backlinks but never satisfy the
+  // 30-day window that stops a paid Ahrefs check.
+  if (metrics.metricRowsLogged) {
+    parts.push(
+      `${fmtInt(metrics.metricRowsLogged)} DR/Traffic value(s) shared with Backlinks as imported data (they don't count as an Ahrefs check)`,
+    );
+  }
   if (metrics.scanLoggedDomain) parts.push(`backlink scan logged for ${metrics.scanLoggedDomain}`);
   if (!pricing) parts.push("no LinkDetective lookups — nothing spent");
   return parts.join(". ") + "." + (pricing ? ` ${describePricing(pricing)}` : "");
@@ -958,7 +966,12 @@ export function LinkMarketplace() {
         msg:
           `${res.totalFiles} file(s) processed — ${res.scanLogUpdated} backlink-scan date(s) logged` +
           (res.metricsFilesRecognized
-            ? `, ${res.metricsFilesRecognized} file(s) had metrics content — ${res.metricsUpdated} vendor(s) got DR/Traffic updated`
+            ? `, ${res.metricsFilesRecognized} file(s) had metrics content — ${res.metricsUpdated} vendor(s) got DR/Traffic updated` +
+              // Imported numbers are shared with the Backlinks module but never
+              // count as a check, so this is worth naming rather than implying.
+              (res.metricRowsLogged
+                ? ` (${fmtInt(res.metricRowsLogged)} shared with Backlinks as imported values — they don't count as an Ahrefs check)`
+                : "")
             : "") +
           (res.notInMarketplace.length
             ? `, ${res.notInMarketplace.length} domain(s) recognized but not in your marketplace — not added`

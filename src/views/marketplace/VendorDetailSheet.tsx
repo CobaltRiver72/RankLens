@@ -7,11 +7,18 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
+import { useLiveQuery } from "dexie-react-hooks";
 import { ExternalLink, Loader2, Plus, Trash2 } from "lucide-react";
 import { db, uid } from "@/lib/db";
 import type { LinkVendor, VendorStatus } from "@/lib/marketplace/types";
 import { VENDOR_STATUS_LABEL, vendorNeedsData } from "@/lib/marketplace/types";
-import { checkVendorDrFree, checkVendorTraffic, UNITS_PER_TRAFFIC_CALL } from "@/lib/marketplace/vendorMetrics";
+import {
+  checkVendorDrFree,
+  checkVendorTraffic,
+  vendorMetricFreshness,
+  UNITS_PER_TRAFFIC_CALL,
+  type VendorMetricCheck,
+} from "@/lib/marketplace/vendorMetrics";
 import { normalizeTags } from "@/lib/marketplace/tags";
 import { VendorStarButton } from "@/views/marketplace/VendorStar";
 import { VendorRejectButton } from "@/views/marketplace/VendorReject";
@@ -52,78 +59,242 @@ function checkedAtLabel(ms: number): string {
   return new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
 
-/** Live Ahrefs DR + traffic — same reuse rationale as vendorMetrics.ts's header comment. */
+/** "3 days ago" / "today" — the unit the decision is actually made in. */
+function agoLabel(ms: number): string {
+  const days = Math.floor((Date.now() - ms) / 86_400_000);
+  if (days <= 0) return "today";
+  if (days === 1) return "1 day ago";
+  return `${days} days ago`;
+}
+
+/** One row of the section: the value, its provenance line, and the buttons that can change it. */
+function MetricRow({
+  label,
+  /** The live value on file, already formatted — from the vendor row or from the shared cache. */
+  value,
+  /** The import fallback line shown when there's no live value at all. */
+  fallback,
+  fresh,
+  checkedAt,
+  units,
+  busy,
+  disabled,
+  onReuse,
+  onCheck,
+}: {
+  label: string;
+  value: React.ReactNode | null;
+  fallback: string;
+  fresh: boolean;
+  checkedAt?: number;
+  units: number;
+  /** Which of the two actions is running, so the spinner lands on the button that was clicked. */
+  busy: "reuse" | "check" | null;
+  disabled: boolean;
+  onReuse: () => void;
+  onCheck: () => void;
+}) {
+  const cost = units > 0 ? `${units} units` : "free";
+  // Only the paid metric can honestly claim a saving. "Reusing it costs
+  // nothing" sitting above a "Re-check (free)" button was describing an
+  // advantage that doesn't exist — both DR paths are 0 units, and the real
+  // reason to prefer reuse there is that the answer is already known.
+  const reuseWhy = units > 0 ? "reusing it costs nothing" : "no need to ask again";
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0">
+        <div className="text-xs font-medium text-muted-foreground">{label}</div>
+        {value ?? <div className="text-xs text-muted-foreground">{fallback}</div>}
+        {/* Says WHY the button is going to be cheap, so a reused number reads as
+            a saving rather than as the button having silently done nothing. */}
+        {fresh && checkedAt != null && (
+          <div className="text-[11px] text-emerald-700">
+            Checked {agoLabel(checkedAt)} — already on file, {reuseWhy}.
+          </div>
+        )}
+      </div>
+      <div className="flex shrink-0 flex-col items-end gap-1">
+        {/* The accessible name carries BOTH the cost and the metric. The label
+            lives in a sibling div, so without this a screen reader hears
+            "Reuse (0 units)" twice on this panel with no way to tell which row's
+            "Re-check" is the one that costs 10 units. */}
+        {fresh ? (
+          <>
+            {/* Primary is the FREE path when the cache can answer. */}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onReuse}
+              disabled={disabled}
+              aria-label={`Reuse the ${label} already on file — 0 units`}
+              aria-busy={busy === "reuse"}
+            >
+              {busy === "reuse" && <Loader2 className="h-4 w-4 animate-spin" />}
+              {busy === "reuse" ? "Working…" : "Reuse (0 units)"}
+            </Button>
+            {/* The explicit force path — a genuinely stale number can still be
+                refreshed on demand, it just can't happen by accident. */}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onCheck}
+              disabled={disabled}
+              aria-label={`Re-check ${label} with a new Ahrefs call — ${cost}`}
+              aria-busy={busy === "check"}
+            >
+              {busy === "check" && <Loader2 className="h-4 w-4 animate-spin" />}
+              {busy === "check" ? "Checking…" : `Re-check (${cost})`}
+            </Button>
+          </>
+        ) : (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onCheck}
+            disabled={disabled}
+            aria-label={`Check ${label} — ${cost}`}
+            aria-busy={busy != null}
+          >
+            {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+            {busy ? "Checking…" : `Check (${cost})`}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Live Ahrefs DR + traffic, now gated by the shared 30-day cache — see
+ * vendorMetrics.ts's header for the leak this closes (two clicks on one vendor
+ * used to bill 20 units for one number).
+ *
+ * The button labels come from the SAME cache read the spend gate uses, so a
+ * button that offers to reuse cannot be wired to a click that spends.
+ */
 function LiveMetricsSection({ vendor }: { vendor: LinkVendor }) {
-  const [drBusy, setDrBusy] = React.useState(false);
-  const [trafficBusy, setTrafficBusy] = React.useState(false);
+  const [drBusy, setDrBusy] = React.useState<"reuse" | "check" | null>(null);
+  const [trafficBusy, setTrafficBusy] = React.useState<"reuse" | "check" | null>(null);
   const [error, setError] = React.useState("");
+  const [note, setNote] = React.useState("");
 
-  async function onCheckDr() {
-    setDrBusy(true);
+  // Re-runs whenever domainMetricsResult OR the vendor row changes — it reads
+  // both — so a check made in the Backlinks module for the same host flips
+  // these buttons here without a reload.
+  const freshness = useLiveQuery(() => vendorMetricFreshness(vendor), [vendor.id, vendor.domain]);
+
+  function describe(res: VendorMetricCheck): string {
+    const what = res.kind === "dr-free" ? "Domain Rating" : "Organic traffic";
+    if (res.outcome === "cache") {
+      const saved = res.unitsSaved > 0 ? ` — ${res.unitsSaved} units saved` : "";
+      return `${what} reused from the check on ${checkedAtLabel(res.checkedAt)}${saved}. Nothing spent.`;
+    }
+    return `${what} checked${res.unitsSpent > 0 ? ` — ${res.unitsSpent} units spent` : " (free)"}.`;
+  }
+
+  async function run(kind: "dr" | "traffic", force: boolean) {
+    const setBusy = kind === "dr" ? setDrBusy : setTrafficBusy;
+    setBusy(force ? "check" : "reuse");
     setError("");
+    setNote("");
     try {
-      await checkVendorDrFree(vendor);
+      const res =
+        kind === "dr"
+          ? await checkVendorDrFree(vendor, undefined, { force })
+          : await checkVendorTraffic(vendor, undefined, { force });
+      setNote(describe(res));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setDrBusy(false);
+      setBusy(null);
     }
   }
 
-  async function onCheckTraffic() {
-    setTrafficBusy(true);
-    setError("");
-    try {
-      await checkVendorTraffic(vendor);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setTrafficBusy(false);
+  /**
+   * What to show for one metric, and where it came from.
+   *
+   * The vendor row's denormalized copy first; then the shared cache, which is
+   * where the value lives for a host checked in the Backlinks module but never
+   * checked here — the normal state for the 74 exact-host matches. Reading only
+   * the vendor row printed "62 (from import)" directly above "Checked 9 days ago
+   * — already on file", i.e. the import number under a line asserting a live
+   * check, with the real checked value in hand and never displayed.
+   */
+  function liveValue(
+    own: number | undefined,
+    ownAt: number | undefined,
+    cached: { value?: number; checkedAt?: number } | undefined,
+    fmt: (n: number) => React.ReactNode,
+  ): React.ReactNode | null {
+    if (own != null && ownAt != null) {
+      return (
+        <div className="text-sm">
+          {fmt(own)} <span className="text-xs text-muted-foreground">· {checkedAtLabel(ownAt)}</span>
+        </div>
+      );
     }
+    if (cached?.value != null && cached.checkedAt != null) {
+      return (
+        <div className="text-sm">
+          {fmt(cached.value)}{" "}
+          <span className="text-xs text-muted-foreground">· {checkedAtLabel(cached.checkedAt)} (shared check)</span>
+        </div>
+      );
+    }
+    return null;
   }
+
+  // `freshness === undefined` is the window before the Dexie read resolves. The
+  // buttons stay disabled through it: without that, the NOT-fresh variant
+  // renders first, and a click landing in that window spent 10 units on a vendor
+  // whose value was already on file.
+  const loading = freshness === undefined;
 
   return (
     <Section title="Live Ahrefs data">
       <div className="space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-xs font-medium text-muted-foreground">Domain Rating</div>
-            {vendor.liveDomainRating != null ? (
-              <div className="text-sm">
-                {vendor.liveDomainRating} <span className="text-xs text-muted-foreground">· {checkedAtLabel(vendor.liveDrCheckedAt!)}</span>
-              </div>
-            ) : (
-              <div className="text-xs text-muted-foreground">
-                {vendor.importDomainRating != null ? `${vendor.importDomainRating} (from import)` : "Not checked yet"}
-              </div>
-            )}
-          </div>
-          <Button variant="outline" size="sm" onClick={() => void onCheckDr()} disabled={drBusy}>
-            {drBusy && <Loader2 className="h-4 w-4 animate-spin" />}
-            {drBusy ? "Checking…" : "Check (free)"}
-          </Button>
-        </div>
+        <MetricRow
+          label="Domain Rating"
+          value={liveValue(vendor.liveDomainRating, vendor.liveDrCheckedAt, freshness?.dr, (n) => n)}
+          fallback={vendor.importDomainRating != null ? `${vendor.importDomainRating} (from import)` : "Not checked yet"}
+          fresh={!!freshness?.dr.fresh}
+          checkedAt={freshness?.dr.checkedAt}
+          units={0}
+          busy={drBusy}
+          disabled={drBusy != null || loading}
+          onReuse={() => void run("dr", false)}
+          // force:false. The cache gate produces the identical spend when the
+          // value is genuinely stale, and refuses it when it isn't — so forcing
+          // here could only ever buy something already owned. force:true belongs
+          // on "Re-check" alone, where the user asked for it by name.
+          onCheck={() => void run("dr", !!freshness?.dr.fresh)}
+        />
 
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-xs font-medium text-muted-foreground">Organic traffic</div>
-            {vendor.liveTraffic != null ? (
-              <div className="text-sm">
-                {fmtInt(vendor.liveTraffic)}/mo <span className="text-xs text-muted-foreground">· {checkedAtLabel(vendor.liveTrafficCheckedAt!)}</span>
-              </div>
-            ) : (
-              <div className="text-xs text-muted-foreground">
-                {vendor.importTraffic != null ? `${fmtInt(vendor.importTraffic)} (from import)` : "Not checked yet"}
-              </div>
-            )}
-          </div>
-          <Button variant="outline" size="sm" onClick={() => void onCheckTraffic()} disabled={trafficBusy}>
-            {trafficBusy && <Loader2 className="h-4 w-4 animate-spin" />}
-            {trafficBusy ? "Checking…" : `Check (${UNITS_PER_TRAFFIC_CALL} units)`}
-          </Button>
-        </div>
+        <MetricRow
+          label="Organic traffic"
+          value={liveValue(vendor.liveTraffic, vendor.liveTrafficCheckedAt, freshness?.traffic, (n) => `${fmtInt(n)}/mo`)}
+          fallback={vendor.importTraffic != null ? `${fmtInt(vendor.importTraffic)} (from import)` : "Not checked yet"}
+          fresh={!!freshness?.traffic.fresh}
+          checkedAt={freshness?.traffic.checkedAt}
+          units={UNITS_PER_TRAFFIC_CALL}
+          busy={trafficBusy}
+          disabled={trafficBusy != null || loading}
+          onReuse={() => void run("traffic", false)}
+          onCheck={() => void run("traffic", !!freshness?.traffic.fresh)}
+        />
 
-        {error && <p className="text-xs text-amber-700">{error}</p>}
+        {/* The only feedback that a check or a reuse completed — announced, not
+            just drawn, or it never reaches a screen-reader user at all. */}
+        {note && (
+          <p role="status" className="text-xs text-emerald-700">
+            {note}
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="text-xs text-amber-700">
+            {error}
+          </p>
+        )}
       </div>
     </Section>
   );

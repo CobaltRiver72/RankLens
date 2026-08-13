@@ -15,6 +15,7 @@
 import { db, type Project, type LinkEntity } from "@/lib/db";
 import { companionPost } from "@/lib/backlinks/companionClient";
 import { ensureApiClientId } from "@/lib/apiClientId";
+import { metricsHost } from "@/lib/metricsCache";
 
 /** Strip scheme/trailing-slash/sc-domain: prefix so a URL-ish value reads as a bare domain. */
 export function bareDomain(value: string | undefined): string | undefined {
@@ -113,20 +114,65 @@ export async function pushBacklinksSnapshot(projectId: string): Promise<void> {
     // seen, so make sure it has seen this one before posting rows for it.
     await pushClientRegistry(allProjects);
 
-    const [rawRows, entities, liveMetrics] = await Promise.all([
+    const [rawRows, entities, domainEntities, ownMetrics] = await Promise.all([
       db.backlinkRow.where("projectId").equals(projectId).toArray(),
       db.linkEntity.where("projectId").equals(projectId).toArray(),
+      db.domainEntity.where("projectId").equals(projectId).toArray(),
       db.domainMetricsResult.where("projectId").equals(projectId).toArray(),
     ]);
 
     const bySourceUrlKey = new Map<string, LinkEntity>();
     for (const e of entities) bySourceUrlKey.set(e.sourceUrlKey, e);
 
-    const latestLiveDrByDomain = new Map<string, number>();
-    for (const m of liveMetrics) {
-      if (m.kind !== "dr-free" || m.domainRating == null) continue;
-      const prev = latestLiveDrByDomain.get(m.domainKey);
-      if (prev === undefined) latestLiveDrByDomain.set(m.domainKey, m.domainRating);
+    // --- domain_rating_live, read from the GLOBAL host-keyed cache -----------
+    //
+    // This used to read only rows carrying THIS project's projectId, which was
+    // correct while every sweep wrote a row per project. It no longer is: the
+    // freshness gate is global now, so once client A has checked a host,
+    // client B's sweep reuses it and writes no row of its own — and a
+    // project-filtered read would hand the API `null` for every shared
+    // referring domain, silently dropping a number that used to be there.
+    //
+    // Keyed on the EXACT HOST, via this project's own DomainEntity rows, for the
+    // same reason the cache is: a DR check on mymotherlode.com is not an answer
+    // about money.mymotherlode.com. The project-scoped read is still made and
+    // unioned in, because the rows that predate v9 have no `host` and would
+    // otherwise vanish from this API until the operator backfill runs.
+    const hostByDomainKey = new Map<string, string>();
+    for (const d of domainEntities) {
+      const h = metricsHost(d.displayHost || d.domainKey);
+      if (h) hostByDomainKey.set(d.domainKey, h);
+    }
+    const wantedHosts = [...new Set(hostByDomainKey.values())];
+    const sharedMetrics = wantedHosts.length
+      ? await db.domainMetricsResult.where("host").anyOf(wantedHosts).toArray()
+      : [];
+
+    /** domainKey → newest live DR. Two maps because the two reads are keyed differently. */
+    const liveDrByHost = new Map<string, { dr: number; checkedAt: number }>();
+    const liveDrByDomainKey = new Map<string, { dr: number; checkedAt: number }>();
+    const consider = (map: Map<string, { dr: number; checkedAt: number }>, key: string, m: (typeof sharedMetrics)[number]) => {
+      // `!== "import"` rather than `=== "live"`: the field is called
+      // domain_rating_live and an imported CSV number must never be served under
+      // it (there is a separate domain_rating_import for that), but the pre-v9
+      // rows have no source and were all real API calls, so excluding them would
+      // empty this field for every existing client.
+      if (m.kind !== "dr-free" || m.domainRating == null || m.error || m.source === "import") return;
+      const prev = map.get(key);
+      // NEWEST wins. The previous version kept whichever row Dexie happened to
+      // return first, which on a re-checked domain served an arbitrary one of
+      // several DRs under a name that promised the latest.
+      if (!prev || m.checkedAt > prev.checkedAt) map.set(key, { dr: m.domainRating, checkedAt: m.checkedAt });
+    };
+    for (const m of sharedMetrics) if (m.host) consider(liveDrByHost, m.host, m);
+    for (const m of ownMetrics) if (!m.host) consider(liveDrByDomainKey, m.domainKey, m);
+
+    function liveDrFor(domainKey: string): number | null {
+      const host = hostByDomainKey.get(domainKey);
+      const byHost = host ? liveDrByHost.get(host) : undefined;
+      const byKey = liveDrByDomainKey.get(domainKey);
+      if (byHost && byKey) return (byHost.checkedAt >= byKey.checkedAt ? byHost : byKey).dr;
+      return (byHost ?? byKey)?.dr ?? null;
     }
 
     const importIds = [...new Set(rawRows.map((r) => r.importId))];
@@ -150,7 +196,7 @@ export async function pushBacklinksSnapshot(projectId: string): Promise<void> {
           first_seen: r.firstSeen ?? null,
           last_seen: r.lastSeen ?? null,
           domain_rating_import: r.domainRating ?? entity?.domainRating ?? null,
-          domain_rating_live: entity ? latestLiveDrByDomain.get(entity.sourceDomainKey) ?? null : null,
+          domain_rating_live: entity ? liveDrFor(entity.sourceDomainKey) : null,
           is_live: entity ? isLiveTriState(entity) : null,
         };
       });

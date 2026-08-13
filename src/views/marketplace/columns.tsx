@@ -29,6 +29,24 @@ function fmtNum(n: number | undefined) {
   return <span className="tabular-nums">{fmtInt(n)}</span>;
 }
 
+/**
+ * The tooltip behind the green live dot.
+ *
+ * It has to carry the DATE. With a 30-day reuse window and reuse now a
+ * first-class path, "Live-checked via Ahrefs" is the same sentence for a number
+ * bought this morning and one bought 29 days ago — the dot would read as
+ * "fresh" for a value that is about to expire, which is exactly the stale-shown-
+ * as-fresh failure the shared cache is supposed to make impossible.
+ */
+function metricTitle(live: boolean, checkedAt: number | undefined): string {
+  if (!live) return "From the last import — not a live Ahrefs check";
+  if (checkedAt == null) return "Live-checked via Ahrefs (date not recorded)";
+  const days = Math.floor((Date.now() - checkedAt) / 86_400_000);
+  const when = days <= 0 ? "today" : days === 1 ? "1 day ago" : `${days} days ago`;
+  const date = new Date(checkedAt).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  return `Live-checked via Ahrefs ${when} (${date})`;
+}
+
 const STATUS_VARIANT: Record<LinkVendor["status"], "outline" | "default" | "warning" | "success" | "danger"> = {
   available: "outline",
   shortlisted: "default",
@@ -175,7 +193,7 @@ export const vendorColumns: ColumnDef<LinkVendor, unknown>[] = [
       const live = v.liveDomainRating != null;
       const val = v.liveDomainRating ?? v.importDomainRating;
       return (
-        <span title={live ? "Live-checked via Ahrefs" : "From the last import"}>
+        <span title={metricTitle(live, v.liveDrCheckedAt)}>
           {fmtNum(val)}
           {live && <span className="ml-1 text-[10px] text-emerald-600">●</span>}
         </span>
@@ -194,7 +212,7 @@ export const vendorColumns: ColumnDef<LinkVendor, unknown>[] = [
       const live = v.liveTraffic != null;
       const val = v.liveTraffic ?? v.importTraffic;
       return (
-        <span title={live ? "Live-checked via Ahrefs" : "From the last import"}>
+        <span title={metricTitle(live, v.liveTrafficCheckedAt)}>
           {fmtNum(val)}
           {live && <span className="ml-1 text-[10px] text-emerald-600">●</span>}
         </span>

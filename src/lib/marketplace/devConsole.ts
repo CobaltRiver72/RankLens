@@ -14,17 +14,28 @@
 // Usage, in the browser console:
 //   await __ranklens.backfillTag("PPF")
 //   await __ranklens.backfillLinkDetectiveCheckedFromSource()
+//   await __ranklens.backfillMetricsHosts()
 // ---------------------------------------------------------------------------
 
 import { backfillTag, backfillLinkDetectiveCheckedFromSource } from "@/lib/marketplace/tags";
 import { findResumableRun, discardRun, pruneFinishedRuns } from "@/lib/marketplace/importRun";
 import { getObservedQuota } from "@/lib/marketplace/linkDetective";
+import { backfillMetricsHosts } from "@/lib/metricsCache";
 
 export function registerMarketplaceDevConsole(): void {
   if (typeof window === "undefined") return;
   (window as unknown as Record<string, unknown>).__ranklens = {
     backfillTag,
     backfillLinkDetectiveCheckedFromSource,
+    /**
+     * Stamps `host` + `source: "live"` onto the domainMetricsResult rows that
+     * predate the shared cache, and seeds cache rows from vendors that already
+     * carry a live-checked DR/traffic. Fills missing fields only, never
+     * replaces a value, never deletes a row, idempotent — a second call reports
+     * 0 stamped and 0 seeded. Same operator-invoked rule as the two above: no
+     * boot path, no Dexie upgrade hook, no useEffect.
+     */
+    backfillMetricsHosts,
     // Read-only inspection helpers, so diagnosing a stuck run doesn't require
     // hand-writing Dexie queries in the console.
     findResumableRun,

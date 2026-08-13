@@ -303,6 +303,44 @@ export class RankLensDB extends Dexie {
     this.version(8).stores({
       marketplaceImportRun: "id, status, createdAt",
     });
+    // v9: ONE new index — `host` on domainMetricsResult — which turns that
+    // store into the shared, GLOBAL DR/traffic cache both the Backlinks module
+    // and the Link Marketplace read before spending Ahrefs units, keyed on the
+    // exact host rather than the PSL registrable domain (see lib/metricsCache.ts
+    // for why exactness is the point).
+    //
+    // WHY THIS IS ADDITIVE, in the same sense as v8:
+    //
+    //   • Only ONE store is named, so Dexie alters only that store. Every other
+    //     table from v1–v8 — linkVendor's 25,688 rows and domainEntity's 454
+    //     included — is carried forward untouched, because a version's stores()
+    //     applies exclusively to the tables it mentions.
+    //   • The store is ALTERED, not recreated: the object store keeps its name,
+    //     its primary key (`id`) and all four of its v5 indexes, which are
+    //     repeated verbatim below. Dexie deletes an index only when a redeclared
+    //     store OMITS it, so repeating them is what keeps them. Nothing is
+    //     renamed and nothing is dropped (a dropped store is written
+    //     `store: null`, which appears nowhere in this file).
+    //   • Adding an index does not read, rewrite or move a single record.
+    //     IndexedDB builds index entries from the values already stored; the 454
+    //     existing rows have no `host` property yet, so they simply have no
+    //     entry in the new index — invisible to a cache read, never wrongly
+    //     matched, and completely unmodified on disk.
+    //   • There is NO upgrade() hook here, and there is none anywhere in this
+    //     file. Not one byte of existing row data is touched by this bump. The
+    //     454 legacy rows are stamped with `host`/`source` only by
+    //     backfillMetricsHosts(), which an operator runs by hand from the
+    //     devtools console and which fills missing fields only.
+    //
+    // `source` ("live" | "import") is deliberately NOT indexed and needs no
+    // mention: a stores() string declares INDEXES, not columns, and the object
+    // store holds whole structured-clone records — so a new optional property is
+    // readable and writable at the current version. Freshness filtering by
+    // source runs in memory over the handful of rows one host's read returns.
+    // Same reasoning that let `tags` land on LinkVendor without a bump.
+    this.version(9).stores({
+      domainMetricsResult: "id, projectId, checkedAt, host, [projectId+kind+domainKey]",
+    });
   }
 }
 

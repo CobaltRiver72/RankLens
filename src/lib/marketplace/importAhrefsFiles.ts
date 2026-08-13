@@ -30,6 +30,14 @@ export interface AhrefsFilesImportResult {
   metricsFilesRecognized: number;
   /** Vendor DR/Traffic updates written from file content, summed across every recognized metrics file. */
   metricsUpdated: number;
+  /**
+   * Rows mirrored into the shared metrics cache with `source: "import"`, so this
+   * export's DR/Traffic is visible in the Backlinks module too. Never a check:
+   * an import row cannot satisfy the 30-day TTL that gates an Ahrefs spend, so
+   * a stale sheet can't stand in for a verified number. 0 on a re-drop of the
+   * same file — an import row is appended only when it says something new.
+   */
+  metricRowsLogged: number;
   /** Every domain this batch recognized either way — from a filename target or a metrics-sheet row — deduped. Direct answer to "which websites did this actually process." */
   matchedDomains: string[];
   /** Domains recognized (from a filename or a sheet row) that aren't an existing vendor — never added, only reported. Deduped. */
@@ -48,6 +56,7 @@ export async function importAhrefsFiles(files: File[]): Promise<AhrefsFilesImpor
   // on its own.
   let metricsFilesRecognized = 0;
   let metricsUpdated = 0;
+  let metricRowsLogged = 0;
   const metricsMatchedDomains: string[] = [];
   const metricsNotInMarketplace: string[] = [];
   const contentUnrecognized = new Set<string>();
@@ -58,6 +67,7 @@ export async function importAhrefsFiles(files: File[]): Promise<AhrefsFilesImpor
       const res = await importAhrefsMetricsCsv(text);
       metricsFilesRecognized += 1;
       metricsUpdated += res.updated;
+      metricRowsLogged += res.metricRowsLogged;
       metricsMatchedDomains.push(...res.matchedDomains);
       metricsNotInMarketplace.push(...res.notInMarketplace);
     } catch {
@@ -81,6 +91,7 @@ export async function importAhrefsFiles(files: File[]): Promise<AhrefsFilesImpor
     scanLogUpdated: scanLog.updated,
     metricsFilesRecognized,
     metricsUpdated,
+    metricRowsLogged,
     matchedDomains,
     notInMarketplace,
     unrecognized,

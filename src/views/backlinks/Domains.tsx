@@ -14,7 +14,27 @@ import { Progress } from "@/components/ui/progress";
 import { domainColumns } from "./columns";
 import { DetailSheet } from "./DetailSheet";
 import { VerifySettings } from "./VerifySettings";
-import { checkDomainRatingFree, estimateDomainTraffic, runDomainTraffic, type TrafficEstimate } from "@/lib/backlinks/domainMetrics";
+import {
+  checkDomainRatingFree,
+  estimateDomainTraffic,
+  runDomainTraffic,
+  type DomainMetricsRunResult,
+  type TrafficEstimate,
+} from "@/lib/backlinks/domainMetrics";
+
+/**
+ * The saving, in the words the operator thinks in.
+ *
+ * A skipped check is invisible unless it's said out loud — the whole point of
+ * the shared cache is that a domain checked for one client, or in the Link
+ * Marketplace, isn't bought again here, and a silently-shorter run just looks
+ * like something didn't happen.
+ */
+function reuseNote(reused: number, unitsSaved: number): string {
+  if (reused <= 0) return "";
+  const domains = `${reused} domain${reused === 1 ? "" : "s"} reused from an earlier check`;
+  return unitsSaved > 0 ? `${domains} — ${unitsSaved} units saved` : domains;
+}
 
 type TrafficPhase = "idle" | "estimating" | "confirm" | "running" | "done" | "error";
 
@@ -27,20 +47,14 @@ type TrafficPhase = "idle" | "estimating" | "confirm" | "running" | "done" | "er
  */
 function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: DomainEntity[] }) {
   const [drBusy, setDrBusy] = React.useState(false);
-  const [drResult, setDrResult] = React.useState<{ checked: number; errors: number; firstError?: string } | null>(
-    null,
-  );
+  const [drResult, setDrResult] = React.useState<DomainMetricsRunResult | null>(null);
   const [drError, setDrError] = React.useState("");
 
   const [trafficPhase, setTrafficPhase] = React.useState<TrafficPhase>("idle");
   const [estimate, setEstimate] = React.useState<TrafficEstimate | null>(null);
   const [pct, setPct] = React.useState(0);
   const [msg, setMsg] = React.useState("");
-  const [trafficResult, setTrafficResult] = React.useState<{
-    checked: number;
-    errors: number;
-    firstError?: string;
-  } | null>(null);
+  const [trafficResult, setTrafficResult] = React.useState<DomainMetricsRunResult | null>(null);
   const [trafficError, setTrafficError] = React.useState("");
   const [settingsOpen, setSettingsOpen] = React.useState(false);
 
@@ -121,8 +135,10 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
       {drResult && (
         <p className="text-xs text-muted-foreground">
           {drResult.checked === 0
-            ? "Every domain already has a fresh DR check."
-            : `DR checked for ${drResult.checked} domain${drResult.checked === 1 ? "" : "s"}${drResult.errors ? ` · ${drResult.errors} error${drResult.errors === 1 ? "" : "s"}` : ""}.`}
+            ? `Nothing to check — ${reuseNote(drResult.reused, drResult.unitsSaved) || "no usable domains"}.`
+            : `DR checked for ${drResult.checked} domain${drResult.checked === 1 ? "" : "s"}${drResult.errors ? ` · ${drResult.errors} error${drResult.errors === 1 ? "" : "s"}` : ""}${drResult.reused ? ` · ${reuseNote(drResult.reused, drResult.unitsSaved)}` : ""}.`}
+          {drResult.vendorsSynced > 0 &&
+            ` ${drResult.vendorsSynced} marketplace vendor${drResult.vendorsSynced === 1 ? "" : "s"} updated from the same check.`}
         </p>
       )}
 
@@ -131,7 +147,7 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
           <span className="min-w-0 text-xs text-muted-foreground">
             {estimate.toCheck} domain{estimate.toCheck === 1 ? "" : "s"} to check · {estimate.estUnits} Ahrefs
             units
-            {estimate.cachedFresh > 0 ? ` · ${estimate.cachedFresh} already checked (skipped, saved)` : ""}
+            {estimate.cachedFresh > 0 ? ` · ${reuseNote(estimate.cachedFresh, estimate.unitsSaved)}` : ""}
           </span>
           <div className="flex shrink-0 items-center gap-2">
             <Button variant="ghost" size="sm" onClick={() => setTrafficPhase("idle")}>
@@ -158,8 +174,10 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
         <div className="flex items-center justify-between gap-3">
           <span className="text-xs text-emerald-700">
             {trafficResult.checked === 0
-              ? "Every domain already has fresh traffic data."
-              : `Checked traffic for ${trafficResult.checked} domain${trafficResult.checked === 1 ? "" : "s"}${trafficResult.errors ? ` · ${trafficResult.errors} error${trafficResult.errors === 1 ? "" : "s"}` : ""}.`}
+              ? `Nothing to check — ${reuseNote(trafficResult.reused, trafficResult.unitsSaved) || "no usable domains"}.`
+              : `Checked traffic for ${trafficResult.checked} domain${trafficResult.checked === 1 ? "" : "s"}${trafficResult.errors ? ` · ${trafficResult.errors} error${trafficResult.errors === 1 ? "" : "s"}` : ""}${trafficResult.reused ? ` · ${reuseNote(trafficResult.reused, trafficResult.unitsSaved)}` : ""}.`}
+            {trafficResult.vendorsSynced > 0 &&
+              ` ${trafficResult.vendorsSynced} marketplace vendor${trafficResult.vendorsSynced === 1 ? "" : "s"} updated from the same check.`}
           </span>
           <Button variant="ghost" size="sm" onClick={() => setTrafficPhase("idle")}>
             Done

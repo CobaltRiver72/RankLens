@@ -347,61 +347,166 @@ function checkedAtLabel(checkedAt: number): string {
   return new Date(checkedAt).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
 
+/** "3 days ago" / "today" — the unit a re-check decision is actually made in. */
+function agoLabel(ms: number): string {
+  const days = Math.floor((Date.now() - ms) / 86_400_000);
+  if (days <= 0) return "today";
+  if (days === 1) return "1 day ago";
+  return `${days} days ago`;
+}
+
+/**
+ * One metric row: the value on file, why the button is about to be cheap, and
+ * the two things a click can mean. Same shape and same wording as the
+ * Marketplace's vendor sheet, deliberately — it is the same decision about the
+ * same number, and the two sidebars offering different deals for it was the
+ * bug this replaced.
+ */
+function MetricRow({
+  label,
+  body,
+  fresh,
+  checkedAt,
+  units,
+  busy,
+  disabled,
+  onReuse,
+  onCheck,
+}: {
+  label: string;
+  body: React.ReactNode;
+  fresh: boolean;
+  checkedAt?: number;
+  units: number;
+  busy: "reuse" | "check" | null;
+  disabled: boolean;
+  onReuse: () => void;
+  onCheck: () => void;
+}) {
+  const cost = units > 0 ? `${units} units` : "free";
+  // For the free DR endpoint there is no saving to claim — both paths cost
+  // nothing — so the reason to prefer reuse is that the number is already known.
+  const reuseWhy = units > 0 ? "reusing it costs nothing" : "no need to ask again";
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0">
+        <div className="text-xs font-medium text-muted-foreground">{label}</div>
+        {body}
+        {fresh && checkedAt != null && (
+          <div className="text-[11px] text-emerald-700">
+            Checked {agoLabel(checkedAt)} — already on file, {reuseWhy}.
+          </div>
+        )}
+      </div>
+      <div className="flex shrink-0 flex-col items-end gap-1">
+        {fresh ? (
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onReuse}
+              disabled={disabled}
+              aria-label={`Reuse the ${label} already on file — 0 units`}
+              aria-busy={busy === "reuse"}
+            >
+              {busy === "reuse" && <Loader2 className="h-4 w-4 animate-spin" />}
+              {busy === "reuse" ? "Working…" : "Reuse (0 units)"}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onCheck}
+              disabled={disabled}
+              aria-label={`Re-check ${label} with a new Ahrefs call — ${cost}`}
+              aria-busy={busy === "check"}
+            >
+              {busy === "check" && <Loader2 className="h-4 w-4 animate-spin" />}
+              {busy === "check" ? "Checking…" : `Re-check (${cost})`}
+            </Button>
+          </>
+        ) : (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onCheck}
+            disabled={disabled}
+            aria-label={`Check ${label} — ${cost}`}
+            aria-busy={busy != null}
+          >
+            {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+            {busy ? "Checking…" : `Check (${cost})`}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /**
  * Live Ahrefs domain metrics (free DR + paid traffic) — deliberately separate
  * from the "Best DR"/import-derived fields in the Counts section above, since
  * they come from a different source (a live API call, not an imported CSV).
- * A manual re-check here always forces (ignores the 30-day freshness cache):
- * clicking is an explicit "check it now" ask, not a bulk sweep.
+ *
+ * Cache-gated, on the same 30-day window and the same shared host-keyed store
+ * the Marketplace uses. It used to pass `force: true` unconditionally, which
+ * meant clicking "Check (10 units)" twice here billed 20 units for one number —
+ * the exact leak this feature exists to close, still open in the sibling module,
+ * with `drFresh`/`trafficFresh` already computed and simply never read.
  */
 function LiveAhrefsSection({ domain }: { domain: DomainEntity }) {
   const { projectId } = useAppState();
+  // Read by EXACT HOST and GLOBALLY (no projectId): a DR check is a fact about
+  // a host, not about a client, so a check paid for in another project — or in
+  // the Link Marketplace — shows here rather than being bought again. The
+  // (projectId, domainKey) pair is passed so checks made BEFORE the shared cache
+  // existed, which carry no host, still appear instead of reading as never run.
+  const host = domain.displayHost || domain.domainKey;
   const metrics = useLiveQuery(
-    () => (projectId ? latestDomainMetrics(projectId, domain.domainKey) : undefined),
-    [projectId, domain.domainKey],
+    () => latestDomainMetrics(host, { projectId: projectId ?? undefined, domainKey: domain.domainKey }),
+    [host, projectId, domain.domainKey],
   );
-  const [drBusy, setDrBusy] = React.useState(false);
-  const [trafficBusy, setTrafficBusy] = React.useState(false);
+  const [drBusy, setDrBusy] = React.useState<"reuse" | "check" | null>(null);
+  const [trafficBusy, setTrafficBusy] = React.useState<"reuse" | "check" | null>(null);
   const [error, setError] = React.useState("");
+  const [note, setNote] = React.useState("");
 
-  async function onCheckDr() {
+  async function run(kind: "dr" | "traffic", force: boolean) {
     if (!projectId) return;
-    setDrBusy(true);
+    const setBusy = kind === "dr" ? setDrBusy : setTrafficBusy;
+    setBusy(force ? "check" : "reuse");
     setError("");
+    setNote("");
     try {
-      const res = await checkDomainRatingFree(projectId, [domain], undefined, { force: true });
+      const res =
+        kind === "dr"
+          ? await checkDomainRatingFree(projectId, [domain], undefined, { force })
+          : await runDomainTraffic(projectId, [domain], undefined, { force });
       if (res.firstError) setError(res.firstError);
+      else if (res.checked === 0 && res.reused > 0) {
+        const what = kind === "dr" ? "Domain Rating" : "Organic traffic";
+        setNote(`${what} reused from an earlier check${res.unitsSaved > 0 ? ` — ${res.unitsSaved} units saved` : ""}. Nothing spent.`);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setDrBusy(false);
-    }
-  }
-
-  async function onCheckTraffic() {
-    if (!projectId) return;
-    setTrafficBusy(true);
-    setError("");
-    try {
-      const res = await runDomainTraffic(projectId, [domain], undefined, { force: true });
-      if (res.firstError) setError(res.firstError);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setTrafficBusy(false);
+      setBusy(null);
     }
   }
 
   const drFree = metrics?.drFree;
   const traffic = metrics?.traffic;
+  // `metrics === undefined` is the window before the Dexie read resolves. The
+  // buttons stay disabled through it rather than rendering the un-gated variant,
+  // which is what a click in that window would otherwise have paid for.
+  const loading = metrics === undefined;
 
   return (
     <Section title="Live Ahrefs data">
       <div className="space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-xs font-medium text-muted-foreground">Domain Rating</div>
-            {drFree?.error ? (
+        <MetricRow
+          label="Domain Rating"
+          body={
+            drFree?.error ? (
               <div className="truncate text-xs text-amber-700" title={drFree.error}>
                 Check failed
               </div>
@@ -412,18 +517,21 @@ function LiveAhrefsSection({ domain }: { domain: DomainEntity }) {
               </div>
             ) : (
               <div className="text-xs text-muted-foreground">Not checked yet</div>
-            )}
-          </div>
-          <Button variant="outline" size="sm" onClick={() => void onCheckDr()} disabled={drBusy || !projectId}>
-            {drBusy && <Loader2 className="h-4 w-4 animate-spin" />}
-            {drBusy ? "Checking…" : "Check (free)"}
-          </Button>
-        </div>
+            )
+          }
+          fresh={!!metrics?.drFresh}
+          checkedAt={metrics?.drFreshAt}
+          units={0}
+          busy={drBusy}
+          disabled={drBusy != null || !projectId || loading}
+          onReuse={() => void run("dr", false)}
+          onCheck={() => void run("dr", true)}
+        />
 
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-xs font-medium text-muted-foreground">Organic traffic</div>
-            {traffic?.error ? (
+        <MetricRow
+          label="Organic traffic"
+          body={
+            traffic?.error ? (
               <div className="truncate text-xs text-amber-700" title={traffic.error}>
                 Check failed
               </div>
@@ -437,20 +545,27 @@ function LiveAhrefsSection({ domain }: { domain: DomainEntity }) {
               </div>
             ) : (
               <div className="text-xs text-muted-foreground">Not checked yet</div>
-            )}
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void onCheckTraffic()}
-            disabled={trafficBusy || !projectId}
-          >
-            {trafficBusy && <Loader2 className="h-4 w-4 animate-spin" />}
-            {trafficBusy ? "Checking…" : `Check (${UNITS_PER_TRAFFIC_CALL} units)`}
-          </Button>
-        </div>
+            )
+          }
+          fresh={!!metrics?.trafficFresh}
+          checkedAt={metrics?.trafficFreshAt}
+          units={UNITS_PER_TRAFFIC_CALL}
+          busy={trafficBusy}
+          disabled={trafficBusy != null || !projectId || loading}
+          onReuse={() => void run("traffic", false)}
+          onCheck={() => void run("traffic", true)}
+        />
 
-        {error && <p className="text-xs text-amber-700">{error}</p>}
+        {note && (
+          <p role="status" className="text-xs text-emerald-700">
+            {note}
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="text-xs text-amber-700">
+            {error}
+          </p>
+        )}
       </div>
     </Section>
   );
