@@ -221,6 +221,9 @@ export interface LinkEntity {
   trustFlow?: number; // Mangools/Majestic Trust Flow
   domainTraffic?: number;
   pageTraffic?: number;
+  /** Read-time only, same contract as DomainEntity.drLive — never persisted. */
+  drLive?: number;
+  trafficLive?: number;
   isSpam?: boolean;
   referringTitle?: string;
   platform?: string;
@@ -268,6 +271,15 @@ export interface DomainEntity {
   bestAscore?: number;
   bestTrustFlow?: number; // Mangools/Majestic Trust Flow (max across the domain's links)
   domainTraffic?: number;
+  /**
+   * Set ONLY by the read-time merge in views/backlinks/Domains.tsx, never
+   * persisted and never written by reconcile: `checkedAt` of the paid Ahrefs
+   * result that filled the sibling field above, so the column can mark the cell
+   * as a live check rather than an imported figure. Absent means the value came
+   * from an import (or there is no value).
+   */
+  drLive?: number;
+  trafficLive?: number;
   firstSeen?: string;
   lastSeen?: string;
   bucket: LinkBucket; // best (most-confirmed) bucket among the domain's links

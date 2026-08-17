@@ -5,7 +5,10 @@
 
 import * as React from "react";
 import { ShieldCheck, Loader2, CheckCircle2, AlertCircle, Link2, Globe, Download } from "lucide-react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { db } from "@/lib/db";
 import type { LinkEntity } from "@/lib/backlinks/types";
+import { fillMetricGaps, indexMetricRows } from "@/lib/metricsCache";
 import { useLinkEntities, useDomainEntities } from "@/lib/useBacklinks";
 import { useAppState } from "@/store/appState";
 import { DataTable } from "@/components/DataTable";
@@ -318,8 +321,48 @@ export function AllLinks({ projectId }: { projectId: string }) {
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
 
-  const all = useLinkEntities(projectId);
+  const rawAll = useLinkEntities(projectId);
   const domains = useDomainEntities(projectId);
+
+  /** Live-queried so a check that just finished lands here without a reload. */
+  const metricRows = useLiveQuery(() => db.domainMetricsResult.toArray(), []) ?? [];
+
+  /**
+   * domainKey → the host a paid check would have been keyed under. The Domains
+   * tab checks `displayHost || domainKey`, so resolving links through the SAME
+   * map is what makes the DR a link row shows and the DR its domain row shows
+   * the same number instead of two views disagreeing about one domain.
+   */
+  const hostByDomainKey = React.useMemo(() => {
+    const m = new Map<string, string>();
+    for (const d of domains) m.set(d.domainKey, d.displayHost || d.domainKey);
+    return m;
+  }, [domains]);
+
+  /**
+   * Paid DR/traffic merged in for DISPLAY only — see fillMetricGaps() for why.
+   * These two columns are domain-level facts shown on a per-link row, so a
+   * domain-keyed cache is the right source for them; pageTraffic/urlRating are
+   * per-URL and deliberately untouched.
+   */
+  const all = React.useMemo(
+    () =>
+      fillMetricGaps(
+        rawAll,
+        indexMetricRows(metricRows),
+        (l) => ({
+          host: hostByDomainKey.get(l.sourceDomainKey) ?? l.displayUrl,
+          dr: l.domainRating,
+          traffic: l.domainTraffic,
+        }),
+        (l, fill) => ({
+          ...l,
+          ...(fill.dr ? { domainRating: fill.dr.value, drLive: fill.dr.liveAt } : {}),
+          ...(fill.traffic ? { domainTraffic: fill.traffic.value, trafficLive: fill.traffic.liveAt } : {}),
+        }),
+      ) as LinkEntity[],
+    [rawAll, metricRows, hostByDomainKey],
+  );
 
   // Resolve the drawer's entity LIVE from the current data — holding the object
   // captured at click time froze the drawer: "Verify this link" wrote results

@@ -4,8 +4,11 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
+import { useLiveQuery } from "dexie-react-hooks";
 import { Loader2, Gauge, TrendingUp } from "lucide-react";
+import { db } from "@/lib/db";
 import type { DomainEntity } from "@/lib/backlinks/types";
+import { fillMetricGaps, indexMetricRows } from "@/lib/metricsCache";
 import { useDomainEntities, useLinkEntities } from "@/lib/useBacklinks";
 import { useAppState } from "@/store/appState";
 import { DataTable } from "@/components/DataTable";
@@ -206,12 +209,38 @@ export function Domains({ projectId }: { projectId: string }) {
   const [selected, setSelected] = React.useState<DomainEntity | null>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
 
-  const domains = useDomainEntities(projectId);
+  const rawDomains = useDomainEntities(projectId);
   const links = useLinkEntities(projectId);
 
   React.useEffect(() => {
     setFilter("backlinksDomains", { search });
   }, [search, setFilter]);
+
+  /**
+   * Every stored metric row, live-queried so a check that just finished lands in
+   * the table without a reload.
+   *
+   * Read unfiltered rather than by host: this view holds every referring domain
+   * for the project (1,067 for NVS Customs), so `.where("host").anyOf(...)` over
+   * a thousand hosts is more work than one scan, and every row is needed anyway.
+   */
+  const metricRows = useLiveQuery(() => db.domainMetricsResult.toArray(), []) ?? [];
+
+  /** Paid results merged in for DISPLAY only — see fillMetricGaps() for why. */
+  const domains = React.useMemo(
+    () =>
+      fillMetricGaps(
+        rawDomains,
+        indexMetricRows(metricRows),
+        (d) => ({ host: d.displayHost || d.domainKey, dr: d.bestDomainRating, traffic: d.domainTraffic }),
+        (d, fill) => ({
+          ...d,
+          ...(fill.dr ? { bestDomainRating: fill.dr.value, drLive: fill.dr.liveAt } : {}),
+          ...(fill.traffic ? { domainTraffic: fill.traffic.value, trafficLive: fill.traffic.liveAt } : {}),
+        }),
+      ) as DomainEntity[],
+    [rawDomains, metricRows],
+  );
 
   const domainLinks = React.useMemo(
     () => (selected ? links.filter((l) => l.sourceDomainKey === selected.domainKey) : []),

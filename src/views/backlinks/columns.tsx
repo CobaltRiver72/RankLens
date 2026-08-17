@@ -235,7 +235,14 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
     filterFn: gte,
     sortDescFirst: true,
     meta: { label: "DR", align: "right", filterType: "number" } satisfies ColumnMetaRL,
-    cell: ({ getValue }) => <DomainRatingCell value={getValue() as number | undefined} />,
+    cell: ({ row, getValue }) => (
+      // inline-flex, not a bare span: DomainRatingCell renders a block-level
+      // number-over-bar stack, so an inline dot after it would wrap to its own line.
+      <span className="flex w-full items-center justify-end gap-1" title={liveMetricTitle(row.original.drLive)}>
+        <DomainRatingCell value={getValue() as number | undefined} />
+        {row.original.drLive != null && <span className="shrink-0 text-[10px] text-emerald-600">●</span>}
+      </span>
+    ),
   },
   {
     id: "as",
@@ -297,9 +304,15 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
     filterFn: gte,
     sortDescFirst: true,
     meta: { label: "Domain traffic", align: "right", filterType: "number" } satisfies ColumnMetaRL,
-    cell: ({ getValue }) => {
+    cell: ({ row, getValue }) => {
       const v = getValue() as number | undefined;
-      return v == null ? <span className="text-muted-foreground">—</span> : <span className="tabular-nums">{fmtInt(v)}</span>;
+      if (v == null) return <span className="text-muted-foreground">—</span>;
+      return (
+        <span className="tabular-nums" title={liveMetricTitle(row.original.trafficLive)}>
+          {fmtInt(v)}
+          {row.original.trafficLive != null && <span className="ml-1 text-[10px] text-emerald-600">●</span>}
+        </span>
+      );
     },
   },
   {
@@ -435,6 +448,18 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
   ];
 }
 
+/**
+ * Tooltip for a metric cell, carrying the DATE when the value came from a paid
+ * check. With a 30-day reuse window, "live-checked" alone reads the same for a
+ * number bought this morning and one about to expire.
+ */
+function liveMetricTitle(checkedAt: number | undefined): string {
+  if (checkedAt == null) return "From an imported report — not a live Ahrefs check";
+  const days = Math.floor((Date.now() - checkedAt) / 86_400_000);
+  const when = days <= 0 ? "today" : days === 1 ? "1 day ago" : `${days} days ago`;
+  return `Live Ahrefs check ${when} (${new Date(checkedAt).toLocaleDateString()})`;
+}
+
 export const domainColumns: ColumnDef<DomainEntity, unknown>[] = [
   {
     id: "domain",
@@ -523,7 +548,17 @@ export const domainColumns: ColumnDef<DomainEntity, unknown>[] = [
     filterFn: gte,
     sortDescFirst: true,
     meta: { label: "DR", align: "right", filterType: "number" } satisfies ColumnMetaRL,
-    cell: ({ getValue }) => <DomainRatingCell value={getValue() as number | undefined} />,
+    // The dot marks a value that came from a PAID Ahrefs check rather than an
+    // import — same green-dot vocabulary the Marketplace table already uses for
+    // live-vs-import, so the two modules read the same way.
+    cell: ({ row, getValue }) => (
+      // inline-flex, not a bare span: DomainRatingCell renders a block-level
+      // number-over-bar stack, so an inline dot after it would wrap to its own line.
+      <span className="flex w-full items-center justify-end gap-1" title={liveMetricTitle(row.original.drLive)}>
+        <DomainRatingCell value={getValue() as number | undefined} />
+        {row.original.drLive != null && <span className="shrink-0 text-[10px] text-emerald-600">●</span>}
+      </span>
+    ),
   },
   {
     id: "domainTraffic",
@@ -533,9 +568,15 @@ export const domainColumns: ColumnDef<DomainEntity, unknown>[] = [
     filterFn: gte,
     sortDescFirst: true,
     meta: { label: "Domain traffic", align: "right", filterType: "number" } satisfies ColumnMetaRL,
-    cell: ({ getValue }) => {
+    cell: ({ row, getValue }) => {
       const v = getValue() as number | undefined;
-      return v == null ? <span className="text-muted-foreground">—</span> : <span className="tabular-nums">{fmtInt(v)}</span>;
+      if (v == null) return <span className="text-muted-foreground">—</span>;
+      return (
+        <span className="tabular-nums" title={liveMetricTitle(row.original.trafficLive)}>
+          {fmtInt(v)}
+          {row.original.trafficLive != null && <span className="ml-1 text-[10px] text-emerald-600">●</span>}
+        </span>
+      );
     },
   },
   {
