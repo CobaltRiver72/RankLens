@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
     "start": "node server/index.mjs",
-    "hash-password": "node -e \"import('./server/auth.mjs').then(m=>{const p=process.argv[1];if(!p){console.error('usage: npm run hash-password -- <password>');process.exit(1)}console.log(m.hashPassword(p))})\""
+    "hash-password": "node -e \"import('./server/auth.mjs').then(m=>{const p=process.argv[1];if(!p){console.error('usage: npm run hash-password -- <password>');process.exit(1)}console.log(m.hashPassword(p))})\"",
+    "vault:pull": "node scripts/vault-pull.mjs"
   },
   "dependencies": {
     "@radix-ui/react-checkbox": "^1.1.2",

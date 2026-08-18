@@ -55,6 +55,27 @@ function syncTables() {
  * a real problem that MUST be visible: "signed-out" and "blocked" keep the
  * change pending and stop the retry loop, because retrying cannot help either.
  */
+/**
+ * Resolves once the vault has reached a FIRST verdict: hydrated, seeded, or
+ * definitively unavailable. Created at import time so a consumer can await it
+ * without caring whether initVault() has been called yet.
+ *
+ * Exists because the app's bootstrap asks "are there any projects?" and, on a
+ * hosted first load, was asking before the snapshot arrived — seeing zero and
+ * helpfully creating an empty "My First Project" that then sat there next to
+ * the real ones. Reading an empty database mid-hydrate and concluding anything
+ * from it is the general bug; this is the general fix.
+ */
+let settleVault: () => void;
+const settled = new Promise<void>((resolve) => {
+  settleVault = resolve;
+});
+export function vaultSettled(timeoutMs = 20000): Promise<void> {
+  // Never hang the UI on a vault that is wedged retrying: the caller gets a
+  // verdict either way, and "still unknown after 20s" is itself a verdict.
+  return Promise.race([settled, new Promise<void>((r) => setTimeout(r, timeoutMs))]);
+}
+
 export type SyncStatus =
   | "off"
   | "synced"
@@ -547,15 +568,18 @@ export async function initVault(): Promise<void> {
     if (e instanceof VaultHttpError && (e.status === 401 || e.status === 403)) {
       enabled = false;
       setStatus("signed-out");
+      settleVault();
       return;
     }
     if (e instanceof VaultHttpError && e.status >= 500) {
       enabled = false;
       setStatus("unavailable");
+      settleVault();
       return;
     }
     enabled = false;
     setStatus("off");
+    settleVault();
     return;
   }
   if (meta.ok !== true) {
@@ -564,6 +588,7 @@ export async function initVault(): Promise<void> {
     // would publish an empty snapshot over everything.
     enabled = false;
     setStatus("unavailable");
+    settleVault();
     return;
   }
 
@@ -589,6 +614,7 @@ export async function initVault(): Promise<void> {
 
   registerHooks();
   setStatus("synced");
+  settleVault();
   setInterval(() => void poll(), POLL_MS);
 
   // Safety net: flush pending changes when the tab is hidden/closed.

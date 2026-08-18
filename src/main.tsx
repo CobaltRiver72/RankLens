@@ -24,6 +24,23 @@ function mount(): void {
 // app instantly; dexie-react-hooks re-render live when the vault data lands
 // (a returning browser already has its local copy, so there's no flash).
 mount();
+
+// Ask the browser not to evict this origin's IndexedDB.
+//
+// Without it, storage is "best-effort": under disk pressure a browser may clear
+// it without warning, and on the hosted app that is the working copy of every
+// client's data. Granted silently when the site is installed/bookmarked or has
+// engagement; a refusal is not an error, just the status quo.
+if (navigator.storage?.persist) {
+  void navigator.storage
+    .persisted()
+    .then((already) => (already ? true : navigator.storage.persist()))
+    .then((granted) => {
+      if (!granted) console.info("[ranklens] storage persistence not granted — IndexedDB remains evictable");
+    })
+    .catch(() => {});
+}
+
 void initVault();
 
 // Dev-only operator handle for the marketplace's one-shot backfills. Behind

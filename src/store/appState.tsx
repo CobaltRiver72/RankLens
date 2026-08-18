@@ -1,5 +1,6 @@
 import * as React from "react";
 import { db, uid, type Project } from "@/lib/db";
+import { vaultSettled } from "@/lib/vault";
 import { deleteProjectData } from "@/lib/projects";
 
 export type ViewKey =
@@ -61,6 +62,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     let cancelled = false;
     (async () => {
+      // Wait for the vault's first verdict before concluding anything from an
+      // empty database. On a hosted first load the snapshot is still arriving
+      // here, and "no projects yet" meant "create one" — which is how a browser
+      // ended up with an empty "My First Project" sitting beside the real ones.
+      // vaultSettled() resolves immediately when there is no vault (dev builds,
+      // pure-IndexedDB use), so this costs nothing in that case.
+      await vaultSettled();
+      if (cancelled) return;
+
       const saved = await db.viewState.get(VIEW_STATE_ID);
       let pid = saved?.lastProjectId ?? null;
 
