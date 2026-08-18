@@ -20,19 +20,33 @@ const SESSION_MAX_AGE_S = 30 * 24 * 60 * 60; // 30 days
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 5;
 
-/** scrypt$N$salt-b64$hash-b64 — generate with `npm run hash-password`. */
+/**
+ * scrypt.N.salt.hash — dot-separated, base64URL, with NO `$` and no `/` or `+`.
+ *
+ * The obvious encoding here is the shadow-style `scrypt$N$salt$hash`, and it is
+ * a trap for this deployment: hosting panels and shell wrappers routinely expand
+ * `$VAR` inside environment values, which silently turns `$16384` and the hash
+ * segment into empty strings. The server then boots perfectly and rejects every
+ * password — a failure with no error anywhere. base64url also avoids `/` and `+`
+ * surviving a round trip through a form or a .env parser.
+ */
 export function hashPassword(password, N = 16384) {
   const salt = crypto.randomBytes(16);
   const hash = crypto.scryptSync(password, salt, 64, { N, r: 8, p: 1 });
-  return `scrypt$${N}$${salt.toString("base64")}$${hash.toString("base64")}`;
+  return `scrypt.${N}.${salt.toString("base64url")}.${hash.toString("base64url")}`;
 }
 
 export function verifyPassword(password, stored) {
   try {
-    const [scheme, nStr, saltB64, hashB64] = String(stored).split("$");
-    if (scheme !== "scrypt") return false;
-    const salt = Buffer.from(saltB64, "base64");
-    const expected = Buffer.from(hashB64, "base64");
+    // Accept either separator so a hash generated before this change keeps
+    // working, and accept both base64 and base64url since Buffer decodes both.
+    const raw = String(stored).trim();
+    const parts = raw.includes("$") ? raw.split("$") : raw.split(".");
+    const [scheme, nStr, saltB64, hashB64] = parts;
+    if (scheme !== "scrypt" || !nStr || !saltB64 || !hashB64) return false;
+    const salt = Buffer.from(saltB64, "base64url");
+    const expected = Buffer.from(hashB64, "base64url");
+    if (!salt.length || !expected.length) return false;
     const actual = crypto.scryptSync(password, salt, expected.length, { N: Number(nStr), r: 8, p: 1 });
     // timingSafeEqual, not ===: a length-or-content early exit leaks how much of
     // a guess was right, one byte at a time.
