@@ -9,7 +9,10 @@ import { Loader2, Gauge, TrendingUp } from "lucide-react";
 import { db } from "@/lib/db";
 import type { DomainEntity } from "@/lib/backlinks/types";
 import { fillMetricGaps, indexMetricRows } from "@/lib/metricsCache";
-import { useDomainEntities, useLinkEntities } from "@/lib/useBacklinks";
+import { useBacklinkImports, useDomainEntities, useLinkEntities } from "@/lib/useBacklinks";
+import { DOMAIN_FILTERS, DOMAIN_PINNED, GROUP_ORDER } from "./filterFields";
+import { useTableFilters } from "@/lib/filters/useTableFilters";
+import { FilterChipRow, FilterControls, type FilterUi } from "@/components/filters/FilterBar";
 import { useAppState } from "@/store/appState";
 import { DataTable } from "@/components/DataTable";
 import { Button } from "@/components/ui/button";
@@ -203,7 +206,7 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
 }
 
 export function Domains({ projectId }: { projectId: string }) {
-  const { filters, setFilter } = useAppState();
+  const { filters } = useAppState();
   const saved = (filters.backlinksDomains as { search?: string } | undefined) ?? {};
   const [search, setSearch] = React.useState(saved.search ?? "");
   const [selected, setSelected] = React.useState<DomainEntity | null>(null);
@@ -211,10 +214,6 @@ export function Domains({ projectId }: { projectId: string }) {
 
   const rawDomains = useDomainEntities(projectId);
   const links = useLinkEntities(projectId);
-
-  React.useEffect(() => {
-    setFilter("backlinksDomains", { search });
-  }, [search, setFilter]);
 
   /**
    * Every stored metric row, live-queried so a check that just finished lands in
@@ -242,6 +241,35 @@ export function Domains({ projectId }: { projectId: string }) {
     [rawDomains, metricRows],
   );
 
+  /** Relative date picks count back from the newest import, never from today. */
+  const imports = useBacklinkImports(projectId);
+  const dateAnchor = React.useMemo(() => {
+    let best: string | undefined;
+    for (const i of imports) if (i.asOf && (!best || i.asOf > best)) best = i.asOf;
+    return best;
+  }, [imports]);
+
+  // Filters run over the MERGED rows, so a live-checked DR is filterable the
+  // moment it lands — the same numbers the table shows.
+  const tf = useTableFilters(DOMAIN_FILTERS, "backlinksDomains", domains, [], { search });
+
+  const filterUi: FilterUi<DomainEntity> = {
+    reg: DOMAIN_FILTERS,
+    rows: domains,
+    state: tf.state,
+    masks: tf.masks,
+    setClause: tf.setClause,
+    clearAll: tf.clearAll,
+    pinned: DOMAIN_PINNED,
+    groupOrder: GROUP_ORDER,
+    // No built-in views here: the 11 presets were all link-level questions.
+    views: [],
+    applyView: () => {},
+    dropped: tf.dropped,
+    storedRefused: tf.storedRefused,
+    dateAnchor,
+  };
+
   const domainLinks = React.useMemo(
     () => (selected ? links.filter((l) => l.sourceDomainKey === selected.domainKey) : []),
     [links, selected],
@@ -249,10 +277,13 @@ export function Domains({ projectId }: { projectId: string }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <AhrefsMetricsBar projectId={projectId} domains={domains} />
+      {/* Filtered, not all: the bar buys metrics for the rows on screen, so
+          "DR source: No DR yet" + "Check DR" is an exact, quota-minimal pass.
+          It can only ever shrink the purchase, never grow it. */}
+      <AhrefsMetricsBar projectId={projectId} domains={tf.filtered} />
       <div className="min-h-0 flex-1">
         <DataTable<DomainEntity>
-          data={domains}
+          data={tf.filtered}
           columns={domainColumns}
           getRowId={(d) => d.id}
           searchText={(d) => d.displayHost ?? d.domainKey}
@@ -261,6 +292,8 @@ export function Domains({ projectId }: { projectId: string }) {
           searchPlaceholder="Search referring domains…"
           exportName="ranklens-referring-domains"
           totalCount={domains.length}
+          toolbarLeft={<div className="flex shrink-0 items-center gap-2"><FilterControls ui={filterUi} /></div>}
+          filterBar={<FilterChipRow ui={filterUi} />}
           onRowClick={(d) => {
             setSelected(d);
             setSheetOpen(true);

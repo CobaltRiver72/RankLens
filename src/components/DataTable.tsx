@@ -158,6 +158,20 @@ interface DataTableProps<T> {
    * losing representative. Highest score wins; display order is preserved.
    */
   collapse?: { key: (row: T) => string; score: (row: T) => number };
+  /**
+   * Opt-in external filter UI, rendered as its own row under the toolbar.
+   *
+   * Passing this ALSO asserts that the caller has already filtered `data`, so
+   * this component stands down its own filter affordances: the "Filters" toggle
+   * and both in-header filter inputs. One prop rather than a separate
+   * `headerFilters` boolean on purpose — two props can disagree, and "external
+   * bar live AND header inputs live" would be two filter systems writing two
+   * different states into one table.
+   *
+   * Omitted by Keywords, Pages, PageKeywords, SerpTracker and LinkMarketplace,
+   * whose 41 `filterType` column declarations keep working exactly as before.
+   */
+  filterBar?: React.ReactNode;
 }
 
 export function DataTable<T>({
@@ -175,7 +189,20 @@ export function DataTable<T>({
   totalCount,
   searchNormalize,
   collapse,
+  filterBar,
 }: DataTableProps<T>) {
+  // An external filter bar owns filtering for this table; the in-header inputs
+  // would be a second, competing filter state. See the prop's doc comment.
+  const headerFilterUi = !filterBar;
+
+  if (import.meta.env.DEV) {
+    // TanStack keeps only the LAST column for a duplicated id, which makes
+    // columnVisibility, getValue(id) and the React keys silently ambiguous
+    // rather than throwing. Cheap to assert, near-impossible to spot by eye.
+    const ids = columns.map((c) => (c.id ?? (c as { accessorKey?: string }).accessorKey) as string);
+    const dup = Array.from(new Set(ids.filter((x, i) => x && ids.indexOf(x) !== i)));
+    if (dup.length) console.error("DataTable: duplicate column id(s)", dup);
+  }
   const [internalSearch, setInternalSearch] = React.useState("");
   const search = controlledSearch ?? internalSearch;
   const setSearch = onSearchChange ?? setInternalSearch;
@@ -311,7 +338,7 @@ export function DataTable<T>({
           <Regex className="h-4 w-4" />
         </Button>
 
-        {anyFilterable && (
+        {anyFilterable && headerFilterUi && (
           <Button
             variant={filtersOpen ? "default" : "outline"}
             size="sm"
@@ -360,9 +387,12 @@ export function DataTable<T>({
         </Button>
       </div>
 
+      {filterBar}
+
       {/* Status line */}
       <div className="flex items-center gap-3 text-xs text-muted-foreground">
-        <span>
+        {/* aria-live: the row count is the only feedback a filter change gives. */}
+        <span aria-live="polite">
           {fmtInt(rows.length)}
           {totalCount != null && totalCount !== rows.length ? ` of ${fmtInt(totalCount)}` : ""} rows
         </span>
@@ -413,7 +443,7 @@ export function DataTable<T>({
                       {sorted === "asc" && <ArrowUp className="h-3 w-3" />}
                       {sorted === "desc" && <ArrowDown className="h-3 w-3" />}
                     </button>
-                    {filtersOpen && header.column.getCanFilter() && meta?.filterType === "number" && (
+                    {filtersOpen && headerFilterUi && header.column.getCanFilter() && meta?.filterType === "number" && (
                       <Input
                         value={(header.column.getFilterValue() as string) ?? ""}
                         onChange={(e) => header.column.setFilterValue(e.target.value)}
@@ -422,7 +452,7 @@ export function DataTable<T>({
                         type="number"
                       />
                     )}
-                    {filtersOpen && header.column.getCanFilter() && meta?.filterType === "text" && (
+                    {filtersOpen && headerFilterUi && header.column.getCanFilter() && meta?.filterType === "text" && (
                       <TextColumnFilter column={header.column} />
                     )}
                   </div>

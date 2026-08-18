@@ -208,6 +208,57 @@ export function isEditableLink(e: Pick<LinkEntity, "displayUrl" | "sourceDomainK
   return classifyLinkKind(e).editable;
 }
 
+/** The rel flags a link actually carries. `dofollow` is the absence of nofollow. */
+export type RelToken = "dofollow" | "nofollow" | "ugc" | "sponsored" | "mixed";
+type RelFlags = Pick<LinkEntity, "nofollow" | "ugc" | "sponsored" | "relDisagreement">;
+
+/**
+ * EVERY rel token true of this link, not just the headline one.
+ *
+ * This is the set a filter must match on, and it is deliberately NOT the badge's
+ * answer: relLabel() below picks ONE token by precedence for display, so a link
+ * that is both nofollow and UGC shows the "UGC" badge. Filtering `rel: nofollow`
+ * still has to find it — that is what the existing "Nofollow/UGC" preset means
+ * (`nofollow || ugc || sponsored`, presets.tsx), and a precedence-based filter
+ * would quietly drop those rows from their own bucket.
+ */
+export function relTokens(e: RelFlags): RelToken[] {
+  const out: RelToken[] = [e.nofollow ? "nofollow" : "dofollow"];
+  if (e.ugc) out.push("ugc");
+  if (e.sponsored) out.push("sponsored");
+  if (e.relDisagreement) out.push("mixed");
+  return out;
+}
+
+/**
+ * The ONE token the Rel badge shows, by the badge's own precedence
+ * (mixed → sponsored → ugc → nofollow → dofollow — see RelBadge in badges.tsx).
+ * Used as the column's sort/search key so the text you can sort on is the text
+ * on screen.
+ */
+export function relLabel(e: RelFlags): RelToken {
+  if (e.relDisagreement) return "mixed";
+  if (e.sponsored) return "sponsored";
+  if (e.ugc) return "ugc";
+  if (e.nofollow) return "nofollow";
+  return "dofollow";
+}
+
+/** How many tools cover a link (sort key for the Tools column). */
+export function linkToolCount(e: Pick<LinkEntity, "gsc" | "inAhrefs" | "inSemrush" | "inMangools">): number {
+  return (e.gsc !== "none" ? 1 : 0) + (e.inAhrefs ? 1 : 0) + (e.inSemrush ? 1 : 0) + (e.inMangools ? 1 : 0);
+}
+
+/** The tools that cover a link — the token set the "Found by" filter matches on. */
+export function toolTokens(e: Pick<LinkEntity, "gsc" | "inAhrefs" | "inSemrush" | "inMangools">): string[] {
+  const out: string[] = [];
+  if (e.gsc !== "none") out.push("gsc");
+  if (e.inAhrefs) out.push("ahrefs");
+  if (e.inSemrush) out.push("semrush");
+  if (e.inMangools) out.push("mangools");
+  return out;
+}
+
 function pathOf(url: string): string {
   // Extract the path (+ trailing slash) without a URL parser (may be a bare host).
   const noProto = url.replace(/^https?:\/\//, "");

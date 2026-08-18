@@ -1,13 +1,23 @@
 // ---------------------------------------------------------------------------
-// Backlink module — preset filters + chip row.
+// Backlink module — the original preset predicates.
 //
-// Presets are pure predicates over a LinkEntity. The chip row mirrors the
-// visual of src/components/PresetChips.tsx (rounded-full, exclusive select).
+// These are no longer rendered. The chip row they powered was replaced by the
+// filter bar (filterFields.ts BACKLINK_VIEWS expresses all eleven as filter
+// states), because a chip filtered the table INVISIBLY: a "0 rows" screen could
+// be caused by a chip you had forgotten was on, and there was no way to see or
+// edit what it was doing.
+//
+// They are KEPT, deliberately, as the equality oracle for that translation —
+// assertViewParity() in src/lib/filters/parity.ts compares each View's row set
+// against the predicate here, id for id. Two of the eleven are genuinely easy to
+// mistranslate ("Lost" ORs three tool flags = 274 rows, not linkLive === "lost"
+// = 199; "Nofollow/UGC" must keep the UGC and mixed rows), and a wrong
+// translation returns a plausible number rather than an error. Do not delete
+// these without deleting the parity test that depends on them.
 // ---------------------------------------------------------------------------
 
 import type { LinkEntity } from "@/lib/backlinks/types";
 import { isEditableLink } from "@/lib/backlinks/linkType";
-import { cn } from "@/lib/utils";
 
 export interface BacklinkPreset {
   key: string;
@@ -84,34 +94,3 @@ export const BACKLINK_PRESETS: BacklinkPreset[] = [
     predicate: (e) => !!e.ahrefsLost || !!e.semrushLost || !!e.mangoolsLost,
   },
 ];
-
-export function BacklinkPresetChips({
-  activeKey,
-  onChange,
-}: {
-  activeKey: string | null;
-  onChange: (k: string | null) => void;
-}) {
-  return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      {BACKLINK_PRESETS.map((p) => {
-        const on = activeKey === p.key;
-        return (
-          <button
-            key={p.key}
-            title={p.hint}
-            onClick={() => onChange(on ? null : p.key)}
-            className={cn(
-              "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-              on
-                ? "border-primary bg-primary text-primary-foreground"
-                : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground",
-            )}
-          >
-            {p.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}

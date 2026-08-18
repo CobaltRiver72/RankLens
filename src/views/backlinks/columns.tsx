@@ -11,7 +11,7 @@ import { ExternalLink } from "lucide-react";
 import type { LinkEntity, DomainEntity } from "@/lib/backlinks/types";
 import type { ColumnMetaRL } from "@/components/DataTable";
 import { BUCKET_LABEL } from "@/lib/backlinks/copy";
-import { classifyLinkKind, LINK_KIND_LABEL } from "@/lib/backlinks/linkType";
+import { classifyLinkKind, LINK_KIND_LABEL, linkToolCount, relLabel } from "@/lib/backlinks/linkType";
 import { ClassificationBadge, DomainRatingCell, RelBadge, ToolChips, VerificationBadge } from "./badges";
 import { QueueButton } from "./QueueButton";
 import { Badge } from "@/components/ui/badge";
@@ -37,19 +37,7 @@ function urlPath(url: string): string {
   }
 }
 
-/** rel search token / display selector (mixed → sponsored → ugc → nofollow → dofollow). */
-function relOf(e: LinkEntity): string {
-  if (e.relDisagreement) return "mixed";
-  if (e.sponsored) return "sponsored";
-  if (e.ugc) return "ugc";
-  if (e.nofollow) return "nofollow";
-  return "dofollow";
-}
-
-/** How many tools cover a link (for sorting the Tools column). */
-function linkToolCount(e: LinkEntity): number {
-  return (e.gsc !== "none" ? 1 : 0) + (e.inAhrefs ? 1 : 0) + (e.inSemrush ? 1 : 0) + (e.inMangools ? 1 : 0);
-}
+/** How many tools cover a referring domain (sort key for its Tools column). */
 function domainToolCount(e: DomainEntity): number {
   return (e.inGsc ? 1 : 0) + (e.inAhrefs ? 1 : 0) + (e.inSemrush ? 1 : 0) + (e.inMangools ? 1 : 0);
 }
@@ -153,7 +141,7 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
   },
   {
     id: "rel",
-    accessorFn: (e) => relOf(e),
+    accessorFn: (e) => relLabel(e),
     header: "Rel",
     size: 110,
     meta: { label: "Rel", filterType: "text" } satisfies ColumnMetaRL,
@@ -377,7 +365,11 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
       ),
   },
   {
-    id: "target",
+    // "targetPath", not "target": the Links table already has an id "target"
+    // (the full target key, ~line 109). TanStack keeps the LAST column for a
+    // duplicated id, so two columns sharing one id make columnVisibility,
+    // getValue(id) and the React keys all silently ambiguous.
+    id: "targetPath",
     accessorFn: (e) => (e.targetUrlKey ? urlPath(e.targetUrlKey) : ""),
     header: "Target",
     size: 220,

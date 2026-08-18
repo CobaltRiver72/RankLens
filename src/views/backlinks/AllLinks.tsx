@@ -4,12 +4,12 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
-import { ShieldCheck, Loader2, CheckCircle2, AlertCircle, Link2, Globe, Download } from "lucide-react";
+import { ShieldCheck, Loader2, CheckCircle2, AlertCircle, FileText, Filter, Link2, Globe, Download } from "lucide-react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db";
 import type { LinkEntity } from "@/lib/backlinks/types";
 import { fillMetricGaps, indexMetricRows } from "@/lib/metricsCache";
-import { useLinkEntities, useDomainEntities } from "@/lib/useBacklinks";
+import { useBacklinkImports, useLinkEntities, useDomainEntities } from "@/lib/useBacklinks";
 import { useAppState } from "@/store/appState";
 import { DataTable } from "@/components/DataTable";
 import { EmptyState } from "@/components/EmptyState";
@@ -19,7 +19,12 @@ import { checkCompanion, collectPaidResults, estimateVerify, verifyLinks } from 
 import type { VerifyEstimate } from "@/lib/backlinks/verify";
 import { isEditableLink } from "@/lib/backlinks/linkType";
 import { buildLinkColumns } from "./columns";
-import { BACKLINK_PRESETS, BacklinkPresetChips } from "./presets";
+import { BACKLINK_VIEWS, GROUP_ORDER, LINK_FILTERS, LINK_PINNED } from "./filterFields";
+import { applyFilters, chipLabel } from "@/lib/filters/model";
+import { assertViewParity } from "@/lib/filters/parity";
+import { BACKLINK_PRESETS } from "./presets";
+import { useTableFilters } from "@/lib/filters/useTableFilters";
+import { FilterChipRow, FilterControls, type FilterUi } from "@/components/filters/FilterBar";
 import { DetailSheet } from "./DetailSheet";
 import { VerifySettings } from "./VerifySettings";
 
@@ -48,10 +53,14 @@ const COLLAPSE_BY_PAGE = {
 };
 
 type LinkGrouping = "none" | "page" | "domain";
-const GROUPINGS: Array<{ value: LinkGrouping; label: string; title: string }> = [
-  { value: "none", label: "Every link", title: "One row per referring page → target page (a backlink)" },
-  { value: "page", label: "One per page", title: "Collapse to one row per referring page" },
-  { value: "domain", label: "One per domain", title: "Collapse to one representative link per referring domain" },
+// Icon-only: the three spelled-out labels cost ~155px of the one toolbar line,
+// which is a table row's worth of vertical space once the row wraps. The title
+// carries the full meaning, and the icons are the same vocabulary used elsewhere
+// (link / page / globe).
+const GROUPINGS: Array<{ value: LinkGrouping; label: string; title: string; Icon: typeof Link2 }> = [
+  { value: "none", label: "Every link", title: "Every link: one row per referring page → target page (a backlink)", Icon: Link2 },
+  { value: "page", label: "One per page", title: "One per page: collapse to one row per referring page", Icon: FileText },
+  { value: "domain", label: "One per domain", title: "One per domain: collapse to one representative link per referring domain", Icon: Globe },
 ];
 
 /** Stable searchText (module-level: an inline lambda re-created per render
@@ -310,9 +319,8 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
 export function AllLinks({ projectId }: { projectId: string }) {
   const { consumeNavPayload, filters, setFilter } = useAppState();
   const saved =
-    (filters.backlinksLinks as { preset?: string | null; search?: string; linkGrouping?: LinkGrouping } | undefined) ??
+    (filters.backlinksLinks as { search?: string; linkGrouping?: LinkGrouping } | undefined) ??
     {};
-  const [preset, setPreset] = React.useState<string | null>(saved.preset ?? null);
   const [search, setSearch] = React.useState(saved.search ?? "");
   // Default "page": a referring page linking to several of your pages is several
   // correct rows, but reads as duplicates until you notice the differing Target
@@ -364,6 +372,48 @@ export function AllLinks({ projectId }: { projectId: string }) {
     [rawAll, metricRows, hostByDomainKey],
   );
 
+  /**
+   * The newest import's as-of date, which is what relative date picks ("last 30
+   * days") count back from. NOT today: on a report exported three weeks ago,
+   * measuring from today returns nothing and reads as though every link died.
+   */
+  const imports = useBacklinkImports(projectId);
+  const dateAnchor = React.useMemo(() => {
+    let best: string | undefined;
+    for (const i of imports) if (i.asOf && (!best || i.asOf > best)) best = i.asOf;
+    return best;
+  }, [imports]);
+
+  /**
+   * Filter state for this table. Applied HERE, upstream of DataTable, because
+   * several of these filters span more than one field ("Found by" is four
+   * booleans, "Indexation" three) and a per-column filter function can only see
+   * one accessor. DataTable keeps search ranking, sorting, collapse and export.
+   */
+  const tf = useTableFilters(LINK_FILTERS, "backlinksLinks", all, BACKLINK_VIEWS, {
+    search,
+    linkGrouping: grouping,
+  });
+
+  const filterUi: FilterUi<LinkEntity> = {
+    reg: LINK_FILTERS,
+    rows: all,
+    state: tf.state,
+    masks: tf.masks,
+    setClause: tf.setClause,
+    clearAll: tf.clearAll,
+    pinned: LINK_PINNED,
+    groupOrder: GROUP_ORDER,
+    views: BACKLINK_VIEWS,
+    applyView: (key) => {
+      const v = BACKLINK_VIEWS.find((x) => x.key === key);
+      if (v) tf.applyState(v.state);
+    },
+    dropped: tf.dropped,
+    storedRefused: tf.storedRefused,
+    dateAnchor,
+  };
+
   // Resolve the drawer's entity LIVE from the current data — holding the object
   // captured at click time froze the drawer: "Verify this link" wrote results
   // and recomputed buckets, but the drawer kept showing the stale snapshot.
@@ -379,15 +429,16 @@ export function AllLinks({ projectId }: { projectId: string }) {
     [all, selected],
   );
 
-  React.useEffect(() => {
-    setFilter("backlinksLinks", { preset, search, linkGrouping: grouping });
-  }, [preset, search, grouping, setFilter]);
 
   React.useEffect(() => {
     const p = consumeNavPayload();
     if (!p) return;
     if (p.search) setSearch(p.search);
-    if (p.preset) setPreset(p.preset);
+    if (p.preset) {
+      // Deep links still name a preset key; translate it to that View's clauses.
+      const v = BACKLINK_VIEWS.find((x) => x.key === p.preset);
+      if (v) tf.applyState(v.state);
+    }
     if (p.focusValue) {
       const row = all.find((r) => r.id === p.focusValue || r.displayUrl === p.focusValue);
       if (row) {
@@ -398,13 +449,10 @@ export function AllLinks({ projectId }: { projectId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [consumeNavPayload]);
 
-  const data = React.useMemo(() => {
-    const def = preset ? BACKLINK_PRESETS.find((p) => p.key === preset) : null;
-    return def ? all.filter(def.predicate) : all;
-  }, [all, preset]);
+  const data = tf.filtered;
 
   // sourceUrlKey → how many rows in `data` share it, i.e. how many different
-  // target pages this referring page links to (within the current preset).
+  // target pages this referring page links to (within the current filters).
   const pageLinkCount = React.useMemo(() => {
     const m = new Map<string, number>();
     for (const e of data) m.set(e.sourceUrlKey, (m.get(e.sourceUrlKey) ?? 0) + 1);
@@ -419,6 +467,41 @@ export function AllLinks({ projectId }: { projectId: string }) {
     [all],
   );
 
+  /**
+   * When filters match nothing, work out the single most valuable clause to drop
+   * by re-running the set with each one removed in turn. Offered, never applied
+   * automatically — silently relaxing a filter the user set is worse than an
+   * empty table, because then the number on screen answers a question they
+   * didn't ask.
+   */
+  const relaxation = React.useMemo(() => {
+    if (data.length > 0 || tf.state.length === 0) return null;
+    let best: { fieldId: string; label: string; rows: number } | null = null;
+    for (const c of tf.state) {
+      const without = tf.state.filter((x) => x.fieldId !== c.fieldId);
+      const n = applyFilters(LINK_FILTERS, without, all).length;
+      const f = LINK_FILTERS.fields.find((x) => x.id === c.fieldId);
+      if (n > 0 && f && (!best || n > best.rows)) best = { fieldId: c.fieldId, label: chipLabel(f, c.v), rows: n };
+    }
+    return best;
+  }, [data.length, tf.state, all]);
+
+  // DEV-only console handle so the filter model can be asserted against the real
+  // row set — including assertViewParity(), which is the only thing that proves
+  // the eleven translated Views return exactly what the old chips did.
+  if (import.meta.env.DEV) {
+    (window as unknown as Record<string, unknown>).__rlFilters = {
+      all,
+      filtered: data,
+      state: tf.state,
+      reg: LINK_FILTERS,
+      views: BACKLINK_VIEWS,
+      presets: BACKLINK_PRESETS,
+      applyFilters,
+      assertViewParity,
+    };
+  }
+
   // Domain-only import: reports were domain-granularity (GSC Top linking sites /
   // Ahrefs Referring domains) so reconcile produced domains but no per-URL links.
   // Show a helpful panel instead of a bare empty table, and point at the Domains tab.
@@ -428,7 +511,29 @@ export function AllLinks({ projectId }: { projectId: string }) {
     <div className="flex h-full min-h-0 flex-col gap-3">
       <CrawlerVerifyBar projectId={projectId} entities={crawlerOnly} />
       <div className="min-h-0 flex-1">
-        {domainOnly ? (
+        {data.length === 0 && all.length > 0 && tf.state.length > 0 ? (
+          <EmptyState
+            icon={Filter}
+            title={`No links match these ${tf.state.length} filter${tf.state.length === 1 ? "" : "s"}`}
+            description={
+              relaxation
+                ? `Dropping “${relaxation.label}” would show ${relaxation.rows.toLocaleString()} links.`
+                : "Every active filter would still have to be relaxed to show anything."
+            }
+            action={
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {relaxation && (
+                  <Button variant="outline" onClick={() => tf.setClause(relaxation.fieldId, null)}>
+                    Remove “{relaxation.label}”
+                  </Button>
+                )}
+                <Button variant="ghost" onClick={tf.clearAll}>
+                  Clear all filters
+                </Button>
+              </div>
+            }
+          />
+        ) : domainOnly ? (
           <EmptyState
             icon={Link2}
             title="No individual links yet"
@@ -450,28 +555,35 @@ export function AllLinks({ projectId }: { projectId: string }) {
             searchPlaceholder="Search by referring page or anchor…"
             exportName="ranklens-backlinks"
             totalCount={all.length}
+            filterBar={<FilterChipRow ui={filterUi} />}
             collapse={
               grouping === "domain" ? COLLAPSE_BY_DOMAIN : grouping === "page" ? COLLAPSE_BY_PAGE : undefined
             }
             toolbarLeft={
-              <div className="flex flex-wrap items-center gap-2">
-                <BacklinkPresetChips activeKey={preset} onChange={setPreset} />
-                <div className="inline-flex items-center rounded-full border border-border bg-card p-0.5">
+              // shrink-0 so the filter controls keep their full width and the
+              // search box (flex-1, min 16rem) gives up space instead — without
+              // it, flexbox shrinks this side first and the pinned dropdowns
+              // scroll out of sight behind an overflow. flex-nowrap + overflow-x
+              // stay as the safety valve for genuinely narrow windows.
+              <div className="flex shrink-0 flex-nowrap items-center gap-2 overflow-x-auto">
+                <FilterControls ui={filterUi} />
+                <div className="inline-flex shrink-0 items-center rounded-full border border-border bg-card p-0.5">
                   {GROUPINGS.map((g) => (
                     <button
                       key={g.value}
                       type="button"
                       onClick={() => setGrouping(g.value)}
                       title={g.title}
+                      aria-label={g.label}
+                      aria-pressed={grouping === g.value}
                       className={
-                        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors " +
+                        "inline-flex h-6 w-7 items-center justify-center rounded-full transition-colors " +
                         (grouping === g.value
                           ? "bg-primary text-primary-foreground"
                           : "text-muted-foreground hover:bg-accent hover:text-foreground")
                       }
                     >
-                      {g.value === "domain" ? <Globe className="h-3.5 w-3.5" /> : null}
-                      {g.label}
+                      <g.Icon className="h-3.5 w-3.5" />
                     </button>
                   ))}
                 </div>
