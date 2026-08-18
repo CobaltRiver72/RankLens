@@ -61,12 +61,28 @@ function SyncStatus() {
     // (disk full, folder unreachable, …) could hide behind a green dot
     // indefinitely. This is the one status that keeps retrying on its own.
     error: { label: "Backup failed — retrying…", dot: "bg-red-500 animate-pulse" },
+    // These three cannot be fixed by retrying, so they must not look like the
+    // retrying state, and above all must not look like "off" (which renders
+    // nothing at all — an invisible failure is the whole thing we're avoiding).
+    "signed-out": { label: "Signed out — changes not saved", dot: "bg-red-600" },
+    blocked: { label: "Save refused — needs review", dot: "bg-red-600" },
+    unavailable: { label: "Backup unavailable", dot: "bg-red-600" },
   };
   const { label, dot } = cfg[status];
-  const title =
-    status === "error"
-      ? "The local folder backup couldn't save or load just now — retrying automatically. Your data in this browser is safe; it just isn't mirrored to disk yet."
-      : "Your data is mirrored to a local folder and shared across every browser that opens this app.";
+  const TITLES: Record<Exclude<SyncStatusValue, "off">, string> = {
+    synced: "Your data is mirrored to a local folder and shared across every browser that opens this app.",
+    saving: "Writing the current state to the backup.",
+    loading: "Reading the shared copy.",
+    error:
+      "The local folder backup couldn't save or load just now — retrying automatically. Your data in this browser is safe; it just isn't mirrored to disk yet.",
+    "signed-out":
+      "Your session expired, so nothing is being backed up. Your changes are still here in this browser — sign in again and they will save. Do not clear site data.",
+    blocked:
+      "The backup refused this save because it would have removed a large number of rows. Nothing was overwritten. Reload to pull the stored copy, or confirm the deletion was intended.",
+    unavailable:
+      "The backup service answered but is not usable — most likely its stored file is missing. Nothing has been overwritten. Your data in this browser is untouched; export a copy before reloading.",
+  };
+  const title = TITLES[status];
   return (
     <div className="mt-3 flex items-center gap-1.5 px-1 text-[11px] text-muted-foreground" title={title}>
       <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />

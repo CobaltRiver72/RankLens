@@ -1,0 +1,334 @@
+// ---------------------------------------------------------------------------
+// RankLens hosted server — THE Hostinger entry file.
+//
+// Set this path as the Node.js app's "Application startup file". It is plain
+// ESM against node:* only, so the platform never has to build it; the only
+// build artefact is dist/.
+//
+// ONE process, by platform constraint: Hostinger runs a single entry file per
+// app. So this serves the built SPA, answers the five /__vault routes, and (in
+// Ship 2) proxies the companion — all same-origin, which is also what removes
+// the mixed-content problem that made the hosted app unable to reach anything.
+//
+// WHAT IS DELIBERATELY GATED BEHIND THE PASSWORD: everything, including the SPA
+// shell and its assets. It costs nothing when one process serves both, and it
+// removes the need to re-reason about which asset leaks what every time a
+// feature lands.
+//
+// Required env (hPanel → Node app → Environment variables):
+//   RANKLENS_PASSWORD_HASH   scrypt$N$salt$hash — `npm run hash-password`
+//   RANKLENS_SESSION_SECRET  64 hex chars — `openssl rand -hex 32`
+//   PUBLIC_BASE_URL          https://your-host        (no trailing slash)
+// Optional:
+//   RANKLENS_SESSION_EPOCH   default 1 — bump to revoke every session
+//   RANKLENS_VAULT_DIR       default <RANKLENS_STATE_DIR>/vault
+//   RANKLENS_STATE_DIR       default ~/ranklens-data  — MUST live outside the
+//                            deploy tree, or every deploy wipes the vault
+//   RANKLENS_VAULT_READONLY  1 to refuse all writes (migration shield)
+//   RANKLENS_MAX_PUT_BYTES   default 67108864
+//   PORT                     default 3000 (Hostinger injects this)
+// ---------------------------------------------------------------------------
+
+import http from "node:http";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createVaultRoutes } from "./vaultCore.mjs";
+import { createStatic } from "./static.mjs";
+import {
+  clearCookie,
+  clearLoginFailures,
+  isAuthed,
+  issueCookie,
+  loginPage,
+  loginThrottled,
+  noteLoginFailure,
+  sameSiteWrite,
+  verifyPassword,
+} from "./auth.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, "..");
+const DIST = path.join(ROOT, "dist");
+
+const PORT = Number(process.env.PORT || 3000);
+const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || "").replace(/\/+$/, "");
+const PASSWORD_HASH = process.env.RANKLENS_PASSWORD_HASH || "";
+const SESSION_SECRET = process.env.RANKLENS_SESSION_SECRET || "";
+const SESSION_EPOCH = process.env.RANKLENS_SESSION_EPOCH || "1";
+
+// State lives OUTSIDE the deploy tree. On a platform that replaces the app
+// directory on every deploy, a vault inside it is a vault deleted on every
+// deploy — the single most expensive mistake available here.
+const STATE_DIR = process.env.RANKLENS_STATE_DIR || path.join(os.homedir(), "ranklens-data");
+const VAULT_DIR = process.env.RANKLENS_VAULT_DIR || path.join(STATE_DIR, "vault");
+const MAX_PUT_BYTES = Number(process.env.RANKLENS_MAX_PUT_BYTES || 64 * 1024 * 1024);
+
+const STARTED_AT = Date.now();
+
+// --- startup validation ---------------------------------------------------
+// Fail loudly at boot rather than serving something subtly wrong. A missing
+// password hash that defaulted to "open" would publish every client's data.
+const fatal = [];
+if (!PASSWORD_HASH) fatal.push("RANKLENS_PASSWORD_HASH is not set — refusing to serve without a password.");
+if (!SESSION_SECRET || SESSION_SECRET.length < 32) fatal.push("RANKLENS_SESSION_SECRET must be at least 32 chars.");
+if (fatal.length) {
+  for (const f of fatal) console.error(`[ranklens] FATAL: ${f}`);
+  console.error("[ranklens] Set them in hPanel → Node.js app → Environment variables, then Restart.");
+  process.exit(1);
+}
+if (!PUBLIC_BASE_URL) {
+  console.warn("[ranklens] PUBLIC_BASE_URL is not set — CSRF origin checks fall back to Sec-Fetch-Site only.");
+}
+
+const vault = createVaultRoutes({
+  dataDir: VAULT_DIR,
+  gzipBackups: true,
+  requirePrecondition: true,
+  refuseShrink: true,
+  sentinelGate: true,
+  readOnly: () => process.env.RANKLENS_VAULT_READONLY === "1",
+  maxPutBytes: MAX_PUT_BYTES,
+});
+const statics = createStatic(DIST);
+
+// --- rate limiting --------------------------------------------------------
+// Fixed windows, in-process. One process per app means this is a real ceiling,
+// not a per-worker suggestion.
+const buckets = new Map();
+function overLimit(key, max, windowMs) {
+  const now = Date.now();
+  const b = buckets.get(key);
+  if (!b || now - b.start > windowMs) {
+    buckets.set(key, { start: now, n: 1 });
+    return false;
+  }
+  b.n += 1;
+  return b.n > max;
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, b] of buckets) if (now - b.start > 10 * 60 * 1000) buckets.delete(k);
+}, 5 * 60 * 1000).unref();
+
+function clientIp(req) {
+  const xff = req.headers["x-forwarded-for"];
+  if (typeof xff === "string" && xff.length) return xff.split(",")[0].trim();
+  return req.socket.remoteAddress || "unknown";
+}
+
+function json(res, code, obj) {
+  const body = JSON.stringify(obj);
+  res.statusCode = code;
+  res.setHeader("Content-Type", "application/json");
+  res.setHeader("Cache-Control", "no-store");
+  res.end(body);
+}
+
+function securityHeaders(res) {
+  res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "same-origin");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader(
+    "Content-Security-Policy",
+    [
+      "default-src 'self'",
+      "img-src 'self' data:",
+      // 'unsafe-inline' for styles only: the app's CSS-in-JS and the Google
+      // Fonts stylesheet both need it. Scripts stay strict.
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      "font-src 'self' https://fonts.gstatic.com data:",
+      "connect-src 'self'",
+      "worker-src 'self' blob:",
+      "frame-ancestors 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+    ].join("; "),
+  );
+}
+
+async function readForm(req) {
+  const chunks = [];
+  let n = 0;
+  for await (const c of req) {
+    n += c.length;
+    if (n > 64 * 1024) throw new Error("form too large");
+    chunks.push(c);
+  }
+  return new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    securityHeaders(res);
+    const url = new URL(req.url || "/", PUBLIC_BASE_URL || `http://localhost:${PORT}`);
+    const pathname = url.pathname;
+    const ip = clientIp(req);
+
+    // --- unauthenticated surface (deliberately tiny) ---------------------
+
+    // Liveness. No token oracle, no capability list — just enough to tell a
+    // monitor the process is up and when it last restarted, which is how an
+    // unexplained platform recycle gets noticed.
+    if (pathname === "/healthz") {
+      return json(res, 200, { app: "ranklens", startedAt: STARTED_AT, uptimeS: Math.round((Date.now() - STARTED_AT) / 1000) });
+    }
+
+    if (pathname === "/auth/me") {
+      return json(res, 200, { authed: isAuthed(req, SESSION_SECRET, SESSION_EPOCH) });
+    }
+
+    if (pathname === "/login" && req.method === "GET") {
+      if (isAuthed(req, SESSION_SECRET, SESSION_EPOCH)) {
+        res.statusCode = 302;
+        res.setHeader("Location", "/");
+        return res.end();
+      }
+      res.statusCode = 200;
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store");
+      return res.end(loginPage({ next: url.searchParams.get("next") || "/" }));
+    }
+
+    if (pathname === "/auth/login" && req.method === "POST") {
+      if (!sameSiteWrite(req, PUBLIC_BASE_URL)) return json(res, 403, { ok: false, code: "cross-site" });
+      if (loginThrottled(ip)) {
+        res.statusCode = 429;
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        return res.end(loginPage({ error: "Too many attempts. Try again in 15 minutes." }));
+      }
+      const form = await readForm(req);
+      const password = form.get("password") || "";
+      const next = form.get("next") || "/";
+      if (!verifyPassword(password, PASSWORD_HASH)) {
+        noteLoginFailure(ip);
+        res.statusCode = 401;
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        return res.end(loginPage({ error: "Wrong password.", next }));
+      }
+      clearLoginFailures(ip);
+      res.statusCode = 302;
+      res.setHeader("Set-Cookie", issueCookie(SESSION_SECRET, SESSION_EPOCH));
+      res.setHeader("Location", next.startsWith("/") && !next.startsWith("//") ? next : "/");
+      return res.end();
+    }
+
+    if (pathname === "/auth/logout" && req.method === "POST") {
+      if (!sameSiteWrite(req, PUBLIC_BASE_URL)) return json(res, 403, { ok: false, code: "cross-site" });
+      res.statusCode = 302;
+      res.setHeader("Set-Cookie", clearCookie());
+      res.setHeader("Location", "/login");
+      return res.end();
+    }
+
+    // --- everything below requires a session -----------------------------
+
+    const authed = isAuthed(req, SESSION_SECRET, SESSION_EPOCH);
+
+    if (!authed) {
+      // API routes get JSON with a real status code — never HTML, never a 302
+      // to /login. The client's vault code classifies on status, and an HTML
+      // body or a redirect-to-a-200 is exactly what makes a failure look like
+      // a success.
+      if (pathname.startsWith("/__vault/") || pathname.startsWith("/api/")) {
+        return json(res, 401, { ok: false, code: "unauthenticated" });
+      }
+      res.statusCode = 302;
+      res.setHeader("Location", `/login?next=${encodeURIComponent(pathname)}`);
+      return res.end();
+    }
+
+    if (!sameSiteWrite(req, PUBLIC_BASE_URL) && req.method !== "GET" && req.method !== "HEAD") {
+      return json(res, 403, { ok: false, code: "cross-site" });
+    }
+
+    if (pathname.startsWith("/__vault/")) {
+      const isPut = req.method === "PUT";
+      const limitKey = `${ip}:${isPut ? "vput" : "vget"}`;
+      if (overLimit(limitKey, isPut ? 30 : 10, 60 * 1000)) {
+        return json(res, 429, { ok: false, code: "rate-limited" });
+      }
+      return void (await vault.handle(req, res, pathname + url.search));
+    }
+
+    // Which providers are configured server-side. Booleans only — never values.
+    if (pathname === "/api/providers") {
+      return json(res, 200, {
+        ahrefs: !!process.env.AHREFS_API_KEY,
+        linkdetective: !!process.env.LINKDETECTIVE_TOKEN,
+        dataforseo: !!(process.env.DATAFORSEO_LOGIN && process.env.DATAFORSEO_PASSWORD),
+        serper: !!process.env.SERPER_API_KEY,
+        gsc: !!(process.env.GOOGLE_OAUTH_CLIENT_ID && process.env.GOOGLE_OAUTH_CLIENT_SECRET),
+      });
+    }
+
+    // Ship 2 mounts the companion here. Until then say so precisely, so the UI
+    // reports "not deployed yet" rather than the misleading "is it running?".
+    if (pathname.startsWith("/api/companion/")) {
+      return json(res, 501, { ok: false, code: "companion-not-mounted" });
+    }
+
+    if (await statics.handle(req, res, pathname)) return;
+
+    return json(res, 404, { ok: false, code: "not-found" });
+  } catch (e) {
+    console.error("[ranklens] unhandled:", e);
+    if (!res.headersSent) json(res, 500, { ok: false, error: String(e?.message || e) });
+    else res.end();
+  }
+});
+
+// Long enough for a 24 MB uncompressed snapshot on a slow uplink; the platform
+// proxy may still impose its own shorter limit, which Ship 1 measures.
+server.requestTimeout = 5 * 60 * 1000;
+server.headersTimeout = 60 * 1000;
+
+async function main() {
+  await fs.mkdir(VAULT_DIR, { recursive: true });
+  await vault.sweepTmp();
+
+  // First boot on an empty disk: mark the vault virgin so a browser is allowed
+  // to seed it exactly once. After any real write the sentinel is removed, and
+  // from then on a missing file means the DISK lost it — which must fail loudly
+  // instead of inviting an empty seed over everything.
+  const hasFile = await fs
+    .stat(path.join(VAULT_DIR, "ranklens-vault.json"))
+    .then(() => true)
+    .catch(() => false);
+  if (!hasFile) {
+    await fs.writeFile(path.join(VAULT_DIR, "vault-virgin"), "", { flag: "a" }).catch(() => {});
+  }
+
+  // One guaranteed snapshot a day, so a quiet day still leaves a checkpoint.
+  setInterval(
+    () => {
+      void (async () => {
+        try {
+          const file = path.join(VAULT_DIR, "ranklens-vault.json");
+          const str = await fs.readFile(file, "utf8");
+          const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+          const zlib = await import("node:zlib");
+          const out = path.join(VAULT_DIR, "backups", `ranklens-vault.${stamp}.json.gz`);
+          await fs.mkdir(path.dirname(out), { recursive: true });
+          await fs.writeFile(out, zlib.gzipSync(Buffer.from(str, "utf8")));
+          console.log(`[ranklens] daily snapshot → ${path.basename(out)}`);
+        } catch (e) {
+          console.warn("[ranklens] daily snapshot failed:", e?.message || e);
+        }
+      })();
+    },
+    24 * 60 * 60 * 1000,
+  ).unref();
+
+  server.listen(PORT, () => {
+    console.log(`[ranklens] listening on :${PORT}`);
+    console.log(`[ranklens] vault dir  ${VAULT_DIR}`);
+    console.log(`[ranklens] dist dir   ${DIST}`);
+    console.log(`[ranklens] public url ${PUBLIC_BASE_URL || "(unset)"}`);
+    if (process.env.RANKLENS_VAULT_READONLY === "1") console.log("[ranklens] VAULT IS READ-ONLY");
+  });
+}
+
+void main();

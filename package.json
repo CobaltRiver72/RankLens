@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc -b --noEmit"
+    "typecheck": "tsc -b --noEmit",
+    "start": "node server/index.mjs",
+    "hash-password": "node -e \"import('./server/auth.mjs').then(m=>{const p=process.argv[1];if(!p){console.error('usage: npm run hash-password -- <password>');process.exit(1)}console.log(m.hashPassword(p))})\""
   },
   "dependencies": {
     "@radix-ui/react-checkbox": "^1.1.2",
@@ -48,5 +50,8 @@
     "tsx": "^4.23.0",
     "typescript": "^5.6.2",
     "vite": "^5.4.8"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

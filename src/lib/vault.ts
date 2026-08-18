@@ -49,7 +49,21 @@ function syncTables() {
 
 // --- status (for a small UI indicator) --------------------------------------
 
-export type SyncStatus = "off" | "synced" | "saving" | "loading" | "error";
+/**
+ * "off" means this build has no vault at all (a dev build without the plugin) —
+ * the sidebar renders nothing for it, correctly. Every other non-green state is
+ * a real problem that MUST be visible: "signed-out" and "blocked" keep the
+ * change pending and stop the retry loop, because retrying cannot help either.
+ */
+export type SyncStatus =
+  | "off"
+  | "synced"
+  | "saving"
+  | "loading"
+  | "error"
+  | "signed-out"
+  | "blocked"
+  | "unavailable";
 let status: SyncStatus = "off";
 let statusAt = 0;
 const listeners = new Set<(s: SyncStatus, at: number) => void>();
@@ -197,17 +211,64 @@ interface BackupsResp {
   backups?: BackupInfo[];
 }
 
-/** fetch + strict JSON guard (a missing middleware returns index.html, not JSON). */
+/** A non-2xx from the vault, carrying enough to classify it. */
+export class VaultHttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code?: string,
+    readonly detail?: unknown,
+  ) {
+    super(`vault: HTTP ${status}${code ? ` ${code}` : ""}`);
+  }
+}
+
+/**
+ * fetch + strict JSON guard + STATUS guard.
+ *
+ * The status check is not defensive tidiness. Without it, any JSON error body
+ * counted as success: a 500 or a 401 made saveNow() clear `dirty`, report
+ * "Synced to folder", and discard the change. Against a dev-only plugin that
+ * never returned an error status it was invisible; against a real server with
+ * sessions that expire it silently eats edits.
+ */
 async function api<T>(url: string, init: RequestInit = {}, timeoutMs = 8000): Promise<T> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await fetch(url, { ...init, signal: ctrl.signal, cache: "no-store" });
     const ct = res.headers.get("content-type") || "";
-    if (!ct.includes("application/json")) throw new Error("vault: non-JSON response");
-    return (await res.json()) as T;
+    if (!ct.includes("application/json")) {
+      // HTML here means "no vault behind this origin" (a 404 page, or a login
+      // redirect that resolved to a 200) — never a saved write.
+      throw new VaultHttpError(res.status, "non-json");
+    }
+    const body = (await res.json()) as T & { code?: string };
+    if (!res.ok) throw new VaultHttpError(res.status, body?.code, body);
+    return body;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** Per-route timeouts. 8s was the default for everything, including a 24 MB PUT. */
+const T_META = 5000;
+const T_SNAPSHOT = 120000;
+
+/**
+ * gzip a JSON string in the browser. 6.9x on the real vault (23.9 MB → 3.5 MB),
+ * which is the difference between a save that needs 24 Mbps of upstream and one
+ * that finishes in a couple of seconds on a normal line.
+ *
+ * Blob, not a stream: streaming request bodies need `duplex: "half"`, which
+ * Safari and Firefox do not support.
+ */
+async function gzipBody(text: string): Promise<Blob | null> {
+  if (typeof CompressionStream === "undefined") return null;
+  try {
+    const stream = new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"));
+    return await new Response(stream).blob();
+  } catch {
+    return null;
   }
 }
 
@@ -254,6 +315,65 @@ async function restoreData(data: Record<string, unknown[]>): Promise<void> {
 
 // --- save / hydrate ---------------------------------------------------------
 
+/** Details of a refused write, for the banner to explain. */
+let lastBlock: unknown = null;
+export function getLastBlock(): unknown {
+  return lastBlock;
+}
+/** Set once by the banner's override button; cleared after one use. */
+let allowShrinkOnce = false;
+export function allowShrinkOnNextSave(): void {
+  allowShrinkOnce = true;
+  lastBlock = null;
+  void saveNow();
+}
+
+/**
+ * One PUT of the whole snapshot.
+ *
+ * Sends per-table counts in a header so the server never has to parse the
+ * payload to know what it is receiving, and the base mtime it believes it is
+ * writing on top of. On a 412 the server has newer data: hydrate it (which is
+ * upsert-only, so it can only ADD rows) and retry once. That single exchange is
+ * the entire multi-device conflict resolution — the client is the merge engine
+ * precisely because restoreData() can never remove anything.
+ */
+async function putSnapshot(isRetry = false): Promise<boolean> {
+  const data = await dumpData();
+  const counts: Record<string, number> = {};
+  for (const [k, v] of Object.entries(data)) counts[k] = v.length;
+
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  headers["X-Vault-Counts"] = JSON.stringify(counts);
+  if (lastMtime > 0) headers["X-Vault-Base-Mtime"] = String(lastMtime);
+  if (allowShrinkOnce) headers["X-Vault-Allow-Shrink"] = "1";
+
+  const text = JSON.stringify(data);
+  const gz = await gzipBody(text);
+  if (gz) headers["Content-Encoding"] = "gzip";
+
+  try {
+    const r = await api<SnapResp>(
+      `${BASE}/snapshot`,
+      { method: "PUT", headers, body: gz ?? text },
+      T_SNAPSHOT,
+    );
+    if (typeof r.mtimeMs === "number") lastMtime = r.mtimeMs;
+    allowShrinkOnce = false;
+    return true;
+  } catch (e) {
+    if (e instanceof VaultHttpError && (e.status === 412 || e.status === 428) && !isRetry) {
+      // Another device wrote since we last read. Pull theirs (additive), then
+      // publish the union exactly once. A second 412 means genuine contention
+      // and falls through to the normal retry loop rather than looping here.
+      const pulled = await hydrate();
+      if (!pulled) throw e;
+      return putSnapshot(true);
+    }
+    throw e;
+  }
+}
+
 async function saveNow(): Promise<boolean> {
   if (!enabled) return false;
   if (saving) {
@@ -273,18 +393,27 @@ async function saveNow(): Promise<boolean> {
   saving = true;
   setStatus("saving");
   try {
-    const data = await dumpData();
-    const r = await api<SnapResp>(`${BASE}/snapshot`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ data }),
-    });
-    if (typeof r.mtimeMs === "number") lastMtime = r.mtimeMs;
+    const ok = await putSnapshot();
+    if (!ok) return false;
     dirty = false;
     consecutiveFailures = 0;
     setStatus("synced");
     return true;
-  } catch {
+  } catch (e) {
+    // Classify before falling through to the generic retry. Two states cannot
+    // be fixed by retrying, so retrying them just burns the loop and hides the
+    // cause: a dead session needs a login, a refused shrink needs a decision.
+    if (e instanceof VaultHttpError) {
+      if (e.status === 401 || e.status === 403) {
+        setStatus("signed-out"); // dirty stays true — the change is NOT lost
+        return false;
+      }
+      if (e.status === 409 && e.code === "shrink-refused") {
+        lastBlock = e.detail;
+        setStatus("blocked");
+        return false;
+      }
+    }
     // A failed save is a real, visible problem now — it used to report
     // "synced" here regardless, which meant a genuinely unsaved change could
     // sit unsaved indefinitely while the sidebar quietly claimed otherwise.
@@ -314,7 +443,7 @@ async function hydrate(): Promise<boolean> {
   hydrating = true;
   setStatus("loading");
   try {
-    const r = await api<SnapResp>(`${BASE}/snapshot`);
+    const r = await api<SnapResp>(`${BASE}/snapshot`, {}, T_SNAPSHOT);
     if (r.ok && r.data) {
       await restoreData(r.data);
       if (typeof r.mtimeMs === "number") lastMtime = r.mtimeMs;
@@ -411,15 +540,30 @@ async function poll(): Promise<void> {
 export async function initVault(): Promise<void> {
   let meta: MetaResp;
   try {
-    meta = await api<MetaResp>(`${BASE}/meta`, {}, 2500);
-  } catch {
+    meta = await api<MetaResp>(`${BASE}/meta`, {}, T_META);
+  } catch (e) {
+    // 401 means there IS a vault, we are just not signed in — that must not
+    // look like "this build has no vault", which renders nothing at all.
+    if (e instanceof VaultHttpError && (e.status === 401 || e.status === 403)) {
+      enabled = false;
+      setStatus("signed-out");
+      return;
+    }
+    if (e instanceof VaultHttpError && e.status >= 500) {
+      enabled = false;
+      setStatus("unavailable");
+      return;
+    }
     enabled = false;
     setStatus("off");
     return;
   }
   if (meta.ok !== true) {
+    // The server answered but says it is not usable — e.g. the file is gone and
+    // the virgin sentinel is absent, meaning the DISK lost it. Seeding here
+    // would publish an empty snapshot over everything.
     enabled = false;
-    setStatus("off");
+    setStatus("unavailable");
     return;
   }
 
