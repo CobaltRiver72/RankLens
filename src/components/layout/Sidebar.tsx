@@ -21,6 +21,8 @@ import {
 import { downloadProjectJson } from "@/lib/exportData";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db } from "@/lib/db";
+import type { Project } from "@/lib/db";
+import { gscHealth, HEALTH_DOT, HEALTH_LABEL, snapshotCounts } from "@/lib/gsc/projectHealth";
 import { subscribeSync, type SyncStatus as SyncStatusValue } from "@/lib/vault";
 import { useAppState, type ViewKey } from "@/store/appState";
 import { cn } from "@/lib/utils";
@@ -91,10 +93,37 @@ function SyncStatus() {
   );
 }
 
+/**
+ * GSC health dot for one client.
+ *
+ * A red dot means "this client will never sync until you pick a property" — the
+ * failure that looks exactly like missing data from inside the app. Amber means
+ * linked but never pulled. Both carry a title saying what to do, because a
+ * coloured dot on its own is a puzzle, and colour alone is not an accessible
+ * signal.
+ */
+function GscDot({ project, snapshotCount }: { project: Project; snapshotCount: number }) {
+  const { state, title } = gscHealth(project, snapshotCount);
+  if (state === "ok") return null; // healthy is the default; only problems earn ink
+  return (
+    <span
+      title={title}
+      aria-label={`${project.name}: ${HEALTH_LABEL[state]}`}
+      className={cn("h-2 w-2 shrink-0 rounded-full", HEALTH_DOT[state])}
+    />
+  );
+}
+
 export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
   const { projectId, view, setProjectId, setView } = useAppState();
   const projects = useLiveQuery(() => db.project.toArray(), []) ?? [];
   const active = projects.find((p) => p.id === projectId);
+
+  // One pass over snapshots for every project's health dot. Reading the whole
+  // table is cheaper than a per-project count query and it live-updates, so the
+  // dot turns green the moment a first sync lands.
+  const snapshots = useLiveQuery(() => db.snapshot.toArray(), []) ?? [];
+  const counts = React.useMemo(() => snapshotCounts(snapshots), [snapshots]);
   const [renameOpen, setRenameOpen] = React.useState(false);
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [rulesOpen, setRulesOpen] = React.useState(false);
@@ -114,7 +143,10 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
           <DropdownMenu.Trigger asChild>
             <button className="flex w-full items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2 text-left text-sm shadow-sm transition-colors hover:bg-accent">
               <span className="min-w-0">
-                <span className="block truncate font-medium">{active?.name ?? "No project"}</span>
+                <span className="flex min-w-0 items-center gap-2">
+                  {active && <GscDot project={active} snapshotCount={counts.get(active.id) ?? 0} />}
+                  <span className="truncate font-medium">{active?.name ?? "No project"}</span>
+                </span>
                 {active?.client && (
                   <span className="block truncate text-xs text-muted-foreground">{active.client}</span>
                 )}
@@ -134,8 +166,11 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
                   onSelect={() => setProjectId(p.id)}
                   className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent"
                 >
-                  <span className="truncate">{p.name}</span>
-                  {p.id === projectId && <Check className="h-4 w-4 text-primary" />}
+                  <span className="flex min-w-0 items-center gap-2">
+                    <GscDot project={p} snapshotCount={counts.get(p.id) ?? 0} />
+                    <span className="truncate">{p.name}</span>
+                  </span>
+                  {p.id === projectId && <Check className="h-4 w-4 shrink-0 text-primary" />}
                 </DropdownMenu.Item>
               ))}
               <DropdownMenu.Separator className="my-1 h-px bg-border" />
