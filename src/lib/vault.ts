@@ -108,6 +108,44 @@ let saving = false;
 let hydrating = false;
 let dirty = false;
 let lastMtime = 0;
+
+/**
+ * The server mtime this browser last successfully hydrated, kept across reloads.
+ *
+ * Without it, initVault() re-downloaded the ENTIRE snapshot and re-wrote every
+ * row on every single page load. At 23.9 MB / 55k rows that was merely wasteful.
+ * At 81.8 MB / 235k rows it hung the app: Dexie serialises on one connection, so
+ * the bootstrap's first read queued behind a 235,000-row bulkPut and the UI sat
+ * on "Loading your workspace…" indefinitely.
+ *
+ * localStorage rather than Dexie on purpose — reading it must not itself queue
+ * behind the transaction this exists to avoid.
+ */
+const MTIME_KEY = "ranklens:vault-mtime";
+
+function readSeenMtime(): number {
+  try {
+    return Number(localStorage.getItem(MTIME_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+}
+function writeSeenMtime(m: number): void {
+  try {
+    localStorage.setItem(MTIME_KEY, String(m));
+  } catch {
+    /* private mode — falls back to hydrating every load, which still works */
+  }
+}
+
+/** Does this browser already hold rows? Cheap: one count on one table. */
+async function hasLocalRows(): Promise<boolean> {
+  try {
+    return (await db.project.count()) > 0;
+  } catch {
+    return false;
+  }
+}
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let consecutiveFailures = 0;
@@ -304,31 +342,57 @@ async function dumpData(): Promise<Record<string, unknown[]>> {
 async function restoreData(data: Record<string, unknown[]>): Promise<void> {
   const tables = syncTables();
   // markDirty deliberately omitted: these writes came FROM the folder, so
-  // pushing them back would be a pointless 15MB round-trip.
+  // pushing them back would be a pointless round-trip.
   const release = suspendSync({ maxMs: 10 * 60 * 1000 });
   try {
-    await db.transaction("rw", tables, async () => {
-      for (const t of tables) {
-        const rows = data[t.name];
-        // Deliberately NEVER t.clear() here. This used to clear() before
-        // bulkPut()-ing the incoming snapshot — a straight replace. That
-        // meant any browser/dev-server instance that ever hydrated or saved
-        // with a smaller (or empty) local copy — a fresh tab, a brand-new
-        // worktree's vault file, anything — could push that smaller state
-        // to the shared file, and every OTHER browser polling it would then
-        // silently wipe its own larger, real dataset down to match on its
-        // very next poll (this is exactly what happened to a real vendor
-        // list once). bulkPut()-only is a pure upsert-by-primary-key: rows
-        // present in the incoming snapshot are added/updated, rows already
-        // here but absent from the snapshot are left alone. A smaller or
-        // stale snapshot can now only ever ADD data, never erase it.
-        // Trade-off: a genuine delete in one browser no longer propagates
-        // to others via this sync path — acceptable; silent, unrecoverable
-        // data loss is far worse than a stale row surviving in a browser
-        // that hasn't independently deleted it too.
-        if (Array.isArray(rows) && rows.length) await t.bulkPut(rows);
-      }
-    });
+    // ONE TRANSACTION PER TABLE, with a yield between them — not one
+    // transaction for the whole snapshot.
+    //
+    // Dexie serialises on a single connection, so a single 235,000-row
+    // transaction blocks every other read for its entire duration. The app's
+    // bootstrap does exactly such a read (viewState, then project) before it
+    // flips `ready`, so a whole-snapshot transaction left the UI on "Loading
+    // your workspace…" until the write finished — which at 81.8 MB is long
+    // enough to look like a hang, and got worse with every client added.
+    //
+    // Per-table transactions give those small reads a gap to land in, so the
+    // app paints while the rest of the data continues to arrive. Splitting is
+    // safe here precisely BECAUSE this is upsert-only (see the never-clear()
+    // note below): there is no window in which a partially-applied restore has
+    // removed anything. The worst case is a browser that briefly holds some
+    // tables at the new version and some at the old — which is what a poll
+    // arriving mid-write already produced.
+    for (const t of tables) {
+      const rows = data[t.name];
+      if (!Array.isArray(rows) || rows.length === 0) continue;
+
+      // Deliberately NEVER t.clear() here. This used to clear() before
+      // bulkPut()-ing the incoming snapshot — a straight replace. That meant
+      // any browser/dev-server instance that ever hydrated or saved with a
+      // smaller (or empty) local copy — a fresh tab, a brand-new worktree's
+      // vault file, anything — could push that smaller state to the shared
+      // file, and every OTHER browser polling it would then silently wipe its
+      // own larger, real dataset down to match on its very next poll (this is
+      // exactly what happened to a real vendor list once). bulkPut()-only is a
+      // pure upsert-by-primary-key: rows present in the incoming snapshot are
+      // added/updated, rows already here but absent from the snapshot are left
+      // alone. A smaller or stale snapshot can now only ever ADD data, never
+      // erase it. Trade-off: a genuine delete in one browser no longer
+      // propagates to others via this sync path — acceptable; silent,
+      // unrecoverable data loss is far worse than a stale row surviving in a
+      // browser that hasn't independently deleted it too.
+      await db.transaction("rw", t, async () => {
+        // Chunked inside the table too: one 119,000-row bulkPut is itself long
+        // enough to stall a frame badly.
+        const CHUNK = 5000;
+        for (let i = 0; i < rows.length; i += CHUNK) {
+          await t.bulkPut(rows.slice(i, i + CHUNK));
+        }
+      });
+
+      // Hand the event loop back so pending reads and a paint can run.
+      await new Promise((r) => setTimeout(r, 0));
+    }
   } finally {
     release();
   }
@@ -379,7 +443,10 @@ async function putSnapshot(isRetry = false): Promise<boolean> {
       { method: "PUT", headers, body: gz ?? text },
       T_SNAPSHOT,
     );
-    if (typeof r.mtimeMs === "number") lastMtime = r.mtimeMs;
+    if (typeof r.mtimeMs === "number") {
+      lastMtime = r.mtimeMs;
+      writeSeenMtime(r.mtimeMs);
+    }
     allowShrinkOnce = false;
     return true;
   } catch (e) {
@@ -467,7 +534,10 @@ async function hydrate(): Promise<boolean> {
     const r = await api<SnapResp>(`${BASE}/snapshot`, {}, T_SNAPSHOT);
     if (r.ok && r.data) {
       await restoreData(r.data);
-      if (typeof r.mtimeMs === "number") lastMtime = r.mtimeMs;
+      if (typeof r.mtimeMs === "number") {
+        lastMtime = r.mtimeMs;
+        writeSeenMtime(r.mtimeMs); // so the next load can skip this entirely
+      }
     }
     setStatus("synced");
     return true;
@@ -595,6 +665,22 @@ export async function initVault(): Promise<void> {
   enabled = true;
   const hadExisting = meta.exists === true;
 
+  // Skip the hydrate when this browser is already at the server's version.
+  //
+  // Guarded on hasLocalRows() as well as the mtime: a matching mtime with an
+  // EMPTY database means a fresh browser (or cleared site data) that has never
+  // actually pulled, and skipping there would leave the app blank while claiming
+  // to be synced.
+  if (hadExisting && typeof meta.mtimeMs === "number" && meta.mtimeMs === readSeenMtime() && (await hasLocalRows())) {
+    lastMtime = meta.mtimeMs;
+    registerHooks();
+    setStatus("synced");
+    settleVault();
+    setInterval(() => void poll(), POLL_MS);
+    registerHiddenFlush();
+    return;
+  }
+
   // Keep retrying the initial sync step until it actually succeeds, and only
   // THEN register the save hooks / start polling. Registering hooks first and
   // just hoping hydrate() worked is exactly the bug this durability pass
@@ -617,10 +703,13 @@ export async function initVault(): Promise<void> {
   settleVault();
   setInterval(() => void poll(), POLL_MS);
 
-  // Safety net: flush pending changes when the tab is hidden/closed.
-  if (typeof window !== "undefined") {
-    window.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden" && dirty) void saveNow();
-    });
-  }
+  registerHiddenFlush();
+}
+
+/** Flush pending changes when the tab is hidden/closed. Both init paths need it. */
+function registerHiddenFlush(): void {
+  if (typeof window === "undefined") return;
+  window.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && dirty) void saveNow();
+  });
 }

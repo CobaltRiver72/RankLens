@@ -158,8 +158,16 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
             <DropdownMenu.Content
               align="start"
               sideOffset={6}
-              className="z-50 min-w-[14rem] rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
+              // The client list grows without limit — 28 and counting. An
+              // unbounded Content ran off the bottom of the screen, and because
+              // the ACTIONS (New project, Rename, Delete) sit under the list,
+              // they went with it and became unreachable. Two fixes, both
+              // needed: cap the whole menu to the viewport, and give the list
+              // its own scroll area so the actions stay pinned and visible no
+              // matter how many clients there are.
+              className="z-50 flex max-h-[min(70vh,32rem)] min-w-[14rem] flex-col rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
             >
+              <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin">
               {projects.map((p) => (
                 <DropdownMenu.Item
                   key={p.id}
@@ -173,7 +181,8 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
                   {p.id === projectId && <Check className="h-4 w-4 shrink-0 text-primary" />}
                 </DropdownMenu.Item>
               ))}
-              <DropdownMenu.Separator className="my-1 h-px bg-border" />
+              </div>
+              <DropdownMenu.Separator className="my-1 h-px shrink-0 bg-border" />
               <DropdownMenu.Item
                 onSelect={onNewProject}
                 className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent"

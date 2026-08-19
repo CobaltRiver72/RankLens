@@ -62,21 +62,30 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     let cancelled = false;
     (async () => {
-      // Wait for the vault's first verdict before concluding anything from an
-      // empty database. On a hosted first load the snapshot is still arriving
-      // here, and "no projects yet" meant "create one" — which is how a browser
-      // ended up with an empty "My First Project" sitting beside the real ones.
-      // vaultSettled() resolves immediately when there is no vault (dev builds,
-      // pure-IndexedDB use), so this costs nothing in that case.
-      await vaultSettled();
-      if (cancelled) return;
-
       const saved = await db.viewState.get(VIEW_STATE_ID);
       let pid = saved?.lastProjectId ?? null;
 
-      const projects = await db.project.toArray();
+      let projects = await db.project.toArray();
       if (pid && !projects.some((p) => p.id === pid)) pid = null;
+      if (!pid) pid = projects[0]?.id ?? null;
+
+      // ONLY the decision to create a default project waits for the vault.
+      //
+      // Deliberately not the whole bootstrap. initVault() re-hydrates the entire
+      // snapshot on every load, Dexie serialises on one connection, and awaiting
+      // it up front put this query behind a 235,000-row bulkPut — so `ready`
+      // never flipped and the app sat on "Loading your workspace…". main.tsx's
+      // contract is mount first, hydrate in the background; this keeps it.
+      //
+      // An empty database still must not be read as "this user has no clients",
+      // because on a hosted first load the snapshot is merely still arriving,
+      // and creating a project then leaves an empty "My First Project" sitting
+      // beside the real ones. So: render immediately, and only pause on the one
+      // branch that would write something wrong.
       if (!pid) {
+        await vaultSettled();
+        if (cancelled) return;
+        projects = await db.project.toArray();
         pid = projects[0]?.id ?? null;
         if (!pid) {
           const now = Date.now();

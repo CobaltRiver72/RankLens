@@ -114,6 +114,40 @@ export function GscConnect() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gsc?.connected]);
 
+  /**
+   * Re-point the property picker whenever the ACTIVE PROJECT changes.
+   *
+   * This is a correctness fix, not a convenience one. `site` is component state
+   * and the property list only reloads while `sites` is empty, so after the
+   * first load nothing ever re-evaluated the selection: switching client — or
+   * creating a new one, which selects it — left the PREVIOUS client's property
+   * sitting in the picker. Pressing "Sync now" then called
+   * setGscProperty(newProject.id, oldProperty) and pulled the wrong client's
+   * Search Console data into the new client, permanently saving the wrong
+   * property. A page refresh hid it by resetting this state, which is exactly
+   * why it presented as "I have to refresh to see the connect option".
+   *
+   * Keyed on the loaded record rather than projectId alone: the project arrives
+   * asynchronously via useLiveQuery, and acting on the id before the row exists
+   * would clear the picker and then never restore the saved property. The ref
+   * makes this fire once per project, so a manual choice for the CURRENT project
+   * is never clobbered.
+   */
+  const appliedForProject = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!project) return;
+    if (appliedForProject.current === project.id) return;
+    appliedForProject.current = project.id;
+    setSite(project.gscProperty ?? "");
+    // A previous client's "Synced: 922 keywords…" banner under a different
+    // client's name is its own small lie.
+    setSyncPhase("idle");
+    setResult("");
+    setError("");
+    setPct(0);
+    setMsg("");
+  }, [project]);
+
   async function onSaveSetup() {
     setSavingSetup(true);
     setError("");
