@@ -26,7 +26,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 
-const DATA_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "data");
+// RANKLENS_DATA_DIR because the default lives INSIDE the checkout, and a host
+// that replaces the app directory on every deploy would destroy the Google
+// refresh token and every cache with it. Local dev keeps the old path.
+const DATA_DIR = process.env.RANKLENS_DATA_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), "data");
 const CONFIG_PATH = path.join(DATA_DIR, "gsc-config.json");
 const TOKEN_PATH = path.join(DATA_DIR, "gsc-token.json");
 
@@ -51,6 +54,13 @@ function writeJsonAtomic(p, obj) {
 }
 
 export function getConfig() {
+  // Env WINS over the stored file, for the same reason every other provider
+  // credential does: a stale clientId left in gsc-config.json on the box must
+  // not shadow the one the operator set in hPanel — that failure surfaces only
+  // as Google's redirect_uri_mismatch, with nothing local to explain it.
+  const envId = process.env.GOOGLE_OAUTH_CLIENT_ID;
+  const envSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET;
+  if (envId && envSecret) return { clientId: envId.trim(), clientSecret: envSecret.trim() };
   return readJson(CONFIG_PATH); // {clientId, clientSecret} | null
 }
 
@@ -84,6 +94,32 @@ export function status() {
 
 // --- connect flow (state guards against a stale/forged callback) -----------
 
+// On disk, not in memory: Hostinger restarts this process on its own schedule,
+// and a restart between issuing the connect URL and Google's redirect would
+// otherwise lose the state and report "that connect link expired" for reasons
+// no amount of retrying explains. Single-use, 10-minute TTL.
+const STATE_FILE = path.join(DATA_DIR, "gsc-oauth-state.json");
+const STATE_TTL_MS = 10 * 60 * 1000;
+
+function writePendingState(state) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(STATE_FILE, JSON.stringify({ state, at: Date.now() }));
+  } catch {
+    /* falls back to in-memory below */
+  }
+}
+function takePendingState() {
+  try {
+    const { state, at } = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
+    fs.unlinkSync(STATE_FILE); // single use
+    if (Date.now() - at > STATE_TTL_MS) return null;
+    return state;
+  } catch {
+    return null;
+  }
+}
+
 let pendingState = null;
 
 /** @param {string} redirectUri computed by the caller from its own runtime port */
@@ -92,6 +128,7 @@ export function buildAuthUrl(redirectUri) {
   if (!cfg) throw new Error("Google OAuth client not configured yet — paste your Client ID + Secret first.");
   const state = randomBytes(16).toString("hex");
   pendingState = state;
+  writePendingState(state);
   const qs = new URLSearchParams({
     client_id: cfg.clientId,
     redirect_uri: redirectUri,
@@ -109,7 +146,8 @@ export function buildAuthUrl(redirectUri) {
 
 /** @param {string} redirectUri MUST match the one used in buildAuthUrl exactly (Google checks it). */
 export async function handleCallback(code, state, redirectUri) {
-  if (!pendingState || state !== pendingState) {
+  const stored = pendingState ?? takePendingState();
+  if (!stored || state !== stored) {
     throw new Error("That connect link expired or was already used — start again from RankLens.");
   }
   pendingState = null;

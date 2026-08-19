@@ -30,12 +30,14 @@
 // ---------------------------------------------------------------------------
 
 import http from "node:http";
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createVaultRoutes } from "./vaultCore.mjs";
 import { createStatic } from "./static.mjs";
+import { createCompanionMount } from "./companionMount.mjs";
 import {
   clearCookie,
   clearLoginFailures,
@@ -65,6 +67,14 @@ const STATE_DIR = process.env.RANKLENS_STATE_DIR || path.join(os.homedir(), "ran
 const VAULT_DIR = process.env.RANKLENS_VAULT_DIR || path.join(STATE_DIR, "vault");
 const MAX_PUT_BYTES = Number(process.env.RANKLENS_MAX_PUT_BYTES || 64 * 1024 * 1024);
 
+// Injected into every proxied companion call after the cookie check, so the
+// browser never holds it. Random when unset, which means a restart invalidates
+// nothing (nobody else has it) but also means it must be set in hPanel for the
+// value to be stable across the restarts Hostinger performs on its own.
+const COMPANION_TOKEN = process.env.RANKLENS_COMPANION_TOKEN || crypto.randomUUID();
+process.env.RANKLENS_COMPANION_TOKEN = COMPANION_TOKEN; // the imported companion reads this
+process.env.RANKLENS_DATA_DIR = process.env.RANKLENS_DATA_DIR || path.join(STATE_DIR, "companion");
+
 const STARTED_AT = Date.now();
 
 // --- startup validation ---------------------------------------------------
@@ -92,6 +102,7 @@ const vault = createVaultRoutes({
   maxPutBytes: MAX_PUT_BYTES,
 });
 const statics = createStatic(DIST);
+const companion = createCompanionMount({ token: COMPANION_TOKEN, stateDir: STATE_DIR, sendJson: json });
 
 // --- rate limiting --------------------------------------------------------
 // Fixed windows, in-process. One process per app means this is a real ceiling,
@@ -227,7 +238,13 @@ const server = http.createServer(async (req, res) => {
 
     const authed = isAuthed(req, SESSION_SECRET, SESSION_EPOCH);
 
-    if (!authed) {
+    // Google's OAuth redirect: gated by the single-use 10-minute `state`, not by
+    // the cookie. SameSite=Lax does forward the cookie on a top-level GET, but a
+    // browser that withholds it would strand the user mid-connect on a 401 with
+    // nothing to act on. An attacker cannot guess the state, and it is consumed.
+    const isOauthCallback = pathname === "/api/companion/v1/gsc/callback" && req.method === "GET";
+
+    if (!authed && !isOauthCallback) {
       // API routes get JSON with a real status code — never HTML, never a 302
       // to /login. The client's vault code classifies on status, and an HTML
       // body or a redirect-to-a-200 is exactly what makes a failure look like
@@ -264,11 +281,21 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    // Ship 2 mounts the companion here. Until then say so precisely, so the UI
-    // reports "not deployed yet" rather than the misleading "is it running?".
     if (pathname.startsWith("/api/companion/")) {
-      return json(res, 501, { ok: false, code: "companion-not-mounted" });
+      const isJob = req.method === "POST" && pathname.includes("/v1/jobs");
+      const isLookup = req.method === "POST" && /linkdetective|ahrefs/.test(pathname);
+      if (isJob && overLimit(`${ip}:jobs`, 10, 60 * 1000)) {
+        return json(res, 429, { ok: false, code: "rate-limited" });
+      }
+      if (isLookup && overLimit(`${ip}:lookup`, 10, 60 * 1000)) {
+        return json(res, 429, { ok: false, code: "rate-limited" });
+      }
+      if (await companion.handle(req, res, pathname, url.search)) return;
+      return json(res, 404, { ok: false, code: "not-found" });
     }
+
+    // What today's provider spend looks like against the ceilings.
+    if (pathname === "/api/spend") return json(res, 200, await companion.spend.status());
 
     if (await statics.handle(req, res, pathname)) return;
 

@@ -4,6 +4,7 @@ import App from "./App";
 import { AppStateProvider } from "./store/appState";
 import { DetailProvider } from "./store/detail";
 import { initVault } from "./lib/vault";
+import { setProviderCaps } from "./lib/backlinks/verifyConfig";
 import "./index.css";
 
 function mount(): void {
@@ -41,7 +42,15 @@ if (navigator.storage?.persist) {
     .catch(() => {});
 }
 
-void initVault();
+// Ask the server which provider credentials IT holds, before anything reads the
+// config. In production these come from hPanel env vars and the browser never
+// sees a key; locally the call 404s and everything falls back to localStorage
+// exactly as before.
+void fetch("/api/providers", { cache: "no-store" })
+  .then((r) => (r.ok ? r.json() : null))
+  .then((caps) => caps && setProviderCaps(caps))
+  .catch(() => {})
+  .finally(() => void initVault());
 
 // Dev-only operator handle for the marketplace's one-shot backfills. Behind
 // import.meta.env.DEV so a production bundle has no path to them at all — and

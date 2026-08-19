@@ -29,8 +29,41 @@ export interface VerifyConfig {
 const CONFIG_KEY = "ranklens:verify";
 const TOKEN_KEY = "ranklens:companion-token";
 
-/** Default companion base URL (127.0.0.1 only — the companion binds loopback). */
-export const DEFAULT_COMPANION_URL = "http://127.0.0.1:7878";
+/**
+ * Where the companion lives.
+ *
+ * Dev: the loopback process you start with `node companion/server.mjs`.
+ * Hosted: same-origin, behind the session cookie. That is not a preference —
+ * an HTTPS page cannot call http://127.0.0.1, and even if the browser allowed
+ * it, 127.0.0.1 means "the machine running the BROWSER", so a hosted app could
+ * only ever reach a companion on the viewer's own laptop.
+ */
+export const DEFAULT_COMPANION_URL = import.meta.env.DEV ? "http://127.0.0.1:7878" : "/api/companion";
+
+const LOOPBACK_RE = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+
+/**
+ * Credentials the SERVER holds. The UI shows "configured on the server" rather
+ * than an input, and nothing is ever sent from the browser.
+ */
+export const SERVER_MANAGED = "__server__";
+
+let providerCaps: Record<string, boolean> = {};
+
+/** Called once at boot from main.tsx with GET /api/providers. */
+export function setProviderCaps(caps: Record<string, boolean>): void {
+  providerCaps = caps || {};
+}
+export function isServerManaged(provider: string): boolean {
+  return !!providerCaps[provider];
+}
+
+function pickCompanionUrl(stored: string | undefined): string {
+  const url = stored?.trim();
+  if (!url) return DEFAULT_COMPANION_URL;
+  if (!import.meta.env.DEV && LOOPBACK_RE.test(url)) return DEFAULT_COMPANION_URL;
+  return url;
+}
 
 function defaultConfig(): VerifyConfig {
   return { provider: "none", companionUrl: DEFAULT_COMPANION_URL };
@@ -48,9 +81,16 @@ export function getVerifyConfig(): VerifyConfig {
       dataforseoPassword: parsed.dataforseoPassword,
       dataforseoMode: parsed.dataforseoMode,
       serperApiKey: parsed.serperApiKey,
-      companionUrl: parsed.companionUrl?.trim() || DEFAULT_COMPANION_URL,
-      ahrefsApiKey: parsed.ahrefsApiKey,
-      linkDetectiveApiKey: parsed.linkDetectiveApiKey,
+      // A persisted loopback URL is IGNORED off localhost. Every browser that
+      // ever ran the local build has http://127.0.0.1:7878 stored, and carrying
+      // that onto the hosted origin produces requests the browser blocks and a
+      // UI that says "Companion unreachable — is it running?" while the
+      // companion is running perfectly well, one path away.
+      companionUrl: pickCompanionUrl(parsed.companionUrl),
+      // Server-held credentials are never read from storage: a stale key left
+      // in localStorage must not shadow the one the operator set in hPanel.
+      ahrefsApiKey: isServerManaged("ahrefs") ? SERVER_MANAGED : parsed.ahrefsApiKey,
+      linkDetectiveApiKey: isServerManaged("linkdetective") ? SERVER_MANAGED : parsed.linkDetectiveApiKey,
     };
   } catch {
     return defaultConfig();

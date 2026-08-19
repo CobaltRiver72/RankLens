@@ -17,7 +17,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const DATA_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "data");
+// RANKLENS_DATA_DIR because the default lives INSIDE the checkout, and a host
+// that replaces the app directory on every deploy would destroy the Google
+// refresh token and every cache with it. Local dev keeps the old path.
+const DATA_DIR = process.env.RANKLENS_DATA_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), "data");
 const CLIENTS_PATH = path.join(DATA_DIR, "clients.json");
 const BACKLINKS_DIR = path.join(DATA_DIR, "backlinks");
 

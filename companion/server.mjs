@@ -16,7 +16,7 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomUUID, randomBytes, timingSafeEqual } from "node:crypto";
 
 import { runLiveCheck } from "./checks.mjs";
@@ -68,8 +68,19 @@ const { port: PORT, origins: EXTRA_ORIGINS } = parseArgs(process.argv);
 // when 5173 is busy (5174, 4173 for `vite preview`, …), and a hardcoded port
 // list made the app report "Companion unreachable" while the companion was
 // running fine. Non-localhost origins still require an explicit --origin flag.
+/**
+ * Where the companion keeps its state: the Google refresh token, the client
+ * registry, backlink caches.
+ *
+ * MUST be overridable. The default sits inside the checkout, and on a host that
+ * replaces the app directory on every deploy that means every `git push`
+ * silently destroys the Google connection and every cache.
+ */
+const DATA_DIR = process.env.RANKLENS_DATA_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), "data");
+
 const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 const ALLOWED_ORIGINS = new Set(EXTRA_ORIGINS);
+if (process.env.PUBLIC_BASE_URL) ALLOWED_ORIGINS.add(process.env.PUBLIC_BASE_URL.replace(/\/+$/, ""));
 
 function isAllowedOrigin(origin) {
   return LOCAL_ORIGIN_RE.test(origin) || ALLOWED_ORIGINS.has(origin);
@@ -77,7 +88,11 @@ function isAllowedOrigin(origin) {
 
 // --- session token ----------------------------------------------------------
 
-const TOKEN = (randomUUID && randomUUID()) || randomBytes(24).toString("hex");
+// Hosted: the app server injects this on every proxied call, so it must be
+// stable across the restarts Hostinger performs on its own schedule. Local: a
+// fresh random token per start, as before.
+const TOKEN = process.env.RANKLENS_COMPANION_TOKEN || (randomUUID && randomUUID()) || randomBytes(24).toString("hex");
+const TOKEN_FROM_ENV = !!process.env.RANKLENS_COMPANION_TOKEN;
 const TOKEN_BUF = Buffer.from(TOKEN);
 
 // Also drop the current token to a local file (gitignored, loopback-only
@@ -85,12 +100,43 @@ const TOKEN_BUF = Buffer.from(TOKEN);
 // directly — `cat companion/data/current-token.txt` — instead of needing it
 // pasted into chat. Anyone who can read this file already has the same local
 // access the companion itself trusts (it only ever binds 127.0.0.1).
-try {
-  const dataDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "data");
-  fs.mkdirSync(dataDir, { recursive: true });
-  fs.writeFileSync(path.join(dataDir, "current-token.txt"), TOKEN + "\n");
-} catch {
-  /* best-effort — the printed token still works either way */
+if (!TOKEN_FROM_ENV) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(path.join(DATA_DIR, "current-token.txt"), TOKEN + "\n");
+  } catch {
+    /* best-effort — the printed token still works either way */
+  }
+}
+
+/**
+ * Fill provider credentials from the environment when the server holds them.
+ *
+ * env WINS rather than acting as a fallback, deliberately: a fallback lets a
+ * stale key left in some browser's localStorage keep being used while the
+ * operator believes the env var is live — and the failure only shows up as a
+ * mystery 401 from a provider, or worse, spend against the wrong account.
+ *
+ * Returns a NEW object; the request body is never mutated.
+ */
+function withServerCreds(provider) {
+  const p = { ...(provider || {}) };
+  const name = p.name;
+  if (process.env.AHREFS_API_KEY) p.apiKey = process.env.AHREFS_API_KEY;
+  if (name === "dataforseo") {
+    if (process.env.DATAFORSEO_LOGIN) p.login = process.env.DATAFORSEO_LOGIN;
+    if (process.env.DATAFORSEO_PASSWORD) p.password = process.env.DATAFORSEO_PASSWORD;
+  }
+  if (name === "serper" && process.env.SERPER_API_KEY) p.apiKey = process.env.SERPER_API_KEY;
+  return p;
+}
+
+/** True when this process holds the credential itself, so a client need not send one. */
+function serverHasAhrefs() {
+  return !!process.env.AHREFS_API_KEY;
+}
+function serverHasLinkDetective() {
+  return !!process.env.LINKDETECTIVE_TOKEN;
 }
 
 function bearerOk(req) {
@@ -108,11 +154,42 @@ function bearerOk(req) {
 
 // --- host / origin guards ----------------------------------------------------
 
+/**
+ * Which Host headers this process will answer to.
+ *
+ * Loopback-only was the right default when the companion could ONLY be reached
+ * from the same machine. Hosted, it sits behind the app server on the same box
+ * and the Host header is the public domain, so RANKLENS_PUBLIC_HOST has to be
+ * accepted — but ONLY that one, and only when set. This is deliberately not a
+ * wildcard: loosening it without the app server's cookie gate in front would
+ * publish the money-spending routes and the Google refresh token.
+ */
+/**
+ * The OAuth redirect URI, in ONE place.
+ *
+ * Google compares this string exactly, and it is sent twice — once when building
+ * the consent URL and again in the token exchange. Two independently-built
+ * strings is how you get an intermittent redirect_uri_mismatch, so both callers
+ * read this.
+ *
+ * Hosted, it must be the public HTTPS path THROUGH the app server
+ * (/api/companion/v1/gsc/callback), because that is where the browser is
+ * actually sent back to.
+ */
+function gscRedirectUri() {
+  const base = (process.env.PUBLIC_BASE_URL || "").replace(/\/+$/, "");
+  if (base) return `${base}/api/companion/v1/gsc/callback`;
+  return `http://127.0.0.1:${PORT}/v1/gsc/callback`;
+}
+
+const PUBLIC_HOST = (process.env.RANKLENS_PUBLIC_HOST || "").replace(/^https?:\/\//, "").replace(/\/.*$/, "").toLowerCase();
+
 function hostOk(req) {
   const h = req.headers.host;
   if (!h) return false;
   const host = h.replace(/:\d+$/, "").toLowerCase();
-  return host === "127.0.0.1" || host === "localhost" || host === "[::1]" || host === "::1";
+  if (host === "127.0.0.1" || host === "localhost" || host === "[::1]" || host === "::1") return true;
+  return !!PUBLIC_HOST && host === PUBLIC_HOST;
 }
 
 function originAllowed(origin) {
@@ -479,7 +556,7 @@ async function handle(req, res) {
     const code = url.searchParams.get("code");
     const state = url.searchParams.get("state");
     const err = url.searchParams.get("error");
-    const redirectUri = `http://127.0.0.1:${PORT}/v1/gsc/callback`;
+    const redirectUri = gscRedirectUri();
     res.setHeader("content-type", "text/html; charset=utf-8");
     if (err) {
       res.statusCode = 200;
@@ -532,7 +609,11 @@ async function handle(req, res) {
     if ((kind === "index-check" || kind === "serp-check") && !body?.provider?.name) {
       return send(res, 400, { error: `${kind} requires provider {name,...}` });
     }
-    if (isDomainKind && !body?.provider?.apiKey) {
+    // Injected BEFORE validation: hosted, the browser sends no credential at
+    // all, so validating the raw body would reject a request the server is
+    // perfectly able to serve.
+    const provider = withServerCreds(body?.provider);
+    if (isDomainKind && !provider.apiKey) {
       return send(res, 400, { error: `${kind} requires provider {apiKey}` });
     }
 
@@ -540,7 +621,7 @@ async function handle(req, res) {
     const job = {
       kind,
       items,
-      provider: body.provider || null,
+      provider,
       settings: body.settings || {},
       status: "running",
       done: 0,
@@ -566,7 +647,7 @@ async function handle(req, res) {
     } catch (e) {
       return send(res, 400, { error: String(e?.message || e) });
     }
-    const p = body?.provider;
+    const p = withServerCreds(body?.provider);
     if (p?.name !== "dataforseo") {
       return send(res, 400, { error: "collect currently supports provider dataforseo only" });
     }
@@ -609,7 +690,7 @@ async function handle(req, res) {
     } catch (e) {
       return send(res, 400, { error: String(e?.message || e) });
     }
-    const apiKey = body?.apiKey;
+    const apiKey = process.env.AHREFS_API_KEY || body?.apiKey;
     if (!apiKey) return send(res, 400, { error: "apiKey is required" });
     try {
       const usage = await ahrefs.usageInfo(apiKey);
@@ -629,7 +710,7 @@ async function handle(req, res) {
     } catch (e) {
       return send(res, 400, { error: String(e?.message || e) });
     }
-    const token = body?.token;
+    const token = process.env.LINKDETECTIVE_TOKEN || body?.token;
     const domains = Array.isArray(body?.domains) ? body.domains.filter((d) => typeof d === "string" && d) : [];
     const version = body?.version === "v1" ? "v1" : "v2";
     if (!token) return send(res, 400, { error: "token is required" });
@@ -718,7 +799,7 @@ async function handle(req, res) {
   // browser opens it; Google redirects back to /v1/gsc/callback above.
   if (method === "GET" && path === "/v1/gsc/connect-url") {
     try {
-      const redirectUri = `http://127.0.0.1:${PORT}/v1/gsc/callback`;
+      const redirectUri = gscRedirectUri();
       return send(res, 200, { url: gsc.buildAuthUrl(redirectUri) });
     } catch (e) {
       return send(res, 400, { error: String(e?.message || e) });
@@ -1110,14 +1191,25 @@ async function handle(req, res) {
 
 // --- server ------------------------------------------------------------------
 
+// Exported so the hosted app server can mount these routes in-process. There is
+// exactly ONE process per app on Hostinger, so the companion cannot be a second
+// service — it is imported and delegated to instead.
+export { handle, TOKEN };
+
 const server = http.createServer((req, res) => {
   handle(req, res).catch((e) => {
     if (!res.headersSent) send(res, 500, { error: String(e?.message || e) });
   });
 });
 
+// Only bind a socket when run directly (`node companion/server.mjs`). When the
+// hosted server imports this module for its handler, a second listener would
+// fight for the port and, worse, expose an unauthenticated path around the
+// app's cookie gate.
+const RUN_DIRECTLY = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+
 // Bind to loopback ONLY — the companion is never reachable off-machine.
-server.listen(PORT, "127.0.0.1", () => {
+if (RUN_DIRECTLY) server.listen(PORT, "127.0.0.1", () => {
   const base = `http://127.0.0.1:${PORT}`;
   // Intentional: the token line is the ONE secret we print, for the paste flow.
   process.stdout.write(`RankLens companion running on ${base} — paste this token into RankLens: ${TOKEN}\n`);

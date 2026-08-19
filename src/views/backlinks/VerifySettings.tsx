@@ -1,13 +1,6 @@
 import * as React from "react";
-import { PlugZap, CheckCircle2, AlertCircle, Loader2, ShieldCheck, Eye, EyeOff, X, Gauge } from "lucide-react";
-import {
-  getVerifyConfig,
-  setVerifyConfig,
-  getCompanionToken,
-  setCompanionToken,
-  DEFAULT_COMPANION_URL,
-  type VerifyConfig,
-} from "@/lib/backlinks/verifyConfig";
+import { PlugZap, CheckCircle2, AlertCircle, Loader2, ShieldCheck, Eye, EyeOff, X, Gauge, Lock } from "lucide-react";
+import { getVerifyConfig, setVerifyConfig, getCompanionToken, setCompanionToken, DEFAULT_COMPANION_URL, type VerifyConfig, SERVER_MANAGED } from "@/lib/backlinks/verifyConfig";
 import { checkCompanion, type CompanionStatus } from "@/lib/backlinks/verify";
 import { getAhrefsUsage, type AhrefsUsage } from "@/lib/backlinks/domainMetrics";
 import { fmtInt } from "@/lib/utils";
@@ -41,6 +34,19 @@ function SecretInput({
   placeholder: string;
 }) {
   const [show, setShow] = React.useState(false);
+
+  // The server holds this one. Showing an input would invite pasting a key that
+  // is then ignored (the server's env var wins on purpose), so say so instead —
+  // and handle every credential field with one branch rather than five.
+  if (value === SERVER_MANAGED) {
+    return (
+      <div className="flex items-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+        <Lock className="h-3.5 w-3.5 shrink-0" />
+        <span>Configured on the server — this browser never sees the key.</span>
+      </div>
+    );
+  }
+
   return (
     <div className="relative">
       <Input
