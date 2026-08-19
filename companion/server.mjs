@@ -182,7 +182,20 @@ function gscRedirectUri() {
   return `http://127.0.0.1:${PORT}/v1/gsc/callback`;
 }
 
-const PUBLIC_HOST = (process.env.RANKLENS_PUBLIC_HOST || "").replace(/^https?:\/\//, "").replace(/\/.*$/, "").toLowerCase();
+/**
+ * The public hostname this process may answer to.
+ *
+ * Derived from PUBLIC_BASE_URL when RANKLENS_PUBLIC_HOST is not set, because a
+ * server that has been told its own base URL already knows its own host —
+ * requiring a second variable that repeats it just invites the case where one is
+ * set and the other is forgotten, which presents as every companion route
+ * returning "Forbidden host" with nothing to point at.
+ */
+const PUBLIC_HOST = (process.env.RANKLENS_PUBLIC_HOST || process.env.PUBLIC_BASE_URL || "")
+  .replace(/^https?:\/\//, "")
+  .replace(/\/.*$/, "")
+  .replace(/:\d+$/, "")
+  .toLowerCase();
 
 function hostOk(req) {
   const h = req.headers.host;
