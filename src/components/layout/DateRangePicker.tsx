@@ -95,13 +95,16 @@ export function DateRangePicker() {
             Date range
           </div>
           {RANGE_PRESETS.map((p) => {
-            const isActive = activeDays !== null && Math.abs(activeDays - p.days) <= 2;
+            // Tolerance scales with the window: +/-2 days is right for 28d and
+            // longer, but it would make 1d, 3d and 7d indistinguishable.
+            const tol = p.days <= 14 ? 0 : 2;
+            const isActive = activeDays !== null && Math.abs(activeDays - p.days) <= tol;
             return (
               <DropdownMenu.Item
                 key={p.key}
                 onSelect={(e) => {
                   e.preventDefault();
-                  const r = rangeForDays(p.days);
+                  const r = rangeForDays(p.days, p.endLagDays);
                   void apply(r.startDate, r.endDate);
                 }}
                 className={cn(
@@ -109,11 +112,26 @@ export function DateRangePicker() {
                   isActive && "bg-accent",
                 )}
               >
-                {p.label}
-                {isActive && <Check className="h-3.5 w-3.5 text-primary" />}
+                <span className="flex min-w-0 flex-col">
+                  <span>{p.label}</span>
+                  {p.endLagDays ? (
+                    <span className="text-[10px] tabular-nums text-muted-foreground">
+                      {(() => {
+                        const r = rangeForDays(p.days, p.endLagDays);
+                        return r.startDate === r.endDate ? r.endDate : `${r.startDate} → ${r.endDate}`;
+                      })()}
+                    </span>
+                  ) : null}
+                </span>
+                {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
               </DropdownMenu.Item>
             );
           })}
+
+          <p className="px-2 pb-1 text-[10px] leading-snug text-muted-foreground">
+            Search Console runs 2–3 days behind, so short windows end at the last
+            day it has rather than today.
+          </p>
 
           <DropdownMenu.Separator className="my-1 h-px bg-border" />
           <div className="px-2 py-1.5">

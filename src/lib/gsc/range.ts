@@ -13,6 +13,9 @@ import { db, type Project } from "@/lib/db";
 import { syncGsc } from "./sync";
 
 export interface RangePreset {
+  /** Days to step the END back from today, for windows short enough that GSC's
+   *  2–3 day reporting lag would otherwise dominate the result. */
+  endLagDays?: number;
   key: string;
   label: string;
   days: number;
@@ -20,6 +23,17 @@ export interface RangePreset {
 
 /** Trailing-window presets (GSC caps history at ~16 months / 480 days). */
 export const RANGE_PRESETS: RangePreset[] = [
+  // SHORT windows end at the freshest day Google is likely to have, not today.
+  //
+  // GSC runs 2–3 days behind. On a 16-month window two empty tail days are
+  // noise; on a 3-day window they are two thirds of it, and a 1-day window
+  // ending today reads zero and looks like the integration is broken. So these
+  // four anchor their END 2 days back — the same allowance GscConnect's default
+  // end date has always used.
+  { key: "24h", label: "Last 24 hours", days: 1, endLagDays: 2 },
+  { key: "3d", label: "Last 3 days", days: 3, endLagDays: 2 },
+  { key: "7d", label: "Last 7 days", days: 7, endLagDays: 2 },
+  { key: "14d", label: "Last 14 days", days: 14, endLagDays: 2 },
   { key: "28d", label: "Last 28 days", days: 28 },
   { key: "3m", label: "Last 3 months", days: 90 },
   { key: "6m", label: "Last 6 months", days: 180 },
@@ -34,10 +48,13 @@ function iso(d: Date): string {
 /** Start/end (yyyy-mm-dd) for a trailing window ending today. GSC returns data
  *  through its latest available date (~2–3 days ago); missing tail days are just
  *  absent, not an error. */
-export function rangeForDays(days: number): { startDate: string; endDate: string } {
+export function rangeForDays(days: number, endLagDays = 0): { startDate: string; endDate: string } {
   const end = new Date();
-  const start = new Date();
-  start.setDate(start.getDate() - days);
+  end.setDate(end.getDate() - endLagDays);
+  const start = new Date(end);
+  // days - 1 so a 1-day window is a single day, not two. The old form was
+  // off-by-one for every window; harmless at 480 days, wrong at 1.
+  start.setDate(start.getDate() - (days - 1));
   return { startDate: iso(start), endDate: iso(end) };
 }
 
