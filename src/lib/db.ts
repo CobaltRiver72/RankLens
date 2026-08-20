@@ -12,6 +12,7 @@ import type {
 } from "@/lib/backlinks/types";
 import type { LinkVendor, MarketplaceImportRun } from "@/lib/marketplace/types";
 import type { SerpCheck } from "@/lib/serp/types";
+import type { RankFact, TrackedKeyword } from "@/lib/rank/types";
 
 // Re-export the backlink record types so consumers can import them from either
 // module. Their definitions + rationale live in src/lib/backlinks/types.ts.
@@ -28,6 +29,7 @@ export type {
 } from "@/lib/backlinks/types";
 export type { LinkVendor, VendorContact, VendorStatus, MarketplaceImportRun } from "@/lib/marketplace/types";
 export type { SerpCheck, SerpResultItem, SerpDevice, SerpLocationScope } from "@/lib/serp/types";
+export type { RankFact, TrackedKeyword } from "@/lib/rank/types";
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -229,6 +231,10 @@ export class RankLensDB extends Dexie {
   serpCheck!: EntityTable<SerpCheck, "id">;
   // Bulk-import run checkpoints (v8) — per-browser, deliberately NOT vault-synced.
   marketplaceImportRun!: EntityTable<MarketplaceImportRun, "id">;
+  // Rank Tracker (v10). rankFact is a large, re-fetchable CACHE and is NOT
+  // vault-synced; trackedKeyword is the small hand-made roster and is.
+  rankFact!: EntityTable<RankFact, "id">;
+  trackedKeyword!: EntityTable<TrackedKeyword, "id">;
 
   constructor() {
     super("ranklens");
@@ -340,6 +346,21 @@ export class RankLensDB extends Dexie {
     // Same reasoning that let `tags` land on LinkVendor without a bump.
     this.version(9).stores({
       domainMetricsResult: "id, projectId, checkedAt, host, [projectId+kind+domainKey]",
+    });
+
+    // v10 — Rank Tracker.
+    //
+    // rankFact carries the two compound indexes the feature actually reads by:
+    // [projectId+date] for "the window between these two dates" (the before/after
+    // comparison, and the coverage summary), and [projectId+query] for "this one
+    // keyword's whole series" (the drill-in). A plain projectId index would make
+    // both of those a full-table scan once this reaches six figures of rows.
+    //
+    // No upgrade hook: both stores are new, so there is nothing to migrate, and
+    // every row is re-derivable from Search Console.
+    this.version(10).stores({
+      rankFact: "id, projectId, date, query, [projectId+date], [projectId+query]",
+      trackedKeyword: "id, projectId, status, [projectId+query]",
     });
   }
 }

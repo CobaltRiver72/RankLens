@@ -42,7 +42,26 @@ const RETRY_DELAY_MS = 5000; // a failed save retries on its own, not just on th
  * state is per-browser by nature; the vendor rows it produces are what belongs
  * in the shared file, and those sync normally.
  */
-const UNSYNCED_TABLES = new Set(["viewState", "marketplaceImportRun"]);
+/*
+ * `rankFact` is excluded for a third reason again: SIZE, against a table whose
+ * every row is free to re-fetch.
+ *
+ * One client backfilled a year of per-day-per-keyword rows is ~50k records;
+ * eighteen clients is over a million. The vault is a whole-database JSON
+ * snapshot pushed through a single PUT with a 64 MiB *compressed* ceiling, and
+ * the measured growth already runs close to it — so mirroring a rank cache
+ * would spend the remaining headroom on data Google hands back for nothing.
+ *
+ * This exclusion is also what makes the backfill cheap: registerHooks() below
+ * iterates syncTables(), so writes to an unsynced table arm no save at all. A
+ * million-row import therefore costs the vault zero bytes and zero PUTs,
+ * instead of one full-database gzip per 400 ms gap in the write stream.
+ *
+ * The roster (`trackedKeyword`) is small, hand-made and irreplaceable, so it
+ * syncs normally — the judgement is worth mirroring even though the
+ * observations are not.
+ */
+const UNSYNCED_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFact"]);
 function syncTables() {
   return db.tables.filter((t) => !UNSYNCED_TABLES.has(t.name));
 }

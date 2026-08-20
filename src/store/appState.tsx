@@ -13,6 +13,7 @@ export type ViewKey =
   | "pagekeywords"
   | "backlinks"
   | "serp"
+  | "ranktracker"
   | "marketplace";
 
 /** Payload carried when deep-linking from a dashboard card into a table view. */

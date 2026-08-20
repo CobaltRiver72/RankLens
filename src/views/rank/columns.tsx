@@ -1,0 +1,220 @@
+import type { ColumnDef } from "@tanstack/react-table";
+import { Star } from "lucide-react";
+import { PositionBadge } from "@/components/PositionBadge";
+import type { ColumnMetaRL } from "@/components/DataTable";
+import type { KeywordCompare } from "@/lib/rank/series";
+import { cn, fmtPos } from "@/lib/utils";
+
+/**
+ * A dependency-free sparkline.
+ *
+ * Sparkline.tsx wraps recharts in a ResponsiveContainer, which measures its
+ * parent on mount. Inside a virtualised table that parent is created and
+ * destroyed as rows scroll, so every recycle pays a measure-and-layout pass —
+ * enough to make a long table stutter. A static polyline needs no measurement
+ * because the viewBox does the scaling.
+ */
+function MiniSpark({ values }: { values: number[] }) {
+  if (values.length < 2) return <span className="text-muted-foreground">—</span>;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  // Positions are "lower is better", so the y axis is inverted: a rising line
+  // means an improving rank, matching how everyone reads a trend line.
+  const pts = values
+    .map((v, i) => {
+      const x = (i / (values.length - 1)) * 60;
+      const y = 16 - ((max - v) / span) * 14 - 1;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+  const improved = values[values.length - 1] <= values[0];
+  return (
+    <svg width="60" height="18" viewBox="0 0 60 18" aria-hidden="true" className="overflow-visible">
+      <polyline
+        points={pts}
+        fill="none"
+        strokeWidth="1.5"
+        className={improved ? "stroke-emerald-500" : "stroke-red-500"}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function DeltaPos({ value }: { value: number | null }) {
+  if (value == null) return <span className="text-muted-foreground">—</span>;
+  if (Math.abs(value) < 0.05) return <span className="text-muted-foreground">0</span>;
+  // Negative = the position number went down = ranked higher = good.
+  const improved = value < 0;
+  return (
+    <span className={cn("font-medium tabular-nums", improved ? "text-emerald-600" : "text-red-600")}>
+      {improved ? "▲" : "▼"} {Math.abs(value).toFixed(1)}
+    </span>
+  );
+}
+
+function DeltaNum({ value }: { value: number }) {
+  if (value === 0) return <span className="text-muted-foreground">0</span>;
+  const up = value > 0;
+  return (
+    <span className={cn("font-medium tabular-nums", up ? "text-emerald-600" : "text-red-600")}>
+      {up ? "+" : "−"}
+      {Math.abs(value).toLocaleString()}
+    </span>
+  );
+}
+
+/**
+ * `days` is shown next to every averaged position on purpose.
+ *
+ * An average over 2 days and an average over 28 look identical in a table, and
+ * treating them as equivalent is the easiest way to overstate a movement. A
+ * thin window should be visible at a glance rather than discoverable.
+ */
+function DayCount({ n, of }: { n: number; of: number }) {
+  const thin = n > 0 && n < Math.max(2, Math.round(of * 0.4));
+  if (n === 0) return <span className="text-muted-foreground">none</span>;
+  return (
+    <span className={cn("tabular-nums text-xs", thin ? "text-amber-600" : "text-muted-foreground")}>
+      {n}/{of}
+    </span>
+  );
+}
+
+export function rankColumns(
+  beforeLen: number,
+  afterLen: number,
+  onToggleTrack: (query: string, next: boolean) => void,
+): ColumnDef<KeywordCompare, unknown>[] {
+  return [
+    {
+      id: "tracked",
+      accessorFn: (r) => (r.tracked ? 1 : 0),
+      header: "",
+      size: 40,
+      enableSorting: true,
+      meta: { label: "Tracked" } satisfies ColumnMetaRL,
+      cell: ({ row }) => {
+        const r = row.original;
+        return (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleTrack(r.query, !r.tracked);
+            }}
+            title={r.tracked ? "Stop tracking this keyword" : "Track this keyword"}
+            aria-label={r.tracked ? `Stop tracking ${r.query}` : `Track ${r.query}`}
+            className="rounded p-0.5 outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <Star
+              className={cn("h-3.5 w-3.5", r.tracked ? "fill-amber-400 text-amber-500" : "text-muted-foreground/50")}
+            />
+          </button>
+        );
+      },
+    },
+    {
+      id: "query",
+      accessorKey: "query",
+      header: "Keyword",
+      size: 300,
+      meta: { label: "Keyword", filterType: "text" } satisfies ColumnMetaRL,
+      cell: ({ row }) => <span className="truncate font-medium">{row.original.query}</span>,
+    },
+    {
+      id: "beforePos",
+      accessorFn: (r) => r.beforePos,
+      header: "Before",
+      size: 92,
+      sortUndefined: "last",
+      meta: { label: "Position before", align: "right", filterType: "number" } satisfies ColumnMetaRL,
+      cell: ({ row }) => <PositionBadge position={row.original.beforePos} />,
+    },
+    {
+      id: "beforeDays",
+      accessorFn: (r) => r.beforeDays,
+      header: "Days",
+      size: 70,
+      meta: { label: "Days with data (before)", align: "right" } satisfies ColumnMetaRL,
+      cell: ({ row }) => <DayCount n={row.original.beforeDays} of={beforeLen} />,
+    },
+    {
+      id: "afterPos",
+      accessorFn: (r) => r.afterPos,
+      header: "After",
+      size: 92,
+      sortUndefined: "last",
+      meta: { label: "Position after", align: "right", filterType: "number" } satisfies ColumnMetaRL,
+      cell: ({ row }) => <PositionBadge position={row.original.afterPos} />,
+    },
+    {
+      id: "afterDays",
+      accessorFn: (r) => r.afterDays,
+      header: "Days",
+      size: 70,
+      meta: { label: "Days with data (after)", align: "right" } satisfies ColumnMetaRL,
+      cell: ({ row }) => <DayCount n={row.original.afterDays} of={afterLen} />,
+    },
+    {
+      id: "deltaPos",
+      accessorFn: (r) => r.deltaPos,
+      header: "Δ Position",
+      size: 104,
+      sortUndefined: "last",
+      meta: { label: "Position change", align: "right", filterType: "number" } satisfies ColumnMetaRL,
+      cell: ({ row }) => <DeltaPos value={row.original.deltaPos} />,
+    },
+    {
+      id: "trend",
+      accessorFn: (r) => r.series.length,
+      header: "Trend",
+      size: 76,
+      enableSorting: false,
+      meta: { label: "Trend (after window)" } satisfies ColumnMetaRL,
+      cell: ({ row }) => <MiniSpark values={row.original.series} />,
+    },
+    {
+      id: "deltaClicks",
+      accessorFn: (r) => r.deltaClicks,
+      header: "Δ Clicks",
+      size: 96,
+      meta: { label: "Click change", align: "right", filterType: "number" } satisfies ColumnMetaRL,
+      cell: ({ row }) => <DeltaNum value={row.original.deltaClicks} />,
+    },
+    {
+      id: "afterClicks",
+      accessorFn: (r) => r.afterClicks,
+      header: "Clicks",
+      size: 88,
+      meta: { label: "Clicks after", align: "right", filterType: "number" } satisfies ColumnMetaRL,
+      cell: ({ row }) => <span className="tabular-nums">{row.original.afterClicks.toLocaleString()}</span>,
+    },
+    {
+      id: "afterImpr",
+      accessorFn: (r) => r.afterImpr,
+      header: "Impr.",
+      size: 92,
+      meta: { label: "Impressions after", align: "right", defaultHidden: true } satisfies ColumnMetaRL,
+      cell: ({ row }) => <span className="tabular-nums">{row.original.afterImpr.toLocaleString()}</span>,
+    },
+    {
+      id: "bestAfter",
+      accessorFn: (r) => r.bestAfter,
+      header: "Best",
+      size: 80,
+      sortUndefined: "last",
+      meta: { label: "Best single day (after)", align: "right", defaultHidden: true } satisfies ColumnMetaRL,
+      cell: ({ row }) => {
+        const v = row.original.bestAfter;
+        return v == null ? (
+          <span className="text-muted-foreground">—</span>
+        ) : (
+          <span className="tabular-nums">{fmtPos(v)}</span>
+        );
+      },
+    },
+  ];
+}

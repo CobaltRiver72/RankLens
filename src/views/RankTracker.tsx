@@ -1,0 +1,447 @@
+// ---------------------------------------------------------------------------
+// Rank Tracker — did this keyword actually move, and can I show someone?
+//
+// The page is built around a PIVOT DATE (usually a relaunch) rather than around
+// "last 28 days vs the 28 before that", because the question that gets disputed
+// is always about a specific event: we changed the site on this date, and here
+// is what happened to the rankings either side of it. Two equal windows sit on
+// either side of the pivot so the comparison is symmetric by construction.
+//
+// The data comes from Search Console's ["date","query"] pair, which is free and
+// retroactive — so a baseline nobody thought to record at the time can still be
+// pulled today, as far back as Google still holds it (measured: 124-500 days,
+// per property). That window rolls forward daily, which is why the backfill
+// control is the first thing on the page rather than buried in Imports.
+// ---------------------------------------------------------------------------
+
+import * as React from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { LineChart, Loader2, Download, TriangleAlert, CalendarClock, Link2Off } from "lucide-react";
+import { db, uid } from "@/lib/db";
+import { useAppState } from "@/store/appState";
+import { PageHeader } from "@/components/PageHeader";
+import { EmptyState } from "@/components/EmptyState";
+import { Button } from "@/components/ui/button";
+import { DataTable } from "@/components/DataTable";
+import { FillView } from "@/components/ViewContainer";
+import { backfillRange, coverageFor, probeRetentionFloor } from "@/lib/rank/backfill";
+import { buildComparison, factsInWindow, windowBefore, windowEndingAt, type KeywordCompare } from "@/lib/rank/series";
+import { trackedKeywordId } from "@/lib/rank/types";
+import { rankColumns } from "./rank/columns";
+import { fmtPos, cn } from "@/lib/utils";
+
+const WINDOW_CHOICES = [7, 14, 28, 90] as const;
+const BACKFILL_CHOICES = [
+  { label: "90 days", days: 90 },
+  { label: "180 days", days: 180 },
+  { label: "365 days", days: 365 },
+  { label: "Everything Google has", days: 0 },
+] as const;
+
+function iso(d: Date): string {
+  const m = `${d.getMonth() + 1}`.padStart(2, "0");
+  const day = `${d.getDate()}`.padStart(2, "0");
+  return `${d.getFullYear()}-${m}-${day}`;
+}
+function todayIso(): string {
+  return iso(new Date());
+}
+function shiftDays(isoDate: string, n: number): string {
+  const d = new Date(`${isoDate}T00:00:00`);
+  d.setDate(d.getDate() + n);
+  return iso(d);
+}
+
+/** Google's acknowledged logging error, published in their data-anomalies log.
+ *  Impressions, CTR and average position were affected; clicks were not. A
+ *  comparison window overlapping this needs to say so rather than let someone
+ *  else discover it. */
+const ANOMALY = { start: "2025-05-13", end: "2026-04-27" };
+function overlapsAnomaly(w: { start: string; end: string }): boolean {
+  return w.start <= ANOMALY.end && w.end >= ANOMALY.start;
+}
+
+export function RankTracker() {
+  const { projectId } = useAppState();
+
+  const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  const coverage = useLiveQuery(() => (projectId ? coverageFor(projectId) : undefined), [projectId]);
+  const tracked = useLiveQuery(
+    () => (projectId ? db.trackedKeyword.where("projectId").equals(projectId).toArray() : []),
+    [projectId],
+  );
+  // The relaunch marker doubles as the default pivot, and lives in the existing
+  // annotation table so the same date also renders on the performance chart.
+  const launch = useLiveQuery(
+    async () =>
+      projectId
+        ? (await db.annotation.where("projectId").equals(projectId).toArray()).find((a) => a.kind === "launch")
+        : undefined,
+    [projectId],
+  );
+
+  const [pivot, setPivot] = React.useState("");
+  const [windowLen, setWindowLen] = React.useState<number>(28);
+  const [backfillDays, setBackfillDays] = React.useState<number>(365);
+  const [busy, setBusy] = React.useState(false);
+  const [progress, setProgress] = React.useState<{ pct: number; msg: string } | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const stopRef = React.useRef(false);
+
+  // Adopt the stored launch date once it loads, unless the operator has already
+  // typed something — never stomp an in-progress edit.
+  React.useEffect(() => {
+    if (launch?.date && !pivot) setPivot(launch.date);
+  }, [launch?.date, pivot]);
+
+  const before = React.useMemo(() => (pivot ? windowBefore(pivot, windowLen) : null), [pivot, windowLen]);
+  const after = React.useMemo(() => {
+    if (!pivot) return null;
+    // The after-window ends at the newest day we actually hold, not today —
+    // otherwise a project backfilled a week ago shows a window whose tail is
+    // entirely empty and reads as a collapse in rankings.
+    const end = coverage?.lastDate && coverage.lastDate < todayIso() ? coverage.lastDate : todayIso();
+    const from = shiftDays(pivot, 0);
+    const w = windowEndingAt(end, windowLen);
+    // Never let the after-window reach back across the pivot.
+    return { start: w.start < from ? from : w.start, end: w.end };
+  }, [pivot, windowLen, coverage?.lastDate]);
+
+  const comparison = useLiveQuery(async () => {
+    if (!projectId || !before || !after) return undefined;
+    const [b, a] = await Promise.all([factsInWindow(projectId, before), factsInWindow(projectId, after)]);
+    const set = new Set((tracked ?? []).filter((t) => t.status === "active").map((t) => t.query));
+    return buildComparison(b, a, set, before, after);
+  }, [projectId, before?.start, before?.end, after?.start, after?.end, tracked]);
+
+  const rows: KeywordCompare[] = React.useMemo(() => comparison?.rows ?? [], [comparison]);
+
+  const onToggleTrack = React.useCallback(
+    async (query: string, next: boolean) => {
+      if (!projectId) return;
+      const id = trackedKeywordId(projectId, query);
+      if (next) {
+        await db.trackedKeyword.put({
+          id,
+          projectId,
+          query,
+          addedAt: Date.now(),
+          status: "active",
+        });
+      } else {
+        // Retired, not deleted — a keyword dropped from the roster keeps its
+        // history so a claim about it can still be defended later.
+        const existing = await db.trackedKeyword.get(id);
+        if (existing) await db.trackedKeyword.put({ ...existing, status: "retired" });
+      }
+    },
+    [projectId],
+  );
+
+  const runBackfill = React.useCallback(async () => {
+    if (!projectId || !project?.gscProperty) return;
+    setBusy(true);
+    setError(null);
+    stopRef.current = false;
+    setProgress({ pct: 0, msg: "Checking how far back Google goes…" });
+    try {
+      const siteUrl = project.gscProperty;
+      let start: string;
+      const floor = await probeRetentionFloor(siteUrl);
+      if (backfillDays === 0) {
+        if (!floor) throw new Error("Search Console returned no data for this property.");
+        start = floor;
+      } else {
+        const wanted = shiftDays(todayIso(), -(backfillDays - 1));
+        // Never ask for days Google has already dropped — it would silently
+        // return nothing for them and look like missing history.
+        start = floor && floor > wanted ? floor : wanted;
+      }
+      const res = await backfillRange({
+        projectId,
+        siteUrl,
+        startDate: start,
+        endDate: todayIso(),
+        onProgress: (pct, msg) => setProgress({ pct, msg }),
+        shouldStop: () => stopRef.current,
+      });
+      setProgress({
+        pct: 100,
+        msg: res.stopped
+          ? `Stopped — kept ${res.rowsWritten.toLocaleString()} rows across ${res.daysCovered} days`
+          : `Done — ${res.rowsWritten.toLocaleString()} rows across ${res.daysCovered} days`,
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setProgress(null);
+    } finally {
+      setBusy(false);
+    }
+  }, [projectId, project?.gscProperty, backfillDays]);
+
+  const saveLaunch = React.useCallback(async () => {
+    if (!projectId || !pivot) return;
+    const existing = (await db.annotation.where("projectId").equals(projectId).toArray()).find(
+      (a) => a.kind === "launch",
+    );
+    await db.annotation.put({
+      id: existing?.id ?? uid(),
+      projectId,
+      date: pivot,
+      label: existing?.label ?? "Relaunch",
+      kind: "launch",
+    });
+  }, [projectId, pivot]);
+
+  if (!projectId) {
+    return (
+      <FillView>
+        <EmptyState
+          icon={LineChart}
+          title="No project selected"
+          description="Pick a client from the sidebar to track its rankings."
+        />
+      </FillView>
+    );
+  }
+
+  if (!project?.gscProperty) {
+    return (
+      <FillView>
+        <PageHeader title="Rank Tracker" subtitle="Per-day keyword positions from Search Console" />
+        <EmptyState
+          icon={Link2Off}
+          title="Search Console isn't connected for this client"
+          description="Rank history comes from Search Console's date-by-keyword data. Connect a property in Imports and it can be backfilled as far back as Google still holds it."
+        />
+      </FillView>
+    );
+  }
+
+  const hasData = (coverage?.rows ?? 0) > 0;
+
+  return (
+    <FillView>
+      <PageHeader
+        title="Rank Tracker"
+        subtitle={
+          hasData
+            ? `${coverage?.days} days stored · ${coverage?.keywords.toLocaleString()} keywords · ${coverage?.firstDate} → ${coverage?.lastDate}`
+            : "No history stored yet — backfill it from Search Console below"
+        }
+      />
+
+      {/* ---- Backfill ---- */}
+      <div className="rounded-lg border bg-card p-4">
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="flex flex-col gap-1">
+            <label htmlFor="rt-window" className="text-xs font-medium text-muted-foreground">
+              Pull history for
+            </label>
+            <select
+              id="rt-window"
+              value={backfillDays}
+              disabled={busy}
+              onChange={(e) => setBackfillDays(Number(e.target.value))}
+              className="h-9 rounded-md border bg-background px-2 text-sm"
+            >
+              {BACKFILL_CHOICES.map((c) => (
+                <option key={c.label} value={c.days}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <Button onClick={() => void runBackfill()} disabled={busy}>
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+            {busy ? "Backfilling…" : hasData ? "Update history" : "Backfill from Search Console"}
+          </Button>
+          {busy && (
+            <Button variant="outline" onClick={() => (stopRef.current = true)}>
+              Stop
+            </Button>
+          )}
+          {progress && (
+            <div className="min-w-[16rem] flex-1">
+              <div className="mb-1 text-xs text-muted-foreground">{progress.msg}</div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${progress.pct}%` }} />
+              </div>
+            </div>
+          )}
+        </div>
+        <p className="mt-3 text-xs text-muted-foreground">
+          Search Console keeps a rolling window — the oldest day available today is gone tomorrow. Oldest days are
+          fetched first, so stopping early still banks the part that expires. Re-running corrects existing days rather
+          than duplicating them.
+        </p>
+        {error && (
+          <p className="mt-2 flex items-start gap-1.5 text-xs text-red-600">
+            <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {error}
+          </p>
+        )}
+      </div>
+
+      {!hasData ? (
+        <EmptyState
+          icon={Download}
+          title="No rank history yet"
+          description="Backfill from Search Console above. This is free, and it reaches back as far as Google still holds data for this property."
+        />
+      ) : (
+        <>
+          {/* ---- Pivot / comparison controls ---- */}
+          <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-4">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="rt-pivot" className="text-xs font-medium text-muted-foreground">
+                Compare either side of
+              </label>
+              <input
+                id="rt-pivot"
+                type="date"
+                value={pivot}
+                min={coverage?.firstDate ?? undefined}
+                max={todayIso()}
+                onChange={(e) => setPivot(e.target.value)}
+                className="h-9 rounded-md border bg-background px-2 text-sm"
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label htmlFor="rt-len" className="text-xs font-medium text-muted-foreground">
+                Window length
+              </label>
+              <select
+                id="rt-len"
+                value={windowLen}
+                onChange={(e) => setWindowLen(Number(e.target.value))}
+                className="h-9 rounded-md border bg-background px-2 text-sm"
+              >
+                {WINDOW_CHOICES.map((d) => (
+                  <option key={d} value={d}>
+                    {d} days
+                  </option>
+                ))}
+              </select>
+            </div>
+            {pivot && launch?.date !== pivot && (
+              <Button variant="outline" onClick={() => void saveLaunch()}>
+                Save as relaunch date
+              </Button>
+            )}
+            {before && after && (
+              <div className="flex flex-col gap-0.5 text-xs text-muted-foreground">
+                <span>
+                  Before <span className="font-medium tabular-nums text-foreground">{before.start}</span> →{" "}
+                  <span className="font-medium tabular-nums text-foreground">{before.end}</span>
+                </span>
+                <span>
+                  After <span className="font-medium tabular-nums text-foreground">{after.start}</span> →{" "}
+                  <span className="font-medium tabular-nums text-foreground">{after.end}</span>
+                </span>
+              </div>
+            )}
+          </div>
+
+          {!pivot ? (
+            <EmptyState
+              icon={CalendarClock}
+              title="Pick a date to compare around"
+              description="Usually the day the site relaunched. Two equal windows are placed either side of it."
+            />
+          ) : (
+            <>
+              {/* ---- Headline ---- */}
+              {comparison && (
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <SummaryCard
+                    label="Keywords in both windows"
+                    value={comparison.inBoth.toLocaleString()}
+                    note={`${comparison.onlyAfter.toLocaleString()} new, ${comparison.onlyBefore.toLocaleString()} lost`}
+                  />
+                  <SummaryCard
+                    label="Portfolio position, mix held fixed"
+                    value={
+                      comparison.mixAdjustedBefore !== null && comparison.mixAdjustedAfter !== null
+                        ? `${fmtPos(comparison.mixAdjustedBefore)} → ${fmtPos(comparison.mixAdjustedAfter)}`
+                        : "—"
+                    }
+                    note="Both halves weighted by before-period impressions, so a shift in traffic mix cannot explain the change"
+                    good={
+                      comparison.mixAdjustedBefore !== null &&
+                      comparison.mixAdjustedAfter !== null &&
+                      comparison.mixAdjustedAfter < comparison.mixAdjustedBefore
+                    }
+                  />
+                  <SummaryCard
+                    label="Clicks"
+                    value={`${sumBy(rows, (r) => r.beforeClicks).toLocaleString()} → ${sumBy(rows, (r) => r.afterClicks).toLocaleString()}`}
+                    note="Google's logging error did not affect clicks — the most defensible number here"
+                    good={sumBy(rows, (r) => r.afterClicks) > sumBy(rows, (r) => r.beforeClicks)}
+                  />
+                </div>
+              )}
+
+              {(overlapsAnomaly(before!) || overlapsAnomaly(after!)) && (
+                <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+                  <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>
+                    A window here overlaps {ANOMALY.start} – {ANOMALY.end}, when Google&apos;s own logging error
+                    affected impressions, CTR and <strong>average position</strong>. Clicks were not affected. Lead with
+                    clicks if you are showing this to a client, and say the position figures sit in that window.
+                  </span>
+                </div>
+              )}
+
+              <DataTable
+                data={rows}
+                columns={rankColumns(windowLen, windowLen, (q, n) => void onToggleTrack(q, n))}
+                getRowId={(r) => r.query}
+                searchText={(r) => r.query}
+                searchPlaceholder="Filter keywords…"
+                exportName={`rank-${project.name}-${before!.start}-vs-${after!.start}`}
+                totalCount={rows.length}
+                rowHeight={40}
+              />
+            </>
+          )}
+        </>
+      )}
+    </FillView>
+  );
+}
+
+function sumBy<T>(rows: T[], f: (r: T) => number): number {
+  let n = 0;
+  for (const r of rows) n += f(r);
+  return n;
+}
+
+function SummaryCard({
+  label,
+  value,
+  note,
+  good,
+}: {
+  label: string;
+  value: string;
+  note?: string;
+  good?: boolean;
+}) {
+  return (
+    <div className="rounded-lg border bg-card p-4">
+      <div className="text-xs font-medium text-muted-foreground">{label}</div>
+      <div
+        className={cn(
+          "mt-1 text-xl font-semibold tabular-nums",
+          good === true && "text-emerald-600",
+          good === false && "text-foreground",
+        )}
+      >
+        {value}
+      </div>
+      {note && <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{note}</p>}
+    </div>
+  );
+}
+
+export const RANK_TRACKER_ICON = LineChart;

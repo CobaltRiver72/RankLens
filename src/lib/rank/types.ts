@@ -1,0 +1,72 @@
+// ---------------------------------------------------------------------------
+// Rank Tracker — per-day, per-keyword position history.
+//
+// Why this exists as its own table rather than another column on queryRow:
+// queryRow is stored PER SNAPSHOT and aggregated over that snapshot's whole
+// date range, so it can tell you "position 4.2 over these 28 days" and can
+// never tell you "position 8.6 on the 12th, 3.1 on the 19th". Proving a
+// ranking MOVED needs the second shape, and no amount of re-aggregating the
+// first produces it.
+//
+// The source is Search Console's `["date","query"]` dimension pair, which this
+// app had never requested. Verified against the live account on 2026-08-20: a
+// date+query pull reconciles exactly against N single-day `["query"]` pulls
+// (226 rows both ways, zero position delta, zero impression delta), so the
+// extra dimension is lossless rather than an approximation. It is also
+// RETROACTIVE — Google serves it back to a per-property floor measured between
+// 124 and 500 days — which is the only reason a baseline nobody recorded at the
+// time can still be recovered.
+//
+// rankFact is deliberately NOT vault-synced (see UNSYNCED_TABLES in vault.ts).
+// One client backfilled a year is ~50k rows; eighteen of them is over a
+// million, and the vault is a whole-database JSON snapshot pushed over one
+// HTTP PUT with a 64 MiB compressed ceiling. Every row here is re-fetchable
+// from Google for free, so it is a cache, not a record of judgement. What DOES
+// sync is trackedKeyword: small, hand-made, and irreplaceable.
+// ---------------------------------------------------------------------------
+
+/** One keyword's Search Console metrics for one single day. */
+export interface RankFact {
+  /**
+   * `${projectId}|${date}|${query}` — deterministic, never a uuid.
+   *
+   * A re-backfill of an overlapping window must overwrite rather than
+   * duplicate, and bulkPut on a deterministic key gives that for free. The
+   * date segment is fixed-width, so the join is unambiguous even for a query
+   * containing the separator.
+   */
+  id: string;
+  projectId: string;
+  /** yyyy-mm-dd, in Search Console's Pacific-time reporting day. */
+  date: string;
+  query: string;
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+}
+
+/**
+ * A keyword the operator has chosen to watch.
+ *
+ * Distinct from "every query GSC returned": the roster is the small curated
+ * set worth paid SERP calls and worth alerting on. Retired rather than
+ * deleted, so a keyword dropped from the roster keeps its history and can be
+ * defended later.
+ */
+export interface TrackedKeyword {
+  /** `${projectId}|${query}` — one row per keyword per project, idempotent. */
+  id: string;
+  projectId: string;
+  query: string;
+  addedAt: number;
+  status: "active" | "retired";
+}
+
+export function rankFactId(projectId: string, date: string, query: string): string {
+  return `${projectId}|${date}|${query}`;
+}
+
+export function trackedKeywordId(projectId: string, query: string): string {
+  return `${projectId}|${query}`;
+}
