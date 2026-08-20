@@ -1,0 +1,91 @@
+// ---------------------------------------------------------------------------
+// "Sync GSC" — the same refresh the Imports page runs, available where you
+// actually notice the data is stale.
+//
+// Scoped to the TRAILING WINDOW, not the full history, deliberately: Google
+// only revises recent days, so re-pulling 16 months to see today's numbers
+// would spend minutes to change nothing. Imports remains the place to widen the
+// range.
+//
+// ensureRangeSnapshot() no-ops on a cache hit (same project + property + exact
+// range already synced), so pressing this twice in a minute is free.
+// ---------------------------------------------------------------------------
+
+import * as React from "react";
+import { RefreshCw, CheckCircle2, AlertCircle } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useAppState } from "@/store/appState";
+import { db, type Project } from "@/lib/db";
+import { useLiveQuery } from "dexie-react-hooks";
+import { checkGscCompanion, getGscStatus } from "@/lib/gsc/auth";
+import { ensureRangeSnapshot, rangeForDays } from "@/lib/gsc/range";
+
+const WINDOW_DAYS = 28;
+
+type Phase = "idle" | "syncing" | "done" | "error";
+
+export function SyncGscButton() {
+  const { projectId, setActiveSnapshotId, setView } = useAppState();
+  const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  const [phase, setPhase] = React.useState<Phase>("idle");
+  const [msg, setMsg] = React.useState("");
+
+  // A client with no property cannot sync, and offering a button that always
+  // fails is worse than sending them where the fix is. This mirrors the red dot
+  // in the project switcher.
+  if (project && !project.gscProperty) {
+    return (
+      <Button variant="outline" size="sm" onClick={() => setView("imports")} title="This client has no Search Console property selected yet">
+        <AlertCircle className="h-4 w-4 text-red-500" /> Connect GSC
+      </Button>
+    );
+  }
+
+  async function run(p: Project) {
+    setPhase("syncing");
+    setMsg("");
+    try {
+      const companion = await checkGscCompanion();
+      if (!companion.available || companion.tokenValid === false) {
+        throw new Error("The Search Console connection isn't reachable — open Imports to check it.");
+      }
+      const status = await getGscStatus();
+      if (!status.connected) throw new Error("Search Console isn't connected — open Imports to connect it.");
+
+      const { startDate, endDate } = rangeForDays(WINDOW_DAYS);
+      const snapId = await ensureRangeSnapshot(p, p.gscProperty!, startDate, endDate, (pct, m) => {
+        setMsg(m || `${pct}%`);
+      });
+      // Show what was just pulled rather than leaving the old snapshot selected.
+      setActiveSnapshotId(snapId);
+      setPhase("done");
+      setMsg(`Last ${WINDOW_DAYS} days`);
+      setTimeout(() => setPhase("idle"), 4000);
+    } catch (e) {
+      setPhase("error");
+      setMsg(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  return (
+    <div className="flex items-center gap-2">
+      {phase === "error" && <span className="max-w-[22rem] truncate text-xs text-destructive" title={msg}>{msg}</span>}
+      {phase === "done" && (
+        <span className="flex items-center gap-1 text-xs text-emerald-700">
+          <CheckCircle2 className="h-3.5 w-3.5" /> {msg}
+        </span>
+      )}
+      {phase === "syncing" && msg && <span className="max-w-[16rem] truncate text-xs text-muted-foreground">{msg}</span>}
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={!project || phase === "syncing"}
+        onClick={() => project && void run(project)}
+        title={`Pull the last ${WINDOW_DAYS} days from Search Console for this client`}
+      >
+        <RefreshCw className={`h-4 w-4${phase === "syncing" ? " animate-spin" : ""}`} />
+        {phase === "syncing" ? "Syncing…" : "Sync GSC"}
+      </Button>
+    </div>
+  );
+}

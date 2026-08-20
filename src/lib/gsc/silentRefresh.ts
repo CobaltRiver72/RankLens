@@ -44,3 +44,102 @@ export async function silentlyRefreshGsc(project: Project | undefined | null): P
     console.warn("[gsc] silent refresh skipped:", e instanceof Error ? e.message : e);
   }
 }
+
+// ---------------------------------------------------------------------------
+// Daily sweep across EVERY client.
+//
+// silentlyRefreshGsc() above only touches the project you happen to open, so
+// with thirteen clients you would have to visit all thirteen to get all
+// thirteen up to date. This runs once per calendar day and walks the lot.
+//
+// Bounded on purpose:
+//   · one client at a time, never in parallel — thirteen concurrent syncs would
+//     each paginate through queryPage rows and collectively stall the UI far
+//     worse than they'd save in wall-clock time
+//   · connection checked ONCE up front, not per client
+//   · a client already holding today's exact window is a cache hit inside
+//     ensureRangeSnapshot() and costs nothing
+//   · a failure on one client never stops the rest — a broken property should
+//     not hold up the other twelve
+//
+// It still requires the app to be OPEN at some point in the day. Making it run
+// with no browser at all means syncing server-side, which is a different job:
+// the sync writes to Dexie in the browser today, so the server would have to
+// own that write path.
+// ---------------------------------------------------------------------------
+
+const SWEEP_KEY = "ranklens:gsc-sweep-day";
+
+function todayKey(): string {
+  // Local date, not UTC: "once a day" should mean the user's day.
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** Progress for an optional UI; the sweep is silent by default. */
+export interface SweepResult {
+  attempted: number;
+  refreshed: number;
+  skipped: number;
+  failed: number;
+}
+
+export async function sweepAllProjectsOncePerDay(force = false): Promise<SweepResult | null> {
+  const out: SweepResult = { attempted: 0, refreshed: 0, skipped: 0, failed: 0 };
+  try {
+    if (!force) {
+      try {
+        if (localStorage.getItem(SWEEP_KEY) === todayKey()) return null; // already done today
+      } catch {
+        /* private mode — fall through and sweep */
+      }
+    }
+
+    // One connection check for the whole sweep rather than per client.
+    const companion = await checkGscCompanion();
+    if (!companion.available || companion.tokenValid === false) return null;
+    const status = await getGscStatus();
+    if (!status.connected) return null;
+
+    const projects = await db.project.toArray();
+    const { startDate, endDate } = rangeForDays(SILENT_WINDOW_DAYS);
+
+    for (const project of projects) {
+      if (!project.gscProperty) {
+        out.skipped++;
+        continue;
+      }
+      // Never bootstrap a first-ever sync silently — a cold property can be
+      // huge, and doing that invisibly looks like the app has frozen.
+      if (!(await hasPriorApiSnapshot(project.id, project.gscProperty))) {
+        out.skipped++;
+        continue;
+      }
+      out.attempted++;
+      try {
+        await ensureRangeSnapshot(project, project.gscProperty, startDate, endDate);
+        out.refreshed++;
+      } catch (e) {
+        out.failed++;
+        console.warn(`[gsc] sweep: ${project.name} failed —`, e instanceof Error ? e.message : e);
+      }
+      // Breathe between clients so the UI stays responsive.
+      await new Promise((r) => setTimeout(r, 250));
+    }
+
+    // Marked only after the walk, so an interrupted sweep retries next load
+    // rather than being written off for the day.
+    try {
+      localStorage.setItem(SWEEP_KEY, todayKey());
+    } catch {
+      /* ignore */
+    }
+    console.info(
+      `[gsc] daily sweep: ${out.refreshed} refreshed, ${out.skipped} skipped, ${out.failed} failed of ${projects.length} clients`,
+    );
+    return out;
+  } catch (e) {
+    console.warn("[gsc] daily sweep aborted:", e instanceof Error ? e.message : e);
+    return out;
+  }
+}

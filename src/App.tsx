@@ -2,7 +2,7 @@ import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
-import { silentlyRefreshGsc } from "@/lib/gsc/silentRefresh";
+import { silentlyRefreshGsc, sweepAllProjectsOncePerDay } from "@/lib/gsc/silentRefresh";
 import { pushClientRegistry } from "@/lib/backlinks/companionSync";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
@@ -55,6 +55,16 @@ export default function App() {
     // re-fire this on every keystroke elsewhere in the app.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeProject?.id, activeProject?.gscProperty]);
+
+  // …and once a day, sweep EVERY client, not just the open one. Without this,
+  // keeping thirteen clients current means visiting all thirteen. Deferred well
+  // past first paint: the sweep paginates real API responses and must never
+  // compete with the initial render or the vault hydrate.
+  React.useEffect(() => {
+    if (!ready) return;
+    const t = setTimeout(() => void sweepAllProjectsOncePerDay(), 8000);
+    return () => clearTimeout(t);
+  }, [ready]);
 
   // Push the client roster to the companion whenever ANY project's identity
   // changes — this is what lets its data-access API (/v1/gsc/performance,

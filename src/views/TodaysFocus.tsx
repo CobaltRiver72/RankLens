@@ -7,6 +7,7 @@ import { useProjectSnapshots, resolveCompareId, useScoredQueries, useSnapshotTot
 import { useAppState } from "@/store/appState";
 import { useDetail } from "@/store/detail";
 import { PageHeader } from "@/components/PageHeader";
+import { SyncGscButton } from "@/components/SyncGscButton";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { KpiCard } from "@/components/KpiCard";
@@ -97,7 +98,11 @@ export function TodaysFocus() {
   if (!activeSnapshotId || !totals) {
     return (
       <ScrollView>
-        <PageHeader title="Today's Focus" subtitle="The shortlist of what to work on — prioritized, not a wall of rows." />
+        <PageHeader
+          title="Today's Focus"
+          subtitle="The shortlist of what to work on — prioritized, not a wall of rows."
+          actions={<SyncGscButton />}
+        />
         <EmptyState
           icon={LayoutDashboard}
           title="No data yet"
@@ -121,6 +126,7 @@ export function TodaysFocus() {
             ? `Active snapshot vs ${compareLabel}. Click any item to open its detail.`
             : "Import a second snapshot to unlock trends and decay detection."
         }
+        actions={<SyncGscButton />}
       />
 
       {/* KPI cards */}
