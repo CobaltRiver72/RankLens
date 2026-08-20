@@ -71,6 +71,39 @@ export function useProjectSnapshots(projectId: string | null): Snapshot[] {
 }
 
 /** The snapshot to compare against: the explicit choice, else the chronologically previous one. */
+/** Days covered by a snapshot's range, or null when it has no usable range. */
+function spanDays(s: Snapshot): number | null {
+  if (!s.rangeStart || !s.rangeEnd) return null;
+  const a = Date.parse(`${s.rangeStart}T00:00:00Z`);
+  const b = Date.parse(`${s.rangeEnd}T00:00:00Z`);
+  if (Number.isNaN(a) || Number.isNaN(b)) return null;
+  return Math.round((b - a) / 86_400_000) + 1;
+}
+
+/**
+ * Two snapshots are comparable only if they cover a SIMILAR span.
+ *
+ * 20% tolerance, so a 28-day window still pairs with a 26- or 30-day one (GSC's
+ * 2–3 day reporting lag shifts range ends around), while a 28-day window never
+ * pairs with a 16-month one.
+ */
+function comparableSpan(a: number | null, b: number | null): boolean {
+  if (a === null || b === null) return true; // no range info — fall back to old behaviour
+  const lo = Math.min(a, b);
+  const hi = Math.max(a, b);
+  return hi <= lo * 1.2;
+}
+
+/**
+ * The snapshot to measure the active one against.
+ *
+ * Chronologically previous, but ONLY if it covers a comparable span. Without
+ * that check a 28-day refresh sitting next to a 16-month history produced
+ * "Clicks 100, was 2,819, down 96.5%" — both numbers correct, the delta
+ * meaningless, and alarming enough to look like the app had synced the wrong
+ * website. An explicit user choice is always honoured; an automatic pick that
+ * would mislead is dropped, because no delta is better than a wrong one.
+ */
 export function resolveCompareId(
   snapshots: Snapshot[],
   activeId: string | null,
@@ -80,7 +113,14 @@ export function resolveCompareId(
   if (!activeId) return null;
   const asc = [...snapshots].sort((a, b) => sortKey(a) - sortKey(b));
   const idx = asc.findIndex((s) => s.id === activeId);
-  return idx > 0 ? asc[idx - 1].id : null;
+  if (idx <= 0) return null;
+  const activeSpan = spanDays(asc[idx]);
+  // Walk back to the most recent snapshot of a comparable span, rather than
+  // stopping at the immediately-previous one and giving up.
+  for (let i = idx - 1; i >= 0; i--) {
+    if (comparableSpan(activeSpan, spanDays(asc[i]))) return asc[i].id;
+  }
+  return null;
 }
 
 export function useScoredQueries(activeId: string | null, compareId: string | null): ScoredQuery[] {

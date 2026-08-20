@@ -452,19 +452,29 @@ export function createVaultRoutes(opts) {
         const flat = `${prefix}{}${suffix}`;
         return void res.end(wantsGzip ? zlib.gzipSync(Buffer.from(flat, "utf8")) : flat);
       }
-      const { Readable } = await import("node:stream");
-      const body = Readable.from(
-        (async function* () {
-          yield prefix;
-          for await (const chunk of createReadStream(file, { encoding: "utf8" })) yield chunk;
-          yield suffix;
-        })(),
-      );
+      // Buffer mode throughout, and the prefix/suffix written directly to the
+      // sink rather than yielded from an async generator.
+      //
+      // The generator version fed an OBJECT-MODE stream of utf8 strings into
+      // createGzip(), and at 152 MB that silently truncated the response at
+      // ~10 MB — the uncompressed path through the same generator was fine, so
+      // it presented as "large snapshots are corrupt only in browsers", since
+      // browsers always send Accept-Encoding: gzip. A truncated snapshot fails
+      // JSON.parse client-side, so no partial data was ever written, but every
+      // hydrate failed and each browser kept pushing its own copy — which looks
+      // exactly like the app inventing different numbers on different days.
       if (wantsGzip) {
         res.setHeader("Content-Encoding", "gzip");
-        return void (await pipeline(body, zlib.createGzip(), res));
+        const gz = zlib.createGzip();
+        const toClient = pipeline(gz, res);
+        gz.write(prefix);
+        await pipeline(createReadStream(file), gz, { end: false });
+        gz.end(suffix);
+        return void (await toClient);
       }
-      return void (await pipeline(body, res));
+      res.write(prefix);
+      await pipeline(createReadStream(file), res, { end: false });
+      return void res.end(suffix);
     }
 
     if (method === "PUT" && url.startsWith("/__vault/snapshot")) {

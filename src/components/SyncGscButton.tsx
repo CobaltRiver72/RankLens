@@ -25,7 +25,7 @@ const WINDOW_DAYS = 28;
 type Phase = "idle" | "syncing" | "done" | "error";
 
 export function SyncGscButton() {
-  const { projectId, setActiveSnapshotId, setView } = useAppState();
+  const { projectId, activeSnapshotId, setActiveSnapshotId, setView } = useAppState();
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
   const [phase, setPhase] = React.useState<Phase>("idle");
   const [msg, setMsg] = React.useState("");
@@ -52,14 +52,22 @@ export function SyncGscButton() {
       const status = await getGscStatus();
       if (!status.connected) throw new Error("Search Console isn't connected — open Imports to connect it.");
 
-      const { startDate, endDate } = rangeForDays(WINDOW_DAYS);
+      // Refresh the range the user is ACTUALLY LOOKING AT, falling back to the
+      // trailing window when no snapshot is selected.
+      //
+      // A fixed 28 days was wrong: it created a short snapshot, selected it, and
+      // the view jumped from a 16-month picture to a 28-day one. Same client,
+      // same day, "2,809 clicks" became "100 clicks" — both correct, the change
+      // unexplained, and indistinguishable from having synced the wrong site.
+      const active = activeSnapshotId ? await db.snapshot.get(activeSnapshotId) : undefined;
+      const startDate = active?.rangeStart ?? rangeForDays(WINDOW_DAYS).startDate;
+      const endDate = rangeForDays(WINDOW_DAYS).endDate; // always pull up to the freshest day Google has
       const snapId = await ensureRangeSnapshot(p, p.gscProperty!, startDate, endDate, (pct, m) => {
         setMsg(m || `${pct}%`);
       });
-      // Show what was just pulled rather than leaving the old snapshot selected.
       setActiveSnapshotId(snapId);
       setPhase("done");
-      setMsg(`Last ${WINDOW_DAYS} days`);
+      setMsg(`${startDate} → ${endDate}`);
       setTimeout(() => setPhase("idle"), 4000);
     } catch (e) {
       setPhase("error");
