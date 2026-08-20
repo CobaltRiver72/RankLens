@@ -104,7 +104,7 @@ export function DateRangePicker() {
                 key={p.key}
                 onSelect={(e) => {
                   e.preventDefault();
-                  const r = rangeForDays(p.days, p.endLagDays);
+                  const r = rangeForDays(p.days);
                   void apply(r.startDate, r.endDate);
                 }}
                 className={cn(
@@ -114,10 +114,10 @@ export function DateRangePicker() {
               >
                 <span className="flex min-w-0 flex-col">
                   <span>{p.label}</span>
-                  {p.endLagDays ? (
+                  {p.showDates ? (
                     <span className="text-[10px] tabular-nums text-muted-foreground">
                       {(() => {
-                        const r = rangeForDays(p.days, p.endLagDays);
+                        const r = rangeForDays(p.days);
                         return r.startDate === r.endDate ? r.endDate : `${r.startDate} → ${r.endDate}`;
                       })()}
                     </span>
@@ -129,8 +129,8 @@ export function DateRangePicker() {
           })}
 
           <p className="px-2 pb-1 text-[10px] leading-snug text-muted-foreground">
-            Search Console runs 2–3 days behind, so short windows end at the last
-            day it has rather than today.
+            Every window ends today. Google is still filling today in, so the
+            newest day can rise after a later sync.
           </p>
 
           <DropdownMenu.Separator className="my-1 h-px bg-border" />

@@ -13,9 +13,10 @@ import { db, type Project } from "@/lib/db";
 import { syncGsc } from "./sync";
 
 export interface RangePreset {
-  /** Days to step the END back from today, for windows short enough that GSC's
-   *  2–3 day reporting lag would otherwise dominate the result. */
-  endLagDays?: number;
+  /** Show the resolved yyyy-mm-dd under the label. Worth the space on short
+   *  windows, where "which days is this actually?" is not obvious; pure noise on
+   *  "Last 12 months". Display only — it does not affect the range. */
+  showDates?: boolean;
   key: string;
   label: string;
   days: number;
@@ -23,17 +24,26 @@ export interface RangePreset {
 
 /** Trailing-window presets (GSC caps history at ~16 months / 480 days). */
 export const RANGE_PRESETS: RangePreset[] = [
-  // SHORT windows end at the freshest day Google is likely to have, not today.
+  // Every window ends TODAY, including the one-day one.
   //
-  // GSC runs 2–3 days behind. On a 16-month window two empty tail days are
-  // noise; on a 3-day window they are two thirds of it, and a 1-day window
-  // ending today reads zero and looks like the integration is broken. So these
-  // four anchor their END 2 days back — the same allowance GscConnect's default
-  // end date has always used.
-  { key: "24h", label: "Last 24 hours", days: 1, endLagDays: 2 },
-  { key: "3d", label: "Last 3 days", days: 3, endLagDays: 2 },
-  { key: "7d", label: "Last 7 days", days: 7, endLagDays: 2 },
-  { key: "14d", label: "Last 14 days", days: 14, endLagDays: 2 },
+  // Two wrong answers were tried first, so they are worth recording. Subtracting
+  // Search Console's documented 2–3 day reporting lag looked prudent and was
+  // not: measured across 18 live properties, 16 had impressions for the current
+  // day, because syncGsc requests dataState "all" and that includes the day in
+  // progress. A fixed lag just hid the two freshest days.
+  //
+  // Ending at the newest day already STORED was worse. ensureRangeSnapshot
+  // fetches whatever range it is handed, so the stored data marks the last time
+  // this client was synced, not the limit of what Google will serve. A client
+  // last synced ten days ago would have shown a ten-day-old day labelled
+  // "Last 24 hours".
+  //
+  // So: end today, and let a short window come back thin if Google really is
+  // behind for that property. Thin-but-current beats confidently stale.
+  { key: "24h", label: "Last 24 hours", days: 1, showDates: true },
+  { key: "3d", label: "Last 3 days", days: 3, showDates: true },
+  { key: "7d", label: "Last 7 days", days: 7, showDates: true },
+  { key: "14d", label: "Last 14 days", days: 14, showDates: true },
   { key: "28d", label: "Last 28 days", days: 28 },
   { key: "3m", label: "Last 3 months", days: 90 },
   { key: "6m", label: "Last 6 months", days: 180 },
@@ -41,19 +51,32 @@ export const RANGE_PRESETS: RangePreset[] = [
   { key: "16m", label: "Last 16 months", days: 480 },
 ];
 
+/**
+ * yyyy-mm-dd from the date's LOCAL calendar fields, not its UTC ones.
+ *
+ * toISOString() would be shorter and wrong: it renders the UTC day, so local
+ * midnight formats as the previous date at any positive offset, and an evening
+ * "today" formats as tomorrow at any negative one. Search Console days are
+ * calendar days, so the local fields are the ones that mean anything here.
+ */
 function iso(d: Date): string {
-  return d.toISOString().slice(0, 10);
+  const m = `${d.getMonth() + 1}`.padStart(2, "0");
+  const day = `${d.getDate()}`.padStart(2, "0");
+  return `${d.getFullYear()}-${m}-${day}`;
 }
 
-/** Start/end (yyyy-mm-dd) for a trailing window ending today. GSC returns data
- *  through its latest available date (~2–3 days ago); missing tail days are just
- *  absent, not an error. */
-export function rangeForDays(days: number, endLagDays = 0): { startDate: string; endDate: string } {
+/**
+ * Trailing window of `days` ending today, as yyyy-mm-dd.
+ *
+ * `days - 1` on the start, so a 1-day window is one day rather than two. The
+ * previous form stepped back a full `days`: invisible at 480, wrong at 1.
+ *
+ * Tail days Google has not published yet are simply absent from the response,
+ * not an error.
+ */
+export function rangeForDays(days: number): { startDate: string; endDate: string } {
   const end = new Date();
-  end.setDate(end.getDate() - endLagDays);
   const start = new Date(end);
-  // days - 1 so a 1-day window is a single day, not two. The old form was
-  // off-by-one for every window; harmless at 480 days, wrong at 1.
   start.setDate(start.getDate() - (days - 1));
   return { startDate: iso(start), endDate: iso(end) };
 }
