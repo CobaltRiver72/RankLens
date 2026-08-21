@@ -13,6 +13,11 @@ export async function deleteProjectData(projectId: string): Promise<void> {
       db.gamePlanItem, db.tag, db.annotation, db.deviceRow, db.countryRow,
       db.backlinkImport, db.backlinkRow, db.linkEntity, db.domainEntity,
       db.verificationResult, db.linkAction, db.backlinkMeta,
+      // Tables added after this function was written. Every one of them is
+      // projectId-scoped, so omitting them left orphaned rows behind a deleted
+      // client — invisible, and counted by the vault's shrink guard forever.
+      // playbook is deliberately absent: it is global, shared across clients.
+      db.workItem, db.trackedKeyword, db.rankFact, db.serpCheck,
     ],
     async () => {
       await db.queryRow.where("projectId").equals(projectId).delete();
@@ -32,6 +37,10 @@ export async function deleteProjectData(projectId: string): Promise<void> {
       await db.verificationResult.where("projectId").equals(projectId).delete();
       await db.linkAction.where("projectId").equals(projectId).delete();
       await db.backlinkMeta.where("id").equals(projectId).delete();
+      await db.workItem.where("projectId").equals(projectId).delete();
+      await db.trackedKeyword.where("projectId").equals(projectId).delete();
+      await db.rankFact.where("projectId").equals(projectId).delete();
+      await db.serpCheck.where("projectId").equals(projectId).delete();
       await db.snapshot.where("projectId").equals(projectId).delete();
       await db.project.delete(projectId);
     },

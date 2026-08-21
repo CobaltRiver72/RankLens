@@ -6,6 +6,7 @@ export async function exportProjectData(projectId: string): Promise<object> {
   const [
     snapshots, queryRows, pageRows, dateRows, queryPageRows, deviceRows, countryRows, gamePlan, tags, annotations,
     backlinkImports, backlinkRows, verificationResults, linkActions,
+    workItems, trackedKeywords, playbooks,
   ] = await Promise.all([
     db.snapshot.where("projectId").equals(projectId).toArray(),
     db.queryRow.where("projectId").equals(projectId).toArray(),
@@ -21,13 +22,26 @@ export async function exportProjectData(projectId: string): Promise<object> {
     db.backlinkRow.where("projectId").equals(projectId).toArray(),
     db.verificationResult.where("projectId").equals(projectId).toArray(),
     db.linkAction.where("projectId").equals(projectId).toArray(),
+    db.workItem.where("projectId").equals(projectId).toArray(),
+    db.trackedKeyword.where("projectId").equals(projectId).toArray(),
+    db.playbook.toArray(),
   ]);
 
   return {
     format: "ranklens-export",
-    // v2 adds the backlink module. Derived tables (linkEntity/domainEntity) are
-    // intentionally omitted — they recompute from backlinkRows on restore.
-    version: 2,
+    // v3 adds the work plan (workItem), the campaign templates (playbook) and
+    // the tracked-keyword roster. These are the hand-made rows a monthly deck
+    // needs — what was done, on what date, and what was observed after.
+    //
+    // Derived tables (linkEntity/domainEntity) stay omitted: they recompute from
+    // backlinkRows on restore. rankFact also stays out, for the same reason it is
+    // excluded from the vault — hundreds of thousands of rows that Search Console
+    // will hand back for free. An export is for the irreplaceable rows.
+    //
+    // playbook is global rather than project-scoped, so the export carries the
+    // whole set. Without it a workItem's playbookId would point at nothing and
+    // the campaign grid would come back empty on the far side.
+    version: 3,
     project,
     snapshots,
     queryRows,
@@ -43,6 +57,9 @@ export async function exportProjectData(projectId: string): Promise<object> {
     backlinkRows,
     verificationResults,
     linkActions,
+    workItems,
+    trackedKeywords,
+    playbooks,
   };
 }
 

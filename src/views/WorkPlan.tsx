@@ -43,6 +43,7 @@ import {
   monthKey,
   monthLabel,
   progressByArea,
+  todayIso,
   updateWork,
 } from "@/lib/work/store";
 
@@ -72,6 +73,11 @@ export function WorkPlan() {
   const [newTitle, setNewTitle] = React.useState("");
   const [newSubject, setNewSubject] = React.useState("");
   const [newMonth, setNewMonth] = React.useState(monthKey(new Date()));
+  // Logging work already finished is the only route from an empty table to a
+  // usable record without waiting a quarter — and the date has to be the day it
+  // actually happened, not the day it got typed in.
+  const [alreadyDone, setAlreadyDone] = React.useState(false);
+  const [doneDate, setDoneDate] = React.useState(todayIso());
 
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
   const items = useLiveQuery(() => (projectId ? listWork(projectId) : []), [projectId]) ?? [];
@@ -94,7 +100,9 @@ export function WorkPlan() {
       kind: newKind,
       title: newTitle,
       subjectValue: newSubject,
-      plannedFor: newMonth,
+      plannedFor: alreadyDone ? doneDate.slice(0, 7) : newMonth,
+      status: alreadyDone ? "done" : "planned",
+      doneOn: alreadyDone ? doneDate : undefined,
     });
     setNewTitle("");
     setNewSubject("");
@@ -194,6 +202,30 @@ export function WorkPlan() {
               ))}
             </select>
           </div>
+          <label className="flex h-9 items-center gap-1.5 text-xs text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={alreadyDone}
+              onChange={(e) => setAlreadyDone(e.target.checked)}
+              className="h-3.5 w-3.5"
+            />
+            Already done
+          </label>
+          {alreadyDone && (
+            <div className="flex flex-col gap-1">
+              <label htmlFor="wp-doneon" className="text-xs font-medium text-muted-foreground">
+                On what date
+              </label>
+              <input
+                id="wp-doneon"
+                type="date"
+                value={doneDate}
+                max={todayIso()}
+                onChange={(e) => setDoneDate(e.target.value)}
+                className="h-9 rounded-md border bg-background px-2 text-sm"
+              />
+            </div>
+          )}
           <Button onClick={() => void submit()}>Add</Button>
           <Button variant="outline" onClick={() => setAdding(false)}>
             Cancel
@@ -259,6 +291,7 @@ export function WorkPlan() {
                 <MonthGroup
                   title="Earlier — still open"
                   items={overdue}
+                  months={months}
                   tone="overdue"
                   onUpdate={updateWork}
                   onDelete={deleteWork}
@@ -271,6 +304,7 @@ export function WorkPlan() {
                   items={items.filter(
                     (i) => (i.plannedFor ?? "") === m && i.status !== "done" && i.status !== "dropped",
                   )}
+                  months={months}
                   onUpdate={updateWork}
                   onDelete={deleteWork}
                 />
@@ -303,12 +337,14 @@ export function WorkPlan() {
 function MonthGroup({
   title,
   items,
+  months,
   tone,
   onUpdate,
   onDelete,
 }: {
   title: string;
   items: WorkItem[];
+  months: string[];
   tone?: "overdue";
   onUpdate: (id: string, patch: Partial<WorkItem>) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
@@ -328,7 +364,7 @@ function MonthGroup({
       ) : (
         <ul className="flex flex-col gap-1.5">
           {items.map((i) => (
-            <PlanRow key={i.id} item={i} onUpdate={onUpdate} onDelete={onDelete} />
+            <PlanRow key={i.id} item={i} months={months} onUpdate={onUpdate} onDelete={onDelete} />
           ))}
         </ul>
       )}
@@ -338,13 +374,22 @@ function MonthGroup({
 
 function PlanRow({
   item,
+  months,
   onUpdate,
   onDelete,
 }: {
   item: WorkItem;
+  months: string[];
   onUpdate: (id: string, patch: Partial<WorkItem>) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }) {
+  // Marking done asks WHEN. Without this the date is always today, so a week of
+  // work logged on Friday lands five interventions on Friday — and the Rank
+  // Tracker pivots on that date, which would drag pre-change days into the
+  // "after" window and manufacture the exact artifact that lost the CEO
+  // argument in the first place.
+  const [picking, setPicking] = React.useState(false);
+  const [when, setWhen] = React.useState(todayIso());
   return (
     <li className={cn("flex items-center gap-3 rounded-lg border border-l-2 bg-card px-3 py-2", AREA_ACCENT[item.area])}>
       <div className="min-w-0 flex-1">
@@ -356,26 +401,82 @@ function PlanRow({
         </div>
         {item.subjectValue && <div className="truncate text-xs text-muted-foreground">{item.subjectValue}</div>}
       </div>
-      <div className="flex shrink-0 gap-1">
-        {STATUS_ORDER.map((s) => (
-          <button
-            key={s}
-            onClick={() => void onUpdate(item.id, { status: s })}
-            className={cn(
-              "rounded-md border px-2 py-1 text-[11px] transition-colors",
-              item.status === s ? STATUS_CLASS[s] : "bg-card text-muted-foreground hover:bg-accent",
+      <div className="flex shrink-0 items-center gap-1">
+        {picking && (
+          <>
+            <input
+              type="date"
+              value={when}
+              max={todayIso()}
+              onChange={(e) => setWhen(e.target.value)}
+              aria-label="Completion date"
+              className="h-7 rounded-md border bg-background px-1.5 text-[11px]"
+            />
+            <Button
+              size="sm"
+              className="h-7 px-2 text-[11px]"
+              onClick={() => {
+                void onUpdate(item.id, { status: "done", doneOn: when });
+                setPicking(false);
+              }}
+            >
+              Log it
+            </Button>
+            <Button size="sm" variant="outline" className="h-7 px-2 text-[11px]" onClick={() => setPicking(false)}>
+              Cancel
+            </Button>
+          </>
+        )}
+        {!picking && (
+          <>
+            <select
+              value={item.plannedFor ?? months[0]}
+              onChange={(e) => void onUpdate(item.id, { plannedFor: e.target.value })}
+              aria-label={`Move ${item.title} to another month`}
+              title="Move to another month"
+              className="h-7 rounded-md border bg-card px-1 text-[11px] text-muted-foreground"
+            >
+              {[...new Set([item.plannedFor ?? months[0], ...months])].sort().map((m) => (
+                <option key={m} value={m}>
+                  {monthLabel(m)}
+                </option>
+              ))}
+            </select>
+            {STATUS_ORDER.map((s) =>
+              s === "done" ? (
+                <button
+                  key={s}
+                  onClick={() => setPicking(true)}
+                  className={cn(
+                    "rounded-md border px-2 py-1 text-[11px] transition-colors",
+                    item.status === s ? STATUS_CLASS[s] : "bg-card text-muted-foreground hover:bg-accent",
+                  )}
+                >
+                  {STATUS_LABEL[s]}
+                </button>
+              ) : (
+                <button
+                  key={s}
+                  onClick={() => void onUpdate(item.id, { status: s })}
+                  className={cn(
+                    "rounded-md border px-2 py-1 text-[11px] transition-colors",
+                    item.status === s ? STATUS_CLASS[s] : "bg-card text-muted-foreground hover:bg-accent",
+                  )}
+                >
+                  {STATUS_LABEL[s]}
+                </button>
+              ),
             )}
-          >
-            {STATUS_LABEL[s]}
-          </button>
-        ))}
-        <button
-          onClick={() => void onDelete(item.id)}
-          aria-label={`Delete ${item.title}`}
-          className="rounded-md border px-2 py-1 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-        </button>
+            <button
+              onClick={() => void onDelete(item.id)}
+              aria-label={`Drop ${item.title}`}
+              title="Drop this item (kept, not deleted)"
+              className="rounded-md border px-2 py-1 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </>
+        )}
       </div>
     </li>
   );
@@ -393,7 +494,15 @@ function LogRow({
   return (
     <div className={cn("rounded-lg border border-l-2 bg-card p-3", AREA_ACCENT[item.area])}>
       <div className="flex flex-wrap items-baseline gap-2">
-        <span className="font-mono text-xs tabular-nums text-muted-foreground">{item.doneOn}</span>
+        <input
+          type="date"
+          value={item.doneOn ?? ""}
+          max={todayIso()}
+          onChange={(e) => e.target.value && void onUpdate(item.id, { doneOn: e.target.value })}
+          aria-label={`Date ${item.title} was completed`}
+          title="Correct the date this was done"
+          className="h-6 rounded border bg-background px-1 font-mono text-xs tabular-nums"
+        />
         <span className="text-sm font-medium">{item.title}</span>
         <span className="text-[11px] text-muted-foreground">
           {AREA_LABEL[item.area]}

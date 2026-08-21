@@ -39,6 +39,8 @@ export interface NewWorkInput {
   plannedFor?: string;
   priority?: WorkPriority;
   status?: WorkStatus;
+  /** Explicit completion date, for logging work finished before it was recorded. */
+  doneOn?: string;
   notes?: string;
 }
 
@@ -59,7 +61,7 @@ export async function addWork(input: NewWorkInput): Promise<string> {
     status,
     priority: input.priority ?? "medium",
     plannedFor: input.plannedFor ?? monthKey(new Date()),
-    doneOn: status === "done" ? todayIso() : undefined,
+    doneOn: status === "done" ? (input.doneOn ?? todayIso()) : undefined,
     notes: input.notes,
     createdAt: now,
     updatedAt: now,
@@ -88,8 +90,17 @@ export async function updateWork(id: string, patch: Partial<WorkItem>): Promise<
   await db.workItem.put(next);
 }
 
+/**
+ * Retire an item rather than destroy it.
+ *
+ * A hard delete was wrong twice. It violates the standing append-only rule on a
+ * table that already has a "dropped" status for exactly this, and it does not
+ * even work: the vault's restoreData is bulkPut-only and never clear()s, so the
+ * row comes back the next time another browser hydrates. A row that reappears
+ * days later is worse than one that stayed.
+ */
 export async function deleteWork(id: string): Promise<void> {
-  await db.workItem.delete(id);
+  await updateWork(id, { status: "dropped" });
 }
 
 /** Completed items in date order — the intervention log. */
