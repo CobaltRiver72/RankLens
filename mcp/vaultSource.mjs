@@ -1,0 +1,148 @@
+// ---------------------------------------------------------------------------
+// Live data source: read the hosted RankLens vault instead of exported files.
+//
+// The file-based loader needs one manual "Export for MCP" per project. At 35
+// clients that is 35 exports every time anything changes, which in practice
+// means the data Claude sees is whatever was exported once, months ago.
+//
+// The hosted app already serves its whole database over two requests, and
+// scripts/vault-pull.mjs has been doing exactly this for backups:
+//
+//     POST {url}/auth/login   password=...        -> session cookie
+//     GET  {url}/__vault/snapshot  Cookie: ...    -> the entire database
+//
+// SHAPE ADAPTER. The two formats are not the same and this is the whole trick.
+// An export is per-project with plural named arrays:
+//     { format, project: {...}, queryRows: [...], pageRows: [...] }
+// The vault is one table-shaped object covering EVERY project:
+//     { project: [...], queryRow: [...], pageRow: [...] }
+// So the vault is fetched once and split by projectId into export-shaped
+// objects. Every one of the server's existing tools then works unchanged —
+// this file adds a source, it does not touch the query layer.
+//
+// Credentials come from the environment and are never written to disk here. The
+// password is the operator's own site password; it is sent to their own host
+// over HTTPS and used for nothing else.
+// ---------------------------------------------------------------------------
+
+/** Tables the tools actually read. Everything else is dropped right after the
+ *  split so a 180 MB snapshot does not stay resident for the process's life —
+ *  linkVendor, sourceLibrary, domainMetricsResult, serpCheck and the run
+ *  checkpoints are large and no tool touches them. */
+const KEEP = {
+  snapshot: "snapshots",
+  queryRow: "queryRows",
+  pageRow: "pageRows",
+  dateRow: "dateRows",
+  queryPageRow: "queryPageRows",
+  deviceRow: "deviceRows",
+  countryRow: "countryRows",
+  gamePlanItem: "gamePlan",
+  tag: "tags",
+  annotation: "annotations",
+  backlinkImport: "backlinkImports",
+  backlinkRow: "backlinkRows",
+  verificationResult: "verificationResults",
+  linkAction: "linkActions",
+  workItem: "workItems",
+  trackedKeyword: "trackedKeywords",
+};
+
+const DEFAULT_TTL_MS = 5 * 60 * 1000;
+
+let cache = null; // { at: number, projects: object[] }
+
+function base() {
+  return (process.env.RANKLENS_URL || "").replace(/\/+$/, "");
+}
+
+export function vaultConfigured() {
+  return !!base() && !!process.env.RANKLENS_PASSWORD;
+}
+
+async function signIn() {
+  const res = await fetch(`${base()}/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ password: process.env.RANKLENS_PASSWORD || "" }),
+    redirect: "manual",
+  });
+  const setCookie = res.headers?.get?.("set-cookie");
+  if (!setCookie) {
+    throw new Error(
+      `RankLens sign-in failed (HTTP ${res.status}). Check RANKLENS_PASSWORD, and that RANKLENS_URL is the site root.`,
+    );
+  }
+  // Only the name=value pair travels back; the attributes are for browsers.
+  return setCookie.split(";")[0];
+}
+
+/**
+ * Split the table-shaped vault into per-project export-shaped objects.
+ *
+ * Rows are bucketed by projectId in ONE pass per table rather than filtering
+ * per project — at 35 projects and ~600k rows the naive nested filter is 21
+ * million comparisons per refresh.
+ */
+function splitByProject(snapshot) {
+  const projects = Array.isArray(snapshot.project) ? snapshot.project : [];
+  const out = new Map();
+  for (const p of projects) {
+    out.set(p.id, { format: "ranklens-export", version: 3, source: "hosted-vault", project: p });
+  }
+
+  for (const [table, key] of Object.entries(KEEP)) {
+    const rows = snapshot[table];
+    if (!Array.isArray(rows)) continue;
+    for (const bucket of out.values()) bucket[key] = [];
+    for (const r of rows) {
+      const b = out.get(r.projectId);
+      if (b) b[key].push(r);
+    }
+  }
+
+  // playbook is global rather than project-scoped, so every project gets the
+  // whole set — a workItem's playbookId must resolve for the campaign tools.
+  const playbooks = Array.isArray(snapshot.playbook) ? snapshot.playbook : [];
+  for (const bucket of out.values()) bucket.playbooks = playbooks;
+
+  // backlinkMeta is keyed by projectId in its `id` field, not a projectId column.
+  const metas = Array.isArray(snapshot.backlinkMeta) ? snapshot.backlinkMeta : [];
+  for (const m of metas) {
+    const b = out.get(m.id);
+    if (b) b.backlinkMeta = m;
+  }
+
+  return [...out.values()];
+}
+
+/** Fetch + split, with a short cache so a burst of tool calls is one request. */
+export async function loadFromVault() {
+  const ttl = Number(process.env.RANKLENS_CACHE_MS || DEFAULT_TTL_MS);
+  if (cache && Date.now() - cache.at < ttl) return cache.projects;
+
+  const jar = await signIn();
+  const res = await fetch(`${base()}/__vault/snapshot`, {
+    headers: { Cookie: jar, "accept-encoding": "gzip" },
+  });
+  if (!res.ok) throw new Error(`Vault snapshot failed: HTTP ${res.status}`);
+
+  const snapshot = await res.json();
+  if (!snapshot || typeof snapshot !== "object" || !Array.isArray(snapshot.project)) {
+    throw new Error("Vault snapshot was not the expected shape (no project table).");
+  }
+  const projects = splitByProject(snapshot);
+  cache = { at: Date.now(), projects };
+  return projects;
+}
+
+/** Drop the cache so the next call refetches — used by the refresh tool. */
+export function invalidateVaultCache() {
+  cache = null;
+}
+
+export function vaultCacheAge() {
+  return cache ? Date.now() - cache.at : null;
+}
+
+export { splitByProject as __splitByProject };

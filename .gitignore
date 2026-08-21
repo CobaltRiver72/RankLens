@@ -28,3 +28,9 @@ linkminer_*.csv
 BacklinkData/
 # drop real client exports here for local inspection — never committed
 client-data/
+
+# MCP client config. Not committed because the live-vault source is configured
+# with RANKLENS_PASSWORD, and a project-scoped .mcp.json is a tracked file —
+# the natural place to put it is the one place it must never go. Prefer a
+# user-scoped MCP config (outside the repo) instead; this is belt-and-braces.
+.mcp.json

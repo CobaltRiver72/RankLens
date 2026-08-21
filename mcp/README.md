@@ -4,7 +4,51 @@ Exposes a RankLens project's GSC data (read-only) to any MCP client — Claude D
 
 It runs **locally** and reads JSON files you export from RankLens. Nothing leaves your machine.
 
+## Two ways to feed it
+
+**A. Live from the hosted instance (recommended).** One authenticated fetch covers
+every client, with no export step. Set two environment variables and the folder
+argument becomes optional:
+
+| Variable | Meaning |
+| --- | --- |
+| `RANKLENS_URL` | Site root, e.g. `https://your-site.hostingersite.com` |
+| `RANKLENS_PASSWORD` | The same password you sign in to the site with |
+| `RANKLENS_CACHE_MS` | Optional. How long a fetched snapshot is reused. Default 300000 (5 min). |
+
+It signs in at `POST /auth/login`, reads `GET /__vault/snapshot`, and splits that
+whole-database payload into per-project shape — so every tool below works
+identically whichever source is used. Call `refresh_data` to drop the cache
+early.
+
+> **Do not put `RANKLENS_PASSWORD` in a project-level `.mcp.json`.** That file is
+> tracked by git, so the password would be committed. Use a **user-scoped** MCP
+> config (`claude mcp add -s user …`) or export the variables in your shell.
+> `.mcp.json` is gitignored here as a second line of defence, not as permission.
+
+Register it user-scoped:
+
+```bash
+claude mcp add -s user ranklens \
+  -e RANKLENS_URL=https://your-site.hostingersite.com \
+  -e RANKLENS_PASSWORD='your-password' \
+  -- node /ABSOLUTE/PATH/RankLens/mcp/server.mjs
+```
+
+Note the snapshot is the whole database — hundreds of thousands of rows. It is
+fetched once per cache window and reduced before anything reaches the model;
+tools aggregate rather than dump, and that pattern must be kept.
+
+`rankFact` (the Rank Tracker's per-day positions) is deliberately **not** in the
+vault, so it is not available through this source. Everything else is.
+
+**B. From exported files (offline).** Point the server at a folder of
+"Export for MCP" JSON files, one per project. Works with no credentials and no
+network, at the cost of a manual export per project whenever data changes.
+
 ## Why the export step?
+
+
 
 RankLens stores everything in the browser's IndexedDB, which a separate process can't read. So the bridge is: **RankLens → export JSON → this server reads it.**
 

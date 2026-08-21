@@ -7,15 +7,19 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { computeOpp, scoreMatch, makeExcluder, reconcileBacklinks, BUCKET_LABEL } from "./engine.mjs";
+import { loadFromVault, vaultConfigured, invalidateVaultCache, vaultCacheAge } from "./vaultSource.mjs";
 
 const DATA_DIR = process.argv[2] || process.env.RANKLENS_DATA_DIR;
-if (!DATA_DIR) {
-  console.error("Usage: node server.mjs <data-dir>   (folder with ranklens-*.json exports)");
+if (!DATA_DIR && !vaultConfigured()) {
+  console.error(
+    "Usage: node server.mjs <data-dir>   (folder with ranklens-*.json exports)\n" +
+      "   or: set RANKLENS_URL + RANKLENS_PASSWORD to read the hosted instance live.",
+  );
   process.exit(1);
 }
 
 // --- data loading (re-read each call so re-exporting refreshes without restart) ---
-function loadProjects() {
+function loadFromFiles() {
   let files = [];
   try {
     files = readdirSync(DATA_DIR).filter((f) => f.toLowerCase().endsWith(".json"));
@@ -34,9 +38,28 @@ function loadProjects() {
   return out;
 }
 
-function resolveProject(name) {
-  const projects = loadProjects();
-  if (projects.length === 0) throw new Error(`No RankLens exports found in ${DATA_DIR}. Use "Export for MCP" in RankLens.`);
+/**
+ * Every project, from whichever source is configured.
+ *
+ * The hosted vault wins when credentials are present: it covers every client
+ * with no export step, which is the difference between data that is current and
+ * data that was current whenever someone last remembered to export it. The
+ * folder remains the fallback so an offline/local setup is unaffected.
+ */
+async function loadProjects() {
+  if (vaultConfigured()) return loadFromVault();
+  return loadFromFiles();
+}
+
+async function resolveProject(name) {
+  const projects = await loadProjects();
+  if (projects.length === 0) {
+    throw new Error(
+      vaultConfigured()
+        ? `The hosted vault returned no projects. Check RANKLENS_URL points at the site root.`
+        : `No RankLens exports found in ${DATA_DIR}. Use "Export for MCP" in RankLens.`,
+    );
+  }
   if (!name) {
     if (projects.length === 1) return projects[0];
     const names = projects.map((p) => p.project.name).join(", ");
@@ -65,7 +88,7 @@ server.registerTool(
   "list_projects",
   { title: "List projects", description: "List RankLens projects available in the data folder." },
   async () => {
-    const projects = loadProjects();
+    const projects = await loadProjects();
     return json(
       projects.map((p) => ({
         name: p.project.name,
@@ -83,7 +106,7 @@ server.registerTool(
   "list_snapshots",
   { title: "List snapshots", description: "Snapshots (date ranges) for a project.", inputSchema: { project: z.string().optional() } },
   async ({ project }) => {
-    const p = resolveProject(project);
+    const p = await resolveProject(project);
     const snaps = [...p.snapshots].sort((a, b) => sortKey(b) - sortKey(a));
     return json(
       snaps.map((s) => ({
@@ -107,7 +130,7 @@ server.registerTool(
     inputSchema: { query: z.string(), project: z.string().optional(), limit: z.number().optional() },
   },
   async ({ query, project, limit = 25 }) => {
-    const p = resolveProject(project);
+    const p = await resolveProject(project);
     const ex = makeExcluder(p.project);
     const snapId = latestSnapshotId(p);
     const excludedQ = excludedQueries(p, snapId, ex);
@@ -135,7 +158,7 @@ server.registerTool(
     },
   },
   async ({ project, preset = "quickwins", limit = 25 }) => {
-    const p = resolveProject(project);
+    const p = await resolveProject(project);
     const ex = makeExcluder(p.project);
     const snapId = latestSnapshotId(p);
     const excludedQ = excludedQueries(p, snapId, ex);
@@ -167,7 +190,7 @@ server.registerTool(
     inputSchema: { query: z.string(), project: z.string().optional() },
   },
   async ({ query, project }) => {
-    const p = resolveProject(project);
+    const p = await resolveProject(project);
     const ex = makeExcluder(p.project);
     const snapId = latestSnapshotId(p);
     const q = query.toLowerCase();
@@ -187,7 +210,7 @@ server.registerTool(
     inputSchema: { page: z.string(), project: z.string().optional(), limit: z.number().optional() },
   },
   async ({ page, project, limit = 100 }) => {
-    const p = resolveProject(project);
+    const p = await resolveProject(project);
     const snapId = latestSnapshotId(p);
     const needle = page.toLowerCase();
     const rows = rowsFor(p.queryPageRows, snapId)
@@ -207,7 +230,7 @@ server.registerTool(
     inputSchema: { project: z.string().optional(), city: z.string().optional() },
   },
   async ({ project, city }) => {
-    const p = resolveProject(project);
+    const p = await resolveProject(project);
     const ex = makeExcluder(p.project);
     const snapId = latestSnapshotId(p);
     const excludedQ = excludedQueries(p, snapId, ex);
@@ -232,7 +255,7 @@ server.registerTool(
   "game_plan",
   { title: "Game plan", description: "The project's game-plan items.", inputSchema: { project: z.string().optional() } },
   async ({ project }) => {
-    const p = resolveProject(project);
+    const p = await resolveProject(project);
     return json(
       (p.gamePlan ?? []).map((g) => ({
         kind: g.kind,
@@ -251,7 +274,7 @@ server.registerTool(
   "summary",
   { title: "Project summary", description: "KPI totals for the latest snapshot.", inputSchema: { project: z.string().optional() } },
   async ({ project }) => {
-    const p = resolveProject(project);
+    const p = await resolveProject(project);
     const snapId = latestSnapshotId(p);
     const snap = p.snapshots.find((s) => s.id === snapId);
     const dates = rowsFor(p.dateRows, snapId);
@@ -363,7 +386,7 @@ server.registerTool(
     },
   },
   async ({ project, bucket, tool, rel, limit = 200 }) => {
-    const p = resolveProject(project);
+    const p = await resolveProject(project);
     const { links, hasData, gscTruncated } = reconcileBacklinks(p);
     let out = links;
     if (bucket) out = out.filter((e) => e.bucket === bucket);
@@ -399,7 +422,7 @@ server.registerTool(
     inputSchema: { project: z.string().optional(), limit: z.number().optional() },
   },
   async ({ project, limit = 200 }) => {
-    const p = resolveProject(project);
+    const p = await resolveProject(project);
     const { links, hasData, gscTruncated } = reconcileBacklinks(p);
     const gaps = links.filter(
       (e) => e.bucket === "crawler-not-indexed" || (e.bucket === "crawler-unverified" && !e.nofollow),
@@ -433,7 +456,7 @@ server.registerTool(
     },
   },
   async ({ project, bucket, limit = 200 }) => {
-    const p = resolveProject(project);
+    const p = await resolveProject(project);
     const { domains, hasData, gscTruncated } = reconcileBacklinks(p);
     let out = bucket ? domains.filter((d) => d.bucket === bucket) : domains;
     out = [...out].sort((a, b) => (b.bestDomainRating ?? -1) - (a.bestDomainRating ?? -1) || b.linkCount - a.linkCount);
@@ -470,6 +493,139 @@ server.registerTool(
   },
 );
 
+// --- work plan / campaigns (tables the file-export era never carried) ---------
+
+const KIND_AREA_NOTE =
+  "doneOn and observed are entered by the operator, not measured. They are a record of " +
+  "the agency's own work — useful for lining interventions up against rank movement, but " +
+  "not independent evidence. State that when reporting them to a client.";
+
+server.registerTool(
+  "work_log",
+  {
+    title: "Work log",
+    description:
+      "Completed work for a project, newest first, with the date it was done and what was observed after. " +
+      "The dated record of interventions.",
+    inputSchema: { project: z.string().optional(), since: z.string().optional(), limit: z.number().optional() },
+  },
+  async ({ project, since, limit = 100 }) => {
+    const p = await resolveProject(project);
+    const items = (p.workItems ?? [])
+      .filter((i) => i.status === "done" && i.doneOn && (!since || i.doneOn >= since))
+      .sort((a, b) => (b.doneOn || "").localeCompare(a.doneOn || ""));
+    return json({
+      project: p.project.name,
+      total: items.length,
+      note: KIND_AREA_NOTE,
+      items: items.slice(0, limit).map((i) => ({
+        doneOn: i.doneOn,
+        area: i.area,
+        kind: i.kind,
+        title: i.title,
+        subject: i.subjectValue ?? null,
+        observed: i.observed ?? null,
+        notes: i.notes ?? null,
+      })),
+    });
+  },
+);
+
+server.registerTool(
+  "work_plan",
+  {
+    title: "Work plan",
+    description: "Open (planned/doing) work for a project, grouped by the month it is planned for.",
+    inputSchema: { project: z.string().optional() },
+  },
+  async ({ project }) => {
+    const p = await resolveProject(project);
+    const open = (p.workItems ?? []).filter((i) => i.status === "planned" || i.status === "doing");
+    const byMonth = {};
+    for (const i of open) {
+      const m = i.plannedFor || "unscheduled";
+      (byMonth[m] ??= []).push({
+        area: i.area,
+        kind: i.kind,
+        title: i.title,
+        subject: i.subjectValue ?? null,
+        status: i.status,
+        priority: i.priority,
+      });
+    }
+    return json({ project: p.project.name, openTotal: open.length, byMonth });
+  },
+);
+
+server.registerTool(
+  "campaign_status",
+  {
+    title: "Campaign status",
+    description:
+      "Cross-client campaign progress: for a playbook and month, which clients have finished which steps, " +
+      "and how many are still outstanding per step. Answers 'who have I not sent the report to yet'.",
+    inputSchema: { month: z.string().optional(), playbook: z.string().optional() },
+  },
+  async ({ month, playbook }) => {
+    const projects = await loadProjects();
+    const books = projects[0]?.playbooks ?? [];
+    if (books.length === 0) return json({ error: "No playbooks found.", playbooks: [] });
+    const book =
+      (playbook && books.find((b) => b.id === playbook || b.name.toLowerCase().includes(playbook.toLowerCase()))) ||
+      books[0];
+
+    // Default to the month with the most items, so the tool is useful with no args.
+    const months = new Set();
+    for (const p of projects)
+      for (const i of p.workItems ?? []) if (i.playbookId === book.id && i.plannedFor) months.add(i.plannedFor);
+    const target = month || [...months].sort().reverse()[0];
+    if (!target) return json({ playbook: book.name, error: "This playbook has not been applied to any month yet." });
+
+    const steps = (book.steps ?? []).map((st) => ({ key: st.key, label: st.title || st.kind, kind: st.kind }));
+    const rows = [];
+    const outstanding = Object.fromEntries(steps.map((st) => [st.label, 0]));
+    for (const p of projects) {
+      const mine = (p.workItems ?? []).filter((i) => i.playbookId === book.id && i.plannedFor === target);
+      if (mine.length === 0) continue;
+      const byStep = {};
+      for (const st of steps) {
+        const it = mine.find((i) => i.stepKey === st.key);
+        byStep[st.label] = it ? it.status : "not-applied";
+        if (it && it.status !== "done" && it.status !== "dropped") outstanding[st.label] += 1;
+      }
+      rows.push({ client: p.project.name, steps: byStep });
+    }
+    return json({
+      playbook: book.name,
+      month: target,
+      clients: rows.length,
+      outstandingPerStep: outstanding,
+      rows,
+    });
+  },
+);
+
+server.registerTool(
+  "refresh_data",
+  {
+    title: "Refresh data",
+    description: "Drop the cached copy of the hosted vault so the next call refetches. No effect on file-based setups.",
+  },
+  async () => {
+    const age = vaultCacheAge();
+    invalidateVaultCache();
+    return json({
+      source: vaultConfigured() ? "hosted-vault" : "files",
+      previousCacheAgeMs: age,
+      refreshed: vaultConfigured(),
+    });
+  },
+);
+
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error("RankLens MCP server running. Data dir:", DATA_DIR);
+console.error(
+  vaultConfigured()
+    ? `RankLens MCP server running. Live source: ${process.env.RANKLENS_URL}`
+    : `RankLens MCP server running. Data dir: ${DATA_DIR}`,
+);
