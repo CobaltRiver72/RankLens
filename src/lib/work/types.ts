@@ -28,7 +28,7 @@
 // ---------------------------------------------------------------------------
 
 /** Broad grouping — what the report deck's on-page/off-page split needs. */
-export type WorkArea = "onpage" | "offpage" | "technical" | "content" | "gmb";
+export type WorkArea = "onpage" | "offpage" | "technical" | "content" | "gmb" | "reporting";
 
 export type WorkStatus = "planned" | "doing" | "done" | "dropped";
 export type WorkPriority = "low" | "medium" | "high";
@@ -58,6 +58,16 @@ export interface WorkItem {
   /** What changed afterwards, in the operator's own words. Self-reported. */
   observed?: string;
   notes?: string;
+  /**
+   * Set when the item was created by applying a playbook.
+   *
+   * Carrying it on the item is what makes the cross-client grid possible — the
+   * grid asks "every item for this campaign in this month" across all clients,
+   * which is one indexed read rather than 34.
+   */
+  playbookId?: string;
+  /** Which step of that playbook, so a step maps to a grid column. */
+  stepKey?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -84,6 +94,9 @@ export const WORK_KINDS: WorkKind[] = [
   { key: "copy", label: "On-page copy", area: "onpage", subject: "page" },
   { key: "images", label: "Images & alt text", area: "onpage", subject: "page" },
   { key: "nap", label: "NAP / contact consistency", area: "onpage", subject: "site" },
+  { key: "socials", label: "Collect social profiles", area: "onpage", subject: "site" },
+  { key: "schema-sameas", label: "Advanced schema (sameAs / socials)", area: "onpage", subject: "site" },
+  { key: "homepage-fixes", label: "Homepage on-page fixes", area: "onpage", subject: "site" },
 
   // --- content ---
   { key: "new-page", label: "New page", area: "content", subject: "page" },
@@ -106,6 +119,8 @@ export const WORK_KINDS: WorkKind[] = [
   { key: "link-purchase", label: "Paid placement", area: "offpage", subject: "domain" },
   { key: "disavow", label: "Disavow / cleanup", area: "offpage", subject: "domain" },
   { key: "force-index", label: "Force-index a link", area: "offpage", subject: "domain" },
+  { key: "pr", label: "PR / press release", area: "offpage", subject: "site" },
+  { key: "citations-campaign", label: "Citations campaign", area: "offpage", subject: "site" },
 
   // --- GMB ---
   { key: "gmb-categories", label: "GBP categories", area: "gmb", subject: "site" },
@@ -114,6 +129,14 @@ export const WORK_KINDS: WorkKind[] = [
   { key: "gmb-photos", label: "GBP photos", area: "gmb", subject: "site" },
   { key: "gmb-reviews", label: "Review request / reply", area: "gmb", subject: "site" },
   { key: "gmb-hours", label: "GBP hours / info", area: "gmb", subject: "site" },
+
+  // --- reporting / client comms ---
+  // Its own area rather than a note on something else: sending the monthly
+  // report is a deliverable with a deadline, it recurs, and it is the single
+  // thing most often missed across a large client list. It earns a column.
+  { key: "monthly-report", label: "Monthly SEO report", area: "reporting", subject: "site" },
+  { key: "client-call", label: "Client call / check-in", area: "reporting", subject: "site" },
+  { key: "audit", label: "Audit / review", area: "reporting", subject: "site" },
 ];
 
 export const WORK_KIND_BY_KEY = new Map(WORK_KINDS.map((k) => [k.key, k]));
@@ -124,10 +147,11 @@ export const AREA_LABEL: Record<WorkArea, string> = {
   technical: "Technical",
   offpage: "Off-page",
   gmb: "Google Business",
+  reporting: "Reporting",
 };
 
 /** Order used everywhere the areas are grouped, so the UI never reshuffles. */
-export const AREA_ORDER: WorkArea[] = ["onpage", "content", "technical", "offpage", "gmb"];
+export const AREA_ORDER: WorkArea[] = ["onpage", "content", "technical", "offpage", "gmb", "reporting"];
 
 export const STATUS_LABEL: Record<WorkStatus, string> = {
   planned: "Planned",

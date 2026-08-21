@@ -14,6 +14,7 @@ import type { LinkVendor, MarketplaceImportRun } from "@/lib/marketplace/types";
 import type { SerpCheck } from "@/lib/serp/types";
 import type { RankFact, TrackedKeyword } from "@/lib/rank/types";
 import type { WorkItem } from "@/lib/work/types";
+import type { Playbook } from "@/lib/work/playbook";
 
 // Re-export the backlink record types so consumers can import them from either
 // module. Their definitions + rationale live in src/lib/backlinks/types.ts.
@@ -240,6 +241,8 @@ export class RankLensDB extends Dexie {
   // Work plan (v11) — one model for planned / doing / done work, including the
   // dated `doneOn` + `observed` pair that ties an intervention to an outcome.
   workItem!: EntityTable<WorkItem, "id">;
+  // Campaigns (v12) — a step list applied across many clients at once.
+  playbook!: EntityTable<Playbook, "id">;
 
   constructor() {
     super("ranklens");
@@ -381,6 +384,18 @@ export class RankLensDB extends Dexie {
     // rather than capability. They can be bridged later behind a derived read.
     this.version(11).stores({
       workItem: "id, projectId, area, status, kind, [projectId+status], [projectId+plannedFor], [projectId+doneOn]",
+    });
+
+    // v12 — campaigns. workItem is re-declared only to ADD indexes for the
+    // cross-client grid: [playbookId+plannedFor] answers "every client's state
+    // for this campaign this month" in one read instead of one query per client,
+    // which is the difference between a grid that loads instantly at 34 clients
+    // and one that fires 34 queries. Adding indexes to an existing store needs
+    // no upgrade hook and no data migration.
+    this.version(12).stores({
+      playbook: "id, name, updatedAt",
+      workItem:
+        "id, projectId, area, status, kind, playbookId, [projectId+status], [projectId+plannedFor], [projectId+doneOn], [playbookId+plannedFor]",
     });
   }
 }

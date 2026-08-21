@@ -19,6 +19,7 @@ import {
   Radar,
   LineChart,
   ClipboardList,
+  Megaphone,
 } from "lucide-react";
 import { downloadProjectJson } from "@/lib/exportData";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
@@ -49,6 +50,7 @@ const NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
 // resource, not part of any one client's workspace. Kept in its own group
 // (below a divider) so that distinction is visible, not just conceptual.
 const GLOBAL_NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
+  { key: "campaigns", label: "Campaigns", icon: Megaphone },
   { key: "marketplace", label: "Link Marketplace", icon: Store },
 ];
 

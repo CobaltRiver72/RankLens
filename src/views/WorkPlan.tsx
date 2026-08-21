@@ -61,6 +61,7 @@ const AREA_ACCENT: Record<WorkArea, string> = {
   technical: "border-l-orange-500",
   offpage: "border-l-teal-500",
   gmb: "border-l-rose-500",
+  reporting: "border-l-indigo-500",
 };
 
 export function WorkPlan() {

@@ -15,6 +15,7 @@ export type ViewKey =
   | "serp"
   | "ranktracker"
   | "workplan"
+  | "campaigns"
   | "marketplace";
 
 /** Payload carried when deep-linking from a dashboard card into a table view. */
