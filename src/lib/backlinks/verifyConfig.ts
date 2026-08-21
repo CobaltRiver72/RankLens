@@ -43,6 +43,25 @@ export const DEFAULT_COMPANION_URL = import.meta.env.DEV ? "http://127.0.0.1:787
 const LOOPBACK_RE = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
 
 /**
+ * Is the companion reached through the app server's own proxy rather than
+ * directly over loopback?
+ *
+ * This decides whether a BROWSER-HELD token is required at all. Talking to
+ * 127.0.0.1 the browser must present the bearer itself. Through /api/companion
+ * it must not: companionMount.mjs checks the session cookie and then overwrites
+ * the Authorization header with the server's own token, so whatever the browser
+ * sent is discarded.
+ *
+ * Without this distinction the hosted app demanded a token it never uses, and
+ * because the token lives in sessionStorage — wiped when the tab closes — the
+ * demand reappeared on every new tab and blocked Search Console outright.
+ */
+export function isProxiedCompanion(url?: string): boolean {
+  const u = (url ?? getVerifyConfig().companionUrl).replace(/\/+$/, "");
+  return !LOOPBACK_RE.test(u);
+}
+
+/**
  * Credentials the SERVER holds. The UI shows "configured on the server" rather
  * than an input, and nothing is ever sent from the browser.
  */

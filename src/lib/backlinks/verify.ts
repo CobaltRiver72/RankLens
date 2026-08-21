@@ -17,7 +17,7 @@
 
 import { db, uid } from "@/lib/db";
 import { recomputeBacklinks } from "@/lib/backlinks/importer";
-import { getCompanionToken, getVerifyConfig } from "@/lib/backlinks/verifyConfig";
+import { getCompanionToken, getVerifyConfig, isProxiedCompanion} from "@/lib/backlinks/verifyConfig";
 import { authHeaders, companionBase as base, timedFetch, TOKEN_HINT } from "@/lib/backlinks/companionClient";
 import type { LinkEntity, VerificationResult } from "@/lib/backlinks/types";
 
@@ -140,6 +140,11 @@ export interface CompanionStatus {
 export async function checkCompanion(): Promise<CompanionStatus> {
   const { companionUrl } = getVerifyConfig();
   const token = getCompanionToken();
+  // Through the app server's proxy the bearer is injected server-side, so a
+  // browser-held token is not a prerequisite — reporting hasToken:false there
+  // gates every companion feature on a value the request never uses.
+  const proxied = isProxiedCompanion(companionUrl);
+  const hasToken = !!token || proxied;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3000);
   try {
@@ -148,18 +153,18 @@ export async function checkCompanion(): Promise<CompanionStatus> {
       headers: token ? { Authorization: "Bearer " + token } : undefined,
       signal: controller.signal,
     });
-    if (!resp.ok) return { available: false, capabilities: [], hasToken: !!token, error: `HTTP ${resp.status}` };
+    if (!resp.ok) return { available: false, capabilities: [], hasToken, error: `HTTP ${resp.status}` };
     const body = (await resp.json()) as HealthResponse;
     if (body.app !== "ranklens-companion") {
-      return { available: false, capabilities: [], hasToken: !!token, error: "Unexpected health response" };
+      return { available: false, capabilities: [], hasToken, error: "Unexpected health response" };
     }
-    return { available: true, capabilities: body.capabilities ?? [], hasToken: !!token, tokenValid: body.tokenValid };
+    return { available: true, capabilities: body.capabilities ?? [], hasToken, tokenValid: body.tokenValid };
   } catch (err) {
     const msg =
       err instanceof Error && err.name === "AbortError"
         ? "Companion did not respond"
         : "Companion unreachable — is it running? Start it in a terminal: node companion/server.mjs";
-    return { available: false, capabilities: [], hasToken: !!token, error: msg };
+    return { available: false, capabilities: [], hasToken, error: msg };
   } finally {
     clearTimeout(timer);
   }
