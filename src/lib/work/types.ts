@@ -1,0 +1,141 @@
+// ---------------------------------------------------------------------------
+// Work items — one model for "what I plan to do", "what I'm doing", and
+// crucially "what I DID, on what date, and what happened after".
+//
+// Why one table rather than a fourth alongside the three that already exist:
+// gamePlanItem covers only kind "keyword" | "page", linkAction covers only
+// links and domains, annotation is a dated label with no status at all, and
+// NOTHING covers on-page work — schema, headings, internal links, entity, GMB.
+// Three status vocabularies across two shapes already make "what do I owe this
+// client next" unanswerable; adding a fourth silo would make it worse.
+//
+// The field that earns this table its place is `doneOn` paired with `observed`.
+// Task management is commoditised — ClickUp does it better than this ever will.
+// What no off-the-shelf tool can do is sit the intervention next to the outcome,
+// because only RankLens holds the outcome: rankFact's per-day positions, the GSC
+// history, the backlink and SERP records. A dated intervention is what turns
+// "rankings improved" into "rankings improved after this specific change", and
+// across 18 clients it is the only way to ever learn which interventions
+// actually move a local shop.
+//
+// Deliberately NOT built here: assignees, comments, attachments, dependencies,
+// sub-tasks, time tracking. Every one of those is a step toward maintaining a
+// worse ClickUp. If work needs to be delegated it should be pushed OUT.
+//
+// Honesty note carried into the UI: `doneOn` and `observed` are self-entered.
+// They are worth keeping for the operator's own learning and they beat memory,
+// but they are self-attestation and the app must not present them as proof.
+// ---------------------------------------------------------------------------
+
+/** Broad grouping — what the report deck's on-page/off-page split needs. */
+export type WorkArea = "onpage" | "offpage" | "technical" | "content" | "gmb";
+
+export type WorkStatus = "planned" | "doing" | "done" | "dropped";
+export type WorkPriority = "low" | "medium" | "high";
+
+/** What the item is about, when it is about something specific. */
+export type WorkSubjectKind = "site" | "page" | "keyword" | "domain";
+
+export interface WorkItem {
+  id: string;
+  projectId: string;
+  area: WorkArea;
+  /** A key from WORK_KINDS — kept as a string so a new kind needs no migration. */
+  kind: string;
+  title: string;
+  subjectKind: WorkSubjectKind;
+  /** Empty for "site". A url, a query, or a domain key otherwise. */
+  subjectValue?: string;
+  status: WorkStatus;
+  priority: WorkPriority;
+  /**
+   * yyyy-mm — which month this is planned for, which is what makes a PLAN
+   * rather than a backlog. A backlog is an unordered pile; a plan says when.
+   */
+  plannedFor?: string;
+  /** yyyy-mm-dd. Set when status becomes "done" — the dated intervention. */
+  doneOn?: string;
+  /** What changed afterwards, in the operator's own words. Self-reported. */
+  observed?: string;
+  notes?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface WorkKind {
+  key: string;
+  label: string;
+  area: WorkArea;
+  /** Default subject, so adding an item is one click rather than a form. */
+  subject: WorkSubjectKind;
+}
+
+/**
+ * The vocabulary. Chosen to match how the work is actually talked about with
+ * clients and in the monthly deck, not how it is implemented.
+ */
+export const WORK_KINDS: WorkKind[] = [
+  // --- on-page ---
+  { key: "entity", label: "Homepage entity / about", area: "onpage", subject: "site" },
+  { key: "internal-links", label: "Internal links", area: "onpage", subject: "page" },
+  { key: "schema", label: "Schema markup", area: "onpage", subject: "page" },
+  { key: "headings", label: "Headings (H1/H2)", area: "onpage", subject: "page" },
+  { key: "title-meta", label: "Title & meta description", area: "onpage", subject: "page" },
+  { key: "copy", label: "On-page copy", area: "onpage", subject: "page" },
+  { key: "images", label: "Images & alt text", area: "onpage", subject: "page" },
+  { key: "nap", label: "NAP / contact consistency", area: "onpage", subject: "site" },
+
+  // --- content ---
+  { key: "new-page", label: "New page", area: "content", subject: "page" },
+  { key: "service-page", label: "Service page", area: "content", subject: "page" },
+  { key: "location-page", label: "Location page", area: "content", subject: "page" },
+  { key: "blog", label: "Blog post", area: "content", subject: "keyword" },
+  { key: "faq", label: "FAQ content", area: "content", subject: "page" },
+
+  // --- technical ---
+  { key: "indexing", label: "Indexing / crawl fix", area: "technical", subject: "page" },
+  { key: "redirect", label: "Redirect", area: "technical", subject: "page" },
+  { key: "speed", label: "Page speed", area: "technical", subject: "page" },
+  { key: "sitemap", label: "Sitemap / robots", area: "technical", subject: "site" },
+  { key: "canonical", label: "Canonical / duplicates", area: "technical", subject: "page" },
+
+  // --- off-page ---
+  { key: "outreach", label: "Link outreach", area: "offpage", subject: "domain" },
+  { key: "citation", label: "Citation / directory", area: "offpage", subject: "domain" },
+  { key: "guest-post", label: "Guest post", area: "offpage", subject: "domain" },
+  { key: "link-purchase", label: "Paid placement", area: "offpage", subject: "domain" },
+  { key: "disavow", label: "Disavow / cleanup", area: "offpage", subject: "domain" },
+  { key: "force-index", label: "Force-index a link", area: "offpage", subject: "domain" },
+
+  // --- GMB ---
+  { key: "gmb-categories", label: "GBP categories", area: "gmb", subject: "site" },
+  { key: "gmb-services", label: "GBP services", area: "gmb", subject: "site" },
+  { key: "gmb-post", label: "GBP post", area: "gmb", subject: "site" },
+  { key: "gmb-photos", label: "GBP photos", area: "gmb", subject: "site" },
+  { key: "gmb-reviews", label: "Review request / reply", area: "gmb", subject: "site" },
+  { key: "gmb-hours", label: "GBP hours / info", area: "gmb", subject: "site" },
+];
+
+export const WORK_KIND_BY_KEY = new Map(WORK_KINDS.map((k) => [k.key, k]));
+
+export const AREA_LABEL: Record<WorkArea, string> = {
+  onpage: "On-page",
+  content: "Content",
+  technical: "Technical",
+  offpage: "Off-page",
+  gmb: "Google Business",
+};
+
+/** Order used everywhere the areas are grouped, so the UI never reshuffles. */
+export const AREA_ORDER: WorkArea[] = ["onpage", "content", "technical", "offpage", "gmb"];
+
+export const STATUS_LABEL: Record<WorkStatus, string> = {
+  planned: "Planned",
+  doing: "Doing",
+  done: "Done",
+  dropped: "Dropped",
+};
+
+export function kindLabel(kind: string): string {
+  return WORK_KIND_BY_KEY.get(kind)?.label ?? kind;
+}

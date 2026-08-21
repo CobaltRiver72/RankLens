@@ -13,6 +13,7 @@ import type {
 import type { LinkVendor, MarketplaceImportRun } from "@/lib/marketplace/types";
 import type { SerpCheck } from "@/lib/serp/types";
 import type { RankFact, TrackedKeyword } from "@/lib/rank/types";
+import type { WorkItem } from "@/lib/work/types";
 
 // Re-export the backlink record types so consumers can import them from either
 // module. Their definitions + rationale live in src/lib/backlinks/types.ts.
@@ -30,6 +31,7 @@ export type {
 export type { LinkVendor, VendorContact, VendorStatus, MarketplaceImportRun } from "@/lib/marketplace/types";
 export type { SerpCheck, SerpResultItem, SerpDevice, SerpLocationScope } from "@/lib/serp/types";
 export type { RankFact, TrackedKeyword } from "@/lib/rank/types";
+export type { WorkItem, WorkArea, WorkStatus, WorkPriority, WorkSubjectKind } from "@/lib/work/types";
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -235,6 +237,9 @@ export class RankLensDB extends Dexie {
   // vault-synced; trackedKeyword is the small hand-made roster and is.
   rankFact!: EntityTable<RankFact, "id">;
   trackedKeyword!: EntityTable<TrackedKeyword, "id">;
+  // Work plan (v11) — one model for planned / doing / done work, including the
+  // dated `doneOn` + `observed` pair that ties an intervention to an outcome.
+  workItem!: EntityTable<WorkItem, "id">;
 
   constructor() {
     super("ranklens");
@@ -361,6 +366,21 @@ export class RankLensDB extends Dexie {
     this.version(10).stores({
       rankFact: "id, projectId, date, query, [projectId+date], [projectId+query]",
       trackedKeyword: "id, projectId, status, [projectId+query]",
+    });
+
+    // v11 — the work plan.
+    //
+    // Indexes chosen for the three reads the UI actually does: everything for a
+    // client ([projectId+status], which also serves the plain project list),
+    // the month view ([projectId+plannedFor]), and the dated log that pairs
+    // interventions with rank data ([projectId+doneOn]).
+    //
+    // gamePlanItem and linkAction are deliberately LEFT ALONE. Both are live,
+    // both have working UIs, and a migration that folded them in would risk the
+    // one thing that must not happen — losing hand-entered rows — to buy tidiness
+    // rather than capability. They can be bridged later behind a derived read.
+    this.version(11).stores({
+      workItem: "id, projectId, area, status, kind, [projectId+status], [projectId+plannedFor], [projectId+doneOn]",
     });
   }
 }

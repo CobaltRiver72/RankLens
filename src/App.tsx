@@ -21,6 +21,7 @@ const PageKeywords = React.lazy(() => import("@/views/PageKeywords").then((m) =>
 const LinkMarketplace = React.lazy(() => import("@/views/LinkMarketplace").then((m) => ({ default: m.LinkMarketplace })));
 const SerpTracker = React.lazy(() => import("@/views/SerpTracker").then((m) => ({ default: m.SerpTracker })));
 const RankTracker = React.lazy(() => import("@/views/RankTracker").then((m) => ({ default: m.RankTracker })));
+const WorkPlan = React.lazy(() => import("@/views/WorkPlan").then((m) => ({ default: m.WorkPlan })));
 const DetailDrawer = React.lazy(() => import("@/components/DetailDrawer").then((m) => ({ default: m.DetailDrawer })));
 const CommandBar = React.lazy(() => import("@/components/CommandBar").then((m) => ({ default: m.CommandBar })));
 
@@ -102,6 +103,7 @@ export default function App() {
             {view === "backlinks" && <Backlinks />}
             {view === "serp" && <SerpTracker />}
             {view === "ranktracker" && <RankTracker />}
+            {view === "workplan" && <WorkPlan />}
             {view === "pagekeywords" && <PageKeywords />}
             {view === "gameplan" && <GamePlan />}
             {view === "imports" && <Imports />}

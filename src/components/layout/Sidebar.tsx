@@ -18,6 +18,7 @@ import {
   Store,
   Radar,
   LineChart,
+  ClipboardList,
 } from "lucide-react";
 import { downloadProjectJson } from "@/lib/exportData";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
@@ -39,6 +40,7 @@ const NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "backlinks", label: "Backlinks", icon: Link2 },
   { key: "serp", label: "SERP Tracker", icon: Radar },
   { key: "ranktracker", label: "Rank Tracker", icon: LineChart },
+  { key: "workplan", label: "Work Plan", icon: ClipboardList },
   { key: "gameplan", label: "Game Plan", icon: ListChecks },
   { key: "imports", label: "Imports", icon: Upload },
 ];

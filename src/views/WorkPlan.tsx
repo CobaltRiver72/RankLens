@@ -1,0 +1,427 @@
+// ---------------------------------------------------------------------------
+// Work Plan — what I owe this client, and what I have already done for them.
+//
+// Two tabs on one dataset, because they answer different questions:
+//   Plan  — grouped by month across the next three, so it reads as a commitment
+//           with a when, not as an unordered backlog.
+//   Log   — completed work in date order, with a field for what changed
+//           afterwards. This is the half that RankLens can do and a task
+//           manager cannot, because the outcome data lives here.
+//
+// What is deliberately absent: assignees, comments, attachments, sub-tasks,
+// dependencies, time tracking. Each one is a step toward maintaining a worse
+// ClickUp. Work that needs delegating should be pushed out, not managed here.
+// ---------------------------------------------------------------------------
+
+import * as React from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { ClipboardList, Plus, Trash2, CalendarCheck, ListTodo } from "lucide-react";
+import { db } from "@/lib/db";
+import { useAppState } from "@/store/appState";
+import { PageHeader } from "@/components/PageHeader";
+import { EmptyState } from "@/components/EmptyState";
+import { Button } from "@/components/ui/button";
+import { FillView } from "@/components/ViewContainer";
+import { cn } from "@/lib/utils";
+import {
+  AREA_LABEL,
+  AREA_ORDER,
+  STATUS_LABEL,
+  WORK_KINDS,
+  WORK_KIND_BY_KEY,
+  kindLabel,
+  type WorkArea,
+  type WorkItem,
+  type WorkStatus,
+} from "@/lib/work/types";
+import {
+  addWork,
+  deleteWork,
+  doneLog,
+  horizonMonths,
+  listWork,
+  monthKey,
+  monthLabel,
+  progressByArea,
+  updateWork,
+} from "@/lib/work/store";
+
+const STATUS_ORDER: WorkStatus[] = ["planned", "doing", "done", "dropped"];
+
+const STATUS_CLASS: Record<WorkStatus, string> = {
+  planned: "bg-card hover:bg-accent",
+  doing: "bg-amber-100 text-amber-900 dark:bg-amber-950/50 dark:text-amber-200",
+  done: "bg-emerald-100 text-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200",
+  dropped: "bg-muted text-muted-foreground",
+};
+
+const AREA_ACCENT: Record<WorkArea, string> = {
+  onpage: "border-l-sky-500",
+  content: "border-l-violet-500",
+  technical: "border-l-orange-500",
+  offpage: "border-l-teal-500",
+  gmb: "border-l-rose-500",
+};
+
+export function WorkPlan() {
+  const { projectId } = useAppState();
+  const [tab, setTab] = React.useState<"plan" | "log">("plan");
+  const [adding, setAdding] = React.useState(false);
+  const [newKind, setNewKind] = React.useState(WORK_KINDS[0].key);
+  const [newTitle, setNewTitle] = React.useState("");
+  const [newSubject, setNewSubject] = React.useState("");
+  const [newMonth, setNewMonth] = React.useState(monthKey(new Date()));
+
+  const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  const items = useLiveQuery(() => (projectId ? listWork(projectId) : []), [projectId]) ?? [];
+
+  const months = React.useMemo(() => horizonMonths(3), []);
+  const progress = React.useMemo(() => progressByArea(items, AREA_ORDER), [items]);
+  const log = React.useMemo(() => doneLog(items), [items]);
+
+  // Anything planned for a month already past still needs to be visible, or it
+  // silently disappears from the plan while remaining undone.
+  const overdue = React.useMemo(
+    () => items.filter((i) => i.status !== "done" && i.status !== "dropped" && (i.plannedFor ?? "") < months[0]),
+    [items, months],
+  );
+
+  const submit = async () => {
+    if (!projectId) return;
+    await addWork({
+      projectId,
+      kind: newKind,
+      title: newTitle,
+      subjectValue: newSubject,
+      plannedFor: newMonth,
+    });
+    setNewTitle("");
+    setNewSubject("");
+    setAdding(false);
+  };
+
+  if (!projectId) {
+    return (
+      <FillView>
+        <EmptyState icon={ClipboardList} title="No project selected" description="Pick a client from the sidebar." />
+      </FillView>
+    );
+  }
+
+  const kindDef = WORK_KIND_BY_KEY.get(newKind);
+
+  return (
+    <FillView>
+      <PageHeader
+        title="Work Plan"
+        subtitle={
+          items.length
+            ? `${items.filter((i) => i.status !== "done" && i.status !== "dropped").length} open · ${log.length} completed${project?.name ? ` · ${project.name}` : ""}`
+            : "Plan the next three months, and keep a dated record of what you actually shipped"
+        }
+        actions={
+          <Button onClick={() => setAdding((v) => !v)}>
+            <Plus className="h-4 w-4" /> Add work
+          </Button>
+        }
+      />
+
+      {/* ---- Add form ---- */}
+      {adding && (
+        <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-4">
+          <div className="flex flex-col gap-1">
+            <label htmlFor="wp-kind" className="text-xs font-medium text-muted-foreground">
+              Type of work
+            </label>
+            <select
+              id="wp-kind"
+              value={newKind}
+              onChange={(e) => setNewKind(e.target.value)}
+              className="h-9 min-w-[15rem] rounded-md border bg-background px-2 text-sm"
+            >
+              {AREA_ORDER.map((area) => (
+                <optgroup key={area} label={AREA_LABEL[area]}>
+                  {WORK_KINDS.filter((k) => k.area === area).map((k) => (
+                    <option key={k.key} value={k.key}>
+                      {k.label}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </div>
+          {kindDef && kindDef.subject !== "site" && (
+            <div className="flex flex-col gap-1">
+              <label htmlFor="wp-subject" className="text-xs font-medium text-muted-foreground">
+                {kindDef.subject === "page" ? "Which page" : kindDef.subject === "keyword" ? "Which keyword" : "Which domain"}
+              </label>
+              <input
+                id="wp-subject"
+                value={newSubject}
+                onChange={(e) => setNewSubject(e.target.value)}
+                placeholder={kindDef.subject === "page" ? "/services/ceramic-coating" : ""}
+                className="h-9 w-64 rounded-md border bg-background px-2 text-sm"
+              />
+            </div>
+          )}
+          <div className="flex flex-col gap-1">
+            <label htmlFor="wp-title" className="text-xs font-medium text-muted-foreground">
+              Note (optional)
+            </label>
+            <input
+              id="wp-title"
+              value={newTitle}
+              onChange={(e) => setNewTitle(e.target.value)}
+              placeholder={kindDef?.label}
+              className="h-9 w-64 rounded-md border bg-background px-2 text-sm"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="wp-month" className="text-xs font-medium text-muted-foreground">
+              Do it in
+            </label>
+            <select
+              id="wp-month"
+              value={newMonth}
+              onChange={(e) => setNewMonth(e.target.value)}
+              className="h-9 rounded-md border bg-background px-2 text-sm"
+            >
+              {months.map((m) => (
+                <option key={m} value={m}>
+                  {monthLabel(m)}
+                </option>
+              ))}
+            </select>
+          </div>
+          <Button onClick={() => void submit()}>Add</Button>
+          <Button variant="outline" onClick={() => setAdding(false)}>
+            Cancel
+          </Button>
+        </div>
+      )}
+
+      {/* ---- Area progress ---- */}
+      {items.length > 0 && (
+        <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-5">
+          {progress.map((p) => {
+            const total = p.planned + p.doing + p.done;
+            return (
+              <div key={p.area} className={cn("rounded-lg border border-l-2 bg-card p-3", AREA_ACCENT[p.area])}>
+                <div className="text-xs font-medium text-muted-foreground">{AREA_LABEL[p.area]}</div>
+                <div className="mt-0.5 text-lg font-semibold tabular-nums">
+                  {p.done}
+                  <span className="text-sm font-normal text-muted-foreground">/{total || 0}</span>
+                </div>
+                <div className="text-[11px] text-muted-foreground">
+                  {p.doing > 0 ? `${p.doing} in progress` : p.planned > 0 ? `${p.planned} planned` : "nothing open"}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* ---- Tabs ---- */}
+      <div className="flex gap-1 border-b">
+        {(
+          [
+            { key: "plan", label: "Plan", icon: ListTodo },
+            { key: "log", label: `Log (${log.length})`, icon: CalendarCheck },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.key}
+            onClick={() => setTab(t.key)}
+            className={cn(
+              "-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm transition-colors",
+              tab === t.key
+                ? "border-primary font-medium text-foreground"
+                : "border-transparent text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <t.icon className="h-3.5 w-3.5" /> {t.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-auto scrollbar-thin">
+        {tab === "plan" ? (
+          items.length === 0 ? (
+            <EmptyState
+              icon={ClipboardList}
+              title="Nothing planned yet"
+              description="Add the work you owe this client over the next three months. On-page, content, technical, off-page and Google Business are all covered."
+            />
+          ) : (
+            <div className="flex flex-col gap-5 pt-4">
+              {overdue.length > 0 && (
+                <MonthGroup
+                  title="Earlier — still open"
+                  items={overdue}
+                  tone="overdue"
+                  onUpdate={updateWork}
+                  onDelete={deleteWork}
+                />
+              )}
+              {months.map((m) => (
+                <MonthGroup
+                  key={m}
+                  title={monthLabel(m)}
+                  items={items.filter(
+                    (i) => (i.plannedFor ?? "") === m && i.status !== "done" && i.status !== "dropped",
+                  )}
+                  onUpdate={updateWork}
+                  onDelete={deleteWork}
+                />
+              ))}
+            </div>
+          )
+        ) : log.length === 0 ? (
+          <EmptyState
+            icon={CalendarCheck}
+            title="Nothing completed yet"
+            description="Mark work done and it lands here with its date, so you can line it up against what the rankings did next."
+          />
+        ) : (
+          <div className="flex flex-col gap-3 pt-4">
+            <p className="text-xs text-muted-foreground">
+              Dates and observations here are entered by you. They are a record of your own work, not independent
+              proof — useful for spotting what actually moves these shops, and far better than memory, but pair them
+              with Search Console data before showing a client.
+            </p>
+            {log.map((i) => (
+              <LogRow key={i.id} item={i} onUpdate={updateWork} />
+            ))}
+          </div>
+        )}
+      </div>
+    </FillView>
+  );
+}
+
+function MonthGroup({
+  title,
+  items,
+  tone,
+  onUpdate,
+  onDelete,
+}: {
+  title: string;
+  items: WorkItem[];
+  tone?: "overdue";
+  onUpdate: (id: string, patch: Partial<WorkItem>) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
+}) {
+  return (
+    <section>
+      <h2
+        className={cn(
+          "mb-2 text-xs font-semibold uppercase tracking-wide",
+          tone === "overdue" ? "text-amber-600" : "text-muted-foreground",
+        )}
+      >
+        {title} <span className="font-normal tabular-nums">· {items.length}</span>
+      </h2>
+      {items.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Nothing planned.</p>
+      ) : (
+        <ul className="flex flex-col gap-1.5">
+          {items.map((i) => (
+            <PlanRow key={i.id} item={i} onUpdate={onUpdate} onDelete={onDelete} />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function PlanRow({
+  item,
+  onUpdate,
+  onDelete,
+}: {
+  item: WorkItem;
+  onUpdate: (id: string, patch: Partial<WorkItem>) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
+}) {
+  return (
+    <li className={cn("flex items-center gap-3 rounded-lg border border-l-2 bg-card px-3 py-2", AREA_ACCENT[item.area])}>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline gap-2">
+          <span className="truncate text-sm font-medium">{item.title}</span>
+          {item.title !== kindLabel(item.kind) && (
+            <span className="shrink-0 text-[11px] text-muted-foreground">{kindLabel(item.kind)}</span>
+          )}
+        </div>
+        {item.subjectValue && <div className="truncate text-xs text-muted-foreground">{item.subjectValue}</div>}
+      </div>
+      <div className="flex shrink-0 gap-1">
+        {STATUS_ORDER.map((s) => (
+          <button
+            key={s}
+            onClick={() => void onUpdate(item.id, { status: s })}
+            className={cn(
+              "rounded-md border px-2 py-1 text-[11px] transition-colors",
+              item.status === s ? STATUS_CLASS[s] : "bg-card text-muted-foreground hover:bg-accent",
+            )}
+          >
+            {STATUS_LABEL[s]}
+          </button>
+        ))}
+        <button
+          onClick={() => void onDelete(item.id)}
+          aria-label={`Delete ${item.title}`}
+          className="rounded-md border px-2 py-1 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </li>
+  );
+}
+
+function LogRow({
+  item,
+  onUpdate,
+}: {
+  item: WorkItem;
+  onUpdate: (id: string, patch: Partial<WorkItem>) => Promise<void>;
+}) {
+  const [observed, setObserved] = React.useState(item.observed ?? "");
+  const dirty = observed !== (item.observed ?? "");
+  return (
+    <div className={cn("rounded-lg border border-l-2 bg-card p-3", AREA_ACCENT[item.area])}>
+      <div className="flex flex-wrap items-baseline gap-2">
+        <span className="font-mono text-xs tabular-nums text-muted-foreground">{item.doneOn}</span>
+        <span className="text-sm font-medium">{item.title}</span>
+        <span className="text-[11px] text-muted-foreground">
+          {AREA_LABEL[item.area]}
+          {item.title !== kindLabel(item.kind) && ` · ${kindLabel(item.kind)}`}
+        </span>
+        {item.subjectValue && <span className="truncate text-xs text-muted-foreground">{item.subjectValue}</span>}
+      </div>
+      <div className="mt-2 flex items-end gap-2">
+        <div className="flex flex-1 flex-col gap-1">
+          <label htmlFor={`obs-${item.id}`} className="text-[11px] font-medium text-muted-foreground">
+            What changed after this
+          </label>
+          <input
+            id={`obs-${item.id}`}
+            value={observed}
+            onChange={(e) => setObserved(e.target.value)}
+            placeholder="e.g. moved 8 → 4 over two weeks, GMB calls up"
+            className="h-8 w-full rounded-md border bg-background px-2 text-sm"
+          />
+        </div>
+        {dirty && (
+          <Button size="sm" onClick={() => void onUpdate(item.id, { observed })}>
+            Save
+          </Button>
+        )}
+        <Button size="sm" variant="outline" onClick={() => void onUpdate(item.id, { status: "doing" })}>
+          Reopen
+        </Button>
+      </div>
+    </div>
+  );
+}
