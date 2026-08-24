@@ -3,9 +3,15 @@ import { Library } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
-import { addSourceFromDomain, QUICK_CATEGORIES } from "@/lib/backlinks/sourceFromDomain";
+import * as React from "react";
+import {
+  addSourceFromDomain,
+  customCategories,
+  normalizeCategoryName,
+  QUICK_CATEGORIES,
+} from "@/lib/backlinks/sourceFromDomain";
 import { deleteSource, setSourceActive } from "@/lib/backlinks/sources";
-import { categoryLabel, categoryShort, categoryTone } from "@/views/backlinks/SourceGapRow";
+import { CATEGORY_ORDER, categoryLabel, categoryShort, categoryTone } from "@/views/backlinks/SourceGapRow";
 import { cn } from "@/lib/utils";
 
 /**
@@ -39,6 +45,27 @@ export function AddToSourcesButton({
       (e) => e.domainKey.toLowerCase() === key || (e.aliases ?? []).some((a) => a.toLowerCase() === key),
     );
   }, [domainKey]);
+
+  // Custom categories live nowhere but the library, so this menu has to ask for
+  // them the way the Sources picker does. A hardcoded list here is what made
+  // "Cloud" reachable in one place and invisible in the other.
+  const customCats: string[] = useLiveQuery(() => customCategories(CATEGORY_ORDER), []) ?? [];
+  const [newCat, setNewCat] = React.useState("");
+
+  const options = React.useMemo(() => {
+    const quick = QUICK_CATEGORIES.map((c) => c.value as string);
+    // Every built-in, not just the curated few: an uncommon one should still be
+    // reachable, or the menu quietly caps what a domain is allowed to be.
+    const rest = (CATEGORY_ORDER as readonly string[]).filter((c) => !quick.includes(c));
+    return { builtin: [...quick, ...rest], custom: customCats };
+  }, [customCats]);
+
+  const apply = React.useCallback(
+    async (category: string) => {
+      await addSourceFromDomain({ domainKey, host, category, exampleUrl, exampleFrom: project?.name });
+    },
+    [domainKey, host, exampleUrl, project?.name],
+  );
 
   if (!domainKey) return null;
   const known = !!entry;
@@ -108,27 +135,74 @@ export function AddToSourcesButton({
               <div className="px-2 py-1 text-[11px] text-muted-foreground">Or change the category</div>
             </>
           )}
-          {QUICK_CATEGORIES.map((c) => (
+          {options.builtin.map((c) => (
             <DropdownMenu.Item
-              key={c.value}
-              onSelect={() =>
-                void addSourceFromDomain({
-                  domainKey,
-                  host,
-                  category: c.value,
-                  exampleUrl,
-                  exampleFrom: project?.name,
-                })
-              }
+              key={c}
+              onSelect={() => void apply(c)}
               className={cn(
                 "flex cursor-pointer items-center justify-between rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent",
-                entry?.category === c.value && "bg-accent",
+                entry?.category === c && "bg-accent",
               )}
             >
-              <span>{c.label}</span>
-              {entry?.category === c.value && <span className="text-[10px] uppercase tracking-wide">current</span>}
+              <span>{QUICK_CATEGORIES.find((q) => q.value === c)?.label ?? categoryLabel(c)}</span>
+              {entry?.category === c && <span className="text-[10px] uppercase tracking-wide">current</span>}
             </DropdownMenu.Item>
           ))}
+
+          {options.custom.length > 0 && (
+            <>
+              <DropdownMenu.Separator className="my-1 h-px bg-border" />
+              <div className="px-2 py-1 text-[10px] uppercase tracking-wide text-muted-foreground">Yours</div>
+              {options.custom.map((c) => (
+                <DropdownMenu.Item
+                  key={c}
+                  onSelect={() => void apply(c)}
+                  className={cn(
+                    "flex cursor-pointer items-center justify-between rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent",
+                    entry?.category === c && "bg-accent",
+                  )}
+                >
+                  <span>{c}</span>
+                  {entry?.category === c && <span className="text-[10px] uppercase tracking-wide">current</span>}
+                </DropdownMenu.Item>
+              ))}
+            </>
+          )}
+
+          <DropdownMenu.Separator className="my-1 h-px bg-border" />
+          {/* A plain div, not a menu item: an item would close the menu on the
+              first keystroke and Radix's typeahead would swallow the typing. */}
+          <div className="flex items-center gap-1 px-2 py-1.5" onKeyDown={(e) => e.stopPropagation()}>
+            <input
+              value={newCat}
+              onChange={(e) => setNewCat(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter") return;
+                e.preventDefault();
+                const n = normalizeCategoryName(newCat);
+                if (n) {
+                  void apply(n);
+                  setNewCat("");
+                }
+              }}
+              placeholder="New category…"
+              className="h-7 w-full rounded-md border bg-background px-2 text-xs"
+            />
+            <button
+              type="button"
+              disabled={!normalizeCategoryName(newCat)}
+              onClick={() => {
+                const n = normalizeCategoryName(newCat);
+                if (n) {
+                  void apply(n);
+                  setNewCat("");
+                }
+              }}
+              className="rounded-md border px-2 py-1 text-xs disabled:opacity-40"
+            >
+              Use
+            </button>
+          </div>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
