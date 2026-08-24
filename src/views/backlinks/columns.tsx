@@ -581,6 +581,28 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
     ),
   },
   {
+    /**
+     * Semrush's Authority Score, beside Ahrefs' DR.
+     *
+     * DR is fillable only from an Ahrefs export or a live Ahrefs check, so a
+     * project imported from Semrush + GSC showed an entirely blank strength
+     * column while its Authority Scores sat in the database, visible only by
+     * opening each domain's drawer one at a time. Not hidden by default for the
+     * same reason: on those projects it is the ONLY strength signal there is.
+     */
+    id: "as",
+    accessorKey: "bestAscore",
+    header: "AS",
+    size: 90,
+    filterFn: gte,
+    sortDescFirst: true,
+    meta: { label: "AS (Semrush)", align: "right", filterType: "number" } satisfies ColumnMetaRL,
+    cell: ({ getValue }) => {
+      const v = getValue() as number | undefined;
+      return v == null ? <span className="text-muted-foreground">—</span> : <span className="tabular-nums">{v}</span>;
+    },
+  },
+  {
     id: "domainTraffic",
     accessorKey: "domainTraffic",
     header: "Traffic",
