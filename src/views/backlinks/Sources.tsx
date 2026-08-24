@@ -46,11 +46,6 @@ type CategoryFilter = SourceCategory | "all";
 type StatusFilter = "all" | "present" | "missing";
 type AppliesFilter = "all" | "gmb" | "website";
 
-const CATEGORY_FILTERS: { key: CategoryFilter; label: string }[] = [
-  { key: "all", label: "All" },
-  ...CATEGORY_ORDER.map((c) => ({ key: c, label: CATEGORY_LABEL[c] })),
-];
-
 const STATUS_FILTERS: { key: StatusFilter; label: string }[] = [
   { key: "all", label: "All" },
   { key: "present", label: "Present" },
@@ -174,6 +169,16 @@ export function Sources({ projectId }: { projectId: string }) {
   const [newCategory, setNewCategory] = React.useState("");
   // Live-queried so a category invented here appears in the picker immediately.
   const customCats: string[] = useLiveQuery(() => customCategories(CATEGORY_ORDER), []) ?? [];
+
+  /** Built here, not at module scope: the custom ones are only known at runtime. */
+  const categoryFilters = React.useMemo(
+    () => [
+      { key: "all" as CategoryFilter, label: "All" },
+      ...CATEGORY_ORDER.map((c) => ({ key: c as CategoryFilter, label: CATEGORY_LABEL[c] })),
+      ...customCats.map((c) => ({ key: c as CategoryFilter, label: c })),
+    ],
+    [customCats],
+  );
   /** Chosen, but not yet backed by any source — so nothing else lists it. */
   const isPendingNewCategory =
     !!bulkCategory &&
@@ -277,7 +282,7 @@ export function Sources({ projectId }: { projectId: string }) {
 
   // Group filtered rows by category (in display order). computeGap already sorts
   // within, so preserving insertion order per group keeps that ordering.
-  const grouped = CATEGORY_ORDER.map((cat) => ({
+  const grouped = [...CATEGORY_ORDER, ...customCats].map((cat) => ({
     category: cat,
     rows: filtered.filter((r) => hasCategory(r.entry, cat)),
   })).filter((g) => g.rows.length > 0);
@@ -435,7 +440,7 @@ export function Sources({ projectId }: { projectId: string }) {
       {/* Filters */}
       <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          {CATEGORY_FILTERS.map((f) => (
+          {categoryFilters.map((f) => (
             <Chip key={f.key} active={category === f.key} onClick={() => setCategory(f.key)}>
               {f.label}
             </Chip>
@@ -471,7 +476,7 @@ export function Sources({ projectId }: { projectId: string }) {
           {grouped.map((g) => (
             <div key={g.category} className="overflow-hidden rounded-xl border bg-card shadow-soft">
               <div className="flex items-center justify-between border-b bg-muted/40 px-4 py-2">
-                <h3 className="text-sm font-semibold">{CATEGORY_LABEL[g.category]}</h3>
+                <h3 className="text-sm font-semibold">{categoryLabel(g.category)}</h3>
                 <span className="text-xs text-muted-foreground">
                   {g.rows.filter((r) => r.present).length}/{g.rows.length} present
                 </span>

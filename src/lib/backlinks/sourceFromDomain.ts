@@ -73,11 +73,28 @@ export async function addSourceFromDomain(input: AddFromDomainInput): Promise<st
   const key = input.domainKey.toLowerCase();
   const existing = (await db.sourceLibrary.toArray()).find((e) => e.domainKey.toLowerCase() === key);
 
+  /**
+   * The primary is set ONCE, when the source first enters the library.
+   *
+   * Overwriting it here looked harmless and was not: bulkAddSources routes
+   * through this function, so re-pasting a list under a different category would
+   * silently rewrite the primary of every domain already in the library — and the
+   * primary is what a thousand Domains rows display. A later category becomes an
+   * ADDITIONAL one instead, which is the same rule the menu follows.
+   */
+  const alreadyHas = existing ? [existing.category, ...(existing.alsoCategories ?? [])] : [];
+  const extras = existing
+    ? alreadyHas.includes(input.category)
+      ? (existing.alsoCategories ?? [])
+      : [...(existing.alsoCategories ?? []), input.category]
+    : undefined;
+
   const payload: Omit<SourceLibraryEntry, "id" | "createdAt" | "updatedAt"> = {
     domainKey: key,
     aliases: existing?.aliases,
     name: existing?.name || input.host,
-    category: input.category,
+    category: existing ? existing.category : input.category,
+    alsoCategories: extras,
     appliesTo: existing?.appliesTo ?? "website",
     industryTags: existing?.industryTags ?? ["universal"],
     priority: existing?.priority ?? "recommended",
