@@ -9,6 +9,7 @@ import {
   customCategories,
   normalizeCategoryName,
   QUICK_CATEGORIES,
+  toggleSourceCategory,
 } from "@/lib/backlinks/sourceFromDomain";
 import { deleteSource, setSourceActive } from "@/lib/backlinks/sources";
 import { CATEGORY_ORDER, categoryLabel, categoryShort, categoryTone } from "@/views/backlinks/SourceGapRow";
@@ -62,9 +63,17 @@ export function AddToSourcesButton({
 
   const apply = React.useCallback(
     async (category: string) => {
-      await addSourceFromDomain({ domainKey, host, category, exampleUrl, exampleFrom: project?.name });
+      // Not yet in the library: this click sets the primary, which is what the
+      // Domains row will show from now on. Already in it: the click adds or
+      // removes an ADDITIONAL category and leaves the primary alone, so the row
+      // never changes meaning behind the operator's back.
+      if (!entry) {
+        await addSourceFromDomain({ domainKey, host, category, exampleUrl, exampleFrom: project?.name });
+        return;
+      }
+      await toggleSourceCategory(domainKey, category);
     },
-    [domainKey, host, exampleUrl, project?.name],
+    [entry, domainKey, host, exampleUrl, project?.name],
   );
 
   if (!domainKey) return null;
@@ -107,7 +116,7 @@ export function AddToSourcesButton({
           className="z-50 min-w-[16rem] rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
         >
           <div className="px-2 py-1.5 text-[11px] leading-snug text-muted-foreground">
-            {known ? "Change the category" : "What kind of source is this?"}
+            {known ? "Add or remove categories — the row keeps showing the primary" : "What kind of source is this?"}
             {exampleUrl && !entry?.exampleUrl && (
               <span className="mt-0.5 block truncate text-foreground">Example: {exampleUrl}</span>
             )}
@@ -132,7 +141,7 @@ export function AddToSourcesButton({
                 Remove from library — all clients
               </DropdownMenu.Item>
               <DropdownMenu.Separator className="my-1 h-px bg-border" />
-              <div className="px-2 py-1 text-[11px] text-muted-foreground">Or change the category</div>
+              <div className="px-2 py-1 text-[11px] text-muted-foreground">Also list it under</div>
             </>
           )}
           {options.builtin.map((c) => (
@@ -145,7 +154,7 @@ export function AddToSourcesButton({
               )}
             >
               <span>{QUICK_CATEGORIES.find((q) => q.value === c)?.label ?? categoryLabel(c)}</span>
-              {entry?.category === c && <span className="text-[10px] uppercase tracking-wide">current</span>}
+              <CategoryMark entry={entry} cat={c} />
             </DropdownMenu.Item>
           ))}
 
@@ -163,7 +172,7 @@ export function AddToSourcesButton({
                   )}
                 >
                   <span>{c}</span>
-                  {entry?.category === c && <span className="text-[10px] uppercase tracking-wide">current</span>}
+                  <CategoryMark entry={entry} cat={c} />
                 </DropdownMenu.Item>
               ))}
             </>
@@ -207,4 +216,33 @@ export function AddToSourcesButton({
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
   );
+}
+
+/**
+ * Shows whether a category is the primary, an extra, or unassigned.
+ *
+ * The distinction has to be visible: with several categories on one source,
+ * "which one does the Domains row show" is the question the operator will
+ * actually be asking, and a row of identical ticks could not answer it.
+ */
+function CategoryMark({ entry, cat }: { entry?: { category: string; alsoCategories?: string[] }; cat: string }) {
+  if (!entry) return null;
+  if (entry.category === cat) {
+    return (
+      <span
+        className="text-[10px] uppercase tracking-wide text-primary"
+        title="Primary — this is what the Domains row shows. Remove the source and re-add it to change which."
+      >
+        primary
+      </span>
+    );
+  }
+  if ((entry.alsoCategories ?? []).includes(cat)) {
+    return (
+      <span className="text-[10px] uppercase tracking-wide text-muted-foreground" title="Also listed here. Click to remove.">
+        added
+      </span>
+    );
+  }
+  return null;
 }

@@ -173,7 +173,13 @@ export async function customCategories(builtins: readonly string[]): Promise<str
   const known = new Set(builtins);
   const seen = new Set<string>();
   for (const e of await db.sourceLibrary.toArray()) {
-    if (e.category && !known.has(e.category)) seen.add(e.category);
+    // Every assigned category, not just the primary: one used only as a
+    // secondary is still a category the operator invented, and leaving it out
+    // would drop it from every picker the moment it stopped being anyone's
+    // first choice.
+    for (const c of [e.category, ...(e.alsoCategories ?? [])]) {
+      if (c && !known.has(c)) seen.add(c);
+    }
   }
   return [...seen].sort((a, b) => a.localeCompare(b));
 }
@@ -183,4 +189,35 @@ export function normalizeCategoryName(raw: string): string | null {
   const t = raw.trim().replace(/\s+/g, " ");
   if (t.length < 2 || t.length > 40) return null;
   return t;
+}
+
+/** Primary first, then extras — the order they are listed in. */
+export function allCategories(e: { category: string; alsoCategories?: string[] }): string[] {
+  return [e.category, ...(e.alsoCategories ?? []).filter((c) => c !== e.category)];
+}
+
+export function hasCategory(e: { category: string; alsoCategories?: string[] }, cat: string): boolean {
+  return allCategories(e).includes(cat);
+}
+
+/**
+ * Add or remove one category on a source, leaving the primary alone.
+ *
+ * The primary is deliberately immovable here. It is what the Domains row shows,
+ * and letting a click in a multi-select menu silently change what a thousand
+ * table rows display is exactly the kind of surprise that makes people stop
+ * trusting a control. Removing the source and re-adding it is the way to change
+ * it — explicit, and hard to do by accident.
+ */
+export async function toggleSourceCategory(domainKey: string, category: string): Promise<"added" | "removed" | "primary"> {
+  const key = domainKey.toLowerCase();
+  const entry = (await db.sourceLibrary.toArray()).find((e) => e.domainKey.toLowerCase() === key);
+  if (!entry) return "primary";
+  if (entry.category === category) return "primary";
+
+  const also = entry.alsoCategories ?? [];
+  const has = also.includes(category);
+  const next = has ? also.filter((c) => c !== category) : [...also, category];
+  await db.sourceLibrary.put({ ...entry, alsoCategories: next, updatedAt: Date.now() });
+  return has ? "removed" : "added";
 }

@@ -11,7 +11,13 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { bulkAddSources, parseHostList, customCategories, normalizeCategoryName } from "@/lib/backlinks/sourceFromDomain";
+import {
+  bulkAddSources,
+  parseHostList,
+  customCategories,
+  hasCategory,
+  normalizeCategoryName,
+} from "@/lib/backlinks/sourceFromDomain";
 import { Plus } from "lucide-react";
 import { downloadCsv } from "@/lib/export";
 import { db } from "@/lib/db";
@@ -259,7 +265,7 @@ export function Sources({ projectId }: { projectId: string }) {
 
   // Apply filters.
   const filtered = rows.filter((r) => {
-    if (category !== "all" && r.entry.category !== category) return false;
+    if (category !== "all" && !hasCategory(r.entry, category)) return false;
     if (status === "present" && !r.present) return false;
     if (status === "missing" && r.present) return false;
     if (applies === "gmb" && !(r.entry.appliesTo === "gmb" || r.entry.appliesTo === "both"))
@@ -273,7 +279,7 @@ export function Sources({ projectId }: { projectId: string }) {
   // within, so preserving insertion order per group keeps that ordering.
   const grouped = CATEGORY_ORDER.map((cat) => ({
     category: cat,
-    rows: filtered.filter((r) => r.entry.category === cat),
+    rows: filtered.filter((r) => hasCategory(r.entry, cat)),
   })).filter((g) => g.rows.length > 0);
 
   return (

@@ -121,7 +121,19 @@ export interface SourceLibraryEntry {
   domainKey: string; // primary registrable domain used to match imported data (e.g. "yelp.com")
   aliases?: string[]; // other registrable domains that count as the SAME source (e.g. yp.com ↔ yellowpages.com)
   name: string; // "Yelp"
+  /**
+   * The PRIMARY category — the one chosen first, and the only one the Domains
+   * row shows.
+   *
+   * A source can be several things at once (a PDF host that also takes profile
+   * links), but a table cell can only show one, and a cell whose meaning shifted
+   * would be worse than one that is merely incomplete. So this stays stable:
+   * changing it means removing the source and re-adding it under the category
+   * you want to see.
+   */
   category: SourceCategory;
+  /** Additional categories. The source is listed under each of these too. */
+  alsoCategories?: string[];
   appliesTo: SourceAppliesTo;
   industryTags: string[]; // ["universal"] or ["window-tint", "automotive", …]
   priority: SourcePriority;
