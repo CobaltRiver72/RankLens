@@ -103,6 +103,29 @@ export function createCompanionMount({ token, stateDir, sendJson }) {
     return handlePromise;
   }
 
+  /**
+   * Start the companion import at boot instead of on the first request.
+   *
+   * Lazy loading still governs failure — this returns the same promise
+   * getHandle() does, so a broken provider surfaces as a 503 on these routes
+   * rather than stopping the app booting, which is why it was lazy. What it
+   * should not also do is charge the FIRST user for the module load: the browser
+   * probes /v1/health with a timeout, and on shared hosting a cold import of
+   * every provider overruns it, so the verify bar reports "Companion did not
+   * respond" and hides its controls on a companion that is merely still loading.
+   *
+   * Never throws. A rejection here must not take down the app that called it.
+   */
+  function warm() {
+    try {
+      getHandle().catch((err) => {
+        console.warn("[ranklens] companion failed to preload:", err?.message ?? err);
+      });
+    } catch (err) {
+      console.warn("[ranklens] companion preload could not start:", err?.message ?? err);
+    }
+  }
+
   /** @returns {Promise<boolean>} true when handled. */
   async function handle(req, res, pathname, search) {
     if (!pathname.startsWith(`${PREFIX}/`)) return false;
