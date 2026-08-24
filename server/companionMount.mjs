@@ -132,7 +132,7 @@ export function createCompanionMount({ token, stateDir, sendJson }) {
     return true;
   }
 
-  return { handle, spend, PREFIX };
+  return { handle, warm, spend, PREFIX };
 }
 
 function readJson(req) {

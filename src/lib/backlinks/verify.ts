@@ -137,6 +137,17 @@ export interface CompanionStatus {
  * alone is NOT proof the token works. Never throws — callers use this to decide
  * whether to offer verification at all.
  */
+/**
+ * How long to wait for the health probe.
+ *
+ * Was 3s, which is generous for a warm loopback companion and far too tight for
+ * a cold one behind the hosted proxy, where the first request pays for importing
+ * every provider module. That timeout turned "still starting up" into "Companion
+ * did not respond", and the verify bar hides its controls on that — so an
+ * available companion looked broken until something else happened to wake it.
+ */
+const HEALTH_TIMEOUT_MS = 10000;
+
 export async function checkCompanion(): Promise<CompanionStatus> {
   const { companionUrl } = getVerifyConfig();
   const token = getCompanionToken();
@@ -146,7 +157,7 @@ export async function checkCompanion(): Promise<CompanionStatus> {
   const proxied = isProxiedCompanion(companionUrl);
   const hasToken = !!token || proxied;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3000);
+  const timer = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
   try {
     const resp = await fetch(companionUrl.replace(/\/+$/, "") + "/v1/health", {
       method: "GET",

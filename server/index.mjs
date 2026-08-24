@@ -355,6 +355,9 @@ async function main() {
     console.log(`[ranklens] dist dir   ${DIST}`);
     console.log(`[ranklens] public url ${PUBLIC_BASE_URL || "(unset)"}`);
     if (process.env.RANKLENS_VAULT_READONLY === "1") console.log("[ranklens] VAULT IS READ-ONLY");
+    // After listening, so a slow provider import delays nobody's first page load
+    // — it only means the companion is ready before anyone asks it anything.
+    companion.warm();
   });
 }
 

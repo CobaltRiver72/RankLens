@@ -520,11 +520,19 @@ export function AllLinks({ projectId }: { projectId: string }) {
   }, [data]);
   const columns = React.useMemo(() => buildLinkColumns(pageLinkCount), [pageLinkCount]);
 
-  // Crawler-only followed links (found by Ahrefs/Semrush/Mangools, absent from
-  // GSC) — the bucket index verification can upgrade to crawler-(not-)indexed.
+  /**
+   * Crawler-only followed links (found by Ahrefs/Semrush/Mangools, absent from
+   * GSC) — the bucket index verification can upgrade to crawler-(not-)indexed.
+   *
+   * Derived from cleanLinks, NOT from `all`. Quarantined domains were already
+   * hidden from the table but were still inside the paid check's scope, so every
+   * index query on a link farm was real money spent to learn something about a
+   * domain already judged worthless. Whether a link is worth checking and whether
+   * it is worth showing are the same question here.
+   */
   const crawlerOnly = React.useMemo(
-    () => all.filter((e) => e.gsc === "none" && (e.inAhrefs || e.inSemrush || e.inMangools) && !e.nofollow),
-    [all],
+    () => cleanLinks.filter((e) => e.gsc === "none" && (e.inAhrefs || e.inSemrush || e.inMangools) && !e.nofollow),
+    [cleanLinks],
   );
 
   /**
