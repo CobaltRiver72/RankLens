@@ -8,10 +8,11 @@
 
 import * as React from "react";
 import * as Tabs from "@radix-ui/react-tabs";
-import { Link2, Upload, ShieldCheck, FileText } from "lucide-react";
+import { Link2, Upload, ShieldCheck, FileText, RefreshCw, Loader2 } from "lucide-react";
 import { useAppState } from "@/store/appState";
 import { useBacklinkImports } from "@/lib/useBacklinks";
 import { loadSampleBacklinks } from "@/lib/backlinks/sampleData";
+import { recomputeBacklinks } from "@/lib/backlinks/importer";
 import { FillView } from "@/components/ViewContainer";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
@@ -75,6 +76,17 @@ export function Backlinks() {
     }
   }
 
+  const [rebuilding, setRebuilding] = React.useState(false);
+  async function rebuild() {
+    if (!projectId) return;
+    setRebuilding(true);
+    try {
+      await recomputeBacklinks(projectId);
+    } finally {
+      setRebuilding(false);
+    }
+  }
+
   return (
     <FillView>
       <PageHeader
@@ -91,6 +103,15 @@ export function Backlinks() {
                 onClick={() => setVerifyOpen(true)}
               >
                 <ShieldCheck className="h-4 w-4" />
+              </Button>
+              {/* Rebuild the derived layer from the raw rows already imported.
+                  Reconciliation runs on import, verify and manual add, so a fix
+                  to HOW rows are matched — the kind that changes what a domain
+                  groups with — could otherwise only reach a project by
+                  re-importing everything. Reads no API and costs nothing: the
+                  raw rows are the record, the entities are just a view of them. */}
+              <Button variant="outline" onClick={rebuild} disabled={rebuilding} title="Re-match imported rows into domains and links">
+                {rebuilding ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />} Rebuild
               </Button>
               <Button variant="outline" onClick={() => setReportOpen(true)}>
                 <FileText className="h-4 w-4" /> Report

@@ -437,9 +437,28 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
     }
   }
 
-  // Tier 4: crawler/GSC-absent entities promoted to domain-level GSC presence.
+  /**
+   * Tier 4: crawler/GSC-absent entities promoted to domain-level GSC presence.
+   *
+   * Matched on regDomain as well as domainKey, because on a PRIVATE-SUFFIX
+   * platform the two tools name the same fact differently and the exact-key test
+   * silently misses it. GSC's top-linking-sites reports the ICANN registrable
+   * domain — "webflow.io" — while a crawler reports the actual site,
+   * "somesite.webflow.io", which keeps its private suffix and is therefore a
+   * different domainKey. The result was a webflow.io row carrying GSC's link
+   * count and no URLs, sitting beside subdomain rows carrying URLs and no GSC
+   * presence: one relationship split across two rows, neither of them complete.
+   *
+   * For an ordinary domain this already worked — GSC's example.com and a
+   * crawler's blog.example.com both key to example.com — so this restores the
+   * intended behaviour for platforms rather than inventing a new inference. It
+   * stays tier 4, the weakest, because "GSC saw this platform" is genuinely
+   * weaker evidence than "GSC saw this page".
+   */
   for (const acc of byIdentity.values()) {
-    if (acc.gsc === "none" && acc.sourceDomainKey && gscDomains.has(acc.sourceDomainKey)) {
+    if (acc.gsc !== "none" || !acc.sourceDomainKey) continue;
+    const reg = regDomainByKey.get(acc.sourceDomainKey);
+    if (gscDomains.has(acc.sourceDomainKey) || (reg && gscDomains.has(reg))) {
       acc.gsc = "domain";
       setTier(acc, 4);
     }
