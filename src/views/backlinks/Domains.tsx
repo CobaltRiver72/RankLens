@@ -4,6 +4,7 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
+import { cn } from "@/lib/utils";
 import { useLiveQuery } from "dexie-react-hooks";
 import { verdictMap } from "@/lib/backlinks/verdict";
 import { Loader2, Gauge, TrendingUp } from "lucide-react";
@@ -80,12 +81,41 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
     }
   }
 
+  /**
+   * How much of the list to pay for.
+   *
+   *   new      — only hosts no live check covers. The default, because every
+   *              other mode spends more.
+   *   noImport — also skip hosts that already carry an imported figure. Cheapest,
+   *              and the trade is explicit: an imported number's recency is
+   *              unknown and it is not proof anything was checked.
+   *   force    — re-check everything, ignoring the cache entirely.
+   */
+  const [mode, setMode] = React.useState<"new" | "noImport" | "force">("new");
+
+  const optsFor = React.useCallback(
+    (m: "new" | "noImport" | "force") => ({ force: m === "force", skipImported: m === "noImport" }),
+    [],
+  );
+
   async function onStartTraffic() {
     setTrafficPhase("estimating");
     setTrafficError("");
     try {
-      setEstimate(await estimateDomainTraffic(projectId, domains));
+      // Estimated with the CURRENT mode; changing mode in the confirm panel
+      // re-estimates, so the number shown is always the number that will be spent.
+      setEstimate(await estimateDomainTraffic(projectId, domains, optsFor(mode)));
       setTrafficPhase("confirm");
+    } catch (e) {
+      setTrafficError(e instanceof Error ? e.message : String(e));
+      setTrafficPhase("error");
+    }
+  }
+
+  async function reEstimate(next: "new" | "noImport" | "force") {
+    setMode(next);
+    try {
+      setEstimate(await estimateDomainTraffic(projectId, domains, optsFor(next)));
     } catch (e) {
       setTrafficError(e instanceof Error ? e.message : String(e));
       setTrafficPhase("error");
@@ -97,10 +127,15 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
     setPct(0);
     setMsg("");
     try {
-      const res = await runDomainTraffic(projectId, domains, (p, m) => {
-        setPct(p);
-        setMsg(m);
-      });
+      const res = await runDomainTraffic(
+        projectId,
+        domains,
+        (p, m) => {
+          setPct(p);
+          setMsg(m);
+        },
+        optsFor(mode),
+      );
       setTrafficResult(res);
       setTrafficPhase("done");
     } catch (e) {
@@ -150,19 +185,52 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
       )}
 
       {trafficPhase === "confirm" && estimate && (
-        <div className="flex items-center justify-between gap-3 rounded-md border bg-muted/30 px-3 py-2">
-          <span className="min-w-0 text-xs text-muted-foreground">
-            {estimate.toCheck} domain{estimate.toCheck === 1 ? "" : "s"} to check · {estimate.estUnits} Ahrefs
-            units
-            {estimate.cachedFresh > 0 ? ` · ${reuseNote(estimate.cachedFresh, estimate.unitsSaved)}` : ""}
-          </span>
-          <div className="flex shrink-0 items-center gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setTrafficPhase("idle")}>
-              Cancel
-            </Button>
-            <Button size="sm" onClick={() => void onRunTraffic()} disabled={estimate.toCheck === 0}>
-              <TrendingUp className="h-4 w-4" /> Run check
-            </Button>
+        <div className="space-y-2 rounded-md border bg-muted/30 px-3 py-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { key: "new" as const, label: "Only never checked", hint: "Skip any host a live check already covers, in any project or from the Marketplace." },
+                { key: "noImport" as const, label: "Also skip imported figures", hint: "Additionally skip hosts that already have a traffic number from a report. Cheapest — but an imported number's age is unknown and it is not proof of a check." },
+                { key: "force" as const, label: "Force re-check all", hint: "Ignore the cache and pay for every host again." },
+              ]
+            ).map((o) => (
+              <button
+                key={o.key}
+                onClick={() => void reEstimate(o.key)}
+                title={o.hint}
+                className={cn(
+                  "rounded-md border px-2 py-1 text-xs transition-colors",
+                  mode === o.key ? "border-primary bg-primary/10 font-medium text-primary" : "bg-card hover:bg-accent",
+                )}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <span className="min-w-0 text-xs text-muted-foreground">
+              <span className="font-medium text-foreground">
+                {estimate.toCheck} domain{estimate.toCheck === 1 ? "" : "s"}
+              </span>{" "}
+              to check · {estimate.estUnits} Ahrefs units
+              {estimate.cachedFresh > 0 ? ` · ${reuseNote(estimate.cachedFresh, estimate.unitsSaved)}` : ""}
+              {mode !== "force" && estimate.importOnly > 0 && (
+                <>
+                  {" · "}
+                  <span className={mode === "noImport" ? "text-emerald-700" : "text-amber-700"}>
+                    {estimate.importOnly} {mode === "noImport" ? "skipped — imported figure only" : "have an imported figure only"}
+                  </span>
+                </>
+              )}
+            </span>
+            <div className="flex shrink-0 items-center gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setTrafficPhase("idle")}>
+                Cancel
+              </Button>
+              <Button size="sm" onClick={() => void onRunTraffic()} disabled={estimate.toCheck === 0}>
+                <TrendingUp className="h-4 w-4" /> Run check
+              </Button>
+            </div>
           </div>
         </div>
       )}

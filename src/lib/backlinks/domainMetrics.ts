@@ -172,8 +172,15 @@ async function candidates(
   domains: readonly DomainEntity[],
   kind: MetricKind,
   force: boolean,
-): Promise<{ items: MetricCandidate[]; reused: number }> {
+  skipImported = false,
+): Promise<{ items: MetricCandidate[]; reused: number; importOnly: number }> {
   const wanted = new Map<string, MetricCandidate>();
+  // host → does this host already carry an IMPORTED figure for this metric?
+  // Tracked apart from the live cache because the two are different claims: a
+  // live row is proof a check was paid for, an imported one is a number of
+  // unknown recency from a report. Only an explicit opt-in lets the second
+  // suppress a spend.
+  const imported = new Map<string, boolean>();
   for (const d of domains) {
     // displayHost is the exact host ("money.mymotherlode.com"); domainKey is the
     // registrable roll-up. The host is what Ahrefs was asked about and what the
@@ -181,16 +188,23 @@ async function candidates(
     const host = metricsHost(d.displayHost || d.domainKey);
     if (!host) continue;
     if (!wanted.has(host)) wanted.set(host, { id: host, domain: host, domainKey: d.domainKey, host });
+    if (kind === "traffic" ? d.domainTraffic != null : d.bestDomainRating != null) imported.set(host, true);
   }
   const all = [...wanted.values()];
-  if (force) return { items: all, reused: 0 };
+  if (force) return { items: all, reused: 0, importOnly: 0 };
 
   // GLOBAL read — no projectId filter. This is the whole point: a check is a
   // fact about a host, not about a client.
   const cache = await readMetricsCache(wanted.keys());
   const now = Date.now();
-  const items = all.filter((c) => !isLiveFresh(cache.get(cacheKey(c.host, kind)), now));
-  return { items, reused: all.length - items.length };
+  const notLive = all.filter((c) => !isLiveFresh(cache.get(cacheKey(c.host, kind)), now));
+  const reused = all.length - notLive.length;
+
+  // Of what no live check covers, how many already carry an imported number —
+  // the set the caller may additionally choose to skip.
+  const importOnly = notLive.filter((c) => imported.get(c.host)).length;
+  const items = skipImported ? notLive.filter((c) => !imported.get(c.host)) : notLive;
+  return { items, reused, importOnly };
 }
 
 async function writeResults(
@@ -263,10 +277,10 @@ export async function checkDomainRatingFree(
   projectId: string,
   domains: DomainEntity[],
   onProgress?: ProgressFn,
-  opts: { force?: boolean } = {},
+  opts: { force?: boolean; skipImported?: boolean } = {},
 ): Promise<DomainMetricsRunResult> {
   const apiKey = requireApiKey();
-  const { items, reused } = await candidates(domains, "dr-free", !!opts.force);
+  const { items, reused } = await candidates(domains, "dr-free", !!opts.force, !!opts.skipImported);
   const unitsSaved = reused * unitsFor("dr-free");
   if (items.length === 0) return { checked: 0, errors: 0, reused, unitsSaved, vendorsSynced: 0 };
 
@@ -289,21 +303,29 @@ export interface TrafficEstimate {
   estUnits: number;
   /** What those cache hits are worth, so the confirm dialog can show the saving in the same units it charges in. */
   unitsSaved: number;
+  /**
+   * Of the domains no live check covers, how many already carry an IMPORTED
+   * figure. Reported so the operator can choose to skip them too; never skipped
+   * by default, because an imported number is not evidence a check was paid for
+   * and its recency is unknown.
+   */
+  importOnly: number;
 }
 
 /** PAID — estimate before running (10 units/domain, drawn from the shared monthly pool). */
 export async function estimateDomainTraffic(
   projectId: string,
   domains: DomainEntity[],
-  opts: { force?: boolean } = {},
+  opts: { force?: boolean; skipImported?: boolean } = {},
 ): Promise<TrafficEstimate> {
   void projectId; // kept for call-site symmetry; freshness is global, not per-project
   requireApiKey();
-  const { items, reused } = await candidates(domains, "traffic", !!opts.force);
+  const { items, reused, importOnly } = await candidates(domains, "traffic", !!opts.force, !!opts.skipImported);
   return {
     uniqueDomains: domains.length,
     toCheck: items.length,
     cachedFresh: reused,
+    importOnly,
     estUnits: items.length * UNITS_PER_TRAFFIC_CALL,
     unitsSaved: reused * UNITS_PER_TRAFFIC_CALL,
   };
@@ -314,10 +336,10 @@ export async function runDomainTraffic(
   projectId: string,
   domains: DomainEntity[],
   onProgress?: ProgressFn,
-  opts: { force?: boolean } = {},
+  opts: { force?: boolean; skipImported?: boolean } = {},
 ): Promise<DomainMetricsRunResult> {
   const apiKey = requireApiKey();
-  const { items, reused } = await candidates(domains, "traffic", !!opts.force);
+  const { items, reused } = await candidates(domains, "traffic", !!opts.force, !!opts.skipImported);
   const unitsSaved = reused * unitsFor("traffic");
   if (items.length === 0) return { checked: 0, errors: 0, reused, unitsSaved, vendorsSynced: 0 };
 
