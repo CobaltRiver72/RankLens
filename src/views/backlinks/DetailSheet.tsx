@@ -28,6 +28,7 @@ import {
   UNITS_PER_TRAFFIC_CALL,
 } from "@/lib/backlinks/domainMetrics";
 import { useAppState } from "@/store/appState";
+import { AddDomainWorkButton } from "@/components/AddDomainWorkButton";
 import { cn, fmtInt } from "@/lib/utils";
 
 /** A labelled field row (label left, value right). */
@@ -573,8 +574,15 @@ function LiveAhrefsSection({ domain }: { domain: DomainEntity }) {
 
 /** Body for a referring domain + the links under it. */
 function DomainDetail({ domain, links }: { domain: DomainEntity; links: LinkEntity[] }) {
+  const host = domain.displayHost || domain.domainKey;
   return (
     <>
+      {/* Sending a domain somewhere actionable was the missing step: the links
+          table could queue a URL, but "claim this listing" had nowhere to go. */}
+      <div className="flex items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2">
+        <span className="text-xs text-muted-foreground">Track work for this domain</span>
+        <AddDomainWorkButton host={host} />
+      </div>
       <LiveAhrefsSection domain={domain} />
 
       <Section title="Presence">

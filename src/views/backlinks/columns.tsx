@@ -14,6 +14,7 @@ import { BUCKET_LABEL } from "@/lib/backlinks/copy";
 import { classifyLinkKind, LINK_KIND_LABEL, linkToolCount, relLabel } from "@/lib/backlinks/linkType";
 import { ClassificationBadge, DomainRatingCell, RelBadge, ToolChips, VerificationBadge } from "./badges";
 import { QueueButton } from "./QueueButton";
+import { AddDomainWorkButton } from "@/components/AddDomainWorkButton";
 import { Badge } from "@/components/ui/badge";
 import { fmtInt } from "@/lib/utils";
 
@@ -579,6 +580,20 @@ export const domainColumns: ColumnDef<DomainEntity, unknown>[] = [
     meta: { label: "Classification", filterType: "text" } satisfies ColumnMetaRL,
     cell: ({ row }) => (
       <ClassificationBadge bucket={row.original.bucket} gsc={row.original.inGsc ? "domain" : "none"} />
+    ),
+  },
+  {
+    // Always-on trailing column, mirroring the links table's "queue" column —
+    // no meta.label so it stays out of the Columns menu.
+    id: "plan",
+    header: "",
+    size: 76,
+    enableSorting: false,
+    meta: { align: "right" } satisfies ColumnMetaRL,
+    cell: ({ row }) => (
+      <div className="flex justify-end">
+        <AddDomainWorkButton host={row.original.displayHost || row.original.domainKey} compact />
+      </div>
     ),
   },
 ];
