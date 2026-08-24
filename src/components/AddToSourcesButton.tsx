@@ -112,8 +112,18 @@ export function AddToSourcesButton({
         <DropdownMenu.Content
           align="end"
           sideOffset={6}
+          collisionPadding={12}
           onClick={(e) => e.stopPropagation()}
-          className="z-50 min-w-[16rem] rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
+          /**
+           * The list grew past the viewport once custom categories arrived, and
+           * with no height cap the options below the fold were simply
+           * unreachable. Radix measures the space it actually has and publishes
+           * it as --radix-dropdown-menu-content-available-height, so the panel is
+           * bounded by that rather than by a guessed pixel value that would be
+           * wrong on a short window.
+           */
+          style={{ maxHeight: "var(--radix-dropdown-menu-content-available-height)" }}
+          className="z-50 flex min-w-[16rem] flex-col overflow-hidden rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
         >
           <div className="px-2 py-1.5 text-[11px] leading-snug text-muted-foreground">
             {known ? "Add or remove categories — the row keeps showing the primary" : "What kind of source is this?"}
@@ -144,6 +154,7 @@ export function AddToSourcesButton({
               <div className="px-2 py-1 text-[11px] text-muted-foreground">Also list it under</div>
             </>
           )}
+          <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin">
           {options.builtin.map((c) => (
             <DropdownMenu.Item
               key={c}
@@ -178,10 +189,14 @@ export function AddToSourcesButton({
             </>
           )}
 
-          <DropdownMenu.Separator className="my-1 h-px bg-border" />
+          </div>
+
+          <DropdownMenu.Separator className="my-1 h-px shrink-0 bg-border" />
           {/* A plain div, not a menu item: an item would close the menu on the
-              first keystroke and Radix's typeahead would swallow the typing. */}
-          <div className="flex items-center gap-1 px-2 py-1.5" onKeyDown={(e) => e.stopPropagation()}>
+              first keystroke and Radix's typeahead would swallow the typing.
+              Outside the scroll area so naming a new category never requires
+              scrolling past a long list to reach it. */}
+          <div className="flex shrink-0 items-center gap-1 px-2 py-1.5" onKeyDown={(e) => e.stopPropagation()}>
             <input
               value={newCat}
               onChange={(e) => setNewCat(e.target.value)}
