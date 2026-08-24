@@ -30,6 +30,8 @@ import {
 import { useAppState } from "@/store/appState";
 import { AddDomainWorkButton } from "@/components/AddDomainWorkButton";
 import { AddToSourcesButton } from "@/components/AddToSourcesButton";
+import { VerdictButton } from "@/components/VerdictButton";
+import { verdictId, type VerdictValue } from "@/lib/backlinks/verdict";
 import { cn, fmtInt } from "@/lib/utils";
 
 /** A labelled field row (label left, value right). */
@@ -576,6 +578,13 @@ function LiveAhrefsSection({ domain }: { domain: DomainEntity }) {
 /** Body for a referring domain + the links under it. */
 function DomainDetail({ domain, links }: { domain: DomainEntity; links: LinkEntity[] }) {
   const host = domain.displayHost || domain.domainKey;
+  const { projectId } = useAppState();
+  // The domain's own verdict, so each link can show what it inherits.
+  const domainVerdictRow = useLiveQuery(
+    () => (projectId ? db.linkVerdict.get(verdictId(projectId, "domain", domain.domainKey)) : undefined),
+    [projectId, domain.domainKey],
+  );
+  const domainVerdict = domainVerdictRow?.verdict as VerdictValue | undefined;
   return (
     <>
       {/* Sending a domain somewhere actionable was the missing step: the links
@@ -615,12 +624,31 @@ function DomainDetail({ domain, links }: { domain: DomainEntity; links: LinkEnti
           <ul className="space-y-2">
             {links.map((l) => (
               <li key={l.id} className="flex min-w-0 flex-col gap-1 rounded-lg border p-2">
-                <span className="truncate text-sm" title={l.displayUrl}>
+                {/* An anchor, not text: a URL you have to select and copy is the
+                    reason checking a link took four steps. */}
+                <a
+                  href={l.displayUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="truncate text-sm text-primary hover:underline"
+                  title={`Open ${l.displayUrl}`}
+                >
                   {l.displayUrl}
-                </span>
-                <div className="flex items-center justify-between">
+                </a>
+                <div className="flex items-center justify-between gap-2">
                   <ToolChips gsc={l.gsc} inAhrefs={l.inAhrefs} inSemrush={l.inSemrush} inMangools={l.inMangools} />
-                  <span className="text-xs text-muted-foreground">{BUCKET_LABEL[l.bucket]}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-muted-foreground">{BUCKET_LABEL[l.bucket]}</span>
+                    {/* Per-PAGE verdict. One page of a site can be dead while
+                        another still carries the link, and the domain-level call
+                        cannot express that — it is inherited here until overridden. */}
+                    <VerdictButton
+                      subjectKind="link"
+                      subjectKey={l.sourceUrlKey}
+                      inherited={domainVerdict}
+                      compact
+                    />
+                  </div>
                 </div>
               </li>
             ))}

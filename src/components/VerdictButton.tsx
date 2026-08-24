@@ -36,10 +36,21 @@ export function VerdictButton({
   subjectKind,
   subjectKey,
   compact,
+  inherited,
 }: {
   subjectKind: "link" | "domain";
   subjectKey: string;
   compact?: boolean;
+  /**
+   * The verdict this subject would take from its parent when it has none of its
+   * own — a link under a judged domain.
+   *
+   * Rendered dashed and muted so an INHERITED verdict never looks like one the
+   * operator set here. Without that distinction there is no way to tell "I
+   * checked this page" from "I checked the site once", which is the exact
+   * ambiguity that makes a link-level pass feel pointless.
+   */
+  inherited?: VerdictValue;
 }) {
   const { projectId } = useAppState();
   const row = useLiveQuery(
@@ -48,7 +59,9 @@ export function VerdictButton({
   );
   if (!projectId || !subjectKey) return null;
 
-  const current = row ? VERDICTS.find((v) => v.value === row.verdict) : undefined;
+  const own = row ? VERDICTS.find((v) => v.value === row.verdict) : undefined;
+  const inh = !own && inherited ? VERDICTS.find((v) => v.value === inherited) : undefined;
+  const current = own ?? inh;
   const Icon = current ? ICON[current.value] : HelpCircle;
 
   return (
@@ -57,18 +70,22 @@ export function VerdictButton({
         <button
           onClick={(e) => e.stopPropagation()}
           title={
-            current && row
-              ? `${current.label} — ${current.hint}\nMarked ${new Date(row.checkedAt).toLocaleDateString()}. Click to change.`
-              : "Not reviewed. Click to record what you found."
+            own && row
+              ? `${own.label} — ${own.hint}\nMarked ${new Date(row.checkedAt).toLocaleDateString()}. Click to change.`
+              : inh
+                ? `${inh.label}, inherited from the domain — not set for this page.\nPick one to record what THIS page does.`
+                : "Not reviewed. Click to record what you found."
           }
-          aria-label={current ? `Verdict: ${current.label}` : "Set verdict"}
+          aria-label={
+            own ? `Verdict: ${own.label}` : inh ? `Inherited verdict: ${inh.label}` : "Set verdict"
+          }
           className={cn(
             "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors",
-            current ? TONE[current.tone] : "bg-card text-muted-foreground hover:bg-accent",
+            own ? TONE[own.tone] : inh ? `${TONE[inh.tone]} border-dashed opacity-70` : "bg-card text-muted-foreground hover:bg-accent",
           )}
         >
           <Icon className="h-3.5 w-3.5" />
-          {!compact && <span>{current ? current.label : "Review"}</span>}
+          {!compact && <span>{own ? own.label : inh ? `${inh.label} (site)` : "Review"}</span>}
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
@@ -78,8 +95,13 @@ export function VerdictButton({
           onClick={(e) => e.stopPropagation()}
           className="z-50 min-w-[17rem] rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
         >
-          <div className="px-2 py-1.5 text-[11px] text-muted-foreground">
+          <div className="px-2 py-1.5 text-[11px] leading-snug text-muted-foreground">
             What did you find on {subjectKind === "domain" ? "this site" : "this page"}?
+            {inh && !own && (
+              <span className="mt-0.5 block">
+                Currently inheriting <span className="text-foreground">{inh.label}</span> from the domain.
+              </span>
+            )}
           </div>
           {VERDICTS.map((v) => {
             const I = ICON[v.value];
