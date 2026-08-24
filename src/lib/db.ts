@@ -17,6 +17,7 @@ import type { WorkItem } from "@/lib/work/types";
 import type { Playbook } from "@/lib/work/playbook";
 import type { LinkVerdict } from "@/lib/backlinks/verdict";
 import type { DomainFlag } from "@/lib/backlinks/quarantine";
+import type { DomainPrimary } from "@/lib/backlinks/primaryLink";
 
 // Re-export the backlink record types so consumers can import them from either
 // module. Their definitions + rationale live in src/lib/backlinks/types.ts.
@@ -250,6 +251,7 @@ export class RankLensDB extends Dexie {
   // Spam overrides (v14) — GLOBAL, keyed by domainKey. Not project-scoped: a
   // wrongly-flagged domain is wrong for every client.
   domainFlag!: EntityTable<DomainFlag, "id">;
+  domainPrimary!: EntityTable<DomainPrimary, "id">;
 
   constructor() {
     super("ranklens");
@@ -417,6 +419,14 @@ export class RankLensDB extends Dexie {
     // pushed back on".
     this.version(14).stores({
       domainFlag: "id, flag, setAt",
+    });
+
+    // v15 — the pinned link a domain row opens. Per-PROJECT, unlike domainFlag:
+    // "dexknows.com is spam" is true everywhere, but "the dexknows page worth
+    // opening" is this client's city page and nobody else's. Keyed by
+    // projectId+domainKey so re-pinning replaces rather than accumulates.
+    this.version(15).stores({
+      domainPrimary: "id, projectId, [projectId+domainKey]",
     });
   }
 }

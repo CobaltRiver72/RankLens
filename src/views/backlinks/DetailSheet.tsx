@@ -9,7 +9,7 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { ExternalLink, Star, ShieldCheck, Loader2 } from "lucide-react";
+import { ExternalLink, Star, ShieldCheck, Loader2, Pin, Plus } from "lucide-react";
 import type { BacklinkRow, DomainEntity, LinkEntity } from "@/lib/backlinks/types";
 import { db } from "@/lib/db";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -27,6 +27,8 @@ import {
   latestDomainMetrics,
   UNITS_PER_TRAFFIC_CALL,
 } from "@/lib/backlinks/domainMetrics";
+import { clearPrimaryLink, primaryLinkId, setPrimaryLink } from "@/lib/backlinks/primaryLink";
+import { addManualLinks } from "@/lib/backlinks/manualLinks";
 import { useAppState } from "@/store/appState";
 import { AddDomainWorkButton } from "@/components/AddDomainWorkButton";
 import { AddToSourcesButton } from "@/components/AddToSourcesButton";
@@ -575,6 +577,76 @@ function LiveAhrefsSection({ domain }: { domain: DomainEntity }) {
   );
 }
 
+/**
+ * Paste more links for THIS domain.
+ *
+ * The same manual-link pipeline the Import dialog uses, scoped to one site: a
+ * link you find in Search Console, or a listing you claimed yourself, is a real
+ * backlink that no crawler has picked up yet, and there was nowhere to put it
+ * except a spreadsheet. Rows land as ordinary backlinkRows under the project's
+ * one manual import, so they reconcile — and can then be pinned — exactly like
+ * imported ones rather than living in a parallel list.
+ */
+function AddLinksBox({ host }: { host: string }) {
+  const { projectId } = useAppState();
+  const [open, setOpen] = React.useState(false);
+  const [text, setText] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [note, setNote] = React.useState("");
+
+  async function save() {
+    if (!projectId || !text.trim()) return;
+    setBusy(true);
+    setNote("");
+    try {
+      const r = await addManualLinks(projectId, text);
+      const bits = [`${r.added} added`];
+      if (r.alreadyPresent) bits.push(`${r.alreadyPresent} already here`);
+      if (r.rejected.length) bits.push(`${r.rejected.length} not a URL`);
+      setNote(bits.join(" · "));
+      if (r.added) setText("");
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "Could not add those.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!open) {
+    return (
+      <Button variant="outline" size="sm" className="mt-2 w-full" onClick={() => setOpen(true)}>
+        <Plus className="mr-1 h-3.5 w-3.5" />
+        Add links
+      </Button>
+    );
+  }
+
+  return (
+    <div className="mt-2 space-y-2 rounded-lg border p-2">
+      <textarea
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        rows={3}
+        spellCheck={false}
+        placeholder={`One URL per line — e.g. https://${host}/your-listing`}
+        className="w-full resize-y rounded-md border bg-background px-2 py-1.5 text-xs outline-none focus:ring-1 focus:ring-ring"
+      />
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-xs text-muted-foreground">{note}</span>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
+            Close
+          </Button>
+          <Button size="sm" disabled={busy || !text.trim()} onClick={save}>
+            {busy && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}
+            Add
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Body for a referring domain + the links under it. */
 function DomainDetail({ domain, links }: { domain: DomainEntity; links: LinkEntity[] }) {
   const host = domain.displayHost || domain.domainKey;
@@ -585,6 +657,19 @@ function DomainDetail({ domain, links }: { domain: DomainEntity; links: LinkEnti
     [projectId, domain.domainKey],
   );
   const domainVerdict = domainVerdictRow?.verdict as VerdictValue | undefined;
+  // Which link this domain's row opens. Absent until you pin one, in which case
+  // the table falls back to its derived pick.
+  const pinnedRow = useLiveQuery(
+    () => (projectId ? db.domainPrimary.get(primaryLinkId(projectId, domain.domainKey)) : undefined),
+    [projectId, domain.domainKey],
+  );
+  const pinnedUrl = pinnedRow?.url;
+
+  async function togglePin(url?: string) {
+    if (!projectId || !url) return;
+    if (pinnedUrl === url) await clearPrimaryLink(projectId, domain.domainKey);
+    else await setPrimaryLink(projectId, domain.domainKey, url);
+  }
   return (
     <>
       {/* Sending a domain somewhere actionable was the missing step: the links
@@ -623,18 +708,47 @@ function DomainDetail({ domain, links }: { domain: DomainEntity; links: LinkEnti
         ) : (
           <ul className="space-y-2">
             {links.map((l) => (
-              <li key={l.id} className="flex min-w-0 flex-col gap-1 rounded-lg border p-2">
+              <li
+                key={l.id}
+                className={
+                  "flex min-w-0 flex-col gap-1 rounded-lg border p-2" +
+                  (pinnedUrl === l.displayUrl ? " border-primary/50 bg-primary/5" : "")
+                }
+              >
                 {/* An anchor, not text: a URL you have to select and copy is the
                     reason checking a link took four steps. */}
-                <a
-                  href={l.displayUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="truncate text-sm text-primary hover:underline"
-                  title={`Open ${l.displayUrl}`}
-                >
-                  {l.displayUrl}
-                </a>
+                <div className="flex min-w-0 items-center gap-1">
+                  <a
+                    href={l.displayUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-w-0 flex-1 truncate text-sm text-primary hover:underline"
+                    title={`Open ${l.displayUrl}`}
+                  >
+                    {l.displayUrl}
+                  </a>
+                  {/* Pin the one the DOMAIN ROW should open. The table derives a
+                      pick — followed first, then shortest — which on a directory
+                      with thirteen city pages is arbitrary. Clicking the pin
+                      again removes it and hands the choice back to the
+                      derivation, so this never silently freezes a stale URL. */}
+                  <button
+                    type="button"
+                    onClick={() => void togglePin(l.displayUrl)}
+                    disabled={!l.displayUrl}
+                    title={
+                      pinnedUrl === l.displayUrl
+                        ? "Opens from the domain row — click to unpin"
+                        : "Open this one from the domain row"
+                    }
+                    className={
+                      "shrink-0 rounded p-1 hover:bg-muted disabled:opacity-40 " +
+                      (pinnedUrl === l.displayUrl ? "text-primary" : "text-muted-foreground")
+                    }
+                  >
+                    <Pin className={"h-3.5 w-3.5" + (pinnedUrl === l.displayUrl ? " fill-current" : "")} />
+                  </button>
+                </div>
                 <div className="flex items-center justify-between gap-2">
                   <ToolChips gsc={l.gsc} inAhrefs={l.inAhrefs} inSemrush={l.inSemrush} inMangools={l.inMangools} />
                   <div className="flex items-center gap-2">
@@ -654,6 +768,7 @@ function DomainDetail({ domain, links }: { domain: DomainEntity; links: LinkEnti
             ))}
           </ul>
         )}
+        <AddLinksBox host={host} />
       </Section>
     </>
   );

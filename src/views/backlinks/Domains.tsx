@@ -6,6 +6,7 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { useLiveQuery } from "dexie-react-hooks";
+import { primaryLinkMap } from "@/lib/backlinks/primaryLink";
 import { verdictMap } from "@/lib/backlinks/verdict";
 import { domainFlagMap, isQuarantined } from "@/lib/backlinks/quarantine";
 import { Loader2, Gauge, TrendingUp } from "lucide-react";
@@ -336,6 +337,11 @@ export function Domains({ projectId, mode = "clean" }: { projectId: string; mode
     () => (projectId ? verdictMap(projectId, "domain") : Promise.resolve(new Map())),
     [projectId],
   );
+  /** domainKey → the link you PINNED, which beats anything derived below. */
+  const pinned = useLiveQuery(
+    () => (projectId ? primaryLinkMap(projectId) : Promise.resolve(new Map<string, string>())),
+    [projectId],
+  );
   /**
    * domainKey → the backlink URL worth opening.
    *
@@ -395,7 +401,10 @@ export function Domains({ projectId, mode = "clean" }: { projectId: string; mode
     if ((!verdicts || verdicts.size === 0) && bestLinkByDomain.size === 0 && spamByDomain.size === 0) return domains;
     return domains.map((d) => {
       const v = verdicts?.get(d.domainKey);
-      const url = bestLinkByDomain.get(d.domainKey);
+      // The pin first: it is an explicit choice, and it stays honoured even if
+      // the link it names stops coming back in imports — losing a deliberate
+      // pick to a re-import is exactly the surprise this table exists to avoid.
+      const url = pinned?.get(d.domainKey) ?? bestLinkByDomain.get(d.domainKey);
       const spam = spamByDomain.get(d.domainKey);
       if (!v && !url && !spam) return d;
       return {
@@ -405,7 +414,7 @@ export function Domains({ projectId, mode = "clean" }: { projectId: string; mode
         ...(spam ? { spamLinks: spam } : {}),
       };
     });
-  }, [domains, verdicts, bestLinkByDomain, spamByDomain]);
+  }, [domains, verdicts, bestLinkByDomain, spamByDomain, pinned]);
 
   /**
    * Split by quarantine, then hand the table only its own half.
