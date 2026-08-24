@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
 import { addSourceFromDomain, QUICK_CATEGORIES } from "@/lib/backlinks/sourceFromDomain";
 import { deleteSource, setSourceActive } from "@/lib/backlinks/sources";
-import { CATEGORY_LABEL, CATEGORY_SHORT, CATEGORY_TONE } from "@/views/backlinks/SourceGapRow";
+import { categoryLabel, categoryShort, categoryTone } from "@/views/backlinks/SourceGapRow";
 import { cn } from "@/lib/utils";
 
 /**
@@ -51,7 +51,7 @@ export function AddToSourcesButton({
           onClick={(e) => e.stopPropagation()}
           title={
             known
-              ? `In your source library as "${entry.name}" (${CATEGORY_LABEL[entry.category]})${
+              ? `In your source library as "${entry.name}" (${categoryLabel(entry.category)})${
                   entry.exampleUrl ? `\nExample: ${entry.exampleUrl}` : "\nNo example link on file yet"
                 }${entry.exampleFrom ? `\nProven on: ${entry.exampleFrom}` : ""}`
               : `Add ${host} to your source library — reusable across every client`
@@ -59,11 +59,11 @@ export function AddToSourcesButton({
           aria-label={known ? `${host} is in your source library` : `Add ${host} to your source library`}
           className={cn(
             "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors",
-            known ? CATEGORY_TONE[entry.category] : "bg-card font-normal text-muted-foreground hover:bg-accent",
+            known ? categoryTone(entry.category) : "bg-card font-normal text-muted-foreground hover:bg-accent",
           )}
         >
           {known ? (
-            <span className="truncate">{compact ? CATEGORY_SHORT[entry.category] : CATEGORY_LABEL[entry.category]}</span>
+            <span className="truncate">{compact ? categoryShort(entry.category) : categoryLabel(entry.category)}</span>
           ) : (
             <>
               <Icon className="h-3.5 w-3.5" />

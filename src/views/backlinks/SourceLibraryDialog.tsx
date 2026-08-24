@@ -1,5 +1,5 @@
 import * as React from "react";
-import { CATEGORY_LABEL } from "@/views/backlinks/SourceGapRow";
+import { categoryLabel } from "@/views/backlinks/SourceGapRow";
 import * as Select from "@radix-ui/react-select";
 import {
   Plus,
@@ -422,7 +422,7 @@ export function SourceLibraryDialog({
                     {e.aliases && e.aliases.length > 0 && ` · +${e.aliases.length} alias${e.aliases.length === 1 ? "" : "es"}`}
                   </div>
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                    <Badge variant="outline">{CATEGORY_LABEL[e.category]}</Badge>
+                    <Badge variant="outline">{categoryLabel(e.category)}</Badge>
                     <Badge variant={PRIORITY_VARIANT[e.priority]}>{e.priority}</Badge>
                     <Badge variant="secondary">{e.appliesTo}</Badge>
                   </div>

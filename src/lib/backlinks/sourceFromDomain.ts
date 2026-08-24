@@ -156,3 +156,30 @@ export async function bulkAddSources(
   }
   return { added, updated, hosts };
 }
+
+/**
+ * Categories the operator has invented, discovered from the library itself.
+ *
+ * No table backs these: a category exists because a source uses it. That keeps
+ * one source of truth, needs no migration, and lets a category the operator has
+ * emptied disappear on its own — a category with nothing in it is not one anyone
+ * needs offered in a picker.
+ *
+ * `builtins` is passed in rather than imported to keep this module free of a
+ * dependency on the view layer, where the label maps live.
+ */
+export async function customCategories(builtins: readonly string[]): Promise<string[]> {
+  const known = new Set(builtins);
+  const seen = new Set<string>();
+  for (const e of await db.sourceLibrary.toArray()) {
+    if (e.category && !known.has(e.category)) seen.add(e.category);
+  }
+  return [...seen].sort((a, b) => a.localeCompare(b));
+}
+
+/** Trim a typed category name to something safe to store and show. */
+export function normalizeCategoryName(raw: string): string | null {
+  const t = raw.trim().replace(/\s+/g, " ");
+  if (t.length < 2 || t.length > 40) return null;
+  return t;
+}

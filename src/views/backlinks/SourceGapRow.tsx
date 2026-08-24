@@ -13,7 +13,7 @@ import { Check, ChevronDown, ExternalLink, Plus, Trash2 } from "lucide-react";
 import type {
   LinkActionStatus,
   SourceAppliesTo,
-  SourceCategory,
+  BuiltinSourceCategory,
   SourceGapRow as GapRow,
   SourcePriority,
 } from "@/lib/backlinks/types";
@@ -24,7 +24,7 @@ import { cn } from "@/lib/utils";
 
 // --- Labels (local; Source Library wording is not backlink-link copy) --------
 
-export const CATEGORY_LABEL: Record<SourceCategory, string> = {
+export const CATEGORY_LABEL: Record<BuiltinSourceCategory, string> = {
   citation: "Citation",
   "data-aggregator": "Data aggregator",
   social: "Social",
@@ -39,7 +39,7 @@ export const CATEGORY_LABEL: Record<SourceCategory, string> = {
 };
 
 /** Display order for category sections + filter chips. */
-export const CATEGORY_ORDER: SourceCategory[] = [
+export const CATEGORY_ORDER: BuiltinSourceCategory[] = [
   "citation",
   "data-aggregator",
   "social",
@@ -183,7 +183,7 @@ export function SourceGapRow({
 
       {/* Meta badges */}
       <div className="hidden items-center gap-1.5 sm:flex">
-        <Badge variant="outline">{CATEGORY_LABEL[entry.category]}</Badge>
+        <Badge variant="outline">{categoryLabel(entry.category)}</Badge>
         <Badge variant="muted">{APPLIES_TO_LABEL[entry.appliesTo]}</Badge>
         <Badge variant={PRIORITY_VARIANT[entry.priority]}>{PRIORITY_LABEL[entry.priority]}</Badge>
       </div>
@@ -246,7 +246,7 @@ export function SourceGapRow({
  * something unreadable, and an unreadable label is worse than a short one
  * because the whole purpose is recognition at a glance.
  */
-export const CATEGORY_SHORT: Record<SourceCategory, string> = {
+export const CATEGORY_SHORT: Record<BuiltinSourceCategory, string> = {
   citation: "Citation",
   "data-aggregator": "Aggregator",
   social: "Social",
@@ -262,7 +262,7 @@ export const CATEGORY_SHORT: Record<SourceCategory, string> = {
 
 /** Per-category chip colours. PR is deliberately distinct: it is the one the
  *  operator scans for, across 300+ syndicated news domains. */
-export const CATEGORY_TONE: Record<SourceCategory, string> = {
+export const CATEGORY_TONE: Record<BuiltinSourceCategory, string> = {
   pr: "border-fuchsia-300 bg-fuchsia-50 text-fuchsia-700 dark:border-fuchsia-900 dark:bg-fuchsia-950/40 dark:text-fuchsia-300",
   citation: "border-sky-300 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300",
   "guest-post": "border-teal-300 bg-teal-50 text-teal-700 dark:border-teal-900 dark:bg-teal-950/40 dark:text-teal-300",
@@ -275,3 +275,54 @@ export const CATEGORY_TONE: Record<SourceCategory, string> = {
   "data-aggregator": "border-cyan-300 bg-cyan-50 text-cyan-700 dark:border-cyan-900 dark:bg-cyan-950/40 dark:text-cyan-300",
   other: "border-zinc-300 bg-zinc-50 text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900/60 dark:text-zinc-400",
 };
+
+// --- resolving a category that may be operator-defined ----------------------
+
+const BUILTIN = new Set<string>(CATEGORY_ORDER);
+
+export function isBuiltinCategory(cat: string): cat is BuiltinSourceCategory {
+  return BUILTIN.has(cat);
+}
+
+/**
+ * A custom category's stored value IS its label — the operator typed it — so it
+ * only needs tidying for display, not translating.
+ */
+export function categoryLabel(cat: string): string {
+  return isBuiltinCategory(cat) ? CATEGORY_LABEL[cat] : cat;
+}
+
+export function categoryShort(cat: string): string {
+  if (isBuiltinCategory(cat)) return CATEGORY_SHORT[cat];
+  // Narrow cell: first word, and only as much of it as will read.
+  const first = cat.split(/[\s/]+/)[0];
+  return first.length > 11 ? `${first.slice(0, 10)}…` : first;
+}
+
+/**
+ * Ten interchangeable palettes, picked by a hash of the name.
+ *
+ * Deterministic on purpose: a category must keep the same colour between
+ * sessions and across clients, or the colour stops being a recognition cue and
+ * becomes noise. Cycling a counter would give a different colour depending on
+ * what order the library happened to load in.
+ */
+const CUSTOM_TONES = [
+  "border-lime-300 bg-lime-50 text-lime-800 dark:border-lime-900 dark:bg-lime-950/40 dark:text-lime-300",
+  "border-orange-300 bg-orange-50 text-orange-800 dark:border-orange-900 dark:bg-orange-950/40 dark:text-orange-300",
+  "border-purple-300 bg-purple-50 text-purple-700 dark:border-purple-900 dark:bg-purple-950/40 dark:text-purple-300",
+  "border-blue-300 bg-blue-50 text-blue-700 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300",
+  "border-pink-300 bg-pink-50 text-pink-700 dark:border-pink-900 dark:bg-pink-950/40 dark:text-pink-300",
+  "border-yellow-300 bg-yellow-50 text-yellow-800 dark:border-yellow-900 dark:bg-yellow-950/40 dark:text-yellow-300",
+  "border-green-300 bg-green-50 text-green-700 dark:border-green-900 dark:bg-green-950/40 dark:text-green-300",
+  "border-red-300 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300",
+  "border-stone-300 bg-stone-50 text-stone-700 dark:border-stone-700 dark:bg-stone-900/60 dark:text-stone-300",
+  "border-cyan-300 bg-cyan-50 text-cyan-800 dark:border-cyan-900 dark:bg-cyan-950/40 dark:text-cyan-300",
+];
+
+export function categoryTone(cat: string): string {
+  if (isBuiltinCategory(cat)) return CATEGORY_TONE[cat];
+  let h = 0;
+  for (let i = 0; i < cat.length; i++) h = (h * 31 + cat.charCodeAt(i)) >>> 0;
+  return CUSTOM_TONES[h % CUSTOM_TONES.length];
+}

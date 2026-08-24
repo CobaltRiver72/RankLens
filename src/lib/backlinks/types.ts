@@ -66,7 +66,14 @@ export type FormatConfidence = "exact" | "fuzzy" | "manual";
 // (citations, foundational/social profiles, directories, industry sources).
 // Per client, gap = library − that client's imported referring domains.
 
-export type SourceCategory =
+/**
+ * The categories that ship with the app.
+ *
+ * Kept as a closed union so the built-in label, short-label and colour maps stay
+ * exhaustive — adding one here is a compile error until every map covers it,
+ * which is what has kept them in step.
+ */
+export type BuiltinSourceCategory =
   | "citation" // core NAP directories (Yelp, YP, BBB, …)
   | "data-aggregator" // feed the ecosystem (Data Axle, Localeze, Foursquare)
   | "social" // foundational social/profile links
@@ -78,6 +85,19 @@ export type SourceCategory =
   | "industry" // niche/vertical directories
   | "maps" // map/local platforms (Apple, Bing)
   | "other";
+
+/**
+ * A source's category — a built-in, or any operator-defined string.
+ *
+ * `string & {}` keeps editor autocomplete on the built-ins while still accepting
+ * a custom value. Custom categories are NOT stored in a table of their own: a
+ * category exists precisely because some source uses it, so the set is derived
+ * from the library (see customCategories()). That means no migration, no second
+ * place for the list to drift out of sync, and an emptied category disappearing
+ * on its own — which is the right behaviour, since a category with no sources in
+ * it is not a category anyone needs to see.
+ */
+export type SourceCategory = BuiltinSourceCategory | (string & {});
 
 export type SourceAppliesTo = "gmb" | "website" | "both";
 /** "must-have" = pre-launch baseline: the site shouldn't go live without these. */

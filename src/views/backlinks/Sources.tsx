@@ -10,7 +10,8 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
-import { bulkAddSources, parseHostList } from "@/lib/backlinks/sourceFromDomain";
+import { useLiveQuery } from "dexie-react-hooks";
+import { bulkAddSources, parseHostList, customCategories, normalizeCategoryName } from "@/lib/backlinks/sourceFromDomain";
 import { Plus } from "lucide-react";
 import { downloadCsv } from "@/lib/export";
 import { db } from "@/lib/db";
@@ -31,7 +32,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { SourceLibraryDialog } from "@/views/backlinks/SourceLibraryDialog";
-import { CATEGORY_LABEL, CATEGORY_ORDER, SourceGapRow } from "@/views/backlinks/SourceGapRow";
+import { CATEGORY_LABEL, CATEGORY_ORDER, categoryLabel, SourceGapRow } from "@/views/backlinks/SourceGapRow";
 
 // --- Filter definitions ------------------------------------------------------
 
@@ -164,13 +165,16 @@ export function Sources({ projectId }: { projectId: string }) {
   const [bulkResult, setBulkResult] = React.useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = React.useState(false);
   const bulkPreview = React.useMemo(() => parseHostList(bulkText), [bulkText]);
+  const [newCategory, setNewCategory] = React.useState("");
+  // Live-queried so a category invented here appears in the picker immediately.
+  const customCats: string[] = useLiveQuery(() => customCategories(CATEGORY_ORDER), []) ?? [];
 
   const runBulk = React.useCallback(async () => {
     setBulkBusy(true);
     try {
       const res = await bulkAddSources(bulkText, bulkCategory);
       setBulkResult(
-        `${res.added} added, ${res.updated} already in the library and updated — ${CATEGORY_LABEL[bulkCategory]}.`,
+        `${res.added} added, ${res.updated} already in the library and updated — ${categoryLabel(bulkCategory)}.`,
       );
       setBulkText("");
     } finally {
@@ -187,7 +191,7 @@ export function Sources({ projectId }: { projectId: string }) {
       [
         { key: "source", label: "Source", value: (e: SourceLibraryEntry) => e.name },
         { key: "domain", label: "Domain", value: (e: SourceLibraryEntry) => e.domainKey },
-        { key: "category", label: "Category", value: (e: SourceLibraryEntry) => CATEGORY_LABEL[e.category] ?? e.category },
+        { key: "category", label: "Category", value: (e: SourceLibraryEntry) => categoryLabel(e.category) },
         { key: "free", label: "Free", value: (e: SourceLibraryEntry) => e.free === undefined ? "" : e.free ? "yes" : "no" },
         { key: "example", label: "Example link", value: (e: SourceLibraryEntry) => e.exampleUrl ?? "" },
         { key: "provenOn", label: "Example proven on", value: (e: SourceLibraryEntry) => e.exampleFrom ?? "" },
@@ -332,7 +336,44 @@ export function Sources({ projectId }: { projectId: string }) {
                     {CATEGORY_LABEL[c]}
                   </option>
                 ))}
+                {customCats.length > 0 && (
+                  <optgroup label="Yours">
+                    {customCats.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
+            </div>
+            <div className="flex flex-col gap-1">
+              <label htmlFor="bulk-newcat" className="text-xs font-medium text-muted-foreground">
+                …or name a new one
+              </label>
+              <div className="flex items-center gap-1">
+                <input
+                  id="bulk-newcat"
+                  value={newCategory}
+                  onChange={(e) => setNewCategory(e.target.value)}
+                  placeholder="e.g. Podcast"
+                  className="h-9 w-40 rounded-md border bg-background px-2 text-sm"
+                />
+                <Button
+                  variant="outline"
+                  disabled={!normalizeCategoryName(newCategory)}
+                  title="Use this category for the domains below. It becomes available everywhere once one source uses it."
+                  onClick={() => {
+                    const n = normalizeCategoryName(newCategory);
+                    if (n) {
+                      setBulkCategory(n);
+                      setNewCategory("");
+                    }
+                  }}
+                >
+                  Use
+                </Button>
+              </div>
             </div>
             <Button onClick={() => void runBulk()} disabled={bulkBusy || bulkPreview.length === 0}>
               Add {bulkPreview.length || ""} source{bulkPreview.length === 1 ? "" : "s"}
