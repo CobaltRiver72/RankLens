@@ -1,4 +1,5 @@
 import * as React from "react";
+import { ViewErrorBoundary } from "@/components/ViewErrorBoundary";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
@@ -97,19 +98,21 @@ export default function App() {
         <Topbar onOpenCommand={() => setCommandOpen(true)} />
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <React.Suspense fallback={<ViewFallback />}>
-            {view === "today" && <TodaysFocus />}
-            {view === "keywords" && <Keywords />}
-            {view === "pages" && <Pages />}
-            {view === "local" && <Locations />}
-            {view === "backlinks" && <Backlinks />}
-            {view === "serp" && <SerpTracker />}
-            {view === "ranktracker" && <RankTracker />}
-            {view === "workplan" && <WorkPlan />}
-            {view === "campaigns" && <Campaigns />}
-            {view === "pagekeywords" && <PageKeywords />}
-            {view === "gameplan" && <GamePlan />}
-            {view === "imports" && <Imports />}
-            {view === "marketplace" && <LinkMarketplace />}
+            <ViewErrorBoundary key={view}>
+              {view === "today" && <TodaysFocus />}
+              {view === "keywords" && <Keywords />}
+              {view === "pages" && <Pages />}
+              {view === "local" && <Locations />}
+              {view === "backlinks" && <Backlinks />}
+              {view === "serp" && <SerpTracker />}
+              {view === "ranktracker" && <RankTracker />}
+              {view === "workplan" && <WorkPlan />}
+              {view === "campaigns" && <Campaigns />}
+              {view === "pagekeywords" && <PageKeywords />}
+              {view === "gameplan" && <GamePlan />}
+              {view === "imports" && <Imports />}
+              {view === "marketplace" && <LinkMarketplace />}
+            </ViewErrorBoundary>
           </React.Suspense>
         </main>
       </div>

@@ -66,21 +66,6 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
   const [trafficError, setTrafficError] = React.useState("");
   const [settingsOpen, setSettingsOpen] = React.useState(false);
 
-  if (domains.length === 0) return null;
-
-  async function onCheckDr() {
-    setDrBusy(true);
-    setDrError("");
-    setDrResult(null);
-    try {
-      setDrResult(await checkDomainRatingFree(projectId, domains));
-    } catch (e) {
-      setDrError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setDrBusy(false);
-    }
-  }
-
   /**
    * How much of the list to pay for.
    *
@@ -97,6 +82,21 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
     (m: "new" | "noImport" | "force") => ({ force: m === "force", skipImported: m === "noImport" }),
     [],
   );
+
+  if (domains.length === 0) return null;
+
+  async function onCheckDr() {
+    setDrBusy(true);
+    setDrError("");
+    setDrResult(null);
+    try {
+      setDrResult(await checkDomainRatingFree(projectId, domains));
+    } catch (e) {
+      setDrError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDrBusy(false);
+    }
+  }
 
   async function onStartTraffic() {
     setTrafficPhase("estimating");
