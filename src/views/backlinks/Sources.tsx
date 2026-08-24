@@ -168,6 +168,11 @@ export function Sources({ projectId }: { projectId: string }) {
   const [newCategory, setNewCategory] = React.useState("");
   // Live-queried so a category invented here appears in the picker immediately.
   const customCats: string[] = useLiveQuery(() => customCategories(CATEGORY_ORDER), []) ?? [];
+  /** Chosen, but not yet backed by any source — so nothing else lists it. */
+  const isPendingNewCategory =
+    !!bulkCategory &&
+    !(CATEGORY_ORDER as readonly string[]).includes(bulkCategory) &&
+    !customCats.includes(bulkCategory);
 
   const runBulk = React.useCallback(async () => {
     setBulkBusy(true);
@@ -345,6 +350,15 @@ export function Sources({ projectId }: { projectId: string }) {
                     ))}
                   </optgroup>
                 )}
+                {/* A category invented seconds ago has no sources yet, so it is
+                    not in customCats — which is derived from the library. Without
+                    this option the select would be set to a value it does not
+                    contain, silently snap back, and "Use" would look broken. */}
+                {isPendingNewCategory && (
+                  <optgroup label="New">
+                    <option value={bulkCategory}>{bulkCategory}</option>
+                  </optgroup>
+                )}
               </select>
             </div>
             <div className="flex flex-col gap-1">
@@ -356,6 +370,17 @@ export function Sources({ projectId }: { projectId: string }) {
                   id="bulk-newcat"
                   value={newCategory}
                   onChange={(e) => setNewCategory(e.target.value)}
+                  onKeyDown={(e) => {
+                    // Typing a name and pressing Enter is the obvious gesture;
+                    // requiring the mouse for it is how the field feels dead.
+                    if (e.key !== "Enter") return;
+                    e.preventDefault();
+                    const n = normalizeCategoryName(newCategory);
+                    if (n) {
+                      setBulkCategory(n);
+                      setNewCategory("");
+                    }
+                  }}
                   placeholder="e.g. Podcast"
                   className="h-9 w-40 rounded-md border bg-background px-2 text-sm"
                 />
