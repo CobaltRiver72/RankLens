@@ -37,7 +37,8 @@ export const CATEGORY_LABEL: Record<BuiltinSourceCategory, string> = {
   social: "Social",
   bio: "Bio / profile",
   "guest-post": "Guest post",
-  pr: "PR / news",
+  pr: "PR",
+  news: "News",
   directory: "Directory",
   review: "Review",
   industry: "Industry",
@@ -53,6 +54,7 @@ export const CATEGORY_ORDER: BuiltinSourceCategory[] = [
   "bio",
   "guest-post",
   "pr",
+  "news",
   "directory",
   "review",
   "industry",
@@ -264,6 +266,7 @@ export const CATEGORY_SHORT: Record<BuiltinSourceCategory, string> = {
   bio: "Bio",
   "guest-post": "Guest",
   pr: "PR",
+  news: "News",
   directory: "Directory",
   review: "Review",
   industry: "Niche",
@@ -275,6 +278,7 @@ export const CATEGORY_SHORT: Record<BuiltinSourceCategory, string> = {
  *  operator scans for, across 300+ syndicated news domains. */
 export const CATEGORY_TONE: Record<BuiltinSourceCategory, string> = {
   pr: "border-fuchsia-300 bg-fuchsia-50 text-fuchsia-700 dark:border-fuchsia-900 dark:bg-fuchsia-950/40 dark:text-fuchsia-300",
+  news: "border-blue-400 bg-blue-50 text-blue-800 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300",
   citation: "border-sky-300 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300",
   "guest-post": "border-teal-300 bg-teal-50 text-teal-700 dark:border-teal-900 dark:bg-teal-950/40 dark:text-teal-300",
   social: "border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-300",

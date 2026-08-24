@@ -20,7 +20,8 @@ import type { SourceCategory, SourceLibraryEntry } from "./types";
 
 /** The categories worth offering from a one-click add, in the order they get used. */
 export const QUICK_CATEGORIES: { value: SourceCategory; label: string }[] = [
-  { value: "pr", label: "PR / news" },
+  { value: "pr", label: "PR (wire pickup)" },
+  { value: "news", label: "News (earned coverage)" },
   { value: "citation", label: "Citation" },
   { value: "directory", label: "Directory" },
   { value: "social", label: "Social" },

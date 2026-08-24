@@ -195,6 +195,27 @@ function repLinkScore(le: LinkEntity): number {
   return s;
 }
 
+/**
+ * Categories that do NOT belong in the per-client gap checklist.
+ *
+ * The checklist answers "what should I go build for this client", one source at
+ * a time. A PR syndication network is the opposite shape: one press release
+ * lands on several hundred wire sites at once, so listing them individually
+ * turns a 78-row actionable checklist into a 500-row list where nothing is a
+ * task. They still belong in the LIBRARY — that is what puts the PR chip on the
+ * Domains row and stops the same 447 domains being re-checked per client — they
+ * just are not checklist items.
+ */
+const CHECKLIST_EXCLUDED_CATEGORIES: ReadonlySet<string> = new Set(["pr"]);
+
+/**
+ * Derived rather than stored, so entries added before this rule existed obey it
+ * too — no migration, and no 447 rows to backfill.
+ */
+export function inChecklist(e: SourceLibraryEntry): boolean {
+  return e.inChecklist ?? !CHECKLIST_EXCLUDED_CATEGORIES.has(e.category);
+}
+
 export async function computeGap(projectId: string): Promise<SourceGapRow[]> {
   const [project, allSources, domainEntities, linkEntities, citationActions] = await Promise.all([
     db.project.get(projectId),
@@ -218,6 +239,7 @@ export async function computeGap(projectId: string): Promise<SourceGapRow[]> {
 
   const entries = allSources.filter((e) => {
     if (!e.active) return false;
+    if (!inChecklist(e)) return false;
     return e.industryTags.some(
       (t) => t === UNIVERSAL || industry.has(t.toLowerCase()),
     );

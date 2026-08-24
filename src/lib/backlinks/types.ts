@@ -79,7 +79,8 @@ export type BuiltinSourceCategory =
   | "social" // foundational social/profile links
   | "bio" // author/profile bio links on someone else's platform
   | "guest-post" // an article placement we wrote or commissioned
-  | "pr" // syndicated press release / news pickup
+  | "pr" // syndicated press release — a wire pickup, not earned coverage
+  | "news" // earned editorial coverage on a real news outlet
   | "directory" // general business directories
   | "review" // review platforms
   | "industry" // niche/vertical directories
@@ -126,6 +127,14 @@ export interface SourceLibraryEntry {
   exampleUrl?: string;
   /** Which client the example was proven on — context for whoever works the list. */
   exampleFrom?: string;
+  /**
+   * Whether this source belongs in the per-client gap CHECKLIST.
+   *
+   * Undefined means "decide from the category", which is how PR is excluded by
+   * default and how anything already added is handled without a migration. Set
+   * explicitly to override for one entry.
+   */
+  inChecklist?: boolean;
   /**
    * Obtainable without paying. Orthogonal to category, which is why it is its
    * own field: "guest post" says nothing about whether this one costs money, and
