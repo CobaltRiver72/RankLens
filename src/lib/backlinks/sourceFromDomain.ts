@@ -16,6 +16,7 @@
 
 import { db } from "@/lib/db";
 import { addSource } from "./sources";
+import { keysForDomain } from "./canonical";
 import type { SourceCategory, SourceLibraryEntry } from "./types";
 
 /** The categories worth offering from a one-click add, in the order they get used. */
@@ -70,7 +71,9 @@ export interface AddFromDomainInput {
  * client's add must never wipe an example the first one established.
  */
 export async function addSourceFromDomain(input: AddFromDomainInput): Promise<string> {
-  const key = input.domainKey.toLowerCase();
+  // Same reduction as the paste path, so a domain added from a table row and one
+  // pasted in a list land on the same library entry rather than two.
+  const key = (keysForDomain(input.domainKey).regDomain || input.domainKey).toLowerCase();
   const existing = (await db.sourceLibrary.toArray()).find((e) => e.domainKey.toLowerCase() === key);
 
   /**
@@ -129,14 +132,14 @@ export function parseHostList(text: string): string[] {
   for (const raw of text.split(/[\s,;]+/)) {
     const t = raw.trim();
     if (!t) continue;
-    let host = t;
-    // Tolerate a full URL, a protocol-less URL, or a bare host.
-    try {
-      host = new URL(/^https?:\/\//i.test(t) ? t : `https://${t}`).hostname;
-    } catch {
-      continue;
-    }
-    host = host.toLowerCase().replace(/^www\./, "");
+    // The app's own resolver, not string surgery: regDomain is the ICANN
+    // registrable domain, which for a source library is the PLATFORM —
+    // nvscustoms.github.io reduces to github.io, and lifestyle.celebhomes.net to
+    // celebhomes.net. One entry then covers every client's page on that host,
+    // which is the whole point of a shared library. The Domains tab is untouched
+    // and still lists each subdomain as its own linking site.
+    const keys = keysForDomain(/^https?:\/\//i.test(t) ? t : `https://${t}`);
+    const host = (keys.regDomain || keys.domainKey || "").toLowerCase();
     // A bare word with no dot is not a domain; silently importing it would put
     // junk in a library that gets handed to a VA.
     if (!host.includes(".")) continue;

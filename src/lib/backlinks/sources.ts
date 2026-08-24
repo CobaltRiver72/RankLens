@@ -246,7 +246,24 @@ export async function computeGap(projectId: string): Promise<SourceGapRow[]> {
   });
 
   const byDomain = new Map<string, DomainEntity>();
-  for (const de of domainEntities) byDomain.set(de.domainKey, de);
+  /**
+   * A second index on regDomain, so ONE library entry can cover a whole platform.
+   *
+   * domainKey keeps private suffixes, so nvscustoms.github.io and
+   * otherclient.github.io are correctly different SITES — which is right on the
+   * Domains tab, where they are different linking pages. But as SOURCES they are
+   * one thing: "make a GitHub Pages site". Without this index a source could only
+   * ever match the single client whose subdomain happened to be typed in, and the
+   * library would fill with one-off subdomains that are useless to every other
+   * client — the same bloat that keeping PR out of the checklist was about.
+   *
+   * First writer wins, so the match is stable rather than depending on scan order.
+   */
+  const byRegDomain = new Map<string, DomainEntity>();
+  for (const de of domainEntities) {
+    byDomain.set(de.domainKey, de);
+    if (de.regDomain && !byRegDomain.has(de.regDomain)) byRegDomain.set(de.regDomain, de);
+  }
 
   const queuedKeys = new Set(
     citationActions
@@ -257,7 +274,7 @@ export async function computeGap(projectId: string): Promise<SourceGapRow[]> {
   const rows: SourceGapRow[] = entries.map((entry) => {
     let matched: DomainEntity | undefined;
     for (const key of matchKeys(entry)) {
-      const hit = byDomain.get(key);
+      const hit = byDomain.get(key) ?? byRegDomain.get(key);
       if (hit) {
         matched = hit;
         break;
