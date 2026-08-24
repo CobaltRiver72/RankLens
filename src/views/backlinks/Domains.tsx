@@ -360,15 +360,35 @@ export function Domains({ projectId }: { projectId: string }) {
     return m;
   }, [links]);
 
+  /**
+   * domainKey → how many of its links Ahrefs flagged as spam.
+   *
+   * isSpam lives on LinkEntity and reconcile already ORs it across tools, but it
+   * was never rolled up to the domain — so the flag existed in the database and
+   * could only be seen by opening one link in the drawer. On a table whose job is
+   * triage, a signal you have to hunt for is a signal you do not use.
+   */
+  const spamByDomain = React.useMemo(() => {
+    const m = new Map<string, number>();
+    for (const l of links) if (l.isSpam) m.set(l.sourceDomainKey, (m.get(l.sourceDomainKey) ?? 0) + 1);
+    return m;
+  }, [links]);
+
   const domainsWithVerdict = React.useMemo(() => {
-    if ((!verdicts || verdicts.size === 0) && bestLinkByDomain.size === 0) return domains;
+    if ((!verdicts || verdicts.size === 0) && bestLinkByDomain.size === 0 && spamByDomain.size === 0) return domains;
     return domains.map((d) => {
       const v = verdicts?.get(d.domainKey);
       const url = bestLinkByDomain.get(d.domainKey);
-      if (!v && !url) return d;
-      return { ...d, ...(v ? { verdict: v.verdict } : {}), ...(url ? { bestLinkUrl: url } : {}) };
+      const spam = spamByDomain.get(d.domainKey);
+      if (!v && !url && !spam) return d;
+      return {
+        ...d,
+        ...(v ? { verdict: v.verdict } : {}),
+        ...(url ? { bestLinkUrl: url } : {}),
+        ...(spam ? { spamLinks: spam } : {}),
+      };
     });
-  }, [domains, verdicts, bestLinkByDomain]);
+  }, [domains, verdicts, bestLinkByDomain, spamByDomain]);
 
   /** Relative date picks count back from the newest import, never from today. */
   const imports = useBacklinkImports(projectId);

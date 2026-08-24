@@ -299,6 +299,18 @@ export const DOMAIN_FILTERS: FieldRegistry<DomainEntity> = {
   aliases: FIELD_ALIASES,
   fields: [
     {
+      id: "spamFlag",
+      label: "Ahrefs spam flag",
+      group: "Reviewed",
+      kind: "enum",
+      hint: "Ahrefs' own \"Is spam\" flag on any link from this source. Their judgement, not yours — pair it with your verdict.",
+      tokens: (r) => [(r as { spamLinks?: number }).spamLinks ? "spam" : "clean"],
+      options: [
+        { value: "spam", label: "Flagged as spam" },
+        { value: "clean", label: "Not flagged" },
+      ],
+    },
+    {
       id: "verdict",
       label: "Your verdict",
       group: "Reviewed",

@@ -313,6 +313,14 @@ export interface DomainEntity {
   /** Operator's own verdict, merged at READ time from linkVerdict. Never stored here. */
   verdict?: string;
   /**
+   * How many of this domain's links Ahrefs flagged "Is spam", merged at READ
+   * time from the LinkEntity rows. Never stored: reconcile owns those rows.
+   *
+   * A count rather than a boolean — "3 of 8 links flagged" and "1 of 1" are
+   * different situations, and a bare yes/no hides which.
+   */
+  spamLinks?: number;
+  /**
    * The actual backlink URL to open for this domain, merged at READ time from
    * the domain's LinkEntity rows. Never stored — reconcile owns these rows.
    * Absent when no link URL is known, in which case callers fall back to the
