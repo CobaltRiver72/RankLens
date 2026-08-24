@@ -8,8 +8,9 @@
 // mean "live/listed" — see sources.ts.
 // ---------------------------------------------------------------------------
 
+import * as React from "react";
 import * as Select from "@radix-ui/react-select";
-import { Check, ChevronDown, ExternalLink, Plus, Trash2 } from "lucide-react";
+import { Archive, Check, ChevronDown, ExternalLink, Plus, Trash2 } from "lucide-react";
 import type {
   LinkActionStatus,
   SourceAppliesTo,
@@ -17,7 +18,13 @@ import type {
   SourceGapRow as GapRow,
   SourcePriority,
 } from "@/lib/backlinks/types";
-import { queueCitation, setCitationStatus, unqueueCitation } from "@/lib/backlinks/sources";
+import {
+  deleteSource,
+  queueCitation,
+  setCitationStatus,
+  setSourceActive,
+  unqueueCitation,
+} from "@/lib/backlinks/sources";
 import { Badge } from "@/components/ui/badge";
 import { ToolChips } from "@/views/backlinks/badges";
 import { cn } from "@/lib/utils";
@@ -188,6 +195,10 @@ export function SourceGapRow({
         <Badge variant={PRIORITY_VARIANT[entry.priority]}>{PRIORITY_LABEL[entry.priority]}</Badge>
       </div>
 
+      {/* Library actions — distinct from the plan actions on the right, which are
+          about THIS client's citation queue rather than the shared library. */}
+      <LibraryRowMenu entry={entry} />
+
       {/* DR */}
       <div className="w-12 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
         {dr != null && !Number.isNaN(dr) ? `DR ${Math.round(dr)}` : ""}
@@ -325,4 +336,75 @@ export function categoryTone(cat: string): string {
   let h = 0;
   for (let i = 0; i < cat.length; i++) h = (h * 31 + cat.charCodeAt(i)) >>> 0;
   return CUSTOM_TONES[h % CUSTOM_TONES.length];
+}
+
+/**
+ * Per-row archive / delete for the shared library.
+ *
+ * This row already had a trash icon labelled "Remove from plan", which unqueues
+ * a citation for the current client and leaves the source in place. Anyone
+ * wanting the SOURCE gone clicked it, watched the row stay, and concluded it
+ * could not be done — the action existed only inside the Manage library dialog,
+ * which is not where the hand is.
+ *
+ * Delete is two-step and states the blast radius, because the library is global:
+ * one click here would remove a source for all 35 clients.
+ */
+function LibraryRowMenu({ entry }: { entry: GapRow["entry"] }) {
+  const [confirming, setConfirming] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!confirming) return;
+    const t = setTimeout(() => setConfirming(false), 4000);
+    return () => clearTimeout(t);
+  }, [confirming]);
+
+  if (confirming) {
+    return (
+      <div className="flex shrink-0 items-center gap-1">
+        <button
+          type="button"
+          onClick={() => void deleteSource(entry.id)}
+          className="rounded-md border border-destructive px-1.5 py-0.5 text-[10px] font-medium text-destructive transition-colors hover:bg-destructive/10"
+          title="Removes this source for every client"
+        >
+          Delete for all
+        </button>
+        <button
+          type="button"
+          onClick={() => setConfirming(false)}
+          className="rounded-md px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-accent"
+        >
+          Cancel
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex shrink-0 items-center gap-0.5">
+      <button
+        type="button"
+        onClick={() => void setSourceActive(entry.id, !entry.active)}
+        title={
+          entry.active
+            ? `Archive ${entry.name} — keeps the record, drops it out of the checklist`
+            : `Restore ${entry.name} to the checklist`
+        }
+        aria-label={entry.active ? `Archive ${entry.name}` : `Restore ${entry.name}`}
+        className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+      >
+        <Archive className="h-3.5 w-3.5" />
+      </button>
+      <button
+        type="button"
+        onClick={() => setConfirming(true)}
+        title={`Remove ${entry.name} from the source library (asks first)`}
+        aria-label={`Remove ${entry.name} from the library`}
+        className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+      >
+        <Trash2 className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
 }
