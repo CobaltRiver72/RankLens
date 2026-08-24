@@ -243,6 +243,12 @@ export interface LinkEntity {
   pageNoindex?: boolean;
   linkLive: LiveStatus;
   verifiedAt?: number;
+  /**
+   * The operator's own verdict, merged in at READ time from linkVerdict and
+   * never persisted here — same rule as drLive/trafficLive on DomainEntity.
+   * Present so the filter registry can read it like any other field.
+   */
+  verdict?: string;
   // classification:
   bucket: LinkBucket;
   confidence: Confidence;
@@ -285,6 +291,8 @@ export interface DomainEntity {
   bucket: LinkBucket; // best (most-confirmed) bucket among the domain's links
   confidence: Confidence;
   computedAt: number;
+  /** Operator's own verdict, merged at READ time from linkVerdict. Never stored here. */
+  verdict?: string;
 }
 
 export interface VerificationResult {

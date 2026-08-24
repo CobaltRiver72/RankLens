@@ -10,6 +10,7 @@ import { db } from "@/lib/db";
 import type { LinkEntity } from "@/lib/backlinks/types";
 import { fillMetricGaps, indexMetricRows } from "@/lib/metricsCache";
 import { useBacklinkImports, useLinkEntities, useDomainEntities } from "@/lib/useBacklinks";
+import { verdictMap } from "@/lib/backlinks/verdict";
 import { useAppState } from "@/store/appState";
 import { DataTable } from "@/components/DataTable";
 import { EmptyState } from "@/components/EmptyState";
@@ -390,14 +391,42 @@ export function AllLinks({ projectId }: { projectId: string }) {
    * booleans, "Indexation" three) and a per-column filter function can only see
    * one accessor. DataTable keeps search ranking, sorting, collapse and export.
    */
-  const tf = useTableFilters(LINK_FILTERS, "backlinksLinks", all, BACKLINK_VIEWS, {
+  /**
+   * Manual verdicts, merged for display and filtering only — never written onto
+   * LinkEntity, which reconcile recomputes from imports.
+   *
+   * Link verdicts are keyed by sourceUrlKey, and a DOMAIN verdict is inherited
+   * by its links unless the link has its own: marking a site dead once should
+   * not have to be repeated for each of its links, which is the whole point of
+   * being able to judge at the domain level.
+   */
+  const linkVerdicts = useLiveQuery(
+    () => (projectId ? verdictMap(projectId, "link") : Promise.resolve(new Map())),
+    [projectId],
+  );
+  const domainVerdicts = useLiveQuery(
+    () => (projectId ? verdictMap(projectId, "domain") : Promise.resolve(new Map())),
+    [projectId],
+  );
+  const allWithVerdict = React.useMemo(() => {
+    const lv = linkVerdicts, dv = domainVerdicts;
+    if ((!lv || lv.size === 0) && (!dv || dv.size === 0)) return all;
+    return all.map((l) => {
+      const own = lv?.get(l.sourceUrlKey);
+      const inherited = dv?.get(l.sourceDomainKey);
+      const v = own ?? inherited;
+      return v ? { ...l, verdict: v.verdict } : l;
+    });
+  }, [all, linkVerdicts, domainVerdicts]);
+
+  const tf = useTableFilters(LINK_FILTERS, "backlinksLinks", allWithVerdict, BACKLINK_VIEWS, {
     search,
     linkGrouping: grouping,
   });
 
   const filterUi: FilterUi<LinkEntity> = {
     reg: LINK_FILTERS,
-    rows: all,
+    rows: allWithVerdict,
     state: tf.state,
     masks: tf.masks,
     setClause: tf.setClause,

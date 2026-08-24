@@ -6,7 +6,7 @@ export async function exportProjectData(projectId: string): Promise<object> {
   const [
     snapshots, queryRows, pageRows, dateRows, queryPageRows, deviceRows, countryRows, gamePlan, tags, annotations,
     backlinkImports, backlinkRows, verificationResults, linkActions,
-    workItems, trackedKeywords, playbooks,
+    workItems, trackedKeywords, playbooks, linkVerdicts,
   ] = await Promise.all([
     db.snapshot.where("projectId").equals(projectId).toArray(),
     db.queryRow.where("projectId").equals(projectId).toArray(),
@@ -25,6 +25,7 @@ export async function exportProjectData(projectId: string): Promise<object> {
     db.workItem.where("projectId").equals(projectId).toArray(),
     db.trackedKeyword.where("projectId").equals(projectId).toArray(),
     db.playbook.toArray(),
+    db.linkVerdict.where("projectId").equals(projectId).toArray(),
   ]);
 
   return {
@@ -41,7 +42,7 @@ export async function exportProjectData(projectId: string): Promise<object> {
     // playbook is global rather than project-scoped, so the export carries the
     // whole set. Without it a workItem's playbookId would point at nothing and
     // the campaign grid would come back empty on the far side.
-    version: 3,
+    version: 4,
     project,
     snapshots,
     queryRows,
@@ -60,6 +61,7 @@ export async function exportProjectData(projectId: string): Promise<object> {
     workItems,
     trackedKeywords,
     playbooks,
+    linkVerdicts,
   };
 }
 

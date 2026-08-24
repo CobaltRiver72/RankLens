@@ -5,6 +5,7 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
+import { verdictMap } from "@/lib/backlinks/verdict";
 import { Loader2, Gauge, TrendingUp } from "lucide-react";
 import { db } from "@/lib/db";
 import type { DomainEntity } from "@/lib/backlinks/types";
@@ -241,6 +242,26 @@ export function Domains({ projectId }: { projectId: string }) {
     [rawDomains, metricRows],
   );
 
+  /**
+   * The operator's manual verdicts, merged for DISPLAY and FILTERING only.
+   *
+   * Kept out of DomainEntity's stored shape for the same reason the paid metrics
+   * are: reconcile recomputes those rows from imports and would drop anything
+   * written onto them. Merging at read time is what lets "show me every dead
+   * site" be an ordinary filter rather than a special case.
+   */
+  const verdicts = useLiveQuery(
+    () => (projectId ? verdictMap(projectId, "domain") : Promise.resolve(new Map())),
+    [projectId],
+  );
+  const domainsWithVerdict = React.useMemo(() => {
+    if (!verdicts || verdicts.size === 0) return domains;
+    return domains.map((d) => {
+      const v = verdicts.get(d.domainKey);
+      return v ? { ...d, verdict: v.verdict } : d;
+    });
+  }, [domains, verdicts]);
+
   /** Relative date picks count back from the newest import, never from today. */
   const imports = useBacklinkImports(projectId);
   const dateAnchor = React.useMemo(() => {
@@ -249,13 +270,14 @@ export function Domains({ projectId }: { projectId: string }) {
     return best;
   }, [imports]);
 
-  // Filters run over the MERGED rows, so a live-checked DR is filterable the
-  // moment it lands — the same numbers the table shows.
-  const tf = useTableFilters(DOMAIN_FILTERS, "backlinksDomains", domains, [], { search });
+  // Filters run over the MERGED rows, so a live-checked DR — and the operator's
+  // own verdict — are filterable the moment they land, using the same values the
+  // table shows.
+  const tf = useTableFilters(DOMAIN_FILTERS, "backlinksDomains", domainsWithVerdict, [], { search });
 
   const filterUi: FilterUi<DomainEntity> = {
     reg: DOMAIN_FILTERS,
-    rows: domains,
+    rows: domainsWithVerdict,
     state: tf.state,
     masks: tf.masks,
     setClause: tf.setClause,

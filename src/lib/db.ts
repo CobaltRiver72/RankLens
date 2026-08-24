@@ -15,6 +15,7 @@ import type { SerpCheck } from "@/lib/serp/types";
 import type { RankFact, TrackedKeyword } from "@/lib/rank/types";
 import type { WorkItem } from "@/lib/work/types";
 import type { Playbook } from "@/lib/work/playbook";
+import type { LinkVerdict } from "@/lib/backlinks/verdict";
 
 // Re-export the backlink record types so consumers can import them from either
 // module. Their definitions + rationale live in src/lib/backlinks/types.ts.
@@ -243,6 +244,8 @@ export class RankLensDB extends Dexie {
   workItem!: EntityTable<WorkItem, "id">;
   // Campaigns (v12) — a step list applied across many clients at once.
   playbook!: EntityTable<Playbook, "id">;
+  // Manual link verdicts (v13) — the operator's own call on a link or domain.
+  linkVerdict!: EntityTable<LinkVerdict, "id">;
 
   constructor() {
     super("ranklens");
@@ -396,6 +399,13 @@ export class RankLensDB extends Dexie {
       playbook: "id, name, updatedAt",
       workItem:
         "id, projectId, area, status, kind, playbookId, [projectId+status], [projectId+plannedFor], [projectId+doneOn], [playbookId+plannedFor]",
+    });
+
+    // v13 — manual verdicts. [projectId+subjectKind] is the read the tables do
+    // (every domain verdict for this client, in one hit); verdict is indexed so
+    // "show me everything dead" does not scan.
+    this.version(13).stores({
+      linkVerdict: "id, projectId, verdict, [projectId+subjectKind], [projectId+verdict]",
     });
   }
 }

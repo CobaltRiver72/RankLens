@@ -216,6 +216,25 @@ export const LINK_FILTERS: FieldRegistry<LinkEntity> = {
       ],
     },
     {
+      id: "verdict",
+      label: "Your verdict",
+      group: "Reviewed",
+      kind: "enum",
+      // "Not reviewed yet" is the load-bearing option, not the six verdicts:
+      // triaging a thousand domains only works if you can see what is LEFT.
+      hint: "What you found when you checked it yourself. Separate from the crawler tools' opinion.",
+      tokens: (r) => [r.verdict ?? "not-reviewed"],
+      options: [
+        { value: "not-reviewed", label: "Not reviewed yet" },
+        { value: "alive", label: "Alive", hint: "Checked it — link is there and fine." },
+        { value: "unclaimed", label: "Unclaimed listing", hint: "A directory entry that still needs claiming." },
+        { value: "link-removed", label: "Link removed", hint: "Page loads, but our link is gone." },
+        { value: "page-gone", label: "Page 404", hint: "That specific URL is gone." },
+        { value: "site-dead", label: "Site dead", hint: "The whole website is gone." },
+        { value: "toxic", label: "Toxic", hint: "Live, but we do not want this link." },
+      ],
+    },
+    {
       id: "linkLive",
       label: "Link status",
       group: "Presence",
@@ -279,6 +298,25 @@ export const DOMAIN_FILTERS: FieldRegistry<DomainEntity> = {
   table: "backlinksDomains",
   aliases: FIELD_ALIASES,
   fields: [
+    {
+      id: "verdict",
+      label: "Your verdict",
+      group: "Reviewed",
+      kind: "enum",
+      // "Not reviewed yet" is the load-bearing option, not the six verdicts:
+      // triaging a thousand domains only works if you can see what is LEFT.
+      hint: "What you found when you checked it yourself. Separate from the crawler tools' opinion.",
+      tokens: (r) => [r.verdict ?? "not-reviewed"],
+      options: [
+        { value: "not-reviewed", label: "Not reviewed yet" },
+        { value: "alive", label: "Alive", hint: "Checked it — link is there and fine." },
+        { value: "unclaimed", label: "Unclaimed listing", hint: "A directory entry that still needs claiming." },
+        { value: "link-removed", label: "Link removed", hint: "Page loads, but our link is gone." },
+        { value: "page-gone", label: "Page 404", hint: "That specific URL is gone." },
+        { value: "site-dead", label: "Site dead", hint: "The whole website is gone." },
+        { value: "toxic", label: "Toxic", hint: "Live, but we do not want this link." },
+      ],
+    },
     { id: "linkCount", label: "Links", group: "Volume", kind: "number", unit: "int", num: (d) => d.linkCount },
     { id: "followedLinkCount", label: "Followed links", group: "Volume", kind: "number", unit: "int", num: (d) => d.followedLinkCount },
     { id: "nofollowLinkCount", label: "Nofollow links", group: "Volume", kind: "number", unit: "int", num: (d) => d.nofollowLinkCount },
@@ -337,7 +375,7 @@ export const LINK_PINNED = ["dr", "domainTraffic", "rel", "bucket"];
 export const DOMAIN_PINNED = ["dr", "domainTraffic", "linkCount", "bucket"];
 
 /** Groups in menu order. Anything not listed sorts after these. */
-export const GROUP_ORDER = ["Authority", "Volume", "Link", "Presence", "Pages", "Identity", "Dates", "Mangools"];
+export const GROUP_ORDER = ["Reviewed", "Authority", "Volume", "Link", "Presence", "Pages", "Identity", "Dates", "Mangools"];
 
 export interface BacklinkView {
   key: string;

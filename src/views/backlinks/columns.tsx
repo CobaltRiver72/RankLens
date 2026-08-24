@@ -15,6 +15,7 @@ import { classifyLinkKind, LINK_KIND_LABEL, linkToolCount, relLabel } from "@/li
 import { ClassificationBadge, DomainRatingCell, RelBadge, ToolChips, VerificationBadge } from "./badges";
 import { QueueButton } from "./QueueButton";
 import { AddDomainWorkButton } from "@/components/AddDomainWorkButton";
+import { VerdictButton } from "@/components/VerdictButton";
 import { Badge } from "@/components/ui/badge";
 import { fmtInt } from "@/lib/utils";
 
@@ -427,6 +428,18 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
   {
     // Always-on trailing column: no meta.label keeps it out of the Columns menu
     // (same idiom as the "plan" column in src/views/columns.tsx).
+    id: "verdict",
+    header: "Checked",
+    size: 96,
+    enableSorting: false,
+    meta: { label: "Your verdict", align: "right" } satisfies ColumnMetaRL,
+    cell: ({ row }) => (
+      <div className="flex justify-end">
+        <VerdictButton subjectKind="link" subjectKey={row.original.sourceUrlKey} compact />
+      </div>
+    ),
+  },
+  {
     id: "queue",
     header: "",
     size: 64,
@@ -580,6 +593,20 @@ export const domainColumns: ColumnDef<DomainEntity, unknown>[] = [
     meta: { label: "Classification", filterType: "text" } satisfies ColumnMetaRL,
     cell: ({ row }) => (
       <ClassificationBadge bucket={row.original.bucket} gsc={row.original.inGsc ? "domain" : "none"} />
+    ),
+  },
+  {
+    // Manual verdict sits immediately left of the action, because the judgement
+    // is what decides which action is right.
+    id: "verdict",
+    header: "Checked",
+    size: 96,
+    enableSorting: false,
+    meta: { label: "Your verdict", align: "right" } satisfies ColumnMetaRL,
+    cell: ({ row }) => (
+      <div className="flex justify-end">
+        <VerdictButton subjectKind="domain" subjectKey={row.original.domainKey} compact />
+      </div>
     ),
   },
   {
