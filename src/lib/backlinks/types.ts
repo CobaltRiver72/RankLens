@@ -72,6 +72,7 @@ export type SourceCategory =
   | "social" // foundational social/profile links
   | "bio" // author/profile bio links on someone else's platform
   | "guest-post" // an article placement we wrote or commissioned
+  | "pr" // syndicated press release / news pickup
   | "directory" // general business directories
   | "review" // review platforms
   | "industry" // niche/vertical directories

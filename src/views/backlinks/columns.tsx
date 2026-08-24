@@ -619,7 +619,7 @@ export const domainColumns: ColumnDef<DomainEntity, unknown>[] = [
   {
     id: "source",
     header: "Source",
-    size: 76,
+    size: 112,
     enableSorting: false,
     meta: { label: "In source library", align: "right" } satisfies ColumnMetaRL,
     cell: ({ row }) => (

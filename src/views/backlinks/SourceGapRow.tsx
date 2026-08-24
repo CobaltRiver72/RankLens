@@ -30,6 +30,7 @@ export const CATEGORY_LABEL: Record<SourceCategory, string> = {
   social: "Social",
   bio: "Bio / profile",
   "guest-post": "Guest post",
+  pr: "PR / news",
   directory: "Directory",
   review: "Review",
   industry: "Industry",
@@ -44,6 +45,7 @@ export const CATEGORY_ORDER: SourceCategory[] = [
   "social",
   "bio",
   "guest-post",
+  "pr",
   "directory",
   "review",
   "industry",
@@ -235,3 +237,41 @@ export function SourceGapRow({
     </div>
   );
 }
+
+/**
+ * Compact labels for the in-table chip.
+ *
+ * The full labels are for menus and section headers where there is room. In a
+ * 110px cell repeated a thousand times, "Data aggregator" truncates to
+ * something unreadable, and an unreadable label is worse than a short one
+ * because the whole purpose is recognition at a glance.
+ */
+export const CATEGORY_SHORT: Record<SourceCategory, string> = {
+  citation: "Citation",
+  "data-aggregator": "Aggregator",
+  social: "Social",
+  bio: "Bio",
+  "guest-post": "Guest",
+  pr: "PR",
+  directory: "Directory",
+  review: "Review",
+  industry: "Niche",
+  maps: "Maps",
+  other: "Other",
+};
+
+/** Per-category chip colours. PR is deliberately distinct: it is the one the
+ *  operator scans for, across 300+ syndicated news domains. */
+export const CATEGORY_TONE: Record<SourceCategory, string> = {
+  pr: "border-fuchsia-300 bg-fuchsia-50 text-fuchsia-700 dark:border-fuchsia-900 dark:bg-fuchsia-950/40 dark:text-fuchsia-300",
+  citation: "border-sky-300 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300",
+  "guest-post": "border-teal-300 bg-teal-50 text-teal-700 dark:border-teal-900 dark:bg-teal-950/40 dark:text-teal-300",
+  social: "border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-300",
+  bio: "border-violet-300 bg-violet-50 text-violet-700 dark:border-violet-900 dark:bg-violet-950/40 dark:text-violet-300",
+  directory: "border-slate-300 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-300",
+  review: "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300",
+  industry: "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300",
+  maps: "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300",
+  "data-aggregator": "border-cyan-300 bg-cyan-50 text-cyan-700 dark:border-cyan-900 dark:bg-cyan-950/40 dark:text-cyan-300",
+  other: "border-zinc-300 bg-zinc-50 text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900/60 dark:text-zinc-400",
+};

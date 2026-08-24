@@ -1,10 +1,10 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { Library, LibraryBig } from "lucide-react";
+import { Library } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
 import { addSourceFromDomain, QUICK_CATEGORIES } from "@/lib/backlinks/sourceFromDomain";
-import { CATEGORY_LABEL } from "@/views/backlinks/SourceGapRow";
+import { CATEGORY_LABEL, CATEGORY_SHORT, CATEGORY_TONE } from "@/views/backlinks/SourceGapRow";
 import { cn } from "@/lib/utils";
 
 /**
@@ -41,7 +41,7 @@ export function AddToSourcesButton({
 
   if (!domainKey) return null;
   const known = !!entry;
-  const Icon = known ? LibraryBig : Library;
+  const Icon = Library;
 
   return (
     <DropdownMenu.Root>
@@ -57,14 +57,18 @@ export function AddToSourcesButton({
           }
           aria-label={known ? `${host} is in your source library` : `Add ${host} to your source library`}
           className={cn(
-            "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors",
-            known
-              ? "border-violet-300 bg-violet-50 text-violet-700 dark:border-violet-900 dark:bg-violet-950/40 dark:text-violet-300"
-              : "bg-card text-muted-foreground hover:bg-accent",
+            "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors",
+            known ? CATEGORY_TONE[entry.category] : "bg-card font-normal text-muted-foreground hover:bg-accent",
           )}
         >
-          <Icon className="h-3.5 w-3.5" />
-          {!compact && <span>{known ? "In sources" : "Source"}</span>}
+          {known ? (
+            <span className="truncate">{compact ? CATEGORY_SHORT[entry.category] : CATEGORY_LABEL[entry.category]}</span>
+          ) : (
+            <>
+              <Icon className="h-3.5 w-3.5" />
+              {!compact && <span>Source</span>}
+            </>
+          )}
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>

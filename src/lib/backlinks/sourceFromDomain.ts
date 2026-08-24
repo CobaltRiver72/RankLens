@@ -20,6 +20,7 @@ import type { SourceCategory, SourceLibraryEntry } from "./types";
 
 /** The categories worth offering from a one-click add, in the order they get used. */
 export const QUICK_CATEGORIES: { value: SourceCategory; label: string }[] = [
+  { value: "pr", label: "PR / news" },
   { value: "citation", label: "Citation" },
   { value: "directory", label: "Directory" },
   { value: "social", label: "Social" },
@@ -91,4 +92,67 @@ export async function addSourceFromDomain(input: AddFromDomainInput): Promise<st
     active: existing?.active ?? true,
   };
   return addSource(payload);
+}
+
+/**
+ * Add many sources at once from pasted text.
+ *
+ * A PR campaign syndicates to hundreds of news domains, and marking those one
+ * row at a time is not a workflow anyone completes — the whole value of the
+ * library is that it is marked ONCE, so the act of marking has to be bulk.
+ *
+ * Accepts anything paste-shaped: full URLs, bare hosts, one per line or
+ * comma-separated. Each is reduced to its host, deduped, and run through
+ * addSourceFromDomain, so re-pasting a list that overlaps an earlier one updates
+ * rather than duplicating.
+ */
+export function parseHostList(text: string): string[] {
+  const out = new Set<string>();
+  for (const raw of text.split(/[\s,;]+/)) {
+    const t = raw.trim();
+    if (!t) continue;
+    let host = t;
+    // Tolerate a full URL, a protocol-less URL, or a bare host.
+    try {
+      host = new URL(/^https?:\/\//i.test(t) ? t : `https://${t}`).hostname;
+    } catch {
+      continue;
+    }
+    host = host.toLowerCase().replace(/^www\./, "");
+    // A bare word with no dot is not a domain; silently importing it would put
+    // junk in a library that gets handed to a VA.
+    if (!host.includes(".")) continue;
+    out.add(host);
+  }
+  return [...out];
+}
+
+export interface BulkAddResult {
+  added: number;
+  updated: number;
+  hosts: string[];
+}
+
+export async function bulkAddSources(
+  text: string,
+  category: SourceCategory,
+  opts: { free?: boolean; exampleFrom?: string } = {},
+): Promise<BulkAddResult> {
+  const hosts = parseHostList(text);
+  const before = new Set((await db.sourceLibrary.toArray()).map((e) => e.domainKey.toLowerCase()));
+  let added = 0;
+  let updated = 0;
+  for (const host of hosts) {
+    const existed = before.has(host);
+    await addSourceFromDomain({
+      domainKey: host,
+      host,
+      category,
+      free: opts.free,
+      exampleFrom: opts.exampleFrom,
+    });
+    if (existed) updated += 1;
+    else added += 1;
+  }
+  return { added, updated, hosts };
 }

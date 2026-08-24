@@ -10,6 +10,8 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
+import { bulkAddSources, parseHostList } from "@/lib/backlinks/sourceFromDomain";
+import { Plus } from "lucide-react";
 import { downloadCsv } from "@/lib/export";
 import { db } from "@/lib/db";
 import type { SourceLibraryEntry } from "@/lib/backlinks/types";
@@ -155,6 +157,27 @@ export function Sources({ projectId }: { projectId: string }) {
    * Exports the LIBRARY, not this client's gaps: the library is global and the
    * point of handing it over is that it applies to every client.
    */
+  // Bulk paste — the only practical way to mark a 300-domain PR syndication.
+  const [bulkOpen, setBulkOpen] = React.useState(false);
+  const [bulkText, setBulkText] = React.useState("");
+  const [bulkCategory, setBulkCategory] = React.useState<SourceCategory>("pr");
+  const [bulkResult, setBulkResult] = React.useState<string | null>(null);
+  const [bulkBusy, setBulkBusy] = React.useState(false);
+  const bulkPreview = React.useMemo(() => parseHostList(bulkText), [bulkText]);
+
+  const runBulk = React.useCallback(async () => {
+    setBulkBusy(true);
+    try {
+      const res = await bulkAddSources(bulkText, bulkCategory);
+      setBulkResult(
+        `${res.added} added, ${res.updated} already in the library and updated — ${CATEGORY_LABEL[bulkCategory]}.`,
+      );
+      setBulkText("");
+    } finally {
+      setBulkBusy(false);
+    }
+  }, [bulkText, bulkCategory]);
+
   const exportLibrary = React.useCallback(async () => {
     const rows = (await db.sourceLibrary.toArray())
       .filter((e) => e.active)
@@ -266,6 +289,9 @@ export function Sources({ projectId }: { projectId: string }) {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          <Button variant="outline" onClick={() => setBulkOpen((v) => !v)}>
+            <Plus className="h-4 w-4" /> Add many
+          </Button>
           <Button
             variant="outline"
             onClick={() => void exportLibrary()}
@@ -285,6 +311,49 @@ export function Sources({ projectId }: { projectId: string }) {
           <ExternalLink className="h-4 w-4 shrink-0" />
           No referring-domain data imported for this client yet — every source shows as Missing.
           Import GSC, Ahrefs or Semrush reports to see what is already present.
+        </div>
+      )}
+
+      {bulkOpen && (
+        <div className="space-y-2 rounded-lg border bg-card p-3">
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="bulk-cat" className="text-xs font-medium text-muted-foreground">
+                Mark all of them as
+              </label>
+              <select
+                id="bulk-cat"
+                value={bulkCategory}
+                onChange={(e) => setBulkCategory(e.target.value as SourceCategory)}
+                className="h-9 min-w-[12rem] rounded-md border bg-background px-2 text-sm"
+              >
+                {CATEGORY_ORDER.map((c) => (
+                  <option key={c} value={c}>
+                    {CATEGORY_LABEL[c]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <Button onClick={() => void runBulk()} disabled={bulkBusy || bulkPreview.length === 0}>
+              Add {bulkPreview.length || ""} source{bulkPreview.length === 1 ? "" : "s"}
+            </Button>
+            <Button variant="ghost" onClick={() => { setBulkOpen(false); setBulkResult(null); }}>
+              Close
+            </Button>
+          </div>
+          <textarea
+            value={bulkText}
+            onChange={(e) => setBulkText(e.target.value)}
+            rows={4}
+            placeholder={"Paste domains or full URLs — one per line, or comma separated.\nhttps://news.example.com/story/123\nanothernewssite.com"}
+            className="w-full rounded-md border bg-background p-2 font-mono text-xs"
+          />
+          <p className="text-xs text-muted-foreground">
+            {bulkPreview.length > 0
+              ? `${bulkPreview.length} unique domain${bulkPreview.length === 1 ? "" : "s"} recognised. Full URLs are reduced to their host; anything without a dot is ignored.`
+              : "Full URLs, bare hosts, or a mix. Re-pasting a list you have added before updates those rows instead of duplicating them."}
+          </p>
+          {bulkResult && <p className="text-xs text-emerald-700">{bulkResult}</p>}
         </div>
       )}
 
