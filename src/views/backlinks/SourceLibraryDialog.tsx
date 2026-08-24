@@ -444,14 +444,7 @@ export function SourceLibraryDialog({
                   >
                     <Pencil className="h-4 w-4" />
                   </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => void deleteSource(e.id)}
-                    title="Delete"
-                  >
-                    <Trash2 className="h-4 w-4 text-destructive" />
-                  </Button>
+                  <DeleteSourceButton entry={e} />
                 </div>
               </div>
             ))
@@ -584,5 +577,58 @@ function PickItem({ value, label }: { value: string; label: string }) {
         <Check className="h-3.5 w-3.5 text-primary" />
       </Select.ItemIndicator>
     </Select.Item>
+  );
+}
+
+/**
+ * Two-step delete.
+ *
+ * This was a single unguarded click on hand-curated GLOBAL data — one stray tap
+ * removed a source for every client, with no undo and nothing on screen to say
+ * it had happened. After a bulk paste of a few hundred PR domains, that is a
+ * mis-click you would not notice for weeks.
+ *
+ * Archive is offered right next to it and is almost always what is wanted:
+ * it hides the source from the checklist while keeping the row, so a category
+ * decision made once is not thrown away to tidy a list.
+ */
+function DeleteSourceButton({ entry }: { entry: SourceLibraryEntry }) {
+  const [confirming, setConfirming] = React.useState(false);
+
+  // Any click elsewhere abandons the confirm, so it cannot sit armed on a row
+  // the operator has moved on from.
+  React.useEffect(() => {
+    if (!confirming) return;
+    const t = setTimeout(() => setConfirming(false), 4000);
+    return () => clearTimeout(t);
+  }, [confirming]);
+
+  if (!confirming) {
+    return (
+      <Button
+        variant="ghost"
+        size="icon"
+        onClick={() => setConfirming(true)}
+        title={`Delete ${entry.name} from the library (asks first)`}
+      >
+        <Trash2 className="h-4 w-4 text-destructive" />
+      </Button>
+    );
+  }
+  return (
+    <div className="flex items-center gap-1">
+      <Button
+        size="sm"
+        variant="outline"
+        className="h-7 border-destructive px-2 text-[11px] text-destructive hover:bg-destructive/10"
+        onClick={() => void deleteSource(entry.id)}
+        title="This removes it for every client"
+      >
+        Delete for all clients
+      </Button>
+      <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px]" onClick={() => setConfirming(false)}>
+        Cancel
+      </Button>
+    </div>
   );
 }

@@ -4,6 +4,7 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
 import { addSourceFromDomain, QUICK_CATEGORIES } from "@/lib/backlinks/sourceFromDomain";
+import { deleteSource, setSourceActive } from "@/lib/backlinks/sources";
 import { CATEGORY_LABEL, CATEGORY_SHORT, CATEGORY_TONE } from "@/views/backlinks/SourceGapRow";
 import { cn } from "@/lib/utils";
 
@@ -89,6 +90,24 @@ export function AddToSourcesButton({
               </span>
             )}
           </div>
+          {known && (
+            <>
+              <DropdownMenu.Item
+                onSelect={() => void setSourceActive(entry.id, !entry.active)}
+                className="cursor-pointer rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent"
+              >
+                {entry.active ? "Archive (keep the record)" : "Restore to the checklist"}
+              </DropdownMenu.Item>
+              <DropdownMenu.Item
+                onSelect={() => void deleteSource(entry.id)}
+                className="cursor-pointer rounded-md px-2 py-1.5 text-sm text-destructive outline-none hover:bg-destructive/10"
+              >
+                Remove from library — all clients
+              </DropdownMenu.Item>
+              <DropdownMenu.Separator className="my-1 h-px bg-border" />
+              <div className="px-2 py-1 text-[11px] text-muted-foreground">Or change the category</div>
+            </>
+          )}
           {QUICK_CATEGORIES.map((c) => (
             <DropdownMenu.Item
               key={c.value}
