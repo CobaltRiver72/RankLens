@@ -1,4 +1,5 @@
 import * as React from "react";
+import { CATEGORY_LABEL } from "@/views/backlinks/SourceGapRow";
 import * as Select from "@radix-ui/react-select";
 import {
   Plus,
@@ -62,16 +63,6 @@ const PRIORITY_OPTIONS: Array<{ value: SourcePriority; label: string }> = [
   { value: "optional", label: "Optional" },
 ];
 
-const CATEGORY_LABEL: Record<SourceCategory, string> = {
-  citation: "Citation",
-  "data-aggregator": "Data aggregator",
-  social: "Social",
-  directory: "Directory",
-  review: "Review",
-  industry: "Industry",
-  maps: "Maps",
-  other: "Other",
-};
 
 const PRIORITY_VARIANT: Record<SourcePriority, "default" | "secondary" | "muted" | "danger"> = {
   "must-have": "danger",

@@ -70,6 +70,8 @@ export type SourceCategory =
   | "citation" // core NAP directories (Yelp, YP, BBB, …)
   | "data-aggregator" // feed the ecosystem (Data Axle, Localeze, Foursquare)
   | "social" // foundational social/profile links
+  | "bio" // author/profile bio links on someone else's platform
+  | "guest-post" // an article placement we wrote or commissioned
   | "directory" // general business directories
   | "review" // review platforms
   | "industry" // niche/vertical directories
@@ -93,6 +95,22 @@ export interface SourceLibraryEntry {
   priority: SourcePriority;
   submitUrl?: string; // where to get listed / claim the profile
   homepageUrl?: string;
+  /**
+   * A REAL live backlink on this source, proving the placement is obtainable.
+   *
+   * submitUrl says where to apply; this says what success looks like. It is the
+   * field that makes the library hand-offable: a VA given a domain name has to
+   * guess what to build, while a VA given a working example can copy the shape.
+   */
+  exampleUrl?: string;
+  /** Which client the example was proven on — context for whoever works the list. */
+  exampleFrom?: string;
+  /**
+   * Obtainable without paying. Orthogonal to category, which is why it is its
+   * own field: "guest post" says nothing about whether this one costs money, and
+   * that is the first thing that decides whether a VA can act on the row alone.
+   */
+  free?: boolean;
   defaultDr?: number;
   notes?: string;
   origin: SourceOrigin; // how it entered the library

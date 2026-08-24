@@ -10,7 +10,10 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
-import { ExternalLink, Landmark, Settings2, X } from "lucide-react";
+import { downloadCsv } from "@/lib/export";
+import { db } from "@/lib/db";
+import type { SourceLibraryEntry } from "@/lib/backlinks/types";
+import { ExternalLink, Landmark, Settings2, X, Download} from "lucide-react";
 import type { LinkActionStatus, SourceCategory } from "@/lib/backlinks/types";
 import {
   useCitationActions,
@@ -143,6 +146,37 @@ export function Sources({ projectId }: { projectId: string }) {
   const [loading, setLoading] = React.useState(false);
 
   const [category, setCategory] = React.useState<CategoryFilter>("all");
+
+  /**
+   * The VA handoff. One row per source with the example link, because a list of
+   * bare domain names is not actionable by someone who has not seen the
+   * placements — which is the whole reason exampleUrl exists.
+   *
+   * Exports the LIBRARY, not this client's gaps: the library is global and the
+   * point of handing it over is that it applies to every client.
+   */
+  const exportLibrary = React.useCallback(async () => {
+    const rows = (await db.sourceLibrary.toArray())
+      .filter((e) => e.active)
+      .sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
+    downloadCsv(
+      "ranklens-source-library",
+      [
+        { key: "source", label: "Source", value: (e: SourceLibraryEntry) => e.name },
+        { key: "domain", label: "Domain", value: (e: SourceLibraryEntry) => e.domainKey },
+        { key: "category", label: "Category", value: (e: SourceLibraryEntry) => CATEGORY_LABEL[e.category] ?? e.category },
+        { key: "free", label: "Free", value: (e: SourceLibraryEntry) => e.free === undefined ? "" : e.free ? "yes" : "no" },
+        { key: "example", label: "Example link", value: (e: SourceLibraryEntry) => e.exampleUrl ?? "" },
+        { key: "provenOn", label: "Example proven on", value: (e: SourceLibraryEntry) => e.exampleFrom ?? "" },
+        { key: "submit", label: "Where to submit", value: (e: SourceLibraryEntry) => e.submitUrl ?? "" },
+        { key: "homepage", label: "Homepage", value: (e: SourceLibraryEntry) => e.homepageUrl ?? "" },
+        { key: "priority", label: "Priority", value: (e: SourceLibraryEntry) => e.priority },
+        { key: "appliesTo", label: "Applies to", value: (e: SourceLibraryEntry) => e.appliesTo },
+        { key: "notes", label: "Notes", value: (e: SourceLibraryEntry) => e.notes ?? "" },
+      ],
+      rows,
+    );
+  }, []);
   const [status, setStatus] = React.useState<StatusFilter>("all");
   const [applies, setApplies] = React.useState<AppliesFilter>("all");
 
@@ -231,9 +265,18 @@ export function Sources({ projectId }: { projectId: string }) {
             />
           </div>
         </div>
-        <Button variant="outline" onClick={() => setDialogOpen(true)}>
-          <Settings2 className="h-4 w-4" /> Manage library
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={() => void exportLibrary()}
+            title="Download the whole source library as CSV — domain, category, and a real example link per source. This is the file to hand a VA."
+          >
+            <Download className="h-4 w-4" /> Export list
+          </Button>
+          <Button variant="outline" onClick={() => setDialogOpen(true)}>
+            <Settings2 className="h-4 w-4" /> Manage library
+          </Button>
+        </div>
       </div>
 
       {/* No imported domain data → everything reads as Missing. */}

@@ -29,6 +29,7 @@ import {
 } from "@/lib/backlinks/domainMetrics";
 import { useAppState } from "@/store/appState";
 import { AddDomainWorkButton } from "@/components/AddDomainWorkButton";
+import { AddToSourcesButton } from "@/components/AddToSourcesButton";
 import { cn, fmtInt } from "@/lib/utils";
 
 /** A labelled field row (label left, value right). */
@@ -579,9 +580,16 @@ function DomainDetail({ domain, links }: { domain: DomainEntity; links: LinkEnti
     <>
       {/* Sending a domain somewhere actionable was the missing step: the links
           table could queue a URL, but "claim this listing" had nowhere to go. */}
-      <div className="flex items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2">
         <span className="text-xs text-muted-foreground">Track work for this domain</span>
-        <AddDomainWorkButton host={host} />
+        <div className="flex items-center gap-2">
+          <AddToSourcesButton
+            domainKey={domain.domainKey}
+            host={host}
+            exampleUrl={links.find((l) => l.displayUrl)?.displayUrl}
+          />
+          <AddDomainWorkButton host={host} />
+        </div>
       </div>
       <LiveAhrefsSection domain={domain} />
 

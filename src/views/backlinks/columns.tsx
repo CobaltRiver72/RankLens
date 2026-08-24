@@ -16,6 +16,7 @@ import { ClassificationBadge, DomainRatingCell, RelBadge, ToolChips, Verificatio
 import { QueueButton } from "./QueueButton";
 import { AddDomainWorkButton } from "@/components/AddDomainWorkButton";
 import { VerdictButton } from "@/components/VerdictButton";
+import { AddToSourcesButton } from "@/components/AddToSourcesButton";
 import { Badge } from "@/components/ui/badge";
 import { fmtInt } from "@/lib/utils";
 
@@ -612,6 +613,23 @@ export const domainColumns: ColumnDef<DomainEntity, unknown>[] = [
     cell: ({ row }) => (
       <div className="flex justify-end">
         <VerdictButton subjectKind="domain" subjectKey={row.original.domainKey} compact />
+      </div>
+    ),
+  },
+  {
+    id: "source",
+    header: "Source",
+    size: 76,
+    enableSorting: false,
+    meta: { label: "In source library", align: "right" } satisfies ColumnMetaRL,
+    cell: ({ row }) => (
+      <div className="flex justify-end">
+        <AddToSourcesButton
+          domainKey={row.original.domainKey}
+          host={row.original.displayHost || row.original.domainKey}
+          exampleUrl={row.original.bestLinkUrl}
+          compact
+        />
       </div>
     ),
   },
