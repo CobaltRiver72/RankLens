@@ -254,13 +254,53 @@ export function Domains({ projectId }: { projectId: string }) {
     () => (projectId ? verdictMap(projectId, "domain") : Promise.resolve(new Map())),
     [projectId],
   );
+  /**
+   * domainKey → the backlink URL worth opening.
+   *
+   * The column used to link to the domain ROOT, which meant checking a link was
+   * click row, read the drawer, copy the URL, paste it in a browser. The actual
+   * URL is already on the LinkEntity rows this view loads for the drawer, so the
+   * link can just point at it.
+   *
+   * FOLLOWED links win over nofollow, then the shortest URL, then alphabetical.
+   * Something has to break the tie on a domain with eight links, and the tie-break
+   * must be stable or the same row would open different pages on re-render.
+   * Followed first because that is the link whose life actually matters; shortest
+   * next because it is usually the canonical listing rather than a deep archive.
+   */
+  const bestLinkByDomain = React.useMemo(() => {
+    // Keep the whole candidate while comparing, so the follow flag is a real
+    // part of the ordering rather than an assumption about the incumbent.
+    const best = new Map<string, { url: string; nofollow: boolean }>();
+    for (const l of links) {
+      if (!l.displayUrl) continue;
+      const cur = best.get(l.sourceDomainKey);
+      if (!cur) {
+        best.set(l.sourceDomainKey, { url: l.displayUrl, nofollow: l.nofollow });
+        continue;
+      }
+      const better =
+        l.nofollow !== cur.nofollow
+          ? !l.nofollow // a followed link beats a nofollow one outright
+          : l.displayUrl.length !== cur.url.length
+            ? l.displayUrl.length < cur.url.length
+            : l.displayUrl < cur.url;
+      if (better) best.set(l.sourceDomainKey, { url: l.displayUrl, nofollow: l.nofollow });
+    }
+    const m = new Map<string, string>();
+    for (const [k, v] of best) m.set(k, v.url);
+    return m;
+  }, [links]);
+
   const domainsWithVerdict = React.useMemo(() => {
-    if (!verdicts || verdicts.size === 0) return domains;
+    if ((!verdicts || verdicts.size === 0) && bestLinkByDomain.size === 0) return domains;
     return domains.map((d) => {
-      const v = verdicts.get(d.domainKey);
-      return v ? { ...d, verdict: v.verdict } : d;
+      const v = verdicts?.get(d.domainKey);
+      const url = bestLinkByDomain.get(d.domainKey);
+      if (!v && !url) return d;
+      return { ...d, ...(v ? { verdict: v.verdict } : {}), ...(url ? { bestLinkUrl: url } : {}) };
     });
-  }, [domains, verdicts]);
+  }, [domains, verdicts, bestLinkByDomain]);
 
   /** Relative date picks count back from the newest import, never from today. */
   const imports = useBacklinkImports(projectId);

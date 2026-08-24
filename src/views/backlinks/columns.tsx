@@ -476,12 +476,18 @@ export const domainColumns: ColumnDef<DomainEntity, unknown>[] = [
     cell: ({ row }) => {
       const e = row.original;
       const host = e.displayHost || e.domainKey;
+      // Open the actual backlink, not the domain root — checking whether a link
+      // is alive is the whole job, and the root tells you nothing about it. The
+      // root remains the fallback when no link URL is known, where it is still
+      // the only sensible destination. Text stays the host: the column is
+      // filtered and scanned by domain, and a full URL per row would wreck both.
+      const target = e.bestLinkUrl ?? e.domainKey;
       return (
         <a
-          href={hrefOf(e.domainKey)}
+          href={hrefOf(target)}
           target="_blank"
           rel="noopener noreferrer"
-          title={host}
+          title={e.bestLinkUrl ? `Opens ${e.bestLinkUrl}` : `No link URL on file — opens ${host}`}
           onClick={(ev) => ev.stopPropagation()}
           className="inline-flex min-w-0 items-center gap-1 font-medium text-primary hover:underline"
         >

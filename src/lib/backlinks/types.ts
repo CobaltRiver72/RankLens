@@ -293,6 +293,13 @@ export interface DomainEntity {
   computedAt: number;
   /** Operator's own verdict, merged at READ time from linkVerdict. Never stored here. */
   verdict?: string;
+  /**
+   * The actual backlink URL to open for this domain, merged at READ time from
+   * the domain's LinkEntity rows. Never stored — reconcile owns these rows.
+   * Absent when no link URL is known, in which case callers fall back to the
+   * domain root.
+   */
+  bestLinkUrl?: string;
 }
 
 export interface VerificationResult {
