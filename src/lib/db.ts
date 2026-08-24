@@ -16,6 +16,7 @@ import type { RankFact, TrackedKeyword } from "@/lib/rank/types";
 import type { WorkItem } from "@/lib/work/types";
 import type { Playbook } from "@/lib/work/playbook";
 import type { LinkVerdict } from "@/lib/backlinks/verdict";
+import type { DomainFlag } from "@/lib/backlinks/quarantine";
 
 // Re-export the backlink record types so consumers can import them from either
 // module. Their definitions + rationale live in src/lib/backlinks/types.ts.
@@ -246,6 +247,9 @@ export class RankLensDB extends Dexie {
   playbook!: EntityTable<Playbook, "id">;
   // Manual link verdicts (v13) — the operator's own call on a link or domain.
   linkVerdict!: EntityTable<LinkVerdict, "id">;
+  // Spam overrides (v14) — GLOBAL, keyed by domainKey. Not project-scoped: a
+  // wrongly-flagged domain is wrong for every client.
+  domainFlag!: EntityTable<DomainFlag, "id">;
 
   constructor() {
     super("ranklens");
@@ -406,6 +410,13 @@ export class RankLensDB extends Dexie {
     // "show me everything dead" does not scan.
     this.version(13).stores({
       linkVerdict: "id, projectId, verdict, [projectId+subjectKind], [projectId+verdict]",
+    });
+
+    // v14 — global spam overrides. Keyed by domainKey so one decision per domain
+    // replaces rather than accumulates; `flag` indexed for "show me everything I
+    // pushed back on".
+    this.version(14).stores({
+      domainFlag: "id, flag, setAt",
     });
   }
 }

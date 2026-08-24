@@ -7,6 +7,7 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 import { useLiveQuery } from "dexie-react-hooks";
 import { verdictMap } from "@/lib/backlinks/verdict";
+import { domainFlagMap, isQuarantined } from "@/lib/backlinks/quarantine";
 import { Loader2, Gauge, TrendingUp } from "lucide-react";
 import { db } from "@/lib/db";
 import type { DomainEntity } from "@/lib/backlinks/types";
@@ -19,7 +20,7 @@ import { useAppState } from "@/store/appState";
 import { DataTable } from "@/components/DataTable";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import { domainColumns } from "./columns";
+import { buildDomainColumns } from "./columns";
 import { DetailSheet } from "./DetailSheet";
 import { VerifySettings } from "./VerifySettings";
 import {
@@ -274,9 +275,22 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
   );
 }
 
-export function Domains({ projectId }: { projectId: string }) {
+/**
+ * The referring-domains table, in one of two modes.
+ *
+ * "clean" hides quarantined domains; "spam" shows only those. It is the SAME
+ * component either way rather than a second screen, which is the only way the
+ * Spam tab genuinely keeps every feature — the filters, the column set, the live
+ * DR and traffic checks, the verdicts, the source library and the export are all
+ * there by construction instead of by remembering to port them.
+ *
+ * Filter state is keyed per mode, so a filter left on one tab does not silently
+ * narrow the other.
+ */
+export function Domains({ projectId, mode = "clean" }: { projectId: string; mode?: "clean" | "spam" }) {
+  const filterKey = mode === "spam" ? "backlinksSpam" : "backlinksDomains";
   const { filters } = useAppState();
-  const saved = (filters.backlinksDomains as { search?: string } | undefined) ?? {};
+  const saved = (filters[filterKey] as { search?: string } | undefined) ?? {};
   const [search, setSearch] = React.useState(saved.search ?? "");
   const [selected, setSelected] = React.useState<DomainEntity | null>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
@@ -374,6 +388,9 @@ export function Domains({ projectId }: { projectId: string }) {
     return m;
   }, [links]);
 
+  /** Global overrides — the operator pushing back on Ahrefs, or ahead of it. */
+  const flags = useLiveQuery(() => domainFlagMap(), []);
+
   const domainsWithVerdict = React.useMemo(() => {
     if ((!verdicts || verdicts.size === 0) && bestLinkByDomain.size === 0 && spamByDomain.size === 0) return domains;
     return domains.map((d) => {
@@ -390,6 +407,25 @@ export function Domains({ projectId }: { projectId: string }) {
     });
   }, [domains, verdicts, bestLinkByDomain, spamByDomain]);
 
+  /**
+   * Split by quarantine, then hand the table only its own half.
+   *
+   * Done BEFORE the filter layer so the row count, the filter facets and the
+   * export all agree with the tab you are on — a filter that could still reach a
+   * quarantined domain would make the split meaningless.
+   */
+  const visibleDomains = React.useMemo(() => {
+    if (!flags) return mode === "spam" ? [] : domainsWithVerdict;
+    return domainsWithVerdict.filter((d) => {
+      const q = isQuarantined({
+        spamLinks: d.spamLinks,
+        verdict: d.verdict,
+        flag: flags.get(d.domainKey)?.flag,
+      });
+      return mode === "spam" ? q : !q;
+    });
+  }, [domainsWithVerdict, flags, mode]);
+
   /** Relative date picks count back from the newest import, never from today. */
   const imports = useBacklinkImports(projectId);
   const dateAnchor = React.useMemo(() => {
@@ -401,11 +437,13 @@ export function Domains({ projectId }: { projectId: string }) {
   // Filters run over the MERGED rows, so a live-checked DR — and the operator's
   // own verdict — are filterable the moment they land, using the same values the
   // table shows.
-  const tf = useTableFilters(DOMAIN_FILTERS, "backlinksDomains", domainsWithVerdict, [], { search });
+  const columns = React.useMemo(() => buildDomainColumns(mode), [mode]);
+
+  const tf = useTableFilters(DOMAIN_FILTERS, filterKey, visibleDomains, [], { search });
 
   const filterUi: FilterUi<DomainEntity> = {
     reg: DOMAIN_FILTERS,
-    rows: domainsWithVerdict,
+    rows: visibleDomains,
     state: tf.state,
     masks: tf.masks,
     setClause: tf.setClause,
@@ -434,14 +472,14 @@ export function Domains({ projectId }: { projectId: string }) {
       <div className="min-h-0 flex-1">
         <DataTable<DomainEntity>
           data={tf.filtered}
-          columns={domainColumns}
+          columns={columns}
           getRowId={(d) => d.id}
           searchText={(d) => d.displayHost ?? d.domainKey}
           search={search}
           onSearchChange={setSearch}
           searchPlaceholder="Search referring domains…"
           exportName="ranklens-referring-domains"
-          totalCount={domains.length}
+          totalCount={visibleDomains.length}
           toolbarLeft={<div className="flex shrink-0 items-center gap-2"><FilterControls ui={filterUi} /></div>}
           filterBar={<FilterChipRow ui={filterUi} />}
           onRowClick={(d) => {

@@ -16,6 +16,7 @@ import { ClassificationBadge, DomainRatingCell, RelBadge, ToolChips, Verificatio
 import { QueueButton } from "./QueueButton";
 import { AddDomainWorkButton } from "@/components/AddDomainWorkButton";
 import { VerdictButton } from "@/components/VerdictButton";
+import { SpamToggleButton } from "@/components/SpamToggleButton";
 import { AddToSourcesButton } from "@/components/AddToSourcesButton";
 import { Badge } from "@/components/ui/badge";
 import { fmtInt } from "@/lib/utils";
@@ -467,7 +468,13 @@ function liveMetricTitle(checkedAt: number | undefined): string {
   return `Live Ahrefs check ${when} (${new Date(checkedAt).toLocaleDateString()})`;
 }
 
-export const domainColumns: ColumnDef<DomainEntity, unknown>[] = [
+/**
+ * Built per mode rather than a constant: the Spam column's action is the inverse
+ * on each tab, and threading `mode` through is cheaper than two column lists
+ * that would drift apart.
+ */
+export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<DomainEntity, unknown>[] {
+  return [
   {
     id: "domain",
     accessorFn: (e) => e.displayHost || e.domainKey,
@@ -617,18 +624,25 @@ export const domainColumns: ColumnDef<DomainEntity, unknown>[] = [
     size: 76,
     sortDescFirst: true,
     meta: { label: "Ahrefs spam flag", align: "right" } satisfies ColumnMetaRL,
-    cell: ({ row }) => {
-      const n = row.original.spamLinks ?? 0;
-      if (n === 0) return <span className="text-muted-foreground/40">—</span>;
-      return (
-        <span
-          title={`Ahrefs flagged ${n} link${n === 1 ? "" : "s"} from this domain as spam`}
-          className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-red-50 px-1.5 py-0.5 text-[11px] font-medium text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
-        >
-          Spam{n > 1 ? ` ${n}` : ""}
-        </span>
-      );
-    },
+    cell: ({ row }) => (
+      <div className="flex items-center justify-end gap-1">
+        {(row.original.spamLinks ?? 0) > 0 && (
+          <span
+            title={`Ahrefs flagged ${row.original.spamLinks} link(s) from this domain as spam`}
+            className="rounded-md border border-red-300 bg-red-50 px-1.5 py-0.5 text-[11px] font-medium text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
+          >
+            Spam{(row.original.spamLinks ?? 0) > 1 ? ` ${row.original.spamLinks}` : ""}
+          </span>
+        )}
+        <SpamToggleButton
+          domainKey={row.original.domainKey}
+          host={row.original.displayHost || row.original.domainKey}
+          spamLinks={row.original.spamLinks}
+          verdict={row.original.verdict}
+          mode={mode}
+        />
+      </div>
+    ),
   },
   {
     // Manual verdict sits immediately left of the action, because the judgement
@@ -675,4 +689,5 @@ export const domainColumns: ColumnDef<DomainEntity, unknown>[] = [
       </div>
     ),
   },
-];
+  ];
+}

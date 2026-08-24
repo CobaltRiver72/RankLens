@@ -11,6 +11,7 @@ import type { LinkEntity } from "@/lib/backlinks/types";
 import { fillMetricGaps, indexMetricRows } from "@/lib/metricsCache";
 import { useBacklinkImports, useLinkEntities, useDomainEntities } from "@/lib/useBacklinks";
 import { verdictMap } from "@/lib/backlinks/verdict";
+import { domainFlagMap, isQuarantined } from "@/lib/backlinks/quarantine";
 import { useAppState } from "@/store/appState";
 import { DataTable } from "@/components/DataTable";
 import { EmptyState } from "@/components/EmptyState";
@@ -419,14 +420,44 @@ export function AllLinks({ projectId }: { projectId: string }) {
     });
   }, [all, linkVerdicts, domainVerdicts]);
 
-  const tf = useTableFilters(LINK_FILTERS, "backlinksLinks", allWithVerdict, BACKLINK_VIEWS, {
+  /**
+   * Links from quarantined domains are hidden here too.
+   *
+   * Splitting Domains but not All Links would leave the two views disagreeing
+   * about what counts as a backlink, and All Links is where link-level triage
+   * happens — so the spam a domain was quarantined for would keep surfacing in
+   * the one place it does the most damage to a count.
+   *
+   * The domain's own Ahrefs flag is used rather than each link's, because
+   * quarantine is a decision about the DOMAIN: a clean link on a spam farm is
+   * still a link on a spam farm.
+   */
+  const flags = useLiveQuery(() => domainFlagMap(), []);
+  const spamCountByDomain = React.useMemo(() => {
+    const m = new Map<string, number>();
+    for (const l of all) if (l.isSpam) m.set(l.sourceDomainKey, (m.get(l.sourceDomainKey) ?? 0) + 1);
+    return m;
+  }, [all]);
+  const cleanLinks = React.useMemo(() => {
+    if (!flags) return allWithVerdict;
+    return allWithVerdict.filter(
+      (l) =>
+        !isQuarantined({
+          spamLinks: spamCountByDomain.get(l.sourceDomainKey),
+          verdict: l.verdict,
+          flag: flags.get(l.sourceDomainKey)?.flag,
+        }),
+    );
+  }, [allWithVerdict, flags, spamCountByDomain]);
+
+  const tf = useTableFilters(LINK_FILTERS, "backlinksLinks", cleanLinks, BACKLINK_VIEWS, {
     search,
     linkGrouping: grouping,
   });
 
   const filterUi: FilterUi<LinkEntity> = {
     reg: LINK_FILTERS,
-    rows: allWithVerdict,
+    rows: cleanLinks,
     state: tf.state,
     masks: tf.masks,
     setClause: tf.setClause,
