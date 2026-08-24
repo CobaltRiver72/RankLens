@@ -66,6 +66,8 @@ interface EntityAcc {
   inAhrefs: boolean;
   inSemrush: boolean;
   inMangools: boolean;
+  /** Entered by the operator, not found by a crawler. */
+  inManual: boolean;
   ahrefsLost?: boolean;
   semrushLost?: boolean;
   mangoolsLost?: boolean;
@@ -201,6 +203,7 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
           inAhrefs: false,
           inSemrush: false,
           inMangools: false,
+          inManual: false,
         };
         byIdentity.set(identity, acc);
         indexEntity(acc);
@@ -269,6 +272,72 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
     }
   }
 
+  // --- Pass 1b: manually entered links -------------------------------------
+  //
+  // Same shape as GSC's sample-links pass below and handled the same way: attach
+  // to an existing entity when some crawler already knows the URL, otherwise
+  // become one.
+  //
+  // Creating an entity is the whole point rather than an edge case. A profile or
+  // guest post built this week is in no tool's index, so there is nothing for it
+  // to attach to — and if a hand-entered link could only annotate rows a crawler
+  // had already found, it could never represent the link the operator just built,
+  // which is the main reason to type one in.
+  for (const { import: imp, rows } of imports) {
+    if (imp.tool !== "manual") continue;
+
+    for (const row of rows) {
+      noteRegDomain(row);
+      if (!row.sourceUrlKey) continue;
+
+      const exact = bySourceUrlKey.get(row.sourceUrlKey);
+      if (exact && exact.length) {
+        for (const acc of exact) acc.inManual = true;
+        continue;
+      }
+      const lenient = row.sourceUrlLenient ? byLenient.get(row.sourceUrlLenient) : undefined;
+      if (lenient && lenient.length) {
+        for (const acc of lenient) acc.inManual = true;
+        continue;
+      }
+
+      const identity = row.linkKey ?? row.sourceUrlKey;
+      let acc = byIdentity.get(identity);
+      if (!acc) {
+        acc = {
+          linkIdentity: identity,
+          sourceUrlKey: row.sourceUrlKey,
+          sourceUrlLenient: row.sourceUrlLenient ?? "",
+          targetUrlKey: row.targetUrlKey,
+          sourceDomainKey: row.sourceDomainKey ?? "",
+          displayUrl: row.sourceUrlRaw ?? row.sourceUrlKey,
+          displayFromAhrefs: false,
+          anchorFromAhrefs: false,
+          nofollow: false,
+          ugc: false,
+          sponsored: false,
+          sawDofollow: false,
+          sawNofollow: false,
+          // "none": no crawler and not GSC. A hand-entered link makes no claim
+          // about whether Google has seen it — that is what the index checker is
+          // for, and asserting otherwise here would invent evidence.
+          gsc: "none",
+          inAhrefs: false,
+          inSemrush: false,
+          inMangools: false,
+          inManual: true,
+          matchTier: 1,
+        };
+        acc.firstSeen = row.firstSeen;
+        byIdentity.set(identity, acc);
+        indexEntity(acc);
+      } else {
+        acc.inManual = true;
+        acc.firstSeen = minDate(acc.firstSeen, row.firstSeen);
+      }
+    }
+  }
+
   // --- Pass 2: GSC source-page rows (tier 2 exact / tier 3 lenient / create) -
   for (const { import: imp, rows } of imports) {
     if (imp.tool !== "gsc") continue;
@@ -317,6 +386,7 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
           inAhrefs: false,
           inSemrush: false,
           inMangools: false,
+          inManual: false,
           matchTier: 2,
         };
         acc.firstSeen = row.firstSeen;
@@ -437,6 +507,7 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
       inAhrefs: acc.inAhrefs,
       inSemrush: acc.inSemrush,
       inMangools: acc.inMangools,
+      inManual: acc.inManual,
       ahrefsLost: acc.ahrefsLost,
       semrushLost: acc.semrushLost,
       mangoolsLost: acc.mangoolsLost,
@@ -477,6 +548,8 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
     const inSemrush = (m?.inSemrushRef ?? false) || ents.some((e) => e.inSemrush);
     // Mangools has no domain/refdomains report, so presence is link-level only.
     const inMangools = ents.some((e) => e.inMangools);
+    // A domain counts as hand-entered if any of its links was.
+    const inManual = ents.some((e) => e.inManual === true);
 
     let followedLinkCount = 0;
     let nofollowLinkCount = 0;
@@ -549,6 +622,7 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
       inAhrefs,
       inSemrush,
       inMangools,
+      inManual,
       gscLinkCount: m?.gscLinkCount,
       ahrefsLinkCount,
       semrushLinkCount,

@@ -94,7 +94,7 @@ export function useBacklinkStats(projectId: string | null): BacklinkStats {
   const imports = useBacklinkImports(projectId);
 
   return React.useMemo(() => {
-    const toolCounts: Record<BacklinkTool, number> = { gsc: 0, ahrefs: 0, semrush: 0, mangools: 0 };
+    const toolCounts: Record<BacklinkTool, number> = { gsc: 0, ahrefs: 0, semrush: 0, mangools: 0, manual: 0 };
     const bucketCounts: Record<string, number> = {};
     let matchedMultiTool = 0;
     let dofollowInCrawler = 0;
@@ -126,7 +126,7 @@ export function useBacklinkStats(projectId: string | null): BacklinkStats {
 
     // Domain-level tallies — domains are common to EVERY report type, so these
     // are populated even for domain-only imports where no link entities exist.
-    const domainCounts: Record<BacklinkTool, number> = { gsc: 0, ahrefs: 0, semrush: 0, mangools: 0 };
+    const domainCounts: Record<BacklinkTool, number> = { gsc: 0, ahrefs: 0, semrush: 0, mangools: 0, manual: 0 };
     const domainBucketCounts: Record<string, number> = {};
     let domainsMultiTool = 0;
     let domainsInAhrefs = 0;

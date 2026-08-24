@@ -54,6 +54,10 @@ const TOOL_PRESENT_CLASS: Record<BacklinkTool, string> = {
   ahrefs: "border-blue-500/30 bg-blue-50 text-blue-700",
   semrush: "border-amber-500/30 bg-amber-50 text-amber-700",
   mangools: "border-violet-500/30 bg-violet-50 text-violet-700",
+  // Emerald, and deliberately unlike the four tool tints: this chip does not mean
+  // "a crawler found it", it means "we put it here" — usually because nothing has
+  // indexed it yet.
+  manual: "border-emerald-500/30 bg-emerald-50 text-emerald-700",
 };
 
 /** A single tool-presence chip (present = filled tint, absent = dashed ghost). */

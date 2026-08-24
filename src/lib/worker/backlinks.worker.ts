@@ -134,6 +134,7 @@ const GRANULARITY_BY_REPORT: Record<BacklinkReportType, LinkGranularity> = {
   semrush_backlinks: "link",
   semrush_refdomains: "domain",
   mangools_backlinks: "link",
+  manual_links: "sourcePage",
 };
 
 // --- rel + value helpers ----------------------------------------------------

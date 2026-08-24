@@ -19,6 +19,7 @@ export const TOOL_LABEL: Record<BacklinkTool, string> = {
   ahrefs: "Ahrefs",
   semrush: "Semrush",
   mangools: "Mangools",
+  manual: "Added by hand",
 };
 
 export const TOOL_SHORT: Record<BacklinkTool, string> = {
@@ -26,6 +27,7 @@ export const TOOL_SHORT: Record<BacklinkTool, string> = {
   ahrefs: "Ahrefs",
   semrush: "Semrush",
   mangools: "Mangools",
+  manual: "Manual",
 };
 
 /** Single-letter chip in the Tools column. */
@@ -34,6 +36,9 @@ export const TOOL_CHIP: Record<BacklinkTool, string> = {
   ahrefs: "A",
   semrush: "S",
   mangools: "M",
+  // "+" rather than a letter: the other four name a tool that found the link,
+  // and this one means a person put it there.
+  manual: "+",
 };
 
 /** Short label shown on the classification badge. */

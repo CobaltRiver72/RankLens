@@ -19,7 +19,7 @@ export const GSC_LINKS_CAP = 100000; // Latest links / More sample links
 
 // --- Unions -----------------------------------------------------------------
 
-export type BacklinkTool = "gsc" | "ahrefs" | "semrush" | "mangools";
+export type BacklinkTool = "gsc" | "ahrefs" | "semrush" | "mangools" | "manual";
 
 export type BacklinkReportType =
   | "gsc_top_linking_sites" // domain-level + link/target counts (cap 1k)
@@ -31,7 +31,17 @@ export type BacklinkReportType =
   | "ahrefs_refdomains" // domain rollup + DR/counts
   | "semrush_backlinks"
   | "semrush_refdomains"
-  | "mangools_backlinks"; // Mangools LinkMiner link-level export (Majestic CF/TF)
+  | "mangools_backlinks" // Mangools LinkMiner link-level export (Majestic CF/TF)
+  /**
+   * Links typed or pasted in by the operator.
+   *
+   * A real report type rather than a side table, because linkEntity is DERIVED:
+   * reconcile rebuilds it from raw import rows, so anything written straight onto
+   * it disappears on the next import. Entering the pipeline here is what makes a
+   * hand-added link behave like any other — verdicts, sources, spam, the work
+   * plan and the index checker all work on it without knowing where it came from.
+   */
+  | "manual_links";
 
 export type LinkGranularity = "link" | "sourcePage" | "domain" | "targetPage";
 
@@ -282,6 +292,8 @@ export interface LinkEntity {
   inAhrefs: boolean;
   inSemrush: boolean;
   inMangools: boolean;
+  /** Entered by the operator, not found by a crawler. */
+  inManual?: boolean;
   ahrefsLost?: boolean;
   semrushLost?: boolean;
   mangoolsLost?: boolean;
@@ -314,6 +326,8 @@ export interface DomainEntity {
   inAhrefs: boolean;
   inSemrush: boolean;
   inMangools: boolean;
+  /** At least one of this domain's links was entered by hand. */
+  inManual?: boolean;
   gscLinkCount?: number;
   ahrefsLinkCount?: number;
   semrushLinkCount?: number;

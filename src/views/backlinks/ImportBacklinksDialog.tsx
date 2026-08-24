@@ -1,4 +1,5 @@
 import * as React from "react";
+import { addManualLinks, parseLinkLines } from "@/lib/backlinks/manualLinks";
 import * as Select from "@radix-ui/react-select";
 import {
   Upload,
@@ -214,6 +215,36 @@ export function ImportBacklinksDialog({
 
   const busy = phase === "parsing" || phase === "committing";
 
+  // --- paste-a-list path ----------------------------------------------------
+  //
+  // Here rather than on its own screen because "bring links in" is one job, and
+  // a file and a pasted list are two shapes of it. Reconcile does the rest: a
+  // pasted URL is grouped under its domain automatically, joining the existing
+  // row when that domain is already known.
+  const [pasteOpen, setPasteOpen] = React.useState(false);
+  const [pasteText, setPasteText] = React.useState("");
+  const [pasteBusy, setPasteBusy] = React.useState(false);
+  const [pasteResult, setPasteResult] = React.useState<string | null>(null);
+  const preview = React.useMemo(() => parseLinkLines(pasteText), [pasteText]);
+
+  const runPaste = React.useCallback(async () => {
+    if (!projectId) return;
+    setPasteBusy(true);
+    setPasteResult(null);
+    try {
+      const r = await addManualLinks(projectId, pasteText);
+      const bits = [`${r.added} added`];
+      if (r.alreadyPresent) bits.push(`${r.alreadyPresent} already there`);
+      if (r.rejected.length) bits.push(`${r.rejected.length} not a URL`);
+      setPasteResult(`${bits.join(" · ")} — reconciled into ${r.links} links across ${r.domains} domains.`);
+      setPasteText("");
+    } catch (e) {
+      setPasteResult(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPasteBusy(false);
+    }
+  }, [projectId, pasteText]);
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="max-w-2xl">
@@ -224,6 +255,45 @@ export function ImportBacklinksDialog({
             them across tools.
           </DialogDescription>
         </DialogHeader>
+
+        {phase === "idle" && (
+          <div className="rounded-lg border bg-card p-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-sm font-medium">Or paste a list of links</div>
+                <p className="text-xs text-muted-foreground">
+                  For URLs Search Console counted but did not export, and for links built too recently for any
+                  tool to have indexed them.
+                </p>
+              </div>
+              <Button variant="outline" size="sm" onClick={() => setPasteOpen((v) => !v)}>
+                {pasteOpen ? "Hide" : "Paste links"}
+              </Button>
+            </div>
+            {pasteOpen && (
+              <div className="mt-3 space-y-2">
+                <textarea
+                  value={pasteText}
+                  onChange={(e) => setPasteText(e.target.value)}
+                  rows={5}
+                  placeholder={"One URL per line.\nhttp://yandex.com/maps/org/your-business/1234567/\nhttps://somesite.com/profile/you"}
+                  className="w-full rounded-md border bg-background p-2 font-mono text-xs"
+                />
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-xs text-muted-foreground">
+                    {preview.urls.length > 0
+                      ? `${preview.urls.length} link${preview.urls.length === 1 ? "" : "s"} recognised${preview.rejected.length ? ` · ${preview.rejected.length} ignored (not a URL)` : ""}`
+                      : "Full URLs. Each one is grouped under its domain automatically."}
+                  </span>
+                  <Button size="sm" disabled={pasteBusy || preview.urls.length === 0} onClick={() => void runPaste()}>
+                    {pasteBusy ? "Adding…" : `Add ${preview.urls.length || ""} link${preview.urls.length === 1 ? "" : "s"}`}
+                  </Button>
+                </div>
+                {pasteResult && <p className="text-xs text-emerald-700">{pasteResult}</p>}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Dropzone (idle) */}
         {phase === "idle" && (
