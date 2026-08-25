@@ -18,6 +18,9 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { ClipboardList, Plus, Trash2, CalendarCheck, ListTodo } from "lucide-react";
 import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
+import { useCitationActions, useSourceGap, useSourceLibrary } from "@/lib/useSources";
+import { buildSourcePlan } from "@/lib/backlinks/planItems";
+import { SourcePlanSection } from "@/views/work/SourcePlanSection";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -88,6 +91,14 @@ export function WorkPlan() {
 
   // Anything planned for a month already past still needs to be visible, or it
   // silently disappears from the plan while remaining undone.
+  const citations = useCitationActions(projectId);
+  const library = useSourceLibrary();
+  const gapRows = useSourceGap(projectId);
+  const sourcePlan = React.useMemo(
+    () => buildSourcePlan(citations, library, gapRows),
+    [citations, library, gapRows],
+  );
+
   const overdue = React.useMemo(
     () => items.filter((i) => i.status !== "done" && i.status !== "dropped" && (i.plannedFor ?? "") < months[0]),
     [items, months],
@@ -279,7 +290,7 @@ export function WorkPlan() {
 
       <div className="min-h-0 flex-1 overflow-auto scrollbar-thin">
         {tab === "plan" ? (
-          items.length === 0 ? (
+          items.length === 0 && sourcePlan.length === 0 ? (
             <EmptyState
               icon={ClipboardList}
               title="Nothing planned yet"
@@ -287,6 +298,11 @@ export function WorkPlan() {
             />
           ) : (
             <div className="flex flex-col gap-5 pt-4">
+              {/* Link building has no month: a citation is queued against the
+                  client, not against a plannedFor bucket, so it gets its own
+                  group rather than being forced into one and reading as overdue
+                  the moment the month turns. */}
+              <SourcePlanSection items={sourcePlan} projectId={projectId} />
               {overdue.length > 0 && (
                 <MonthGroup
                   title="Earlier — still open"

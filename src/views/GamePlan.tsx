@@ -1,9 +1,14 @@
+import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { ListChecks, Trash2, Download, ExternalLink } from "lucide-react";
 import { db, type GamePlanItem, type GamePlanPriority, type GamePlanStatus } from "@/lib/db";
 import { updateGamePlanItem, removeGamePlanItem, PRIORITIES, STATUSES } from "@/lib/gameplan";
 import { downloadCsv } from "@/lib/export";
 import { useAppState } from "@/store/appState";
+import { useCitationActions, useSourceGap, useSourceLibrary } from "@/lib/useSources";
+import { buildSourcePlan, planStatusOf, type SourcePlanItem } from "@/lib/backlinks/planItems";
+import { SourcePlanSection } from "@/views/work/SourcePlanSection";
+import { categoryLabel } from "@/views/backlinks/SourceGapRow";
 import { useDetail } from "@/store/detail";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
@@ -14,8 +19,20 @@ import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
 
+/** Kebab slug from a client name, safe for a filename. */
+function slugify(name: string): string {
+  return name.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "client";
+}
+
 const PRIORITY_RANK: Record<GamePlanPriority, number> = { high: 0, medium: 1, low: 2 };
 const STATUS_RANK: Record<GamePlanStatus, number> = { todo: 0, doing: 1, done: 2 };
+/** Citation wording, not game-plan wording: you submit a listing, you do not "do" it. */
+const STATUS_TEXT: Record<"todo" | "doing" | "done", string> = {
+  todo: "To do",
+  doing: "Submitted",
+  done: "Live",
+};
+
 const PRIORITY_VARIANT: Record<GamePlanPriority, "danger" | "warning" | "muted"> = {
   high: "danger",
   medium: "warning",
@@ -37,6 +54,23 @@ export function GamePlan() {
       [projectId],
     ) ?? [];
 
+  /**
+   * Link building, pulled in from the Sources tab.
+   *
+   * Kept as its own list rather than folded into gamePlanItem rows: these are
+   * citation actions, not game-plan rows, and the card below edits by
+   * gamePlanItem id. Mixing them would send updateGamePlanItem an id that does
+   * not exist and lose the edit silently.
+   */
+  const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  const citations = useCitationActions(projectId);
+  const library = useSourceLibrary();
+  const gapRows = useSourceGap(projectId);
+  const sourcePlan = React.useMemo(
+    () => buildSourcePlan(citations, library, gapRows),
+    [citations, library, gapRows],
+  );
+
   const sorted = [...items].sort(
     (a, b) =>
       STATUS_RANK[a.status] - STATUS_RANK[b.status] ||
@@ -44,12 +78,16 @@ export function GamePlan() {
       a.createdAt - b.createdAt,
   );
 
+  // Counted together: a plan that says "40% complete" while ignoring half the
+  // work you queued is worse than no number at all.
+  const planStatuses = sourcePlan.map(planStatusOf);
   const counts = {
-    todo: items.filter((i) => i.status === "todo").length,
-    doing: items.filter((i) => i.status === "doing").length,
-    done: items.filter((i) => i.status === "done").length,
+    todo: items.filter((i) => i.status === "todo").length + planStatuses.filter((s) => s === "todo").length,
+    doing: items.filter((i) => i.status === "doing").length + planStatuses.filter((s) => s === "doing").length,
+    done: items.filter((i) => i.status === "done").length + planStatuses.filter((s) => s === "done").length,
   };
-  const donePct = items.length ? (counts.done / items.length) * 100 : 0;
+  const totalCount = items.length + sourcePlan.length;
+  const donePct = totalCount ? (counts.done / totalCount) * 100 : 0;
 
   function exportPlan() {
     downloadCsv<GamePlanItem>(
@@ -67,12 +105,40 @@ export function GamePlan() {
     );
   }
 
+  function exportSources() {
+    downloadCsv<SourcePlanItem>(
+      // Client-named, like the plan export in the Sources tab: at 34 clients,
+      // identically named files in one Downloads folder are unusable.
+      `${slugify(project?.name ?? "client")}-link-building`,
+      [
+        { key: "source", label: "Source", value: (i) => i.name },
+        { key: "domain", label: "Domain", value: (i) => i.domainKey },
+        // Through the label map, like every other view that shows a category —
+        // otherwise the VA reads "data-aggregator" here and "Data aggregator"
+        // in the file exported from Sources, for the same source.
+        { key: "category", label: "Category", value: (i) => categoryLabel(i.category) },
+        { key: "status", label: "Status", value: (i) => STATUS_TEXT[planStatusOf(i)] },
+        // Separate from Status on purpose: a tool seeing a link is evidence, not
+        // a decision. An unclaimed listing reads "yes" here and "To do" above.
+        { key: "seen", label: "Tool sees a link", value: (i) => (i.present ? "yes" : "") },
+        { key: "url", label: "Go here", value: (i) => i.url },
+        { key: "notes", label: "Notes", value: (i) => i.notes ?? "" },
+      ],
+      sourcePlan,
+    );
+  }
+
   return (
     <ScrollView>
       <PageHeader
         title="Game Plan"
         subtitle="Your prioritized to-do list. Edit targets inline, track status, export to CSV."
         actions={
+          // Gated on the keyword/page rows it actually exports, NOT on the
+          // combined count: widening this to totalCount put the button on screen
+          // for a client whose plan is entirely link building, where it wrote a
+          // CSV containing a header row and nothing else. Link building has its
+          // own export inside its own section.
           items.length > 0 && (
             <Button variant="outline" onClick={exportPlan}>
               <Download className="h-4 w-4" /> Export CSV
@@ -81,11 +147,11 @@ export function GamePlan() {
         }
       />
 
-      {items.length === 0 ? (
+      {totalCount === 0 ? (
         <EmptyState
           icon={ListChecks}
           title="Your game plan is empty"
-          description="Open a keyword or page and click “Add to Game Plan” to build a prioritized action list here."
+          description="Open a keyword or page and click “Add to Game Plan”, or add sources to your plan in Backlinks → Sources — both land here."
         />
       ) : (
         <>
@@ -101,6 +167,16 @@ export function GamePlan() {
             </div>
             <Progress value={donePct} />
           </div>
+
+          <SourcePlanSection
+            items={sourcePlan}
+            projectId={projectId}
+            action={
+              <Button variant="ghost" size="sm" onClick={exportSources}>
+                <Download className="h-4 w-4" /> Export for VA
+              </Button>
+            }
+          />
 
           {/* Items */}
           <div className="space-y-2">
