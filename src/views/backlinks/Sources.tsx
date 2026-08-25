@@ -23,7 +23,11 @@ import { downloadCsv } from "@/lib/export";
 import { db } from "@/lib/db";
 import type { SourceLibraryEntry } from "@/lib/backlinks/types";
 import { ExternalLink, Landmark, Settings2, X, Download} from "lucide-react";
-import type { LinkActionStatus, SourceCategory } from "@/lib/backlinks/types";
+import type {
+  LinkActionStatus,
+  SourceCategory,
+  SourceGapRow as GapRow,
+} from "@/lib/backlinks/types";
 import {
   useCitationActions,
   useProjectIndustry,
@@ -43,13 +47,18 @@ import { CATEGORY_LABEL, CATEGORY_ORDER, categoryLabel, SourceGapRow } from "@/v
 // --- Filter definitions ------------------------------------------------------
 
 type CategoryFilter = SourceCategory | "all";
-type StatusFilter = "all" | "present" | "missing";
+type StatusFilter = "all" | "present" | "missing" | "plan";
 type AppliesFilter = "all" | "gmb" | "website";
 
 const STATUS_FILTERS: { key: StatusFilter; label: string }[] = [
   { key: "all", label: "All" },
   { key: "present", label: "Present" },
   { key: "missing", label: "Missing" },
+  // Queuing a source was write-only: "Add to plan" turned into a To do dropdown
+  // on that one row and nothing else. With 78 sources across twelve categories,
+  // finding what you queued meant scrolling the whole checklist looking for
+  // dropdowns.
+  { key: "plan", label: "In my plan" },
 ];
 
 const APPLIES_FILTERS: { key: AppliesFilter; label: string }[] = [
@@ -57,6 +66,21 @@ const APPLIES_FILTERS: { key: AppliesFilter; label: string }[] = [
   { key: "gmb", label: "GMB" },
   { key: "website", label: "Website" },
 ];
+
+/**
+ * Where a VA should actually click for this source.
+ *
+ * Same fallback chain SourceGapRow uses for its own link, kept deliberately
+ * identical so the CSV and the screen never disagree about where a source lives.
+ */
+function planLink(r: GapRow): string {
+  const listing = r.matchedUrl
+    ? /^https?:\/\//i.test(r.matchedUrl)
+      ? r.matchedUrl
+      : `https://${r.matchedUrl}`
+    : undefined;
+  return listing || r.entry.submitUrl || r.entry.homepageUrl || `https://${r.entry.domainKey}`;
+}
 
 /** A pill-style filter chip. */
 function Chip({
@@ -220,6 +244,43 @@ export function Sources({ projectId }: { projectId: string }) {
       rows,
     );
   }, []);
+  /**
+   * The actual VA handoff: only what you queued, with somewhere to click.
+   *
+   * exportLibrary above hands over the whole global library on purpose. That is
+   * the wrong file for a VA doing THIS month's work on THIS client — it is every
+   * source whether or not you asked for it, it cannot say which ones are already
+   * done, and its three URL columns are blank for most rows (of the 78 seeded
+   * sources, 13 carry a submit URL and one a homepage), so the VA gets a list of
+   * names and no destination.
+   *
+   * So this exports the queued rows only, and resolves ONE "Go here" column the
+   * same way the row's own link does — the client's existing listing if we found
+   * one, else where to submit, else the homepage, else the bare domain. Last
+   * resort still beats blank: a VA can work from a domain, not from an empty
+   * cell.
+   */
+  const exportPlan = React.useCallback(
+    (planRows: GapRow[], statusOf: (r: GapRow) => string) => {
+      downloadCsv(
+        "ranklens-va-plan",
+        [
+          { key: "source", label: "Source", value: (r: GapRow) => r.entry.name },
+          { key: "domain", label: "Domain", value: (r: GapRow) => r.entry.domainKey },
+          { key: "category", label: "Category", value: (r: GapRow) => categoryLabel(r.entry.category) },
+          { key: "status", label: "Status", value: statusOf },
+          { key: "go", label: "Go here", value: (r: GapRow) => planLink(r) },
+          { key: "example", label: "Example link", value: (r: GapRow) => r.entry.exampleUrl ?? "" },
+          { key: "appliesTo", label: "Applies to", value: (r: GapRow) => r.entry.appliesTo },
+          { key: "priority", label: "Priority", value: (r: GapRow) => r.entry.priority },
+          { key: "notes", label: "Notes", value: (r: GapRow) => r.entry.notes ?? "" },
+        ],
+        planRows,
+      );
+    },
+    [],
+  );
+
   const [status, setStatus] = React.useState<StatusFilter>("all");
   const [applies, setApplies] = React.useState<AppliesFilter>("all");
 
@@ -243,6 +304,20 @@ export function Sources({ projectId }: { projectId: string }) {
     for (const a of citationActions) map.set(a.subjectKey, a.status);
     return map;
   }, [citationActions]);
+
+  /** Everything queued for this client, regardless of the filter chips on screen. */
+  const planRows = React.useMemo(() => rows.filter((r) => r.queued), [rows]);
+
+  /** What the VA should read in the Status column. */
+  const statusLabelFor = React.useCallback(
+    (r: GapRow): string => {
+      if (r.present) return "Already live";
+      const st = citationStatus.get(r.entry.domainKey) ?? "todo";
+      // "indexed" is the citation vocabulary's word for live/listed — see sources.ts.
+      return st === "todo" ? "To do" : st === "submitted" ? "Submitted" : st === "indexed" ? "Live" : st;
+    },
+    [citationStatus],
+  );
 
   // Empty global library → onboarding.
   if (library.length === 0) {
@@ -273,6 +348,7 @@ export function Sources({ projectId }: { projectId: string }) {
     if (category !== "all" && !hasCategory(r.entry, category)) return false;
     if (status === "present" && !r.present) return false;
     if (status === "missing" && r.present) return false;
+    if (status === "plan" && !r.queued) return false;
     if (applies === "gmb" && !(r.entry.appliesTo === "gmb" || r.entry.appliesTo === "both"))
       return false;
     if (applies === "website" && !(r.entry.appliesTo === "website" || r.entry.appliesTo === "both"))
@@ -312,10 +388,18 @@ export function Sources({ projectId }: { projectId: string }) {
           <Button variant="outline" onClick={() => setBulkOpen((v) => !v)}>
             <Plus className="h-4 w-4" /> Add many
           </Button>
+          {planRows.length > 0 && (
+            <Button
+              onClick={() => exportPlan(planRows, statusLabelFor)}
+              title="Download only the sources you added to the plan, with a link to open for each one and where each currently stands."
+            >
+              <Download className="h-4 w-4" /> Export plan ({planRows.length})
+            </Button>
+          )}
           <Button
             variant="outline"
             onClick={() => void exportLibrary()}
-            title="Download the whole source library as CSV — domain, category, and a real example link per source. This is the file to hand a VA."
+            title="Download the whole source library as CSV — every source, for every client. For this month's VA list, use Export plan."
           >
             <Download className="h-4 w-4" /> Export list
           </Button>
