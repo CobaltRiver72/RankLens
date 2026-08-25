@@ -67,6 +67,24 @@ const APPLIES_FILTERS: { key: AppliesFilter; label: string }[] = [
   { key: "website", label: "Website" },
 ];
 
+/** Kebab slug from a client name, safe for a filename. */
+function slugify(name: string): string {
+  return name.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "client";
+}
+
+const APPLIES_LABEL: Record<string, string> = {
+  gmb: "Google Business Profile",
+  website: "Website",
+  both: "Both",
+};
+
+const PRIORITY_LABEL: Record<string, string> = {
+  "must-have": "Must have",
+  core: "Core",
+  recommended: "Recommended",
+  optional: "Optional",
+};
+
 /**
  * Where a VA should actually click for this source.
  *
@@ -261,9 +279,11 @@ export function Sources({ projectId }: { projectId: string }) {
    * cell.
    */
   const exportPlan = React.useCallback(
-    (planRows: GapRow[], statusOf: (r: GapRow) => string) => {
+    (planRows: GapRow[], statusOf: (r: GapRow) => string, clientName: string) => {
       downloadCsv(
-        "ranklens-va-plan",
+        // Named for the client: at 34 of them, "ranklens-va-plan.csv" would be
+        // 34 indistinguishable files in one Downloads folder.
+        `${slugify(clientName)}-va-plan`,
         [
           { key: "source", label: "Source", value: (r: GapRow) => r.entry.name },
           { key: "domain", label: "Domain", value: (r: GapRow) => r.entry.domainKey },
@@ -271,8 +291,10 @@ export function Sources({ projectId }: { projectId: string }) {
           { key: "status", label: "Status", value: statusOf },
           { key: "go", label: "Go here", value: (r: GapRow) => planLink(r) },
           { key: "example", label: "Example link", value: (r: GapRow) => r.entry.exampleUrl ?? "" },
-          { key: "appliesTo", label: "Applies to", value: (r: GapRow) => r.entry.appliesTo },
-          { key: "priority", label: "Priority", value: (r: GapRow) => r.entry.priority },
+          // Labels, not raw enum values: "gmb"/"both"/"must-have" are database
+          // words. The VA reading this file has never seen the schema.
+          { key: "appliesTo", label: "Applies to", value: (r: GapRow) => APPLIES_LABEL[r.entry.appliesTo] ?? r.entry.appliesTo },
+          { key: "priority", label: "Priority", value: (r: GapRow) => PRIORITY_LABEL[r.entry.priority] ?? r.entry.priority },
           { key: "notes", label: "Notes", value: (r: GapRow) => r.entry.notes ?? "" },
         ],
         planRows,
@@ -304,6 +326,8 @@ export function Sources({ projectId }: { projectId: string }) {
     for (const a of citationActions) map.set(a.subjectKey, a.status);
     return map;
   }, [citationActions]);
+
+  const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
 
   /** Everything queued for this client, regardless of the filter chips on screen. */
   const planRows = React.useMemo(() => rows.filter((r) => r.queued), [rows]);
@@ -390,7 +414,7 @@ export function Sources({ projectId }: { projectId: string }) {
           </Button>
           {planRows.length > 0 && (
             <Button
-              onClick={() => exportPlan(planRows, statusLabelFor)}
+              onClick={() => exportPlan(planRows, statusLabelFor, project?.name ?? "client")}
               title="Download only the sources you added to the plan, with a link to open for each one and where each currently stands."
             >
               <Download className="h-4 w-4" /> Export plan ({planRows.length})

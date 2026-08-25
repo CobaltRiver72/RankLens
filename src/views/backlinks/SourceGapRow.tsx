@@ -217,6 +217,22 @@ export function SourceGapRow({
               inSemrush={row.inSemrush}
               inMangools={row.inMangools}
             />
+            {/* Present used to win outright, which stranded the citation: the
+                moment a queued source was detected, its status control and its
+                remove button both disappeared while the action stayed in the
+                database. The plan could only ever grow — you could not retire a
+                source once the link you asked for actually landed. */}
+            {citationStatus !== undefined && (
+              <button
+                type="button"
+                title="Done — remove from plan"
+                aria-label="Remove from plan"
+                onClick={() => void unqueueCitation(projectId, entry.domainKey)}
+                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
           </>
         ) : citationStatus !== undefined ? (
           <>
