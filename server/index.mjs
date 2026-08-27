@@ -171,6 +171,29 @@ async function readForm(req) {
   return new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
 }
 
+/**
+ * Last line of defence for a single-process app with no supervisor of its own.
+ *
+ * One unhandled rejection anywhere — a stream abandoned by a browser that
+ * cancelled a download, a provider module rejecting off the request path —
+ * terminates Node, and on this deployment that is not one failed request: it is
+ * every route 503ing at once, including the /v1/jobs polls holding results
+ * Ahrefs has already charged for. Those results live only in this process's
+ * memory, so the crash converts a transient error into money spent for nothing.
+ *
+ * Staying up and logging loudly is the lesser risk here. The usual objection to
+ * swallowing uncaughtException — that the process may be in an undefined state
+ * and should be restarted by a supervisor — assumes a supervisor that restarts
+ * promptly and loses nothing. Neither holds: the restart is the platform's, and
+ * whatever was in flight is gone either way.
+ */
+process.on("unhandledRejection", (err) => {
+  console.error("[ranklens] unhandled rejection (kept alive):", err);
+});
+process.on("uncaughtException", (err) => {
+  console.error("[ranklens] uncaught exception (kept alive):", err);
+});
+
 const server = http.createServer(async (req, res) => {
   try {
     securityHeaders(res);

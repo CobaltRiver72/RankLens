@@ -467,6 +467,14 @@ export function createVaultRoutes(opts) {
         res.setHeader("Content-Encoding", "gzip");
         const gz = zlib.createGzip();
         const toClient = pipeline(gz, res);
+        // Given a handler the moment it exists, not only at the await below.
+        // The read-and-gzip step between the two throws whenever a browser
+        // abandons a large download, and that skips the await — leaving this
+        // promise rejected with nobody listening, which Node answers by
+        // terminating the process. One cancelled snapshot download therefore
+        // took down the entire app: every route 503s, including the job polls
+        // holding results Ahrefs has already been paid for.
+        toClient.catch(() => {});
         gz.write(prefix);
         await pipeline(createReadStream(file), gz, { end: false });
         gz.end(suffix);
