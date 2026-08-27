@@ -35,7 +35,8 @@
 
 import { db } from "@/lib/db";
 import { companionPost } from "@/lib/backlinks/companionClient";
-import { requireApiKey, pollDomainJob, type ProgressFn } from "@/lib/backlinks/domainMetrics";
+import { requireApiKey, pollDomainJob, PartialJobError, type ProgressFn } from "@/lib/backlinks/domainMetrics";
+import type { DomainJobResult } from "@/lib/backlinks/domainMetrics";
 import { domainKeys } from "@/lib/backlinks/canonical";
 import {
   METRIC_TTL_MS,
@@ -179,8 +180,16 @@ async function runVendorCheck(
     items: [{ id: vendor.id, domain: host }],
     provider: { name: "ahrefs", apiKey },
   });
-  const status = await pollDomainJob(jobId, onProgress, kind === "dr-free" ? "Checking DR" : "Checking traffic");
-  const r = status.results[0];
+  // A single-domain job, so "partial" means the one result arrived before the
+  // connection did not. Ten units are ten units — take it rather than re-buy it.
+  let jobResults: readonly DomainJobResult[];
+  try {
+    jobResults = (await pollDomainJob(jobId, onProgress, kind === "dr-free" ? "Checking DR" : "Checking traffic")).results;
+  } catch (e) {
+    if (e instanceof PartialJobError && e.results.length > 0) jobResults = e.results;
+    else throw e;
+  }
+  const r = jobResults[0];
   if (!r) throw new Error("The companion returned no result for this domain.");
 
   const method = kind === "dr-free" ? "ahrefs:domain-rating-free" : "ahrefs:site-explorer-metrics";

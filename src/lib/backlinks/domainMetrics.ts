@@ -27,7 +27,7 @@
 // ---------------------------------------------------------------------------
 
 import { getVerifyConfig } from "@/lib/backlinks/verifyConfig";
-import { companionGet, companionPost } from "@/lib/backlinks/companionClient";
+import { companionGet, companionPost, CompanionHttpError } from "@/lib/backlinks/companionClient";
 import { domainKeys } from "@/lib/backlinks/canonical";
 import type { DomainEntity, DomainMetricsResult } from "@/lib/backlinks/types";
 import {
@@ -122,14 +122,85 @@ export async function getAhrefsUsage(): Promise<AhrefsUsage> {
  * (domain-dr-free/domain-traffic are already generic {id,domain} pairs, not
  * coupled to DomainEntity) instead of re-implementing this loop a third time.
  */
+/**
+ * A poll that gave up, carrying the results ALREADY PAID FOR at that moment.
+ *
+ * Ahrefs bills per domain as the job runs, so an interrupted run is not a
+ * no-op — it is a bill for everything completed before the interruption. The
+ * caller has to be able to bank that, which a plain Error cannot express.
+ */
+export class PartialJobError extends Error {
+  constructor(
+    message: string,
+    readonly results: readonly DomainJobResult[],
+    readonly total: number,
+  ) {
+    super(message);
+    this.name = "PartialJobError";
+  }
+}
+
+/** Transient failures tolerated before a poll gives up, ~2s apart plus backoff. */
+const POLL_MAX_TRANSIENT = 8;
+
+/**
+ * Poll a companion job to completion. Exported so other Ahrefs-domain-check
+ * consumers (see marketplace/vendorMetrics.ts) reuse the exact same job kinds
+ * (domain-dr-free/domain-traffic are already generic {id,domain} pairs, not
+ * coupled to DomainEntity) instead of re-implementing this loop a third time.
+ *
+ * Every poll returns the FULL accumulated results so far, and this loop used to
+ * throw all of them away unless the final status was "done" — with no try at
+ * all, so one 503 from a restarting host discarded a run that had already
+ * charged for hundreds of domains. On a 464-domain traffic run that is 4,640
+ * units bought and nothing kept, and because nothing was cached the next
+ * attempt paid for all 464 again.
+ *
+ * So: transient failures are retried rather than fatal, the last good snapshot
+ * is retained, and giving up throws a PartialJobError carrying it. A 404 is not
+ * retried — the job is gone, and on a single-process host that means the
+ * process restarted and took the server's copy with it; what this loop already
+ * saw is then the only surviving record of the spend.
+ */
 export async function pollDomainJob(jobId: string, onProgress?: ProgressFn, label = "Checking"): Promise<DomainJobStatus> {
+  let last: DomainJobStatus | undefined;
+  let transient = 0;
+
   for (;;) {
-    const status = await companionGet<DomainJobStatus>(`/v1/jobs/${encodeURIComponent(jobId)}`);
+    let status: DomainJobStatus;
+    try {
+      status = await companionGet<DomainJobStatus>(`/v1/jobs/${encodeURIComponent(jobId)}`);
+    } catch (e) {
+      const httpStatus = e instanceof CompanionHttpError ? e.status : undefined;
+      // The job itself is gone; more polling cannot bring it back.
+      const gone = httpStatus === 404;
+      transient += gone ? POLL_MAX_TRANSIENT : 1;
+      if (transient >= POLL_MAX_TRANSIENT) {
+        const kept = last?.results?.length ?? 0;
+        throw new PartialJobError(
+          `${e instanceof Error ? e.message : String(e)}${kept ? ` — keeping the ${kept} result(s) already paid for.` : ""}`,
+          last?.results ?? [],
+          last?.total ?? 0,
+        );
+      }
+      onProgress?.(
+        last && last.total > 0 ? Math.min(99, Math.round((last.done / last.total) * 100)) : 1,
+        `${label} — connection lost, retrying (${transient}/${POLL_MAX_TRANSIENT})…`,
+      );
+      await new Promise((r) => setTimeout(r, 2000 * transient));
+      continue;
+    }
+
+    transient = 0;
+    last = status;
     if (status.total > 0) {
       const pct = Math.min(99, Math.round((status.done / status.total) * 100));
       onProgress?.(pct, `${label} ${status.done}/${status.total}…`);
     }
-    if (status.status === "error") throw new Error(status.error || "Companion job failed.");
+    // An errored job still returns the results it completed before failing.
+    if (status.status === "error") {
+      throw new PartialJobError(status.error || "Companion job failed.", status.results ?? [], status.total);
+    }
     if (status.status === "done") return status;
     await new Promise((r) => setTimeout(r, 2000));
   }
@@ -290,8 +361,16 @@ export async function checkDomainRatingFree(
     items: items.map(({ id, domain }): DomainJobItem => ({ id, domain })),
     provider: { name: "ahrefs", apiKey },
   });
-  const status = await pollDomainJob(jobId, onProgress, "Checking DR");
-  const written = await writeResults(projectId, "dr-free", status.results, new Map(items.map((i) => [i.id, i])));
+  // DR is free, but the same rule applies: a result already fetched should not
+  // be fetched twice, and a partial run is still a run.
+  const written = await pollAndBank(
+    jobId,
+    projectId,
+    "dr-free",
+    new Map(items.map((i) => [i.id, i])),
+    onProgress,
+    "Checking DR",
+  );
   return { ...written, reused, unitsSaved };
 }
 
@@ -331,6 +410,39 @@ export async function estimateDomainTraffic(
   };
 }
 
+/**
+ * Run the poll and ALWAYS persist whatever was paid for, success or not.
+ *
+ * The write is the only thing that turns a charge into something reusable: once
+ * a host has a live result, candidates() skips it, so banking a partial run
+ * makes the retry pay only for the remainder instead of the whole list again.
+ * The failure is still raised — the operator needs to know it did not finish —
+ * but never before the receipts are safely written.
+ */
+async function pollAndBank(
+  jobId: string,
+  projectId: string,
+  kind: MetricKind,
+  byId: ReadonlyMap<string, MetricCandidate>,
+  onProgress: ProgressFn | undefined,
+  label: string,
+): Promise<{ checked: number; errors: number; firstError?: string; vendorsSynced: number }> {
+  try {
+    const status = await pollDomainJob(jobId, onProgress, label);
+    return await writeResults(projectId, kind, status.results, byId);
+  } catch (e) {
+    if (e instanceof PartialJobError && e.results.length > 0) {
+      const saved = await writeResults(projectId, kind, e.results, byId);
+      throw new PartialJobError(
+        `${e.message} Saved ${saved.checked} result(s) — re-running will only charge for the rest.`,
+        e.results,
+        e.total,
+      );
+    }
+    throw e;
+  }
+}
+
 /** PAID — actually run (call estimateDomainTraffic + get user confirmation first). */
 export async function runDomainTraffic(
   projectId: string,
@@ -349,8 +461,14 @@ export async function runDomainTraffic(
     items: items.map(({ id, domain }): DomainJobItem => ({ id, domain })),
     provider: { name: "ahrefs", apiKey },
   });
-  const status = await pollDomainJob(jobId, onProgress, "Checking traffic");
-  const written = await writeResults(projectId, "traffic", status.results, new Map(items.map((i) => [i.id, i])));
+  const written = await pollAndBank(
+    jobId,
+    projectId,
+    "traffic",
+    new Map(items.map((i) => [i.id, i])),
+    onProgress,
+    "Checking traffic",
+  );
   return { ...written, reused, unitsSaved };
 }
 
