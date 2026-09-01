@@ -121,6 +121,17 @@ export interface ColumnMetaRL {
   /** Hidden by default (shown via the Columns control). */
   defaultHidden?: boolean;
   /**
+   * Include in the CSV even while the column is hidden.
+   *
+   * The inverse of exportSkip, for the case where a value is essential to the
+   * FILE but ruinous in the table: the Domains export was a list of bare
+   * hostnames because the backlink URL lives only in the row's href, and a
+   * 360px URL column next to every domain would wreck a table whose whole job
+   * is scanning domains. The column stays off by default and can still be
+   * toggled on; the export never omits it.
+   */
+  exportAlways?: boolean;
+  /**
    * Leave this column out of the CSV export.
    *
    * For columns whose accessor exists to drive SORTING, not to be read — e.g.
@@ -297,12 +308,21 @@ export function DataTable<T>({
   const anyFilterable = columns.some((c) => (c.meta as ColumnMetaRL | undefined)?.filterType);
 
   function exportCsv() {
-    const cols: CsvColumn<(typeof rows)[number]>[] = visibleLeaf
-      .filter((c) => !(c.columnDef.meta as ColumnMetaRL | undefined)?.exportSkip)
-      .map((c) => {
+    // Visible columns, plus any hidden one marked exportAlways. Column ORDER is
+    // the table's, so an always-exported column lands where it would sit if you
+    // switched it on rather than being appended somewhere unrelated.
+    const seen = new Set(visibleLeaf.map((c) => c.id));
+    const forExport = table
+      .getAllLeafColumns()
+      .filter((c) => {
         const meta = c.columnDef.meta as ColumnMetaRL | undefined;
-        return { key: c.id, label: meta?.label ?? c.id, value: (r) => r.getValue(c.id) };
+        if (meta?.exportSkip) return false;
+        return seen.has(c.id) || meta?.exportAlways === true;
       });
+    const cols: CsvColumn<(typeof rows)[number]>[] = forExport.map((c) => {
+      const meta = c.columnDef.meta as ColumnMetaRL | undefined;
+      return { key: c.id, label: meta?.label ?? c.id, value: (r) => r.getValue(c.id) };
+    });
     downloadCsv(exportName ?? "ranklens-export", cols, rows);
   }
 

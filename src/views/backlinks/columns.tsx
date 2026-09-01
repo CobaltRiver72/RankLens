@@ -506,6 +506,49 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
     },
   },
   {
+    /**
+     * The actual backlink URL, for the exported file.
+     *
+     * The row's domain LINKS to this, but a link is not data: exporting the
+     * Domains tab produced a column of bare hostnames, and you cannot check a
+     * backlink you cannot open. Blank means no URL is on file for that domain —
+     * a GSC top-linking-sites or refdomains import reports the site, never the
+     * page — and a blank is the honest answer there. Filling it with the
+     * homepage would put a URL in the column that is not the backlink, which is
+     * the one thing a link-checking file must not do.
+     *
+     * Hidden in the table: at 360px per URL it would bury the domains this view
+     * exists to scan. exportAlways carries it into the CSV regardless.
+     */
+    id: "backlinkUrl",
+    accessorFn: (e) => e.bestLinkUrl ?? "",
+    header: "Backlink URL",
+    size: 320,
+    enableSorting: false,
+    meta: {
+      label: "Backlink URL",
+      filterType: "text",
+      defaultHidden: true,
+      exportAlways: true,
+    } satisfies ColumnMetaRL,
+    cell: ({ getValue }) => {
+      const url = getValue() as string;
+      if (!url) return <span className="text-muted-foreground">—</span>;
+      return (
+        <a
+          href={hrefOf(url)}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={url}
+          onClick={(ev) => ev.stopPropagation()}
+          className="block truncate text-primary hover:underline"
+        >
+          {url}
+        </a>
+      );
+    },
+  },
+  {
     id: "tools",
     accessorFn: (e) =>
       [
