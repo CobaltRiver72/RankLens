@@ -123,6 +123,36 @@ function GscDot({ project, snapshotCount }: { project: Project; snapshotCount: n
 export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
   const { projectId, view, setProjectId, setView } = useAppState();
   const projects = useLiveQuery(() => db.project.toArray(), []) ?? [];
+
+  const [projectQuery, setProjectQuery] = React.useState("");
+  const [menuOpen, setMenuOpen] = React.useState(false);
+  const searchRef = React.useRef<HTMLInputElement>(null);
+
+  /**
+   * Hand the opening menu's focus to the search box.
+   *
+   * DropdownMenu.Content forwards its props to react-menu's MenuContent, which
+   * accepts onOpenAutoFocus — the dropdown package just does not re-export it in
+   * its own prop types, hence the cast. Doing it here rather than in an effect
+   * avoids racing Radix's own focus call: that race was sometimes lost, leaving
+   * a search box that looked focused, showed a caret, and silently dropped every
+   * keystroke into the menu's jump-to-item typeahead instead.
+   */
+  const focusSearchOnOpen = {
+    onOpenAutoFocus: (e: Event) => {
+      e.preventDefault();
+      searchRef.current?.focus();
+    },
+  } as unknown as React.ComponentProps<typeof DropdownMenu.Content>;
+  /** Name OR domain, case-insensitive substring — not fuzzy: a wrong client is
+   *  worse than no match when every view is scoped to whichever one is active. */
+  const shownProjects = React.useMemo(() => {
+    const q = projectQuery.trim().toLowerCase();
+    if (!q) return projects;
+    return projects.filter(
+      (p) => p.name.toLowerCase().includes(q) || (p.client ?? "").toLowerCase().includes(q),
+    );
+  }, [projects, projectQuery]);
   const active = projects.find((p) => p.id === projectId);
 
   // One pass over snapshots for every project's health dot. Reading the whole
@@ -145,7 +175,14 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
 
       {/* Project switcher */}
       <div className="px-3">
-        <DropdownMenu.Root>
+        <DropdownMenu.Root
+          open={menuOpen}
+          onOpenChange={(o) => {
+            setMenuOpen(o);
+            // A stale filter would make the menu look half-empty next time.
+            if (!o) setProjectQuery("");
+          }}
+        >
           <DropdownMenu.Trigger asChild>
             <button className="flex w-full items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2 text-left text-sm shadow-sm transition-colors hover:bg-accent">
               <span className="min-w-0">
@@ -171,10 +208,60 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
               // needed: cap the whole menu to the viewport, and give the list
               // its own scroll area so the actions stay pinned and visible no
               // matter how many clients there are.
-              className="z-50 flex max-h-[min(70vh,32rem)] min-w-[14rem] flex-col rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
+              className="z-50 flex max-h-[min(70vh,32rem)] min-w-[16rem] flex-col rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
+              {...focusSearchOnOpen}
             >
+              {/* Finding one client among 35 by scrolling is the whole problem.
+                  Matches the domain as well as the name, because a client is as
+                  likely to be remembered as precisiontintga.com as by its name. */}
+              <div className="shrink-0 px-1 pb-1 pt-0.5">
+                <input
+                  ref={searchRef}
+                  value={projectQuery}
+                  onChange={(e) => setProjectQuery(e.target.value)}
+                  /**
+                   * Two phases, deliberately.
+                   *
+                   * Radix acts on Enter before a bubble handler here ever runs,
+                   * so Enter has to be caught on CAPTURE. But capturing EVERY
+                   * key and stopping it breaks the field outright: React listens
+                   * at the root, so a capture-phase stopPropagation prevents the
+                   * event reaching the input at all and the character is never
+                   * typed — the box stays empty while looking focused.
+                   *
+                   * So: only the keys Radix steals are taken on capture, and
+                   * everything else is stopped on the way back up, which is
+                   * enough to keep the menu's jump-to-item typeahead from
+                   * swallowing ordinary typing.
+                   */
+                  onKeyDownCapture={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (shownProjects.length > 0) {
+                        setProjectId(shownProjects[0].id);
+                        setMenuOpen(false);
+                      }
+                    } else if (e.key === "Escape" && projectQuery) {
+                      // Clear the filter first; a second Escape closes the menu.
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setProjectQuery("");
+                    }
+                  }}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  placeholder="Search client or domain…"
+                  spellCheck={false}
+                  className="h-8 w-full rounded-md border bg-background px-2 text-sm outline-none focus:ring-1 focus:ring-ring"
+                />
+              </div>
               <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin">
-              {projects.map((p) => (
+              {shownProjects.length === 0 && (
+                <p className="px-2 py-3 text-center text-xs text-muted-foreground">
+                  No client matches “{projectQuery}”.
+                </p>
+              )}
+              {shownProjects.map((p) => (
                 <DropdownMenu.Item
                   key={p.id}
                   onSelect={() => setProjectId(p.id)}
@@ -182,7 +269,14 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <GscDot project={p} snapshotCount={counts.get(p.id) ?? 0} />
-                    <span className="truncate">{p.name}</span>
+                    {/* Domain shown, not just the name: searching by domain is
+                        no help if you cannot see which domain matched. */}
+                    <span className="min-w-0">
+                      <span className="block truncate">{p.name}</span>
+                      {p.client && (
+                        <span className="block truncate text-xs text-muted-foreground">{p.client}</span>
+                      )}
+                    </span>
                   </span>
                   {p.id === projectId && <Check className="h-4 w-4 shrink-0 text-primary" />}
                 </DropdownMenu.Item>

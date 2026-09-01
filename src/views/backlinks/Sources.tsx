@@ -22,7 +22,7 @@ import { Plus } from "lucide-react";
 import { downloadCsv } from "@/lib/export";
 import { db } from "@/lib/db";
 import type { SourceLibraryEntry } from "@/lib/backlinks/types";
-import { ExternalLink, Landmark, Settings2, X, Download} from "lucide-react";
+import { ExternalLink, Landmark, Settings2, X, Download, Search } from "lucide-react";
 import type {
   LinkActionStatus,
   SourceCategory,
@@ -303,6 +303,7 @@ export function Sources({ projectId }: { projectId: string }) {
     [],
   );
 
+  const [query, setQuery] = React.useState("");
   const [status, setStatus] = React.useState<StatusFilter>("all");
   const [applies, setApplies] = React.useState<AppliesFilter>("all");
 
@@ -368,7 +369,14 @@ export function Sources({ projectId }: { projectId: string }) {
   }
 
   // Apply filters.
+  const q = query.trim().toLowerCase();
   const filtered = rows.filter((r) => {
+    // Name OR domain: the library is 78+ entries across twelve category
+    // sections, and the chips can only narrow to a whole category — finding one
+    // known source still meant reading the page.
+    if (q && !(r.entry.name.toLowerCase().includes(q) || r.entry.domainKey.toLowerCase().includes(q))) {
+      return false;
+    }
     if (category !== "all" && !hasCategory(r.entry, category)) return false;
     if (status === "present" && !r.present) return false;
     if (status === "missing" && r.present) return false;
@@ -568,6 +576,33 @@ export function Sources({ projectId }: { projectId: string }) {
                 {f.label}
               </Chip>
             ))}
+          </div>
+          <div className="relative ml-auto min-w-[14rem] flex-1">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && query) {
+                  e.preventDefault();
+                  setQuery("");
+                }
+              }}
+              placeholder="Search source or domain…"
+              spellCheck={false}
+              className="h-8 w-full rounded-md border bg-background pl-8 pr-7 text-sm outline-none focus:ring-1 focus:ring-ring"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery("")}
+                title="Clear search"
+                aria-label="Clear search"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         </div>
       </div>
