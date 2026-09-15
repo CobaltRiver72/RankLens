@@ -1,0 +1,560 @@
+// ---------------------------------------------------------------------------
+// The client record — the page you open to remember who this is.
+//
+// Three tabs over one Project row plus its profile inventory. The JSON-LD panel
+// is the reason the form is worth filling in, so it is visible from the empty
+// state rather than hidden behind a finished record.
+// ---------------------------------------------------------------------------
+
+import * as React from "react";
+import * as Tabs from "@radix-ui/react-tabs";
+import { useLiveQuery } from "dexie-react-hooks";
+import { Building2, Copy, Check, Plus, Trash2, ListChecks } from "lucide-react";
+import { db, type Project } from "@/lib/db";
+import { useAppState } from "@/store/appState";
+import { PageHeader } from "@/components/PageHeader";
+import { ScrollView } from "@/components/ViewContainer";
+import { EmptyState } from "@/components/EmptyState";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
+import { WEEKDAYS, type BusinessFacts, type BusinessKind, type OwnerIdentity } from "@/lib/client/types";
+import {
+  PROFILE_OWNER_LABEL,
+  PROFILE_STATUS_LABEL,
+  profileEntryId,
+  platformKeyOf,
+  seedProfiles,
+  upsertProfile,
+  deleteProfile,
+  PROFILE_SEED,
+  type ProfileEntry,
+  type ProfileOwner,
+  type ProfileStatus,
+} from "@/lib/client/profiles";
+import { buildJsonLd, napText } from "@/lib/schema/jsonld";
+
+const KINDS: { v: BusinessKind; label: string }[] = [
+  { v: "window-tint", label: "Window tint" },
+  { v: "auto-detailing", label: "Auto detailing" },
+  { v: "ppf", label: "PPF / wraps" },
+  { v: "auto-body", label: "Auto body" },
+  { v: "car-wash", label: "Car wash" },
+  { v: "auto-repair", label: "Auto repair" },
+  { v: "other", label: "Other" },
+];
+
+type Tab = "business" | "owner" | "profiles";
+
+export function Client() {
+  const { projectId } = useAppState();
+  const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  const profiles =
+    useLiveQuery(
+      () => (projectId ? db.profileEntry.where("projectId").equals(projectId).toArray() : []),
+      [projectId],
+    ) ?? [];
+  const [tab, setTab] = React.useState<Tab>("business");
+
+  if (!projectId || !project) return null;
+
+  const hasFacts = !!project.business && Object.keys(project.business).length > 0;
+  const empty = !hasFacts && profiles.length === 0;
+
+  async function patchBusiness(patch: Partial<BusinessFacts>) {
+    if (!project) return;
+    await db.project.update(project.id, {
+      business: { addressCountry: "US", ...(project.business ?? {}), ...patch },
+      updatedAt: Date.now(),
+    });
+  }
+  async function patchOwner(patch: Partial<OwnerIdentity>) {
+    if (!project) return;
+    await db.project.update(project.id, {
+      owner: { ...(project.owner ?? {}), ...patch },
+      updatedAt: Date.now(),
+    });
+  }
+
+  return (
+    <ScrollView>
+      <PageHeader
+        title="Client"
+        subtitle="Who this business is, who runs it, and which profiles they hold — the record every other view refers to."
+      />
+
+      {empty ? (
+        <EmptyState
+          icon={Building2}
+          title="Nothing recorded for this client yet"
+          description="Add the business facts and the profile inventory. Once a name and address are in, the LocalBusiness and Person schema below generates itself."
+          action={
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button
+                onClick={() =>
+                  void patchBusiness({
+                    gmbName: project.name,
+                    website: project.client ? `https://${project.client}` : undefined,
+                    addressCountry: "US",
+                  })
+                }
+              >
+                <Building2 className="h-4 w-4" /> Add business facts
+              </Button>
+              <Button variant="outline" onClick={() => void seedProfiles(project.id).then(() => setTab("profiles"))}>
+                <ListChecks className="h-4 w-4" /> Set up profile tracker ({PROFILE_SEED.length} rows)
+              </Button>
+            </div>
+          }
+        />
+      ) : (
+        <Tabs.Root value={tab} onValueChange={(v) => setTab(v as Tab)}>
+          <Tabs.List className="mb-3 inline-flex gap-1 rounded-lg border bg-card p-1">
+            {([
+              ["business", "Business"],
+              ["owner", "Owner"],
+              ["profiles", `Profiles (${profiles.length})`],
+            ] as const).map(([k, label]) => (
+              <Tabs.Trigger
+                key={k}
+                value={k}
+                className={cn(
+                  "rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
+                  tab === k ? "bg-primary text-primary-foreground" : "hover:bg-accent",
+                )}
+              >
+                {label}
+              </Tabs.Trigger>
+            ))}
+          </Tabs.List>
+
+          <Tabs.Content value="business" className="outline-none">
+            <div className="grid gap-4 lg:grid-cols-2">
+              <BusinessForm b={project.business ?? {}} onPatch={patchBusiness} />
+              <SchemaPanel project={project} profiles={profiles} />
+            </div>
+          </Tabs.Content>
+
+          <Tabs.Content value="owner" className="outline-none">
+            <div className="grid gap-4 lg:grid-cols-2">
+              <OwnerForm o={project.owner ?? {}} onPatch={patchOwner} />
+              <SchemaPanel project={project} profiles={profiles} />
+            </div>
+          </Tabs.Content>
+
+          <Tabs.Content value="profiles" className="outline-none">
+            <ProfilesTab projectId={project.id} entries={profiles} />
+          </Tabs.Content>
+        </Tabs.Root>
+      )}
+    </ScrollView>
+  );
+}
+
+// --- forms ------------------------------------------------------------------
+
+function Field({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
+  return (
+    <label className="block space-y-1">
+      <span className="text-xs font-medium text-muted-foreground">{label}</span>
+      {children}
+      {hint && <span className="block text-[11px] text-muted-foreground">{hint}</span>}
+    </label>
+  );
+}
+
+/** Commits on blur, not on every keystroke — one Dexie write per edit, not per letter. */
+function TextField({
+  label,
+  value,
+  onCommit,
+  placeholder,
+  hint,
+  type,
+}: {
+  label: string;
+  value: string | number | undefined;
+  onCommit: (v: string) => void;
+  placeholder?: string;
+  hint?: string;
+  type?: string;
+}) {
+  const [draft, setDraft] = React.useState(value === undefined ? "" : String(value));
+  React.useEffect(() => setDraft(value === undefined ? "" : String(value)), [value]);
+  return (
+    <Field label={label} hint={hint}>
+      <Input
+        type={type}
+        value={draft}
+        placeholder={placeholder}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => onCommit(draft.trim())}
+      />
+    </Field>
+  );
+}
+
+function BusinessForm({ b, onPatch }: { b: BusinessFacts; onPatch: (p: Partial<BusinessFacts>) => void }) {
+  return (
+    <div className="space-y-4 rounded-xl border bg-card p-4 shadow-soft">
+      <h3 className="text-sm font-semibold">Identity</h3>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <TextField label="GMB name" value={b.gmbName} onCommit={(v) => onPatch({ gmbName: v || undefined })} hint="What Google shows. Emitted as schema name." />
+        <TextField label="Legal name" value={b.legalName} onCommit={(v) => onPatch({ legalName: v || undefined })} hint="The registered entity, with Ltd/LLC." />
+        <Field label="Type of business">
+          <select
+            value={b.businessKind ?? ""}
+            onChange={(e) => onPatch({ businessKind: (e.target.value || undefined) as BusinessKind })}
+            className="h-9 w-full rounded-md border bg-background px-2 text-sm"
+          >
+            <option value="">—</option>
+            {KINDS.map((k) => (
+              <option key={k.v} value={k.v}>{k.label}</option>
+            ))}
+          </select>
+        </Field>
+        <TextField label="Website" value={b.website} onCommit={(v) => onPatch({ website: v || undefined })} placeholder="https://example.com" />
+      </div>
+
+      <h3 className="pt-1 text-sm font-semibold">Contact</h3>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <TextField label="Phone" value={b.telephone} onCommit={(v) => onPatch({ telephone: v || undefined })} placeholder="+13035551234" hint="E.164 travels best." />
+        <TextField label="Email" value={b.email} onCommit={(v) => onPatch({ email: v || undefined })} />
+        <TextField label="Price range" value={b.priceRange} onCommit={(v) => onPatch({ priceRange: v || undefined })} placeholder="$$" />
+        <TextField label="Logo URL" value={b.logoUrl} onCommit={(v) => onPatch({ logoUrl: v || undefined })} />
+      </div>
+
+      <h3 className="pt-1 text-sm font-semibold">Address</h3>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <TextField label="Street" value={b.streetAddress} onCommit={(v) => onPatch({ streetAddress: v || undefined })} />
+        <TextField label="Suite / unit" value={b.addressLine2} onCommit={(v) => onPatch({ addressLine2: v || undefined })} />
+        <TextField label="City" value={b.addressLocality} onCommit={(v) => onPatch({ addressLocality: v || undefined })} />
+        <TextField label="State" value={b.addressRegion} onCommit={(v) => onPatch({ addressRegion: v || undefined })} />
+        <TextField label="ZIP" value={b.postalCode} onCommit={(v) => onPatch({ postalCode: v || undefined })} />
+        <TextField label="Country" value={b.addressCountry} onCommit={(v) => onPatch({ addressCountry: v || undefined })} placeholder="US" />
+        <TextField
+          label="Latitude"
+          value={b.latitude}
+          onCommit={(v) => onPatch({ latitude: v ? Number(v) : undefined })}
+          hint="5+ decimals"
+        />
+        <TextField
+          label="Longitude"
+          value={b.longitude}
+          onCommit={(v) => onPatch({ longitude: v ? Number(v) : undefined })}
+        />
+      </div>
+
+      <h3 className="pt-1 text-sm font-semibold">Opening hours</h3>
+      <HoursEditor b={b} onPatch={onPatch} />
+    </div>
+  );
+}
+
+function HoursEditor({ b, onPatch }: { b: BusinessFacts; onPatch: (p: Partial<BusinessFacts>) => void }) {
+  const byDay = new Map((b.hours ?? []).map((h) => [h.day, h]));
+  function set(day: (typeof WEEKDAYS)[number], patch: Partial<{ opens: string; closes: string; closed: boolean }>) {
+    const next = WEEKDAYS.map((d) => {
+      const cur = byDay.get(d) ?? { day: d };
+      return d === day ? { ...cur, ...patch } : cur;
+    }).filter((h) => h.closed || h.opens || h.closes);
+    onPatch({ hours: next });
+  }
+  return (
+    <div className="space-y-1.5">
+      {WEEKDAYS.map((d) => {
+        const h = byDay.get(d);
+        return (
+          <div key={d} className="flex items-center gap-2 text-sm">
+            <span className="w-20 shrink-0 text-xs text-muted-foreground">{d}</span>
+            <input
+              type="checkbox"
+              checked={!!h?.closed}
+              onChange={(e) => set(d, { closed: e.target.checked })}
+              title="Closed all day"
+            />
+            <span className="w-10 text-xs text-muted-foreground">closed</span>
+            <Input
+              type="time"
+              className="h-8 w-28"
+              disabled={!!h?.closed}
+              value={h?.opens ?? ""}
+              onChange={(e) => set(d, { opens: e.target.value })}
+            />
+            <span className="text-xs text-muted-foreground">to</span>
+            <Input
+              type="time"
+              className="h-8 w-28"
+              disabled={!!h?.closed}
+              value={h?.closes ?? ""}
+              onChange={(e) => set(d, { closes: e.target.value })}
+            />
+          </div>
+        );
+      })}
+      <p className="text-[11px] text-muted-foreground">
+        An overnight shift is one row with the closing time earlier than the opening time.
+      </p>
+    </div>
+  );
+}
+
+function OwnerForm({ o, onPatch }: { o: OwnerIdentity; onPatch: (p: Partial<OwnerIdentity>) => void }) {
+  return (
+    <div className="space-y-4 rounded-xl border bg-card p-4 shadow-soft">
+      <h3 className="text-sm font-semibold">The person behind the business</h3>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <TextField label="First name" value={o.firstName} onCommit={(v) => onPatch({ firstName: v || undefined })} />
+        <TextField label="Last name" value={o.lastName} onCommit={(v) => onPatch({ lastName: v || undefined })} />
+        <TextField label="Goes by" value={o.displayName} onCommit={(v) => onPatch({ displayName: v || undefined })} hint="Only if not first + last." />
+        <Field label="Role">
+          <select
+            value={o.role ?? ""}
+            onChange={(e) => onPatch({ role: (e.target.value || undefined) as OwnerIdentity["role"] })}
+            className="h-9 w-full rounded-md border bg-background px-2 text-sm"
+          >
+            <option value="">—</option>
+            <option value="owner">Owner</option>
+            <option value="founder">Founder</option>
+            <option value="ceo">CEO</option>
+            <option value="other">Other</option>
+          </select>
+        </Field>
+        <TextField label="Job title shown" value={o.roleLabel} onCommit={(v) => onPatch({ roleLabel: v || undefined })} placeholder="Owner and Founder" />
+        <TextField label="Photo URL" value={o.imageUrl} onCommit={(v) => onPatch({ imageUrl: v || undefined })} hint="A Person entity with no image is thin." />
+        <TextField label="Phone" value={o.telephone} onCommit={(v) => onPatch({ telephone: v || undefined })} hint="Only emitted if different from the business line." />
+        <TextField label="Email" value={o.email} onCommit={(v) => onPatch({ email: v || undefined })} />
+        <TextField label="Gender" value={o.gender} onCommit={(v) => onPatch({ gender: v || undefined })} hint="Stored for your reference; not published in schema." />
+      </div>
+      <Field label="Short bio">
+        <textarea
+          defaultValue={o.bio ?? ""}
+          onBlur={(e) => onPatch({ bio: e.target.value.trim() || undefined })}
+          rows={3}
+          className="w-full resize-y rounded-md border bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-ring"
+        />
+      </Field>
+      <p className="text-xs text-muted-foreground">
+        Owner socials live on the Profiles tab under “Owner” — they become this person’s sameAs.
+      </p>
+    </div>
+  );
+}
+
+// --- schema panel -----------------------------------------------------------
+
+function CopyButton({ text, label }: { text: string; label: string }) {
+  const [done, setDone] = React.useState(false);
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={!text}
+      onClick={() => {
+        void navigator.clipboard.writeText(text).then(() => {
+          setDone(true);
+          setTimeout(() => setDone(false), 1500);
+        });
+      }}
+    >
+      {done ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} {label}
+    </Button>
+  );
+}
+
+function SchemaPanel({ project, profiles }: { project: Project; profiles: ProfileEntry[] }) {
+  const ld = buildJsonLd(project, profiles);
+  const nap = napText(project);
+  return (
+    <div className="space-y-3 rounded-xl border bg-card p-4 shadow-soft">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold">Generated schema</h3>
+        <div className="flex items-center gap-2">
+          <CopyButton text={nap} label="NAP" />
+          <CopyButton text={ld} label="JSON-LD" />
+        </div>
+      </div>
+      {!ld ? (
+        <p className="text-xs text-muted-foreground">
+          Add a name and address and the LocalBusiness + Person block appears here.
+        </p>
+      ) : (
+        <pre className="max-h-[32rem] overflow-auto rounded-md bg-muted/40 p-3 text-[11px] leading-relaxed">
+          {ld}
+        </pre>
+      )}
+      <p className="text-[11px] text-muted-foreground">
+        Only profiles marked Live with a URL become sameAs. The business and the person reference each
+        other, which is what ties the two entities together.
+      </p>
+    </div>
+  );
+}
+
+// --- profiles ---------------------------------------------------------------
+
+const ORDER: ProfileOwner[] = ["business", "owner", "ops"];
+function ProfilesTab({ projectId, entries }: { projectId: string; entries: ProfileEntry[] }) {
+  const [adding, setAdding] = React.useState<ProfileOwner | null>(null);
+  const [newName, setNewName] = React.useState("");
+
+  if (entries.length === 0) {
+    return (
+      <EmptyState
+        icon={ListChecks}
+        title="No profiles tracked"
+        description="Seed the default inventory, then fill in URLs as you verify each one."
+        action={
+          <Button onClick={() => void seedProfiles(projectId)}>
+            <ListChecks className="h-4 w-4" /> Seed {PROFILE_SEED.length} rows
+          </Button>
+        }
+      />
+    );
+  }
+
+  const live = entries.filter((e) => e.status === "live").length;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-muted-foreground">
+          <span className="font-semibold text-foreground">{live}</span> of {entries.length} live ·{" "}
+          {entries.filter((e) => e.status === "unknown").length} never checked
+        </p>
+        <Button variant="outline" size="sm" onClick={() => void seedProfiles(projectId)}>
+          <Plus className="h-4 w-4" /> Add missing defaults
+        </Button>
+      </div>
+
+      {ORDER.map((group) => {
+        const rows = entries.filter((e) => e.belongsTo === group);
+        return (
+          <div key={group} className="overflow-hidden rounded-lg border">
+            <div className="flex items-center justify-between bg-muted/40 px-3 py-2">
+              <h3 className="text-xs font-semibold">{PROFILE_OWNER_LABEL[group]}</h3>
+              <button
+                className="text-xs text-primary hover:underline"
+                onClick={() => setAdding(adding === group ? null : group)}
+              >
+                + add
+              </button>
+            </div>
+            {adding === group && (
+              <div className="flex items-center gap-2 border-b bg-card px-3 py-2">
+                <Input
+                  autoFocus
+                  value={newName}
+                  placeholder="Platform name"
+                  className="h-8"
+                  onChange={(e) => setNewName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && newName.trim()) {
+                      void upsertProfile({
+                        id: profileEntryId(projectId, newName, group),
+                        projectId,
+                        platformKey: platformKeyOf(newName),
+                        platform: newName.trim(),
+                        belongsTo: group,
+                        status: "unknown",
+                        updatedAt: Date.now(),
+                      });
+                      setNewName("");
+                      setAdding(null);
+                    }
+                  }}
+                />
+                <span className="text-xs text-muted-foreground">press Enter</span>
+              </div>
+            )}
+            <table className="w-full text-sm">
+              <tbody className="divide-y">
+                {rows.map((e) => (
+                  <ProfileRow key={e.id} e={e} />
+                ))}
+                {rows.length === 0 && (
+                  <tr>
+                    <td className="px-3 py-3 text-xs text-muted-foreground">Nothing here yet.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ProfileRow({ e }: { e: ProfileEntry }) {
+  const [url, setUrl] = React.useState(e.profileUrl ?? "");
+  React.useEffect(() => setUrl(e.profileUrl ?? ""), [e.profileUrl]);
+  const save = (p: Partial<ProfileEntry>) => void upsertProfile({ ...e, ...p });
+
+  return (
+    <tr className="hover:bg-muted/20">
+      <td className="w-56 px-3 py-2 font-medium">{e.platform}</td>
+      <td className="w-10 px-1 py-2 text-center">
+        <input
+          type="checkbox"
+          checked={!!e.haveIt}
+          onChange={(ev) => save({ haveIt: ev.target.checked })}
+          title="The client controls this profile"
+        />
+      </td>
+      <td className="w-44 px-3 py-2">
+        <select
+          value={e.status}
+          onChange={(ev) => save({ status: ev.target.value as ProfileStatus })}
+          className="h-8 w-full rounded-md border bg-background px-1.5 text-xs"
+        >
+          {(Object.keys(PROFILE_STATUS_LABEL) as ProfileStatus[]).map((s) => (
+            <option key={s} value={s}>{PROFILE_STATUS_LABEL[s]}</option>
+          ))}
+        </select>
+      </td>
+      <td className="px-3 py-2">
+        <Input
+          className="h-8"
+          value={url}
+          placeholder="Profile URL"
+          onChange={(ev) => setUrl(ev.target.value)}
+          onBlur={() => save({ profileUrl: url.trim() || undefined })}
+        />
+      </td>
+      <td className="w-10 px-1 py-2 text-center">
+        <input
+          type="checkbox"
+          checked={!!e.bioLinksToSite}
+          onChange={(ev) => save({ bioLinksToSite: ev.target.checked })}
+          title="The profile's bio links back to the client's site"
+        />
+      </td>
+      <td className="w-10 px-1 py-2 text-center">
+        <input
+          type="checkbox"
+          checked={!!e.inLiveSchemaSameAs}
+          onChange={(ev) => save({ inLiveSchemaSameAs: ev.target.checked })}
+          title="Already present in the live site's schema sameAs"
+        />
+      </td>
+      <td className="w-32 px-3 py-2">
+        <Input
+          type="date"
+          className="h-8"
+          value={e.lastVerified ?? ""}
+          onChange={(ev) => save({ lastVerified: ev.target.value || undefined })}
+        />
+      </td>
+      <td className="w-8 px-1 py-2">
+        <button
+          className="text-muted-foreground hover:text-destructive"
+          title="Remove"
+          onClick={() => void deleteProfile(e.id)}
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      </td>
+    </tr>
+  );
+}

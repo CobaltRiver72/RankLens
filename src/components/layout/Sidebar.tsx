@@ -19,8 +19,7 @@ import {
   Radar,
   LineChart,
   ClipboardList,
-  Megaphone,
-} from "lucide-react";
+  Megaphone, Building2,} from "lucide-react";
 import { downloadProjectJson } from "@/lib/exportData";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db } from "@/lib/db";
@@ -35,6 +34,7 @@ import { EnrichmentRulesDialog } from "@/components/EnrichmentRulesDialog";
 
 const NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "today", label: "Today's Focus", icon: LayoutDashboard },
+  { key: "client", label: "Client", icon: Building2 },
   { key: "keywords", label: "Keywords", icon: Search },
   { key: "pages", label: "Pages", icon: FileText },
   { key: "local", label: "Local", icon: MapPin },

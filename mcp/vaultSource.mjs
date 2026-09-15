@@ -46,6 +46,7 @@ const KEEP = {
   linkAction: "linkActions",
   workItem: "workItems",
   trackedKeyword: "trackedKeywords",
+  profileEntry: "profileEntries",
 };
 
 const DEFAULT_TTL_MS = 5 * 60 * 1000;

@@ -19,6 +19,8 @@ import type { LinkVerdict } from "@/lib/backlinks/verdict";
 import type { DomainFlag } from "@/lib/backlinks/quarantine";
 import type { DomainPrimary } from "@/lib/backlinks/primaryLink";
 import type { RedirectResult } from "@/lib/backlinks/redirects";
+import type { ProfileEntry } from "@/lib/client/profiles";
+import type { BusinessFacts, OwnerIdentity } from "@/lib/client/types";
 
 // Re-export the backlink record types so consumers can import them from either
 // module. Their definitions + rationale live in src/lib/backlinks/types.ts.
@@ -68,6 +70,17 @@ export interface Project {
   excludedPatterns?: string[]; // substring patterns, e.g. "/commodity/"
   /** Industry tags for the Source Library gap (e.g. ["window-tint"]); universal sources always apply. */
   industry?: string[];
+  /**
+   * Who this client actually is — name, address, geo, hours, contact.
+   *
+   * A column, not a table: one row per client already exists here, and a
+   * stores() string declares INDEXES not columns, so this needs no version bump
+   * and rewrites nothing. It also rides the vault sync, the project export and
+   * the MCP bridge for free, since all three hand over the whole project record.
+   */
+  business?: BusinessFacts;
+  /** The person behind it — for the Person entity that the business links to. */
+  owner?: OwnerIdentity;
 }
 
 export interface Snapshot {
@@ -254,6 +267,7 @@ export class RankLensDB extends Dexie {
   domainFlag!: EntityTable<DomainFlag, "id">;
   domainPrimary!: EntityTable<DomainPrimary, "id">;
   redirectResult!: EntityTable<RedirectResult, "id">;
+  profileEntry!: EntityTable<ProfileEntry, "id">;
 
   constructor() {
     super("ranklens");
@@ -437,6 +451,16 @@ export class RankLensDB extends Dexie {
     // when one domain redirects to another.
     this.version(16).stores({
       redirectResult: "id, checkedAt, finalStatus",
+    });
+
+    // v17 — the per-client profile inventory. Per-PROJECT, unlike sourceLibrary:
+    // that one is global and keyed by registrable domain, so it cannot hold the
+    // same platform twice under two roles — which is the whole point here, since
+    // the company and the owner each have their own Facebook. The id is
+    // `${projectId}|${platformKey}|${belongsTo}`, so re-seeding replaces rather
+    // than accumulates and never touches a hand-typed URL.
+    this.version(17).stores({
+      profileEntry: "id, projectId, [projectId+belongsTo], [projectId+platformKey]",
     });
   }
 }
