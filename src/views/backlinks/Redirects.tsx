@@ -9,7 +9,7 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Loader2, Route, ExternalLink, AlertTriangle } from "lucide-react";
+import { Loader2, Route, ExternalLink, AlertTriangle, ChevronRight, Download } from "lucide-react";
 import { useAppState } from "@/store/appState";
 import { useLinkEntities } from "@/lib/useBacklinks";
 import { db } from "@/lib/db";
@@ -19,6 +19,15 @@ import { Progress } from "@/components/ui/progress";
 import { EmptyState } from "@/components/EmptyState";
 import { ScrollView } from "@/components/ViewContainer";
 import { traceUrls, hopCount, hostOf, landsWell, type RedirectResult } from "@/lib/backlinks/redirects";
+import {
+  issuesFor,
+  worstSeverity,
+  ISSUE_KEYS,
+  ISSUE_LABEL,
+  type IssueKey,
+  type RedirectIssue,
+} from "@/lib/backlinks/redirectIssues";
+import { downloadCsv } from "@/lib/export";
 import { cn, fmtInt } from "@/lib/utils";
 
 /** A target page, with how many backlinks point at it and where it now goes. */
@@ -27,6 +36,7 @@ interface TargetRow {
   host: string;
   links: number;
   trace?: RedirectResult;
+  issues: RedirectIssue[];
 }
 
 export function Redirects() {
@@ -52,12 +62,11 @@ export function Redirects() {
       byTarget.set(l.targetUrlKey, (byTarget.get(l.targetUrlKey) ?? 0) + 1);
     }
     return [...byTarget.entries()]
-      .map(([urlKey, count]) => ({
-        urlKey,
-        host: urlKey.split("/")[0] ?? urlKey,
-        links: count,
-        trace: traceByKey.get(urlKey),
-      }))
+      .map(([urlKey, count]) => {
+        const host = urlKey.split("/")[0] ?? urlKey;
+        const trace = traceByKey.get(urlKey);
+        return { urlKey, host, links: count, trace, issues: issuesFor(trace, host) };
+      })
       .sort((a, b) => b.links - a.links || a.urlKey.localeCompare(b.urlKey));
   }, [links, traceByKey]);
 
@@ -74,6 +83,63 @@ export function Redirects() {
   }, [rows]);
 
   const untraced = rows.filter((r) => !r.trace).length;
+
+  const [issueFilter, setIssueFilter] = React.useState<IssueKey | "all">("all");
+  const [openKey, setOpenKey] = React.useState<string | null>(null);
+
+  /** How many TARGETS and how many LINKS each issue affects. Links is the number
+   *  that decides anything — twelve dead pages behind two links is a different
+   *  afternoon from one dead page behind two hundred. */
+  const issueCounts = React.useMemo(() => {
+    const m = new Map<IssueKey, { targets: number; links: number }>();
+    for (const r of rows) {
+      for (const i of r.issues) {
+        const cur = m.get(i.key as IssueKey) ?? { targets: 0, links: 0 };
+        cur.targets += 1;
+        cur.links += r.links;
+        m.set(i.key as IssueKey, cur);
+      }
+    }
+    return m;
+  }, [rows]);
+
+  const shown = React.useMemo(
+    () => (issueFilter === "all" ? rows : rows.filter((r) => r.issues.some((i) => i.key === issueFilter))),
+    [rows, issueFilter],
+  );
+
+  /** The number this whole view exists to produce: links that only arrive via a
+   *  redirect off their own domain, and therefore stop when it is removed. */
+  const atRisk = React.useMemo(
+    () => rows.filter((r) => r.issues.some((i) => i.key === "cross-domain")).reduce((n, r) => n + r.links, 0),
+    [rows],
+  );
+  const deadLinks = React.useMemo(
+    () => rows.filter((r) => r.issues.some((i) => i.key === "dead" || i.key === "loop")).reduce((n, r) => n + r.links, 0),
+    [rows],
+  );
+
+  function exportRows() {
+    downloadCsv<TargetRow>(
+      "ranklens-redirects",
+      [
+        { key: "target", label: "Target page", value: (r) => r.urlKey },
+        { key: "links", label: "Links", value: (r) => r.links },
+        { key: "final", label: "Resolves to", value: (r) => r.trace?.finalUrl ?? "" },
+        { key: "status", label: "Status", value: (r) => r.trace?.finalStatus ?? "" },
+        { key: "hops", label: "Hops", value: (r) => (r.trace ? hopCount(r.trace) : "") },
+        { key: "issues", label: "Issues", value: (r) => r.issues.map((i) => i.label).join("; ") },
+        // The whole chain in one cell, so the file stands alone without the app.
+        {
+          key: "chain",
+          label: "Redirect chain",
+          value: (r) => (r.trace?.chain ?? []).map((h) => `${h.status} ${h.url}`).join(" → "),
+        },
+        { key: "error", label: "Error", value: (r) => r.trace?.error ?? "" },
+      ],
+      shown,
+    );
+  }
 
   async function run(urls: string[], label: string) {
     if (urls.length === 0) return;
@@ -134,6 +200,41 @@ export function Redirects() {
       )}
       {!busy && note && <p className="text-xs text-muted-foreground">{note}</p>}
 
+      {/* The two numbers that decide anything, stated before the detail. */}
+      {rows.some((r) => r.trace) && (
+        <div className="grid gap-2 sm:grid-cols-2">
+          <div className="rounded-lg border bg-card p-3 shadow-soft">
+            <p className="text-xs text-muted-foreground">Links that stop counting if the redirect is removed</p>
+            <p className="mt-0.5 text-xl font-semibold tabular-nums text-amber-700">{fmtInt(atRisk)}</p>
+          </div>
+          <div className="rounded-lg border bg-card p-3 shadow-soft">
+            <p className="text-xs text-muted-foreground">Links already wasted — dead end or loop</p>
+            <p className="mt-0.5 text-xl font-semibold tabular-nums text-destructive">{fmtInt(deadLinks)}</p>
+          </div>
+        </div>
+      )}
+
+      {/* Filter by what is WRONG, not by status code: "dead" is the question, */}
+      {/* and 404, 410 and a loop are three spellings of it. */}
+      {issueCounts.size > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Chip active={issueFilter === "all"} onClick={() => setIssueFilter("all")}>
+            All ({fmtInt(rows.length)})
+          </Chip>
+          {ISSUE_KEYS.filter((k) => issueCounts.has(k)).map((k) => {
+            const c = issueCounts.get(k)!;
+            return (
+              <Chip key={k} active={issueFilter === k} onClick={() => setIssueFilter(k)}>
+                {ISSUE_LABEL[k]} ({fmtInt(c.targets)}) · {fmtInt(c.links)} links
+              </Chip>
+            );
+          })}
+          <Button variant="outline" size="sm" className="ml-auto" onClick={exportRows} disabled={shown.length === 0}>
+            <Download className="h-4 w-4" /> Export
+          </Button>
+        </div>
+      )}
+
       {/* Where the link equity currently sits, by target domain. */}
       {byHost.length > 0 && (
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -191,16 +292,23 @@ export function Redirects() {
           <table className="w-full text-sm">
             <thead className="bg-muted/40 text-xs text-muted-foreground">
               <tr>
+                <th className="w-6 px-2 py-2" />
                 <th className="px-3 py-2 text-left font-medium">Target page</th>
                 <th className="px-3 py-2 text-right font-medium">Links</th>
                 <th className="px-3 py-2 text-left font-medium">Now resolves to</th>
                 <th className="px-3 py-2 text-right font-medium">Hops</th>
                 <th className="px-3 py-2 text-right font-medium">Status</th>
+                <th className="px-3 py-2 text-left font-medium">Issues</th>
               </tr>
             </thead>
             <tbody className="divide-y">
-              {rows.map((r) => (
-                <TargetLine key={r.urlKey} row={r} />
+              {shown.map((r) => (
+                <TargetLine
+                  key={r.urlKey}
+                  row={r}
+                  open={openKey === r.urlKey}
+                  onToggle={() => setOpenKey(openKey === r.urlKey ? null : r.urlKey)}
+                />
               ))}
             </tbody>
           </table>
@@ -210,59 +318,182 @@ export function Redirects() {
   );
 }
 
-function TargetLine({ row }: { row: TargetRow }) {
+/** A pill-style filter chip, matching the Sources tab's. */
+function Chip({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        "rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+        active ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-accent",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+const SEVERITY_VARIANT = { critical: "danger", warning: "warning", ok: "muted" } as const;
+
+function TargetLine({
+  row,
+  open,
+  onToggle,
+}: {
+  row: TargetRow;
+  open: boolean;
+  onToggle: () => void;
+}) {
   const t = row.trace;
   const hops = t ? hopCount(t) : 0;
   const landedHost = hostOf(t?.finalUrl);
   const movedDomain = !!t && !!landedHost && landedHost !== row.host;
   const bad = !!t && !landsWell(t);
+  const worst = worstSeverity(row.issues);
 
   return (
-    <tr className="hover:bg-muted/30">
-      <td className="max-w-0 px-3 py-2">
-        <a
-          href={"https://" + row.urlKey}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="block truncate text-primary hover:underline"
-          title={row.urlKey}
-        >
-          {row.urlKey}
-        </a>
-      </td>
-      <td className="px-3 py-2 text-right tabular-nums">{fmtInt(row.links)}</td>
-      <td className="max-w-0 px-3 py-2">
-        {!t ? (
-          <span className="text-xs text-muted-foreground">Not traced</span>
-        ) : t.error ? (
-          <span className="inline-flex items-center gap-1 text-xs text-amber-700">
-            <AlertTriangle className="h-3 w-3 shrink-0" /> {t.error}
+    <>
+      <tr
+        className={cn("cursor-pointer hover:bg-muted/30", open && "bg-muted/30")}
+        onClick={onToggle}
+      >
+        <td className="px-2 py-2 align-top">
+          <ChevronRight
+            className={cn("h-4 w-4 text-muted-foreground transition-transform", open && "rotate-90")}
+          />
+        </td>
+        <td className="max-w-0 px-3 py-2">
+          <a
+            href={"https://" + row.urlKey}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="block truncate text-primary hover:underline"
+            title={row.urlKey}
+          >
+            {row.urlKey}
+          </a>
+        </td>
+        <td className="px-3 py-2 text-right tabular-nums">{fmtInt(row.links)}</td>
+        <td className="max-w-0 px-3 py-2">
+          {!t ? (
+            <span className="text-xs text-muted-foreground">Not traced</span>
+          ) : t.error ? (
+            <span className="inline-flex items-center gap-1 text-xs text-amber-700">
+              <AlertTriangle className="h-3 w-3 shrink-0" /> {t.error}
+            </span>
+          ) : (
+            <span className="flex min-w-0 items-center gap-1.5">
+              <a
+                href={t.finalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                className="min-w-0 flex-1 truncate text-primary hover:underline"
+                title={t.finalUrl}
+              >
+                {t.finalUrl?.replace(/^https?:\/\//, "") ?? "—"}
+              </a>
+              <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
+              {movedDomain && <Badge variant="warning">→ {landedHost}</Badge>}
+            </span>
+          )}
+        </td>
+        <td className={cn("px-3 py-2 text-right tabular-nums", hops > 1 && "text-amber-700")}>
+          {t ? hops : "—"}
+        </td>
+        <td className={cn("px-3 py-2 text-right tabular-nums", bad && "text-destructive")}>
+          {t?.finalStatus ?? "—"}
+        </td>
+        <td className="px-3 py-2">
+          <span className="flex flex-wrap gap-1">
+            {row.issues.map((i) => (
+              <Badge key={i.key} variant={SEVERITY_VARIANT[i.severity]}>
+                {i.label}
+              </Badge>
+            ))}
           </span>
-        ) : (
-          <span className="flex min-w-0 items-center gap-1.5">
-            <a
-              href={t.finalUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-w-0 flex-1 truncate text-primary hover:underline"
-              title={t.chain.map((h) => `${h.status} ${h.url}`).join("\n")}
-            >
-              {t.finalUrl?.replace(/^https?:\/\//, "") ?? "—"}
-            </a>
-            <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
-            {/* The flag that matters before a 301 is removed: this link only
-                reaches its destination because another domain forwards it. */}
-            {movedDomain && <Badge variant="warning">→ {landedHost}</Badge>}
-            {t.loop && <Badge variant="danger">loop</Badge>}
-          </span>
-        )}
-      </td>
-      <td className={cn("px-3 py-2 text-right tabular-nums", hops > 1 && "text-amber-700")}>
-        {t ? hops : "—"}
-      </td>
-      <td className={cn("px-3 py-2 text-right tabular-nums", bad && "text-destructive")}>
-        {t?.finalStatus ?? "—"}
-      </td>
-    </tr>
+        </td>
+      </tr>
+
+      {open && (
+        <tr className="bg-muted/20">
+          <td />
+          <td colSpan={6} className="px-3 py-3">
+            {!t ? (
+              <p className="text-xs text-muted-foreground">
+                Not traced yet — run a trace above and the full route will appear here.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {/* The route, hop by hop. The tooltip could only ever show this
+                    to one person hovering one row; a link you are about to fix
+                    needs it readable, copyable and next to its diagnosis. */}
+                <div>
+                  <p className="mb-1 text-xs font-medium text-muted-foreground">
+                    Route · {fmtInt(row.links)} link{row.links === 1 ? "" : "s"} point here
+                  </p>
+                  <ol className="space-y-1">
+                    {t.chain.map((h, idx) => (
+                      <li key={idx} className="flex min-w-0 items-start gap-2 text-xs">
+                        <span
+                          className={cn(
+                            "mt-0.5 w-10 shrink-0 text-right font-mono tabular-nums",
+                            h.status >= 400
+                              ? "text-destructive"
+                              : h.status >= 300
+                                ? "text-amber-700"
+                                : "text-emerald-700",
+                          )}
+                        >
+                          {h.status}
+                        </span>
+                        <a
+                          href={h.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-w-0 break-all text-primary hover:underline"
+                        >
+                          {h.url}
+                        </a>
+                      </li>
+                    ))}
+                    {t.chain.length === 0 && (
+                      <li className="text-xs text-muted-foreground">No response — {t.error}</li>
+                    )}
+                  </ol>
+                </div>
+
+                <div>
+                  <p className="mb-1 text-xs font-medium text-muted-foreground">What to do</p>
+                  <ul className="space-y-1.5">
+                    {row.issues.map((i) => (
+                      <li key={i.key} className="flex items-start gap-2 text-xs">
+                        <Badge variant={SEVERITY_VARIANT[i.severity]}>{i.label}</Badge>
+                        <span className="min-w-0 text-muted-foreground">{i.detail}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <p className="text-[11px] text-muted-foreground">
+                  Checked {new Date(t.checkedAt).toLocaleString()}
+                  {worst !== "ok" && " · re-trace after you change the redirect to confirm the fix"}
+                </p>
+              </div>
+            )}
+          </td>
+        </tr>
+      )}
+    </>
   );
 }
