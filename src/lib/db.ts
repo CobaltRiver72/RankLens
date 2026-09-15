@@ -18,6 +18,7 @@ import type { Playbook } from "@/lib/work/playbook";
 import type { LinkVerdict } from "@/lib/backlinks/verdict";
 import type { DomainFlag } from "@/lib/backlinks/quarantine";
 import type { DomainPrimary } from "@/lib/backlinks/primaryLink";
+import type { RedirectResult } from "@/lib/backlinks/redirects";
 
 // Re-export the backlink record types so consumers can import them from either
 // module. Their definitions + rationale live in src/lib/backlinks/types.ts.
@@ -252,6 +253,7 @@ export class RankLensDB extends Dexie {
   // wrongly-flagged domain is wrong for every client.
   domainFlag!: EntityTable<DomainFlag, "id">;
   domainPrimary!: EntityTable<DomainPrimary, "id">;
+  redirectResult!: EntityTable<RedirectResult, "id">;
 
   constructor() {
     super("ranklens");
@@ -427,6 +429,14 @@ export class RankLensDB extends Dexie {
     // projectId+domainKey so re-pinning replaces rather than accumulates.
     this.version(15).stores({
       domainPrimary: "id, projectId, [projectId+domainKey]",
+    });
+
+    // v16 — redirect traces. GLOBAL and keyed by the starting url's key, so a
+    // re-trace replaces rather than stacking, and a chain traced from one
+    // client's project is visible from the other's — which is the entire point
+    // when one domain redirects to another.
+    this.version(16).stores({
+      redirectResult: "id, checkedAt, finalStatus",
     });
   }
 }

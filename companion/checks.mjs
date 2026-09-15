@@ -388,4 +388,128 @@ function clampInt(v, dflt, min, max) {
 }
 
 // Exported only so a future unit test could exercise the scanner directly.
-export const __test = { scanLinks, extractMetaRobots, extractCanonical, parseRobots, isDisallowed };
+/**
+ * Walk a URL's redirect chain hop by hop, recording every step.
+ *
+ * `redirect: "follow"` — what the live check uses — hands back only the final
+ * URL, which answers "where does this land" and not "how". The how is the part
+ * that matters when a redirect is about to be removed: a two-hop chain through a
+ * domain you are retiring breaks differently from a direct hop, and a chain that
+ * ends on a 404 is already broken today. So this is "manual" and does the
+ * walking itself.
+ *
+ * HEAD first, GET on fallback: plenty of sites answer HEAD with 405 or lie about
+ * it, and a redirect is cheap to read from a GET's headers. Nothing is charged
+ * for any of this — it is ordinary HTTP, not a metrics API — so it can be re-run
+ * as often as the operator likes.
+ */
+export async function traceRedirects(items, settings = {}, onResult) {
+  const cfg = {
+    concurrency: clampInt(settings.concurrency, 4, 1, 16),
+    perHostDelayMs: clampInt(settings.perHostDelayMs, 500, 0, 60000),
+    timeoutMs: clampInt(settings.timeoutMs, 15000, 1000, 120000),
+    maxHops: clampInt(settings.maxHops, 10, 1, 20),
+  };
+  const gate = makeHostGate(cfg.perHostDelayMs);
+
+  await runPool(items, cfg.concurrency, async (item) => {
+    let result;
+    try {
+      result = await traceOne(item, cfg, gate);
+    } catch (e) {
+      result = { id: item.id, url: item.pageUrl, chain: [], error: String(e?.message || e) };
+    }
+    if (onResult) onResult(result);
+  });
+}
+
+/**
+ * A fetchable URL, as distinct from normalizeUrl's KEY.
+ *
+ * normalizeUrl returns "host/path" with the scheme stripped — right for
+ * comparing and de-duplicating, useless for fetching. Conflating the two is
+ * what made the first version of this tracer report every URL as unfetchable.
+ */
+function toFetchUrl(raw, base) {
+  try {
+    const u = base ? new URL(String(raw), base) : new URL(SCHEME_RE.test(String(raw).trim()) ? String(raw).trim() : "https://" + String(raw).trim());
+    return u.protocol === "http:" || u.protocol === "https:" ? u : null;
+  } catch {
+    return null;
+  }
+}
+
+async function traceOne(item, cfg, gate) {
+  let current = toFetchUrl(item.pageUrl);
+  const out = { id: item.id, url: current ? current.href : item.pageUrl, chain: [], checkedAt: Date.now() };
+  if (!current) {
+    out.error = "Not a URL we can fetch";
+    return out;
+  }
+
+  // Keyed, not href-keyed: http->https and a trailing slash are the same stop on
+  // the journey, and a loop that alternates between them is still a loop.
+  const seen = new Set();
+
+  for (let hop = 0; hop <= cfg.maxHops; hop++) {
+    const key = normalizeUrl(current.href);
+    if (key && seen.has(key)) {
+      out.loop = true;
+      break;
+    }
+    if (key) seen.add(key);
+
+    await gate(current.host);
+
+    let res;
+    try {
+      res = await fetchWithTimeout(
+        current.href,
+        { redirect: "manual", method: hop === 0 ? "HEAD" : "GET", headers: { "user-agent": UA } },
+        cfg.timeoutMs,
+      );
+      // A refused HEAD says nothing about the redirect; ask again properly.
+      if (res.status === 405 || res.status === 501) {
+        res = await fetchWithTimeout(
+          current.href,
+          { redirect: "manual", method: "GET", headers: { "user-agent": UA } },
+          cfg.timeoutMs,
+        );
+      }
+    } catch (e) {
+      out.error = e && e.name === "AbortError" ? "Request timed out" : "Fetch failed: " + (e?.message || e);
+      break;
+    }
+
+    const location = res.headers.get("location");
+    out.chain.push({ url: current.href, status: res.status, location: location || undefined });
+
+    if (res.status >= 300 && res.status < 400 && location) {
+      const next = toFetchUrl(location, current.href);
+      if (!next) {
+        out.error = "Redirect target is not a URL we can follow: " + location;
+        break;
+      }
+      current = next;
+      continue;
+    }
+
+    out.finalUrl = current.href;
+    out.finalStatus = res.status;
+    return out;
+  }
+
+  // Fell out: hop cap, loop, or an error mid-chain. Report how far it got.
+  const last = out.chain[out.chain.length - 1];
+  if (last) {
+    const nxt = last.location ? toFetchUrl(last.location, last.url) : null;
+    out.finalUrl = nxt ? nxt.href : last.url;
+    out.finalStatus = last.status;
+  }
+  if (!out.loop && !out.error && out.chain.length > cfg.maxHops) {
+    out.error = `Still redirecting after ${cfg.maxHops} hops`;
+  }
+  return out;
+}
+
+export const __test = { scanLinks, extractMetaRobots, extractCanonical, parseRobots, isDisallowed, traceOne };

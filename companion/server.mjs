@@ -19,7 +19,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomUUID, randomBytes, timingSafeEqual } from "node:crypto";
 
-import { runLiveCheck } from "./checks.mjs";
+import { runLiveCheck, traceRedirects } from "./checks.mjs";
 import * as dataforseo from "./providers/dataforseo.mjs";
 import * as serper from "./providers/serper.mjs";
 import * as ahrefs from "./providers/ahrefs.mjs";
@@ -441,6 +441,8 @@ async function processJob(job) {
   try {
     if (job.kind === "live-check") {
       await runLiveCheck(job.items, job.settings, onResult);
+    } else if (job.kind === "redirect-trace") {
+      await traceRedirects(job.items, job.settings, onResult);
     } else if (job.kind === "index-check") {
       const p = job.provider;
       if (!p || !p.name) throw new Error("index-check requires a provider {name,...}");
@@ -471,7 +473,9 @@ async function processJob(job) {
 
 // --- request handling --------------------------------------------------------
 
-const PAGE_JOB_KINDS = new Set(["index-check", "live-check"]);
+// redirect-trace takes the same {id,pageUrl} items as the other page kinds, so
+// it needs no new item shape - and it costs nothing, being plain HTTP.
+const PAGE_JOB_KINDS = new Set(["index-check", "live-check", "redirect-trace"]);
 const DOMAIN_JOB_KINDS = new Set(["domain-dr-free", "domain-traffic"]);
 const KEYWORD_JOB_KINDS = new Set(["serp-check"]);
 
@@ -600,7 +604,7 @@ async function handle(req, res) {
     if (!PAGE_JOB_KINDS.has(kind) && !DOMAIN_JOB_KINDS.has(kind) && !KEYWORD_JOB_KINDS.has(kind)) {
       return send(res, 400, {
         error:
-          'kind must be one of "index-check", "live-check", "domain-dr-free", "domain-traffic", "serp-check"',
+          'kind must be one of "index-check", "live-check", "redirect-trace", "domain-dr-free", "domain-traffic", "serp-check"',
       });
     }
     const isDomainKind = DOMAIN_JOB_KINDS.has(kind);

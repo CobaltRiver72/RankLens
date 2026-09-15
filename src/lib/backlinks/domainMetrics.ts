@@ -80,13 +80,23 @@ export interface DomainJobResult {
   error?: string;
 }
 
-export interface DomainJobStatus {
+/**
+ * A companion job's progress, generic over what it produces.
+ *
+ * The poll loop below is the same for every job kind — it is the RESULT shape
+ * that differs — and it carries hard-won behaviour (retry transient failures,
+ * keep the last good snapshot, hand partial results back on give-up) that no
+ * second copy should have to re-learn.
+ */
+export interface JobStatus<T> {
   status: "running" | "done" | "error";
   done: number;
   total: number;
-  results: DomainJobResult[];
+  results: T[];
   error?: string;
 }
+
+export type DomainJobStatus = JobStatus<DomainJobResult>;
 
 /** What a sweep actually did — including what it DIDN'T have to buy. */
 export interface DomainMetricsRunResult {
@@ -129,10 +139,10 @@ export async function getAhrefsUsage(): Promise<AhrefsUsage> {
  * no-op — it is a bill for everything completed before the interruption. The
  * caller has to be able to bank that, which a plain Error cannot express.
  */
-export class PartialJobError extends Error {
+export class PartialJobError<T = DomainJobResult> extends Error {
   constructor(
     message: string,
-    readonly results: readonly DomainJobResult[],
+    readonly results: readonly T[],
     readonly total: number,
   ) {
     super(message);
@@ -162,14 +172,18 @@ const POLL_MAX_TRANSIENT = 8;
  * process restarted and took the server's copy with it; what this loop already
  * saw is then the only surviving record of the spend.
  */
-export async function pollDomainJob(jobId: string, onProgress?: ProgressFn, label = "Checking"): Promise<DomainJobStatus> {
-  let last: DomainJobStatus | undefined;
+export async function pollDomainJob<T = DomainJobResult>(
+  jobId: string,
+  onProgress?: ProgressFn,
+  label = "Checking",
+): Promise<JobStatus<T>> {
+  let last: JobStatus<T> | undefined;
   let transient = 0;
 
   for (;;) {
-    let status: DomainJobStatus;
+    let status: JobStatus<T>;
     try {
-      status = await companionGet<DomainJobStatus>(`/v1/jobs/${encodeURIComponent(jobId)}`);
+      status = await companionGet<JobStatus<T>>(`/v1/jobs/${encodeURIComponent(jobId)}`);
     } catch (e) {
       const httpStatus = e instanceof CompanionHttpError ? e.status : undefined;
       // The job itself is gone; more polling cannot bring it back.
