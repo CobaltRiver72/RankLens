@@ -36,7 +36,14 @@ export interface ClientImportRecord {
 
 export interface ImportOutcome {
   matched: number;
+  /** Matched on the domain — the reliable half. */
+  matchedByDomain: number;
+  /** Matched on the business name because no project carried the domain. Listed
+   *  separately because a name match is a guess and deserves to be eyeballed. */
+  matchedByName: { domain: string; project: string }[];
   unmatched: string[];
+  /** Projects carrying no domain at all — the usual reason a record misses. */
+  projectsWithoutDomain: string[];
   factsFilled: number;
   profilesAdded: number;
   profilesFilled: number;
@@ -73,6 +80,11 @@ export function parseClientImport(text: string): ClientImportRecord[] {
   return arr.filter((r): r is ClientImportRecord => !!r && typeof (r as ClientImportRecord).domain === "string");
 }
 
+/** Letters and digits only, so "Fick\'s Auto Detailing" and "ficks auto detailing" agree. */
+function nameKey(s: string | undefined): string {
+  return (s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
 export async function importClientRecords(records: ClientImportRecord[]): Promise<ImportOutcome> {
   const projects = await db.project.toArray();
   const byDomain = new Map<string, string>();
@@ -81,22 +93,62 @@ export async function importClientRecords(records: ClientImportRecord[]): Promis
     if (d && !byDomain.has(d)) byDomain.set(d, p.id);
   }
 
-  const out: ImportOutcome = { matched: 0, unmatched: [], factsFilled: 0, profilesAdded: 0, profilesFilled: 0 };
+  const out: ImportOutcome = {
+    matched: 0,
+    matchedByDomain: 0,
+    matchedByName: [],
+    unmatched: [],
+    projectsWithoutDomain: projects
+      .filter((p) => !bareDomain(p.business?.website) && !bareDomain(p.client))
+      .map((p) => p.name),
+    factsFilled: 0,
+    profilesAdded: 0,
+    profilesFilled: 0,
+  };
 
   for (const rec of records) {
-    const projectId = byDomain.get(bareDomain(rec.domain));
+    let projectId = byDomain.get(bareDomain(rec.domain));
+    let byName = false;
+
+    /**
+     * Fall back to the business name when no project carries the domain.
+     *
+     * Most projects were created before there was anywhere to put a website, so
+     * the domain field is often empty and a perfectly good record misses. Only
+     * accepted when EXACTLY ONE project matches — an ambiguous name is worse
+     * than no match, because it writes a client's address onto the wrong client.
+     */
+    if (!projectId) {
+      const wanted = [rec.business?.gmbName, rec.business?.legalName, rec.domain.split(".")[0]]
+        .map(nameKey)
+        .filter(Boolean);
+      const hits = projects.filter((p) => {
+        const pk = nameKey(p.name);
+        return !!pk && wanted.some((w) => w === pk || w.startsWith(pk) || pk.startsWith(w));
+      });
+      if (hits.length === 1) {
+        projectId = hits[0].id;
+        byName = true;
+      }
+    }
+
     if (!projectId) {
       out.unmatched.push(rec.domain);
       continue;
     }
     out.matched += 1;
+    if (byName) out.matchedByName.push({ domain: rec.domain, project: projects.find((p) => p.id === projectId)!.name });
+    else out.matchedByDomain += 1;
 
     const project = projects.find((p) => p.id === projectId)!;
     const business: BusinessFacts = { ...(project.business ?? {}) };
     const owner: OwnerIdentity = { ...(project.owner ?? {}) };
     out.factsFilled += fillInto(business, rec.business);
     out.factsFilled += fillInto(owner, rec.owner);
-    await db.project.update(projectId, { business, owner, updatedAt: Date.now() });
+    // Backfill the project's own domain when it had none, so the NEXT import
+    // matches on the domain instead of guessing at the name again.
+    const backfillDomain = !bareDomain(project.client) && rec.domain ? { client: rec.domain } : {};
+    await db.project.update(projectId, { business, owner, updatedAt: Date.now(), ...backfillDomain });
 
     if (rec.profiles?.length) {
       const existing = await db.profileEntry.where("projectId").equals(projectId).toArray();

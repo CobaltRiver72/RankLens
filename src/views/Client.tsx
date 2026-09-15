@@ -85,32 +85,36 @@ export function Client() {
         actions={<ImportButton />}
       />
 
-      {empty ? (
-        <EmptyState
-          icon={Building2}
-          title="Nothing recorded for this client yet"
-          description="Add the business facts and the profile inventory — the record every other view refers to."
-          action={
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <Button
-                onClick={() =>
-                  void patchBusiness({
-                    gmbName: project.name,
-                    website: project.client ? `https://${project.client}` : undefined,
-                    addressCountry: "US",
-                  })
-                }
-              >
-                <Building2 className="h-4 w-4" /> Add business facts
-              </Button>
-              <Button variant="outline" onClick={() => void seedProfiles(project.id).then(() => setTab("profiles"))}>
-                <ListChecks className="h-4 w-4" /> Set up profile tracker ({PROFILE_SEED.length} rows)
-              </Button>
-            </div>
-          }
-        />
-      ) : (
-        <Tabs.Root value={tab} onValueChange={(v) => setTab(v as Tab)}>
+      {empty && (
+        /* A prompt, not a gate. Hiding the form until a button is clicked meant
+           a client whose record arrived by import still looked empty, and the
+           only way to see the fields was to create a record by hand first. */
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed bg-card/50 px-3 py-2">
+          <span className="text-sm text-muted-foreground">
+            Nothing recorded for this client yet — fill the fields below, or start from the defaults.
+          </span>
+          <span className="flex shrink-0 items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                void patchBusiness({
+                  gmbName: project.name,
+                  website: project.client ? `https://${project.client.replace(/^https?:\/\//, "").replace(/\/+$/, "")}` : undefined,
+                  addressCountry: "US",
+                })
+              }
+            >
+              <Building2 className="h-4 w-4" /> Prefill from project
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => void seedProfiles(project.id).then(() => setTab("profiles"))}>
+              <ListChecks className="h-4 w-4" /> Seed {PROFILE_SEED.length} profiles
+            </Button>
+          </span>
+        </div>
+      )}
+
+      <Tabs.Root value={tab} onValueChange={(v) => setTab(v as Tab)}>
           <Tabs.List className="mb-3 inline-flex gap-1 rounded-lg border bg-card p-1">
             {([
               ["business", "Business"],
@@ -146,8 +150,7 @@ export function Client() {
           <Tabs.Content value="profiles" className="outline-none">
             <ProfilesTab projectId={project.id} entries={profiles} />
           </Tabs.Content>
-        </Tabs.Root>
-      )}
+      </Tabs.Root>
     </ScrollView>
   );
 }
@@ -171,11 +174,19 @@ function ImportButton() {
       const records = parseClientImport(raw);
       if (records.length === 0) throw new Error("No records with a `domain` field in that file.");
       const r = await importClientRecords(records);
-      const bits = [`${r.matched} client(s) matched`];
+      const bits = [`${r.matched} of ${records.length} matched`];
       if (r.factsFilled) bits.push(`${r.factsFilled} field(s) filled`);
       if (r.profilesAdded) bits.push(`${r.profilesAdded} profile(s) added`);
       if (r.profilesFilled) bits.push(`${r.profilesFilled} URL(s) filled`);
-      if (r.unmatched.length) bits.push(`${r.unmatched.length} had no matching project (${r.unmatched.slice(0, 3).join(", ")}${r.unmatched.length > 3 ? "…" : ""})`);
+      // Named in full, not truncated: a record that missed is the whole reason
+      // a client still looks empty afterwards, and "…" hides exactly that.
+      if (r.matchedByName.length)
+        bits.push(
+          `matched by NAME (check these): ${r.matchedByName.map((m) => `${m.domain} → ${m.project}`).join(", ")}`,
+        );
+      if (r.unmatched.length) bits.push(`no project for: ${r.unmatched.join(", ")}`);
+      if (r.unmatched.length && r.projectsWithoutDomain.length)
+        bits.push(`projects with no domain set: ${r.projectsWithoutDomain.join(", ")}`);
       setNote(bits.join(" · "));
       setText("");
     } catch (e) {
@@ -216,7 +227,7 @@ function ImportButton() {
         className="w-full resize-y rounded-md border bg-background px-2 py-1.5 font-mono text-[11px] outline-none focus:ring-1 focus:ring-ring"
       />
       <div className="flex items-center justify-between gap-2">
-        <span className="min-w-0 truncate text-xs text-muted-foreground">{note}</span>
+        <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-xs text-muted-foreground">{note}</span>
         <div className="flex shrink-0 items-center gap-2">
           <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>Close</Button>
           <Button size="sm" disabled={busy || !text.trim()} onClick={() => void run(text)}>
