@@ -61,6 +61,17 @@ export interface TrackedKeyword {
   query: string;
   addedAt: number;
   status: "active" | "retired";
+  /**
+   * Which keywords actually earn money.
+   *
+   * A flag here rather than a fourth keyword list: queryRow, gamePlanItem and
+   * this table already hold three, and "money keyword" is a property OF a
+   * tracked keyword, not a separate population. Undefined means unclassified,
+   * so every existing row keeps exactly the meaning it had.
+   */
+  tier?: "money" | "supporting";
+  /** The service page this keyword is meant to win, when there is one. */
+  pageUrl?: string;
 }
 
 export function rankFactId(projectId: string, date: string, query: string): string {

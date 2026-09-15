@@ -20,6 +20,7 @@ import type { DomainFlag } from "@/lib/backlinks/quarantine";
 import type { DomainPrimary } from "@/lib/backlinks/primaryLink";
 import type { RedirectResult } from "@/lib/backlinks/redirects";
 import type { ProfileEntry } from "@/lib/client/profiles";
+import type { ServicePage } from "@/lib/client/services";
 import type { BusinessFacts, OwnerIdentity } from "@/lib/client/types";
 
 // Re-export the backlink record types so consumers can import them from either
@@ -268,6 +269,7 @@ export class RankLensDB extends Dexie {
   domainPrimary!: EntityTable<DomainPrimary, "id">;
   redirectResult!: EntityTable<RedirectResult, "id">;
   profileEntry!: EntityTable<ProfileEntry, "id">;
+  servicePage!: EntityTable<ServicePage, "id">;
 
   constructor() {
     super("ranklens");
@@ -461,6 +463,13 @@ export class RankLensDB extends Dexie {
     // than accumulates and never touches a hand-typed URL.
     this.version(17).stores({
       profileEntry: "id, projectId, [projectId+belongsTo], [projectId+platformKey]",
+    });
+
+    // v18 — services and the pages that sell them. urlKey is indexed because
+    // the link count joins on it against reconciled backlinks; everything else
+    // about a service is read one project at a time.
+    this.version(18).stores({
+      servicePage: "id, projectId, urlKey, [projectId+name]",
     });
   }
 }

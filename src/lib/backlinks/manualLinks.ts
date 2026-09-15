@@ -82,6 +82,54 @@ export function parseLinkLines(text: string): { urls: string[]; rejected: string
   return { urls, rejected };
 }
 
+/**
+ * One pasted line → a link and, optionally, the page of the client's it points at.
+ *
+ * Separate from parseLinkLines because that one splits on commas and whitespace
+ * alike, which is right for a bare list and fatal for pairs. Here a LINE is the
+ * unit: "https://forum.example/thread, https://client.com/ceramic-coating" is
+ * one link with a target, and a line with no second URL falls back to whatever
+ * default the caller chose.
+ *
+ * This is the case no crawler can help with. A link you built yourself this
+ * morning is in no index anywhere, so nothing can discover which page it points
+ * at — but you know, at the moment you paste it, and that is the only moment
+ * the knowledge is free.
+ */
+export function parseLinkPairs(
+  text: string,
+  defaultTarget?: string,
+): { pairs: { url: string; target?: string }[]; rejected: string[] } {
+  const pairs: { url: string; target?: string }[] = [];
+  const rejected: string[] = [];
+  const seen = new Set<string>();
+
+  for (const line of text.split(/[\r\n]+/)) {
+    const t = line.trim();
+    if (!t) continue;
+    const parts = t.split(/[,;\t]+|\s{2,}|\s+(?=https?:\/\/)/).map((x) => x.trim()).filter(Boolean);
+    const rawUrl = parts[0];
+    if (!rawUrl) continue;
+    const withScheme = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+    const keys = keysForUrl(withScheme);
+    if (!keys || !keys.domainKey.includes(".")) {
+      rejected.push(rawUrl);
+      continue;
+    }
+    if (seen.has(keys.urlKey)) continue;
+    seen.add(keys.urlKey);
+
+    const rawTarget = parts[1] || defaultTarget;
+    const target = rawTarget
+      ? /^https?:\/\//i.test(rawTarget)
+        ? rawTarget
+        : `https://${rawTarget}`
+      : undefined;
+    pairs.push({ url: withScheme, target: target && keysForUrl(target) ? target : undefined });
+  }
+  return { pairs, rejected };
+}
+
 export interface AddManualResult {
   added: number;
   alreadyPresent: number;
@@ -99,6 +147,66 @@ export interface AddManualResult {
  * GSC's own sample-links report is, so they reconcile the same way instead of
  * needing a special case.
  */
+/**
+ * Add links that each carry their own target page.
+ *
+ * The single-target addManualLinks below is the special case of this where
+ * every line got the same one; kept because most pastes out of Search Console
+ * genuinely have no target to give.
+ */
+export async function addManualLinkPairs(
+  projectId: string,
+  pairs: readonly { url: string; target?: string }[],
+  opts: { onProgress?: (pct: number, msg: string) => void } = {},
+): Promise<AddManualResult> {
+  const imp = await getOrCreateManualImport(projectId);
+  const existing = await db.backlinkRow.where("importId").equals(imp.id).toArray();
+  const have = new Set(existing.map((r) => r.sourceUrlKey).filter(Boolean) as string[]);
+
+  const rows: BacklinkRow[] = [];
+  let alreadyPresent = 0;
+
+  for (const { url, target } of pairs) {
+    const k = keysForUrl(url);
+    if (!k) continue;
+    if (have.has(k.urlKey)) {
+      alreadyPresent += 1;
+      continue;
+    }
+    have.add(k.urlKey);
+    const tgt = target ? keysForUrl(target) : null;
+    rows.push({
+      id: uid(),
+      importId: imp.id,
+      projectId,
+      // "link" granularity only when the target is known — that is what lets the
+      // row join to a service page and be counted against it.
+      granularity: tgt ? "link" : "sourcePage",
+      sourceUrlRaw: url,
+      sourceUrlKey: k.urlKey,
+      sourceUrlLenient: k.lenient,
+      sourceDomainKey: k.domainKey,
+      sourceRegDomain: k.regDomain,
+      ...(tgt ? { targetUrlRaw: target, targetUrlKey: tgt.urlKey, linkKey: `${k.urlKey} ${tgt.urlKey}` } : {}),
+      firstSeen: today(),
+    });
+  }
+
+  if (rows.length > 0) {
+    await db.transaction("rw", [db.backlinkImport, db.backlinkRow], async () => {
+      await db.backlinkRow.bulkAdd(rows);
+      await db.backlinkImport.update(imp.id, {
+        rowCount: existing.length + rows.length,
+        importedAt: Date.now(),
+        asOf: today(),
+      });
+    });
+  }
+
+  const { links, domains } = await recomputeBacklinks(projectId, opts.onProgress);
+  return { added: rows.length, alreadyPresent, rejected: [], links, domains };
+}
+
 export async function addManualLinks(
   projectId: string,
   text: string,

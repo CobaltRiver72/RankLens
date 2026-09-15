@@ -6,7 +6,7 @@ export async function exportProjectData(projectId: string): Promise<object> {
   const [
     snapshots, queryRows, pageRows, dateRows, queryPageRows, deviceRows, countryRows, gamePlan, tags, annotations,
     backlinkImports, backlinkRows, verificationResults, linkActions,
-    workItems, trackedKeywords, playbooks, linkVerdicts, profileEntries,
+    workItems, trackedKeywords, playbooks, linkVerdicts, profileEntries, servicePages,
   ] = await Promise.all([
     db.snapshot.where("projectId").equals(projectId).toArray(),
     db.queryRow.where("projectId").equals(projectId).toArray(),
@@ -27,6 +27,7 @@ export async function exportProjectData(projectId: string): Promise<object> {
     db.playbook.toArray(),
     db.linkVerdict.where("projectId").equals(projectId).toArray(),
     db.profileEntry.where("projectId").equals(projectId).toArray(),
+    db.servicePage.where("projectId").equals(projectId).toArray(),
   ]);
 
   return {
@@ -66,6 +67,7 @@ export async function exportProjectData(projectId: string): Promise<object> {
     // v5 — the per-client profile inventory. Hand-made and irreplaceable: a
     // re-import cannot rediscover which profiles the client actually controls.
     profileEntries,
+    servicePages,
   };
 }
 

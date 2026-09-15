@@ -12,7 +12,7 @@
 //
 // Nested under `business` and `owner` rather than thirty flat fields so that
 // "whose phone number is this" is never a question, and so the whole block can
-// be handed to the schema generator in one piece.
+// be read as one block by whatever consumes it.
 //
 // This is RankLens's OWN copy. It is not a live view of anything else: the
 // operator keeps a separate Schema Builder, and the two are deliberately
@@ -56,10 +56,9 @@ export interface DayHours {
 /**
  * The operator's vocabulary for what the client does.
  *
- * Stored in HIS words and mapped to a schema @type at emit time, because
- * schema.org has no AutoDetailing or WindowTinting type — AutomotiveBusiness
- * has a fixed set of subtypes and neither is among them. One stored field, two
- * displays; storing the @type separately would be two fields for one fact.
+ * Stored in the operator's own words. No mapping to any external vocabulary is
+ * attempted here — RankLens records what the business does; anything that needs
+ * a formal type maps it at the point of use.
  */
 export type BusinessKind =
   | "auto-detailing"
@@ -73,7 +72,7 @@ export type BusinessKind =
 export interface BusinessFacts {
   /** Registered entity name — "…, Ltd." Distinct from what Google displays. */
   legalName?: string;
-  /** The name on the Google Business Profile. This is what schema emits as `name`. */
+  /** The name on the Google Business Profile — what Google actually displays. */
   gmbName?: string;
   alternateNames?: string[];
   businessKind?: BusinessKind;
@@ -118,10 +117,10 @@ export interface OwnerIdentity {
   imageUrl?: string;
   bio?: string;
   /**
-   * Recorded because it was asked for. Deliberately NOT emitted in JSON-LD:
-   * schema.org/gender is valid vocabulary that Google does not consume, so it
-   * would add personal data about a named third party to a public page for no
-   * search benefit. See buildPersonJsonLd.
+   * Recorded because it was asked for, and used nowhere else. It is personal
+   * data about a named third party in a database that syncs to the vault, so it
+   * stays a private note rather than anything this app publishes or exports to
+   * a third party.
    */
   gender?: string;
 }

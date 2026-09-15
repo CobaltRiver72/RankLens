@@ -26,7 +26,7 @@ import { DataTable } from "@/components/DataTable";
 import { FillView } from "@/components/ViewContainer";
 import { backfillRange, coverageFor, probeRetentionFloor } from "@/lib/rank/backfill";
 import { buildComparison, factsInWindow, windowBefore, windowEndingAt, type KeywordCompare } from "@/lib/rank/series";
-import { trackedKeywordId } from "@/lib/rank/types";
+import { trackKeyword, untrackKeyword } from "@/lib/rank/roster";
 import { rankColumns } from "./rank/columns";
 import { fmtPos, cn } from "@/lib/utils";
 
@@ -119,21 +119,10 @@ export function RankTracker() {
   const onToggleTrack = React.useCallback(
     async (query: string, next: boolean) => {
       if (!projectId) return;
-      const id = trackedKeywordId(projectId, query);
-      if (next) {
-        await db.trackedKeyword.put({
-          id,
-          projectId,
-          query,
-          addedAt: Date.now(),
-          status: "active",
-        });
-      } else {
-        // Retired, not deleted — a keyword dropped from the roster keeps its
-        // history so a claim about it can still be defended later.
-        const existing = await db.trackedKeyword.get(id);
-        if (existing) await db.trackedKeyword.put({ ...existing, status: "retired" });
-      }
+      // Through the shared writer: starring a keyword here must not erase the
+      // tier or page a service set on it.
+      if (next) await trackKeyword(projectId, query);
+      else await untrackKeyword(projectId, query);
     },
     [projectId],
   );

@@ -33,6 +33,7 @@ import {
   type ProfileStatus,
 } from "@/lib/client/profiles";
 import { importClientRecords, parseClientImport } from "@/lib/client/import";
+import { Services } from "@/views/client/Services";
 
 const KINDS: { v: BusinessKind; label: string }[] = [
   { v: "window-tint", label: "Window tint" },
@@ -44,7 +45,7 @@ const KINDS: { v: BusinessKind; label: string }[] = [
   { v: "other", label: "Other" },
 ];
 
-type Tab = "business" | "owner" | "profiles";
+type Tab = "business" | "owner" | "services" | "profiles";
 
 export function Client() {
   const { projectId } = useAppState();
@@ -114,6 +115,7 @@ export function Client() {
             {([
               ["business", "Business"],
               ["owner", "Owner"],
+              ["services", "Services"],
               ["profiles", `Profiles (${profiles.length})`],
             ] as const).map(([k, label]) => (
               <Tabs.Trigger
@@ -135,6 +137,10 @@ export function Client() {
 
           <Tabs.Content value="owner" className="outline-none">
             <OwnerForm o={project.owner ?? {}} onPatch={patchOwner} />
+          </Tabs.Content>
+
+          <Tabs.Content value="services" className="outline-none">
+            <Services projectId={project.id} />
           </Tabs.Content>
 
           <Tabs.Content value="profiles" className="outline-none">
@@ -273,7 +279,7 @@ function BusinessForm({ b, onPatch }: { b: BusinessFacts; onPatch: (p: Partial<B
     <div className="space-y-4 rounded-xl border bg-card p-4 shadow-soft">
       <h3 className="text-sm font-semibold">Identity</h3>
       <div className="grid gap-3 sm:grid-cols-2">
-        <TextField label="GMB name" value={b.gmbName} onCommit={(v) => onPatch({ gmbName: v || undefined })} hint="What Google shows. Emitted as schema name." />
+        <TextField label="GMB name" value={b.gmbName} onCommit={(v) => onPatch({ gmbName: v || undefined })} hint="What Google shows on the Business Profile." />
         <TextField label="Legal name" value={b.legalName} onCommit={(v) => onPatch({ legalName: v || undefined })} hint="The registered entity, with Ltd/LLC." />
         <Field label="Type of business">
           <select
@@ -398,7 +404,7 @@ function OwnerForm({ o, onPatch }: { o: OwnerIdentity; onPatch: (p: Partial<Owne
         <TextField label="Photo URL" value={o.imageUrl} onCommit={(v) => onPatch({ imageUrl: v || undefined })} hint="A Person entity with no image is thin." />
         <TextField label="Phone" value={o.telephone} onCommit={(v) => onPatch({ telephone: v || undefined })} hint="Only emitted if different from the business line." />
         <TextField label="Email" value={o.email} onCommit={(v) => onPatch({ email: v || undefined })} />
-        <TextField label="Gender" value={o.gender} onCommit={(v) => onPatch({ gender: v || undefined })} hint="Stored for your reference; not published in schema." />
+        <TextField label="Gender" value={o.gender} onCommit={(v) => onPatch({ gender: v || undefined })} hint="Stored for your reference only." />
       </div>
       <Field label="Short bio">
         <textarea

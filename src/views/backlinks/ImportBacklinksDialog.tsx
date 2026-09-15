@@ -1,5 +1,7 @@
 import * as React from "react";
-import { addManualLinks, parseLinkLines } from "@/lib/backlinks/manualLinks";
+import { addManualLinkPairs, parseLinkPairs } from "@/lib/backlinks/manualLinks";
+import { db } from "@/lib/db";
+import { useLiveQuery } from "dexie-react-hooks";
 import * as Select from "@radix-ui/react-select";
 import {
   Upload,
@@ -225,17 +227,36 @@ export function ImportBacklinksDialog({
   const [pasteText, setPasteText] = React.useState("");
   const [pasteBusy, setPasteBusy] = React.useState(false);
   const [pasteResult, setPasteResult] = React.useState<string | null>(null);
-  const preview = React.useMemo(() => parseLinkLines(pasteText), [pasteText]);
+  /**
+   * The page these links point at.
+   *
+   * A link built by hand this morning is in no index anywhere, so nothing can
+   * ever discover what it points at. The moment it is pasted is the only moment
+   * that knowledge is free — after that it is a manual audit.
+   */
+  const [defaultTarget, setDefaultTarget] = React.useState("");
+  const services =
+    useLiveQuery(
+      () => (projectId ? db.servicePage.where("projectId").equals(projectId).toArray() : []),
+      [projectId],
+    ) ?? [];
+  const preview = React.useMemo(
+    () => parseLinkPairs(pasteText, defaultTarget || undefined),
+    [pasteText, defaultTarget],
+  );
 
   const runPaste = React.useCallback(async () => {
     if (!projectId) return;
     setPasteBusy(true);
     setPasteResult(null);
     try {
-      const r = await addManualLinks(projectId, pasteText);
+      const { pairs, rejected } = parseLinkPairs(pasteText, defaultTarget || undefined);
+      const r = await addManualLinkPairs(projectId, pairs);
+      const mapped = pairs.filter((x) => x.target).length;
       const bits = [`${r.added} added`];
+      if (mapped) bits.push(`${mapped} mapped to a page`);
       if (r.alreadyPresent) bits.push(`${r.alreadyPresent} already there`);
-      if (r.rejected.length) bits.push(`${r.rejected.length} not a URL`);
+      if (rejected.length) bits.push(`${rejected.length} not a URL`);
       setPasteResult(`${bits.join(" · ")} — reconciled into ${r.links} links across ${r.domains} domains.`);
       setPasteText("");
     } catch (e) {
@@ -243,7 +264,7 @@ export function ImportBacklinksDialog({
     } finally {
       setPasteBusy(false);
     }
-  }, [projectId, pasteText]);
+  }, [projectId, pasteText, defaultTarget]);
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -276,17 +297,43 @@ export function ImportBacklinksDialog({
                   value={pasteText}
                   onChange={(e) => setPasteText(e.target.value)}
                   rows={5}
-                  placeholder={"One URL per line.\nhttp://yandex.com/maps/org/your-business/1234567/\nhttps://somesite.com/profile/you"}
+                  placeholder={
+                    "One link per line. Add the page it points at after a comma:\n" +
+                    "https://forum.example.com/thread/99, https://yoursite.com/ceramic-coating\n" +
+                    "https://somesite.com/profile/you"
+                  }
                   className="w-full rounded-md border bg-background p-2 font-mono text-xs"
                 />
+
+                {/* The page a line with no target of its own falls back to. */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-muted-foreground">Points at</span>
+                  <input
+                    list="ranklens-service-pages"
+                    value={defaultTarget}
+                    onChange={(e) => setDefaultTarget(e.target.value)}
+                    placeholder="(no page — grouped by domain only)"
+                    className="h-8 min-w-[18rem] flex-1 rounded-md border bg-background px-2 text-xs outline-none focus:ring-1 focus:ring-ring"
+                  />
+                  <datalist id="ranklens-service-pages">
+                    {services
+                      .filter((sv) => sv.url)
+                      .map((sv) => (
+                        <option key={sv.id} value={sv.url}>
+                          {sv.name}
+                        </option>
+                      ))}
+                  </datalist>
+                </div>
+
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-xs text-muted-foreground">
-                    {preview.urls.length > 0
-                      ? `${preview.urls.length} link${preview.urls.length === 1 ? "" : "s"} recognised${preview.rejected.length ? ` · ${preview.rejected.length} ignored (not a URL)` : ""}`
-                      : "Full URLs. Each one is grouped under its domain automatically."}
+                    {preview.pairs.length > 0
+                      ? `${preview.pairs.length} link${preview.pairs.length === 1 ? "" : "s"} recognised · ${preview.pairs.filter((x) => x.target).length} mapped to a page${preview.rejected.length ? ` · ${preview.rejected.length} ignored (not a URL)` : ""}`
+                      : "Full URLs. A mapped link counts towards that page's link total."}
                   </span>
-                  <Button size="sm" disabled={pasteBusy || preview.urls.length === 0} onClick={() => void runPaste()}>
-                    {pasteBusy ? "Adding…" : `Add ${preview.urls.length || ""} link${preview.urls.length === 1 ? "" : "s"}`}
+                  <Button size="sm" disabled={pasteBusy || preview.pairs.length === 0} onClick={() => void runPaste()}>
+                    {pasteBusy ? "Adding…" : `Add ${preview.pairs.length || ""} link${preview.pairs.length === 1 ? "" : "s"}`}
                   </Button>
                 </div>
                 {pasteResult && <p className="text-xs text-emerald-700">{pasteResult}</p>}

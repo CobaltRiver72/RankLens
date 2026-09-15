@@ -20,7 +20,7 @@ export async function deleteProjectData(projectId: string): Promise<void> {
       db.workItem, db.trackedKeyword, db.rankFact, db.serpCheck, db.linkVerdict,
       // Same reasoning again, for tables added later still. redirectResult is
       // deliberately absent: it is global and keyed by URL, like domainFlag.
-      db.domainPrimary, db.profileEntry,
+      db.domainPrimary, db.profileEntry, db.servicePage,
     ],
     async () => {
       await db.queryRow.where("projectId").equals(projectId).delete();
@@ -47,6 +47,7 @@ export async function deleteProjectData(projectId: string): Promise<void> {
       await db.linkVerdict.where("projectId").equals(projectId).delete();
       await db.domainPrimary.where("projectId").equals(projectId).delete();
       await db.profileEntry.where("projectId").equals(projectId).delete();
+      await db.servicePage.where("projectId").equals(projectId).delete();
       await db.snapshot.where("projectId").equals(projectId).delete();
       await db.project.delete(projectId);
     },
