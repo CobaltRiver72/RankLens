@@ -9,7 +9,7 @@
 import * as React from "react";
 import * as Tabs from "@radix-ui/react-tabs";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Building2, Plus, Trash2, ListChecks, Upload } from "lucide-react";
+import { Building2, Plus, Trash2, ListChecks, Upload, Check } from "lucide-react";
 import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
@@ -48,7 +48,7 @@ const KINDS: { v: BusinessKind; label: string }[] = [
 type Tab = "business" | "owner" | "services" | "profiles";
 
 export function Client() {
-  const { projectId } = useAppState();
+  const { projectId, registerNavGuard } = useAppState();
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
   const profiles =
     useLiveQuery(
@@ -57,25 +57,78 @@ export function Client() {
     ) ?? [];
   const [tab, setTab] = React.useState<Tab>("business");
 
+  /**
+   * Edits live in a DRAFT until Save.
+   *
+   * The form used to commit every field on blur, which meant there was nothing
+   * to save and no way to tell whether a change had landed — you had to trust
+   * it. A draft costs one explicit click and buys an answer to "did that
+   * stick", plus something for the leave-guard below to protect.
+   */
+  const [draft, setDraft] = React.useState<{ business: BusinessFacts; owner: OwnerIdentity } | null>(null);
+  const saved = React.useMemo(
+    () => ({ business: project?.business ?? {}, owner: project?.owner ?? {} }),
+    [project?.business, project?.owner],
+  );
+  const current = draft ?? saved;
+  const dirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(saved);
+  const [justSaved, setJustSaved] = React.useState(false);
+  /**
+   * Bumped whenever the draft is thrown away, and used to key the forms.
+   *
+   * A few fields are uncontrolled (the bio textarea, the comma-separated
+   * lists) because re-rendering them on every keystroke is worse than the
+   * alternative. Uncontrolled means Discard would clear the draft while the
+   * boxes still showed the abandoned text — so the forms are remounted instead.
+   */
+  const [formKey, setFormKey] = React.useState(0);
+  const discard = React.useCallback(() => {
+    setDraft(null);
+    setFormKey((n) => n + 1);
+  }, []);
+
+  const editBusiness = (patch: Partial<BusinessFacts>) =>
+    setDraft((d) => ({ business: { ...(d ?? saved).business, ...patch }, owner: (d ?? saved).owner }));
+  const editOwner = (patch: Partial<OwnerIdentity>) =>
+    setDraft((d) => ({ business: (d ?? saved).business, owner: { ...(d ?? saved).owner, ...patch } }));
+
+  const save = React.useCallback(async () => {
+    if (!project || !draft) return;
+    await db.project.update(project.id, {
+      business: draft.business,
+      owner: draft.owner,
+      updatedAt: Date.now(),
+    });
+    setDraft(null);
+    setFormKey((n) => n + 1);
+    setJustSaved(true);
+    setTimeout(() => setJustSaved(false), 2000);
+  }, [project, draft]);
+
+  // Sidebar clicks and client switches ask before throwing the edits away.
+  React.useEffect(() => {
+    if (!dirty) return;
+    return registerNavGuard(() =>
+      window.confirm("You have unsaved changes on this client. Leave without saving?"),
+    );
+  }, [dirty, registerNavGuard]);
+
+  // And so does closing or reloading the tab.
+  React.useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
+
   if (!projectId || !project) return null;
 
   const hasFacts = !!project.business && Object.keys(project.business).length > 0;
   const empty = !hasFacts && profiles.length === 0;
 
-  async function patchBusiness(patch: Partial<BusinessFacts>) {
-    if (!project) return;
-    await db.project.update(project.id, {
-      business: { addressCountry: "US", ...(project.business ?? {}), ...patch },
-      updatedAt: Date.now(),
-    });
-  }
-  async function patchOwner(patch: Partial<OwnerIdentity>) {
-    if (!project) return;
-    await db.project.update(project.id, {
-      owner: { ...(project.owner ?? {}), ...patch },
-      updatedAt: Date.now(),
-    });
-  }
 
   return (
     <ScrollView>
@@ -98,7 +151,7 @@ export function Client() {
               size="sm"
               variant="outline"
               onClick={() =>
-                void patchBusiness({
+                editBusiness({
                   gmbName: project.name,
                   website: project.client ? `https://${project.client.replace(/^https?:\/\//, "").replace(/\/+$/, "")}` : undefined,
                   addressCountry: "US",
@@ -114,7 +167,47 @@ export function Client() {
         </div>
       )}
 
-      <Tabs.Root value={tab} onValueChange={(v) => setTab(v as Tab)}>
+      {/* Sticky so Save is reachable from anywhere in a long form, and so the
+          dirty state is never off-screen while you are editing. */}
+      {(tab === "business" || tab === "owner") && (
+        <div
+          className={cn(
+            "sticky top-0 z-20 -mx-1 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 backdrop-blur",
+            dirty ? "border-amber-300 bg-amber-50/90" : "bg-card/90",
+          )}
+        >
+          <span className="text-xs text-muted-foreground">
+            {dirty
+              ? "Unsaved changes — nothing is stored until you save."
+              : justSaved
+                ? "Saved."
+                : "All changes saved."}
+          </span>
+          <span className="flex shrink-0 items-center gap-2">
+            <Button variant="ghost" size="sm" disabled={!dirty} onClick={discard}>
+              Discard
+            </Button>
+            <Button size="sm" disabled={!dirty} onClick={() => void save()}>
+              <Check className="h-4 w-4" /> Save
+            </Button>
+          </span>
+        </div>
+      )}
+
+      <Tabs.Root
+        value={tab}
+        onValueChange={(v) => {
+          // Leaving Business/Owner for another tab unmounts the form, so the
+          // draft has to be settled here too, not only on app navigation.
+          if (
+            dirty &&
+            !window.confirm("You have unsaved changes on this client. Leave without saving?")
+          )
+            return;
+          if (dirty) discard();
+          setTab(v as Tab);
+        }}
+      >
           <Tabs.List className="mb-3 inline-flex gap-1 rounded-lg border bg-card p-1">
             {([
               ["business", "Business"],
@@ -136,11 +229,11 @@ export function Client() {
           </Tabs.List>
 
           <Tabs.Content value="business" className="outline-none">
-            <BusinessForm b={project.business ?? {}} onPatch={patchBusiness} />
+            <BusinessForm key={formKey} b={current.business} onPatch={editBusiness} />
           </Tabs.Content>
 
           <Tabs.Content value="owner" className="outline-none">
-            <OwnerForm o={project.owner ?? {}} onPatch={patchOwner} />
+            <OwnerForm key={formKey} o={current.owner} onPatch={editOwner} />
           </Tabs.Content>
 
           <Tabs.Content value="services" className="outline-none">

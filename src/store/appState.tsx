@@ -35,6 +35,15 @@ interface AppStateContextValue {
   navPayload: NavPayload | null;
   setProjectId: (id: string) => void;
   setView: (view: ViewKey, payload?: NavPayload) => void;
+  /**
+   * Register a veto over leaving the current view.
+   *
+   * A form with unsaved edits is the only thing with any business blocking
+   * navigation, and it is also the one place where losing a click loses work.
+   * The guard returns false to cancel. Returns its own unregister function so
+   * registering and cleaning up are one expression at the call site.
+   */
+  registerNavGuard: (fn: (() => boolean) | null) => () => void;
   setActiveSnapshotId: (id: string | null) => void;
   setCompareSnapshotId: (id: string | null) => void;
   consumeNavPayload: () => NavPayload | null;
@@ -149,7 +158,19 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     setFilters((prev) => ({ ...prev, [key]: value }));
   }, []);
 
+  // A ref, not state: the guard changes on every keystroke in a dirty form, and
+  // re-rendering the whole app for that would be absurd.
+  const navGuardRef = React.useRef<(() => boolean) | null>(null);
+  const registerNavGuard = React.useCallback((fn: (() => boolean) | null) => {
+    navGuardRef.current = fn;
+    return () => {
+      if (navGuardRef.current === fn) navGuardRef.current = null;
+    };
+  }, []);
+
   const setProjectId = React.useCallback((id: string) => {
+    // Switching client leaves the view as surely as clicking the sidebar does.
+    if (navGuardRef.current && navGuardRef.current() === false) return;
     setProjectIdState(id);
     setActiveSnapshotIdState(null);
     setCompareSnapshotIdState(null);
@@ -162,6 +183,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setView = React.useCallback((next: ViewKey, payload?: NavPayload) => {
+    if (navGuardRef.current && navGuardRef.current() === false) return;
     navRef.current = payload ?? null;
     setViewState(next);
     forceNav((n) => n + 1);
@@ -224,6 +246,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       navPayload: navRef.current,
       setProjectId,
       setView,
+      registerNavGuard,
       setActiveSnapshotId: setActiveSnapshotIdState,
       setCompareSnapshotId: setCompareSnapshotIdState,
       consumeNavPayload,
