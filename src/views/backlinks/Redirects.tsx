@@ -28,6 +28,7 @@ import {
   type RedirectIssue,
 } from "@/lib/backlinks/redirectIssues";
 import { downloadCsv } from "@/lib/export";
+import { buildLinkFlow } from "@/lib/backlinks/linkFlow";
 import { cn, fmtInt } from "@/lib/utils";
 
 /** A target page, with how many backlinks point at it and where it now goes. */
@@ -81,6 +82,9 @@ export function Redirects() {
     }
     return [...m.entries()].sort((a, b) => b[1].links - a[1].links);
   }, [rows]);
+
+  /** Who links to which property, once a client owns more than one. */
+  const flow = React.useMemo(() => buildLinkFlow(links), [links]);
 
   const untraced = rows.filter((r) => !r.trace).length;
 
@@ -235,22 +239,9 @@ export function Redirects() {
         </div>
       )}
 
-      {/* Where the link equity currently sits, by target domain. */}
-      {byHost.length > 0 && (
-        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {byHost.map(([host, v]) => (
-            <div key={host} className="rounded-lg border bg-card p-3 shadow-soft">
-              <p className="truncate text-sm font-medium" title={host}>
-                {host}
-              </p>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                {fmtInt(v.links)} link{v.links === 1 ? "" : "s"} · {fmtInt(v.targets)} page
-                {v.targets === 1 ? "" : "s"}
-              </p>
-            </div>
-          ))}
-        </div>
-      )}
+      {/* Who links to which of your domains. Only worth showing when there is
+          more than one — on a single-property client it is one cell. */}
+      {flow.rows.length > 0 && <LinkFlowTable flow={flow} />}
 
       {/* Trace anything, including URLs on a domain this project does not own —
           the other side of a cross-domain redirect is usually in another project. */}
@@ -315,6 +306,88 @@ export function Redirects() {
         </div>
       )}
     </ScrollView>
+  );
+}
+
+/**
+ * Who links to which property.
+ *
+ * Third party first and on its own, because that column is the backlink profile
+ * — the other columns are the client's own sites linking to each other, which
+ * is worth SEEING (it is how a migration is wired) and is not worth counting as
+ * authority earned. Referring domains beside links for every cell: one
+ * syndication network is four hundred links and one domain, and quoting the
+ * wrong one of those to a client is how a report stops being believed.
+ */
+function LinkFlowTable({ flow }: { flow: ReturnType<typeof buildLinkFlow> }) {
+  const others = flow.owned;
+  const multi = flow.rows.length > 1;
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-sm font-semibold">
+          Links by property{" "}
+          <span className="font-normal text-muted-foreground">
+            · {flow.rows.length} domain{flow.rows.length === 1 ? "" : "s"} in this client
+          </span>
+        </h3>
+        {multi && flow.sharedRefDomains > 0 && (
+          <p className="text-xs text-muted-foreground">
+            {fmtInt(flow.sharedRefDomains)} third-party domain
+            {flow.sharedRefDomains === 1 ? "" : "s"} link to more than one of them
+          </p>
+        )}
+      </div>
+
+      <div className="overflow-x-auto rounded-lg border">
+        <table className="w-full text-sm">
+          <thead className="bg-muted/40 text-xs text-muted-foreground">
+            <tr>
+              <th className="px-3 py-2 text-left font-medium">Links pointing to</th>
+              <th className="px-3 py-2 text-right font-medium">From third parties</th>
+              {multi &&
+                others.map((h) => (
+                  <th key={h} className="px-3 py-2 text-right font-medium">
+                    From {h}
+                  </th>
+                ))}
+              <th className="px-3 py-2 text-right font-medium">Same domain</th>
+              <th className="px-3 py-2 text-right font-medium">Total</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {flow.rows.map((r) => (
+              <tr key={r.host}>
+                <td className="px-3 py-2 font-medium">{r.host}</td>
+                <Cell v={r.thirdParty} strong />
+                {multi &&
+                  others.map((h) => (
+                    <Cell key={h} v={h === r.host ? undefined : r.fromOwned.get(h)} />
+                  ))}
+                <Cell v={r.sameHost} />
+                <Cell v={r.total} />
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <p className="text-xs text-muted-foreground">
+        “From third parties” is the backlink profile — the rest is your own sites linking to each
+        other{flow.untargeted > 0 && `, and ${fmtInt(flow.untargeted)} link(s) name no target page so they sit in no row`}.
+      </p>
+    </div>
+  );
+}
+
+function Cell({ v, strong }: { v?: { links: number; refDomains: number }; strong?: boolean }) {
+  if (!v || v.links === 0) return <td className="px-3 py-2 text-right text-muted-foreground">—</td>;
+  return (
+    <td className="px-3 py-2 text-right tabular-nums">
+      <span className={cn(strong && "font-medium")}>{fmtInt(v.links)}</span>
+      <span className="ml-1 text-xs text-muted-foreground">/ {fmtInt(v.refDomains)} dom</span>
+    </td>
   );
 }
 
