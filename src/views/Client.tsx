@@ -574,43 +574,96 @@ function ProfilesTab({ projectId, entries }: { projectId: string; entries: Profi
                 + add
               </button>
             </div>
-            {adding === group && (
-              <div className="flex items-center gap-2 border-b bg-card px-3 py-2">
-                <Input
-                  autoFocus
-                  value={newName}
-                  placeholder="Platform name"
-                  className="h-8"
-                  onChange={(e) => setNewName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && newName.trim()) {
-                      void upsertProfile({
-                        id: profileEntryId(projectId, newName, group),
-                        projectId,
-                        platformKey: platformKeyOf(newName),
-                        platform: newName.trim(),
-                        belongsTo: group,
-                        status: "unknown",
-                        updatedAt: Date.now(),
-                      });
-                      setNewName("");
-                      setAdding(null);
-                    }
-                  }}
-                />
-                <span className="text-xs text-muted-foreground">press Enter</span>
-              </div>
-            )}
             <table className="w-full text-sm">
+              {/* The three checkbox columns ask three different questions, and an
+                  unlabelled tick answers none of them. */}
+              <thead>
+                <tr className="border-b bg-card text-[10px] uppercase tracking-wide text-muted-foreground">
+                  <th className="w-56 px-3 py-1.5 text-left font-medium">Platform</th>
+                  <th
+                    className="w-20 px-1 py-1.5 font-medium"
+                    title="The client controls this profile. A listing can be live without being theirs — that is the one to go claim."
+                  >
+                    Have it
+                  </th>
+                  <th className="w-44 px-3 py-1.5 text-left font-medium">Status</th>
+                  <th className="px-3 py-1.5 text-left font-medium">Profile URL</th>
+                  <th
+                    className="w-24 px-1 py-1.5 font-medium"
+                    title="The profile's bio links back to the client's site — a connection, not just a mention."
+                  >
+                    Links back
+                  </th>
+                  <th
+                    className="w-24 px-1 py-1.5 font-medium"
+                    title="Already listed in the sameAs on the client's live site."
+                  >
+                    In sameAs
+                  </th>
+                  <th className="w-32 px-3 py-1.5 text-left font-medium">Checked</th>
+                  <th className="w-8" />
+                </tr>
+              </thead>
               <tbody className="divide-y">
                 {rows.map((e) => (
                   <ProfileRow key={e.id} e={e} />
                 ))}
-                {rows.length === 0 && (
+                {rows.length === 0 && adding !== group && (
                   <tr>
-                    <td className="px-3 py-3 text-xs text-muted-foreground">Nothing here yet.</td>
+                    <td colSpan={8} className="px-3 py-3 text-xs text-muted-foreground">
+                      Nothing here yet.
+                    </td>
                   </tr>
                 )}
+                {/* A blank last row, so adding a platform reads like typing into the
+                    next line of a spreadsheet instead of hunting for the header link. */}
+                <tr className="border-t bg-muted/10">
+                  <td colSpan={8} className="px-3 py-1.5">
+                    {adding === group ? (
+                      <div className="flex items-center gap-2">
+                        <Input
+                          autoFocus
+                          value={newName}
+                          placeholder="Platform name"
+                          className="h-8 w-56"
+                          onChange={(e) => setNewName(e.target.value)}
+                          onBlur={() => {
+                            if (!newName.trim()) setAdding(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") {
+                              setNewName("");
+                              setAdding(null);
+                            }
+                            if (e.key === "Enter" && newName.trim()) {
+                              void upsertProfile({
+                                id: profileEntryId(projectId, newName, group),
+                                projectId,
+                                platformKey: platformKeyOf(newName),
+                                platform: newName.trim(),
+                                belongsTo: group,
+                                status: "unknown",
+                                updatedAt: Date.now(),
+                              });
+                              // Left open on purpose: these arrive in runs of three or four.
+                              setNewName("");
+                            }
+                          }}
+                        />
+                        <span className="text-xs text-muted-foreground">
+                          Enter to add · Esc to close
+                        </span>
+                      </div>
+                    ) : (
+                      <button
+                        className="text-xs text-muted-foreground hover:text-foreground"
+                        onClick={() => setAdding(group)}
+                      >
+                        + Add a platform…
+                      </button>
+                    )}
+                  </td>
+                </tr>
               </tbody>
             </table>
           </div>
@@ -628,7 +681,7 @@ function ProfileRow({ e }: { e: ProfileEntry }) {
   return (
     <tr className="hover:bg-muted/20">
       <td className="w-56 px-3 py-2 font-medium">{e.platform}</td>
-      <td className="w-10 px-1 py-2 text-center">
+      <td className="w-20 px-1 py-2 text-center">
         <input
           type="checkbox"
           checked={!!e.haveIt}
@@ -656,7 +709,7 @@ function ProfileRow({ e }: { e: ProfileEntry }) {
           onBlur={() => save({ profileUrl: url.trim() || undefined })}
         />
       </td>
-      <td className="w-10 px-1 py-2 text-center">
+      <td className="w-24 px-1 py-2 text-center">
         <input
           type="checkbox"
           checked={!!e.bioLinksToSite}
@@ -664,7 +717,7 @@ function ProfileRow({ e }: { e: ProfileEntry }) {
           title="The profile's bio links back to the client's site"
         />
       </td>
-      <td className="w-10 px-1 py-2 text-center">
+      <td className="w-24 px-1 py-2 text-center">
         <input
           type="checkbox"
           checked={!!e.inLiveSchemaSameAs}
