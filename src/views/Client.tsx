@@ -9,8 +9,8 @@
 import * as React from "react";
 import * as Tabs from "@radix-ui/react-tabs";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Building2, Copy, Check, Plus, Trash2, ListChecks } from "lucide-react";
-import { db, type Project } from "@/lib/db";
+import { Building2, Plus, Trash2, ListChecks, Upload } from "lucide-react";
+import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
 import { ScrollView } from "@/components/ViewContainer";
@@ -32,7 +32,7 @@ import {
   type ProfileOwner,
   type ProfileStatus,
 } from "@/lib/client/profiles";
-import { buildJsonLd, napText } from "@/lib/schema/jsonld";
+import { importClientRecords, parseClientImport } from "@/lib/client/import";
 
 const KINDS: { v: BusinessKind; label: string }[] = [
   { v: "window-tint", label: "Window tint" },
@@ -81,13 +81,14 @@ export function Client() {
       <PageHeader
         title="Client"
         subtitle="Who this business is, who runs it, and which profiles they hold — the record every other view refers to."
+        actions={<ImportButton />}
       />
 
       {empty ? (
         <EmptyState
           icon={Building2}
           title="Nothing recorded for this client yet"
-          description="Add the business facts and the profile inventory. Once a name and address are in, the LocalBusiness and Person schema below generates itself."
+          description="Add the business facts and the profile inventory — the record every other view refers to."
           action={
             <div className="flex flex-wrap items-center justify-center gap-2">
               <Button
@@ -129,17 +130,11 @@ export function Client() {
           </Tabs.List>
 
           <Tabs.Content value="business" className="outline-none">
-            <div className="grid gap-4 lg:grid-cols-2">
-              <BusinessForm b={project.business ?? {}} onPatch={patchBusiness} />
-              <SchemaPanel project={project} profiles={profiles} />
-            </div>
+            <BusinessForm b={project.business ?? {}} onPatch={patchBusiness} />
           </Tabs.Content>
 
           <Tabs.Content value="owner" className="outline-none">
-            <div className="grid gap-4 lg:grid-cols-2">
-              <OwnerForm o={project.owner ?? {}} onPatch={patchOwner} />
-              <SchemaPanel project={project} profiles={profiles} />
-            </div>
+            <OwnerForm o={project.owner ?? {}} onPatch={patchOwner} />
           </Tabs.Content>
 
           <Tabs.Content value="profiles" className="outline-none">
@@ -148,6 +143,85 @@ export function Client() {
         </Tabs.Root>
       )}
     </ScrollView>
+  );
+}
+
+/**
+ * Load a records file for ALL clients at once.
+ *
+ * Fill-only and matched by domain, so it can be re-run whenever a fresh file
+ * arrives: it tops up what is blank and leaves everything you have typed alone.
+ */
+function ImportButton() {
+  const [open, setOpen] = React.useState(false);
+  const [text, setText] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [note, setNote] = React.useState("");
+
+  async function run(raw: string) {
+    setBusy(true);
+    setNote("");
+    try {
+      const records = parseClientImport(raw);
+      if (records.length === 0) throw new Error("No records with a `domain` field in that file.");
+      const r = await importClientRecords(records);
+      const bits = [`${r.matched} client(s) matched`];
+      if (r.factsFilled) bits.push(`${r.factsFilled} field(s) filled`);
+      if (r.profilesAdded) bits.push(`${r.profilesAdded} profile(s) added`);
+      if (r.profilesFilled) bits.push(`${r.profilesFilled} URL(s) filled`);
+      if (r.unmatched.length) bits.push(`${r.unmatched.length} had no matching project (${r.unmatched.slice(0, 3).join(", ")}${r.unmatched.length > 3 ? "…" : ""})`);
+      setNote(bits.join(" · "));
+      setText("");
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!open) {
+    return (
+      <Button variant="outline" onClick={() => setOpen(true)}>
+        <Upload className="h-4 w-4" /> Import records
+      </Button>
+    );
+  }
+
+  return (
+    <div className="w-full max-w-xl space-y-2 rounded-lg border bg-card p-3 text-left">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-medium">Import client records (JSON)</p>
+        <input
+          type="file"
+          accept="application/json,.json"
+          className="text-xs"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) void f.text().then(run);
+          }}
+        />
+      </div>
+      <textarea
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        rows={3}
+        spellCheck={false}
+        placeholder='…or paste it here: [{"domain":"example.com","business":{…},"owner":{…},"profiles":[…]}]'
+        className="w-full resize-y rounded-md border bg-background px-2 py-1.5 font-mono text-[11px] outline-none focus:ring-1 focus:ring-ring"
+      />
+      <div className="flex items-center justify-between gap-2">
+        <span className="min-w-0 truncate text-xs text-muted-foreground">{note}</span>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>Close</Button>
+          <Button size="sm" disabled={busy || !text.trim()} onClick={() => void run(text)}>
+            Import
+          </Button>
+        </div>
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        Matched by domain. Fills blanks only — anything already typed here wins.
+      </p>
+    </div>
   );
 }
 
@@ -335,57 +409,7 @@ function OwnerForm({ o, onPatch }: { o: OwnerIdentity; onPatch: (p: Partial<Owne
         />
       </Field>
       <p className="text-xs text-muted-foreground">
-        Owner socials live on the Profiles tab under “Owner” — they become this person’s sameAs.
-      </p>
-    </div>
-  );
-}
-
-// --- schema panel -----------------------------------------------------------
-
-function CopyButton({ text, label }: { text: string; label: string }) {
-  const [done, setDone] = React.useState(false);
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      disabled={!text}
-      onClick={() => {
-        void navigator.clipboard.writeText(text).then(() => {
-          setDone(true);
-          setTimeout(() => setDone(false), 1500);
-        });
-      }}
-    >
-      {done ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} {label}
-    </Button>
-  );
-}
-
-function SchemaPanel({ project, profiles }: { project: Project; profiles: ProfileEntry[] }) {
-  const ld = buildJsonLd(project, profiles);
-  const nap = napText(project);
-  return (
-    <div className="space-y-3 rounded-xl border bg-card p-4 shadow-soft">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold">Generated schema</h3>
-        <div className="flex items-center gap-2">
-          <CopyButton text={nap} label="NAP" />
-          <CopyButton text={ld} label="JSON-LD" />
-        </div>
-      </div>
-      {!ld ? (
-        <p className="text-xs text-muted-foreground">
-          Add a name and address and the LocalBusiness + Person block appears here.
-        </p>
-      ) : (
-        <pre className="max-h-[32rem] overflow-auto rounded-md bg-muted/40 p-3 text-[11px] leading-relaxed">
-          {ld}
-        </pre>
-      )}
-      <p className="text-[11px] text-muted-foreground">
-        Only profiles marked Live with a URL become sameAs. The business and the person reference each
-        other, which is what ties the two entities together.
+        The owner’s personal profiles live on the Profiles tab, under “Owner”.
       </p>
     </div>
   );

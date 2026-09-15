@@ -150,18 +150,3 @@ export async function upsertProfile(entry: ProfileEntry): Promise<void> {
 export async function deleteProfile(id: string): Promise<void> {
   await db.profileEntry.delete(id);
 }
-
-/**
- * sameAs for one side of the client, from profiles that actually qualify.
- *
- * Live and holding a URL. A profile that is "not created", or one whose status
- * nobody has checked, is not evidence of anything and must not be asserted to a
- * search engine as a same-entity claim.
- */
-export function sameAsFrom(entries: readonly ProfileEntry[], belongsTo: ProfileOwner): string[] {
-  return entries
-    .filter((e) => e.belongsTo === belongsTo && e.status === "live" && !!e.profileUrl)
-    .map((e) => e.profileUrl!.trim())
-    .filter((u, i, all) => all.indexOf(u) === i)
-    .sort();
-}
