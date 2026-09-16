@@ -14,7 +14,7 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Globe, RefreshCw, Trash2, ExternalLink, AlertTriangle } from "lucide-react";
+import { Globe, RefreshCw, Trash2, ExternalLink, AlertTriangle, Check, Wand2 } from "lucide-react";
 import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
 import { ScrollView } from "@/components/ViewContainer";
@@ -22,7 +22,16 @@ import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { crawlSite, clearSitePages, type CrawlSummary } from "@/lib/schema/sitePages";
+import {
+  crawlSite,
+  clearSitePages,
+  reclassify,
+  setPageKind,
+  confirmKinds,
+  kindTally,
+  type CrawlSummary,
+} from "@/lib/schema/sitePages";
+import { PAGE_KIND_LABEL, type PageKind } from "@/lib/schema/pageKinds";
 
 const fmtInt = (n: number) => n.toLocaleString();
 
@@ -64,6 +73,20 @@ export function Schema() {
     return list;
   }, [pages]);
 
+  const [kindFilter, setKindFilter] = React.useState<PageKind | "all" | "unconfirmed">("all");
+
+  // Counts per kind, and how many of each a human has agreed to. The second
+  // number is the one that matters: an unconfirmed kind is this app's opinion,
+  // and nothing downstream may publish an opinion as a fact.
+  const tally = React.useMemo(() => kindTally(rows), [rows]);
+  const unconfirmed = React.useMemo(() => rows.filter((p) => p.kind && !p.kindConfirmed).length, [rows]);
+
+  const shown = React.useMemo(() => {
+    if (kindFilter === "all") return rows;
+    if (kindFilter === "unconfirmed") return rows.filter((p) => !p.kindConfirmed);
+    return rows.filter((p) => (p.kind ?? "other") === kindFilter);
+  }, [rows, kindFilter]);
+
   // A sitemap that splits pages from posts from products is the common case, and
   // which file listed a URL is the fastest read on how the site is organised.
   const bySitemap = React.useMemo(() => {
@@ -101,6 +124,22 @@ export function Schema() {
       setBusy(false);
       setPct(0);
     }
+  }
+
+  async function reguess() {
+    if (!projectId || busy) return;
+    const r = await reclassify(projectId);
+    setNote(
+      r.changed === 0
+        ? `Nothing changed. ${fmtInt(r.skipped)} page(s) you confirmed were left alone.`
+        : `Re-guessed ${fmtInt(r.changed)} page(s). ${fmtInt(r.skipped)} you confirmed were left alone.`,
+    );
+  }
+
+  async function acceptAll() {
+    if (!projectId || busy) return;
+    const n = await confirmKinds(projectId);
+    setNote(`Confirmed ${fmtInt(n)} page kind(s).`);
   }
 
   async function clearAll() {
@@ -183,12 +222,59 @@ export function Schema() {
               ))}
           </div>
 
+          <div className="flex flex-wrap items-center gap-1.5">
+            <KindChip label={`All ${fmtInt(rows.length)}`} active={kindFilter === "all"} onClick={() => setKindFilter("all")} />
+            {unconfirmed > 0 && (
+              <KindChip
+                label={`${fmtInt(unconfirmed)} unconfirmed`}
+                warn
+                active={kindFilter === "unconfirmed"}
+                onClick={() => setKindFilter("unconfirmed")}
+              />
+            )}
+            {[...tally.entries()]
+              .sort((a, b) => b[1].total - a[1].total)
+              .map(([k, v]) => (
+                <KindChip
+                  key={k}
+                  label={`${fmtInt(v.total)} ${k === "unknown" ? "unclassified" : PAGE_KIND_LABEL[k as PageKind]}`}
+                  hint={`${v.confirmed} of ${v.total} confirmed by you`}
+                  active={kindFilter === k}
+                  onClick={() => setKindFilter(k === "unknown" ? "all" : (k as PageKind))}
+                />
+              ))}
+            <span className="flex-1" />
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              title="Re-guess every unconfirmed page, now that the whole site is known. Anything you confirmed is left alone."
+              onClick={() => void reguess()}
+            >
+              <Wand2 className="h-3.5 w-3.5" /> Re-guess
+            </Button>
+            <Button
+              size="sm"
+              disabled={busy || unconfirmed === 0}
+              title="Accept the remaining guesses as they stand."
+              onClick={() => void acceptAll()}
+            >
+              <Check className="h-3.5 w-3.5" /> Confirm {unconfirmed > 0 ? fmtInt(unconfirmed) : "all"}
+            </Button>
+          </div>
+
           <div className="overflow-hidden rounded-lg border">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b bg-card text-[10px] uppercase tracking-wide text-muted-foreground">
                   <th className="w-10 px-3 py-1.5 text-right font-medium">#</th>
                   <th className="px-3 py-1.5 text-left font-medium">Path</th>
+                  <th
+                    className="w-40 px-3 py-1.5 text-left font-medium"
+                    title="What this page is. Italic means it is our guess — picking one confirms it."
+                  >
+                    Kind
+                  </th>
                   <th className="w-40 px-3 py-1.5 text-left font-medium" title="The sitemap's own lastmod. Self-reported by the site.">
                     Last modified
                   </th>
@@ -197,11 +283,29 @@ export function Schema() {
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {rows.map((p, i) => (
+                {shown.map((p, i) => (
                   <tr key={p.id} className="hover:bg-muted/20">
                     <td className="px-3 py-1.5 text-right text-xs text-muted-foreground">{i + 1}</td>
                     <td className="px-3 py-1.5 font-medium">
                       <span className="break-all">{pathOf(p.url)}</span>
+                    </td>
+                    <td className="px-3 py-1.5">
+                      <select
+                        value={p.kind ?? ""}
+                        onChange={(e) => void setPageKind(p.id, e.target.value as PageKind)}
+                        title={p.kindConfirmed ? "Confirmed by you" : "Our guess — pick one to confirm it"}
+                        className={
+                          "h-7 w-full rounded-md border bg-background px-1.5 text-xs " +
+                          (p.kindConfirmed ? "" : "italic text-muted-foreground")
+                        }
+                      >
+                        {!p.kind && <option value="">— unclassified —</option>}
+                        {(Object.keys(PAGE_KIND_LABEL) as PageKind[]).map((k) => (
+                          <option key={k} value={k}>
+                            {PAGE_KIND_LABEL[k]}
+                          </option>
+                        ))}
+                      </select>
                     </td>
                     <td className="px-3 py-1.5 text-xs text-muted-foreground">{fmtLastmod(p.lastmod)}</td>
                     <td className="px-3 py-1.5 text-xs text-muted-foreground">{shortSitemap(p.sitemap)}</td>
@@ -224,6 +328,39 @@ export function Schema() {
         </>
       )}
     </ScrollView>
+  );
+}
+
+/** A count that is also a filter. Clicking one is the fast way to check a whole
+ *  kind at once rather than reading 200 rows in order. */
+function KindChip({
+  label,
+  hint,
+  active,
+  warn,
+  onClick,
+}: {
+  label: string;
+  hint?: string;
+  active: boolean;
+  warn?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      title={hint}
+      className={
+        "rounded-full border px-2.5 py-1 text-xs transition-colors " +
+        (active
+          ? "border-primary bg-primary text-primary-foreground"
+          : warn
+            ? "border-amber-500/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-400"
+            : "hover:bg-muted")
+      }
+    >
+      {label}
+    </button>
   );
 }
 
