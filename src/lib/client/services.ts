@@ -35,6 +35,11 @@ export interface ServicePage {
   projectId: string;
   /** "Ceramic Coating" — the operator's name for it, not a slug. */
   name: string;
+  /** False when the name was PROPOSED from a page's URL rather than typed.
+   *  A slug is a hint about what a page sells and is not the name of the
+   *  service — the generator refuses to publish an unconfirmed one, exactly as
+   *  it refuses an unconfirmed page kind. Editing the name confirms it. */
+  nameConfirmed?: boolean;
   /** The page that sells it. Optional: a service can exist before its page does. */
   url?: string;
   /** Canonical key of `url`, so backlinks can be joined without re-parsing. */
@@ -65,6 +70,88 @@ export async function addService(projectId: string, name: string): Promise<strin
   const now = Date.now();
   await db.servicePage.put({ id, projectId, name: name.trim(), createdAt: now, updatedAt: now });
   return id;
+}
+
+/**
+ * Create a service for every service page the crawl found that has none.
+ *
+ * The missing link in the chain. The inventory already knows which pages sell
+ * something and what their URLs are — having classified six pages as service
+ * pages, being made to type all six in again by hand is the tool asking for
+ * what it already has.
+ *
+ * What it can supply is the MAPPING, which is a fact: this service is sold on
+ * this page. What it cannot supply is the NAME. A slug like
+ * "<service>-<town>-<state>" is a URL, and title-casing it into a display name
+ * is the precise habit that published "Fortworth" as a city in the tool this
+ * replaces.
+ * So the name is proposed, marked unconfirmed, and no unconfirmed name reaches
+ * the markup.
+ *
+ * Create-only: a page that already has a service is left entirely alone.
+ */
+export async function createServicesFromPages(
+  projectId: string,
+): Promise<{ created: number; skipped: number }> {
+  const [pages, existing] = await Promise.all([
+    db.sitePage.where("projectId").equals(projectId).toArray(),
+    db.servicePage.where("projectId").equals(projectId).toArray(),
+  ]);
+
+  const taken = new Set(existing.map((s) => s.urlKey).filter(Boolean) as string[]);
+  const wanted = pages.filter(
+    (p) => p.kindConfirmed && (p.kind === "service" || p.kind === "serviceshub") && !taken.has(p.urlKey),
+  );
+  if (wanted.length === 0) return { created: 0, skipped: 0 };
+
+  const now = Date.now();
+  const rows: ServicePage[] = [];
+  const usedIds = new Set(existing.map((s) => s.id));
+  let skipped = 0;
+  for (const p of wanted) {
+    const proposed = proposeServiceName(p.url);
+    if (!proposed) { skipped++; continue; }
+    const id = serviceId(projectId, proposed);
+    // Two pages can propose the same name; the second keeps its own identity
+    // rather than overwriting the first.
+    const unique = usedIds.has(id) ? `${id}--${p.urlKey.slice(-12)}` : id;
+    usedIds.add(unique);
+    rows.push({
+      id: unique,
+      projectId,
+      name: proposed,
+      nameConfirmed: false,
+      url: p.url,
+      urlKey: p.urlKey,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+  if (rows.length > 0) await db.servicePage.bulkAdd(rows);
+  return { created: rows.length, skipped };
+}
+
+/**
+ * A readable starting point from a page's own path — a suggestion, never a fact.
+ *
+ * A trailing town and state are stripped, because "<Service> <Town> <State>"
+ * is a page title and not the name of a service. Whatever survives is still the
+ * operator's to correct, and nothing is published until they do.
+ */
+export function proposeServiceName(url: string): string {
+  let seg: string;
+  try {
+    const parts = new URL(url).pathname.split("/").filter(Boolean);
+    seg = parts[parts.length - 1] ?? "";
+  } catch {
+    return "";
+  }
+  if (!seg) return "";
+  const words = seg.replace(/\.(html?|php)$/i, "").split("-").filter(Boolean);
+  // Drop a trailing two-letter state code and the town in front of it.
+  if (words.length > 2 && /^[a-z]{2}$/i.test(words[words.length - 1])) words.splice(-2);
+  if (words.length === 0) return "";
+  return words.map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(" ");
 }
 
 export async function deleteService(id: string): Promise<void> {

@@ -10,6 +10,8 @@
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { seedBrands, allBrands, brandId, type Brand } from "@/lib/schema/brands";
+import { createServicesFromPages } from "@/lib/client/services";
+import { Sparkles } from "lucide-react";
 import { parsePrice, describePrice } from "@/lib/schema/price";
 import { PAGE_KIND_LABEL, type PageKind } from "@/lib/schema/pageKinds";
 import type { SitePage } from "@/lib/schema/sitePages";
@@ -43,6 +45,8 @@ export function Services({ projectId }: { projectId: string }) {
     () => new Map(tracked.map((t) => [t.query.toLowerCase(), t])),
     [tracked],
   );
+  const [note, setNote] = React.useState("");
+  React.useEffect(() => { setNote(""); }, [projectId]);
 
   const [openId, setOpenId] = React.useState<string | null>(null);
   const [newName, setNewName] = React.useState("");
@@ -73,6 +77,25 @@ export function Services({ projectId }: { projectId: string }) {
   React.useEffect(() => { void seedBrands(); }, []);
   const brands = useLiveQuery(() => allBrands(), []);
 
+  // How many crawled service pages still have no service record. The number is
+  // the whole point of the button: it is the gap between what the crawl found
+  // and what the markup can say.
+  const unmapped = React.useMemo(() => {
+    const taken = new Set(services.map((s) => s.urlKey).filter(Boolean));
+    return (inventory ?? []).filter(
+      (p) => p.kindConfirmed && (p.kind === "service" || p.kind === "serviceshub") && !taken.has(p.urlKey),
+    ).length;
+  }, [inventory, services]);
+
+  async function addFromCrawl() {
+    const r = await createServicesFromPages(projectId);
+    setNote(
+      r.created === 0
+        ? "Every crawled service page already has a service."
+        : `Added ${r.created}. Their names are proposed from the page URLs — confirm or correct each one and it starts publishing.`,
+    );
+  }
+
   async function add() {
     const n = newName.trim();
     if (!n) return;
@@ -94,7 +117,19 @@ export function Services({ projectId }: { projectId: string }) {
         <Button size="sm" onClick={() => void add()} disabled={!newName.trim()}>
           <Plus className="h-4 w-4" /> Add service
         </Button>
+        {unmapped > 0 && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void addFromCrawl()}
+            title="The crawl already knows which pages sell something. This maps them; you name them."
+          >
+            <Sparkles className="h-4 w-4" /> Add {unmapped} from the crawl
+          </Button>
+        )}
       </div>
+
+      {note && <p className="text-xs text-muted-foreground">{note}</p>}
 
       {sorted.length === 0 ? (
         <EmptyState
@@ -154,7 +189,13 @@ function ServiceCard({
       >
         <ChevronRight className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate font-medium">{service.name}</span>
+          <span
+            className={"block truncate font-medium " + (service.nameConfirmed === false ? "italic text-muted-foreground" : "")}
+            title={service.nameConfirmed === false ? "Proposed from the page URL — correct it below, or press Confirm, and it starts publishing" : undefined}
+          >
+            {service.name}
+            {service.nameConfirmed === false && <span className="ml-1 text-[10px] not-italic">proposed</span>}
+          </span>
           <span className="block truncate text-xs text-muted-foreground">
             {service.url ? service.url.replace(/^https?:\/\//, "") : "No page yet"}
           </span>
@@ -175,6 +216,33 @@ function ServiceCard({
       {open && (
         <div className="space-y-4 border-t px-4 py-4">
           <div className="grid gap-3 sm:grid-cols-2">
+            <label className="space-y-1">
+              <span className="text-xs font-medium text-muted-foreground">Service name</span>
+              <span className="flex items-center gap-1">
+                <Input
+                  className="h-9"
+                  defaultValue={service.name}
+                  placeholder="Ceramic Coating"
+                  // Editing IS agreeing: a name somebody has read and changed, or
+                  // read and left alone, is no longer this app's guess.
+                  onBlur={(e) => {
+                    const v = e.target.value.trim();
+                    if (v) save({ name: v, nameConfirmed: true });
+                  }}
+                />
+                {service.nameConfirmed === false && (
+                  <Button size="sm" variant="outline" className="shrink-0" onClick={() => save({ nameConfirmed: true })}>
+                    Confirm
+                  </Button>
+                )}
+              </span>
+              <span className="block text-[11px] text-muted-foreground">
+                {service.nameConfirmed === false
+                  ? "Proposed from the page URL. Nothing is published under it until you agree."
+                  : "What the client calls it — this is the name that reaches the markup."}
+              </span>
+            </label>
+
             <PagePicker
               value={service.url}
               valueKey={service.urlKey}

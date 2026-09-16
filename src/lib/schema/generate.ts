@@ -642,7 +642,17 @@ function blockFor(
     }
 
     case "service": {
-      const svc = data.svcByKey.get(page.urlKey);
+      const mapped = data.svcByKey.get(page.urlKey);
+      // A proposed name is a reading of a URL, not the name of a service. It is
+      // offered so the mapping does not have to be typed out again, and it is
+      // withheld from the markup until a person agrees with it — the same
+      // bargain the page kinds make.
+      const svc = mapped && mapped.nameConfirmed === false ? undefined : mapped;
+      if (mapped && !svc) {
+        ctx.gaps.add(
+          `"${mapped.name}" is a name proposed from the URL of ${new URL(url).pathname}. Confirm or correct it on the Services tab and this page gets a full Service node.`,
+        );
+      }
       const crumb = breadcrumb(ctx, url, svc?.name ?? "Service");
       if (svc) {
         const offers = offersFor(svc);
