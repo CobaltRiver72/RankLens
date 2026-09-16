@@ -190,18 +190,40 @@ function businessType(facts: BusinessFacts): string | undefined {
  */
 function openingHours(hours?: DayHours[]): Node[] {
   if (!hours?.length) return [];
+
+  // Days sharing the same hours are grouped into one specification with a
+  // dayOfWeek ARRAY, which Google documents and which turns seven near-identical
+  // blocks into two. Order is preserved as the operator entered it, so a reader
+  // sees their week the way they wrote it.
   const out: Node[] = [];
+  const byHours = new Map<string, { days: string[]; opens: string; closes: string }>();
   for (const h of hours) {
     if (!h?.day) continue;
-    const dayOfWeek = `https://schema.org/${h.day[0].toUpperCase()}${h.day.slice(1).toLowerCase()}`;
-    if (h.closed) {
-      out.push({ "@type": "OpeningHoursSpecification", dayOfWeek, opens: "00:00", closes: "00:00" });
-    } else if (h.opens && h.closes) {
-      out.push({ "@type": "OpeningHoursSpecification", dayOfWeek, opens: h.opens, closes: h.closes });
+    // A closed day is opens and closes both 00:00, which is what Google
+    // documents for it — explicitly shut, rather than absent and ambiguous.
+    const opens = h.closed ? "00:00" : h.opens;
+    const closes = h.closed ? "00:00" : h.closes;
+    if (!opens || !closes) continue;
+    const key = `${opens}-${closes}`;
+    const day = `https://schema.org/${h.day[0].toUpperCase()}${h.day.slice(1).toLowerCase()}`;
+    const g = byHours.get(key);
+    if (g) {
+      if (!g.days.includes(day)) g.days.push(day);
+    } else {
+      byHours.set(key, { days: [day], opens, closes });
     }
+  }
+  for (const g of byHours.values()) {
+    out.push({
+      "@type": "OpeningHoursSpecification",
+      dayOfWeek: g.days.length === 1 ? g.days[0] : g.days,
+      opens: g.opens,
+      closes: g.closes,
+    });
   }
   return out;
 }
+
 
 function postalAddress(f: BusinessFacts): Node | undefined {
   const a = clean({
@@ -577,6 +599,7 @@ export async function generateForProject(projectId: string): Promise<GenerateRes
   // reads. Built only from services whose page is in the inventory and whose
   // name a person has agreed to — a catalogue is a public list of what you do,
   // and a proposed name has no business appearing in one.
+  const pageUrlByKey = new Map(pages.map((p) => [p.urlKey, p.url]));
   const catalogue = services.filter(
     (s) => s.urlKey && ctx.inventory.has(s.urlKey) && s.nameConfirmed !== false,
   );
@@ -592,7 +615,15 @@ export async function generateForProject(projectId: string): Promise<GenerateRes
           // which the validator caught the moment it was written. A catalogue
           // entry says WHAT is offered and points at where it lives; it does
           // not re-identify the entity.
-          itemOffered: clean({ "@type": "Service", name: s.name, url: s.url }),
+          itemOffered: clean({
+            "@type": "Service",
+            name: s.name,
+            // The inventory's spelling, not the service record's. One real
+            // service is stored without its trailing slash while the page the
+            // site serves has one; the canonical key matches either way, but
+            // only one of them is a URL a visitor can open.
+            url: pageUrlByKey.get(s.urlKey!) ?? s.url,
+          }),
         })),
       }
     : undefined;
@@ -720,13 +751,6 @@ function blockFor(
   switch (kind) {
     case "home": {
       if (ctx.ownerNode) graph.push(ctx.ownerNode);
-      // Cities are DESCRIBED in exactly one place site-wide — the locations
-      // index when the site has one, the home page when it does not. Everywhere
-      // else references them by @id, which is a Wikidata URI and so resolves
-      // globally with or without a local description. Emitting the full node on
-      // every page that mentions a city is the same duplication this generator
-      // was written to remove, and the validator caught it doing exactly that.
-      if (!data.hasLocIndex) for (const p of ctx.places.values()) graph.push(placeNode(p));
       graph.push(webPageNode(ctx, url, name));
       break;
     }
@@ -931,6 +955,26 @@ function blockFor(
       // particular must match visible questions on the page, and inventing them
       // would be a guideline violation, not merely a wrong answer.
       return undefined;
+  }
+
+  // Every city the business claims to serve is DESCRIBED on every page that
+  // claims it, not merely referenced.
+  //
+  // I had these defined once site-wide, reasoning that a Wikidata @id resolves
+  // globally. It does — to Wikidata. It does not tell a reader of THIS document
+  // which place is meant, so areaServed became a list of bare URIs naming
+  // nothing. That is the identical mistake made with the business node one
+  // commit earlier: a script block is an independent document, and an entity
+  // referenced but never described in it says nothing at all.
+  //
+  // The copies are byte-identical because placeNode is a pure function of the
+  // row, so drift — the actual defect — remains impossible.
+  if (ctx.places.size > 0 && graph.some((n) => n["@type"] !== "City")) {
+    const described = new Set(graph.filter((n) => n["@type"] === "City").map((n) => String(n["@id"])));
+    for (const p of ctx.places.values()) {
+      const id = placeSchemaId(p);
+      if (id && !described.has(id)) graph.push(placeNode(p));
+    }
   }
 
   graph.unshift(data.business, data.website);
