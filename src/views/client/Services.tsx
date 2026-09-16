@@ -9,6 +9,10 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
+import { seedBrands, allBrands, brandId, type Brand } from "@/lib/schema/brands";
+import { parsePrice, describePrice } from "@/lib/schema/price";
+import { PAGE_KIND_LABEL, type PageKind } from "@/lib/schema/pageKinds";
+import type { SitePage } from "@/lib/schema/sitePages";
 import { ChevronRight, Plus, Trash2, Wrench, ExternalLink } from "lucide-react";
 import { db } from "@/lib/db";
 import { useLinkEntities } from "@/lib/useBacklinks";
@@ -48,6 +52,27 @@ export function Services({ projectId }: { projectId: string }) {
     [services],
   );
 
+  // The pages this client actually publishes, so a service is mapped to a real
+  // URL rather than one typed from memory. Service-ish kinds first because that
+  // is what is nearly always wanted, but every page stays reachable — a service
+  // sold from an unusual page is a real thing, and hiding it would just send the
+  // operator back to typing.
+  const inventory = useLiveQuery(
+    () => db.sitePage.where("projectId").equals(projectId).toArray(),
+    [projectId],
+  );
+  const pageChoices = React.useMemo(() => {
+    const rank = (k?: PageKind) => (k === "service" ? 0 : k === "serviceshub" ? 1 : k === "home" ? 2 : 3);
+    return (inventory ?? [])
+      .slice()
+      .sort((a, b) => rank(a.kind) - rank(b.kind) || a.url.localeCompare(b.url));
+  }, [inventory]);
+
+  // Create-only, so a corrected URL or a hand-added brand survives. Cheap enough
+  // to run on mount; it does nothing at all once the catalogue is in place.
+  React.useEffect(() => { void seedBrands(); }, []);
+  const brands = useLiveQuery(() => allBrands(), []);
+
   async function add() {
     const n = newName.trim();
     if (!n) return;
@@ -81,6 +106,8 @@ export function Services({ projectId }: { projectId: string }) {
         <div className="space-y-2">
           {sorted.map((s) => (
             <ServiceCard
+              pageChoices={pageChoices}
+              brandCatalogue={brands ?? []}
               key={s.id}
               service={s}
               projectId={projectId}
@@ -101,6 +128,8 @@ function ServiceCard({
   projectId,
   counts,
   trackedByQuery,
+  pageChoices,
+  brandCatalogue,
   open,
   onToggle,
 }: {
@@ -108,6 +137,8 @@ function ServiceCard({
   projectId: string;
   counts: { links: number; refDomains: number };
   trackedByQuery: Map<string, TrackedKeyword>;
+  pageChoices: SitePage[];
+  brandCatalogue: Brand[];
   open: boolean;
   onToggle: () => void;
 }) {
@@ -144,29 +175,15 @@ function ServiceCard({
       {open && (
         <div className="space-y-4 border-t px-4 py-4">
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="space-y-1">
-              <span className="text-xs font-medium text-muted-foreground">Page URL</span>
-              <span className="flex items-center gap-1">
-                <Input
-                  className="h-9"
-                  defaultValue={service.url ?? ""}
-                  placeholder="https://example.com/ceramic-coating"
-                  onBlur={(e) => save({ url: e.target.value.trim() || undefined })}
-                />
-                {service.url && (
-                  <a href={service.url} target="_blank" rel="noopener noreferrer" className="shrink-0 p-1 text-muted-foreground hover:text-primary">
-                    <ExternalLink className="h-4 w-4" />
-                  </a>
-                )}
-              </span>
-              <span className="block text-[11px] text-muted-foreground">
-                Set this and the link count above fills itself from your imported backlinks.
-              </span>
-            </label>
-            <ListField
-              label="Brands used"
-              values={service.brands ?? []}
-              placeholder="e.g. Gtechniq, XPEL"
+            <PagePicker
+              value={service.url}
+              valueKey={service.urlKey}
+              choices={pageChoices}
+              onChange={(url) => save({ url })}
+            />
+            <BrandPicker
+              chosen={service.brands ?? []}
+              catalogue={brandCatalogue}
               onChange={(v) => save({ brands: v })}
             />
           </div>
@@ -208,36 +225,6 @@ function ServiceCard({
 }
 
 /** A comma-or-newline list edited as one field, stored as an array. */
-function ListField({
-  label,
-  values,
-  placeholder,
-  onChange,
-}: {
-  label: string;
-  values: string[];
-  placeholder?: string;
-  onChange: (v: string[]) => void;
-}) {
-  return (
-    <label className="space-y-1">
-      <span className="text-xs font-medium text-muted-foreground">{label}</span>
-      <Input
-        className="h-9"
-        defaultValue={values.join(", ")}
-        placeholder={placeholder}
-        onBlur={(e) =>
-          onChange(
-            e.target.value
-              .split(/[,\n]/)
-              .map((x) => x.trim())
-              .filter(Boolean),
-          )
-        }
-      />
-    </label>
-  );
-}
 
 /**
  * Keywords for this page, each a chip that can be pushed into the Rank Tracker
@@ -360,7 +347,7 @@ function TierEditor({ tiers, onChange }: { tiers: ServiceTier[]; onChange: (t: S
           {tiers.map((t, i) => (
             <div key={i} className="flex flex-wrap items-center gap-2">
               <Input className="h-8 w-40" value={t.name} placeholder="Tier name" onChange={(e) => set(i, { name: e.target.value })} />
-              <Input className="h-8 w-28" value={t.price ?? ""} placeholder="Price" onChange={(e) => set(i, { price: e.target.value })} />
+              <PriceField value={t.price ?? ""} onChange={(v) => set(i, { price: v })} />
               <Input className="h-8 w-32" value={t.warranty ?? ""} placeholder="Warranty" onChange={(e) => set(i, { warranty: e.target.value })} />
               <Input className="h-8 min-w-[10rem] flex-1" value={t.notes ?? ""} placeholder="Notes" onChange={(e) => set(i, { notes: e.target.value })} />
               <button type="button" className="p-1 text-muted-foreground hover:text-destructive" onClick={() => onChange(tiers.filter((_, idx) => idx !== i))}>
@@ -372,4 +359,188 @@ function TierEditor({ tiers, onChange }: { tiers: ServiceTier[]; onChange: (t: S
       )}
     </div>
   );
+}
+
+/**
+ * Pick the page from what the site actually publishes.
+ *
+ * A typed URL is a guess that looks like a fact, and the audit of the old
+ * generator found breadcrumbs and isPartOf links pointing at 264 URLs that
+ * simply did not exist. Choosing from the crawled inventory makes that whole
+ * class impossible here rather than caught later.
+ *
+ * A URL set before the crawl existed is kept and shown as such — it is still
+ * the operator's answer, just one nothing has corroborated yet.
+ */
+function PagePicker({
+  value,
+  valueKey,
+  choices,
+  onChange,
+}: {
+  value?: string;
+  valueKey?: string;
+  choices: SitePage[];
+  onChange: (url: string | undefined) => void;
+}) {
+  // Matched on urlKey, not on the URL as typed. The app already has one answer
+  // to "is this the same page" — the canonical key that backlinks, services and
+  // the inventory all join on — and a second, stricter answer here would report
+  // a page as missing over a trailing slash. Which it did, on real data, within
+  // a minute of this field existing.
+  const match = React.useMemo(
+    () => choices.find((c) => (valueKey ? c.urlKey === valueKey : c.url === value)),
+    [choices, value, valueKey],
+  );
+  const known = !!match;
+  return (
+    <label className="space-y-1">
+      <span className="text-xs font-medium text-muted-foreground">Page</span>
+      <span className="flex items-center gap-1">
+        <select
+          className="h-9 w-full rounded-md border bg-background px-2 text-sm"
+          value={match ? match.url : value ? "__unlisted__" : ""}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (v === "__unlisted__") return;
+            onChange(v || undefined);
+          }}
+        >
+          <option value="">— no page yet —</option>
+          {value && !known && <option value="__unlisted__">{value.replace(/^https?:\/\//, "")} (not in the crawl)</option>}
+          {choices.map((c) => (
+            <option key={c.id} value={c.url}>
+              {pathOnly(c.url)}
+              {c.kind ? `  ·  ${PAGE_KIND_LABEL[c.kind]}${c.kindConfirmed ? "" : "?"}` : ""}
+            </option>
+          ))}
+        </select>
+        {value && (
+          <a href={value} target="_blank" rel="noopener noreferrer" className="shrink-0 p-1 text-muted-foreground hover:text-primary">
+            <ExternalLink className="h-4 w-4" />
+          </a>
+        )}
+      </span>
+      <span className="block text-[11px] text-muted-foreground">
+        {choices.length === 0
+          ? "Crawl the site on the Schema view and these fill in."
+          : value && !known
+            ? "This URL is not in the crawled inventory — re-crawl, or pick the real page."
+            : "Set this and the link count above fills itself from your imported backlinks."}
+      </span>
+    </label>
+  );
+}
+
+/**
+ * Brands from the catalogue, with anything already typed kept.
+ *
+ * Stored as NAMES rather than ids so the existing free-text entries keep working
+ * untouched and remain readable in an export. A name that matches the catalogue
+ * gains an official URL and, once looked up, a Wikidata entry; one that does not
+ * is still a perfectly good brand and simply carries less.
+ */
+function BrandPicker({
+  chosen,
+  catalogue,
+  onChange,
+}: {
+  chosen: string[];
+  catalogue: Brand[];
+  onChange: (v: string[]) => void;
+}) {
+  const known = React.useMemo(() => new Map(catalogue.map((b) => [b.id, b])), [catalogue]);
+  const unlisted = chosen.filter((c) => !known.has(brandId(c)));
+  return (
+    <div className="space-y-1">
+      <span className="text-xs font-medium text-muted-foreground">Brands used</span>
+      <div className="flex flex-wrap gap-1.5 rounded-md border bg-background p-2">
+        {chosen.length === 0 && <span className="text-xs text-muted-foreground">None yet.</span>}
+        {chosen.map((name) => {
+          const b = known.get(brandId(name));
+          return (
+            <span
+              key={name}
+              title={b ? b.url : "Not in the catalogue — kept as you typed it"}
+              className={
+                "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs " +
+                (b ? "bg-primary/10 text-primary" : "border border-dashed text-muted-foreground")
+              }
+            >
+              {name}
+              <button
+                type="button"
+                className="hover:text-destructive"
+                onClick={() => onChange(chosen.filter((c) => c !== name))}
+              >
+                ×
+              </button>
+            </span>
+          );
+        })}
+      </div>
+      <select
+        className="h-8 w-full rounded-md border bg-background px-2 text-xs"
+        value=""
+        onChange={(e) => {
+          const b = known.get(e.target.value);
+          if (b && !chosen.some((c) => brandId(c) === b.id)) onChange([...chosen, b.name]);
+        }}
+      >
+        <option value="">Add a brand…</option>
+        {catalogue
+          .filter((b) => !chosen.some((c) => brandId(c) === b.id))
+          .map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.name}
+            </option>
+          ))}
+      </select>
+      {unlisted.length > 0 && (
+        <span className="block text-[11px] text-muted-foreground">
+          {unlisted.join(", ")} {unlisted.length === 1 ? "is" : "are"} not in the catalogue — kept as typed, with no official link.
+        </span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A price field that says what it understood.
+ *
+ * The old editor accepted anything and silently discarded whatever it could not
+ * parse at emit time — five of seven ordinary formats vanished between the field
+ * and the markup. Here the interpretation is shown next to the box while it is
+ * being typed, so "Call for pricing" is visibly kept-but-not-a-number rather
+ * than appearing to have worked and then disappearing.
+ */
+function PriceField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const parsed = parsePrice(value);
+  const said = describePrice(parsed);
+  return (
+    <span className="flex flex-col">
+      <Input
+        className="h-8 w-28"
+        value={value}
+        placeholder="Price"
+        title={value.trim() && !parsed.ok ? "Kept as written — no Offer will be published for it" : said}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      {value.trim() && (
+        <span className={"mt-0.5 text-[10px] " + (parsed.ok ? "text-muted-foreground" : "text-amber-600 dark:text-amber-400")}>
+          {parsed.ok ? said : "kept, not a number"}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** Just the path, so a dropdown of 60 URLs stays readable. */
+function pathOnly(url: string): string {
+  try {
+    const u = new URL(url);
+    return u.pathname + (u.search || "");
+  } catch {
+    return url;
+  }
 }
