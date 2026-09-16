@@ -76,8 +76,18 @@ export async function auditLiveSchema(
     return { scanned: 0, withSchema: 0, clean: 0, verdicts: [], byCode: [] };
   }
 
+  // The origin comes from the crawled pages, not the recorded website. One real
+  // client records the apex while every page it serves is www, and taking the
+  // typed value turned correct markup into 250 host-mismatch errors.
+  const tally = new Map<string, number>();
+  for (const p of all) {
+    const o = originOf(p.url);
+    if (o) tally.set(o, (tally.get(o) ?? 0) + 1);
+  }
   const project = await db.project.get(projectId);
-  const origin = originOf(project?.business?.website ?? pages[0].url);
+  const origin =
+    [...tally.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ??
+    originOf(project?.business?.website ?? pages[0].url);
   // The whole inventory is the closed world, not just the pages being scanned:
   // a breadcrumb may legitimately point at a page this run is not looking at.
   const inventory = new Set(all.map((p) => p.urlKey));
@@ -117,14 +127,28 @@ function grade(
   const verdicts: PageVerdict[] = [];
   const codeTally = new Map<string, { severity: string; message: string; pages: Set<string> }>();
 
+  // Cross-page checks run ONCE over the whole scan. Calling validateSite per
+  // page made every page its own "site", which invented dangling references for
+  // entities defined on another page and silently disabled the drift check —
+  // the one finding that only exists because pages are compared to each other.
+  const vctx = { inventory: ctx.inventory, origin: ctx.origin, urlKey: (u: string) => keysForUrl(u)?.urlKey };
+  const allDocs = results.flatMap((r) =>
+    (r.blocks ?? []).filter((b): b is { ok: true; node: unknown } => b.ok).map((b) => ({ page: r.url, doc: b.node })),
+  );
+  const siteWide = allDocs.length > 0 ? validateSite(allDocs, vctx) : [];
+  const crossPage = siteWide.filter((f) => !f.path); // site-level findings carry no path
+  const byPage = new Map<string, Finding[]>();
+  for (const f of siteWide) {
+    if (!f.page || !f.path) continue;
+    if (!byPage.has(f.page)) byPage.set(f.page, []);
+    byPage.get(f.page)!.push(f);
+  }
+
   for (const r of results) {
     const good = r.blocks?.filter((b): b is { ok: true; node: unknown } => b.ok) ?? [];
     const broken = r.blocks?.filter((b) => !b.ok) ?? [];
 
-    const findings: Finding[] = validateSite(
-      good.map((b) => ({ page: r.url, doc: b.node })),
-      { inventory: ctx.inventory, origin: ctx.origin, urlKey: (u) => keysForUrl(u)?.urlKey },
-    );
+    const findings: Finding[] = [...(byPage.get(r.url) ?? [])];
 
     // A block Google cannot parse is the most severe thing a page can have, and
     // it is invisible to a validator that only sees the blocks that parsed.
@@ -147,8 +171,6 @@ function grade(
       });
     }
 
-    // validateSite reports NO_PAGES when handed nothing; here that just means
-    // the page had no parseable block, which the two findings above already say.
     const real = findings.filter((f) => f.code !== "NO_PAGES");
     const s = summarize(real);
     verdicts.push({
@@ -167,6 +189,13 @@ function grade(
       e.pages.add(r.url);
       codeTally.set(f.code, e);
     }
+  }
+
+  // Site-level findings belong to the report, not to any one page.
+  for (const f of crossPage) {
+    const e = codeTally.get(f.code) ?? { severity: f.severity, message: f.message, pages: new Set<string>() };
+    e.pages.add(f.page ?? "(site)");
+    codeTally.set(f.code, e);
   }
 
   return {

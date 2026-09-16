@@ -60,7 +60,9 @@ export interface ValidateContext {
 }
 
 /** Values that are a program's failure rendered as text. */
-const SENTINELS = new Set(["undefined", "null", "nan", "[object object]", "none", "nil", "n/a", "na"]);
+// "NA" is Namibia's country code and "None" is an ordinary word. A sentinel list
+// that eats valid data is worse than no list at all.
+const SENTINELS = new Set(["undefined", "null", "nan", "[object object]", "nil"]);
 
 const URL_PROPS = new Set([
   "url", "@id", "sameAs", "logo", "image", "contentUrl", "thumbnailUrl",
@@ -91,8 +93,11 @@ function isObj(v: unknown): v is Record<string, unknown> {
  * counted keys, so the two-key form slipped past its dangling-reference check
  * entirely.
  */
-function isReference(v: Record<string, unknown>): boolean {
+function isReference(v: Record<string, unknown>, path?: string): boolean {
   if (!v["@id"]) return false;
+  // A top-level member of @graph is a DEFINITION however thin it is. Only an
+  // object sitting in a property slot can be a pointer at something else.
+  if (path && /^(\$|@graph)\[\d+\]$/.test(path)) return false;
   return Object.keys(v).every((k) => k === "@id" || k === "@type");
 }
 
@@ -104,10 +109,18 @@ function memberKey(v: unknown): string {
     // no @id of its own, and keying it by name alone reported two breadcrumb
     // steps as duplicates because a city page and a service inside that city
     // share a label while pointing at different pages.
+    // Both halves, because either alone merges members that genuinely differ.
+    // Keyed only by target, two distinct entities linking to one page compare
+    // equal; keyed only by name, two breadcrumb steps sharing a label do.
     const target = v.item ?? v.url;
-    if (typeof target === "string") return "item:" + target.toLowerCase();
-    if (isObj(target) && typeof target["@id"] === "string") return "item:" + (target["@id"] as string).toLowerCase();
-    if (typeof v.name === "string") return "name:" + v.name.trim().toLowerCase();
+    const t =
+      typeof target === "string"
+        ? target.toLowerCase()
+        : isObj(target) && typeof target["@id"] === "string"
+          ? (target["@id"] as string).toLowerCase()
+          : "";
+    const n = typeof v.name === "string" ? v.name.trim().toLowerCase() : "";
+    if (t || n) return `m:${t}|${n}`;
     return "json:" + JSON.stringify(v);
   }
   return "lit:" + String(v).trim().toLowerCase();
@@ -172,7 +185,7 @@ export function validateDocument(doc: unknown, ctx: ValidateContext = {}, page?:
     const id = typeof o["@id"] === "string" ? o["@id"] : undefined;
 
     if (id) {
-      if (isReference(o)) references.push({ id, path });
+      if (isReference(o, path)) references.push({ id, path });
       else {
         if (!definitions.has(id)) definitions.set(id, []);
         definitions.get(id)!.push({ body: bodyKey(o), type: typeOf(o), path });
@@ -343,10 +356,13 @@ export function validateDocument(doc: unknown, ctx: ValidateContext = {}, page?:
       if (items.length < 2) {
         add("BREADCRUMB_TOO_SHORT", "shape", "warning", "A breadcrumb with fewer than two steps says nothing.", path);
       }
+      // The SET of positions must be 1..n with no gaps or repeats. Their order
+      // within the array is not a claim schema.org makes, so a correctly
+      // numbered trail listed out of order is valid and must not be an error.
       const positions = items.map((it) => (isObj(it) ? Number(it.position) : NaN));
-      const wanted = items.map((_, i) => i + 1);
-      if (positions.some((p, i) => p !== wanted[i])) {
-        add("BREADCRUMB_POSITIONS", "shape", "error", `Positions are ${positions.join(",")} — they must run 1..${items.length} with no gaps.`, `${path}.itemListElement`);
+      const sorted = [...positions].sort((a, b) => a - b);
+      if (sorted.some((n, i) => n !== i + 1)) {
+        add("BREADCRUMB_POSITIONS", "shape", "error", `Positions are ${positions.join(",")} — they must be 1..${items.length} with no gaps or repeats.`, `${path}.itemListElement`);
       }
       const urls = items.map((it) => (isObj(it) ? (typeof it.item === "string" ? it.item : isObj(it.item) ? String(it.item["@id"] ?? "") : "") : "")).filter(Boolean);
       if (new Set(urls).size !== urls.length) {
@@ -355,8 +371,12 @@ export function validateDocument(doc: unknown, ctx: ValidateContext = {}, page?:
     }
 
     if (t === "Offer" || t.endsWith("Offer")) {
-      if (!o.price && !o.priceRange && !o.availability) {
-        add("OFFER_EMPTY", "honesty", "error", "An Offer with no price, price range or availability is a commercial claim with nothing in it.", path);
+      // itemOffered is the documented shape for a LocalBusiness service
+      // catalogue: the offer names WHAT is offered and the price genuinely is
+      // not fixed. Treating that as empty produced 4,035 false errors across 306
+      // real pages — a validator nobody would read twice.
+      if (!o.price && !o.priceRange && !o.availability && !o.itemOffered && !o.priceSpecification && !o.lowPrice) {
+        add("OFFER_EMPTY", "honesty", "error", "An Offer with no price, no availability and nothing offered is a commercial claim with nothing in it.", path);
       }
       if (typeof o.price === "string" && /[^\d.]/.test(o.price)) {
         add("PRICE_NOT_A_NUMBER", "shape", "error", `price is "${o.price}" — it must be a bare number, with the currency in priceCurrency.`, `${path}.price`);
@@ -451,14 +471,12 @@ export function validateSite(
         severity: "error",
         message: `@id ${id} is defined on ${defs.length} pages and they do not agree (${where}…). One entity, one definition, referenced by @id elsewhere.`,
       });
-    } else if (defs.length > 3) {
-      out.push({
-        code: "ENTITY_COPIED_EVERYWHERE",
-        layer: "structure",
-        severity: "warning",
-        message: `@id ${id} is defined in full on ${defs.length} pages. Define it once and reference it.`,
-      });
     }
+    // Byte-identical copies across pages are deliberately NOT reported. Each
+    // ld+json block is an independent document to a consumer, with no
+    // cross-document @id resolution, so repeating a shared entity is how every
+    // page gets to say who the business is. Drift between the copies is the
+    // defect, and ID_DRIFT_ACROSS_PAGES above is what catches it.
   }
 
   return out;

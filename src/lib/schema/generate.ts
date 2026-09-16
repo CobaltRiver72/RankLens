@@ -36,12 +36,12 @@ import type { SitePage } from "@/lib/schema/sitePages";
 import type { ServicePage } from "@/lib/client/services";
 import type { PlaceRef } from "@/lib/schema/places";
 import type { Brand } from "@/lib/schema/brands";
-import { placeSchemaId, placeSameAs, placeIdOf, placesForProject } from "@/lib/schema/places";
+import { placeSchemaId, placeSameAs, placeIdOf, placesForProject, expandRegion } from "@/lib/schema/places";
 import { brandId, brandSameAs } from "@/lib/schema/brands";
 import { parsePrice, offerFields } from "@/lib/schema/price";
 import { validateSite, summarize, type Finding } from "@/lib/schema/validate";
 import { keysForUrl } from "@/lib/backlinks/canonical";
-import type { PageKind } from "@/lib/schema/pageKinds";
+import { SCHEMA_BEARING, type PageKind } from "@/lib/schema/pageKinds";
 
 type Node = Record<string, unknown>;
 
@@ -102,6 +102,18 @@ function set<T>(items: readonly T[], key: (v: T) => string): T[] {
     out.push(it);
   }
   return out;
+}
+
+/** The host the site actually serves from, by majority of its own pages. */
+async function majorityOrigin(projectId: string): Promise<string | undefined> {
+  const pages = await db.sitePage.where("projectId").equals(projectId).toArray();
+  const tally = new Map<string, number>();
+  for (const p of pages) {
+    const o = originOf(p.url);
+    if (o) tally.set(o, (tally.get(o) ?? 0) + 1);
+  }
+  if (tally.size === 0) return undefined;
+  return [...tally.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0];
 }
 
 function originOf(url: string): string | undefined {
@@ -271,7 +283,10 @@ function businessNode(ctx: Ctx, sameAs: string[], areaServed: Node[], knowsAbout
     url: ctx.origin + "/",
     telephone: f.telephone,
     email: f.email,
-    priceRange: f.priceRange,
+    // priceRange, hasMap and openingHoursSpecification are LocalBusiness
+    // properties. Without an address this node is an Organization, and hanging
+    // them off it is markup schema.org does not define.
+    priceRange: address ? f.priceRange : undefined,
     logo: f.logoUrl,
     image: set(f.imageUrls ?? [], (s) => s.toLowerCase()),
     address,
@@ -279,8 +294,8 @@ function businessNode(ctx: Ctx, sameAs: string[], areaServed: Node[], knowsAbout
       address && f.latitude !== undefined && f.longitude !== undefined
         ? { "@type": "GeoCoordinates", latitude: f.latitude, longitude: f.longitude }
         : undefined,
-    hasMap: f.hasMap,
-    openingHoursSpecification: openingHours(f.hours),
+    hasMap: address ? f.hasMap : undefined,
+    openingHoursSpecification: address ? openingHours(f.hours) : [],
     sameAs: sameAs.length ? sameAs : undefined,
     // Expertise that is NOT already a sellable service — the brands they are
     // certified in. The old generator filled this with a verbatim copy of the
@@ -373,12 +388,12 @@ function offersFor(svc: ServicePage): Node[] {
     const parsed = parsePrice(t.price ?? "");
     const fields = offerFields(parsed);
     if (!fields) continue; // no price → no Offer, rather than an empty one
+    // fields carries its own @type — Offer for one price, AggregateOffer for a
+    // range — so it is spread FIRST and never overwritten.
     out.push(
       clean({
-        "@type": "Offer",
-        name: t.name || undefined,
         ...fields,
-        warranty: undefined,
+        name: t.name || undefined,
         description: t.warranty ? `Warranty: ${t.warranty}` : undefined,
       }),
     );
@@ -407,7 +422,14 @@ export async function generateForProject(projectId: string): Promise<GenerateRes
 
   const project = await db.project.get(projectId);
   const facts: BusinessFacts = project?.business ?? {};
-  const origin = originOf(facts.website ?? "") ?? originOf(`https://${project?.client ?? ""}`);
+  const recorded = originOf(facts.website ?? "") ?? originOf(`https://${project?.client ?? ""}`);
+  // The origin comes from the pages the site ACTUALLY serves, not from the field
+  // somebody typed. One real client records the apex while every page in its
+  // sitemap is www, and taking the typed value produced 250 host-mismatch errors
+  // over markup whose URLs were all correct. The audit named this exact trap:
+  // the site base must be derived from, or validated against, the crawl.
+  const crawledOrigin = await majorityOrigin(projectId);
+  const origin = crawledOrigin ?? recorded;
   if (!origin) {
     return empty("NO_SITE_URL", "This client has no website recorded. Set it on the Client tab — nothing can be generated without knowing where it goes.");
   }
@@ -426,6 +448,13 @@ export async function generateForProject(projectId: string): Promise<GenerateRes
     return empty(
       "NO_CLASSIFIED_PAGES",
       `${pages.length} page(s) found, but none has a confirmed kind. Confirm them above — a guessed kind is not something to publish markup from.`,
+    );
+  }
+
+  const ctxGaps: string[] = [];
+  if (crawledOrigin && recorded && crawledOrigin !== recorded) {
+    ctxGaps.push(
+      `The recorded website is ${recorded} but every crawled page is on ${crawledOrigin}. The crawl was used. Update the website on the Client tab so the two agree.`,
     );
   }
 
@@ -454,7 +483,7 @@ export async function generateForProject(projectId: string): Promise<GenerateRes
     places,
     brands: new Map(allBrands.map((b) => [b.id, b])),
     inventory: new Set(pages.map((p) => p.urlKey)),
-    gaps: new Set(),
+    gaps: new Set(ctxGaps),
   };
 
   const businessSameAs = sameAsFor(profiles.filter((p) => p.belongsTo === "business"));
@@ -491,7 +520,10 @@ export async function generateForProject(projectId: string): Promise<GenerateRes
   // the shallowest URL, chosen deterministically so two runs never disagree
   // about where the entity lives.
   const home = confirmed.find((p) => p.kind === "home");
-  const shallowest = [...confirmed].sort(
+  // Only pages that actually produce a block are eligible; the default branch
+  // of blockFor returns nothing for legal, gallery, forms and the rest.
+  const buildable = confirmed.filter((p) => p.kind && SCHEMA_BEARING.has(p.kind));
+  const shallowest = [...(buildable.length ? buildable : confirmed)].sort(
     (a, b) =>
       a.url.split("/").filter(Boolean).length - b.url.split("/").filter(Boolean).length ||
       a.url.localeCompare(b.url),
@@ -557,7 +589,18 @@ function blockFor(
   // whose home page happens to be unconfirmed emits a business reference from
   // every page and a definition from none — and each page still validates
   // perfectly on its own, which is what makes it worth an explicit rule.
-  const hostsBusiness = url === data.businessHost;
+  // EVERY page carries the full business and website nodes.
+  //
+  // A <script type="application/ld+json"> block is an independent document to a
+  // consumer; there is no cross-document @id resolution. Defining the business
+  // once and referencing it from the other 55 pages therefore told Google
+  // nothing about the business on any of those pages. The audit's complaint
+  // about the old generator copying this node everywhere was about DRIFT, not
+  // about repetition — its own lesson says "if RankLens keeps self-contained
+  // per-page graphs, the business node must be produced by exactly one pure
+  // function of the profile with no per-page parameters". It is, so every copy
+  // is byte-identical by construction, and the validator fails the build if two
+  // emissions of one @id ever serialize differently.
   const kind = page.kind!;
   const name = ctx.businessName;
 
@@ -566,7 +609,6 @@ function blockFor(
 
   switch (kind) {
     case "home": {
-      graph.push(data.business, data.website);
       if (ctx.ownerNode) graph.push(ctx.ownerNode);
       // Cities are DESCRIBED in exactly one place site-wide — the locations
       // index when the site has one, the home page when it does not. Everywhere
@@ -726,8 +768,7 @@ function blockFor(
       return undefined;
   }
 
-  // A non-home host page carries the definitions too, ahead of its own nodes.
-  if (hostsBusiness && kind !== "home") graph.unshift(data.business, data.website);
+  graph.unshift(data.business, data.website);
   return { "@context": "https://schema.org", "@graph": graph.map(clean) };
 }
 
@@ -750,9 +791,12 @@ function cityForPage(ctx: Ctx, page: SitePage): PlaceRef | undefined {
     const want = loose(seg);
     for (const p of ctx.places.values()) {
       if (loose(p.name) === want || loose(`${p.name}${p.region}`) === want) return p;
-      // "keller-tx" against "Keller" in Texas.
-      const abbrev = want.replace(/[a-z]{2}$/, "");
-      if (abbrev && loose(p.name) === abbrev) return p;
+      // "keller-tx" against "Keller" in Texas — but ONLY when those two letters
+      // really are that place's state. Stripping any two trailing letters and
+      // comparing the rest made /locations/englewood-fl/ match Englewood,
+      // Colorado, publishing a different town's Wikidata id on a real client.
+      const m = /^(.*)([a-z]{2})$/.exec(want);
+      if (m && loose(p.name) === m[1] && expandRegion(m[2]) === p.region) return p;
     }
   }
   return undefined;

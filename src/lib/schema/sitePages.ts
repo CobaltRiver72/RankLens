@@ -245,9 +245,12 @@ export async function setPageKind(id: string, kind: PageKind): Promise<void> {
  */
 export async function confirmKinds(projectId: string, ids?: readonly string[]): Promise<number> {
   const rows = ids
-    ? (await db.sitePage.bulkGet([...ids])).filter(Boolean) as SitePage[]
+    ? ((await db.sitePage.bulkGet([...ids])).filter(Boolean) as SitePage[])
     : await db.sitePage.where("projectId").equals(projectId).toArray();
-  const pending = rows.filter((p) => p.kind && !p.kindConfirmed);
+  // Scoped to the project even on the ids branch. A caller passing an id from
+  // another client would otherwise confirm that client's page kinds, and since
+  // ids are `${projectId}|${urlKey}` the check costs nothing.
+  const pending = rows.filter((p) => p.projectId === projectId && p.kind && !p.kindConfirmed);
   if (pending.length > 0) {
     await db.sitePage.bulkPut(pending.map((p) => ({ ...p, kindConfirmed: true })));
   }

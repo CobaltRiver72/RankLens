@@ -34,7 +34,23 @@ export function GeneratePanel({ projectId, busy }: { projectId: string; busy: bo
   React.useEffect(() => { setResult(null); setOpenPage(null); }, [projectId]);
 
   const errors = result?.findings.filter((f) => f.severity === "error") ?? [];
-  const warnings = result?.findings.filter((f) => f.severity === "warning") ?? [];
+
+  // Grouped by code, because a site-wide fact produces one finding per page and
+  // counting those as separate problems is misleading: two things wrong with the
+  // business record read as "112 warnings" across 56 pages. The number that
+  // matters is how many DISTINCT problems there are, and how far each one
+  // spreads.
+  const byCode = React.useMemo(() => {
+    const m = new Map<string, { severity: string; message: string; pages: Set<string> }>();
+    for (const f of result?.findings ?? []) {
+      const e = m.get(f.code) ?? { severity: f.severity, message: f.message, pages: new Set<string>() };
+      e.pages.add(f.page ?? "(site)");
+      m.set(f.code, e);
+    }
+    return [...m.entries()]
+      .map(([code, v]) => ({ code, severity: v.severity, message: v.message, pages: v.pages.size }))
+      .sort((a, b) => (a.severity === b.severity ? b.pages - a.pages : a.severity === "error" ? -1 : 1));
+  }, [result]);
 
   async function build() {
     setWorking(true);
@@ -97,7 +113,7 @@ export function GeneratePanel({ projectId, busy }: { projectId: string; busy: bo
             ? "Built from the client record, the confirmed page kinds and the resolved places."
             : result.refusal
               ? "Nothing was built."
-              : `${result.blocks.length} block(s) · ${errors.length} error(s) · ${warnings.length} warning(s)`}
+              : `${result.blocks.length} block(s) · ${byCode.filter((c) => c.severity === "error").length} error(s) · ${byCode.filter((c) => c.severity === "warning").length} warning(s)`}
         </span>
         <span className="flex-1" />
         {result && result.blocks.length > 0 && (
@@ -142,22 +158,20 @@ export function GeneratePanel({ projectId, busy }: { projectId: string; busy: bo
         </div>
       )}
 
-      {result && result.findings.length > 0 && (
+      {result && byCode.length > 0 && (
         <div className="divide-y border-b">
-          {result.findings.slice(0, 12).map((f, i) => (
-            <div key={i} className="flex items-start gap-2 px-3 py-1.5 text-xs">
+          {byCode.map((c) => (
+            <div key={c.code} className="flex items-start gap-2 px-3 py-1.5 text-xs">
               <span
                 className={
-                  "mt-0.5 shrink-0 font-mono text-[10px] " +
-                  (f.severity === "error" ? "text-destructive" : "text-amber-600 dark:text-amber-400")
+                  "mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums " +
+                  (c.severity === "error" ? "bg-destructive/10 text-destructive" : "bg-amber-500/10 text-amber-700 dark:text-amber-400")
                 }
+                title={`${c.code} — on ${c.pages} page(s)`}
               >
-                {f.code}
+                {c.pages}
               </span>
-              <span className="text-muted-foreground">
-                {f.message}
-                {f.page ? <span className="ml-1 opacity-60">{pathOf(f.page)}</span> : null}
-              </span>
+              <span className="text-muted-foreground">{c.message}</span>
             </div>
           ))}
         </div>

@@ -261,14 +261,20 @@ export async function notePlaces(written: readonly string[]): Promise<string[]> 
   }
   if (wanted.size === 0) return [];
 
-  const existing = new Set((await db.placeRef.bulkGet([...wanted.keys()])).filter(Boolean).map((p) => p!.id));
-  const now = Date.now();
-  const fresh: PlaceRef[] = [];
-  for (const [id, { name, region }] of wanted) {
-    if (existing.has(id)) continue;
-    fresh.push({ id, name, region, resolution: "unresolved", updatedAt: now });
-  }
-  if (fresh.length > 0) await db.placeRef.bulkAdd(fresh);
+  // One transaction, because the read and the write together ARE the check.
+  // This runs from a UI effect that can fire twice, and two callers that both
+  // read an empty table would both insert — the second failing with a
+  // ConstraintError. seedBrands had exactly this bug.
+  await db.transaction("rw", db.placeRef, async () => {
+    const existing = new Set((await db.placeRef.bulkGet([...wanted.keys()])).filter(Boolean).map((p) => p!.id));
+    const now = Date.now();
+    const fresh: PlaceRef[] = [];
+    for (const [id, { name, region }] of wanted) {
+      if (existing.has(id)) continue;
+      fresh.push({ id, name, region, resolution: "unresolved", updatedAt: now });
+    }
+    if (fresh.length > 0) await db.placeRef.bulkAdd(fresh);
+  });
   return [...wanted.keys()];
 }
 
@@ -337,7 +343,13 @@ export async function placesForProject(projectId: string): Promise<{ written: st
   // that what their own writing implies. Never invented.
   const region = expandRegion(project?.business?.addressRegion ?? "") || inferRegion([...curated, ...slugs]);
 
-  const known = curated.map((c) => ({ name: c }));
+  // The curated entries are split first, so "McKinney, TX" is matched as
+  // "McKinney" rather than as the literal string with its state attached —
+  // which could never equal a slug and so let the slug win the name.
+  const known = curated.map((c) => {
+    const { name } = splitPlace(c);
+    return { name: name || c };
+  });
   const out = new Map<string, string>();
   for (const raw of [...curated, ...slugs]) {
     const m = matchKnownPlace(raw, known, region);
@@ -366,7 +378,10 @@ export async function resolveProjectPlaces(
   await notePlaces(written);
 
   const rows = (await db.placeRef.bulkGet(written.map((w) => placeIdOf(w)))).filter(Boolean) as PlaceRef[];
-  const pending = rows.filter((r) => r.resolution !== "manual");
+  // Already-resolved places are not re-asked. Only what has never been looked
+  // up, what came back ambiguous, or what failed — re-querying a settled answer
+  // costs a request and risks replacing a good value with a worse one.
+  const pending = rows.filter((r) => r.resolution === "unresolved" || r.resolution === "ambiguous");
   if (pending.length === 0) return { asked: 0, resolved: 0, ambiguous: 0, none: 0, failed: 0 };
 
   onProgress?.(1, `Looking up ${pending.length} place(s)…`);

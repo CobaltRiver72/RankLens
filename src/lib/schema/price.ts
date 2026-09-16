@@ -15,9 +15,9 @@
 // survives here intact; it simply produces no Offer.
 //
 // SECOND, UNDERSTANDING IS A FACT WITH A VALUE OF ITS OWN. `ok` says whether
-// this was understood, and schema.org's Offer requires a price, a priceRange or
-// an availability — so `ok === false` means no Offer is emitted rather than an
-// Offer emitted with a hole in it. An empty commercial claim is worse than none.
+// this was understood, and an Offer needs a number of some kind — so
+// `ok === false` means no Offer is emitted rather than an Offer emitted with a
+// hole in it. An empty commercial claim is worse than none.
 // ---------------------------------------------------------------------------
 
 /** What a typed price turned out to mean. `raw` survives regardless. */
@@ -115,19 +115,33 @@ export function describePrice(p: ParsedPrice): string {
 }
 
 /**
- * The Offer fields this price justifies — and nothing it does not.
+ * The offer node this price justifies — and nothing it does not.
  *
- * A range becomes priceRange, never a price, because schema.org's `price` is one
- * number and collapsing a range to its floor tells a customer something untrue.
- * "From $800" is likewise a priceRange with an open top, for the same reason.
- * Returns null when nothing is emittable, so the caller omits the Offer rather
+ * A range is never collapsed to a single `price`, because schema.org's price is
+ * one number and quoting the floor as the price tells a customer something
+ * untrue. It becomes an AggregateOffer with lowPrice and highPrice, which is the
+ * shape schema.org defines for it; `priceRange` is a property of LocalBusiness
+ * and Organization and does not exist on Offer at all. "From $800" is the same
+ * shape with no ceiling.
+ *
+ * Returns null when nothing is emittable, so the caller omits the offer rather
  * than building an empty one.
  */
-export function offerFields(p: ParsedPrice): { price?: string; priceRange?: string; priceCurrency: string } | null {
+export function offerFields(
+  p: ParsedPrice,
+): { "@type": "Offer" | "AggregateOffer"; price?: string; lowPrice?: string; highPrice?: string; priceCurrency: string } | null {
   if (!p.ok) return null;
   const cur = p.currency ?? "USD";
-  if (p.min !== undefined && p.max !== undefined) return { priceRange: `${p.min}-${p.max}`, priceCurrency: cur };
-  if (p.from && p.amount !== undefined) return { priceRange: `${p.amount}+`, priceCurrency: cur };
-  if (p.amount !== undefined) return { price: String(p.amount), priceCurrency: cur };
+  // priceRange belongs to LocalBusiness and Organization, NOT to Offer, so a
+  // range becomes an AggregateOffer with lowPrice and highPrice — the shape
+  // schema.org actually defines for "somewhere between these two".
+  if (p.min !== undefined && p.max !== undefined) {
+    return { "@type": "AggregateOffer", lowPrice: String(p.min), highPrice: String(p.max), priceCurrency: cur };
+  }
+  // "From $800" is a floor and nothing more, which is lowPrice with no ceiling.
+  if (p.from && p.amount !== undefined) {
+    return { "@type": "AggregateOffer", lowPrice: String(p.amount), priceCurrency: cur };
+  }
+  if (p.amount !== undefined) return { "@type": "Offer", price: String(p.amount), priceCurrency: cur };
   return null;
 }
