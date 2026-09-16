@@ -1,0 +1,214 @@
+// ---------------------------------------------------------------------------
+// The generator's face: build it, see what is wrong with it, take it away.
+//
+// Three things it deliberately does NOT do.
+//
+// It does not store what it builds. The markup is derived on every press, which
+// is why adding a brand or a price makes the next build contain it with nothing
+// to "refresh" — and why the tool this replaces needed 225 MB to hold worse
+// output than this holds in none.
+//
+// It does not show a success banner before knowing there is anything to show.
+// The old dashboard printed a green "schema preview loaded" over a result of
+// zero blocks for eleven clients, which is how a total failure came to look
+// exactly like a success.
+//
+// And it does not offer a download when the validator found errors. An export
+// button that works regardless is how broken markup reaches a live site; the
+// findings are the thing to act on, and they are listed with the fix implied.
+// ---------------------------------------------------------------------------
+
+import * as React from "react";
+import { FileJson, Download, Copy, Check, AlertTriangle, Ban } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { generateForProject, type GenerateResult } from "@/lib/schema/generate";
+
+export function GeneratePanel({ projectId, busy }: { projectId: string; busy: boolean }) {
+  const [result, setResult] = React.useState<GenerateResult | null>(null);
+  const [working, setWorking] = React.useState(false);
+  const [openPage, setOpenPage] = React.useState<string | null>(null);
+  const [copied, setCopied] = React.useState<string | null>(null);
+
+  // A result belongs to the client it was built for. Leaving it on screen after
+  // a switch would show one business's markup under another's name.
+  React.useEffect(() => { setResult(null); setOpenPage(null); }, [projectId]);
+
+  const errors = result?.findings.filter((f) => f.severity === "error") ?? [];
+  const warnings = result?.findings.filter((f) => f.severity === "warning") ?? [];
+
+  async function build() {
+    setWorking(true);
+    try {
+      setResult(await generateForProject(projectId));
+    } catch (e) {
+      setResult({
+        ok: false,
+        refusal: { code: "NO_PAGES", message: String((e as Error)?.message || e) },
+        blocks: [],
+        findings: [],
+        gaps: [],
+      });
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function copy(text: string, key: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(key);
+      setTimeout(() => setCopied(null), 1500);
+    } catch {
+      /* clipboard refused — the block is on screen to select by hand */
+    }
+  }
+
+  async function downloadAll() {
+    if (!result?.blocks.length) return;
+    const { default: JSZip } = await import("jszip");
+    const zip = new JSZip();
+    for (const b of result.blocks) zip.file(b.filename, JSON.stringify(b.node, null, 2));
+    // A manifest, because a filename should not be the only record of where a
+    // block goes. The old export renamed collisions to name-2.json and 100+
+    // files stopped identifying their own page.
+    zip.file(
+      "manifest.json",
+      JSON.stringify(
+        { generatedFor: projectId, blocks: result.blocks.map((b) => ({ file: b.filename, page: b.page, kind: b.kind })) },
+        null,
+        2,
+      ),
+    );
+    const blob = await zip.generateAsync({ type: "blob" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "schema.zip";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  return (
+    <div className="overflow-hidden rounded-lg border">
+      <div className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-2">
+        <FileJson className="h-3.5 w-3.5 text-muted-foreground" />
+        <h3 className="text-xs font-semibold">Generated schema</h3>
+        <span className="text-xs text-muted-foreground">
+          {!result
+            ? "Built from the client record, the confirmed page kinds and the resolved places."
+            : result.refusal
+              ? "Nothing was built."
+              : `${result.blocks.length} block(s) · ${errors.length} error(s) · ${warnings.length} warning(s)`}
+        </span>
+        <span className="flex-1" />
+        {result && result.blocks.length > 0 && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={errors.length > 0}
+            title={errors.length > 0 ? "Fix the errors first — this would publish broken markup." : "Download every block plus a manifest"}
+            onClick={() => void downloadAll()}
+          >
+            <Download className="h-3.5 w-3.5" /> Download
+          </Button>
+        )}
+        <Button size="sm" disabled={busy || working} onClick={() => void build()}>
+          <FileJson className="h-3.5 w-3.5" /> {working ? "Building…" : "Build schema"}
+        </Button>
+      </div>
+
+      {result?.refusal && (
+        <div className="flex items-start gap-2 border-b bg-destructive/5 px-3 py-2.5">
+          <Ban className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+          <div>
+            <p className="text-xs font-medium text-destructive">{result.refusal.code}</p>
+            <p className="text-xs text-muted-foreground">{result.refusal.message}</p>
+          </div>
+        </div>
+      )}
+
+      {result && result.gaps.length > 0 && (
+        <div className="border-b px-3 py-2">
+          <p className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground">
+            Facts that would improve this
+          </p>
+          <ul className="space-y-0.5">
+            {result.gaps.map((g, i) => (
+              <li key={i} className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-amber-500" />
+                {g}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {result && result.findings.length > 0 && (
+        <div className="divide-y border-b">
+          {result.findings.slice(0, 12).map((f, i) => (
+            <div key={i} className="flex items-start gap-2 px-3 py-1.5 text-xs">
+              <span
+                className={
+                  "mt-0.5 shrink-0 font-mono text-[10px] " +
+                  (f.severity === "error" ? "text-destructive" : "text-amber-600 dark:text-amber-400")
+                }
+              >
+                {f.code}
+              </span>
+              <span className="text-muted-foreground">
+                {f.message}
+                {f.page ? <span className="ml-1 opacity-60">{pathOf(f.page)}</span> : null}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {result && result.blocks.length > 0 && (
+        <table className="w-full text-sm">
+          <tbody className="divide-y">
+            {result.blocks.map((b) => {
+              const json = JSON.stringify(b.node, null, 2);
+              return (
+                <React.Fragment key={b.page}>
+                  <tr className="cursor-pointer hover:bg-muted/20" onClick={() => setOpenPage(openPage === b.page ? null : b.page)}>
+                    <td className="px-3 py-1.5 text-xs">
+                      <span className="break-all">{pathOf(b.page)}</span>
+                    </td>
+                    <td className="w-28 px-3 py-1.5 text-right text-xs text-muted-foreground">{b.kind}</td>
+                    <td className="w-20 px-3 py-1.5 text-right text-xs text-muted-foreground">
+                      {(json.length / 1024).toFixed(1)} KB
+                    </td>
+                    <td className="w-10 px-1 py-1.5">
+                      <button
+                        className="text-muted-foreground hover:text-foreground"
+                        title="Copy this block"
+                        onClick={(e) => { e.stopPropagation(); void copy(json, b.page); }}
+                      >
+                        {copied === b.page ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                      </button>
+                    </td>
+                  </tr>
+                  {openPage === b.page && (
+                    <tr>
+                      <td colSpan={4} className="bg-muted/20 p-0">
+                        <pre className="max-h-96 overflow-auto p-3 text-[11px] leading-relaxed">{json}</pre>
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+function pathOf(url: string): string {
+  try {
+    return new URL(url).pathname;
+  } catch {
+    return url;
+  }
+}

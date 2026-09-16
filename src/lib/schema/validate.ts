@@ -100,6 +100,13 @@ function isReference(v: Record<string, unknown>): boolean {
 function memberKey(v: unknown): string {
   if (isObj(v)) {
     if (typeof v["@id"] === "string") return "id:" + v["@id"].toLowerCase();
+    // What the member POINTS AT comes before what it is called. A ListItem has
+    // no @id of its own, and keying it by name alone reported two breadcrumb
+    // steps as duplicates because a city page and a service inside that city
+    // share a label while pointing at different pages.
+    const target = v.item ?? v.url;
+    if (typeof target === "string") return "item:" + target.toLowerCase();
+    if (isObj(target) && typeof target["@id"] === "string") return "item:" + (target["@id"] as string).toLowerCase();
     if (typeof v.name === "string") return "name:" + v.name.trim().toLowerCase();
     return "json:" + JSON.stringify(v);
   }

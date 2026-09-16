@@ -1,0 +1,731 @@
+// ---------------------------------------------------------------------------
+// Building the markup, from facts only.
+//
+// Written last on purpose. The page inventory, the resolved places and the
+// validator all came first, because each one removes a way this file could lie:
+// without the inventory it would invent URLs, without resolved places it would
+// invent cities, and without a validator written independently of it, it would
+// define its own blind spots. By the time this exists there is not much left for
+// it to get wrong, which is the whole design.
+//
+// EVERY NODE IS A PURE FUNCTION of the record. No stored output, no per-page
+// parameters on shared entities, no mutable object threaded through a loop. The
+// business is built by exactly ONE function taking exactly the profile, so the
+// question "do these two pages agree about the business" cannot arise — there is
+// one object and every other page holds its @id. The old generator copied the
+// whole node onto every page, up to 208 of them, and on one client the copies
+// had already drifted apart from one another.
+//
+// ABSENT BEATS INVENTED, everywhere and without exception. No default opening
+// hours, no publication date derived from a sitemap's lastmod, no city read off
+// a URL slug, no Wikidata id that nobody looked up. Each of those is a real
+// thing the old generator published as fact — fabricated hours went out on 25
+// of 35 sites — and the rule that prevents all of them is the same one: if the
+// record does not say it, this does not emit it.
+//
+// A REFUSAL IS AN ANSWER. Generation returns a reason when it cannot proceed,
+// never an empty array. Eleven clients in the old system produced nothing at all
+// and reached a fully unlocked export with a green banner, because "no site URL"
+// and "no pages" and "everything excluded" all came back as []. They are three
+// different things for the operator to go and do.
+// ---------------------------------------------------------------------------
+
+import { db } from "@/lib/db";
+import type { BusinessFacts, OwnerIdentity, DayHours } from "@/lib/client/types";
+import type { SitePage } from "@/lib/schema/sitePages";
+import type { ServicePage } from "@/lib/client/services";
+import type { PlaceRef } from "@/lib/schema/places";
+import type { Brand } from "@/lib/schema/brands";
+import { placeSchemaId, placeSameAs, placeIdOf, placesForProject } from "@/lib/schema/places";
+import { brandId, brandSameAs } from "@/lib/schema/brands";
+import { parsePrice, offerFields } from "@/lib/schema/price";
+import { validateSite, summarize, type Finding } from "@/lib/schema/validate";
+import { keysForUrl } from "@/lib/backlinks/canonical";
+import type { PageKind } from "@/lib/schema/pageKinds";
+
+type Node = Record<string, unknown>;
+
+export type RefusalCode =
+  | "NO_SITE_URL"
+  | "NO_PAGES"
+  | "NO_BUSINESS_NAME"
+  | "NO_CLASSIFIED_PAGES";
+
+export interface GeneratedBlock {
+  /** The page this belongs on. */
+  page: string;
+  kind: PageKind;
+  /** Named from the FULL path, so a filename identifies its page. The old
+   *  export suffixed collisions as name-2.json and 100+ files stopped saying
+   *  where they went. */
+  filename: string;
+  node: Node;
+}
+
+export interface GenerateResult {
+  ok: boolean;
+  refusal?: { code: RefusalCode; message: string };
+  blocks: GeneratedBlock[];
+  findings: Finding[];
+  /** Facts that would improve the output, named so they can be filled in. */
+  gaps: string[];
+}
+
+// --- small helpers -----------------------------------------------------------
+
+/** Drop undefined, null, "" and [] — a property with nothing in it is noise. */
+function clean(n: Node): Node {
+  const out: Node = {};
+  for (const [k, v] of Object.entries(n)) {
+    if (v === undefined || v === null || v === "") continue;
+    if (Array.isArray(v) && v.length === 0) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * A list with set semantics.
+ *
+ * Every array-valued property goes through this, rather than a hand-picked few.
+ * Duplicate members were completely unchecked in the old system and 39 duplicate
+ * location-index entries shipped; making the list type itself deduplicating is
+ * cheaper than remembering to check.
+ */
+function set<T>(items: readonly T[], key: (v: T) => string): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const it of items) {
+    const k = key(it);
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    out.push(it);
+  }
+  return out;
+}
+
+function originOf(url: string): string | undefined {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return undefined;
+  }
+}
+
+/** `locations__carolina-beach__window-tinting.json` — the whole path, so the
+ *  file says where it goes without opening it. */
+function filenameFor(url: string, origin: string): string {
+  let path: string;
+  try {
+    path = new URL(url).pathname;
+  } catch {
+    path = url.replace(origin, "");
+  }
+  const slug = path.replace(/^\/+|\/+$/g, "").replace(/\//g, "__") || "index";
+  return `${slug.toLowerCase()}.json`;
+}
+
+// --- the entities ------------------------------------------------------------
+
+/**
+ * schema.org type for what this business does.
+ *
+ * Every one of these is a real subtype of AutomotiveBusiness, chosen because a
+ * default that merely validates is worse than no default: 25 of 35 sites went
+ * out as the generic LocalBusiness, including a tattoo studio. Where the record
+ * genuinely does not say, this returns undefined and the caller treats it as a
+ * gap to fill rather than picking the blandest legal answer.
+ */
+function businessType(facts: BusinessFacts): string | undefined {
+  switch (facts.businessKind) {
+    case "auto-body": return "AutoBodyShop";
+    case "auto-repair": return "AutoRepair";
+    case "car-wash": return "AutoWash";
+    case "auto-detailing":
+    case "window-tint":
+    case "ppf":
+      return "AutomotiveBusiness";
+    default: return undefined;
+  }
+}
+
+/**
+ * Opening hours, and ONLY hours somebody recorded.
+ *
+ * The single most damaging thing the old generator did: it seeded unset hours
+ * with Mon–Fri 08:00–17:00 and published them as fact on 25 of 35 sites, with
+ * the lint rule meant to catch it unable to fire. A day with no times is not
+ * emitted; a day marked closed is emitted as closed, which is a real fact
+ * somebody entered.
+ */
+function openingHours(hours?: DayHours[]): Node[] {
+  if (!hours?.length) return [];
+  const out: Node[] = [];
+  for (const h of hours) {
+    if (!h?.day) continue;
+    const dayOfWeek = `https://schema.org/${h.day[0].toUpperCase()}${h.day.slice(1).toLowerCase()}`;
+    if (h.closed) {
+      out.push({ "@type": "OpeningHoursSpecification", dayOfWeek, opens: "00:00", closes: "00:00" });
+    } else if (h.opens && h.closes) {
+      out.push({ "@type": "OpeningHoursSpecification", dayOfWeek, opens: h.opens, closes: h.closes });
+    }
+  }
+  return out;
+}
+
+function postalAddress(f: BusinessFacts): Node | undefined {
+  const a = clean({
+    "@type": "PostalAddress",
+    streetAddress: [f.streetAddress, f.addressLine2].filter(Boolean).join(", ") || undefined,
+    addressLocality: f.addressLocality,
+    addressRegion: f.addressRegion,
+    postalCode: f.postalCode,
+    addressCountry: f.addressCountry ?? "US",
+  });
+  // A PostalAddress carrying only a country says nothing.
+  return Object.keys(a).length > 2 ? a : undefined;
+}
+
+/** Profiles that are live AND have a URL. sameAs is corroboration; a profile
+ *  nobody can open corroborates nothing. */
+function sameAsFor(profiles: readonly { status: string; profileUrl?: string }[]): string[] {
+  return set(
+    profiles.filter((p) => p.status === "live" && p.profileUrl?.trim()).map((p) => p.profileUrl!.trim()),
+    (u) => u.toLowerCase(),
+  );
+}
+
+/**
+ * The owner, emitted only when there is something to corroborate them with.
+ *
+ * A Person node of text fields alone is an assertion nothing supports, and the
+ * audit found exactly that on 7 of 9 sites that had one. An image, a bio or a
+ * profile link makes it a claim a reader can check.
+ *
+ * `employee` is never emitted from an owner: doing so told Google the business
+ * has exactly one employee, on 9 of 10 sites that had an owner recorded.
+ */
+function personNode(owner: OwnerIdentity | undefined, id: string, sameAs: string[]): Node | undefined {
+  if (!owner) return undefined;
+  const name = owner.displayName?.trim() || [owner.firstName, owner.lastName].filter(Boolean).join(" ").trim();
+  if (!name) return undefined;
+  const anchored = !!(owner.imageUrl || sameAs.length > 0 || owner.bio);
+  if (!anchored) return undefined;
+  return clean({
+    "@type": "Person",
+    "@id": id,
+    name,
+    jobTitle: owner.roleLabel || (owner.role && owner.role !== "other" ? owner.role : undefined),
+    description: owner.bio,
+    image: owner.imageUrl,
+    sameAs: sameAs.length ? sameAs : undefined,
+    // gender is deliberately absent. It is recorded as a private note about a
+    // named third party and is not this app's to publish.
+  });
+}
+
+interface Ctx {
+  origin: string;
+  facts: BusinessFacts;
+  owner?: OwnerIdentity;
+  businessId: string;
+  websiteId: string;
+  ownerId: string;
+  ownerNode?: Node;
+  businessName: string;
+  places: Map<string, PlaceRef>;
+  brands: Map<string, Brand>;
+  inventory: Set<string>;
+  gaps: Set<string>;
+}
+
+/**
+ * The business. ONE function, no per-page parameter, called once per site.
+ *
+ * That signature is the invariant: there is no way to build a business node
+ * that knows which page it is on, so there is no way for two pages to disagree
+ * about it.
+ */
+function businessNode(ctx: Ctx, sameAs: string[], areaServed: Node[], knowsAbout: string[]): Node {
+  const f = ctx.facts;
+  const address = postalAddress(f);
+  const type = businessType(f);
+
+  if (!address) ctx.gaps.add("No address — emitted as Organization, which cannot win a Local Business result.");
+  if (!type) ctx.gaps.add("Business type not set — the markup cannot say what kind of business this is.");
+  if (!f.telephone) ctx.gaps.add("No phone number.");
+  if (!f.hours?.length) ctx.gaps.add("No opening hours recorded — none will be published.");
+  if (!f.logoUrl && !f.imageUrls?.length) ctx.gaps.add("No logo or photo.");
+
+  return clean({
+    // Without an address this is NOT a LocalBusiness. Google requires one, and
+    // emitting a LocalBusiness without it — 25 of 35 sites did — produces
+    // markup that cannot do the job it exists for. Organization is the honest
+    // type for a business whose address nobody has recorded.
+    "@type": address ? (type ?? "LocalBusiness") : "Organization",
+    "@id": ctx.businessId,
+    name: ctx.businessName,
+    legalName: f.legalName,
+    alternateName: set(f.alternateNames ?? [], (s) => s.trim().toLowerCase()),
+    description: f.description,
+    url: ctx.origin + "/",
+    telephone: f.telephone,
+    email: f.email,
+    priceRange: f.priceRange,
+    logo: f.logoUrl,
+    image: set(f.imageUrls ?? [], (s) => s.toLowerCase()),
+    address,
+    geo:
+      address && f.latitude !== undefined && f.longitude !== undefined
+        ? { "@type": "GeoCoordinates", latitude: f.latitude, longitude: f.longitude }
+        : undefined,
+    hasMap: f.hasMap,
+    openingHoursSpecification: openingHours(f.hours),
+    sameAs: sameAs.length ? sameAs : undefined,
+    // Expertise that is NOT already a sellable service — the brands they are
+    // certified in. The old generator filled this with a verbatim copy of the
+    // service catalogue, which said the same thing twice.
+    knowsAbout: knowsAbout.length ? knowsAbout : undefined,
+    areaServed: areaServed.length ? areaServed : undefined,
+    [ctx.owner?.role === "founder" ? "founder" : "owner"]: ctx.ownerNode ? { "@id": ctx.ownerId } : undefined,
+  });
+}
+
+/** A resolved place, as a node. Unresolved places never reach here. */
+function placeNode(p: PlaceRef): Node {
+  return clean({
+    "@type": "City",
+    "@id": placeSchemaId(p),
+    name: p.name,
+    // The county, only when the city sits in exactly one — a city spanning four
+    // has no single containing county and naming one would be a claim nobody
+    // made. The state is still true and carries the geography.
+    containedInPlace: p.containedIn
+      ? { "@type": "AdministrativeArea", name: `${p.containedIn}, ${p.region}` }
+      : p.region
+        ? { "@type": "AdministrativeArea", name: p.region }
+        : undefined,
+    geo:
+      p.latitude !== undefined && p.longitude !== undefined
+        ? { "@type": "GeoCoordinates", latitude: p.latitude, longitude: p.longitude }
+        : undefined,
+    sameAs: placeSameAs(p),
+  });
+}
+
+function webPageNode(ctx: Ctx, url: string, name: string, extra: Node = {}): Node {
+  return clean({
+    "@type": "WebPage",
+    "@id": `${url}#webpage`,
+    url,
+    name,
+    isPartOf: { "@id": ctx.websiteId },
+    about: { "@id": ctx.businessId },
+    ...extra,
+  });
+}
+
+/**
+ * Breadcrumbs built from pages that EXIST.
+ *
+ * Every ancestor is checked against the inventory, and an ancestor that is not
+ * a real page is dropped rather than linked. The old generator concatenated a
+ * base with a guessed folder and shipped 264 crumbs to URLs that 404 by
+ * construction, including a /blog/ index that was never there.
+ */
+function breadcrumb(ctx: Ctx, url: string, name: string): Node | undefined {
+  let path: string[];
+  try {
+    path = new URL(url).pathname.split("/").filter(Boolean);
+  } catch {
+    return undefined;
+  }
+  if (path.length === 0) return undefined;
+
+  const items: Node[] = [{ "@type": "ListItem", position: 1, name: "Home", item: ctx.origin + "/" }];
+  let acc = ctx.origin;
+  for (let i = 0; i < path.length - 1; i++) {
+    acc += "/" + path[i];
+    const candidate = acc + "/";
+    const key = keysForUrl(candidate)?.urlKey;
+    if (!key || !ctx.inventory.has(key)) continue; // not a page — do not link it
+    items.push({
+      "@type": "ListItem",
+      position: items.length + 1,
+      name: path[i].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+      item: candidate,
+    });
+  }
+  // The leaf is named for its OWN path segment, not for the entity the page is
+  // about. On /locations/carolina-beach/window-tinting/ the city is already the
+  // step above, and naming the leaf after it too gives one trail two identically
+  // labelled steps. A crumb label is navigation text, not an entity's name.
+  const leaf = path[path.length - 1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  items.push({ "@type": "ListItem", position: items.length + 1, name: leaf || name, item: url });
+  if (items.length < 2) return undefined;
+  return { "@type": "BreadcrumbList", "@id": `${url}#breadcrumb`, itemListElement: items };
+}
+
+/** A service's offers — only tiers whose price actually parsed. */
+function offersFor(svc: ServicePage): Node[] {
+  const out: Node[] = [];
+  for (const t of svc.tiers ?? []) {
+    const parsed = parsePrice(t.price ?? "");
+    const fields = offerFields(parsed);
+    if (!fields) continue; // no price → no Offer, rather than an empty one
+    out.push(
+      clean({
+        "@type": "Offer",
+        name: t.name || undefined,
+        ...fields,
+        warranty: undefined,
+        description: t.warranty ? `Warranty: ${t.warranty}` : undefined,
+      }),
+    );
+  }
+  return out;
+}
+
+// --- assembly ----------------------------------------------------------------
+
+/**
+ * Generate every block for one client.
+ *
+ * Only CONFIRMED page kinds are built. An unconfirmed kind is this app's guess,
+ * and publishing markup chosen by a guess is the habit the whole rebuild exists
+ * to remove — so an unconfirmed page is reported as a gap, not quietly skipped
+ * and not quietly used.
+ */
+export async function generateForProject(projectId: string): Promise<GenerateResult> {
+  const empty = (code: RefusalCode, message: string): GenerateResult => ({
+    ok: false,
+    refusal: { code, message },
+    blocks: [],
+    findings: [],
+    gaps: [],
+  });
+
+  const project = await db.project.get(projectId);
+  const facts: BusinessFacts = project?.business ?? {};
+  const origin = originOf(facts.website ?? "") ?? originOf(`https://${project?.client ?? ""}`);
+  if (!origin) {
+    return empty("NO_SITE_URL", "This client has no website recorded. Set it on the Client tab — nothing can be generated without knowing where it goes.");
+  }
+
+  const businessName = (facts.gmbName || facts.legalName || project?.name || "").trim();
+  if (!businessName) {
+    return empty("NO_BUSINESS_NAME", "This client has no business name. Set the GMB name on the Client tab.");
+  }
+
+  const pages = await db.sitePage.where("projectId").equals(projectId).toArray();
+  if (pages.length === 0) {
+    return empty("NO_PAGES", "No pages discovered yet. Crawl the site first — the markup is built from the pages it actually has.");
+  }
+  const confirmed = pages.filter((p) => p.kind && p.kindConfirmed);
+  if (confirmed.length === 0) {
+    return empty(
+      "NO_CLASSIFIED_PAGES",
+      `${pages.length} page(s) found, but none has a confirmed kind. Confirm them above — a guessed kind is not something to publish markup from.`,
+    );
+  }
+
+  const [profiles, services, allPlaces, allBrands] = await Promise.all([
+    db.profileEntry.where("projectId").equals(projectId).toArray(),
+    db.servicePage.where("projectId").equals(projectId).toArray(),
+    db.placeRef.toArray(),
+    db.brand.toArray(),
+  ]);
+
+  // Only places this client actually serves, and only ones that resolved.
+  const { written } = await placesForProject(projectId);
+  const wanted = new Set(written.map((w) => placeIdOf(w)));
+  const places = new Map(
+    allPlaces.filter((p) => wanted.has(p.id) && p.qid).map((p) => [p.id, p]),
+  );
+
+  const ctx: Ctx = {
+    origin,
+    facts,
+    owner: project?.owner,
+    businessId: `${origin}/#business`,
+    websiteId: `${origin}/#website`,
+    ownerId: `${origin}/#owner`,
+    businessName,
+    places,
+    brands: new Map(allBrands.map((b) => [b.id, b])),
+    inventory: new Set(pages.map((p) => p.urlKey)),
+    gaps: new Set(),
+  };
+
+  const businessSameAs = sameAsFor(profiles.filter((p) => p.belongsTo === "business"));
+  const ownerSameAs = sameAsFor(profiles.filter((p) => p.belongsTo === "owner"));
+  ctx.ownerNode = personNode(project?.owner, ctx.ownerId, ownerSameAs);
+
+  if (businessSameAs.length === 0) ctx.gaps.add("No live business profiles — sameAs will be empty.");
+  if (wanted.size > places.size) {
+    ctx.gaps.add(`${wanted.size - places.size} service area(s) are not resolved to a real place and will not be published.`);
+  }
+
+  const areaNodes = [...places.values()].map((p) => ({ "@id": placeSchemaId(p)! }));
+  // Brands the client is certified in — expertise, not a repeat of the catalogue.
+  const brandNames = set(
+    services.flatMap((s) => s.brands ?? []),
+    (b) => brandId(b),
+  );
+  const knowsAbout = brandNames;
+
+  const business = businessNode(ctx, businessSameAs, areaNodes, knowsAbout);
+  const website: Node = clean({
+    "@type": "WebSite",
+    "@id": ctx.websiteId,
+    url: origin + "/",
+    name: businessName,
+    publisher: { "@id": ctx.businessId },
+    inLanguage: "en-US",
+  });
+
+  const blocks: GeneratedBlock[] = [];
+  const svcByKey = new Map(services.filter((s) => s.urlKey).map((s) => [s.urlKey!, s]));
+
+  for (const page of confirmed) {
+    const node = blockFor(ctx, page, {
+      business,
+      website,
+      services,
+      svcByKey,
+      confirmed,
+      unresolvedCount: wanted.size - places.size,
+      hasLocIndex: confirmed.some((p) => p.kind === "locindex"),
+    });
+    if (!node) continue;
+    blocks.push({
+      page: page.url,
+      kind: page.kind!,
+      filename: filenameFor(page.url, origin),
+      node,
+    });
+  }
+
+  const unconfirmed = pages.length - confirmed.length;
+  if (unconfirmed > 0) ctx.gaps.add(`${unconfirmed} page(s) still have an unconfirmed kind and were not built.`);
+
+  const findings = validateSite(
+    blocks.map((b) => ({ page: b.page, doc: b.node })),
+    { inventory: ctx.inventory, origin, urlKey: (u) => keysForUrl(u)?.urlKey },
+  );
+
+  return { ok: summarize(findings).errors === 0, blocks, findings, gaps: [...ctx.gaps] };
+}
+
+function blockFor(
+  ctx: Ctx,
+  page: SitePage,
+  data: {
+    business: Node;
+    website: Node;
+    services: ServicePage[];
+    svcByKey: Map<string, ServicePage>;
+    confirmed: SitePage[];
+    unresolvedCount: number;
+    hasLocIndex: boolean;
+  },
+): Node | undefined {
+  const url = page.url;
+  const graph: Node[] = [];
+  const kind = page.kind!;
+  const name = ctx.businessName;
+
+  // The business is DEFINED on the home page and REFERENCED everywhere else.
+  const businessRef = { "@id": ctx.businessId };
+
+  switch (kind) {
+    case "home": {
+      graph.push(data.business, data.website);
+      if (ctx.ownerNode) graph.push(ctx.ownerNode);
+      // Cities are DESCRIBED in exactly one place site-wide — the locations
+      // index when the site has one, the home page when it does not. Everywhere
+      // else references them by @id, which is a Wikidata URI and so resolves
+      // globally with or without a local description. Emitting the full node on
+      // every page that mentions a city is the same duplication this generator
+      // was written to remove, and the validator caught it doing exactly that.
+      if (!data.hasLocIndex) for (const p of ctx.places.values()) graph.push(placeNode(p));
+      graph.push(webPageNode(ctx, url, name));
+      break;
+    }
+
+    case "service": {
+      const svc = data.svcByKey.get(page.urlKey);
+      const crumb = breadcrumb(ctx, url, svc?.name ?? "Service");
+      if (svc) {
+        const offers = offersFor(svc);
+        const brands = set(svc.brands ?? [], (b) => brandId(b))
+          .map((b) => ctx.brands.get(brandId(b)))
+          .filter((b): b is Brand => !!b);
+        graph.push(
+          clean({
+            "@type": "Service",
+            "@id": `${url}#service`,
+            name: svc.name,
+            url,
+            provider: businessRef,
+            // areaServed is NOT repeated here. The provider link already carries
+            // it, and copying the business's whole area list onto every service
+            // was 9 clients' worth of duplication in the old output.
+            brand: brands.length
+              ? brands.map((b) => clean({ "@type": "Brand", name: b.name, url: b.url, sameAs: brandSameAs(b) }))
+              : undefined,
+            offers: offers.length === 1 ? offers[0] : offers.length > 1 ? offers : undefined,
+          }),
+        );
+      } else {
+        ctx.gaps.add(`No service is mapped to ${new URL(url).pathname} — only a WebPage was built for it.`);
+      }
+      graph.push(webPageNode(ctx, url, svc?.name ?? name));
+      if (crumb) graph.push(crumb);
+      break;
+    }
+
+    case "serviceshub": {
+      const listed = data.services.filter((s) => s.urlKey && ctx.inventory.has(s.urlKey));
+      if (listed.length > 0) {
+        graph.push({
+          "@type": "ItemList",
+          "@id": `${url}#services`,
+          itemListElement: listed.map((s, i) => ({
+            "@type": "ListItem",
+            position: i + 1,
+            name: s.name,
+            item: s.url,
+          })),
+        });
+      }
+      graph.push(webPageNode(ctx, url, "Services"));
+      const crumb = breadcrumb(ctx, url, "Services");
+      if (crumb) graph.push(crumb);
+      break;
+    }
+
+    case "location": {
+      // Which city this page is for, by matching the inventory path against the
+      // resolved places — never by reading a name out of the slug.
+      const place = cityForPage(ctx, page);
+      if (!place) {
+        ctx.gaps.add(`No resolved city for ${new URL(url).pathname} — it gets no areaServed.`);
+      }
+      graph.push(
+        clean({
+          "@type": "Service",
+          "@id": `${url}#service`,
+          name: place ? `${name} — ${place.name}` : name,
+          url,
+          provider: businessRef,
+          areaServed: place ? { "@id": placeSchemaId(place)! } : undefined,
+        }),
+      );
+      graph.push(webPageNode(ctx, url, place ? place.name : name));
+      const crumb = breadcrumb(ctx, url, place?.name ?? "Location");
+      if (crumb) graph.push(crumb);
+      break;
+    }
+
+    case "locindex": {
+      // One row per PLACE, not per page. The old generator mapped location pages
+      // straight to rows, so a site with /locations/<city>/<service>/ listed the
+      // same city once per service — Denver five times in twenty rows.
+      const rows = [...ctx.places.values()];
+      if (rows.length > 0) {
+        graph.push({
+          "@type": "ItemList",
+          "@id": `${url}#locations`,
+          itemListElement: rows.map((p, i) => ({
+            "@type": "ListItem",
+            position: i + 1,
+            name: p.name,
+            item: { "@id": placeSchemaId(p)! },
+          })),
+        });
+        for (const p of rows) graph.push(placeNode(p));
+      }
+      graph.push(webPageNode(ctx, url, "Service areas"));
+      break;
+    }
+
+    case "about": {
+      graph.push(webPageNode(ctx, url, `About ${name}`, { "@type": "AboutPage" }));
+      if (ctx.ownerNode) graph.push(ctx.ownerNode);
+      const crumb = breadcrumb(ctx, url, "About");
+      if (crumb) graph.push(crumb);
+      break;
+    }
+
+    case "contact": {
+      graph.push(webPageNode(ctx, url, `Contact ${name}`, { "@type": "ContactPage" }));
+      const crumb = breadcrumb(ctx, url, "Contact");
+      if (crumb) graph.push(crumb);
+      break;
+    }
+
+    case "blog": {
+      graph.push(
+        clean({
+          "@type": "Blog",
+          "@id": `${url}#blog`,
+          url,
+          name: `${name} Blog`,
+          publisher: businessRef,
+        }),
+      );
+      graph.push(webPageNode(ctx, url, "Blog"));
+      break;
+    }
+
+    case "blogpost": {
+      // No BlogPosting. It needs datePublished, and the only date available is
+      // the sitemap's lastmod, which is when the file changed and not when the
+      // article was published — the old generator used it anyway on 32 clients
+      // and contradicted the date the live page itself shows. A date is a fact;
+      // until one is read from the page, this emits a WebPage and says so.
+      ctx.gaps.add("Blog posts get a WebPage only: no publication date is recorded, and a date must not be invented.");
+      graph.push(webPageNode(ctx, url, name));
+      const crumb = breadcrumb(ctx, url, "Post");
+      if (crumb) graph.push(crumb);
+      break;
+    }
+
+    default:
+      // faq, gallery, reviews, legal, forms, resource, custom, other — no
+      // markup is generated from facts this app does not hold. An FAQPage in
+      // particular must match visible questions on the page, and inventing them
+      // would be a guideline violation, not merely a wrong answer.
+      return undefined;
+  }
+
+  return { "@context": "https://schema.org", "@graph": graph.map(clean) };
+}
+
+/**
+ * The city a location page is about.
+ *
+ * Matched from the page's own path segment against the RESOLVED places, so the
+ * slug only ever asks a question the place list answers. A slug that matches
+ * nothing yields nothing — which is how "Window Tinting" stops being a town.
+ */
+function cityForPage(ctx: Ctx, page: SitePage): PlaceRef | undefined {
+  let segs: string[];
+  try {
+    segs = new URL(page.url).pathname.split("/").filter(Boolean);
+  } catch {
+    return undefined;
+  }
+  const loose = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  for (const seg of segs) {
+    const want = loose(seg);
+    for (const p of ctx.places.values()) {
+      if (loose(p.name) === want || loose(`${p.name}${p.region}`) === want) return p;
+      // "keller-tx" against "Keller" in Texas.
+      const abbrev = want.replace(/[a-z]{2}$/, "");
+      if (abbrev && loose(p.name) === abbrev) return p;
+    }
+  }
+  return undefined;
+}

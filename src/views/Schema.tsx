@@ -35,6 +35,7 @@ import { PAGE_KIND_LABEL, type PageKind } from "@/lib/schema/pageKinds";
 import { resolveProjectPlaces, choosePlace, placesForProject, notePlaces, type PlaceRef } from "@/lib/schema/places";
 import { MapPin, ShieldCheck } from "lucide-react";
 import { auditLiveSchema, type AuditReport } from "@/lib/schema/liveAudit";
+import { GeneratePanel } from "@/views/schema/GeneratePanel";
 
 const fmtInt = (n: number) => n.toLocaleString();
 
@@ -300,6 +301,8 @@ export function Schema() {
           </div>
 
           <PlacesPanel places={places} busy={busy} onResolve={() => void resolvePlaces()} />
+
+          <GeneratePanel projectId={projectId} busy={busy} />
 
           <LiveAuditPanel report={report} busy={busy} onRun={() => void auditLive()} />
 
