@@ -18,6 +18,8 @@
 // dropped (http and https are one link), a leading "www." is stripped, the
 // fragment is dropped, tracking params are removed and the rest are sorted.
 
+import zlib from "node:zlib";
+
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
 
 const TRACKING_PREFIXES = ["utm_", "_hs", "mc_", "pk_", "mtm_"];
@@ -512,4 +514,271 @@ async function traceOne(item, cfg, gate) {
   return out;
 }
 
-export const __test = { scanLinks, extractMetaRobots, extractCanonical, parseRobots, isDisallowed, traceOne };
+
+// --- sitemap discovery ------------------------------------------------------
+//
+// Finding every page on a client's site, so the rest of RankLens has something
+// to attach facts to. Discovery only: this reads robots.txt and the sitemaps it
+// points at, and does NOT fetch the pages themselves. That distinction is the
+// whole safety story — a sitemap crawl is a handful of XML fetches with a known
+// end, while a page crawl is unbounded work on a host that runs the app server
+// in the same process.
+//
+// Sitemaps are read with the same tolerant regex approach as the HTML scanner
+// above, for the same reason: zero dependencies. Well-formed XML is not assumed
+// anywhere — plenty of generators emit sitemaps a strict parser would reject,
+// and a strict parser failing means the operator sees nothing at all.
+
+/**
+ * Sitemap: lines from robots.txt.
+ *
+ * Deliberately separate from parseRobots rather than an extra field on it: that
+ * function feeds the live-check's Allow/Disallow decisions, and changing its
+ * return shape to carry something only the crawler wants would put proven code
+ * at risk for no gain.
+ */
+function sitemapsFromRobots(txt) {
+  const out = [];
+  for (let line of String(txt).split(/\r?\n/)) {
+    line = line.replace(/#.*$/, "").trim();
+    const m = /^sitemap\s*:\s*(\S+)/i.exec(line);
+    if (m) out.push(m[1]);
+  }
+  return out;
+}
+
+/** The five XML entities, plus numeric escapes. &amp; is last or it re-escapes. */
+function decodeXmlEntities(s) {
+  return String(s)
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+    .replace(/&amp;/g, "&");
+}
+
+/**
+ * Read a sitemap or a sitemap index.
+ *
+ * <loc> is matched inside its own <url>/<sitemap> block so a <lastmod> can only
+ * ever pair with the URL it actually belongs to. If no blocks are recognised —
+ * a generator using an odd namespace prefix, say — every bare <loc> is taken
+ * instead, because a list of URLs with no dates still answers the question.
+ */
+function parseSitemap(xml) {
+  const isIndex = /<sitemapindex[\s>]/i.test(xml);
+  const blockRe = isIndex ? /<sitemap[\s>][\s\S]*?<\/sitemap\s*>/gi : /<url[\s>][\s\S]*?<\/url\s*>/gi;
+  const entries = [];
+  let m;
+  while ((m = blockRe.exec(xml)) !== null) {
+    const loc = /<loc>\s*([\s\S]*?)\s*<\/loc\s*>/i.exec(m[0]);
+    if (!loc) continue;
+    const lastmod = /<lastmod>\s*([\s\S]*?)\s*<\/lastmod\s*>/i.exec(m[0]);
+    entries.push({ loc: decodeXmlEntities(loc[1].trim()), lastmod: lastmod ? lastmod[1].trim() : undefined });
+  }
+  if (entries.length === 0) {
+    const locRe = /<loc>\s*([\s\S]*?)\s*<\/loc\s*>/gi;
+    let l;
+    while ((l = locRe.exec(xml)) !== null) entries.push({ loc: decodeXmlEntities(l[1].trim()) });
+  }
+  return { isIndex, entries };
+}
+
+/**
+ * Fetch one sitemap as text, gunzipping when the body is gzip.
+ *
+ * The decision is made on the gzip magic number, not on the URL ending in .gz
+ * and not on Content-Encoding: fetch() already undoes transport-level gzip, so
+ * the only case left is a body that IS a .gz file, and its first two bytes are
+ * the only thing that reliably says so.
+ */
+async function fetchSitemapText(url, cfg, gate) {
+  await gate(url.host);
+  let resp;
+  try {
+    resp = await fetchWithTimeout(
+      url.href,
+      { redirect: "follow", headers: { "user-agent": cfg.userAgent, accept: "application/xml,text/xml,*/*" } },
+      cfg.timeoutMs,
+    );
+  } catch (e) {
+    return { status: 0, text: null, error: String(e?.message || e) };
+  }
+  if (!resp.ok) return { status: resp.status, text: null, error: `HTTP ${resp.status}` };
+  let buf;
+  try {
+    buf = Buffer.from(await resp.arrayBuffer());
+  } catch (e) {
+    return { status: resp.status, text: null, error: String(e?.message || e) };
+  }
+  if (buf.length > cfg.maxBytes) return { status: resp.status, text: null, error: `Sitemap over ${cfg.maxBytes} bytes` };
+  if (buf[0] === 0x1f && buf[1] === 0x8b) {
+    try {
+      buf = zlib.gunzipSync(buf);
+    } catch (e) {
+      return { status: resp.status, text: null, error: "Could not gunzip: " + String(e?.message || e) };
+    }
+  }
+  return { status: resp.status, text: buf.toString("utf8") };
+}
+
+/** Same site as the root, treating www and the bare host as one. */
+function sameSite(host, rootHost) {
+  const a = String(host).toLowerCase().replace(/^www\./, "");
+  const b = String(rootHost).toLowerCase().replace(/^www\./, "");
+  return a === b;
+}
+
+/** Tried in order when robots.txt names no sitemap. Covers WordPress, Yoast,
+ *  Rank Math, Webflow, Wix, Squarespace and Duda between them. */
+const SITEMAP_GUESSES = [
+  "/sitemap.xml",
+  "/sitemap_index.xml",
+  "/sitemap-index.xml",
+  "/wp-sitemap.xml",
+  "/sitemap/sitemap.xml",
+  "/page-sitemap.xml",
+];
+
+async function discoverOne(item, cfg, gate) {
+  const root = toFetchUrl(item.pageUrl);
+  const out = {
+    id: item.id,
+    site: root ? root.origin : item.pageUrl,
+    pages: [],
+    sitemaps: [],
+    robotsSitemaps: 0,
+    offSite: 0,
+    truncated: false,
+    checkedAt: Date.now(),
+  };
+  if (!root) {
+    out.error = "Not a URL we can fetch";
+    return out;
+  }
+
+  const seenSitemap = new Set();
+  const seenPage = new Set();
+  let fetched = 0;
+
+  // A plain queue rather than runPool: a sitemap index pushes more work as it is
+  // read, and runPool iterates a fixed array. It is one host either way, so the
+  // per-host gate would serialise these regardless.
+  const drain = async (queue, quiet404) => {
+    while (queue.length > 0) {
+      if (fetched >= cfg.maxSitemaps) {
+        out.truncated = true;
+        return;
+      }
+      const { url, depth } = queue.shift();
+      const key = normalizeUrl(url.href);
+      if (!key || seenSitemap.has(key)) continue;
+      seenSitemap.add(key);
+      fetched++;
+
+      const got = await fetchSitemapText(url, cfg, gate);
+      const record = { url: url.href, status: got.status, urls: 0, index: false };
+      if (!got.text) {
+        // A guessed path that 404s is the normal case, not a failure to report.
+        if (!(quiet404 && got.status === 404)) record.error = got.error;
+        out.sitemaps.push(record);
+        continue;
+      }
+      const { isIndex, entries } = parseSitemap(got.text);
+      record.index = isIndex;
+      if (isIndex) {
+        if (depth < cfg.maxDepth) {
+          for (const e of entries) {
+            const f = toFetchUrl(e.loc, url.href);
+            if (f) queue.push({ url: f, depth: depth + 1 });
+          }
+        }
+        record.urls = entries.length;
+        out.sitemaps.push(record);
+        continue;
+      }
+      for (const e of entries) {
+        const f = toFetchUrl(e.loc, url.href);
+        if (!f) continue;
+        if (!sameSite(f.host, root.host)) {
+          out.offSite++;
+          continue;
+        }
+        const pk = normalizeUrl(f.href);
+        if (!pk || seenPage.has(pk)) continue;
+        if (out.pages.length >= cfg.maxUrls) {
+          out.truncated = true;
+          break;
+        }
+        seenPage.add(pk);
+        out.pages.push({ url: f.href, urlKey: pk, lastmod: e.lastmod, sitemap: url.href });
+        record.urls++;
+      }
+      out.sitemaps.push(record);
+      if (out.truncated) return;
+    }
+  };
+
+  // robots.txt first: a Sitemap: directive is the site telling us where its index
+  // really lives, which beats guessing at paths.
+  const fromRobots = [];
+  const robots = await fetchSitemapText(new URL("/robots.txt", root.origin), cfg, gate);
+  if (robots.text) {
+    for (const u of sitemapsFromRobots(robots.text)) {
+      const f = toFetchUrl(u, root.origin);
+      if (f) fromRobots.push({ url: f, depth: 0 });
+    }
+    out.robotsSitemaps = fromRobots.length;
+  }
+  if (fromRobots.length > 0) await drain(fromRobots, false);
+
+  // Falling back to the guesses even when robots.txt DID name sitemaps, because
+  // it can name dead ones: Rank Math writes Sitemap: lines on install and they
+  // keep pointing at a host or a path that later stops serving them. Trusting
+  // robots.txt over the evidence would report a site as having no pages while
+  // its sitemap sits at the very next path we would have tried.
+  if (out.pages.length === 0 && !out.truncated) {
+    await drain(SITEMAP_GUESSES.map((g) => ({ url: new URL(g, root.origin), depth: 0 })), true);
+  }
+
+  if (out.pages.length === 0 && !out.error) {
+    out.error =
+      out.robotsSitemaps > 0
+        ? `robots.txt named ${out.robotsSitemaps} sitemap(s), but none of them served a page on this site — and nor did ${SITEMAP_GUESSES.length} common paths.`
+        : `No sitemap found. Checked robots.txt and ${SITEMAP_GUESSES.length} common paths.`;
+  }
+  return out;
+}
+
+/**
+ * Discover every page a site lists in its sitemaps.
+ *
+ * Sites run one at a time rather than through runPool. In practice a run is one
+ * site, and the work per site is already serialised by the per-host gate, so a
+ * pool would buy nothing and would make the caps harder to reason about.
+ */
+export async function discoverSitePages(items, settings = {}, onResult) {
+  const cfg = {
+    perHostDelayMs: clampInt(settings.perHostDelayMs, 300, 0, 60000),
+    timeoutMs: clampInt(settings.timeoutMs, 20000, 1000, 120000),
+    maxSitemaps: clampInt(settings.maxSitemaps, 50, 1, 500),
+    maxUrls: clampInt(settings.maxUrls, 5000, 1, 50000),
+    maxDepth: clampInt(settings.maxDepth, 3, 1, 5),
+    maxBytes: clampInt(settings.maxBytes, 20 * 1024 * 1024, 1024, 64 * 1024 * 1024),
+    userAgent: typeof settings.userAgent === "string" && settings.userAgent ? settings.userAgent : "RankLensBot/1.0",
+  };
+  const gate = makeHostGate(cfg.perHostDelayMs);
+  for (const item of items) {
+    let result;
+    try {
+      result = await discoverOne(item, cfg, gate);
+    } catch (e) {
+      result = { id: item.id, site: item.pageUrl, pages: [], sitemaps: [], checkedAt: Date.now(), error: String(e?.message || e) };
+    }
+    if (onResult) onResult(result);
+  }
+}
+
+export const __test = { scanLinks, extractMetaRobots, extractCanonical, parseRobots, isDisallowed, traceOne, parseSitemap, sitemapsFromRobots, decodeXmlEntities, sameSite, discoverOne };

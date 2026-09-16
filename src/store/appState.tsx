@@ -6,6 +6,7 @@ import { deleteProjectData } from "@/lib/projects";
 export type ViewKey =
   | "today"
   | "client"
+  | "schema"
   | "keywords"
   | "pages"
   | "local"

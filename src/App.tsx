@@ -15,6 +15,7 @@ const TodaysFocus = React.lazy(() => import("@/views/TodaysFocus").then((m) => (
 const Keywords = React.lazy(() => import("@/views/Keywords").then((m) => ({ default: m.Keywords })));
 const Pages = React.lazy(() => import("@/views/Pages").then((m) => ({ default: m.Pages })));
 const Client = React.lazy(() => import("@/views/Client").then((m) => ({ default: m.Client })));
+const Schema = React.lazy(() => import("@/views/Schema").then((m) => ({ default: m.Schema })));
 const Locations = React.lazy(() => import("@/views/Locations").then((m) => ({ default: m.Locations })));
 const GamePlan = React.lazy(() => import("@/views/GamePlan").then((m) => ({ default: m.GamePlan })));
 const Backlinks = React.lazy(() => import("@/views/Backlinks").then((m) => ({ default: m.Backlinks })));
@@ -104,6 +105,7 @@ export default function App() {
               {view === "keywords" && <Keywords />}
               {view === "pages" && <Pages />}
               {view === "client" && <Client />}
+              {view === "schema" && <Schema />}
               {view === "local" && <Locations />}
               {view === "backlinks" && <Backlinks />}
               {view === "serp" && <SerpTracker />}

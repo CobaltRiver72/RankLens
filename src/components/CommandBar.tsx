@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Command } from "cmdk";
 import { useLiveQuery } from "dexie-react-hooks";
-import { LayoutDashboard, Search, FileText, ListChecks, Link2, Upload, Store, Radar } from "lucide-react";
+import { LayoutDashboard, Search, FileText, ListChecks, Link2, Upload, Store, Radar, Braces } from "lucide-react";
 import { db } from "@/lib/db";
 import { rankStrings } from "@/lib/engine/search";
 import { pageSearchText } from "@/lib/utils";
@@ -11,6 +11,7 @@ import { PositionBadge } from "@/components/PositionBadge";
 
 const VIEWS: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "today", label: "Today's Focus", icon: LayoutDashboard },
+  { key: "schema", label: "Schema", icon: Braces },
   { key: "keywords", label: "Keywords", icon: Search },
   { key: "pages", label: "Pages", icon: FileText },
   { key: "backlinks", label: "Backlinks", icon: Link2 },

@@ -21,6 +21,7 @@ import type { DomainPrimary } from "@/lib/backlinks/primaryLink";
 import type { RedirectResult } from "@/lib/backlinks/redirects";
 import type { ProfileEntry } from "@/lib/client/profiles";
 import type { ServicePage } from "@/lib/client/services";
+import type { SitePage } from "@/lib/schema/sitePages";
 import type { BusinessFacts, OwnerIdentity } from "@/lib/client/types";
 
 // Re-export the backlink record types so consumers can import them from either
@@ -270,6 +271,9 @@ export class RankLensDB extends Dexie {
   redirectResult!: EntityTable<RedirectResult, "id">;
   profileEntry!: EntityTable<ProfileEntry, "id">;
   servicePage!: EntityTable<ServicePage, "id">;
+  // The client's own pages (v19), from their sitemap — as distinct from pageRow,
+  // which holds only the pages GSC saw traffic on.
+  sitePage!: EntityTable<SitePage, "id">;
 
   constructor() {
     super("ranklens");
@@ -470,6 +474,20 @@ export class RankLensDB extends Dexie {
     // about a service is read one project at a time.
     this.version(18).stores({
       servicePage: "id, projectId, urlKey, [projectId+name]",
+    });
+
+    // v19 — the site's own page inventory, discovered from its sitemap. Per
+    // PROJECT and keyed `${projectId}|${urlKey}`, so re-crawling a client
+    // corrects its rows instead of stacking a second copy of every page.
+    //
+    // Two indexes and no more: the view lists one client at a time (projectId),
+    // and the joins that matter — against a backlink's targetUrlKey or a
+    // service's urlKey — are done in memory over rows useLiveQuery already
+    // holds. urlKey is indexed anyway because it is the one lookup that will be
+    // asked ACROSS clients, when a page turns out to belong to somebody else's
+    // site after a domain moves.
+    this.version(19).stores({
+      sitePage: "id, projectId, urlKey",
     });
   }
 }

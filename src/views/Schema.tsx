@@ -1,0 +1,312 @@
+// ---------------------------------------------------------------------------
+// Schema — first step: find out what pages the client actually has.
+//
+// Markup comes later and deliberately. Schema is only as good as the facts
+// underneath it, and the fact missing from RankLens until now was the simplest
+// one: the list of pages. GSC knows the pages that got impressions, backlinks
+// know the pages somebody linked to, services know the pages that were mapped
+// by hand — and a page with none of those is invisible to all three, which is
+// exactly the page most likely to be missing its markup.
+//
+// So this view earns its keep before a single line of JSON-LD exists: it is the
+// inventory everything else will attach to.
+// ---------------------------------------------------------------------------
+
+import * as React from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { Globe, RefreshCw, Trash2, ExternalLink, AlertTriangle } from "lucide-react";
+import { db } from "@/lib/db";
+import { useAppState } from "@/store/appState";
+import { ScrollView } from "@/components/ViewContainer";
+import { PageHeader } from "@/components/PageHeader";
+import { EmptyState } from "@/components/EmptyState";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { crawlSite, clearSitePages, type CrawlSummary } from "@/lib/schema/sitePages";
+
+const fmtInt = (n: number) => n.toLocaleString();
+
+export function Schema() {
+  const { projectId } = useAppState();
+  const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  const pages = useLiveQuery(
+    () => (projectId ? db.sitePage.where("projectId").equals(projectId).toArray() : []),
+    [projectId],
+  );
+
+  // The website lives on the client record and nowhere else. Pre-filled from
+  // there and written back on a successful crawl, so typing it here does not
+  // quietly create a second copy of the same fact.
+  // `client` is the fallback because it holds a bare domain for some projects and
+  // a display name for others; only the domain-shaped ones are worth pre-filling,
+  // since a name in the box would just fail the crawl confusingly.
+  const saved = project?.business?.website || domainish(project?.client) || "";
+  const [site, setSite] = React.useState(saved);
+  React.useEffect(() => setSite(saved), [saved]);
+
+  const [busy, setBusy] = React.useState(false);
+  const [pct, setPct] = React.useState(0);
+  const [note, setNote] = React.useState("");
+  const [summary, setSummary] = React.useState<CrawlSummary | null>(null);
+
+  // The run report belongs to the client it was run for. Without this, switching
+  // clients left the previous one's sitemap table and its "no sitemap found"
+  // error sitting above the new client's empty inventory, which reads as a
+  // finding about the wrong business.
+  React.useEffect(() => {
+    setSummary(null);
+    setNote("");
+  }, [projectId]);
+
+  const rows = React.useMemo(() => {
+    const list = (pages ?? []).slice();
+    list.sort((a, b) => a.urlKey.localeCompare(b.urlKey));
+    return list;
+  }, [pages]);
+
+  // A sitemap that splits pages from posts from products is the common case, and
+  // which file listed a URL is the fastest read on how the site is organised.
+  const bySitemap = React.useMemo(() => {
+    const m = new Map<string, number>();
+    for (const p of rows) m.set(p.sitemap ?? "—", (m.get(p.sitemap ?? "—") ?? 0) + 1);
+    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+  }, [rows]);
+
+  async function run() {
+    if (!projectId || busy) return;
+    setBusy(true);
+    setNote("");
+    setPct(0);
+    setSummary(null);
+    try {
+      const res = await crawlSite(projectId, site, (p, m) => {
+        setPct(p);
+        setNote(m);
+      });
+      setSummary(res);
+      setNote(
+        res.error
+          ? res.error
+          : `Found ${fmtInt(res.found)} page${res.found === 1 ? "" : "s"}.` +
+              (res.offSite > 0 ? ` ${fmtInt(res.offSite)} URL(s) pointed off this site and were skipped.` : "") +
+              (res.truncated ? " Stopped at the cap — there may be more." : ""),
+      );
+      const typed = site.trim();
+      if (typed && typed !== project?.business?.website) {
+        await db.project.update(projectId, { business: { ...(project?.business ?? {}), website: typed } });
+      }
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+      setPct(0);
+    }
+  }
+
+  async function clearAll() {
+    if (!projectId) return;
+    if (!window.confirm(`Remove all ${fmtInt(rows.length)} discovered page(s) for this client?`)) return;
+    const n = await clearSitePages(projectId);
+    setSummary(null);
+    setNote(`Cleared ${fmtInt(n)} page(s).`);
+  }
+
+  if (!projectId) return null;
+
+  return (
+    <ScrollView>
+      <PageHeader
+        title="Schema"
+        subtitle="Every page the client's site publishes — the inventory the markup will be built on."
+        actions={
+          rows.length > 0 ? (
+            <Button variant="outline" size="sm" onClick={() => void clearAll()} disabled={busy}>
+              <Trash2 className="h-4 w-4" /> Clear
+            </Button>
+          ) : undefined
+        }
+      />
+
+      <div className="space-y-3 rounded-lg border bg-card p-3 shadow-soft">
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="min-w-[18rem] flex-1">
+            <span className="mb-1 block text-xs font-medium text-muted-foreground">Website</span>
+            <Input
+              value={site}
+              placeholder="https://example.com"
+              disabled={busy}
+              onChange={(e) => setSite(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void run();
+              }}
+            />
+          </label>
+          <Button onClick={() => void run()} disabled={busy || !site.trim()}>
+            <RefreshCw className={"h-4 w-4" + (busy ? " animate-spin" : "")} />
+            {busy ? "Crawling…" : rows.length > 0 ? "Re-crawl" : "Crawl sitemap"}
+          </Button>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Reads robots.txt and the sitemaps it points at. The pages themselves are not fetched, so this
+          costs nothing and can be re-run as often as you like.
+        </p>
+        {busy && (
+          <div className="h-1 w-full overflow-hidden rounded bg-muted">
+            <div className="h-full bg-primary transition-all" style={{ width: `${Math.max(3, pct)}%` }} />
+          </div>
+        )}
+        {note && (
+          <p className={"text-sm" + (summary?.error ? " text-destructive" : " text-muted-foreground")}>{note}</p>
+        )}
+      </div>
+
+      {summary && summary.sitemaps.length > 0 && <SitemapReport summary={summary} />}
+
+      {rows.length === 0 ? (
+        <EmptyState
+          icon={Globe}
+          title="No pages discovered yet"
+          description="Enter the client's website above and crawl its sitemap to build the page inventory."
+        />
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+            <span>
+              <span className="font-semibold text-foreground">{fmtInt(rows.length)}</span> page
+              {rows.length === 1 ? "" : "s"}
+            </span>
+            {bySitemap.length > 1 &&
+              bySitemap.map(([sm, n]) => (
+                <span key={sm} className="text-xs">
+                  {fmtInt(n)} · {shortSitemap(sm)}
+                </span>
+              ))}
+          </div>
+
+          <div className="overflow-hidden rounded-lg border">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b bg-card text-[10px] uppercase tracking-wide text-muted-foreground">
+                  <th className="w-10 px-3 py-1.5 text-right font-medium">#</th>
+                  <th className="px-3 py-1.5 text-left font-medium">Path</th>
+                  <th className="w-40 px-3 py-1.5 text-left font-medium" title="The sitemap's own lastmod. Self-reported by the site.">
+                    Last modified
+                  </th>
+                  <th className="w-44 px-3 py-1.5 text-left font-medium">Listed in</th>
+                  <th className="w-8" />
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {rows.map((p, i) => (
+                  <tr key={p.id} className="hover:bg-muted/20">
+                    <td className="px-3 py-1.5 text-right text-xs text-muted-foreground">{i + 1}</td>
+                    <td className="px-3 py-1.5 font-medium">
+                      <span className="break-all">{pathOf(p.url)}</span>
+                    </td>
+                    <td className="px-3 py-1.5 text-xs text-muted-foreground">{fmtLastmod(p.lastmod)}</td>
+                    <td className="px-3 py-1.5 text-xs text-muted-foreground">{shortSitemap(p.sitemap)}</td>
+                    <td className="px-1 py-1.5">
+                      <a
+                        href={p.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={p.url}
+                        className="text-muted-foreground hover:text-foreground"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </ScrollView>
+  );
+}
+
+/** Which sitemaps answered, and what each gave up. Shown because "0 pages" has
+ *  several very different causes and the operator has to be able to tell which. */
+function SitemapReport({ summary }: { summary: CrawlSummary }) {
+  return (
+    <div className="overflow-hidden rounded-lg border">
+      <div className="flex items-center gap-2 border-b bg-muted/40 px-3 py-2">
+        <h3 className="text-xs font-semibold">Sitemaps checked</h3>
+        <span className="text-xs text-muted-foreground">
+          {summary.robotsSitemaps > 0
+            ? `${summary.robotsSitemaps} named in robots.txt`
+            : "none named in robots.txt — common paths tried"}
+        </span>
+      </div>
+      <table className="w-full text-sm">
+        <tbody className="divide-y">
+          {summary.sitemaps.map((s) => (
+            <tr key={s.url} className="hover:bg-muted/20">
+              <td className="w-16 px-3 py-1.5">
+                <span
+                  className={
+                    "rounded px-1.5 py-0.5 text-xs font-medium " +
+                    (s.status >= 200 && s.status < 300
+                      ? "bg-emerald-500/10 text-emerald-600"
+                      : "bg-destructive/10 text-destructive")
+                  }
+                >
+                  {s.status || "ERR"}
+                </span>
+              </td>
+              <td className="px-3 py-1.5 text-xs">
+                <span className="break-all">{s.url}</span>
+                {s.index && <span className="ml-1.5 text-muted-foreground">(index)</span>}
+              </td>
+              <td className="w-24 px-3 py-1.5 text-right text-xs text-muted-foreground">
+                {s.error ? (
+                  <span className="inline-flex items-center gap-1 text-destructive">
+                    <AlertTriangle className="h-3 w-3" /> {s.error}
+                  </span>
+                ) : (
+                  `${fmtInt(s.urls)} ${s.index ? "sitemap" : "URL"}${s.urls === 1 ? "" : "s"}`
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** A value that reads like a domain rather than a business name. */
+function domainish(v?: string): string {
+  const s = (v ?? "").trim();
+  return s && !/\s/.test(s) && /\.[a-z]{2,}$/i.test(s.replace(/\/.*$/, "")) ? s : "";
+}
+
+function pathOf(url: string): string {
+  try {
+    const u = new URL(url);
+    return u.pathname + u.search === "/" ? "/" : u.pathname + u.search;
+  } catch {
+    return url;
+  }
+}
+
+/** The sitemap filename alone; the full URL is the same for every row. */
+function shortSitemap(url?: string): string {
+  if (!url) return "—";
+  try {
+    return new URL(url).pathname.replace(/^\//, "") || url;
+  } catch {
+    return url;
+  }
+}
+
+/** lastmod is whatever the site wrote — an ISO stamp, a bare date, or junk.
+ *  Shown as a date when it parses and verbatim when it does not, rather than
+ *  silently dropping a value the operator might want to see. */
+function fmtLastmod(v?: string): string {
+  if (!v) return "—";
+  const t = Date.parse(v);
+  return Number.isNaN(t) ? v : new Date(t).toISOString().slice(0, 10);
+}

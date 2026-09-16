@@ -19,7 +19,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomUUID, randomBytes, timingSafeEqual } from "node:crypto";
 
-import { runLiveCheck, traceRedirects } from "./checks.mjs";
+import { runLiveCheck, traceRedirects, discoverSitePages } from "./checks.mjs";
 import * as dataforseo from "./providers/dataforseo.mjs";
 import * as serper from "./providers/serper.mjs";
 import * as ahrefs from "./providers/ahrefs.mjs";
@@ -412,6 +412,33 @@ function readBody(req, limitBytes = 5 * 1024 * 1024) {
 /** jobId -> { kind, items, provider, settings, status, done, total, results, error } */
 const jobs = new Map();
 
+// Finished jobs used to stay in that Map forever. Nothing calls DELETE
+// /v1/jobs/:id in practice, so every run's results stayed resident for the life
+// of the process — survivable for a 50-domain check, not for a site inventory
+// holding thousands of page rows, on a host where this shares one process with
+// the app server. Swept on insert: no timer to leak, and the cost falls on the
+// next caller rather than on a wakeup.
+//
+// A RUNNING job is never swept, however old. The TTL is measured from the
+// finish so a crawl that took half an hour still has its full window to be read.
+const JOB_TTL_MS = 30 * 60 * 1000;
+const MAX_JOBS = 50;
+
+function sweepJobs() {
+  const now = Date.now();
+  for (const [id, j] of jobs) {
+    if (j.status === "running") continue;
+    if (now - (j.finishedAt ?? j.createdAt ?? 0) > JOB_TTL_MS) jobs.delete(id);
+  }
+  // Backstop for what the TTL cannot reach: many jobs finishing inside one
+  // window. Map keeps insertion order, so the front is the oldest.
+  while (jobs.size > MAX_JOBS) {
+    const oldest = jobs.keys().next();
+    if (oldest.done) break;
+    jobs.delete(oldest.value);
+  }
+}
+
 const COST_PER_QUERY = {
   "dataforseo:standard": 0.0006,
   "dataforseo:live": 0.002,
@@ -443,6 +470,8 @@ async function processJob(job) {
       await runLiveCheck(job.items, job.settings, onResult);
     } else if (job.kind === "redirect-trace") {
       await traceRedirects(job.items, job.settings, onResult);
+    } else if (job.kind === "site-inventory") {
+      await discoverSitePages(job.items, job.settings, onResult);
     } else if (job.kind === "index-check") {
       const p = job.provider;
       if (!p || !p.name) throw new Error("index-check requires a provider {name,...}");
@@ -468,6 +497,8 @@ async function processJob(job) {
   } catch (e) {
     job.status = "error";
     job.error = String(e?.message || e);
+  } finally {
+    job.finishedAt = Date.now();
   }
 }
 
@@ -475,7 +506,9 @@ async function processJob(job) {
 
 // redirect-trace takes the same {id,pageUrl} items as the other page kinds, so
 // it needs no new item shape - and it costs nothing, being plain HTTP.
-const PAGE_JOB_KINDS = new Set(["index-check", "live-check", "redirect-trace"]);
+// site-inventory takes the same {id,pageUrl} items — the item IS the site root
+// — so it needs no new item shape either, and it is likewise plain HTTP.
+const PAGE_JOB_KINDS = new Set(["index-check", "live-check", "redirect-trace", "site-inventory"]);
 const DOMAIN_JOB_KINDS = new Set(["domain-dr-free", "domain-traffic"]);
 const KEYWORD_JOB_KINDS = new Set(["serp-check"]);
 
@@ -645,7 +678,9 @@ async function handle(req, res) {
       total: items.length,
       results: [],
       error: undefined,
+      createdAt: Date.now(),
     };
+    sweepJobs();
     jobs.set(jobId, job);
     // Run in the background; POST returns immediately.
     processJob(job);
@@ -679,7 +714,9 @@ async function handle(req, res) {
       total: 0,
       results: [],
       error: undefined,
+      createdAt: Date.now(),
     };
+    sweepJobs();
     jobs.set(jobId, job);
     (async () => {
       try {
