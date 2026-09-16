@@ -41,9 +41,19 @@ import { brandId, brandSameAs } from "@/lib/schema/brands";
 import { parsePrice, offerFields } from "@/lib/schema/price";
 import { validateSite, summarize, type Finding } from "@/lib/schema/validate";
 import { keysForUrl } from "@/lib/backlinks/canonical";
-import { SCHEMA_BEARING, type PageKind } from "@/lib/schema/pageKinds";
+import type { PageKind } from "@/lib/schema/pageKinds";
 
 type Node = Record<string, unknown>;
+
+/**
+ * The kinds blockFor actually emits a block for.
+ *
+ * Kept next to the switch it describes, because the two drifting apart is how
+ * the business entity came to be assigned to a page that produced nothing.
+ */
+const BUILT_KINDS: ReadonlySet<PageKind> = new Set<PageKind>([
+  "home", "service", "serviceshub", "location", "locindex", "about", "contact", "blog", "blogpost",
+]);
 
 export type RefusalCode =
   | "NO_SITE_URL"
@@ -520,9 +530,11 @@ export async function generateForProject(projectId: string): Promise<GenerateRes
   // the shallowest URL, chosen deterministically so two runs never disagree
   // about where the entity lives.
   const home = confirmed.find((p) => p.kind === "home");
-  // Only pages that actually produce a block are eligible; the default branch
-  // of blockFor returns nothing for legal, gallery, forms and the rest.
-  const buildable = confirmed.filter((p) => p.kind && SCHEMA_BEARING.has(p.kind));
+  // Eligible = the kinds blockFor's switch actually handles. SCHEMA_BEARING is
+  // close but not the same set — it includes faq, which falls through to the
+  // default branch and emits nothing, so a client whose only schema-bearing page
+  // was an FAQ would host the business on a page that produces no block at all.
+  const buildable = confirmed.filter((p) => p.kind && BUILT_KINDS.has(p.kind));
   const shallowest = [...(buildable.length ? buildable : confirmed)].sort(
     (a, b) =>
       a.url.split("/").filter(Boolean).length - b.url.split("/").filter(Boolean).length ||
@@ -787,16 +799,32 @@ function cityForPage(ctx: Ctx, page: SitePage): PlaceRef | undefined {
     return undefined;
   }
   const loose = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const places = [...ctx.places.values()];
+
+  // TWO PASSES, and the order matters. An exact match anywhere beats an
+  // abbreviated match anywhere: with places [Wa/Colorado, Waco/Texas], a
+  // single interleaved loop answers /locations/waco/ with "Wa" because that
+  // place is tested first and its abbreviated form hits.
   for (const seg of segs) {
     const want = loose(seg);
-    for (const p of ctx.places.values()) {
+    for (const p of places) {
       if (loose(p.name) === want || loose(`${p.name}${p.region}`) === want) return p;
-      // "keller-tx" against "Keller" in Texas — but ONLY when those two letters
-      // really are that place's state. Stripping any two trailing letters and
-      // comparing the rest made /locations/englewood-fl/ match Englewood,
-      // Colorado, publishing a different town's Wikidata id on a real client.
-      const m = /^(.*)([a-z]{2})$/.exec(want);
-      if (m && loose(p.name) === m[1] && expandRegion(m[2]) === p.region) return p;
+    }
+  }
+
+  // Only then the "keller-tx" form — and only when those two letters really are
+  // that place's own state. Stripping any two trailing letters and comparing the
+  // rest made /locations/englewood-fl/ match Englewood, COLORADO on a real
+  // client. The region must be KNOWN as well as equal: two empty regions
+  // compare equal, which would let /locations/denver-zz/ match a Denver whose
+  // state nobody has resolved, stripping a suffix that is not a state at all.
+  for (const seg of segs) {
+    const m = /^(.*)([a-z]{2})$/.exec(loose(seg));
+    if (!m || !m[1]) continue;
+    const region = expandRegion(m[2]);
+    if (!region) continue;
+    for (const p of places) {
+      if (p.region && region === p.region && loose(p.name) === m[1]) return p;
     }
   }
   return undefined;

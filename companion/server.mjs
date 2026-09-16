@@ -433,10 +433,15 @@ function sweepJobs() {
   }
   // Backstop for what the TTL cannot reach: many jobs finishing inside one
   // window. Map keeps insertion order, so the front is the oldest.
-  while (jobs.size > MAX_JOBS) {
-    const oldest = jobs.keys().next();
-    if (oldest.done) break;
-    jobs.delete(oldest.value);
+  //
+  // A RUNNING job is skipped here too. The TTL loop above already refuses to
+  // evict one and this loop did not, so fifty jobs arriving during a long crawl
+  // would delete the crawl the operator was still waiting on — its results gone
+  // and its next poll a 404.
+  for (const [id, j] of jobs) {
+    if (jobs.size <= MAX_JOBS) break;
+    if (j.status === "running") continue;
+    jobs.delete(id);
   }
 }
 

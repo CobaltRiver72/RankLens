@@ -95,8 +95,12 @@ async function fetchWithTimeout(url, opts, timeoutMs) {
 
 // --- HTML scanning (regex, zero-dependency) ---------------------------------
 
+// The attribute must START a token — (^|whitespace) — not merely fall on a word
+// boundary. "\b" treats the hyphen in data-type as a boundary, so asking for
+// `type` matched `data-type`, and a script tag carrying both had its real type
+// read from the wrong attribute and its JSON-LD skipped.
 const ATTR_RE = (name) =>
-  new RegExp("\\b" + name + "\\s*=\\s*(\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", "i");
+  new RegExp("(?:^|\\s)" + name + "\\s*=\\s*(\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", "i");
 
 function attr(tag, name) {
   const m = ATTR_RE(name).exec(tag);
@@ -594,6 +598,27 @@ function parseSitemap(xml) {
  * the only case left is a body that IS a .gz file, and its first two bytes are
  * the only thing that reliably says so.
  */
+/**
+ * Read a response body, stopping at a byte budget.
+ *
+ * `await resp.arrayBuffer()` and THEN checking the length is not a cap — the
+ * whole body is in memory by the time the check runs, so a host serving a 2 GB
+ * "sitemap" wins. Counting while reading is what actually bounds it.
+ */
+async function readCapped(resp, maxBytes) {
+  const declared = Number(resp.headers.get("content-length") || 0);
+  if (declared && declared > maxBytes) throw new Error(`Body declares ${declared} bytes, over the ${maxBytes} cap`);
+  if (!resp.body) return Buffer.from(await resp.arrayBuffer());
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of resp.body) {
+    total += chunk.length;
+    if (total > maxBytes) throw new Error(`Body exceeded the ${maxBytes} byte cap`);
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
 async function fetchSitemapText(url, cfg, gate) {
   await gate(url.host);
   let resp;
@@ -609,14 +634,16 @@ async function fetchSitemapText(url, cfg, gate) {
   if (!resp.ok) return { status: resp.status, text: null, error: `HTTP ${resp.status}` };
   let buf;
   try {
-    buf = Buffer.from(await resp.arrayBuffer());
+    buf = await readCapped(resp, cfg.maxBytes);
   } catch (e) {
     return { status: resp.status, text: null, error: String(e?.message || e) };
   }
-  if (buf.length > cfg.maxBytes) return { status: resp.status, text: null, error: `Sitemap over ${cfg.maxBytes} bytes` };
   if (buf[0] === 0x1f && buf[1] === 0x8b) {
     try {
-      buf = zlib.gunzipSync(buf);
+      // maxOutputLength, because the cap above bounds the COMPRESSED bytes and
+      // being much smaller is gzip's whole point. A few hundred KB of zeroes
+      // inflates to gigabytes, and this process is also the app server.
+      buf = zlib.gunzipSync(buf, { maxOutputLength: cfg.maxBytes });
     } catch (e) {
       return { status: resp.status, text: null, error: "Could not gunzip: " + String(e?.message || e) };
     }
@@ -691,6 +718,10 @@ async function discoverOne(item, cfg, gate) {
       if (isIndex) {
         if (depth < cfg.maxDepth) {
           for (const e of entries) {
+            // maxSitemaps caps how many are FETCHED, not how many are QUEUED.
+            // An index listing 200,000 children built that whole array in memory
+            // before the fetch cap ever came up.
+            if (queue.length + fetched >= cfg.maxSitemaps) { out.truncated = true; break; }
             const f = toFetchUrl(e.loc, url.href);
             if (f) queue.push({ url: f, depth: depth + 1 });
           }
@@ -797,12 +828,29 @@ export async function discoverSitePages(items, settings = {}, onResult) {
  */
 function extractJsonLd(html) {
   const out = [];
-  const re = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
-  let m;
-  while ((m = re.exec(html)) !== null) {
-    const type = attr("<x " + m[1] + ">", "type") || "";
-    if (!/ld\+json/i.test(type)) continue;
-    const body = m[2].trim();
+  // Commented-out markup is not live markup. A page carrying an old block inside
+  // <!-- --> was read as real, which manufactured drift findings between a
+  // page's actual entity and one nobody publishes.
+  const text = String(html).replace(/<!--[\s\S]*?-->/g, "");
+  const lower = text.toLowerCase();
+
+  // Scanned with indexOf rather than a lazy regex. `<script\b([^>]*)>([\s\S]*?)`
+  // backtracks quadratically on a page with many script tags and one unclosed,
+  // and this runs in the same process as the app server — one page at the size
+  // cap could hang the whole host, not merely the scan.
+  let i = 0;
+  while (out.length < 50) {
+    const open = lower.indexOf("<script", i);
+    if (open === -1) break;
+    const gt = text.indexOf(">", open);
+    if (gt === -1) break;
+    const close = lower.indexOf("</script", gt);
+    if (close === -1) break;
+    const attrs = text.slice(open + 7, gt);
+    const body = text.slice(gt + 1, close).trim();
+    i = close + 8;
+
+    if (!/ld\+json/i.test(attr("<x " + attrs + ">", "type") || "")) continue;
     if (!body) continue;
     try {
       out.push({ ok: true, node: JSON.parse(body) });
@@ -839,6 +887,14 @@ export async function scanPageSchema(items, settings = {}, onResult) {
       return;
     }
     try {
+      // robots.txt, like every other page fetcher in this file. These are the
+      // operator's own clients, but a crawler that ignores robots on its own
+      // authority is not one to run from a shared host.
+      if (await robotsBlocked(target.href, cfg.timeoutMs)) {
+        result.error = "robots.txt disallows fetching this page";
+        if (onResult) onResult(result);
+        return;
+      }
       await gate(target.host);
       const resp = await fetchWithTimeout(
         target.href,
@@ -850,9 +906,8 @@ export async function scanPageSchema(items, settings = {}, onResult) {
       if (!resp.ok) {
         result.error = `HTTP ${resp.status}`;
       } else {
-        const buf = Buffer.from(await resp.arrayBuffer());
-        if (buf.length > cfg.maxBytes) result.error = `Page over ${cfg.maxBytes} bytes`;
-        else result.blocks = extractJsonLd(buf.toString("utf8"));
+        const buf = await readCapped(resp, cfg.maxBytes);
+        result.blocks = extractJsonLd(buf.toString("utf8"));
       }
     } catch (e) {
       result.error = String(e?.message || e);
