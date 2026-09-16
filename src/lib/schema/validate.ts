@@ -46,9 +46,11 @@ export interface Finding {
 }
 
 export interface ValidateContext {
-  /** Canonical url keys of every page the site actually has. When present,
-   *  every internal URL is checked against it — the closed-world rule that the
-   *  old generator could not apply and so emitted 264 crumbs to nowhere. */
+  /** Canonical url keys of every page the sitemap lists. When present, internal
+   *  URLs are checked against it — the closed-world rule the old generator could
+   *  not apply, which is how it emitted 264 crumbs to nowhere. Note the limit of
+   *  what it proves: a sitemap is what a site ADVERTISES, not everything it
+   *  serves, so a miss is a question and not a verdict. */
   inventory?: ReadonlySet<string>;
   /** The site's confirmed origin, e.g. "https://example.com". Host differences
    *  are reported rather than normalised away. */
@@ -67,6 +69,14 @@ const URL_PROPS = new Set([
 ]);
 
 const IMAGE_PROPS = new Set(["logo", "image", "contentUrl", "thumbnailUrl", "primaryImageOfPage"]);
+
+/** Nodes whose own `url` is a file rather than a page. An ImageObject's url is
+ *  supposed to be a .jpg, and flagging that as a missing page is how a
+ *  validator teaches its reader to ignore it. */
+const MEDIA_TYPES = /^(ImageObject|MediaObject|VideoObject|AudioObject|DataDownload)$/;
+
+/** A path that names a file. Not proof, but enough to stay quiet about it. */
+const FILE_EXT = /\.(jpe?g|png|gif|webp|avif|svg|ico|pdf|mp4|webm|mp3|zip|kml|xml|json|css|js)$/i;
 
 function isObj(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === "object" && !Array.isArray(v);
@@ -248,11 +258,30 @@ export function validateDocument(doc: unknown, ctx: ValidateContext = {}, page?:
           }
         }
         // Closed world: an internal URL must be a page the site actually has.
+        //
+        // Two exemptions, both learned by running this against a real site and
+        // watching it flag every page over one owner photograph. An ImageObject's
+        // `url` is MEANT to be a .jpg, and any URL naming a file is not claiming
+        // to be a page. A validator that is wrong on every page is one nobody
+        // reads, which costs more than the check is worth.
         if (ctx.inventory && ctx.urlKey && (!ctx.origin || parsed.host.toLowerCase() === hostOf(ctx.origin))) {
-          if (k === "url" || k === "item" || k === "isPartOf" || k === "mainEntityOfPage" || k === "serviceUrl") {
+          const onMedia = MEDIA_TYPES.test(typeOf(o));
+          const looksLikeFile = FILE_EXT.test(parsed.pathname);
+          if (
+            (k === "url" || k === "item" || k === "isPartOf" || k === "mainEntityOfPage" || k === "serviceUrl") &&
+            !onMedia &&
+            !looksLikeFile
+          ) {
             const key = ctx.urlKey(url);
             if (key && !ctx.inventory.has(key)) {
-              add("URL_NOT_A_PAGE", "identity", "error", `${k} points at ${parsed.pathname}, which is not a page this site publishes.`, at);
+              // A WARNING, and worded for what the inventory actually knows.
+              // That inventory comes from the sitemap, and plenty of real pages
+              // are deliberately left out of one — a WordPress author archive
+              // is the case that taught this. "Not in the sitemap" is true and
+              // worth seeing; "does not exist" needs a fetch, and claiming it
+              // without one would make this validator guilty of the very habit
+              // it was written to catch.
+              add("URL_NOT_IN_SITEMAP", "identity", "warning", `${k} points at ${parsed.pathname}, which is not in this site's sitemap. Worth confirming it resolves.`, at);
             }
           }
         }

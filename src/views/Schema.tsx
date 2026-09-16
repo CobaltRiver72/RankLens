@@ -33,7 +33,8 @@ import {
 } from "@/lib/schema/sitePages";
 import { PAGE_KIND_LABEL, type PageKind } from "@/lib/schema/pageKinds";
 import { resolveProjectPlaces, choosePlace, placesForProject, notePlaces, type PlaceRef } from "@/lib/schema/places";
-import { MapPin } from "lucide-react";
+import { MapPin, ShieldCheck } from "lucide-react";
+import { auditLiveSchema, type AuditReport } from "@/lib/schema/liveAudit";
 
 const fmtInt = (n: number) => n.toLocaleString();
 
@@ -172,6 +173,36 @@ export function Schema() {
     }
   }
 
+  const [report, setReport] = React.useState<AuditReport | null>(null);
+  React.useEffect(() => { setReport(null); }, [projectId]);
+
+  async function auditLive() {
+    if (!projectId || busy) return;
+    setBusy(true);
+    setNote("");
+    setReport(null);
+    try {
+      // The pages that earn money first. Two hundred blog posts can wait, and
+      // scanning them all on a first look just makes the answer slower.
+      const r = await auditLiveSchema(
+        projectId,
+        { kinds: ["home", "service", "serviceshub", "location", "locindex", "about", "contact"], limit: 40 },
+        (p, m) => { setPct(p); setNote(m); },
+      );
+      setReport(r);
+      setNote(
+        r.scanned === 0
+          ? "No pages of those kinds yet — crawl the site and classify some first."
+          : `${r.clean} of ${r.scanned} page(s) publish schema with no errors.`,
+      );
+    } catch (e) {
+      setNote(String((e as Error)?.message || e));
+    } finally {
+      setBusy(false);
+      setPct(0);
+    }
+  }
+
   async function reguess() {
     if (!projectId || busy) return;
     const r = await reclassify(projectId);
@@ -269,6 +300,8 @@ export function Schema() {
           </div>
 
           <PlacesPanel places={places} busy={busy} onResolve={() => void resolvePlaces()} />
+
+          <LiveAuditPanel report={report} busy={busy} onRun={() => void auditLive()} />
 
           <div className="flex flex-wrap items-center gap-1.5">
             <KindChip label={`All ${fmtInt(rows.length)}`} active={kindFilter === "all"} onClick={() => setKindFilter("all")} />
@@ -376,6 +409,111 @@ export function Schema() {
         </>
       )}
     </ScrollView>
+  );
+}
+
+/**
+ * What the schema already on the site is worth.
+ *
+ * This is the whole reason the validator exists before the generator: every one
+ * of these sites has JSON-LD on it today, and until now the only way to know
+ * whether a page was sound was to open it and read the markup.
+ */
+function LiveAuditPanel({
+  report,
+  busy,
+  onRun,
+}: {
+  report: AuditReport | null;
+  busy: boolean;
+  onRun: () => void;
+}) {
+  const [openUrl, setOpenUrl] = React.useState<string | null>(null);
+  return (
+    <div className="overflow-hidden rounded-lg border">
+      <div className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-2">
+        <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground" />
+        <h3 className="text-xs font-semibold">Schema on the live site</h3>
+        <span className="text-xs text-muted-foreground">
+          {report
+            ? `${report.clean} of ${report.scanned} clean · ${report.withSchema} publish any schema at all`
+            : "Reads the markup these pages already publish and grades it."}
+        </span>
+        <span className="flex-1" />
+        <Button variant="outline" size="sm" disabled={busy} onClick={onRun}>
+          <ShieldCheck className="h-3.5 w-3.5" /> Check live schema
+        </Button>
+      </div>
+
+      {report && report.byCode.length > 0 && (
+        <div className="divide-y border-b">
+          {report.byCode.slice(0, 10).map((c) => (
+            <div key={c.code} className="flex items-start gap-2 px-3 py-1.5 text-xs">
+              <span
+                className={
+                  "mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium " +
+                  (c.severity === "error" ? "bg-destructive/10 text-destructive" : "bg-amber-500/10 text-amber-700 dark:text-amber-400")
+                }
+              >
+                {c.pages}
+              </span>
+              <span className="text-muted-foreground">{c.message}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {report && report.verdicts.length > 0 && (
+        <table className="w-full text-sm">
+          <tbody className="divide-y">
+            {report.verdicts.map((v) => (
+              <React.Fragment key={v.url}>
+                <tr className="cursor-pointer hover:bg-muted/20" onClick={() => setOpenUrl(openUrl === v.url ? null : v.url)}>
+                  <td className="px-3 py-1.5 text-xs">
+                    <span className="break-all">{pathOf(v.url)}</span>
+                  </td>
+                  <td className="w-24 px-3 py-1.5 text-right text-xs text-muted-foreground">
+                    {v.blocks === 0 ? "no schema" : `${v.blocks} block${v.blocks === 1 ? "" : "s"}`}
+                  </td>
+                  <td className="w-28 px-3 py-1.5 text-right text-xs">
+                    {v.errors > 0 ? (
+                      <span className="text-destructive">{v.errors} error{v.errors === 1 ? "" : "s"}</span>
+                    ) : v.warnings > 0 ? (
+                      <span className="text-amber-600 dark:text-amber-400">{v.warnings} warning{v.warnings === 1 ? "" : "s"}</span>
+                    ) : (
+                      <span className="text-emerald-600 dark:text-emerald-400">clean</span>
+                    )}
+                  </td>
+                </tr>
+                {openUrl === v.url && (
+                  <tr>
+                    <td colSpan={3} className="bg-muted/20 px-3 py-2">
+                      {v.fetchError && <p className="text-xs text-destructive">Could not read the page: {v.fetchError}</p>}
+                      {v.findings.length === 0 && !v.fetchError && (
+                        <p className="text-xs text-muted-foreground">Nothing wrong with this one.</p>
+                      )}
+                      <ul className="space-y-1">
+                        {v.findings.map((f, i) => (
+                          <li key={i} className="flex items-start gap-2 text-xs">
+                            <span className={"mt-0.5 shrink-0 font-mono text-[10px] " + (f.severity === "error" ? "text-destructive" : "text-amber-600 dark:text-amber-400")}>
+                              {f.code}
+                            </span>
+                            <span className="text-muted-foreground">
+                              {f.message}
+                              {f.path ? <span className="ml-1 opacity-60">({f.path})</span> : null}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </td>
+                  </tr>
+                )}
+              </React.Fragment>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
   );
 }
 

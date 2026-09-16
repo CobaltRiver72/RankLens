@@ -19,7 +19,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomUUID, randomBytes, timingSafeEqual } from "node:crypto";
 
-import { runLiveCheck, traceRedirects, discoverSitePages } from "./checks.mjs";
+import { runLiveCheck, traceRedirects, discoverSitePages, scanPageSchema } from "./checks.mjs";
 import { resolvePlaces } from "./entities.mjs";
 import * as dataforseo from "./providers/dataforseo.mjs";
 import * as serper from "./providers/serper.mjs";
@@ -473,6 +473,8 @@ async function processJob(job) {
       await traceRedirects(job.items, job.settings, onResult);
     } else if (job.kind === "site-inventory") {
       await discoverSitePages(job.items, job.settings, onResult);
+    } else if (job.kind === "schema-scan") {
+      await scanPageSchema(job.items, job.settings, onResult);
     } else if (job.kind === "entity-resolve") {
       await resolvePlaces(job.items, job.settings, onResult);
     } else if (job.kind === "index-check") {
@@ -511,7 +513,7 @@ async function processJob(job) {
 // it needs no new item shape - and it costs nothing, being plain HTTP.
 // site-inventory takes the same {id,pageUrl} items — the item IS the site root
 // — so it needs no new item shape either, and it is likewise plain HTTP.
-const PAGE_JOB_KINDS = new Set(["index-check", "live-check", "redirect-trace", "site-inventory"]);
+const PAGE_JOB_KINDS = new Set(["index-check", "live-check", "redirect-trace", "site-inventory", "schema-scan"]);
 const DOMAIN_JOB_KINDS = new Set(["domain-dr-free", "domain-traffic"]);
 // Places carry a name and a region rather than a URL, so they get their own
 // item shape rather than being bent into the page one.

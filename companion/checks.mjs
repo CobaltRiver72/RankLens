@@ -781,4 +781,84 @@ export async function discoverSitePages(items, settings = {}, onResult) {
   }
 }
 
-export const __test = { scanLinks, extractMetaRobots, extractCanonical, parseRobots, isDisallowed, traceOne, parseSitemap, sitemapsFromRobots, decodeXmlEntities, sameSite, discoverOne };
+
+// --- reading the schema a page already publishes ----------------------------
+
+/**
+ * Pull every JSON-LD block out of a page's HTML.
+ *
+ * Same tolerant-regex approach as the rest of this file, and for the same
+ * reason: zero dependencies. A <script type="application/ld+json"> body is
+ * literal text in server-rendered markup, so no DOM is needed to find it.
+ *
+ * Invalid JSON is REPORTED, never skipped. A block a parser chokes on is a block
+ * Google also chokes on, and silently dropping it would hide the most severe
+ * problem a page can have behind a clean-looking report.
+ */
+function extractJsonLd(html) {
+  const out = [];
+  const re = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
+  let m;
+  while ((m = re.exec(html)) !== null) {
+    const type = attr("<x " + m[1] + ">", "type") || "";
+    if (!/ld\+json/i.test(type)) continue;
+    const body = m[2].trim();
+    if (!body) continue;
+    try {
+      out.push({ ok: true, node: JSON.parse(body) });
+    } catch (e) {
+      out.push({ ok: false, error: String(e?.message || e), excerpt: body.slice(0, 200) });
+    }
+  }
+  return out;
+}
+
+/**
+ * Fetch pages and return the JSON-LD each one publishes.
+ *
+ * Read-only and free — ordinary HTTP against the operator's own client sites,
+ * through the same host gate and pool the other checks use, so a scan of 60
+ * pages stays polite and cannot starve the app server it shares a process with.
+ */
+export async function scanPageSchema(items, settings = {}, onResult) {
+  const cfg = {
+    concurrency: clampInt(settings.concurrency, 3, 1, 8),
+    perHostDelayMs: clampInt(settings.perHostDelayMs, 400, 0, 60000),
+    timeoutMs: clampInt(settings.timeoutMs, 20000, 1000, 120000),
+    maxBytes: clampInt(settings.maxBytes, 4 * 1024 * 1024, 1024, 32 * 1024 * 1024),
+    userAgent: typeof settings.userAgent === "string" && settings.userAgent ? settings.userAgent : "RankLensBot/1.0",
+  };
+  const gate = makeHostGate(cfg.perHostDelayMs);
+
+  await runPool(items, cfg.concurrency, async (item) => {
+    const result = { id: item.id, url: item.pageUrl, blocks: [], checkedAt: Date.now() };
+    const target = toFetchUrl(item.pageUrl);
+    if (!target) {
+      result.error = "Not a URL we can fetch";
+      if (onResult) onResult(result);
+      return;
+    }
+    try {
+      await gate(target.host);
+      const resp = await fetchWithTimeout(
+        target.href,
+        { redirect: "follow", headers: { "user-agent": cfg.userAgent, accept: "text/html,*/*" } },
+        cfg.timeoutMs,
+      );
+      result.status = resp.status;
+      result.finalUrl = resp.url || target.href;
+      if (!resp.ok) {
+        result.error = `HTTP ${resp.status}`;
+      } else {
+        const buf = Buffer.from(await resp.arrayBuffer());
+        if (buf.length > cfg.maxBytes) result.error = `Page over ${cfg.maxBytes} bytes`;
+        else result.blocks = extractJsonLd(buf.toString("utf8"));
+      }
+    } catch (e) {
+      result.error = String(e?.message || e);
+    }
+    if (onResult) onResult(result);
+  });
+}
+
+export const __test = { scanLinks, extractMetaRobots, extractCanonical, parseRobots, isDisallowed, traceOne, parseSitemap, sitemapsFromRobots, decodeXmlEntities, sameSite, discoverOne, extractJsonLd };
