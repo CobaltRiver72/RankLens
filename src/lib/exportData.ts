@@ -6,7 +6,7 @@ export async function exportProjectData(projectId: string): Promise<object> {
   const [
     snapshots, queryRows, pageRows, dateRows, queryPageRows, deviceRows, countryRows, gamePlan, tags, annotations,
     backlinkImports, backlinkRows, verificationResults, linkActions,
-    workItems, trackedKeywords, playbooks, linkVerdicts, profileEntries, servicePages,
+    workItems, trackedKeywords, playbooks, linkVerdicts, profileEntries, servicePages, sitePages,
   ] = await Promise.all([
     db.snapshot.where("projectId").equals(projectId).toArray(),
     db.queryRow.where("projectId").equals(projectId).toArray(),
@@ -28,6 +28,7 @@ export async function exportProjectData(projectId: string): Promise<object> {
     db.linkVerdict.where("projectId").equals(projectId).toArray(),
     db.profileEntry.where("projectId").equals(projectId).toArray(),
     db.servicePage.where("projectId").equals(projectId).toArray(),
+    db.sitePage.where("projectId").equals(projectId).toArray(),
   ]);
 
   return {
@@ -44,7 +45,12 @@ export async function exportProjectData(projectId: string): Promise<object> {
     // playbook is global rather than project-scoped, so the export carries the
     // whole set. Without it a workItem's playbookId would point at nothing and
     // the campaign grid would come back empty on the far side.
-    version: 5,
+    //
+    // sitePage is included even though a crawl could rediscover its URLs, because
+    // the URLs are not the irreplaceable part: the CONFIRMED page kinds are. Each
+    // one is a judgement somebody made about a page, the generator refuses to
+    // build from anything else, and no crawl can hand them back.
+    version: 6,
     project,
     snapshots,
     queryRows,
@@ -68,6 +74,7 @@ export async function exportProjectData(projectId: string): Promise<object> {
     // re-import cannot rediscover which profiles the client actually controls.
     profileEntries,
     servicePages,
+    sitePages,
   };
 }
 

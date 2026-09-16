@@ -95,8 +95,18 @@ async function resolveInState(names, qid, timeoutMs) {
   VALUES ?lbl { ${names.map(lit).join(" ")} }
   ?item rdfs:label ?lbl .
   ?item wdt:P31/wdt:P279* wd:Q486972 .
-  ?item wdt:P131 ?county .
-  ?county wdt:P131 wd:${qid} .
+  # Two shapes, because US geography has two. An ordinary city sits in a county
+  # which sits in the state; an INDEPENDENT city or consolidated city-county
+  # sits directly in the state. Requiring the county hop returned "none" for
+  # Denver, San Francisco, Baltimore, St. Louis and every independent city in
+  # Virginia — looked up, nothing matched, when the answer was right there.
+  #
+  # A UNION of two bounded patterns rather than a transitive wdt:P131+ : the
+  # closure is correct too, but California timed it out at 51 seconds with a
+  # 502, where this answers in one.
+  { ?item wdt:P131 wd:${qid} }
+  UNION
+  { ?item wdt:P131 ?county . ?county wdt:P131 wd:${qid} }
   OPTIONAL { ?item wdt:P625 ?coord }
   OPTIONAL { ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> }
   SERVICE wikibase:label { bd:serviceParam wikibase:language "en" }

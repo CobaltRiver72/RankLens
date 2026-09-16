@@ -138,13 +138,21 @@ function originOf(url: string): string | undefined {
  *  file says where it goes without opening it. */
 function filenameFor(url: string, origin: string): string {
   let path: string;
+  let query = "";
   try {
-    path = new URL(url).pathname;
+    const u = new URL(url);
+    path = u.pathname;
+    // The query is part of the page's identity — canonicalUrlKey keeps it, and
+    // one real client has both / and /?attachment_id=88 in its inventory. Built
+    // from the path alone they both became index.json, and JSZip silently
+    // replaced the first, so 140 blocks shipped as 139 files while the manifest
+    // still claimed 140.
+    query = u.search ? "__" + u.search.replace(/^\?/, "") : "";
   } catch {
     path = url.replace(origin, "");
   }
-  const slug = path.replace(/^\/+|\/+$/g, "").replace(/\//g, "__") || "index";
-  return `${slug.toLowerCase()}.json`;
+  const slug = (path.replace(/^\/+|\/+$/g, "").replace(/\//g, "__") || "index") + query;
+  return `${slug.toLowerCase().replace(/[^a-z0-9._-]+/g, "_")}.json`;
 }
 
 // --- the entities ------------------------------------------------------------

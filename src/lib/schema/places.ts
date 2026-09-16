@@ -268,12 +268,38 @@ export async function notePlaces(written: readonly string[]): Promise<string[]> 
   await db.transaction("rw", db.placeRef, async () => {
     const existing = new Set((await db.placeRef.bulkGet([...wanted.keys()])).filter(Boolean).map((p) => p!.id));
     const now = Date.now();
+
+    // The row key contains the region, so learning a client's state MOVES every
+    // one of its places to a new id — and a client whose state was blank, then
+    // typed in on the Client tab, would silently abandon every place it had
+    // already resolved and start again from nothing. That is an ordinary
+    // correction, and it must not cost the work.
+    //
+    // Carried forward only from a row whose region was EMPTY. A place that
+    // already knows it is in Florida is not the same place as one in Colorado,
+    // and merging those would be the collision this module exists to prevent.
+    const orphans = new Map<string, PlaceRef>();
+    for (const p of await db.placeRef.toArray()) {
+      if (p.region) continue;
+      if (p.resolution === "unresolved") continue;
+      orphans.set(looseKey(p.name), p);
+    }
+
     const fresh: PlaceRef[] = [];
+    const retired: string[] = [];
     for (const [id, { name, region }] of wanted) {
       if (existing.has(id)) continue;
-      fresh.push({ id, name, region, resolution: "unresolved", updatedAt: now });
+      const was = region ? orphans.get(looseKey(name)) : undefined;
+      if (was) {
+        fresh.push({ ...was, id, name, region, updatedAt: now });
+        retired.push(was.id);
+      } else {
+        fresh.push({ id, name, region, resolution: "unresolved", updatedAt: now });
+      }
     }
     if (fresh.length > 0) await db.placeRef.bulkAdd(fresh);
+    // The predecessor goes only after its replacement is safely in place.
+    if (retired.length > 0) await db.placeRef.bulkDelete(retired);
   });
   return [...wanted.keys()];
 }

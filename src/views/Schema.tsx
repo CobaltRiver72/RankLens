@@ -118,9 +118,18 @@ export function Schema() {
               (res.offSite > 0 ? ` ${fmtInt(res.offSite)} URL(s) pointed off this site and were skipped.` : "") +
               (res.truncated ? " Stopped at the cap — there may be more." : ""),
       );
+      // Re-read rather than write back the record captured when the run began.
+      // Dexie's update replaces the whole `business` value, and a crawl takes
+      // seconds to minutes — anything edited on the Client tab meanwhile would
+      // be silently reverted by this write.
       const typed = site.trim();
-      if (typed && typed !== project?.business?.website) {
-        await db.project.update(projectId, { business: { ...(project?.business ?? {}), website: typed } });
+      // Re-read, never write back the snapshot captured when the run started.
+      // Dexie's update replaces the whole `business` value rather than merging
+      // its leaves, and a crawl runs for seconds to minutes — so anything edited
+      // on the Client tab meanwhile was being silently reverted by this write.
+      const current = await db.project.get(projectId);
+      if (typed && typed !== current?.business?.website) {
+        await db.project.update(projectId, { business: { ...(current?.business ?? {}), website: typed } });
       }
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
