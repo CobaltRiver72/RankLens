@@ -99,6 +99,19 @@ export interface BusinessFacts {
   email?: string;
   priceRange?: string;
 
+  /**
+   * Whether this site's CMS will substitute template variables in the markup.
+   *
+   * Per-post facts — a headline, an excerpt, an author, a publish date — belong
+   * to the post and are the one thing a sitemap crawl cannot see. Where the site
+   * runs Rank Math, the page itself knows all four and will fill them in, which
+   * is better than this app either inventing them or omitting them.
+   *
+   * OPT-IN, and it must stay that way. A variable pasted anywhere Rank Math does
+   * not process is published verbatim, so a page would ship the literal string
+   * "%date(c)%" as its publication date — worse than having no date at all.
+   */
+  schemaVars?: "rankmath";
   hours?: DayHours[];
   logoUrl?: string;
   imageUrls?: string[];

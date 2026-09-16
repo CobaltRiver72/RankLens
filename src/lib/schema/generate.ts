@@ -575,12 +575,23 @@ export async function generateForProject(projectId: string): Promise<GenerateRes
     });
   }
 
+  if (facts.schemaVars === "rankmath") {
+    ctx.gaps.add(
+      "Blog posts carry Rank Math variables (%title%, %date(c)%, %name%). They only resolve where Rank Math processes them — paste these into Rank Math, not into raw page HTML.",
+    );
+  }
+
   const unconfirmed = pages.length - confirmed.length;
   if (unconfirmed > 0) ctx.gaps.add(`${unconfirmed} page(s) still have an unconfirmed kind and were not built.`);
 
   const findings = validateSite(
     blocks.map((b) => ({ page: b.page, doc: b.node })),
-    { inventory: ctx.inventory, origin, urlKey: (u) => keysForUrl(u)?.urlKey },
+    {
+      inventory: ctx.inventory,
+      origin,
+      urlKey: (u) => keysForUrl(u)?.urlKey,
+      templateVars: facts.schemaVars === "rankmath",
+    },
   );
 
   return { ok: summarize(findings).errors === 0, blocks, findings, gaps: [...ctx.gaps] };
@@ -778,12 +789,48 @@ function blockFor(
     }
 
     case "blogpost": {
-      // No BlogPosting. It needs datePublished, and the only date available is
-      // the sitemap's lastmod, which is when the file changed and not when the
-      // article was published — the old generator used it anyway on 32 clients
-      // and contradicted the date the live page itself shows. A date is a fact;
-      // until one is read from the page, this emits a WebPage and says so.
-      ctx.gaps.add("Blog posts get a WebPage only: no publication date is recorded, and a date must not be invented.");
+      // A blog post's own facts — headline, excerpt, author, dates — belong to
+      // the post, and a sitemap crawl cannot see any of them. There are exactly
+      // two honest options and this picks between them rather than guessing.
+      //
+      // Where the site runs Rank Math, the PAGE knows all four and will
+      // substitute them. That is not inventing a date; it is letting the only
+      // thing that actually knows it say so. Anywhere else, a WebPage and an
+      // explicit gap — because the sitemap's lastmod is when the file changed,
+      // not when the article was published, and the old generator published it
+      // as datePublished on 32 clients, contradicting the date each page itself
+      // displays.
+      if (ctx.facts.schemaVars === "rankmath") {
+        const blogPage = data.confirmed.find((p) => p.kind === "blog");
+        graph.push(
+          clean({
+            "@type": "BlogPosting",
+            "@id": `${url}#post`,
+            headline: "%title%",
+            description: "%excerpt%",
+            // PHP's `c` is ISO 8601, which is what schema.org requires. The
+            // bare %date% renders in the site's display format and would be
+            // unparseable as a date.
+            datePublished: "%date(c)%",
+            dateModified: "%modified(c)%",
+            // The post's own author, as a Person. The old generator emitted the
+            // BUSINESS here a second time as an anonymous Organization on 28
+            // clients, overriding real bylines.
+            author: { "@type": "Person", name: "%name%" },
+            publisher: { "@id": ctx.businessId },
+            image: "%post_thumbnail%",
+            mainEntityOfPage: { "@id": `${url}#webpage` },
+            // Only when the site HAS a confirmed blog index. The old generator
+            // fell back to base + "blog/" and pointed 32 clients at a page that
+            // did not exist.
+            isPartOf: blogPage ? { "@id": `${blogPage.url}#blog` } : undefined,
+          }),
+        );
+      } else {
+        ctx.gaps.add(
+          "Blog posts get a WebPage only: no publication date is recorded, and a date must not be invented. If these sites run Rank Math, turn on template variables and the pages will supply their own dates, titles and authors.",
+        );
+      }
       graph.push(webPageNode(ctx, url, name));
       const crumb = breadcrumb(ctx, url, "Post");
       if (crumb) graph.push(crumb);

@@ -57,7 +57,19 @@ export interface ValidateContext {
   origin?: string;
   /** Turns a URL into the same canonical key the inventory is keyed by. */
   urlKey?: (url: string) => string | undefined;
+  /**
+   * The output carries CMS template variables the page will substitute.
+   *
+   * "%post_thumbnail%" is not a URL and never will be in this document — it is a
+   * promise that the page knows one. Checking it as a URL reports an error about
+   * markup that is correct, so values containing a variable are exempted from
+   * the URL and sentinel rules and from nothing else.
+   */
+  templateVars?: boolean;
 }
+
+/** A CMS placeholder such as %title% or %date(c)%, anywhere inside a value. */
+const TEMPLATE_VAR = /%[a-z_]+(\([^)]*\))?%/i;
 
 /** Values that are a program's failure rendered as text. */
 // "NA" is Namibia's country code and "None" is an ordinary word. A sentinel list
@@ -196,7 +208,9 @@ export function validateDocument(doc: unknown, ctx: ValidateContext = {}, page?:
       // Sentinels, at every depth and on every property.
       if (typeof v === "string") {
         const t = v.trim().toLowerCase();
-        if (SENTINELS.has(t)) {
+        if (ctx.templateVars && TEMPLATE_VAR.test(v)) {
+          // A placeholder the page will fill in. Not a value to judge.
+        } else if (SENTINELS.has(t)) {
           add("SENTINEL_VALUE", "structure", "error", `${k} is the literal string "${v}" — a failure rendered as text.`, `${path}.${k}`);
         } else if (v.length > 0 && t.length === 0) {
           add("BLANK_VALUE", "structure", "warning", `${k} is whitespace only.`, `${path}.${k}`);
@@ -255,6 +269,7 @@ export function validateDocument(doc: unknown, ctx: ValidateContext = {}, page?:
       vals.forEach((raw, i) => {
         const url = typeof raw === "string" ? raw : isObj(raw) && typeof raw["@id"] === "string" ? (raw["@id"] as string) : undefined;
         if (!url) return;
+        if (ctx.templateVars && TEMPLATE_VAR.test(url)) return;
         const at = Array.isArray(v) ? `${path}.${k}[${i}]` : `${path}.${k}`;
 
         if (url.startsWith("#")) {

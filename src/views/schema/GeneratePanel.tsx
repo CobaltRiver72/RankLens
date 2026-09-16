@@ -19,7 +19,9 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
+import { useLiveQuery } from "dexie-react-hooks";
 import { FileJson, Download, Copy, Check, AlertTriangle, Ban } from "lucide-react";
+import { db } from "@/lib/db";
 import { Button } from "@/components/ui/button";
 import { generateForProject, type GenerateResult } from "@/lib/schema/generate";
 
@@ -32,6 +34,18 @@ export function GeneratePanel({ projectId, busy }: { projectId: string; busy: bo
   // A result belongs to the client it was built for. Leaving it on screen after
   // a switch would show one business's markup under another's name.
   React.useEffect(() => { setResult(null); setOpenPage(null); }, [projectId]);
+
+  const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
+  const rankmath = project?.business?.schemaVars === "rankmath";
+
+  async function toggleRankMath(on: boolean) {
+    const cur = await db.project.get(projectId);
+    if (!cur) return;
+    await db.project.update(projectId, {
+      business: { ...(cur.business ?? {}), schemaVars: on ? "rankmath" : undefined },
+    });
+    setResult(null);
+  }
 
   const errors = result?.findings.filter((f) => f.severity === "error") ?? [];
 
@@ -131,6 +145,27 @@ export function GeneratePanel({ projectId, busy }: { projectId: string; busy: bo
           <FileJson className="h-3.5 w-3.5" /> {working ? "Building…" : "Build schema"}
         </Button>
       </div>
+
+      <label className="flex items-start gap-2 border-b px-3 py-2 text-xs">
+        <input
+          type="checkbox"
+          className="mt-0.5"
+          checked={rankmath}
+          onChange={(e) => void toggleRankMath(e.target.checked)}
+        />
+        <span>
+          <span className="font-medium">This site runs Rank Math</span>
+          <span className="block text-muted-foreground">
+            Blog posts then carry <code className="rounded bg-muted px-1">%title%</code>,{" "}
+            <code className="rounded bg-muted px-1">%date(c)%</code>,{" "}
+            <code className="rounded bg-muted px-1">%modified(c)%</code>,{" "}
+            <code className="rounded bg-muted px-1">%name%</code> and{" "}
+            <code className="rounded bg-muted px-1">%post_thumbnail%</code>, and the page fills in
+            its own title, dates, author and image. Only turn this on if the blocks go into Rank
+            Math — pasted into raw HTML the variables publish as literal text.
+          </span>
+        </span>
+      </label>
 
       {result?.refusal && (
         <div className="flex items-start gap-2 border-b bg-destructive/5 px-3 py-2.5">
