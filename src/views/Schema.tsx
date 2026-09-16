@@ -32,6 +32,8 @@ import {
   type CrawlSummary,
 } from "@/lib/schema/sitePages";
 import { PAGE_KIND_LABEL, type PageKind } from "@/lib/schema/pageKinds";
+import { resolveProjectPlaces, choosePlace, placesForProject, notePlaces, type PlaceRef } from "@/lib/schema/places";
+import { MapPin } from "lucide-react";
 
 const fmtInt = (n: number) => n.toLocaleString();
 
@@ -120,6 +122,50 @@ export function Schema() {
       }
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+      setPct(0);
+    }
+  }
+
+  // Every place row this client's own areas and location pages point at. Global
+  // table, so it is filtered rather than queried by project — the same city can
+  // serve several clients and is deliberately one row for all of them.
+  const [placeIds, setPlaceIds] = React.useState<string[]>([]);
+  React.useEffect(() => {
+    if (!projectId) return;
+    let live = true;
+    // notePlaces, not just a read: a place the client demonstrably serves should
+    // appear the moment it is known, as an honest "not looked up yet", rather
+    // than only after a lookup. Creating the rows here is also what stops the
+    // Resolve button from being permanently disabled by its own emptiness.
+    void notePlaces([]).then(() =>
+      placesForProject(projectId).then(async ({ written }) => {
+        const ids = await notePlaces(written);
+        if (live) setPlaceIds(ids);
+      }),
+    );
+    return () => { live = false; };
+  }, [projectId, rows]);
+  const allPlaces = useLiveQuery(() => db.placeRef.toArray(), []);
+  const places = React.useMemo(
+    () => (allPlaces ?? []).filter((p) => placeIds.includes(p.id)).sort((a, b) => a.name.localeCompare(b.name)),
+    [allPlaces, placeIds],
+  );
+
+  async function resolvePlaces() {
+    if (!projectId || busy) return;
+    setBusy(true);
+    setNote("");
+    try {
+      const r = await resolveProjectPlaces(projectId, (p, m) => { setPct(p); setNote(m); });
+      setNote(
+        r.asked === 0
+          ? "Nothing to look up — add service areas on the Client tab, or classify some location pages."
+          : `${r.resolved} resolved · ${r.ambiguous} need a choice · ${r.none} not found${r.failed ? ` · ${r.failed} failed` : ""}.`,
+      );
+    } catch (e) {
+      setNote(String((e as Error)?.message || e));
     } finally {
       setBusy(false);
       setPct(0);
@@ -221,6 +267,8 @@ export function Schema() {
                 </span>
               ))}
           </div>
+
+          <PlacesPanel places={places} busy={busy} onResolve={() => void resolvePlaces()} />
 
           <div className="flex flex-wrap items-center gap-1.5">
             <KindChip label={`All ${fmtInt(rows.length)}`} active={kindFilter === "all"} onClick={() => setKindFilter("all")} />
@@ -328,6 +376,102 @@ export function Schema() {
         </>
       )}
     </ScrollView>
+  );
+}
+
+/**
+ * The places this client serves, and whether each is a real entity yet.
+ *
+ * Shown next to the pages because the two together are what the markup is built
+ * from, and because an unresolved place is a hole the operator can close in a
+ * click rather than a silent gap discovered later. Ambiguity is offered as a
+ * choice, never settled automatically — "Lakewood" alone matches twenty towns.
+ */
+function PlacesPanel({
+  places,
+  busy,
+  onResolve,
+}: {
+  places: PlaceRef[];
+  busy: boolean;
+  onResolve: () => void;
+}) {
+  const needsChoice = places.filter((p) => p.resolution === "ambiguous");
+  const unresolved = places.filter((p) => p.resolution === "unresolved").length;
+  const resolved = places.filter((p) => p.resolution === "resolved" || p.resolution === "manual").length;
+
+  return (
+    <div className="overflow-hidden rounded-lg border">
+      <div className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-2">
+        <MapPin className="h-3.5 w-3.5 text-muted-foreground" />
+        <h3 className="text-xs font-semibold">Service areas</h3>
+        <span className="text-xs text-muted-foreground">
+          {places.length === 0
+            ? "None yet — they come from the client's areas and its location pages."
+            : `${resolved} of ${places.length} resolved${unresolved ? ` · ${unresolved} not looked up` : ""}${needsChoice.length ? ` · ${needsChoice.length} need a choice` : ""}`}
+        </span>
+        <span className="flex-1" />
+        <Button variant="outline" size="sm" disabled={busy || places.length === 0} onClick={onResolve}>
+          <Globe className="h-3.5 w-3.5" /> Resolve
+        </Button>
+      </div>
+
+      {places.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 p-3">
+          {places.map((p) => (
+            <span
+              key={p.id}
+              title={
+                p.qid
+                  ? `${p.qid}${p.containedIn ? ` · ${p.containedIn}` : ""}`
+                  : p.resolution === "ambiguous"
+                    ? `${p.candidates?.length ?? 0} possible places — pick one below`
+                    : p.resolution === "none"
+                      ? "Wikidata has no matching place"
+                      : "Not looked up yet"
+              }
+              className={
+                "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs " +
+                (p.qid
+                  ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                  : p.resolution === "ambiguous"
+                    ? "bg-amber-500/10 text-amber-700 dark:text-amber-400"
+                    : p.resolution === "none"
+                      ? "bg-destructive/10 text-destructive"
+                      : "border border-dashed text-muted-foreground")
+              }
+            >
+              {p.name}
+              {p.region ? <span className="opacity-60">{p.region}</span> : null}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {needsChoice.map((p) => (
+        <div key={p.id} className="border-t px-3 py-2">
+          <p className="text-xs">
+            <span className="font-medium">{p.name}</span>{" "}
+            <span className="text-muted-foreground">
+              matches {p.candidates?.length ?? 0} places. Which one?
+            </span>
+          </p>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {(p.candidates ?? []).slice(0, 12).map((c) => (
+              <button
+                key={c.qid}
+                className="rounded border px-2 py-1 text-left text-[11px] hover:bg-muted"
+                onClick={() => void choosePlace(p.id, c.qid)}
+                title={c.wikipedia}
+              >
+                <span className="font-medium">{c.qid}</span>
+                {c.description ? <span className="ml-1 text-muted-foreground">{c.description}</span> : null}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
   );
 }
 

@@ -20,6 +20,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomUUID, randomBytes, timingSafeEqual } from "node:crypto";
 
 import { runLiveCheck, traceRedirects, discoverSitePages } from "./checks.mjs";
+import { resolvePlaces } from "./entities.mjs";
 import * as dataforseo from "./providers/dataforseo.mjs";
 import * as serper from "./providers/serper.mjs";
 import * as ahrefs from "./providers/ahrefs.mjs";
@@ -472,6 +473,8 @@ async function processJob(job) {
       await traceRedirects(job.items, job.settings, onResult);
     } else if (job.kind === "site-inventory") {
       await discoverSitePages(job.items, job.settings, onResult);
+    } else if (job.kind === "entity-resolve") {
+      await resolvePlaces(job.items, job.settings, onResult);
     } else if (job.kind === "index-check") {
       const p = job.provider;
       if (!p || !p.name) throw new Error("index-check requires a provider {name,...}");
@@ -510,6 +513,18 @@ async function processJob(job) {
 // — so it needs no new item shape either, and it is likewise plain HTTP.
 const PAGE_JOB_KINDS = new Set(["index-check", "live-check", "redirect-trace", "site-inventory"]);
 const DOMAIN_JOB_KINDS = new Set(["domain-dr-free", "domain-traffic"]);
+// Places carry a name and a region rather than a URL, so they get their own
+// item shape rather than being bent into the page one.
+const PLACE_JOB_KINDS = new Set(["entity-resolve"]);
+function normalizePlaceItems(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const it of raw) {
+    if (!it || typeof it.id !== "string" || typeof it.name !== "string" || !it.name.trim()) continue;
+    out.push({ id: it.id, name: it.name.trim(), region: typeof it.region === "string" ? it.region : "" });
+  }
+  return out;
+}
 const KEYWORD_JOB_KINDS = new Set(["serp-check"]);
 
 function normalizeItems(raw) {
@@ -634,19 +649,27 @@ async function handle(req, res) {
       return send(res, 400, { error: String(e?.message || e) });
     }
     const kind = body?.kind;
-    if (!PAGE_JOB_KINDS.has(kind) && !DOMAIN_JOB_KINDS.has(kind) && !KEYWORD_JOB_KINDS.has(kind)) {
+    if (
+      !PAGE_JOB_KINDS.has(kind) &&
+      !DOMAIN_JOB_KINDS.has(kind) &&
+      !KEYWORD_JOB_KINDS.has(kind) &&
+      !PLACE_JOB_KINDS.has(kind)
+    ) {
       return send(res, 400, {
         error:
-          'kind must be one of "index-check", "live-check", "redirect-trace", "domain-dr-free", "domain-traffic", "serp-check"',
+          'kind must be one of "index-check", "live-check", "redirect-trace", "site-inventory", "domain-dr-free", "domain-traffic", "serp-check", "entity-resolve"',
       });
     }
     const isDomainKind = DOMAIN_JOB_KINDS.has(kind);
     const isKeywordKind = KEYWORD_JOB_KINDS.has(kind);
+    const isPlaceKind = PLACE_JOB_KINDS.has(kind);
     const items = isDomainKind
       ? normalizeDomainItems(body?.items)
       : isKeywordKind
         ? normalizeKeywordItems(body?.items)
-        : normalizeItems(body?.items);
+        : isPlaceKind
+          ? normalizePlaceItems(body?.items)
+          : normalizeItems(body?.items);
     if (items.length === 0) {
       return send(res, 400, {
         error: isDomainKind

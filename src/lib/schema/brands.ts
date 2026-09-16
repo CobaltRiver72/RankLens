@@ -126,13 +126,19 @@ const SEED: { name: string; url: string; categories: BrandCategory[] }[] = [
  * edit is the more informed of the two.
  */
 export async function seedBrands(): Promise<number> {
-  const rows = SEED.map((b) => ({ ...b, id: brandId(b.name) }));
-  const have = new Set((await db.brand.bulkGet(rows.map((r) => r.id))).filter(Boolean).map((b) => b!.id));
-  const fresh: Brand[] = rows
-    .filter((r) => !have.has(r.id))
-    .map((r) => ({ id: r.id, name: r.name, url: r.url, categories: r.categories, updatedAt: Date.now() }));
-  if (fresh.length > 0) await db.brand.bulkAdd(fresh);
-  return fresh.length;
+  // In ONE transaction, because the read and the write together are the check.
+  // Two callers that both read an empty table will both try to insert it, and
+  // the second gets a ConstraintError — which is exactly what happened the first
+  // time this ran, since React invokes effects twice in development.
+  return db.transaction("rw", db.brand, async () => {
+    const rows = SEED.map((b) => ({ ...b, id: brandId(b.name) }));
+    const have = new Set((await db.brand.bulkGet(rows.map((r) => r.id))).filter(Boolean).map((b) => b!.id));
+    const fresh: Brand[] = rows
+      .filter((r) => !have.has(r.id))
+      .map((r) => ({ id: r.id, name: r.name, url: r.url, categories: r.categories, updatedAt: Date.now() }));
+    if (fresh.length > 0) await db.brand.bulkAdd(fresh);
+    return fresh.length;
+  });
 }
 
 export async function brandsFor(category: BrandCategory): Promise<Brand[]> {

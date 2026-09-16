@@ -24,6 +24,9 @@
 // ---------------------------------------------------------------------------
 
 import { db } from "@/lib/db";
+import { companionPost } from "@/lib/backlinks/companionClient";
+import { PartialJobError, pollDomainJob, type ProgressFn } from "@/lib/backlinks/domainMetrics";
+import { learnPrefixes } from "@/lib/schema/pageKinds";
 
 /** How a place got its identity. Nothing unresolved is ever emitted. */
 export type PlaceResolution =
@@ -272,4 +275,166 @@ export async function notePlaces(written: readonly string[]): Promise<string[]> 
 /** Places still needing a lookup, oldest first. */
 export async function unresolvedPlaces(): Promise<PlaceRef[]> {
   return db.placeRef.where("resolution").equals("unresolved").toArray();
+}
+
+// --- resolution --------------------------------------------------------------
+
+/** What the companion answers for one place. */
+interface ResolveResult {
+  id: string;
+  status: "resolved" | "ambiguous" | "none" | "error";
+  qid?: string;
+  containedIn?: string;
+  counties?: string[];
+  latitude?: number;
+  longitude?: number;
+  wikipedia?: string;
+  candidates?: PlaceCandidate[];
+  error?: string;
+}
+
+/**
+ * Every place this client serves, as written, from both places it is recorded.
+ *
+ * The curated list is the operator's own spelling and is authoritative for
+ * NAMES. Location-page slugs are included because a client often has pages for
+ * towns nobody added to the list — but a slug only ever contributes a place
+ * that the curated list does not already answer for, and matchKnownPlace keeps
+ * the operator's spelling whenever the two describe the same town.
+ */
+export async function placesForProject(projectId: string): Promise<{ written: string[]; region: string }> {
+  const project = await db.project.get(projectId);
+  const curated = (project?.cities ?? []).filter(Boolean);
+
+  const pages = await db.sitePage.where("projectId").equals(projectId).toArray();
+
+  // The city is the segment immediately AFTER this site's location prefix, not
+  // the last segment of the path. Real location pages nest:
+  //     /locations/carolina-beach/
+  //     /locations/carolina-beach/window-tinting/
+  // and taking the last segment turns the second one into a town called "Window
+  // Tinting" — the same mistake the old generator made, which is how service
+  // phrases ended up published as Place entities. The prefix is learned from
+  // the site's own URLs rather than hardcoded, because it is /locations/ on one
+  // client and /location/ or /service-areas/ on the next.
+  const prefixes = learnPrefixes(pages.map((p) => p.url));
+  const slugs = pages
+    .filter((p) => p.kind === "location")
+    .map((p) => {
+      let segs: string[];
+      try {
+        segs = new URL(p.url).pathname.split("/").filter(Boolean);
+      } catch {
+        return "";
+      }
+      const at = prefixes.location ? segs.indexOf(prefixes.location) : -1;
+      const seg = at >= 0 ? segs[at + 1] : segs[segs.length - 1];
+      return (seg ?? "").replace(/-/g, " ");
+    })
+    .filter(Boolean);
+
+  // The state the client actually trades in: what they recorded, or failing
+  // that what their own writing implies. Never invented.
+  const region = expandRegion(project?.business?.addressRegion ?? "") || inferRegion([...curated, ...slugs]);
+
+  const known = curated.map((c) => ({ name: c }));
+  const out = new Map<string, string>();
+  for (const raw of [...curated, ...slugs]) {
+    const m = matchKnownPlace(raw, known, region);
+    if (!m.name) continue;
+    out.set(placeId(m.name, m.region), m.region ? `${m.name}, ${m.region}` : m.name);
+  }
+  return { written: [...out.values()], region };
+}
+
+/**
+ * Resolve a client's places against Wikidata, and store what comes back.
+ *
+ * Fill-only against what is already known: a row the operator resolved by hand
+ * is "manual" and is left exactly as it is, because a lookup is not entitled to
+ * overrule a person. Everything else is written with the status the companion
+ * reported — "ambiguous" keeps its candidates so the choice can be made later,
+ * and "none" is recorded as a real answer rather than retried forever.
+ */
+export async function resolveProjectPlaces(
+  projectId: string,
+  onProgress?: ProgressFn,
+): Promise<{ asked: number; resolved: number; ambiguous: number; none: number; failed: number }> {
+  const { written } = await placesForProject(projectId);
+  if (written.length === 0) return { asked: 0, resolved: 0, ambiguous: 0, none: 0, failed: 0 };
+
+  await notePlaces(written);
+
+  const rows = (await db.placeRef.bulkGet(written.map((w) => placeIdOf(w)))).filter(Boolean) as PlaceRef[];
+  const pending = rows.filter((r) => r.resolution !== "manual");
+  if (pending.length === 0) return { asked: 0, resolved: 0, ambiguous: 0, none: 0, failed: 0 };
+
+  onProgress?.(1, `Looking up ${pending.length} place(s)…`);
+  const { jobId } = await companionPost<{ jobId: string }>("/v1/jobs", {
+    kind: "entity-resolve",
+    items: pending.map((p) => ({ id: p.id, name: p.name, region: p.region })),
+  });
+
+  try {
+    const status = await pollDomainJob<ResolveResult>(jobId, onProgress, "Resolving");
+    return await storeResolutions(status.results);
+  } catch (e) {
+    if (e instanceof PartialJobError && e.results.length > 0) {
+      const kept = await storeResolutions(e.results as ResolveResult[]);
+      throw new PartialJobError(`${e.message} Kept ${kept.resolved} resolution(s).`, e.results, e.total);
+    }
+    throw e;
+  }
+}
+
+async function storeResolutions(results: readonly ResolveResult[]) {
+  const ids = results.map((r) => r.id);
+  const current = await db.placeRef.bulkGet(ids);
+  const now = Date.now();
+  const updates: PlaceRef[] = [];
+  const count = { asked: results.length, resolved: 0, ambiguous: 0, none: 0, failed: 0 };
+
+  results.forEach((r, i) => {
+    const was = current[i];
+    if (!was || was.resolution === "manual") return;
+    if (r.status === "error") { count.failed++; return; }
+    if (r.status === "resolved") count.resolved++;
+    else if (r.status === "ambiguous") count.ambiguous++;
+    else count.none++;
+
+    updates.push({
+      ...was,
+      resolution: r.status === "resolved" ? "resolved" : r.status === "ambiguous" ? "ambiguous" : "none",
+      qid: r.qid,
+      containedIn: r.containedIn,
+      latitude: r.latitude,
+      longitude: r.longitude,
+      wikipedia: r.wikipedia,
+      candidates: r.status === "ambiguous" ? r.candidates : undefined,
+      checkedAt: now,
+      updatedAt: now,
+    });
+  });
+
+  if (updates.length > 0) await db.placeRef.bulkPut(updates);
+  return count;
+}
+
+/** The operator picking one of several candidates. Becomes "manual", so no
+ *  later lookup may quietly overrule it. */
+export async function choosePlace(id: string, qid: string): Promise<void> {
+  const row = await db.placeRef.get(id);
+  if (!row) return;
+  const pick = (row.candidates ?? []).find((c) => c.qid === qid);
+  await db.placeRef.put({
+    ...row,
+    resolution: "manual",
+    qid,
+    containedIn: pick?.containedIn ?? row.containedIn,
+    latitude: pick?.latitude ?? row.latitude,
+    longitude: pick?.longitude ?? row.longitude,
+    wikipedia: pick?.wikipedia ?? row.wikipedia,
+    candidates: undefined,
+    updatedAt: Date.now(),
+  });
 }
