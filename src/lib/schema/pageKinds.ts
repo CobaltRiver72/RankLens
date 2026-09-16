@@ -1,18 +1,30 @@
 // ---------------------------------------------------------------------------
 // What KIND of page each crawled URL is.
 //
-// The vocabulary is deliberately the one the operator already uses in the tool
-// this replaces, word for word. That is not deference — it is 2,562 pages he has
-// already classified and corrected by hand across 35 clients, and matching the
-// vocabulary means those corrections can be imported as confirmed rather than
-// asked for a second time.
+// The vocabulary is deliberately the one the operator already reads in the tool
+// this replaces, word for word, so that switching tools does not also mean
+// learning a new set of words for the same things.
 //
-// CLASSIFIES A SITE, NOT A URL. This is the whole design. The old classifier
-// took one URL at a time and so could never tell /blog/ from /blog/a-post/, or
-// a locations index from a location page — it agreed with the operator's own
-// labels only 76.7% of the time, and its single worst failure was calling 364
-// blog POSTS the blog index. Both distinctions are only visible in the set: the
-// index is the segment that has children, the leaves are the children.
+// WHAT THE OLD LABELS ARE, EXACTLY. Its database holds 2,562 typed pages across
+// 35 clients, and it is tempting to treat those as ground truth. They are not.
+// Checked three ways — no provenance field, no page-type change in any of its
+// 319 history rows, and not one `overrides.classification` entry — every one of
+// them is its own classifier's output, with no human ever having intervened.
+// So they are a second opinion worth comparing against, and nothing more; they
+// are emphatically not corrections to import as confirmed, which would be
+// storing another program's guess as a fact this app's operator had agreed to.
+//
+// CLASSIFIES A SITE, NOT A URL. This is the whole design. That classifier takes
+// one URL at a time, and the two distinctions that matter most are only visible
+// in the set: an index is the segment that HAS children, and the leaves are the
+// children. It compensates by reading each page's title, h1 and existing
+// JSON-LD, which is information this has no access to — RankLens discovers
+// pages from sitemaps and does not fetch them.
+//
+// Measured on that footing, this agrees with it on 91.5% of 2,562 pages while
+// reading nothing but the URLs. Agreement, not accuracy: neither of them is
+// checked against a human, and where they differ nobody has established which
+// is right. That is precisely why every kind here lands unconfirmed.
 //
 // It also means nothing is hardcoded. The old one looked for the literal path
 // segment "locations", so two clients using /location/ got their SERVICE slug
