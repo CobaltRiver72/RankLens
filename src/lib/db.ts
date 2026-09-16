@@ -22,6 +22,8 @@ import type { RedirectResult } from "@/lib/backlinks/redirects";
 import type { ProfileEntry } from "@/lib/client/profiles";
 import type { ServicePage } from "@/lib/client/services";
 import type { SitePage } from "@/lib/schema/sitePages";
+import type { PlaceRef } from "@/lib/schema/places";
+import type { Brand } from "@/lib/schema/brands";
 import type { BusinessFacts, OwnerIdentity } from "@/lib/client/types";
 
 // Re-export the backlink record types so consumers can import them from either
@@ -274,6 +276,11 @@ export class RankLensDB extends Dexie {
   // The client's own pages (v19), from their sitemap — as distinct from pageRow,
   // which holds only the pages GSC saw traffic on.
   sitePage!: EntityTable<SitePage, "id">;
+  // Places and brands (v20) — GLOBAL, like sourceLibrary and domainFlag. A city
+  // is the same city for every client who serves it, and XPEL is the same brand
+  // for everyone who installs it.
+  placeRef!: EntityTable<PlaceRef, "id">;
+  brand!: EntityTable<Brand, "id">;
 
   constructor() {
     super("ranklens");
@@ -488,6 +495,24 @@ export class RankLensDB extends Dexie {
     // site after a domain moves.
     this.version(19).stores({
       sitePage: "id, projectId, urlKey",
+    });
+
+    // v20 — resolved places and the brand catalogue. Both GLOBAL: "Englewood,
+    // Colorado is Q1334472" and "XPEL makes paint protection film" are facts
+    // about the world, not about one client, and holding them per-project would
+    // mean resolving one city 35 times and disagreeing 35 ways.
+    //
+    // placeRef.resolution is indexed because the one query that matters is
+    // "what still needs looking up" — a string discriminator rather than a
+    // boolean, since IndexedDB cannot key on booleans (see the v4 note above).
+    //
+    // brand.categories is multiEntry (*) — the one case that genuinely forces a
+    // version bump rather than riding along as a plain column, because the
+    // Services dropdown filters by category and a brand sits in several:
+    // LLumar and XPEL are both window film and paint protection film.
+    this.version(20).stores({
+      placeRef: "id, resolution, qid",
+      brand: "id, *categories",
     });
   }
 }
