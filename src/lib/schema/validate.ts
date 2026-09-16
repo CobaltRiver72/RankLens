@@ -1,0 +1,402 @@
+// ---------------------------------------------------------------------------
+// Checking JSON-LD before anybody publishes it.
+//
+// Built BEFORE the generator, on purpose. The tool being replaced ships a linter
+// of roughly forty rules and its operator still kept finding broken output by
+// hand, because the linter was a separate pass over finished markup and could
+// only ever see what its rules happened to look for. Everything else shipped:
+// duplicate array members, dangling references, @id collisions, values that were
+// the literal string "undefined". A validator written after the fact inherits
+// the generator's blind spots. Written first, it defines them.
+//
+// It reads ANY JSON-LD, not only ours. That is the point of the shape: pointed
+// at the old system's output it says which of the live client sites are broken
+// today, which is useful on day one and long before a replacement generator
+// exists.
+//
+// FOUR LAYERS, deliberately separate, because they fail for different reasons
+// and a caller may reasonably want only some:
+//
+//   structure  — graph-level truths: one @id defines one thing, references
+//                resolve, no list repeats itself, no sentinel strings.
+//   identity   — URLs and hosts: parseable, absolute, same origin, and for a
+//                closed world, actually a page the site has.
+//   shape      — per @type required and recommended properties.
+//   honesty    — claims that are structurally fine and still misleading: an
+//                Offer with no price, a fabricated date, a default presented
+//                as a fact.
+//
+// SEVERITY IS A DECISION, NOT A MOOD. `error` blocks publication; `warning` is
+// shown and allows it. Nothing lands in between, because "shown and ignored" is
+// how forty rules produce broken output.
+// ---------------------------------------------------------------------------
+
+export type Layer = "structure" | "identity" | "shape" | "honesty";
+export type Severity = "error" | "warning";
+
+export interface Finding {
+  code: string;
+  severity: Severity;
+  layer: Layer;
+  message: string;
+  /** Where in the document, as a readable path: `@graph[2].areaServed[1]`. */
+  path?: string;
+  /** Which page's block this came from, when validating a whole site. */
+  page?: string;
+}
+
+export interface ValidateContext {
+  /** Canonical url keys of every page the site actually has. When present,
+   *  every internal URL is checked against it — the closed-world rule that the
+   *  old generator could not apply and so emitted 264 crumbs to nowhere. */
+  inventory?: ReadonlySet<string>;
+  /** The site's confirmed origin, e.g. "https://example.com". Host differences
+   *  are reported rather than normalised away. */
+  origin?: string;
+  /** Turns a URL into the same canonical key the inventory is keyed by. */
+  urlKey?: (url: string) => string | undefined;
+}
+
+/** Values that are a program's failure rendered as text. */
+const SENTINELS = new Set(["undefined", "null", "nan", "[object object]", "none", "nil", "n/a", "na"]);
+
+const URL_PROPS = new Set([
+  "url", "@id", "sameAs", "logo", "image", "contentUrl", "thumbnailUrl",
+  "mainEntityOfPage", "isPartOf", "item", "serviceUrl", "significantLink",
+  "primaryImageOfPage", "hasMap", "target",
+]);
+
+const IMAGE_PROPS = new Set(["logo", "image", "contentUrl", "thumbnailUrl", "primaryImageOfPage"]);
+
+function isObj(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+
+/**
+ * Is this object a REFERENCE to an entity, or a DEFINITION of one?
+ *
+ * Decided by what it carries, not by how many keys it has. `{"@id": x}` and
+ * `{"@id": x, "@type": "City"}` are both references — neither describes the
+ * thing — while anything with a real property is a definition. The old linter
+ * counted keys, so the two-key form slipped past its dangling-reference check
+ * entirely.
+ */
+function isReference(v: Record<string, unknown>): boolean {
+  if (!v["@id"]) return false;
+  return Object.keys(v).every((k) => k === "@id" || k === "@type");
+}
+
+/** A stable key for comparing list members: refs by @id, nodes by name, text by text. */
+function memberKey(v: unknown): string {
+  if (isObj(v)) {
+    if (typeof v["@id"] === "string") return "id:" + v["@id"].toLowerCase();
+    if (typeof v.name === "string") return "name:" + v.name.trim().toLowerCase();
+    return "json:" + JSON.stringify(v);
+  }
+  return "lit:" + String(v).trim().toLowerCase();
+}
+
+/** Canonical comparison of two definitions of the same @id. */
+function bodyKey(v: Record<string, unknown>): string {
+  const ordered: Record<string, unknown> = {};
+  for (const k of Object.keys(v).sort()) ordered[k] = v[k];
+  return JSON.stringify(ordered);
+}
+
+function typeOf(v: Record<string, unknown>): string {
+  const t = v["@type"];
+  return Array.isArray(t) ? t.map(String).sort().join("+") : String(t ?? "");
+}
+
+function hostOf(url: string): string | undefined {
+  try {
+    return new URL(url).host.toLowerCase();
+  } catch {
+    return undefined;
+  }
+}
+
+/** Walk every object in a document, depth-first, with a readable path. */
+function walk(node: unknown, visit: (o: Record<string, unknown>, path: string) => void, path = ""): void {
+  if (Array.isArray(node)) {
+    node.forEach((c, i) => walk(c, visit, `${path}[${i}]`));
+    return;
+  }
+  if (!isObj(node)) return;
+  visit(node, path || "$");
+  for (const [k, v] of Object.entries(node)) {
+    walk(v, visit, path ? `${path}.${k}` : k);
+  }
+}
+
+/**
+ * Validate one page's JSON-LD.
+ *
+ * `doc` is whatever would be pasted into a script tag: a node, a @graph
+ * wrapper, or an array of either.
+ */
+export function validateDocument(doc: unknown, ctx: ValidateContext = {}, page?: string): Finding[] {
+  const out: Finding[] = [];
+  const add = (code: string, layer: Layer, severity: Severity, message: string, p?: string) =>
+    out.push({ code, layer, severity, message, path: p, page });
+
+  if (doc == null || (Array.isArray(doc) && doc.length === 0)) {
+    add("EMPTY_DOCUMENT", "structure", "error", "This page produced no JSON-LD at all.");
+    return out;
+  }
+
+  // --- layer: structure ----------------------------------------------------
+  const definitions = new Map<string, { body: string; type: string; path: string }[]>();
+  const references: { id: string; path: string }[] = [];
+  let nodeCount = 0;
+
+  walk(doc, (o, path) => {
+    nodeCount++;
+    const id = typeof o["@id"] === "string" ? o["@id"] : undefined;
+
+    if (id) {
+      if (isReference(o)) references.push({ id, path });
+      else {
+        if (!definitions.has(id)) definitions.set(id, []);
+        definitions.get(id)!.push({ body: bodyKey(o), type: typeOf(o), path });
+      }
+    }
+
+    for (const [k, v] of Object.entries(o)) {
+      // Sentinels, at every depth and on every property.
+      if (typeof v === "string") {
+        const t = v.trim().toLowerCase();
+        if (SENTINELS.has(t)) {
+          add("SENTINEL_VALUE", "structure", "error", `${k} is the literal string "${v}" — a failure rendered as text.`, `${path}.${k}`);
+        } else if (v.length > 0 && t.length === 0) {
+          add("BLANK_VALUE", "structure", "warning", `${k} is whitespace only.`, `${path}.${k}`);
+        }
+      }
+
+      // Duplicates in ANY array-valued property, by normalised key.
+      if (Array.isArray(v) && v.length > 1) {
+        const seen = new Map<string, number>();
+        for (const m of v) {
+          const key = memberKey(m);
+          seen.set(key, (seen.get(key) ?? 0) + 1);
+        }
+        const dupes = [...seen.entries()].filter(([, n]) => n > 1);
+        for (const [key, n] of dupes) {
+          add("DUPLICATE_IN_ARRAY", "structure", "error", `${k} repeats the same member ${n} times (${key.replace(/^(id|name|lit|json):/, "")}).`, `${path}.${k}`);
+        }
+      }
+    }
+  });
+
+  if (nodeCount === 0) add("EMPTY_DOCUMENT", "structure", "error", "No nodes in this document.");
+
+  for (const [id, defs] of definitions) {
+    if (defs.length < 2) continue;
+    const bodies = new Set(defs.map((d) => d.body));
+    const types = new Set(defs.map((d) => d.type));
+    if (types.size > 1) {
+      add("ID_TWO_TYPES", "structure", "error", `@id ${id} is defined as ${[...types].join(" and ")} — one identifier, two things.`, defs[1].path);
+    } else if (bodies.size > 1) {
+      add("ID_COLLISION", "structure", "error", `@id ${id} is defined ${defs.length} times with different content.`, defs[1].path);
+    }
+  }
+
+  for (const r of references) {
+    // A reference to an absolute URL that nothing here defines is legitimate —
+    // it points outside this document. A same-document fragment that resolves
+    // to nothing is not.
+    if (definitions.has(r.id)) continue;
+    if (r.id.startsWith("#") || (ctx.origin && r.id.startsWith(ctx.origin + "#"))) {
+      add("DANGLING_REF", "structure", "error", `Reference to ${r.id}, which nothing in this document defines.`, r.path);
+    }
+  }
+
+  // --- layer: identity -----------------------------------------------------
+  walk(doc, (o, path) => {
+    for (const [k, v] of Object.entries(o)) {
+      if (!URL_PROPS.has(k)) continue;
+      const vals = Array.isArray(v) ? v : [v];
+      vals.forEach((raw, i) => {
+        const url = typeof raw === "string" ? raw : isObj(raw) && typeof raw["@id"] === "string" ? (raw["@id"] as string) : undefined;
+        if (!url) return;
+        const at = Array.isArray(v) ? `${path}.${k}[${i}]` : `${path}.${k}`;
+
+        if (url.startsWith("#")) {
+          if (IMAGE_PROPS.has(k)) add("URL_BARE_FRAGMENT", "identity", "error", `${k} is "${url}" — a fragment, not an image.`, at);
+          return;
+        }
+        let parsed: URL;
+        try {
+          parsed = new URL(url);
+        } catch {
+          add("URL_UNPARSEABLE", "identity", "error", `${k} is not a URL: ${JSON.stringify(url)}`, at);
+          return;
+        }
+        if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return; // mailto:, tel: are fine
+        if (parsed.protocol === "http:" && ctx.origin?.startsWith("https:")) {
+          add("URL_INSECURE", "identity", "warning", `${k} uses http:// on an https site.`, at);
+        }
+        if (ctx.origin) {
+          const want = hostOf(ctx.origin);
+          const got = parsed.host.toLowerCase();
+          // Compared EXACTLY. Stripping www to compare is how the old linter
+          // made a whole defect class unreportable: a graph split across
+          // www and apex could never trip its own off-domain rule.
+          if (want && got !== want) {
+            const sameSite = got.replace(/^www\./, "") === want.replace(/^www\./, "");
+            if (sameSite) add("HOST_WWW_MISMATCH", "identity", "error", `${k} uses ${got} where the site is ${want}.`, at);
+          }
+        }
+        // Closed world: an internal URL must be a page the site actually has.
+        if (ctx.inventory && ctx.urlKey && (!ctx.origin || parsed.host.toLowerCase() === hostOf(ctx.origin))) {
+          if (k === "url" || k === "item" || k === "isPartOf" || k === "mainEntityOfPage" || k === "serviceUrl") {
+            const key = ctx.urlKey(url);
+            if (key && !ctx.inventory.has(key)) {
+              add("URL_NOT_A_PAGE", "identity", "error", `${k} points at ${parsed.pathname}, which is not a page this site publishes.`, at);
+            }
+          }
+        }
+      });
+    }
+  });
+
+  // --- layer: shape + honesty ---------------------------------------------
+  walk(doc, (o, path) => {
+    const t = typeOf(o);
+    if (!t || isReference(o)) return;
+
+    if (/LocalBusiness|Store|AutomotiveBusiness|AutoRepair|Restaurant|ProfessionalService|HealthAndBeautyBusiness|TattooParlor|Dentist/.test(t)) {
+      if (!o.name) add("BUSINESS_NO_NAME", "shape", "error", `${t} has no name.`, path);
+      if (!o.address) {
+        add("BUSINESS_NO_ADDRESS", "shape", "error", `${t} has no address — Google's one hard requirement for a Local Business result. Use Organization if there is no storefront.`, path);
+      } else if (isObj(o.address) && !o.address.streetAddress && !o.address.addressLocality) {
+        add("ADDRESS_EMPTY", "shape", "error", "address has neither a street nor a locality.", `${path}.address`);
+      }
+      for (const [prop, code] of [["telephone", "BUSINESS_NO_PHONE"], ["image", "BUSINESS_NO_IMAGE"], ["url", "BUSINESS_NO_URL"]] as const) {
+        if (!o[prop]) add(code, "shape", "warning", `${t} has no ${prop}.`, path);
+      }
+      if (t === "LocalBusiness") {
+        add("BUSINESS_GENERIC_TYPE", "shape", "warning", "Typed as the generic LocalBusiness — a more specific subtype tells Google what this is.", path);
+      }
+      // The same list under two properties, from one source array.
+      if (Array.isArray(o.knowsAbout) && o.hasOfferCatalog) {
+        const offers = JSON.stringify(o.hasOfferCatalog).toLowerCase();
+        const same = o.knowsAbout.every((k) => typeof k === "string" && offers.includes(k.toLowerCase()));
+        if (same && o.knowsAbout.length > 0) {
+          add("KNOWSABOUT_DUPLICATES_OFFERS", "honesty", "warning", "knowsAbout repeats the service catalogue — it should carry expertise that is not already a sellable service.", `${path}.knowsAbout`);
+        }
+      }
+      // One area, one representation.
+      if (Array.isArray(o.areaServed)) {
+        const hasCircle = o.areaServed.some((a) => isObj(a) && String(a["@type"]).includes("GeoCircle"));
+        const hasPlaces = o.areaServed.some((a) => isObj(a) && !String(a["@type"]).includes("Geo"));
+        if (hasCircle && hasPlaces) {
+          add("AREA_TWO_WAYS", "honesty", "warning", "areaServed gives both a city list and a radius; they describe the same ground twice.", `${path}.areaServed`);
+        }
+      }
+    }
+
+    if (t === "BreadcrumbList") {
+      const items = Array.isArray(o.itemListElement) ? o.itemListElement : [];
+      if (items.length < 2) {
+        add("BREADCRUMB_TOO_SHORT", "shape", "warning", "A breadcrumb with fewer than two steps says nothing.", path);
+      }
+      const positions = items.map((it) => (isObj(it) ? Number(it.position) : NaN));
+      const wanted = items.map((_, i) => i + 1);
+      if (positions.some((p, i) => p !== wanted[i])) {
+        add("BREADCRUMB_POSITIONS", "shape", "error", `Positions are ${positions.join(",")} — they must run 1..${items.length} with no gaps.`, `${path}.itemListElement`);
+      }
+      const urls = items.map((it) => (isObj(it) ? (typeof it.item === "string" ? it.item : isObj(it.item) ? String(it.item["@id"] ?? "") : "") : "")).filter(Boolean);
+      if (new Set(urls).size !== urls.length) {
+        add("BREADCRUMB_REPEATS", "structure", "error", "The same URL appears at two positions in one trail.", `${path}.itemListElement`);
+      }
+    }
+
+    if (t === "Offer" || t.endsWith("Offer")) {
+      if (!o.price && !o.priceRange && !o.availability) {
+        add("OFFER_EMPTY", "honesty", "error", "An Offer with no price, price range or availability is a commercial claim with nothing in it.", path);
+      }
+      if (typeof o.price === "string" && /[^\d.]/.test(o.price)) {
+        add("PRICE_NOT_A_NUMBER", "shape", "error", `price is "${o.price}" — it must be a bare number, with the currency in priceCurrency.`, `${path}.price`);
+      }
+      if ((o.price || o.priceRange) && !o.priceCurrency) {
+        add("PRICE_NO_CURRENCY", "shape", "error", "A price without priceCurrency does not say what the number means.", path);
+      }
+    }
+
+    if (t === "FAQPage") {
+      const qs = Array.isArray(o.mainEntity) ? o.mainEntity : [];
+      if (qs.length === 0) add("FAQ_EMPTY", "shape", "error", "FAQPage with no questions.", path);
+      for (const q of qs) {
+        if (!isObj(q)) continue;
+        const a = q.acceptedAnswer;
+        const text = isObj(a) ? String(a.text ?? "") : "";
+        if (!text.trim()) add("FAQ_NO_ANSWER", "shape", "error", `Question "${String(q.name ?? "").slice(0, 50)}" has no answer.`, path);
+        else if (/<(script|style|iframe)\b/i.test(text)) {
+          add("FAQ_UNSAFE_HTML", "shape", "error", "An answer contains markup Google does not allow in acceptedAnswer.", path);
+        }
+      }
+    }
+  });
+
+  return out;
+}
+
+/**
+ * Validate a whole site, and check the things only visible across pages.
+ *
+ * One @id must mean one thing across the SITE, not merely within a page: the
+ * old generator copied a full business node onto every page, and on one client
+ * those copies had already drifted apart from each other while every page on
+ * its own looked perfectly fine.
+ */
+export function validateSite(
+  pages: readonly { page: string; doc: unknown }[],
+  ctx: ValidateContext = {},
+): Finding[] {
+  const out: Finding[] = [];
+  if (pages.length === 0) {
+    return [{ code: "NO_PAGES", layer: "structure", severity: "error", message: "Nothing was generated for this site at all." }];
+  }
+
+  for (const p of pages) out.push(...validateDocument(p.doc, ctx, p.page));
+
+  // Cross-page identity.
+  const byId = new Map<string, { body: string; type: string; page: string }[]>();
+  for (const p of pages) {
+    walk(p.doc, (o) => {
+      const id = typeof o["@id"] === "string" ? o["@id"] : undefined;
+      if (!id || isReference(o)) return;
+      if (!byId.has(id)) byId.set(id, []);
+      byId.get(id)!.push({ body: bodyKey(o), type: typeOf(o), page: p.page });
+    });
+  }
+  for (const [id, defs] of byId) {
+    if (defs.length < 2) continue;
+    const bodies = new Set(defs.map((d) => d.body));
+    if (bodies.size > 1) {
+      const where = defs.slice(0, 3).map((d) => d.page).join(", ");
+      out.push({
+        code: "ID_DRIFT_ACROSS_PAGES",
+        layer: "structure",
+        severity: "error",
+        message: `@id ${id} is defined on ${defs.length} pages and they do not agree (${where}…). One entity, one definition, referenced by @id elsewhere.`,
+      });
+    } else if (defs.length > 3) {
+      out.push({
+        code: "ENTITY_COPIED_EVERYWHERE",
+        layer: "structure",
+        severity: "warning",
+        message: `@id ${id} is defined in full on ${defs.length} pages. Define it once and reference it.`,
+      });
+    }
+  }
+
+  return out;
+}
+
+/** Counts by severity, for a caller that needs a verdict rather than a list. */
+export function summarize(findings: readonly Finding[]) {
+  const errors = findings.filter((f) => f.severity === "error").length;
+  return { errors, warnings: findings.length - errors, publishable: errors === 0 };
+}
