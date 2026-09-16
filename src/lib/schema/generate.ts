@@ -487,6 +487,22 @@ export async function generateForProject(projectId: string): Promise<GenerateRes
   const blocks: GeneratedBlock[] = [];
   const svcByKey = new Map(services.filter((s) => s.urlKey).map((s) => [s.urlKey!, s]));
 
+  // Which page defines the business. The home page when there is one; otherwise
+  // the shallowest URL, chosen deterministically so two runs never disagree
+  // about where the entity lives.
+  const home = confirmed.find((p) => p.kind === "home");
+  const shallowest = [...confirmed].sort(
+    (a, b) =>
+      a.url.split("/").filter(Boolean).length - b.url.split("/").filter(Boolean).length ||
+      a.url.localeCompare(b.url),
+  )[0];
+  const businessHost = (home ?? shallowest).url;
+  if (!home) {
+    ctx.gaps.add(
+      `No confirmed home page, so the business entity is defined on ${new URL(businessHost).pathname} instead. Confirm the home page to move it there.`,
+    );
+  }
+
   for (const page of confirmed) {
     const node = blockFor(ctx, page, {
       business,
@@ -496,6 +512,7 @@ export async function generateForProject(projectId: string): Promise<GenerateRes
       confirmed,
       unresolvedCount: wanted.size - places.size,
       hasLocIndex: confirmed.some((p) => p.kind === "locindex"),
+      businessHost,
     });
     if (!node) continue;
     blocks.push({
@@ -528,10 +545,19 @@ function blockFor(
     confirmed: SitePage[];
     unresolvedCount: number;
     hasLocIndex: boolean;
+    /** The one page that DEFINES the business. Everywhere else references it. */
+    businessHost: string;
   },
 ): Node | undefined {
   const url = page.url;
   const graph: Node[] = [];
+  // The business and the site are DEFINED on exactly one page and referenced
+  // from every other. Normally that page is the home page; when no home page is
+  // confirmed, it is the shallowest page that was built. Without this, a client
+  // whose home page happens to be unconfirmed emits a business reference from
+  // every page and a definition from none — and each page still validates
+  // perfectly on its own, which is what makes it worth an explicit rule.
+  const hostsBusiness = url === data.businessHost;
   const kind = page.kind!;
   const name = ctx.businessName;
 
@@ -700,6 +726,8 @@ function blockFor(
       return undefined;
   }
 
+  // A non-home host page carries the definitions too, ahead of its own nodes.
+  if (hostsBusiness && kind !== "home") graph.unshift(data.business, data.website);
   return { "@context": "https://schema.org", "@graph": graph.map(clean) };
 }
 

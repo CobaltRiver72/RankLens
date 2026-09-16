@@ -219,11 +219,17 @@ export function validateDocument(doc: unknown, ctx: ValidateContext = {}, page?:
   }
 
   for (const r of references) {
-    // A reference to an absolute URL that nothing here defines is legitimate —
-    // it points outside this document. A same-document fragment that resolves
-    // to nothing is not.
+    // Only a BARE fragment is checkable here. An @id like
+    // "https://site.com/#business" is a reference to an entity this site defines
+    // on some OTHER page, which is exactly the design — one definition, every
+    // other page holding its @id — so a per-page check cannot say whether it
+    // resolves. validateSite does that across the whole site, where the answer
+    // actually exists.
+    //
+    // This previously compared against origin + "#" while every real id is
+    // origin + "/#", so it had never once fired on an internal reference.
     if (definitions.has(r.id)) continue;
-    if (r.id.startsWith("#") || (ctx.origin && r.id.startsWith(ctx.origin + "#"))) {
+    if (r.id.startsWith("#")) {
       add("DANGLING_REF", "structure", "error", `Reference to ${r.id}, which nothing in this document defines.`, r.path);
     }
   }
@@ -399,12 +405,39 @@ export function validateSite(
 
   // Cross-page identity.
   const byId = new Map<string, { body: string; type: string; page: string }[]>();
+  const siteRefs = new Map<string, string>(); // @id -> first page that references it
   for (const p of pages) {
     walk(p.doc, (o) => {
       const id = typeof o["@id"] === "string" ? o["@id"] : undefined;
-      if (!id || isReference(o)) return;
+      if (!id) return;
+      if (isReference(o)) {
+        if (!siteRefs.has(id)) siteRefs.set(id, p.page);
+        return;
+      }
       if (!byId.has(id)) byId.set(id, []);
       byId.get(id)!.push({ body: bodyKey(o), type: typeOf(o), page: p.page });
+    });
+  }
+
+  // An @id referenced somewhere and defined NOWHERE on the site.
+  //
+  // This is the check the per-page pass cannot make, and it catches the failure
+  // that prompted it: with no home page among the built set, the business entity
+  // is referenced by every page and defined by none, and every one of those
+  // pages looks perfectly fine on its own.
+  //
+  // Only ids on this site are judged. An @id pointing at Wikidata is an external
+  // entity and resolving it is not this site's job.
+  for (const [id, firstPage] of siteRefs) {
+    if (byId.has(id)) continue;
+    const internal = id.startsWith("#") || (ctx.origin ? id.startsWith(ctx.origin) : false);
+    if (!internal) continue;
+    out.push({
+      code: "SITE_DANGLING_REF",
+      layer: "structure",
+      severity: "error",
+      message: `@id ${id} is referenced but never defined anywhere on this site.`,
+      page: firstPage,
     });
   }
   for (const [id, defs] of byId) {
