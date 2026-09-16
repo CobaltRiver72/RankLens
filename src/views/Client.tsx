@@ -408,6 +408,29 @@ function BusinessForm({ b, onPatch }: { b: BusinessFacts; onPatch: (p: Partial<B
         <TextField label="Logo URL" value={b.logoUrl} onCommit={(v) => onPatch({ logoUrl: v || undefined })} />
       </div>
 
+      <Field
+        label="Disambiguating description"
+        hint="The sentence that tells this business apart from every other with a similar name. Subject first: “X Ltd offers A, B and C in Town, State, owned by N.”"
+      >
+        <textarea
+          defaultValue={b.disambiguatingDescription ?? ""}
+          onBlur={(e) => onPatch({ disambiguatingDescription: e.target.value.trim() || undefined })}
+          rows={2}
+          className="w-full resize-y rounded-md border bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-ring"
+        />
+      </Field>
+
+      <TextField
+        label="Service radius (miles)"
+        value={b.serviceRadiusM ? String(Math.round(b.serviceRadiusM / 1609.344)) : ""}
+        onCommit={(v) => {
+          const miles = Number(String(v).replace(/[^\d.]/g, ""));
+          onPatch({ serviceRadiusM: Number.isFinite(miles) && miles > 0 ? Math.round(miles * 1609.344) : undefined });
+        }}
+        placeholder="23"
+        hint="How far they will travel. Published alongside the named cities, not instead of them — where they are known to work and how far they will go are two different claims. Needs the coordinates set."
+      />
+
       <h3 className="pt-1 text-sm font-semibold">Address</h3>
       <div className="grid gap-3 sm:grid-cols-2">
         <TextField label="Street" value={b.streetAddress} onCommit={(v) => onPatch({ streetAddress: v || undefined })} />
@@ -509,7 +532,25 @@ function OwnerForm({ o, onPatch }: { o: OwnerIdentity; onPatch: (p: Partial<Owne
         <TextField label="Phone" value={o.telephone} onCommit={(v) => onPatch({ telephone: v || undefined })} hint="Only emitted if different from the business line." />
         <TextField label="Email" value={o.email} onCommit={(v) => onPatch({ email: v || undefined })} />
         <TextField label="Gender" value={o.gender} onCommit={(v) => onPatch({ gender: v || undefined })} hint="Stored for your reference only." />
+        <TextField
+          label="Occupation"
+          value={o.occupation}
+          onCommit={(v) => onPatch({ occupation: v || undefined })}
+          placeholder="Window tint and paint protection installer"
+          hint="What they do, not their title here."
+        />
       </div>
+      <Field
+        label="Disambiguating description"
+        hint="Which person this is, among everyone with the same name: “The N who owns X on Y Street in Town”."
+      >
+        <textarea
+          defaultValue={o.disambiguatingDescription ?? ""}
+          onBlur={(e) => onPatch({ disambiguatingDescription: e.target.value.trim() || undefined })}
+          rows={2}
+          className="w-full resize-y rounded-md border bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-ring"
+        />
+      </Field>
       <Field label="Short bio">
         <textarea
           defaultValue={o.bio ?? ""}

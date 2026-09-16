@@ -77,6 +77,13 @@ export interface BusinessFacts {
   alternateNames?: string[];
   businessKind?: BusinessKind;
   description?: string;
+  /**
+   * The sentence that separates this business from every other one with a
+   * similar name, written subject-first: "X Ltd offers A, B and C in Town,
+   * State, owned by N." schema.org has a property for exactly this and it is
+   * the field a disambiguating engine reads.
+   */
+  disambiguatingDescription?: string;
   /** Full https URL. Project.client holds a bare domain; this is the real one. */
   website?: string;
 
@@ -112,6 +119,14 @@ export interface BusinessFacts {
    * "%date(c)%" as its publication date — worse than having no date at all.
    */
   schemaVars?: "rankmath";
+  /**
+   * How far out they will travel, in metres.
+   *
+   * Emitted as a GeoCircle beside the named cities rather than instead of them:
+   * the cities are where they are KNOWN to work and the radius is how far they
+   * are WILLING to, which are two different claims and both true.
+   */
+  serviceRadiusM?: number;
   hours?: DayHours[];
   logoUrl?: string;
   imageUrls?: string[];
@@ -129,6 +144,10 @@ export interface OwnerIdentity {
   email?: string;
   imageUrl?: string;
   bio?: string;
+  /** "The N who owns X on Y Street in Town" — which N this is, among all of them. */
+  disambiguatingDescription?: string;
+  /** What they actually do, for Person.hasOccupation: "Window tint installer". */
+  occupation?: string;
   /**
    * Recorded because it was asked for, and used nowhere else. It is personal
    * data about a named third party in a database that syncs to the vault, so it

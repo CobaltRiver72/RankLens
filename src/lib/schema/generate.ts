@@ -235,7 +235,12 @@ function sameAsFor(profiles: readonly { status: string; profileUrl?: string }[])
  * `employee` is never emitted from an owner: doing so told Google the business
  * has exactly one employee, on 9 of 10 sites that had an owner recorded.
  */
-function personNode(owner: OwnerIdentity | undefined, id: string, sameAs: string[]): Node | undefined {
+function personNode(
+  owner: OwnerIdentity | undefined,
+  id: string,
+  sameAs: string[],
+  businessId: string,
+): Node | undefined {
   if (!owner) return undefined;
   const name = owner.displayName?.trim() || [owner.firstName, owner.lastName].filter(Boolean).join(" ").trim();
   if (!name) return undefined;
@@ -245,10 +250,21 @@ function personNode(owner: OwnerIdentity | undefined, id: string, sameAs: string
     "@type": "Person",
     "@id": id,
     name,
+    // The parts, when they were recorded as parts. Collapsing them into `name`
+    // and discarding them threw away something the record already held — and
+    // givenName/familyName are what a knowledge graph matches a person on.
+    givenName: owner.firstName,
+    familyName: owner.lastName,
     jobTitle: owner.roleLabel || (owner.role && owner.role !== "other" ? owner.role : undefined),
     description: owner.bio,
+    disambiguatingDescription: owner.disambiguatingDescription,
     image: owner.imageUrl,
     sameAs: sameAs.length ? sameAs : undefined,
+    // Both directions of the link. The business already names its owner; saying
+    // so from this side too is what lets either node be read on its own.
+    worksFor: { "@id": businessId },
+    owns: { "@id": businessId },
+    hasOccupation: owner.occupation ? { "@type": "Occupation", name: owner.occupation } : undefined,
     // gender is deliberately absent. It is recorded as a private note about a
     // named third party and is not this app's to publish.
   });
@@ -276,7 +292,13 @@ interface Ctx {
  * that knows which page it is on, so there is no way for two pages to disagree
  * about it.
  */
-function businessNode(ctx: Ctx, sameAs: string[], areaServed: Node[], knowsAbout: string[]): Node {
+function businessNode(
+  ctx: Ctx,
+  sameAs: string[],
+  areaServed: Node[],
+  knowsAbout: string[],
+  hasOfferCatalog?: Node,
+): Node {
   const f = ctx.facts;
   const address = postalAddress(f);
   const type = businessType(f);
@@ -298,6 +320,7 @@ function businessNode(ctx: Ctx, sameAs: string[], areaServed: Node[], knowsAbout
     legalName: f.legalName,
     alternateName: set(f.alternateNames ?? [], (s) => s.trim().toLowerCase()),
     description: f.description,
+    disambiguatingDescription: f.disambiguatingDescription,
     url: ctx.origin + "/",
     telephone: f.telephone,
     email: f.email,
@@ -320,6 +343,7 @@ function businessNode(ctx: Ctx, sameAs: string[], areaServed: Node[], knowsAbout
     // service catalogue, which said the same thing twice.
     knowsAbout: knowsAbout.length ? knowsAbout : undefined,
     areaServed: areaServed.length ? areaServed : undefined,
+    hasOfferCatalog,
     [ctx.owner?.role === "founder" ? "founder" : "owner"]: ctx.ownerNode ? { "@id": ctx.ownerId } : undefined,
   });
 }
@@ -346,14 +370,31 @@ function placeNode(p: PlaceRef): Node {
   });
 }
 
+/**
+ * The page itself.
+ *
+ * `breadcrumb` is linked from here rather than only sitting loose in the graph:
+ * a BreadcrumbList nobody points at is a list, not this page's trail. The two
+ * were being emitted side by side with nothing joining them.
+ *
+ * The template-variable fields appear only when the client's CMS will
+ * substitute them — a page's own title, description and featured image are
+ * per-page facts a sitemap crawl cannot see, and the alternative to asking the
+ * page is inventing them.
+ */
 function webPageNode(ctx: Ctx, url: string, name: string, extra: Node = {}): Node {
+  const vars = ctx.facts.schemaVars === "rankmath";
   return clean({
     "@type": "WebPage",
     "@id": `${url}#webpage`,
     url,
-    name,
+    name: vars ? "%title%" : name,
+    description: vars ? "%seo_description%" : undefined,
     isPartOf: { "@id": ctx.websiteId },
     about: { "@id": ctx.businessId },
+    inLanguage: "en-US",
+    breadcrumb: ctx.inventory.size > 0 ? { "@id": `${url}#breadcrumb` } : undefined,
+    primaryImageOfPage: vars ? { "@type": "ImageObject", url: "%post_thumbnail%" } : undefined,
     ...extra,
   });
 }
@@ -506,14 +547,25 @@ export async function generateForProject(projectId: string): Promise<GenerateRes
 
   const businessSameAs = sameAsFor(profiles.filter((p) => p.belongsTo === "business"));
   const ownerSameAs = sameAsFor(profiles.filter((p) => p.belongsTo === "owner"));
-  ctx.ownerNode = personNode(project?.owner, ctx.ownerId, ownerSameAs);
+  ctx.ownerNode = personNode(project?.owner, ctx.ownerId, ownerSameAs, ctx.businessId);
 
   if (businessSameAs.length === 0) ctx.gaps.add("No live business profiles — sameAs will be empty.");
   if (wanted.size > places.size) {
     ctx.gaps.add(`${wanted.size - places.size} service area(s) are not resolved to a real place and will not be published.`);
   }
 
-  const areaNodes = [...places.values()].map((p) => ({ "@id": placeSchemaId(p)! }));
+  const areaNodes: Node[] = [...places.values()].map((p) => ({ "@id": placeSchemaId(p)! }));
+  // The named cities and the radius answer different questions — where they are
+  // KNOWN to work, and how far they are WILLING to travel — so both belong when
+  // both are recorded. Only emitted with a midpoint, since a circle with no
+  // centre is not a claim about anywhere.
+  if (facts.serviceRadiusM && facts.latitude !== undefined && facts.longitude !== undefined) {
+    areaNodes.push({
+      "@type": "GeoCircle",
+      geoMidpoint: { "@type": "GeoCoordinates", latitude: facts.latitude, longitude: facts.longitude },
+      geoRadius: facts.serviceRadiusM,
+    });
+  }
   // Brands the client is certified in — expertise, not a repeat of the catalogue.
   const brandNames = set(
     services.flatMap((s) => s.brands ?? []),
@@ -521,7 +573,34 @@ export async function generateForProject(projectId: string): Promise<GenerateRes
   );
   const knowsAbout = brandNames;
 
-  const business = businessNode(ctx, businessSameAs, areaNodes, knowsAbout);
+  // Every service the client sells, on the business node, the way a catalogue
+  // reads. Built only from services whose page is in the inventory and whose
+  // name a person has agreed to — a catalogue is a public list of what you do,
+  // and a proposed name has no business appearing in one.
+  const catalogue = services.filter(
+    (s) => s.urlKey && ctx.inventory.has(s.urlKey) && s.nameConfirmed !== false,
+  );
+  const offerCatalog: Node | undefined = catalogue.length
+    ? {
+        "@type": "OfferCatalog",
+        name: `${businessName} — services`,
+        itemListElement: catalogue.map((s) => ({
+          "@type": "Offer",
+          // No @id here, deliberately. The service page defines that entity in
+          // full — provider, brand, offers — and giving this stub the same
+          // identifier claimed the same @id described two different things,
+          // which the validator caught the moment it was written. A catalogue
+          // entry says WHAT is offered and points at where it lives; it does
+          // not re-identify the entity.
+          itemOffered: clean({ "@type": "Service", name: s.name, url: s.url }),
+        })),
+      }
+    : undefined;
+  if (!offerCatalog && services.length > 0) {
+    ctx.gaps.add("No service catalogue: confirm the service names and map each to a crawled page, and every page starts listing what this business sells.");
+  }
+
+  const business = businessNode(ctx, businessSameAs, areaNodes, knowsAbout, offerCatalog);
   const website: Node = clean({
     "@type": "WebSite",
     "@id": ctx.websiteId,
@@ -760,7 +839,16 @@ function blockFor(
     }
 
     case "about": {
-      graph.push(webPageNode(ctx, url, `About ${name}`, { "@type": "AboutPage" }));
+      // An About page is about the person as much as the business, so it names
+      // the owner as its mainEntity and mentions them — which is what makes the
+      // page answer "who is this" rather than merely "what is this".
+      graph.push(
+        webPageNode(ctx, url, `About ${name}`, {
+          "@type": "AboutPage",
+          mainEntity: ctx.ownerNode ? { "@id": ctx.ownerId } : { "@id": ctx.businessId },
+          mentions: ctx.ownerNode ? [{ "@id": ctx.ownerId }] : undefined,
+        }),
+      );
       if (ctx.ownerNode) graph.push(ctx.ownerNode);
       const crumb = breadcrumb(ctx, url, "About");
       if (crumb) graph.push(crumb);
@@ -846,7 +934,26 @@ function blockFor(
   }
 
   graph.unshift(data.business, data.website);
+  // A page too shallow for a trail — the home page, anything one level deep —
+  // builds no BreadcrumbList, and webPageNode links one unconditionally. Done
+  // once here rather than in each of the six branches that push a crumb, since
+  // six places to remember is six places to forget.
+  if (!graph.some((n) => n["@type"] === "BreadcrumbList")) stripBreadcrumbRef(graph);
   return { "@context": "https://schema.org", "@graph": graph.map(clean) };
+}
+
+/**
+ * Remove a breadcrumb reference when no trail was built.
+ *
+ * webPageNode links its breadcrumb unconditionally, and a page too shallow for
+ * a trail — the home page, or anything one level deep — produces none. A link
+ * to a list nothing defines is exactly the dangling reference the validator
+ * exists to catch, so the reference goes when the list does.
+ */
+function stripBreadcrumbRef(graph: Node[]): void {
+  for (const n of graph) {
+    if (String(n["@type"]).includes("Page") && n.breadcrumb) delete n.breadcrumb;
+  }
 }
 
 /**
