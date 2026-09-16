@@ -38,6 +38,7 @@ import type { PlaceRef } from "@/lib/schema/places";
 import type { Brand } from "@/lib/schema/brands";
 import { placeSchemaId, placeSameAs, placeIdOf, placesForProject, expandRegion } from "@/lib/schema/places";
 import { brandId, brandSameAs } from "@/lib/schema/brands";
+import { conceptFor, conceptThing } from "@/lib/schema/concepts";
 import { parsePrice, offerFields } from "@/lib/schema/price";
 import { validateSite, summarize, type Finding } from "@/lib/schema/validate";
 import { keysForUrl } from "@/lib/backlinks/canonical";
@@ -318,7 +319,7 @@ function businessNode(
   ctx: Ctx,
   sameAs: string[],
   areaServed: Node[],
-  knowsAbout: string[],
+  knowsAbout: Node[],
   hasOfferCatalog?: Node,
 ): Node {
   const f = ctx.facts;
@@ -588,12 +589,29 @@ export async function generateForProject(projectId: string): Promise<GenerateRes
       geoRadius: facts.serviceRadiusM,
     });
   }
-  // Brands the client is certified in — expertise, not a repeat of the catalogue.
-  const brandNames = set(
-    services.flatMap((s) => s.brands ?? []),
-    (b) => brandId(b),
-  );
-  const knowsAbout = brandNames;
+  // knowsAbout carries what this business UNDERSTANDS, as entities rather than
+  // phrases. Two sources, and neither is a repeat of the service catalogue.
+  //
+  // The subjects behind the services — "Car Window Tinting" is a product name,
+  // window film is the thing itself, and only the second is something a
+  // knowledge graph already holds an opinion about. A service whose subject
+  // Wikidata has no entity for simply contributes nothing here.
+  //
+  // And the brands they are certified in, which is expertise a shop has that it
+  // does not itself sell.
+  const knowsAbout: Node[] = [];
+  const seenConcept = new Set<string>();
+  for (const svc of services) {
+    if (svc.nameConfirmed === false) continue; // a proposed name is not a claim
+    const c = conceptFor(svc.name);
+    if (!c || seenConcept.has(c.qid)) continue;
+    seenConcept.add(c.qid);
+    knowsAbout.push(conceptThing(c));
+  }
+  for (const name of set(services.flatMap((s) => s.brands ?? []), (b) => brandId(b))) {
+    const b = allBrands.find((x) => x.id === brandId(name));
+    knowsAbout.push(clean({ "@type": "Brand", name: b?.name ?? name, url: b?.url, sameAs: b ? brandSameAs(b) : undefined }));
+  }
 
   // Every service the client sells, on the business node, the way a catalogue
   // reads. Built only from services whose page is in the inventory and whose
@@ -780,6 +798,13 @@ function blockFor(
             name: svc.name,
             url,
             provider: businessRef,
+            // The subject this service is an instance of. Absent when Wikidata
+            // has no entity for it, which is the case for the single most
+            // common service these shops sell.
+            sameAs: (() => {
+              const c = conceptFor(svc.name);
+              return c ? conceptThing(c).sameAs : undefined;
+            })(),
             // areaServed is NOT repeated here. The provider link already carries
             // it, and copying the business's whole area list onto every service
             // was 9 clients' worth of duplication in the old output.
