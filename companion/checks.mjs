@@ -251,9 +251,20 @@ function isDisallowed(path, groups) {
   return dis > -1 && dis > allow;
 }
 
+/**
+ * Takes a URL object OR a string.
+ *
+ * It used to take only a URL object and read `.origin` off it. The newest
+ * caller passed `target.href` — a string — so `.origin` was undefined, the
+ * fetch went to "undefined/robots.txt", it threw, and the catch below turned
+ * that into "not blocked". The schema scanner therefore performed no robots
+ * check at all, silently, for its whole life. Accepting both shapes makes the
+ * mistake unrepeatable rather than merely fixed once.
+ */
 async function robotsBlocked(pageUrl, timeoutMs) {
   try {
-    const robotsUrl = pageUrl.origin + "/robots.txt";
+    const u = typeof pageUrl === "string" ? new URL(pageUrl) : pageUrl;
+    const robotsUrl = u.origin + "/robots.txt";
     const res = await fetchWithTimeout(
       robotsUrl,
       { redirect: "follow", headers: { "user-agent": UA } },
@@ -261,7 +272,7 @@ async function robotsBlocked(pageUrl, timeoutMs) {
     );
     if (!res.ok) return false; // no usable robots.txt → not blocked
     const txt = await res.text();
-    return isDisallowed(pageUrl.pathname || "/", parseRobots(txt));
+    return isDisallowed(u.pathname || "/", parseRobots(txt));
   } catch {
     return false; // best-effort: never block on a robots fetch failure
   }
@@ -890,7 +901,7 @@ export async function scanPageSchema(items, settings = {}, onResult) {
       // robots.txt, like every other page fetcher in this file. These are the
       // operator's own clients, but a crawler that ignores robots on its own
       // authority is not one to run from a shared host.
-      if (await robotsBlocked(target.href, cfg.timeoutMs)) {
+      if (await robotsBlocked(target, cfg.timeoutMs)) {
         result.error = "robots.txt disallows fetching this page";
         if (onResult) onResult(result);
         return;

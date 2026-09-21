@@ -335,7 +335,14 @@ export function validateDocument(doc: unknown, ctx: ValidateContext = {}, page?:
     const t = typeOf(o);
     if (!t || isReference(o)) return;
 
-    if (/LocalBusiness|Store|AutomotiveBusiness|AutoRepair|Restaurant|ProfessionalService|HealthAndBeautyBusiness|TattooParlor|Dentist/.test(t)) {
+    // MUST cover every type businessType() in generate.ts can emit, or a whole
+    // vertical is never checked at all. AutoBodyShop and AutoWash were missing,
+    // so a body shop — the first case in that switch, and one of the verticals
+    // this tool was built for — escaped the address, name and phone rules
+    // entirely while its AutoRepair neighbour was blocked from publishing. The
+    // two lists drifting apart is the same failure BUILT_KINDS is kept beside
+    // its switch to prevent.
+    if (/LocalBusiness|Store|AutomotiveBusiness|AutoRepair|AutoBodyShop|AutoWash|AutoDealer|AutoPartsStore|Restaurant|ProfessionalService|HealthAndBeautyBusiness|TattooParlor|Dentist/.test(t)) {
       if (!o.name) add("BUSINESS_NO_NAME", "shape", "error", `${t} has no name.`, path);
       if (!o.address) {
         add("BUSINESS_NO_ADDRESS", "shape", "error", `${t} has no address — Google's one hard requirement for a Local Business result. Use Organization if there is no storefront.`, path);
@@ -349,6 +356,13 @@ export function validateDocument(doc: unknown, ctx: ValidateContext = {}, page?:
         add("BUSINESS_GENERIC_TYPE", "shape", "warning", "Typed as the generic LocalBusiness — a more specific subtype tells Google what this is.", path);
       }
       // The same list under two properties, from one source array.
+      //
+      // Cannot fire against this app's own output: the generator only ever
+      // puts objects in knowsAbout (a Thing from concepts.ts or a Brand), so
+      // the `typeof k === "string"` test fails on the first member. It is kept
+      // because this validator's other job is grading the third-party markup
+      // already on these sites, where a string list is the common shape and
+      // this is one of the commonest faults in it.
       if (Array.isArray(o.knowsAbout) && o.hasOfferCatalog) {
         const offers = JSON.stringify(o.hasOfferCatalog).toLowerCase();
         const same = o.knowsAbout.every((k) => typeof k === "string" && offers.includes(k.toLowerCase()));
@@ -356,14 +370,16 @@ export function validateDocument(doc: unknown, ctx: ValidateContext = {}, page?:
           add("KNOWSABOUT_DUPLICATES_OFFERS", "honesty", "warning", "knowsAbout repeats the service catalogue — it should carry expertise that is not already a sellable service.", `${path}.knowsAbout`);
         }
       }
-      // One area, one representation.
-      if (Array.isArray(o.areaServed)) {
-        const hasCircle = o.areaServed.some((a) => isObj(a) && String(a["@type"]).includes("GeoCircle"));
-        const hasPlaces = o.areaServed.some((a) => isObj(a) && !String(a["@type"]).includes("Geo"));
-        if (hasCircle && hasPlaces) {
-          add("AREA_TWO_WAYS", "honesty", "warning", "areaServed gives both a city list and a radius; they describe the same ground twice.", `${path}.areaServed`);
-        }
-      }
+      // There WAS a rule here saying a city list and a radius "describe the
+      // same ground twice". It was wrong, and it fired on every build for
+      // every client who had set a service radius — which is how a warning
+      // list stops being read, the exact failure this file opens by naming.
+      //
+      // They are two different claims and both can be true: the cities are
+      // where the business is KNOWN to work and the radius is how far it is
+      // WILLING to travel. The generator emits both deliberately and
+      // types.ts:serviceRadiusM says so. Deleted rather than downgraded,
+      // because a warning nobody should act on is worse than no warning.
     }
 
     if (t === "BreadcrumbList") {

@@ -12,7 +12,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { seedBrands, allBrands, brandId, type Brand } from "@/lib/schema/brands";
 import { createServicesFromPages } from "@/lib/client/services";
 import { Sparkles } from "lucide-react";
-import { parsePrice, describePrice } from "@/lib/schema/price";
+import { parsePrice, describePrice, priceProblem } from "@/lib/schema/price";
 import { PAGE_KIND_LABEL, type PageKind } from "@/lib/schema/pageKinds";
 import type { SitePage } from "@/lib/schema/sitePages";
 import { ChevronRight, Plus, Trash2, Wrench, ExternalLink } from "lucide-react";
@@ -585,18 +585,25 @@ function BrandPicker({
 function PriceField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const parsed = parsePrice(value);
   const said = describePrice(parsed);
+  const problem = priceProblem(parsed);
   return (
     <span className="flex flex-col">
       <Input
         className="h-8 w-28"
         value={value}
         placeholder="Price"
-        title={value.trim() && !parsed.ok ? "Kept as written — no Offer will be published for it" : said}
+        title={
+          value.trim() && !parsed.ok
+            ? parsed.ambiguous
+              ? "Several numbers here and no way to tell which is the price — nothing will be published until there is one price per tier"
+              : "Kept as written — no Offer will be published for it"
+            : said
+        }
         onChange={(e) => onChange(e.target.value)}
       />
       {value.trim() && (
         <span className={"mt-0.5 text-[10px] " + (parsed.ok ? "text-muted-foreground" : "text-amber-600 dark:text-amber-400")}>
-          {parsed.ok ? said : "kept, not a number"}
+          {parsed.ok ? said : problem}
         </span>
       )}
     </span>

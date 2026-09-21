@@ -25,10 +25,24 @@
 // over HTTPS and used for nothing else.
 // ---------------------------------------------------------------------------
 
-/** Tables the tools actually read. Everything else is dropped right after the
- *  split so a 180 MB snapshot does not stay resident for the process's life —
- *  linkVendor, sourceLibrary, domainMetricsResult, serpCheck and the run
- *  checkpoints are large and no tool touches them. */
+/**
+ * Tables carried through to a project's export object.
+ *
+ * Most of the snapshot is dropped right after the split so a 180 MB payload
+ * does not stay resident for the process's life — linkVendor, sourceLibrary,
+ * domainMetricsResult, serpCheck and the run checkpoints are large and no tool
+ * touches them.
+ *
+ * But this map MUST agree with exportProjectData, because both produce the
+ * same declared shape and the MCP server reads either one. It did not: the
+ * downloaded file carried sitePages, linkVerdicts and intakeAnswers and the
+ * vault — which vaultConfigured() makes the DEFAULT source — carried none of
+ * them, while both announced themselves as "ranklens-export". A tool written
+ * against intakeAnswers would have worked against a stale file on disk and
+ * silently returned nothing against the live data, which is the opposite of
+ * the failure anyone would guess at. All three are small: a client's whole
+ * intake is tens of rows and its page inventory is hundreds.
+ */
 const KEEP = {
   snapshot: "snapshots",
   queryRow: "queryRows",
@@ -48,6 +62,9 @@ const KEEP = {
   trackedKeyword: "trackedKeywords",
   profileEntry: "profileEntries",
   servicePage: "servicePages",
+  sitePage: "sitePages",
+  linkVerdict: "linkVerdicts",
+  intakeAnswer: "intakeAnswers",
 };
 
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
@@ -90,7 +107,10 @@ function splitByProject(snapshot) {
   const projects = Array.isArray(snapshot.project) ? snapshot.project : [];
   const out = new Map();
   for (const p of projects) {
-    out.set(p.id, { format: "ranklens-export", version: 3, source: "hosted-vault", project: p });
+    // The version exportProjectData writes. Two producers of one shape
+    // announcing different versions is how a consumer comes to trust the
+    // wrong one.
+    out.set(p.id, { format: "ranklens-export", version: 7, source: "hosted-vault", project: p });
   }
 
   for (const [table, key] of Object.entries(KEEP)) {

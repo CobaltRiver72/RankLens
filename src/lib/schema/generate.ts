@@ -286,7 +286,12 @@ function personNode(
     // Both directions of the link. The business already names its owner; saying
     // so from this side too is what lets either node be read on its own.
     worksFor: { "@id": businessId },
-    owns: { "@id": businessId },
+    // `owns` ONLY when the record says owner. It used to be unconditional, so
+    // a person recorded as "ceo" — or as nothing at all, which is the default
+    // — was published as owning the business. A CEO is frequently not an
+    // owner and a person whose role nobody wrote down is certainly not one.
+    // ABSENT BEATS INVENTED applies to relationships too.
+    owns: owner.role === "owner" ? { "@id": businessId } : undefined,
     hasOccupation: owner.occupation ? { "@type": "Occupation", name: owner.occupation } : undefined,
     // gender is deliberately absent. It is recorded as a private note about a
     // named third party and is not this app's to publish.
@@ -306,6 +311,32 @@ interface Ctx {
   brands: Map<string, Brand>;
   inventory: Set<string>;
   gaps: Set<string>;
+}
+
+/**
+ * How the business names the person, when it can honestly name them at all.
+ *
+ * Returns a property to spread, so "no property" is expressible. The previous
+ * shape was `[role === "founder" ? "founder" : "owner"]`, which meant every
+ * role that was not "founder" — including undefined — asserted ownership.
+ */
+function ownerRelation(ctx: Ctx): Node {
+  if (!ctx.ownerNode) return {};
+  const ref = { "@id": ctx.ownerId };
+  switch (ctx.owner?.role) {
+    case "owner":
+      return { owner: ref };
+    case "founder":
+      return { founder: ref };
+    default:
+      // "ceo", "other", or unrecorded. `employee` is not the answer either —
+      // see personNode: emitting it told Google the business has exactly one
+      // employee on 9 of 10 sites that had an owner recorded.
+      ctx.gaps.add(
+        "Owner role not set to owner or founder — the markup names the person but cannot say how they relate to the business.",
+      );
+      return {};
+  }
 }
 
 /**
@@ -367,7 +398,11 @@ function businessNode(
     knowsAbout: knowsAbout.length ? knowsAbout : undefined,
     areaServed: areaServed.length ? areaServed : undefined,
     hasOfferCatalog,
-    [ctx.owner?.role === "founder" ? "founder" : "owner"]: ctx.ownerNode ? { "@id": ctx.ownerId } : undefined,
+    // The mirror of `owns` above, and the same rule. Only two roles justify a
+    // relationship property here; "ceo", "other" and — the common case —
+    // nothing recorded at all justify none, and the person is still present on
+    // the page as a Person with a jobTitle.
+    ...ownerRelation(ctx),
   });
 }
 
@@ -463,20 +498,42 @@ function breadcrumb(ctx: Ctx, url: string, name: string): Node | undefined {
   return { "@type": "BreadcrumbList", "@id": `${url}#breadcrumb`, itemListElement: items };
 }
 
-/** A service's offers — only tiers whose price actually parsed. */
+/**
+ * A service's offers.
+ *
+ * A TIER IS MORE THAN ITS PRICE. This used to drop the whole tier whenever the
+ * price would not parse, which threw away two facts the client had actually
+ * given — that the tier exists and what it warrants — because a third was
+ * missing. "Call for pricing" is the commonest answer in this vertical and it
+ * silently erased the tier that carried it.
+ *
+ * price.ts's rule ("no Offer rather than an Offer with a hole in it") is about
+ * a PRICE, and was being applied one level too high. An Offer carrying a name
+ * and a warranty and no price is not a hole; it is the documented shape for
+ * "we do this, ask us what it costs", and this repo's own validator already
+ * permits it — OFFER_EMPTY fires only when there is no price AND no
+ * priceRange AND no availability AND no itemOffered.
+ *
+ * An Offer with nothing in it at all is still refused.
+ */
 function offersFor(svc: ServicePage): Node[] {
   const out: Node[] = [];
   for (const t of svc.tiers ?? []) {
     const parsed = parsePrice(t.price ?? "");
     const fields = offerFields(parsed);
-    if (!fields) continue; // no price → no Offer, rather than an empty one
-    // fields carries its own @type — Offer for one price, AggregateOffer for a
-    // range — so it is spread FIRST and never overwritten.
+    const name = t.name?.trim() || undefined;
+    const description = t.warranty?.trim() ? `Warranty: ${t.warranty.trim()}` : undefined;
+    // Nothing recorded on this tier at all — not even a name. There is no
+    // claim to make.
+    if (!fields && !name && !description) continue;
     out.push(
       clean({
-        ...fields,
-        name: t.name || undefined,
-        description: t.warranty ? `Warranty: ${t.warranty}` : undefined,
+        // fields carries its own @type — Offer for one price, AggregateOffer
+        // for a range — so it is spread FIRST and never overwritten. Without a
+        // parsed price it is a plain Offer, which is what "ask us" is.
+        ...(fields ?? { "@type": "Offer" as const }),
+        name,
+        description,
       }),
     );
   }
@@ -676,10 +733,14 @@ export async function generateForProject(projectId: string): Promise<GenerateRes
       a.url.split("/").filter(Boolean).length - b.url.split("/").filter(Boolean).length ||
       a.url.localeCompare(b.url),
   )[0];
-  const businessHost = (home ?? shallowest).url;
   if (!home) {
+    // Not "the business entity moves elsewhere" — it is emitted in full on
+    // every page, and has been since the define-once-reference-everywhere
+    // layout was removed. What is actually lost is the home page's own block:
+    // the WebSite node's search action, the owner's Person node, and the trail
+    // every breadcrumb starts from.
     ctx.gaps.add(
-      `No confirmed home page, so the business entity is defined on ${new URL(businessHost).pathname} instead. Confirm the home page to move it there.`,
+      `No confirmed home page (${new URL(shallowest.url).pathname} is the shallowest built page). Confirm it and the site gets a home block.`,
     );
   }
 
@@ -692,7 +753,7 @@ export async function generateForProject(projectId: string): Promise<GenerateRes
       confirmed,
       unresolvedCount: wanted.size - places.size,
       hasLocIndex: confirmed.some((p) => p.kind === "locindex"),
-      businessHost,
+      pageUrlByKey,
     });
     if (!node) continue;
     blocks.push({
@@ -736,8 +797,11 @@ function blockFor(
     confirmed: SitePage[];
     unresolvedCount: number;
     hasLocIndex: boolean;
-    /** The one page that DEFINES the business. Everywhere else references it. */
-    businessHost: string;
+    /** The inventory's spelling of each page URL, by canonical key. Emitted
+     *  URLs come from here, never from the service record: the key matches a
+     *  trailing-slash variant either way, so a mismatch passes the validator
+     *  and 301s in a browser. */
+    pageUrlByKey: Map<string, string>;
   },
 ): Node | undefined {
   const url = page.url;
@@ -823,8 +887,16 @@ function blockFor(
     }
 
     case "serviceshub": {
-      const listed = data.services.filter((s) => s.urlKey && ctx.inventory.has(s.urlKey));
-      if (listed.length > 0) {
+      // The same predicate the offer catalogue uses, deliberately. Without
+      // `nameConfirmed !== false` this list published names that
+      // proposeServiceName had title-cased out of a URL slug — the precise
+      // habit that mechanism exists to prevent — and the two lists of what the
+      // shop sells could disagree with each other on the same site.
+      const listed = data.services.filter(
+        (s) => s.urlKey && ctx.inventory.has(s.urlKey) && s.nameConfirmed !== false,
+      );
+      const hasList = listed.length > 0;
+      if (hasList) {
         graph.push({
           "@type": "ItemList",
           "@id": `${url}#services`,
@@ -832,11 +904,18 @@ function blockFor(
             "@type": "ListItem",
             position: i + 1,
             name: s.name,
-            item: s.url,
+            // The inventory's spelling, not the record's. One real service is
+            // stored without the trailing slash the site actually serves; the
+            // canonical key matches either way, so the validator passes while
+            // the emitted URL 301s. The catalogue already does this.
+            item: data.pageUrlByKey.get(s.urlKey!) ?? s.url,
           })),
         });
       }
-      graph.push(webPageNode(ctx, url, "Services"));
+      // A list nobody points at is a list, not this page's contents — the same
+      // defect webPageNode records for BreadcrumbList, which was emitted
+      // beside its page with nothing joining them.
+      graph.push(webPageNode(ctx, url, "Services", hasList ? { mainEntity: { "@id": `${url}#services` } } : {}));
       const crumb = breadcrumb(ctx, url, "Services");
       if (crumb) graph.push(crumb);
       break;
@@ -883,7 +962,9 @@ function blockFor(
         });
         for (const p of rows) graph.push(placeNode(p));
       }
-      graph.push(webPageNode(ctx, url, "Service areas"));
+      graph.push(
+        webPageNode(ctx, url, "Service areas", rows.length > 0 ? { mainEntity: { "@id": `${url}#locations` } } : {}),
+      );
       break;
     }
 
@@ -1000,6 +1081,34 @@ function blockFor(
       const id = placeSchemaId(p);
       if (id && !described.has(id)) graph.push(placeNode(p));
     }
+  }
+
+  // The owner, wherever the business names them.
+  //
+  // The third time this same mistake had to be fixed in this file, and the one
+  // that survived the other two. businessNode carries `owner`/`founder` as an
+  // @id, and the business node goes on EVERY page — so every service page,
+  // location page, contact page and blog post asserted an owner and never said
+  // who. By this file's own argument that assertion carries nothing: a script
+  // block is an independent document and there is no cross-document @id
+  // resolution, which is exactly why the business node stopped being defined
+  // once and referenced 55 times, and why City nodes are described on every
+  // page that claims them. The Person was left behind both times.
+  //
+  // No validator catches it either. DANGLING_REF only fires on a bare "#"
+  // fragment, and SITE_DANGLING_REF is satisfied because the Person IS defined
+  // somewhere on the site — which is the whole point: somewhere else is not
+  // this document.
+  //
+  // Byte-identical copies, because personNode is a pure function of the record
+  // and the id. Drift, the actual defect, stays impossible.
+  if (ctx.ownerNode && !graph.some((n) => n["@id"] === ctx.ownerId)) {
+    const namesOwner = graph.some(
+      (n) =>
+        (n.owner as { "@id"?: string } | undefined)?.["@id"] === ctx.ownerId ||
+        (n.founder as { "@id"?: string } | undefined)?.["@id"] === ctx.ownerId,
+    );
+    if (namesOwner) graph.push(ctx.ownerNode);
   }
 
   graph.unshift(data.business, data.website);

@@ -21,6 +21,11 @@ export async function deleteProjectData(projectId: string): Promise<void> {
       // Same reasoning again, for tables added later still. redirectResult is
       // deliberately absent: it is global and keyed by URL, like domainFlag.
       db.domainPrimary, db.profileEntry, db.servicePage, db.intakeAnswer, db.sitePage,
+      // domainMetricsResult is projectId-scoped and was simply missed — unlike
+      // playbook, redirectResult and domainFlag above, there is no reason for
+      // it to survive its client. It also holds PAID lookups, so the rows are
+      // worth money and were being orphaned rather than kept.
+      db.domainMetricsResult,
     ],
     async () => {
       await db.queryRow.where("projectId").equals(projectId).delete();
@@ -49,6 +54,7 @@ export async function deleteProjectData(projectId: string): Promise<void> {
       await db.profileEntry.where("projectId").equals(projectId).delete();
       await db.servicePage.where("projectId").equals(projectId).delete();
       await db.intakeAnswer.where("projectId").equals(projectId).delete();
+      await db.domainMetricsResult.where("projectId").equals(projectId).delete();
       await db.sitePage.where("projectId").equals(projectId).delete();
       await db.snapshot.where("projectId").equals(projectId).delete();
       await db.project.delete(projectId);
