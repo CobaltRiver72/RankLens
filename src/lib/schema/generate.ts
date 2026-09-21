@@ -384,6 +384,12 @@ function businessNode(
     priceRange: address ? f.priceRange : undefined,
     logo: f.logoUrl,
     image: set(f.imageUrls ?? [], (s) => s.toLowerCase()),
+    // Organization properties, so unlike priceRange they are correct with or
+    // without an address. Both come from the client's own mouth by way of the
+    // intake record; nothing derives them and nothing else in the toolchain
+    // knows them.
+    foundingDate: f.foundingDate,
+    numberOfEmployees: employeeCount(f),
     address,
     geo:
       address && f.latitude !== undefined && f.longitude !== undefined
@@ -404,6 +410,27 @@ function businessNode(
     // the page as a Person with a jobTitle.
     ...ownerRelation(ctx),
   });
+}
+
+/**
+ * How many people work there, as a QuantitativeValue.
+ *
+ * A range stays a range. The owner said "2 to 5" and publishing either end as
+ * the number would be picking one and calling it a fact — the same move as
+ * quoting a price floor as the price, which the offer builder already refuses.
+ * minValue and maxValue exist for exactly this; an exact count uses `value`.
+ */
+function employeeCount(f: BusinessFacts): Node | undefined {
+  const { employeesMin: min, employeesMax: max } = f;
+  if (min === undefined && max === undefined) return undefined;
+  if (min !== undefined && max !== undefined) {
+    return min === max
+      ? { "@type": "QuantitativeValue", value: min }
+      : { "@type": "QuantitativeValue", minValue: min, maxValue: max };
+  }
+  // One end only: "12+" is a floor, and a ceiling with no floor is equally
+  // meaningful. Neither becomes an exact count.
+  return clean({ "@type": "QuantitativeValue", minValue: min, maxValue: max });
 }
 
 /** A resolved place, as a node. Unresolved places never reach here. */

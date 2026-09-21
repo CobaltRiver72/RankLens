@@ -22,7 +22,7 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { MessageSquareQuote, Check, Copy, Search, ArrowRight, Trash2 } from "lucide-react";
+import { MessageSquareQuote, Check, Copy, Search, ArrowRight, Trash2, CornerDownRight } from "lucide-react";
 import { db } from "@/lib/db";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -35,6 +35,8 @@ import {
   clearIntakeForProject,
   type IntakeAnswer,
 } from "@/lib/client/intake";
+import { targetFor, carryAnswer } from "@/lib/client/carry";
+import type { ServicePage } from "@/lib/client/services";
 
 export function Intake({ projectId }: { projectId: string }) {
   const live = useLiveQuery(
@@ -67,6 +69,11 @@ export function Intake({ projectId }: { projectId: string }) {
         String(r.fieldId ?? "").toLowerCase().includes(needle),
     );
   }, [rows, q]);
+
+  // Needed by the per-service carry targets, which cannot know which service
+  // "ppfTurnaround" belongs to — only the operator does.
+  const services =
+    useLiveQuery(() => db.servicePage.where("projectId").equals(projectId).toArray(), [projectId]) ?? [];
 
   const sections = React.useMemo(() => bySection(shown), [shown]);
   const withContent = rows.filter((r) => !isPlaceholder(r.answer)).length;
@@ -142,7 +149,7 @@ export function Intake({ projectId }: { projectId: string }) {
           </div>
           <div className="divide-y">
             {list.map((a) => (
-              <AnswerRow key={a.id} a={a} />
+              <AnswerRow key={a.id} a={a} projectId={projectId} services={services} />
             ))}
           </div>
         </div>
@@ -151,9 +158,37 @@ export function Intake({ projectId }: { projectId: string }) {
   );
 }
 
-function AnswerRow({ a }: { a: IntakeAnswer }) {
+function AnswerRow({
+  a,
+  projectId,
+  services,
+}: {
+  a: IntakeAnswer;
+  projectId: string;
+  services: ServicePage[];
+}) {
   const [copied, setCopied] = React.useState(false);
   const empty = isPlaceholder(a.answer);
+
+  // What, if anything, this answer's content could become in the record. Most
+  // answers map to nothing, which is the honest result rather than a gap:
+  // "Both 3-Year and 5-Year" is a sentence about tiers that do not exist yet,
+  // and no rule turns it into rows without inventing prices and an ordering
+  // nobody gave.
+  const target = React.useMemo(() => targetFor(a.fieldId), [a.fieldId]);
+  const plan = React.useMemo(() => target?.plan(a.answer), [target, a.answer]);
+  const [svcId, setSvcId] = React.useState("");
+  const [carrying, setCarrying] = React.useState(false);
+
+  async function carry() {
+    if (!target || !plan?.ok) return;
+    setCarrying(true);
+    try {
+      await carryAnswer(a.id, projectId, target, a.answer, target.needsService ? svcId : undefined);
+    } finally {
+      setCarrying(false);
+    }
+  }
 
   // Controlled, not defaultValue. The vault polls every few seconds and
   // bulkPuts whole rows, so a note written in another browser lands here while
@@ -224,6 +259,50 @@ function AnswerRow({ a }: { a: IntakeAnswer }) {
               </span>
             )}
           </div>
+
+          {/* The carry. It shows the value BEFORE writing it, because the way
+              a machine reads a sentence is the thing worth checking — a
+              coating price of "3 year from 1400" was read as three
+              dollars for months with nothing ever displaying that reading next
+              to the words it came from. */}
+          {target && plan && !empty && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+              <CornerDownRight className="h-3 w-3 text-muted-foreground" />
+              <span className="text-muted-foreground">{target.label}</span>
+              {plan.ok ? (
+                <>
+                  <code className="rounded bg-emerald-50 px-1 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
+                    {plan.shown}
+                  </code>
+                  {target.needsService && (
+                    <select
+                      value={svcId}
+                      onChange={(e) => setSvcId(e.target.value)}
+                      className="h-6 rounded border bg-background px-1 text-[11px] outline-none focus:ring-1 focus:ring-ring"
+                    >
+                      <option value="">which service?</option>
+                      {services.map((sv) => (
+                        <option key={sv.id} value={sv.id}>
+                          {sv.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-6 px-2 text-[11px]"
+                    disabled={carrying || (target.needsService && !svcId)}
+                    onClick={() => void carry()}
+                  >
+                    {a.appliedTo === target.path ? "Write again" : "Use it"}
+                  </Button>
+                </>
+              ) : (
+                <span className="text-muted-foreground">— not written: {plan.because}</span>
+              )}
+            </div>
+          )}
           <input
             value={note}
             onChange={(e) => setNote(e.target.value)}

@@ -107,6 +107,27 @@ export interface BusinessFacts {
   priceRange?: string;
 
   /**
+   * When the business was founded, ISO 8601 — "1996-03-01" or "1996".
+   *
+   * schema.org foundingDate, on Organization and therefore on every
+   * LocalBusiness subtype. Worth holding because it is the one fact about a
+   * business that nothing can derive and that says the business is old: a
+   * crawler cannot find it, an API does not sell it, and it arrives exactly
+   * once, when somebody asks the owner.
+   */
+  foundingDate?: string;
+  /**
+   * How many people work there, as the range the owner actually gives.
+   *
+   * Two numbers rather than one because "2 to 5" is how the answer comes, and
+   * schema.org's numberOfEmployees takes a QuantitativeValue, which has
+   * minValue and maxValue for exactly this. A single number would mean
+   * choosing an end and publishing it as fact.
+   */
+  employeesMin?: number;
+  employeesMax?: number;
+
+  /**
    * Whether this site's CMS will substitute template variables in the markup.
    *
    * Per-post facts — a headline, an excerpt, an author, a publish date — belong

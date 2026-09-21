@@ -106,6 +106,31 @@ export async function setActionStatus(id: string, status: LinkActionStatus): Pro
 }
 
 /** Set the free-text notes on an action. */
+/**
+ * Change what a queued item is FOR.
+ *
+ * The missing half of the disavow feature. Every action ever written was
+ * "force-index", because both call sites omit the optional kind and nothing
+ * else set it — so the disavow.txt export, its builder, its confirm dialog and
+ * its safety rule about never exporting force-index links were all complete
+ * and permanently unreachable behind a button that could not enable.
+ *
+ * Kept as a separate call from queueing on purpose: deciding a link should be
+ * disavowed is a judgement made while looking at it, usually later than the
+ * moment it was queued, and it must be reversible.
+ */
+export async function setActionKind(id: string, kind: LinkActionKind): Promise<void> {
+  await db.linkAction.update(id, { kind, updatedAt: Date.now() });
+}
+
+/** The same, for a selection. */
+export async function bulkSetKind(ids: readonly string[], kind: LinkActionKind): Promise<void> {
+  const now = Date.now();
+  await db.transaction("rw", db.linkAction, async () => {
+    for (const id of ids) await db.linkAction.update(id, { kind, updatedAt: now });
+  });
+}
+
 export async function setActionNotes(id: string, notes: string): Promise<void> {
   await db.linkAction.update(id, { notes, updatedAt: Date.now() });
 }

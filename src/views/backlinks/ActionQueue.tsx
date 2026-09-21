@@ -34,6 +34,8 @@ import {
   removeAction,
   setActionNotes,
   setActionStatus,
+  setActionKind,
+  bulkSetKind,
 } from "@/lib/backlinks/actions";
 import { BUCKET_LABEL, BUCKET_VARIANT } from "@/lib/backlinks/copy";
 import { buildDisavowText, downloadDisavow } from "@/lib/backlinks/disavow";
@@ -315,6 +317,31 @@ function QueueRow({
 
       <div className="flex shrink-0 flex-col items-end gap-1.5">
         <StatusSelect value={action.status} onChange={(s) => void setActionStatus(action.id, s)} />
+        {/* What this queued item is FOR. Until this control existed every
+            action was "force-index" and the disavow.txt export — builder,
+            confirm dialog, safety rule and all — was unreachable behind a
+            button that could never enable. Per-row rather than bulk-only,
+            because disavowing is a judgement about ONE link. */}
+        <button
+          type="button"
+          onClick={() =>
+            void setActionKind(action.id, action.kind === "disavow-review" ? "force-index" : "disavow-review")
+          }
+          title={
+            action.kind === "disavow-review"
+              ? "Marked for disavow — click to put it back to force-index"
+              : "Mark this link for disavow review. Only marked links go into disavow.txt."
+          }
+          className={
+            "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors " +
+            (action.kind === "disavow-review"
+              ? "border-transparent bg-destructive/10 text-destructive"
+              : "border-border text-muted-foreground hover:bg-accent hover:text-foreground")
+          }
+        >
+          <ShieldAlert className="h-3 w-3" />
+          {action.kind === "disavow-review" ? "Disavow" : "Index"}
+        </button>
         {action.submittedAt != null && (
           <span className="text-[11px] tabular-nums text-muted-foreground">
             {fmtDate(action.submittedAt)}
@@ -526,9 +553,9 @@ export function ActionQueue({ projectId: projectIdProp }: { projectId?: string }
               ) : (
                 <>
                   {" "}
-                  No links are marked for disavow review — this will export all{" "}
-                  <span className="font-medium text-foreground">{queuedActions.length}</span>{" "}
-                  queued item(s).
+                  No links are marked for disavow review, so this would export nothing. Mark them
+                  with the Disavow toggle on each row first — the old behaviour of exporting
+                  everything queued produced a disavow.txt of the links you WANT Google to count.
                 </>
               )}
             </p>
@@ -557,6 +584,17 @@ export function ActionQueue({ projectId: projectIdProp }: { projectId?: string }
                   setSelected(new Set());
                 }}
               />
+              <Button
+                variant="outline"
+                size="sm"
+                title="Mark every selected link for disavow review — only marked links go into disavow.txt"
+                onClick={() => {
+                  void bulkSetKind(selectedIds, "disavow-review");
+                  setSelected(new Set());
+                }}
+              >
+                <ShieldAlert className="h-4 w-4" /> Mark for disavow
+              </Button>
               <Button
                 variant="outline"
                 size="sm"

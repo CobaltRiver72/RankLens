@@ -48,6 +48,20 @@ export interface ServicePage {
   keywords?: string[];
   brands?: string[];
   tiers?: ServiceTier[];
+  /**
+   * How long the job takes: "1 to 2 days", "2 hours". Recorded, NEVER
+   * published.
+   *
+   * It is one of the most useful things a client tells you — it answers a
+   * question every customer asks and it belongs in the page copy — but
+   * schema.org has no honest home for it. Service has no turnaround property;
+   * Offer.deliveryLeadTime is about shipping a good, and bending it to mean
+   * "how long we keep your car" would be inventing a claim in a vocabulary
+   * that does not make it. So it sits here for the operator to write with,
+   * exactly like OwnerIdentity.gender: recorded because it was asked for,
+   * published by nothing.
+   */
+  turnaround?: string;
   notes?: string;
   sortOrder?: number;
   createdAt: number;
