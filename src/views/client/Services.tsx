@@ -9,7 +9,7 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { seedBrands, allBrands, brandId, type Brand } from "@/lib/schema/brands";
+import { seedBrands, allBrands, addBrand, brandId, BRAND_CATEGORY_LABEL, type Brand, type BrandCategory } from "@/lib/schema/brands";
 import { createServicesFromPages } from "@/lib/client/services";
 import { Sparkles } from "lucide-react";
 import { parsePrice, describePrice, priceProblem } from "@/lib/schema/price";
@@ -519,6 +519,15 @@ function BrandPicker({
 }) {
   const known = React.useMemo(() => new Map(catalogue.map((b) => [b.id, b])), [catalogue]);
   const unlisted = chosen.filter((c) => !known.has(brandId(c)));
+  const available = React.useMemo(
+    () => catalogue.filter((b) => !chosen.some((c) => brandId(c) === b.id)),
+    [catalogue, chosen],
+  );
+  const uncategorised = available.filter((b) => (b.categories ?? []).length === 0);
+  const [adding, setAdding] = React.useState(false);
+  const [newName, setNewName] = React.useState("");
+  const [newUrl, setNewUrl] = React.useState("");
+  const [newCat, setNewCat] = React.useState<BrandCategory | "">("");
   return (
     <div className="space-y-1">
       <span className="text-xs font-medium text-muted-foreground">Brands used</span>
@@ -547,31 +556,128 @@ function BrandPicker({
           );
         })}
       </div>
-      <select
-        className="h-8 w-full rounded-md border bg-background px-2 text-xs"
-        value=""
-        onChange={(e) => {
-          const b = known.get(e.target.value);
-          if (b && !chosen.some((c) => brandId(c) === b.id)) onChange([...chosen, b.name]);
-        }}
-      >
-        <option value="">Add a brand…</option>
-        {catalogue
-          .filter((b) => !chosen.some((c) => brandId(c) === b.id))
-          .map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.name}
-            </option>
-          ))}
-      </select>
+      <div className="flex items-center gap-1.5">
+        <select
+          className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-xs"
+          value=""
+          onChange={(e) => {
+            const b = known.get(e.target.value);
+            if (b && !chosen.some((c) => brandId(c) === b.id)) onChange([...chosen, b.name]);
+          }}
+        >
+          <option value="">Add a brand…</option>
+          {/* Grouped, because the catalogue outgrew a flat list the moment it
+              stopped being fixed at 35 rows — and because grouping is the one
+              read that gives Brand.categories, and its multiEntry index, a
+              job. */}
+          {GROUPS.map(([cat, label]) => {
+            const rows = available.filter((b) => b.categories.includes(cat));
+            return rows.length === 0 ? null : (
+              <optgroup key={cat} label={label}>
+                {rows.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </optgroup>
+            );
+          })}
+          {uncategorised.length > 0 && (
+            <optgroup label="Other">
+              {uncategorised.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </optgroup>
+          )}
+        </select>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-8 shrink-0 px-2 text-xs"
+          onClick={() => setAdding((v) => !v)}
+          title="Add a film line or product the catalogue does not have yet"
+        >
+          <Plus className="h-3.5 w-3.5" /> New
+        </Button>
+      </div>
+
+      {/* The catalogue is not a fixed list. Film lines are discontinued,
+          manufacturers rename, and a shop takes on something new — and until
+          this existed a brand outside the 35 shipped rows could not be entered
+          at all, because the only way in was a dropdown over the catalogue.
+          No Wikidata id is asked for or invented: a name and the official site
+          are both checkable by looking, and a guessed identifier is a false
+          claim about a company. */}
+      {adding && (
+        <div className="space-y-1.5 rounded-md border border-dashed p-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Input
+              className="h-8 w-40"
+              placeholder="Brand or film line"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+            />
+            <Input
+              className="h-8 w-48"
+              placeholder="Official site (optional)"
+              value={newUrl}
+              onChange={(e) => setNewUrl(e.target.value)}
+            />
+            <select
+              className="h-8 rounded-md border bg-background px-2 text-xs"
+              value={newCat}
+              onChange={(e) => setNewCat(e.target.value as BrandCategory | "")}
+            >
+              <option value="">What is it? (optional)</option>
+              {GROUPS.map(([cat, label]) => (
+                <option key={cat} value={cat}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <Button
+              size="sm"
+              className="h-8"
+              disabled={!newName.trim()}
+              onClick={() => {
+                const name = newName.trim();
+                void addBrand(name, {
+                  url: newUrl.trim() || undefined,
+                  categories: newCat ? [newCat] : [],
+                }).then(() => {
+                  if (!chosen.some((c) => brandId(c) === brandId(name))) onChange([...chosen, name]);
+                  setNewName("");
+                  setNewUrl("");
+                  setNewCat("");
+                  setAdding(false);
+                });
+              }}
+            >
+              Add
+            </Button>
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            Added to the catalogue for every client, and used in this service straight away. It
+            publishes its name and official site; no Wikidata link is invented for it.
+          </p>
+        </div>
+      )}
+
       {unlisted.length > 0 && (
         <span className="block text-[11px] text-muted-foreground">
-          {unlisted.join(", ")} {unlisted.length === 1 ? "is" : "are"} not in the catalogue — kept as typed, with no official link.
+          {unlisted.join(", ")} {unlisted.length === 1 ? "is" : "are"} not in the catalogue — kept as typed, with no official link. Use New to add {unlisted.length === 1 ? "it" : "them"}.
         </span>
       )}
     </div>
   );
 }
+
+/** The catalogue's own groupings, in the order a shop thinks about them. */
+const GROUPS: [BrandCategory, string][] = (
+  ["ppf", "window-film", "ceramic-coating", "vinyl-wrap", "audio", "detailing-chemical"] as BrandCategory[]
+).map((c) => [c, BRAND_CATEGORY_LABEL[c]]);
 
 /**
  * A price field that says what it understood.

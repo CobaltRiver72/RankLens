@@ -141,6 +141,47 @@ export async function seedBrands(): Promise<number> {
   });
 }
 
+/**
+ * Add a brand the seed does not have.
+ *
+ * The missing half of this catalogue. The seed is what these shops installed
+ * when it was written, and the list moves: a film line is discontinued, a
+ * manufacturer renames, a shop takes on something new. Until now a brand
+ * outside the 35 shipped rows could not be entered at all — the picker is a
+ * dropdown over the catalogue, so an unlisted name had no way in, and the
+ * `custom` flag this interface declares was never set by anything.
+ *
+ * NO qid AND NO wikipedia, exactly like the seed. Both are filled only by a
+ * real lookup. A brand with a name and its official site is already useful
+ * markup; a brand with a guessed Wikidata id is a false claim about a company.
+ *
+ * Idempotent on the slug, and it never overwrites an existing row — a seeded
+ * brand the operator has since corrected outranks anything typed into an add
+ * box.
+ */
+export async function addBrand(
+  name: string,
+  opts: { url?: string; categories?: BrandCategory[] } = {},
+): Promise<{ id: string; created: boolean } | undefined> {
+  const clean = name.trim();
+  if (!clean) return undefined;
+  const id = brandId(clean);
+  if (!id) return undefined;
+  return db.transaction("rw", db.brand, async () => {
+    const existing = await db.brand.get(id);
+    if (existing) return { id, created: false };
+    await db.brand.add({
+      id,
+      name: clean,
+      url: opts.url?.trim() || undefined,
+      categories: opts.categories ?? [],
+      custom: true,
+      updatedAt: Date.now(),
+    });
+    return { id, created: true };
+  });
+}
+
 export async function brandsFor(category: BrandCategory): Promise<Brand[]> {
   const rows = await db.brand.where("categories").equals(category).toArray();
   return rows.sort((a, b) => a.name.localeCompare(b.name));
