@@ -193,6 +193,39 @@ const EVIDENCE_CAP = 12;
 // --- the check ---------------------------------------------------------------
 
 /**
+ * The cheap gate, safe to run unprompted on every page load.
+ *
+ * Reads queryRow — one row per query — rather than queryPageRow, which is the
+ * largest table in the app and the one a big client's snapshot measures in
+ * tens of thousands of rows. It answers the question that matters most
+ * ("is this site ranking for words that belong to a spam vertical?") without
+ * being able to say which page is serving them, which is the full check's job
+ * and is worth paying for only once there is something to attribute.
+ *
+ * The distinction is not an optimisation for its own sake. A detector that
+ * makes the dashboard slow is a detector that gets removed.
+ */
+export async function scanQueriesForSpam(
+  projectId: string,
+  snapshotId: string,
+): Promise<{ hits: IntegrityEvidence[]; impressions: number; queriesSeen: number }> {
+  const [queries, vocab] = await Promise.all([
+    db.queryRow.where("snapshotId").equals(snapshotId).toArray(),
+    knownVocabulary(projectId),
+  ]);
+  const hits: IntegrityEvidence[] = [];
+  let impressions = 0;
+  for (const q of queries) {
+    const { foreign, family } = classifyQuery(q.query, vocab);
+    if (!foreign || !family) continue;
+    hits.push({ query: q.query, impressions: q.impressions, clicks: q.clicks, family });
+    impressions += q.impressions;
+  }
+  hits.sort((a, b) => b.impressions - a.impressions);
+  return { hits, impressions, queriesSeen: queries.length };
+}
+
+/**
  * Grade one snapshot for signs the site is serving something its owner did not
  * put there.
  *

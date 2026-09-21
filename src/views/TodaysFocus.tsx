@@ -15,6 +15,7 @@ import { ActionCard, type ActionItem } from "@/components/ActionCard";
 import { PerformanceChart } from "@/components/PerformanceChart";
 import { Card } from "@/components/ui/card";
 import { ScrollView } from "@/components/ViewContainer";
+import { SiteIntegrityCard } from "@/components/SiteIntegrityCard";
 import { fmtInt, fmtPos, fmtPct } from "@/lib/utils";
 
 export function TodaysFocus() {
@@ -128,6 +129,12 @@ export function TodaysFocus() {
         }
         actions={<SyncGscButton />}
       />
+
+      {/* Above the KPIs, because a compromised site makes every number below
+          it meaningless — and because the last one went unnoticed for eight
+          months while these same cards were being read every week. Renders
+          nothing at all when there is nothing to say. */}
+      {projectId && <SiteIntegrityCard projectId={projectId} snapshotId={activeSnapshotId ?? undefined} />}
 
       {/* KPI cards */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
