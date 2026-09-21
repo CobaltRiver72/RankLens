@@ -10,36 +10,71 @@
 // So the answer is rendered, not edited. The operator's own thoughts go in a
 // note beside it, and a tick records that they have acted on it. Both sit
 // next to the answer; neither replaces it.
+//
+// IT RENDERS NOTHING UNTIL IT IS SURE WHOSE ANSWERS THESE ARE. dexie-react-
+// hooks keeps its previous result in a ref and returns it while the query for
+// the new dependency is still in flight, so switching client used to paint one
+// business's testimony under another's for a frame — and every control in that
+// frame carried the OLD project's row id, so a tick or a note landed on the
+// previous client. Every row is checked against the project actually being
+// viewed rather than trusted because the hook returned it.
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { MessageSquareQuote, Check, Copy, Search } from "lucide-react";
+import { MessageSquareQuote, Check, Copy, Search, ArrowRight, Trash2 } from "lucide-react";
 import { db } from "@/lib/db";
 import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/EmptyState";
-import { bySection, isPlaceholder, annotateAnswer, markApplied, type IntakeAnswer } from "@/lib/client/intake";
+import {
+  bySection,
+  isPlaceholder,
+  annotateAnswer,
+  markApplied,
+  clearIntakeForProject,
+  type IntakeAnswer,
+} from "@/lib/client/intake";
 
 export function Intake({ projectId }: { projectId: string }) {
-  const rows =
-    useLiveQuery(() => db.intakeAnswer.where("projectId").equals(projectId).toArray(), [projectId]) ?? [];
+  const live = useLiveQuery(
+    () => db.intakeAnswer.where("projectId").equals(projectId).toArray(),
+    [projectId],
+  );
   const [q, setQ] = React.useState("");
-  React.useEffect(() => setQ(""), [projectId]);
+  const [confirmClear, setConfirmClear] = React.useState(false);
+  React.useEffect(() => {
+    setQ("");
+    setConfirmClear(false);
+  }, [projectId]);
+
+  // A row that belongs to another project is the hook's previous answer, not
+  // this client's record. See the file header.
+  const settled = live !== undefined && live.every((r) => r.projectId === projectId);
+  const rows = React.useMemo(
+    () => (live ?? []).filter((r) => r.projectId === projectId),
+    [live, projectId],
+  );
 
   const shown = React.useMemo(() => {
     const needle = q.trim().toLowerCase();
     if (!needle) return rows;
     return rows.filter(
       (r) =>
-        r.answer.toLowerCase().includes(needle) ||
-        r.fieldLabel.toLowerCase().includes(needle) ||
-        r.section.toLowerCase().includes(needle) ||
-        r.fieldId.toLowerCase().includes(needle),
+        String(r.answer ?? "").toLowerCase().includes(needle) ||
+        String(r.fieldLabel ?? "").toLowerCase().includes(needle) ||
+        String(r.section ?? "").toLowerCase().includes(needle) ||
+        String(r.fieldId ?? "").toLowerCase().includes(needle),
     );
   }, [rows, q]);
 
   const sections = React.useMemo(() => bySection(shown), [shown]);
   const withContent = rows.filter((r) => !isPlaceholder(r.answer)).length;
+  const slug = rows[0]?.clientSlug;
+
+  if (!settled) {
+    return <p className="px-1 py-6 text-xs text-muted-foreground">Reading this client's answers…</p>;
+  }
 
   if (rows.length === 0) {
     return (
@@ -65,8 +100,38 @@ export function Intake({ projectId }: { projectId: string }) {
         </span>
         <span className="text-xs text-muted-foreground">
           {rows.length} answer{rows.length === 1 ? "" : "s"} · {withContent} with content
+          {slug && ` · filed as ${slug}`}
           {q.trim() && ` · ${shown.length} match${shown.length === 1 ? "" : "es"}`}
         </span>
+        <span className="flex-1" />
+        {/* The undo for a misattachment. Before this existed, answers written
+            onto the wrong client could only be cleared by deleting the whole
+            project — paying the rank history and the crawl to fix a filing
+            mistake. Two steps, because it destroys testimony. */}
+        {confirmClear ? (
+          <span className="flex items-center gap-1.5">
+            <span className="text-xs text-destructive">Delete all {rows.length}?</span>
+            <Button
+              size="sm"
+              variant="destructive"
+              onClick={() => void clearIntakeForProject(projectId).then(() => setConfirmClear(false))}
+            >
+              Delete
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setConfirmClear(false)}>
+              Keep
+            </Button>
+          </span>
+        ) : (
+          <Button
+            size="sm"
+            variant="ghost"
+            title="Remove every answer filed against this client — use it when an import landed on the wrong one"
+            onClick={() => setConfirmClear(true)}
+          >
+            <Trash2 className="h-3.5 w-3.5" /> Wrong client?
+          </Button>
+        )}
       </div>
 
       {[...sections.entries()].map(([section, list]) => (
@@ -89,6 +154,18 @@ export function Intake({ projectId }: { projectId: string }) {
 function AnswerRow({ a }: { a: IntakeAnswer }) {
   const [copied, setCopied] = React.useState(false);
   const empty = isPlaceholder(a.answer);
+
+  // Controlled, not defaultValue. The vault polls every few seconds and
+  // bulkPuts whole rows, so a note written in another browser lands here while
+  // this one is open. An uncontrolled box keeps showing the old text and the
+  // next blur — which needs no typing, just a click in and out — writes the
+  // stale string back over it. Resynced only while unfocused, so a resync
+  // cannot eat what is being typed right now.
+  const [note, setNote] = React.useState(a.notes ?? "");
+  const [focused, setFocused] = React.useState(false);
+  React.useEffect(() => {
+    if (!focused) setNote(a.notes ?? "");
+  }, [a.notes, a.id, focused]);
 
   async function copy() {
     try {
@@ -137,10 +214,24 @@ function AnswerRow({ a }: { a: IntakeAnswer }) {
               {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
               {copied ? "copied" : "copy"}
             </button>
+            {/* Where this answer's content was carried to. The business record
+                holds a value and no history; this is the only place that
+                records the value came from the client rather than a guess. */}
+            {a.appliedTo && (
+              <span className="inline-flex items-center gap-1 text-[10px] text-emerald-700">
+                <ArrowRight className="h-3 w-3" />
+                {a.appliedTo}
+              </span>
+            )}
           </div>
           <input
-            defaultValue={a.notes ?? ""}
-            onBlur={(e) => void annotateAnswer(a.id, e.target.value)}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            onFocus={() => setFocused(true)}
+            onBlur={(e) => {
+              setFocused(false);
+              void annotateAnswer(a.id, e.target.value);
+            }}
             placeholder="Your note — kept beside the answer, never over it"
             className="mt-1.5 w-full rounded border border-dashed bg-transparent px-2 py-1 text-xs outline-none placeholder:text-muted-foreground/60 focus:border-solid focus:ring-1 focus:ring-ring"
           />

@@ -520,8 +520,15 @@ export class RankLensDB extends Dexie {
 
     // v21 — intake answers, per project. The id is `${projectId}|${fieldId}`,
     // so a re-import corrects a row rather than stacking a second copy of the
-    // same question, and `section` is indexed because the view reads one
-    // section at a time.
+    // same question. That key has no client component, which is why the
+    // importer refuses a duplicate field id and warns when answers land on a
+    // project that already holds somebody else's: every row would collide.
+    //
+    // [projectId+section] is NOT read by anything. The view loads a client's
+    // whole record — 55 rows — and groups in memory. It is left in place
+    // rather than churned out in a v22, but the comment that claimed "the view
+    // reads one section at a time" described a read pattern that never
+    // existed, which is the opposite of what a comment in this file is for.
     //
     // This is the most irreplaceable table in the app. Everything else can be
     // re-fetched from somewhere — Search Console hands back a rank history, a

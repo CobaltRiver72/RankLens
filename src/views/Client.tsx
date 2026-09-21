@@ -1,9 +1,18 @@
 // ---------------------------------------------------------------------------
 // The client record — the page you open to remember who this is.
 //
-// Three tabs over one Project row plus its profile inventory. The JSON-LD panel
-// is the reason the form is worth filling in, so it is visible from the empty
-// state rather than hidden behind a finished record.
+// Five tabs over one Project row: the business, the owner, the services they
+// sell, the profile inventory, and the intake answers. Four of them are the
+// operator's working record and are editable. The fifth is not: it holds what
+// the client themself said, and it is shown rather than edited.
+//
+// The import button takes either file the app knows — a records file keyed by
+// domain, or an intake export keyed by client name. They behave differently
+// enough that the panel says which one it is looking at rather than offering
+// one description of both: the records importer fills blanks only and never
+// overwrites, and the intake importer replaces an answer outright when the
+// text differs. Telling an operator "fills blanks only" while replacing
+// testimony is the copy that would make somebody comfortable clicking.
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
@@ -35,7 +44,14 @@ import {
 import { importClientRecords, parseClientImport } from "@/lib/client/import";
 import { Services } from "@/views/client/Services";
 import { Intake } from "@/views/client/Intake";
-import { importIntake, attachIntakeClient, type IntakeImportFile, type IntakeImportOutcome } from "@/lib/client/intake";
+import {
+  importIntake,
+  attachIntakeClient,
+  validateIntakeFile,
+  intakeClientOf,
+  projectLabel,
+  type IntakeImportOutcome,
+} from "@/lib/client/intake";
 
 const KINDS: { v: BusinessKind; label: string }[] = [
   { v: "window-tint", label: "Window tint" },
@@ -271,12 +287,15 @@ function ImportButton() {
   const [text, setText] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [note, setNote] = React.useState("");
-  // Clients in an intake file whose name matched no project. Held here, with
-  // their answers, so they can be attached by hand — a real export named a
-  // client something the record calls something else, and telling the operator
-  // to "create the client and re-import" leaves 25 answers on the floor until
-  // they do.
+  // Clients in an intake file that landed on no project. Held here, with their
+  // answers, so they can be attached by hand — a real export named a client
+  // something the record calls something else, and telling the operator to
+  // "create the client and re-import" leaves 25 answers on the floor until
+  // they do. Tracked BY INDEX, not by slug: the slug comes straight out of the
+  // file and is neither required nor unique, so two slugless clients keyed by
+  // slug shared one React key and attaching either removed both cards.
   const [orphans, setOrphans] = React.useState<IntakeImportOutcome["unmatched"]>([]);
+  const [intakeFile, setIntakeFile] = React.useState(false);
 
   async function run(raw: string) {
     setBusy(true);
@@ -285,26 +304,46 @@ function ImportButton() {
     try {
       // An intake export announces itself, so the one button takes either file
       // rather than making the operator remember which importer a file is for.
-      let asIntake: IntakeImportFile | null = null;
+      let parsed: unknown;
       try {
-        const parsed = JSON.parse(raw);
-        if (parsed?.format === "ranklens-intake-v1" && Array.isArray(parsed.clients)) asIntake = parsed;
+        parsed = JSON.parse(raw);
       } catch {
-        /* not JSON at all — fall through to the record importer's own error */
+        parsed = undefined; // not JSON at all — the record importer says so better
       }
-      if (asIntake) {
-        const r = await importIntake(asIntake);
+      if ((parsed as { format?: string } | undefined)?.format === "ranklens-intake-v1") {
+        setIntakeFile(true);
+        // Validated in full before a single row is written. A duplicate field
+        // id would collapse two answers onto one primary key and report both
+        // as saved; a non-string answer is not something this table can
+        // promise to keep byte for byte. Both refuse the file rather than
+        // coercing it.
+        const checked = validateIntakeFile(parsed);
+        if ("errors" in checked) {
+          setNote(`Nothing imported. ${checked.errors.join(" ")}`);
+          return;
+        }
+        const r = await importIntake(checked.file);
         const bits = [
           `${r.totalAnswers} answer(s) in the file`,
           ...r.matched.map(
-            (m) => `${m.project}: ${m.added} new, ${m.updated} changed, ${m.unchanged} already the same`,
+            (m) =>
+              `${m.project}: ${m.added} new, ${m.updated} changed, ${m.unchanged} already the same` +
+              (m.replacedClient ? ` — WARNING: replaced answers previously filed as ${m.replacedClient}` : ""),
           ),
+          ...r.unmatched
+            .filter((u) => u.reason !== "no-project")
+            .map((u) =>
+              u.reason === "ambiguous"
+                ? `${u.name}: NOT imported — ${u.candidates?.length ?? 0} clients match that name (${(u.candidates ?? []).join(", ")}). Pick one below.`
+                : `${u.name}: NOT imported — another client in this file already claimed that project. Pick a different one below.`,
+            ),
         ];
         setOrphans(r.unmatched);
         setNote(bits.join(" · "));
         setText("");
         return;
       }
+      setIntakeFile(false);
 
       const records = parseClientImport(raw);
       if (records.length === 0) throw new Error("No records with a `domain` field in that file.");
@@ -342,7 +381,9 @@ function ImportButton() {
   return (
     <div className="w-full max-w-xl space-y-2 rounded-lg border bg-card p-3 text-left">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-xs font-medium">Import client records (JSON)</p>
+        <p className="text-xs font-medium">
+          Import {intakeFile ? "intake answers" : "client records"} (JSON)
+        </p>
         <input
           type="file"
           accept="application/json,.json"
@@ -361,15 +402,16 @@ function ImportButton() {
         placeholder='…or paste it here: [{"domain":"example.com","business":{…},"owner":{…},"profiles":[…]}]'
         className="w-full resize-y rounded-md border bg-background px-2 py-1.5 font-mono text-[11px] outline-none focus:ring-1 focus:ring-ring"
       />
-      {orphans.map((u) => (
+      {orphans.map((u, i) => (
         <AttachOrphan
-          key={u.slug}
+          key={i}
           orphan={u}
           onDone={(projectName, counts) => {
-            setOrphans((prev) => prev.filter((o) => o.slug !== u.slug));
+            setOrphans((prev) => prev.filter((_, j) => j !== i));
             setNote(
               (n) =>
-                `${n} · ${projectName}: ${counts.added} new, ${counts.updated} changed, ${counts.unchanged} already the same`,
+                `${n} · ${projectName}: ${counts.added} new, ${counts.updated} changed, ${counts.unchanged} already the same` +
+                (counts.replacedClient ? ` — WARNING: replaced answers previously filed as ${counts.replacedClient}` : ""),
             );
           }}
         />
@@ -385,69 +427,125 @@ function ImportButton() {
         </div>
       </div>
       <p className="text-[11px] text-muted-foreground">
-        Matched by domain. Fills blanks only — anything already typed here wins.
+        {intakeFile
+          ? "Intake file. Matched by client name, not by domain, and an answer whose text has changed is REPLACED — your notes and ticks are kept."
+          : "Records file. Matched by domain. Fills blanks only — anything already typed here wins."}
       </p>
     </div>
   );
 }
 
 /**
- * One intake client that matched no project, and the operator's answer to it.
+ * One intake client that landed on no project, and the operator's answer to it.
  *
  * Deliberately NOT a "create the project for me" button. A project carries
- * rank history, a crawl, a game plan and a domain, and an import that
- * conjures one leaves a half-built client behind that looks real everywhere
- * else in the app. Picking an existing one is the safe half of the job; the
- * other half belongs on the Clients page where projects are made.
+ * rank history, a crawl, a game plan and a domain, and an import that conjures
+ * one leaves a half-built client behind that looks real everywhere else in the
+ * app. Picking an existing one is the safe half of the job; the other half
+ * belongs on the Clients page where projects are made.
+ *
+ * It names which projects ALREADY hold somebody's answers, and asks twice
+ * before writing onto one. The primary key is `${projectId}|${fieldId}` and a
+ * field id belongs to the FORM, not the client — so attaching a second client
+ * to an occupied project collides on every single row, not a stray few. One
+ * click used to replace a whole record and report it as "0 new, 55 changed",
+ * which reads like a routine correction.
  */
 function AttachOrphan({
   orphan,
   onDone,
 }: {
   orphan: IntakeImportOutcome["unmatched"][number];
-  onDone: (projectName: string, counts: { added: number; updated: number; unchanged: number }) => void;
+  onDone: (
+    projectName: string,
+    counts: { added: number; updated: number; unchanged: number; replacedClient?: string },
+  ) => void;
 }) {
   const projects = useLiveQuery(() => db.project.toArray(), []) ?? [];
+  // Who already occupies each project, so the dropdown can say so before the
+  // click rather than the report saying so after it.
+  const occupants =
+    useLiveQuery(async () => {
+      const all = await db.project.toArray();
+      const pairs = await Promise.all(all.map(async (p) => [p.id, await intakeClientOf(p.id)] as const));
+      return new Map(pairs.filter(([, v]) => !!v) as [string, { slug: string; answers: number }][]);
+    }, []) ?? new Map<string, { slug: string; answers: number }>();
+
   const [pick, setPick] = React.useState("");
   const [busy, setBusy] = React.useState(false);
+  const [confirming, setConfirming] = React.useState(false);
+
+  const target = projects.find((p) => p.id === pick);
+  const occupied = pick ? occupants.get(pick) : undefined;
+  const clash = !!occupied && occupied.slug !== orphan.slug;
 
   async function attach() {
-    const target = projects.find((p) => p.id === pick);
     if (!target) return;
     setBusy(true);
     try {
       const counts = await attachIntakeClient(target.id, orphan.client);
-      onDone(target.client ?? target.name ?? target.id, counts);
+      onDone(projectLabel(target), counts);
     } finally {
       setBusy(false);
+      setConfirming(false);
     }
   }
+
+  const why =
+    orphan.reason === "ambiguous"
+      ? `matches ${orphan.candidates?.length ?? 0} clients at once (${(orphan.candidates ?? []).join(", ")}), so nothing was written`
+      : orphan.reason === "project-taken"
+        ? "resolves to a client another entry in this file already claimed, so nothing was written"
+        : "matched no client";
 
   return (
     <div className="space-y-1 rounded-md border border-dashed bg-muted/30 px-2 py-1.5">
       <p className="text-xs">
-        <span className="font-medium">{orphan.name}</span>{" "}
+        <span className="font-medium">{orphan.name || orphan.slug || "(unnamed client)"}</span>{" "}
         <span className="text-muted-foreground">
-          ({orphan.answers} answers) matched no client. Pick the one it belongs to, or add the client
-          first and import again.
+          ({orphan.answers} answers) {why}. Pick the client it belongs to, or add the client first and
+          import again.
         </span>
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <select
           value={pick}
-          onChange={(e) => setPick(e.target.value)}
+          onChange={(e) => {
+            setPick(e.target.value);
+            setConfirming(false);
+          }}
           className="h-8 rounded-md border bg-background px-2 text-xs outline-none focus:ring-1 focus:ring-ring"
         >
           <option value="">Choose a client…</option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.client || p.name || p.id}
-            </option>
-          ))}
+          {projects.map((p) => {
+            const held = occupants.get(p.id);
+            return (
+              <option key={p.id} value={p.id}>
+                {projectLabel(p)}
+                {held ? ` — already holds ${held.answers} answers from ${held.slug}` : ""}
+              </option>
+            );
+          })}
         </select>
-        <Button size="sm" variant="outline" disabled={!pick || busy} onClick={() => void attach()}>
-          Attach {orphan.answers} answers
-        </Button>
+        {confirming ? (
+          <>
+            <span className="text-xs text-destructive">
+              {clash
+                ? `This replaces ${occupied!.answers} answers already filed as ${occupied!.slug}. Sure?`
+                : `Write ${orphan.answers} answers to ${target ? projectLabel(target) : ""}?`}
+            </span>
+            <Button size="sm" variant={clash ? "destructive" : "default"} disabled={busy} onClick={() => void attach()}>
+              {clash ? "Replace" : "Attach"}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>
+              Cancel
+            </Button>
+          </>
+        ) : (
+          <Button size="sm" variant="outline" disabled={!pick || busy} onClick={() => setConfirming(true)}>
+            Attach {orphan.answers} answers
+          </Button>
+        )}
       </div>
     </div>
   );

@@ -20,121 +20,67 @@
 // not move. The operator's own annotations go in `notes`, beside the answer
 // rather than over it.
 //
+// THE IMPORTER IS THE ONLY THING THAT CAN BREAK THAT INVARIANT, and the first
+// version of it did, three ways. Two answers sharing a fieldId collapsed onto
+// one primary key and the loser was destroyed while the report counted it as
+// saved. An ambiguous client name attached a whole record to whichever project
+// IndexedDB happened to return first. And attaching a second client to a
+// project that already held answers replaced every one of them and carried the
+// first client's notes and ticks forward onto the second client's testimony.
+// None of the three showed as an error. Everything below that looks
+// over-defensive is one of them.
+//
 // SYNCED AND EXPORTED, unlike rankFact. This is the most irreplaceable data in
 // the app: Search Console will hand back a rank history, and nobody will hand
 // back what a client said in September.
 // ---------------------------------------------------------------------------
 
 import { db } from "@/lib/db";
+import {
+  intakeAnswerId,
+  type IntakeAnswer,
+  type IntakeImportClient,
+  type IntakeImportFile,
+  type IntakeImportOutcome,
+  matchProject,
+  projectLabel,
+  type MatchableProject,
+} from "@/lib/client/intakeRules";
 
-export interface IntakeAnswer {
-  /** `${projectId}|${fieldId}` — a re-import corrects a row, never stacks one. */
-  id: string;
-  projectId: string;
-  /** The slug the intake form used, kept so a row can be traced to its source. */
-  clientSlug: string;
-  /** "Personal Information", "Paint Protection Film", … — the form's grouping. */
-  section: string;
-  /** The form's stable key: "ppfTurnaround", "coatPricing". The mapping hinges
-   *  on this rather than on the label, which is prose and changes. */
-  fieldId: string;
-  /** The question as it was asked. Some are several sentences long. */
-  fieldLabel: string;
-  /** THE ANSWER, EXACTLY AS SUBMITTED. Never modified by anything in this app. */
-  answer: string;
-  /** When the client submitted it, from the form. */
-  submittedAt?: string;
-  /** The operator's own note about this answer. Separate on purpose — a note
-   *  belongs beside testimony, never over it. */
-  notes?: string;
-  /** Whether the operator has acted on it. Their bookkeeping, not a fact. */
-  applied?: boolean;
-  importedAt: number;
-}
+// The rules live next door so they can be tested without a database; every
+// consumer still imports the whole feature from this one module.
+export * from "@/lib/client/intakeRules";
 
-export function intakeAnswerId(projectId: string, fieldId: string): string {
-  return `${projectId}|${fieldId}`;
-}
+// --- writing -----------------------------------------------------------------
 
-/** Answers for one client, grouped the way the form asked them. */
-export function bySection(rows: readonly IntakeAnswer[]): Map<string, IntakeAnswer[]> {
-  const out = new Map<string, IntakeAnswer[]>();
-  for (const r of rows) {
-    if (!out.has(r.section)) out.set(r.section, []);
-    out.get(r.section)!.push(r);
-  }
-  for (const list of out.values()) list.sort((a, b) => a.fieldLabel.localeCompare(b.fieldLabel));
-  return out;
-}
-
-/**
- * Answers that say nothing.
- *
- * A client typing "n/a" has answered the question — the record keeps it, word
- * for word, because they did type it. But it should not be counted as content
- * or copied into a business record, so it is recognised rather than removed.
- */
-const EMPTYISH = new Set(["", "n/a", "na", "none", "no", "-", "—", "nothing", "not applicable"]);
-
-export function saysNothing(answer: string): boolean {
-  return EMPTYISH.has(String(answer ?? "").trim().toLowerCase());
-}
-
-/**
- * Answers with nothing to READ, which is a narrower thing.
- *
- * "No" to "any press coverage?" is not a fact to copy anywhere, so saysNothing
- * covers it — but it is a real reply the client gave, and the record view
- * greying it out like a blank would misrepresent the only thing this table
- * exists to preserve. Four of the first fifty-five answers are exactly that.
- */
-const PLACEHOLDER = new Set(["", "n/a", "na", "-", "—", "nothing", "not applicable"]);
-
-export function isPlaceholder(answer: string): boolean {
-  return PLACEHOLDER.has(String(answer ?? "").trim().toLowerCase());
-}
-
-/** One client's answers as the import file carries them. */
-export interface IntakeImportClient {
-  /** Matched against the project — slug first, then name, then domain. */
-  clientSlug: string;
-  clientName: string;
-  answers: {
-    section: string;
-    fieldId: string;
-    fieldLabel: string;
-    /** Verbatim. The importer does not touch this. */
-    answer: string;
-    submittedAt?: string;
-  }[];
-}
-
-export interface IntakeImportFile {
-  format: "ranklens-intake-v1";
-  exportedAt?: string;
-  clients: IntakeImportClient[];
-}
-
-export interface IntakeImportOutcome {
-  matched: { slug: string; project: string; added: number; updated: number; unchanged: number }[];
-  /** Carries the client itself, not just a count, so the operator can point it
-   *  at a project by hand without re-loading the file. */
-  unmatched: { slug: string; name: string; answers: number; client: IntakeImportClient }[];
-  totalAnswers: number;
+export interface AttachOutcome {
+  added: number;
+  updated: number;
+  unchanged: number;
+  /** Set when the project already held a DIFFERENT client's answers. The write
+   *  still happened; the operator needs to know whose record they replaced. */
+  replacedClient?: string;
 }
 
 /**
  * Write one client's answers against one project.
  *
- * The only thing that ever writes this table, used both by the name matcher
- * and by the operator attaching a client by hand. There is one code path
- * because there is one rule: the answer goes in untouched, and a second import
- * of the same answer is a no-op rather than a churn of identical writes.
+ * The only thing that ever writes an answer, used both by the name matcher and
+ * by the operator attaching a client by hand. One code path because there is
+ * one rule: the answer goes in untouched, and a second import of the same
+ * answer is a no-op rather than a churn of identical writes.
+ *
+ * `fieldId` is a property of the FORM, not of the client — every client sent
+ * the same form has the same field ids — and the primary key has no client
+ * component. So attaching client B to a project already holding client A
+ * collides on EVERY row, not a stray few. When that happens the notes and the
+ * ticks are NOT carried across: they are A's judgements about A's answers, and
+ * grafting them onto B's testimony is a lie with a tick beside it.
  */
 export async function attachIntakeClient(
   projectId: string,
   c: IntakeImportClient,
-): Promise<{ added: number; updated: number; unchanged: number }> {
+): Promise<AttachOutcome> {
   const answers = c.answers ?? [];
   const ids = answers.map((a) => intakeAnswerId(projectId, a.fieldId));
   const existing = await db.intakeAnswer.bulkGet(ids);
@@ -143,10 +89,18 @@ export async function attachIntakeClient(
   let added = 0;
   let updated = 0;
   let unchanged = 0;
+  let replacedClient: string | undefined;
 
   answers.forEach((a, i) => {
     const was = existing[i];
-    if (was && was.answer === a.answer) { unchanged++; return; }
+    // Same field id, different client: this row is somebody else's answer.
+    const sameClient = !was || was.clientSlug === c.clientSlug;
+    if (was && !sameClient) replacedClient = was.clientSlug;
+
+    if (was && sameClient && was.answer === a.answer) {
+      unchanged++;
+      return;
+    }
     if (was) updated++;
     else added++;
     rows.push({
@@ -157,16 +111,20 @@ export async function attachIntakeClient(
       fieldId: a.fieldId,
       fieldLabel: a.fieldLabel,
       answer: a.answer, // verbatim, untouched
-      submittedAt: a.submittedAt,
-      // The operator's own marks survive a re-import.
-      notes: was?.notes,
-      applied: was?.applied,
+      // A later export that omits the timestamp must not erase the one already
+      // held: WHEN the client said it is exactly the class of fact this table
+      // exists for, and nothing else in the world still knows it.
+      submittedAt: a.submittedAt ?? (sameClient ? was?.submittedAt : undefined),
+      // The operator's own marks survive a re-import of the SAME client only.
+      notes: sameClient ? was?.notes : undefined,
+      applied: sameClient ? was?.applied : undefined,
+      appliedTo: sameClient ? was?.appliedTo : undefined,
       importedAt: now,
     });
   });
 
   if (rows.length > 0) await db.intakeAnswer.bulkPut(rows);
-  return { added, updated, unchanged };
+  return { added, updated, unchanged, replacedClient };
 }
 
 /**
@@ -174,54 +132,57 @@ export async function attachIntakeClient(
  *
  * An answer already stored is REPLACED only when the incoming text differs,
  * which makes a re-import of the same export a no-op rather than a churn of
- * identical writes. `notes` and `applied` are the operator's and are carried
- * across untouched — re-importing must never cost them their annotations.
+ * identical writes.
  *
  * A client with no project is reported, never guessed at — the report carries
- * the client itself so the operator can point it at a project by hand. Creating
- * a project is a decision with consequences elsewhere in the app, and an
- * importer is not the place to make it silently.
+ * the client itself so the operator can point it at a project by hand.
+ * Creating a project is a decision with consequences elsewhere in the app, and
+ * an importer is not the place to make it silently.
+ *
+ * Two clients in one file that resolve to the SAME project are not both
+ * written. The second would replace the first on every shared field id, and
+ * the report would read as two successful imports.
  */
 export async function importIntake(file: IntakeImportFile): Promise<IntakeImportOutcome> {
-  const projects = await db.project.toArray();
-  const norm = (s: string) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
-
-  const findProject = (c: IntakeImportClient) => {
-    const wantSlug = norm(c.clientSlug);
-    const wantName = norm(c.clientName);
-    return projects.find((p) => {
-      const candidates = [p.name, p.client, p.business?.gmbName, p.business?.legalName]
-        .filter(Boolean)
-        .map((x) => norm(String(x)));
-      return candidates.some((x) => x === wantSlug || x === wantName);
-    });
-  };
-
+  const projects = (await db.project.toArray()) as unknown as MatchableProject[];
   const outcome: IntakeImportOutcome = { matched: [], unmatched: [], totalAnswers: 0 };
+  const claimed = new Set<string>();
 
   for (const c of file.clients ?? []) {
     outcome.totalAnswers += c.answers?.length ?? 0;
-    const project = findProject(c);
-    if (!project) {
+    const m = matchProject(c, projects);
+
+    if ("reason" in m) {
       outcome.unmatched.push({
         slug: c.clientSlug,
         name: c.clientName,
         answers: c.answers?.length ?? 0,
+        reason: m.reason,
+        candidates: m.candidates.length ? m.candidates : undefined,
         client: c,
       });
       continue;
     }
+    if (claimed.has(m.project.id)) {
+      outcome.unmatched.push({
+        slug: c.clientSlug,
+        name: c.clientName,
+        answers: c.answers?.length ?? 0,
+        reason: "project-taken",
+        client: c,
+      });
+      continue;
+    }
+    claimed.add(m.project.id);
 
-    const counts = await attachIntakeClient(project.id, c);
-    outcome.matched.push({
-      slug: c.clientSlug,
-      project: project.client ?? project.name ?? project.id,
-      ...counts,
-    });
+    const counts = await attachIntakeClient(m.project.id, c);
+    outcome.matched.push({ slug: c.clientSlug, project: projectLabel(m.project), ...counts });
   }
 
   return outcome;
 }
+
+// --- the operator's own marks -------------------------------------------------
 
 /** The operator's note against an answer. Never touches the answer itself. */
 export async function annotateAnswer(id: string, notes: string): Promise<void> {
@@ -231,4 +192,24 @@ export async function annotateAnswer(id: string, notes: string): Promise<void> {
 /** Their bookkeeping on whether they have acted on an answer. */
 export async function markApplied(id: string, applied: boolean): Promise<void> {
   await db.intakeAnswer.update(id, { applied });
+}
+
+/**
+ * Remove every intake answer held against one project.
+ *
+ * The undo for a misattachment. Without it, answers written onto the wrong
+ * client could only be cleared by deleting the whole project — paying the rank
+ * history, the crawl and the game plan to fix a filing mistake.
+ */
+export async function clearIntakeForProject(projectId: string): Promise<number> {
+  return db.intakeAnswer.where("projectId").equals(projectId).delete();
+}
+
+/** Which client's answers a project currently holds, if any. */
+export async function intakeClientOf(
+  projectId: string,
+): Promise<{ slug: string; answers: number } | undefined> {
+  const rows = await db.intakeAnswer.where("projectId").equals(projectId).toArray();
+  if (rows.length === 0) return undefined;
+  return { slug: rows[0].clientSlug, answers: rows.length };
 }
