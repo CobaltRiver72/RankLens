@@ -24,6 +24,7 @@ import type { ServicePage } from "@/lib/client/services";
 import type { SitePage } from "@/lib/schema/sitePages";
 import type { PlaceRef } from "@/lib/schema/places";
 import type { Brand } from "@/lib/schema/brands";
+import type { IntakeAnswer } from "@/lib/client/intake";
 import type { BusinessFacts, OwnerIdentity } from "@/lib/client/types";
 
 // Re-export the backlink record types so consumers can import them from either
@@ -281,6 +282,8 @@ export class RankLensDB extends Dexie {
   // for everyone who installs it.
   placeRef!: EntityTable<PlaceRef, "id">;
   brand!: EntityTable<Brand, "id">;
+  // v21 — what the client said about their own business, kept verbatim.
+  intakeAnswer!: EntityTable<IntakeAnswer, "id">;
 
   constructor() {
     super("ranklens");
@@ -513,6 +516,21 @@ export class RankLensDB extends Dexie {
     this.version(20).stores({
       placeRef: "id, resolution, qid",
       brand: "id, *categories",
+    });
+
+    // v21 — intake answers, per project. The id is `${projectId}|${fieldId}`,
+    // so a re-import corrects a row rather than stacking a second copy of the
+    // same question, and `section` is indexed because the view reads one
+    // section at a time.
+    //
+    // This is the most irreplaceable table in the app. Everything else can be
+    // re-fetched from somewhere — Search Console hands back a rank history, a
+    // crawl hands back a page list, Wikidata hands back a city. Nobody hands
+    // back what a client typed into a form in September. So unlike rankFact it
+    // is synced to the vault AND carried in the export, and the answer itself
+    // is never written to by anything but an import.
+    this.version(21).stores({
+      intakeAnswer: "id, projectId, [projectId+section]",
     });
   }
 }

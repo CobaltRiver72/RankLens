@@ -34,6 +34,8 @@ import {
 } from "@/lib/client/profiles";
 import { importClientRecords, parseClientImport } from "@/lib/client/import";
 import { Services } from "@/views/client/Services";
+import { Intake } from "@/views/client/Intake";
+import { importIntake, attachIntakeClient, type IntakeImportFile, type IntakeImportOutcome } from "@/lib/client/intake";
 
 const KINDS: { v: BusinessKind; label: string }[] = [
   { v: "window-tint", label: "Window tint" },
@@ -45,7 +47,7 @@ const KINDS: { v: BusinessKind; label: string }[] = [
   { v: "other", label: "Other" },
 ];
 
-type Tab = "business" | "owner" | "services" | "profiles";
+type Tab = "business" | "owner" | "services" | "profiles" | "intake";
 
 export function Client() {
   const { projectId, registerNavGuard } = useAppState();
@@ -55,6 +57,11 @@ export function Client() {
       () => (projectId ? db.profileEntry.where("projectId").equals(projectId).toArray() : []),
       [projectId],
     ) ?? [];
+  const intakeCount =
+    useLiveQuery(
+      () => (projectId ? db.intakeAnswer.where("projectId").equals(projectId).count() : 0),
+      [projectId],
+    ) ?? 0;
   const [tab, setTab] = React.useState<Tab>("business");
 
   /**
@@ -214,6 +221,7 @@ export function Client() {
               ["owner", "Owner"],
               ["services", "Services"],
               ["profiles", `Profiles (${profiles.length})`],
+              ["intake", intakeCount > 0 ? `Intake (${intakeCount})` : "Intake"],
             ] as const).map(([k, label]) => (
               <Tabs.Trigger
                 key={k}
@@ -243,6 +251,10 @@ export function Client() {
           <Tabs.Content value="profiles" className="outline-none">
             <ProfilesTab projectId={project.id} entries={profiles} />
           </Tabs.Content>
+
+          <Tabs.Content value="intake" className="outline-none">
+            <Intake projectId={project.id} />
+          </Tabs.Content>
       </Tabs.Root>
     </ScrollView>
   );
@@ -259,11 +271,41 @@ function ImportButton() {
   const [text, setText] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [note, setNote] = React.useState("");
+  // Clients in an intake file whose name matched no project. Held here, with
+  // their answers, so they can be attached by hand — a real export named a
+  // client something the record calls something else, and telling the operator
+  // to "create the client and re-import" leaves 25 answers on the floor until
+  // they do.
+  const [orphans, setOrphans] = React.useState<IntakeImportOutcome["unmatched"]>([]);
 
   async function run(raw: string) {
     setBusy(true);
     setNote("");
+    setOrphans([]);
     try {
+      // An intake export announces itself, so the one button takes either file
+      // rather than making the operator remember which importer a file is for.
+      let asIntake: IntakeImportFile | null = null;
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed?.format === "ranklens-intake-v1" && Array.isArray(parsed.clients)) asIntake = parsed;
+      } catch {
+        /* not JSON at all — fall through to the record importer's own error */
+      }
+      if (asIntake) {
+        const r = await importIntake(asIntake);
+        const bits = [
+          `${r.totalAnswers} answer(s) in the file`,
+          ...r.matched.map(
+            (m) => `${m.project}: ${m.added} new, ${m.updated} changed, ${m.unchanged} already the same`,
+          ),
+        ];
+        setOrphans(r.unmatched);
+        setNote(bits.join(" · "));
+        setText("");
+        return;
+      }
+
       const records = parseClientImport(raw);
       if (records.length === 0) throw new Error("No records with a `domain` field in that file.");
       const r = await importClientRecords(records);
@@ -319,6 +361,20 @@ function ImportButton() {
         placeholder='…or paste it here: [{"domain":"example.com","business":{…},"owner":{…},"profiles":[…]}]'
         className="w-full resize-y rounded-md border bg-background px-2 py-1.5 font-mono text-[11px] outline-none focus:ring-1 focus:ring-ring"
       />
+      {orphans.map((u) => (
+        <AttachOrphan
+          key={u.slug}
+          orphan={u}
+          onDone={(projectName, counts) => {
+            setOrphans((prev) => prev.filter((o) => o.slug !== u.slug));
+            setNote(
+              (n) =>
+                `${n} · ${projectName}: ${counts.added} new, ${counts.updated} changed, ${counts.unchanged} already the same`,
+            );
+          }}
+        />
+      ))}
+
       <div className="flex items-center justify-between gap-2">
         <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-xs text-muted-foreground">{note}</span>
         <div className="flex shrink-0 items-center gap-2">
@@ -331,6 +387,68 @@ function ImportButton() {
       <p className="text-[11px] text-muted-foreground">
         Matched by domain. Fills blanks only — anything already typed here wins.
       </p>
+    </div>
+  );
+}
+
+/**
+ * One intake client that matched no project, and the operator's answer to it.
+ *
+ * Deliberately NOT a "create the project for me" button. A project carries
+ * rank history, a crawl, a game plan and a domain, and an import that
+ * conjures one leaves a half-built client behind that looks real everywhere
+ * else in the app. Picking an existing one is the safe half of the job; the
+ * other half belongs on the Clients page where projects are made.
+ */
+function AttachOrphan({
+  orphan,
+  onDone,
+}: {
+  orphan: IntakeImportOutcome["unmatched"][number];
+  onDone: (projectName: string, counts: { added: number; updated: number; unchanged: number }) => void;
+}) {
+  const projects = useLiveQuery(() => db.project.toArray(), []) ?? [];
+  const [pick, setPick] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+
+  async function attach() {
+    const target = projects.find((p) => p.id === pick);
+    if (!target) return;
+    setBusy(true);
+    try {
+      const counts = await attachIntakeClient(target.id, orphan.client);
+      onDone(target.client ?? target.name ?? target.id, counts);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-1 rounded-md border border-dashed bg-muted/30 px-2 py-1.5">
+      <p className="text-xs">
+        <span className="font-medium">{orphan.name}</span>{" "}
+        <span className="text-muted-foreground">
+          ({orphan.answers} answers) matched no client. Pick the one it belongs to, or add the client
+          first and import again.
+        </span>
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <select
+          value={pick}
+          onChange={(e) => setPick(e.target.value)}
+          className="h-8 rounded-md border bg-background px-2 text-xs outline-none focus:ring-1 focus:ring-ring"
+        >
+          <option value="">Choose a client…</option>
+          {projects.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.client || p.name || p.id}
+            </option>
+          ))}
+        </select>
+        <Button size="sm" variant="outline" disabled={!pick || busy} onClick={() => void attach()}>
+          Attach {orphan.answers} answers
+        </Button>
+      </div>
     </div>
   );
 }

@@ -7,6 +7,7 @@ export async function exportProjectData(projectId: string): Promise<object> {
     snapshots, queryRows, pageRows, dateRows, queryPageRows, deviceRows, countryRows, gamePlan, tags, annotations,
     backlinkImports, backlinkRows, verificationResults, linkActions,
     workItems, trackedKeywords, playbooks, linkVerdicts, profileEntries, servicePages, sitePages,
+    intakeAnswers,
   ] = await Promise.all([
     db.snapshot.where("projectId").equals(projectId).toArray(),
     db.queryRow.where("projectId").equals(projectId).toArray(),
@@ -29,6 +30,7 @@ export async function exportProjectData(projectId: string): Promise<object> {
     db.profileEntry.where("projectId").equals(projectId).toArray(),
     db.servicePage.where("projectId").equals(projectId).toArray(),
     db.sitePage.where("projectId").equals(projectId).toArray(),
+    db.intakeAnswer.where("projectId").equals(projectId).toArray(),
   ]);
 
   return {
@@ -50,7 +52,9 @@ export async function exportProjectData(projectId: string): Promise<object> {
     // the URLs are not the irreplaceable part: the CONFIRMED page kinds are. Each
     // one is a judgement somebody made about a page, the generator refuses to
     // build from anything else, and no crawl can hand them back.
-    version: 6,
+    // intakeAnswer is the clearest case this list has: a client's own words
+    // about their own business, which no crawl, API or re-run can reproduce.
+    version: 7,
     project,
     snapshots,
     queryRows,
@@ -75,6 +79,7 @@ export async function exportProjectData(projectId: string): Promise<object> {
     profileEntries,
     servicePages,
     sitePages,
+    intakeAnswers,
   };
 }
 
