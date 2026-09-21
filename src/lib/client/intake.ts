@@ -60,6 +60,8 @@ export interface AttachOutcome {
   /** Set when the project already held a DIFFERENT client's answers. The write
    *  still happened; the operator needs to know whose record they replaced. */
   replacedClient?: string;
+  /** How many of that other client's answers were removed to make room. */
+  displaced?: number;
 }
 
 /**
@@ -82,6 +84,25 @@ export async function attachIntakeClient(
   c: IntakeImportClient,
 ): Promise<AttachOutcome> {
   const answers = c.answers ?? [];
+
+  // If this project already holds a DIFFERENT client's answers, they go first.
+  //
+  // Field ids belong to the FORM, so two clients sent the same form overlap on
+  // most of them but not all — and writing B over A left A's non-overlapping
+  // answers behind. The project then held a blend of two businesses' testimony
+  // under one client's slug, which is worse than either being wrong: nothing
+  // on screen says which sentence belongs to whom, and no later import can
+  // untangle it. Replacing means replacing.
+  const held = await db.intakeAnswer.where("projectId").equals(projectId).toArray();
+  const slugNow = (c.clientSlug ?? "").trim();
+  const other = held.find((r) => (r.clientSlug ?? "").trim() !== slugNow || !slugNow);
+  let displaced: number | undefined;
+  let displacedClient: string | undefined;
+  if (held.length > 0 && other) {
+    displacedClient = other.clientSlug || "an unidentified client";
+    displaced = held.length;
+    await db.intakeAnswer.where("projectId").equals(projectId).delete();
+  }
   const ids = answers.map((a) => intakeAnswerId(projectId, a.fieldId));
   const existing = await db.intakeAnswer.bulkGet(ids);
   const now = Date.now();
@@ -91,11 +112,17 @@ export async function attachIntakeClient(
   let unchanged = 0;
   let replacedClient: string | undefined;
 
+  // An unidentified slug matches nothing, INCLUDING another unidentified one.
+  // Comparing two blanks as equal is how one client's notes and ticks came to
+  // be grafted onto another client's testimony, with the import reporting a
+  // routine "0 new, 55 changed" and no warning at all.
+  const slug = (c.clientSlug ?? "").trim();
+
   answers.forEach((a, i) => {
     const was = existing[i];
     // Same field id, different client: this row is somebody else's answer.
-    const sameClient = !was || was.clientSlug === c.clientSlug;
-    if (was && !sameClient) replacedClient = was.clientSlug;
+    const sameClient = !was || (!!slug && (was.clientSlug ?? "").trim() === slug);
+    if (was && !sameClient) replacedClient = was.clientSlug || "an unidentified client";
 
     if (was && sameClient && was.answer === a.answer) {
       unchanged++;
@@ -124,7 +151,13 @@ export async function attachIntakeClient(
   });
 
   if (rows.length > 0) await db.intakeAnswer.bulkPut(rows);
-  return { added, updated, unchanged, replacedClient };
+  return {
+    added,
+    updated,
+    unchanged,
+    replacedClient: displacedClient ?? replacedClient,
+    displaced,
+  };
 }
 
 /**

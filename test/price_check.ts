@@ -1,10 +1,12 @@
 // Standalone check of the price reader (no Dexie, no DOM).
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/price_check.ts
 //
-// The case that forced this file open: a client answered the coating-price
-// question with "3 year from 1400, 5 year from 1900, matte from 900". The parser took the first number in the string — a
-// warranty term — and published an AggregateOffer with a lowPrice of three
-// dollars. A wrong price on a client's site is worse than no price.
+// The case that forced this file open: coating prices arrive from intake as a
+// sentence listing several tiers with the warranty term in front of each one.
+// The parser took the first number in the string — a warranty term, not a
+// price — and published an AggregateOffer with a lowPrice of three dollars. A
+// wrong price on a client's site is worse than no price. The strings below are
+// that SHAPE with invented numbers; no client's real price list is committed.
 import { parsePrice, offerFields, describePrice, priceProblem } from "@/lib/schema/price";
 
 let failures = 0;
@@ -28,7 +30,7 @@ console.log("the sentence that published three dollars");
   assert(priceProblem(p).includes("several numbers"), "and the operator is told which problem it is");
 }
 {
-  const p = parsePrice("Preferred - $600 and Premium - $900");
+  const p = parsePrice("Standard - $600 and Premium - $900");
   assert(!p.ok && p.ambiguous === true, "two prices in one box is ambiguous, not a range");
   assert(offerFields(p) === null, "and publishes nothing");
 }
@@ -66,6 +68,29 @@ console.log("ordinary prices still read");
 {
   const p = parsePrice("$150 per panel");
   assert(p.ok && p.amount === 150 && p.unit === "panel", "a unit is kept");
+}
+
+console.log("a half-marked range is still a range — the regression that nearly shipped");
+for (const [raw, lo, hi] of [
+  ["$500-1500", 500, 1500],
+  ["$800 to 1200", 800, 1200],
+  ["$75 to 350", 75, 350],
+  ["800 to $1500", 800, 1500],
+  ["£800 - 1500", 800, 1500],
+  ["$99-149 per window", 99, 149],
+  ["2 doors from $800-1500", 800, 1500],
+] as [string, number, number][]) {
+  const p = parsePrice(raw);
+  assert(
+    p.ok && p.min === lo && p.max === hi,
+    `'${raw}' is ${lo}–${hi}, not a flat price at one end (got ${JSON.stringify({ ok: p.ok, min: p.min, max: p.max, amount: p.amount })})`,
+  );
+  const f = offerFields(p);
+  assert(f?.["@type"] === "AggregateOffer" && f.highPrice === String(hi), `'${raw}' keeps its ceiling in the markup`);
+}
+{
+  const p = parsePrice("$500-$900 and $1,200-$1,500");
+  assert(!p.ok && p.ambiguous === true, "two ranges in one box is two tiers in one box");
 }
 
 console.log("a marked number beats an unmarked one");

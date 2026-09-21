@@ -12,15 +12,16 @@
 // codebase — a machine reading a sentence and getting it confidently wrong.
 //
 // 1. IT SHOWS THE VALUE BEFORE IT WRITES IT. Every target renders exactly
-//    what would land in the field. "3 year from 1400" parsed to three
-//    dollars for months because nothing ever displayed the interpretation
-//    next to the words it came from.
+//    what would land in the field. A coating price written as a sentence of
+//    several tiers parsed to the warranty term in front of the first one, for
+//    months, because nothing ever displayed the interpretation next to the
+//    words it came from.
 //
 // 2. IT REFUSES RATHER THAN GUESSES. A target that cannot read an answer says
 //    what it needed instead, and no button appears. Most intake answers are
-//    sentences — "Both Standard and Deluxe", "Limited Lifetime Warranty,
-//    with a no-fault credit" — and there is no honest automatic
-//    reading of those. They are left for a person, with a copy button, which
+//    sentences naming two package tiers at once, or a warranty plus the
+//    credit that goes with it — and there is no honest automatic reading of
+//    those. They are left for a person, with a copy button, which
 //    is not a failure of this module but the correct answer.
 //
 // 3. IT RECORDS WHERE IT WENT. The business record holds a value and no

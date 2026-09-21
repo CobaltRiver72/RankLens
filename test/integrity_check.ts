@@ -38,8 +38,33 @@ console.log("the case this was written for");
   assert(r.foreign && r.family === "gambling", "a multi-word spam query still lands");
 }
 
+console.log("ordinary automotive queries must never raise a compromise alarm");
+// Every one of these was a real false positive found in review. A shop that
+// sees a red "your site is serving gambling spam" banner over a query about
+// brake rotors switches the feature off, and then it is not watching on the
+// day it matters.
+for (const q of [
+  "slotted rotors",
+  "drilled slotted rotors",
+  "ford escort",
+  "escort radar detector",
+  "replica wheels",
+  "nexus wheels",
+  "poker run sponsorship",
+  "ambient lighting install",
+  "photo gallery of our work",
+]) {
+  const r = classifyQuery(q, VOCAB);
+  assert(!r.family, `'${q}' names no spam vertical (got ${r.family ?? "none"})`);
+}
+
 console.log("a spam word inside an ordinary English word must not fire");
 assert(familyOf("photo") === undefined, "'photo' does not name gambling (contains 'toto' mid-word)");
+assert(familyOf("slotted") === undefined, "'slotted' is brake vocabulary, not gambling — 'slot' is exact-token only");
+assert(familyOf("escort") === undefined, "'escort' is a Ford, and is not in the list at all any more");
+assert(familyOf("replica") === undefined, "'replica' is an aftermarket wheel category");
+assert(familyOf("nexus") === undefined, "'nexus' is a wheel brand and a travel card");
+assert(familyOf("slot") === "gambling", "but the bare word still counts");
 assert(familyOf("photos") === undefined, "'photos' does not either");
 assert(familyOf("alphabet") === undefined, "'alphabet' does not name gambling (ends in 'bet')");
 assert(familyOf("protocol") === undefined, "'protocol' is not a spam word");

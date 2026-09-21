@@ -42,11 +42,12 @@ export interface ParsedPrice {
    *
    * Distinct from `ok: false` meaning "no number here at all", because the two
    * need different words in the UI: one says "kept as written", the other says
-   * "which of these is it?". A real intake answer read "3 year from 1400, 5 year from 1900, matte from 900" and this module
-   * confidently returned three dollars — the first number in the string, which
-   * was a warranty term — and published it as an AggregateOffer lowPrice. A
-   * wrong price on a client's site is worse than no price, and far worse than
-   * a question.
+   * "which of these is it?". Coating prices arrive from intake as a sentence
+   * listing several tiers with their warranty terms — of the shape "N year
+   * from <price>, M year from <price>" — and this module confidently returned
+   * N dollars, the first number in the string, which was a warranty term, and
+   * published it as an AggregateOffer lowPrice. A wrong price on a client's
+   * site is worse than no price, and far worse than a question.
    */
   ambiguous?: boolean;
 }
@@ -60,6 +61,19 @@ const SYMBOLS: Record<string, string> = {
 };
 
 const FROM_WORDS = /\b(from|starting at|starts at|as low as|min(?:imum)?)\b/i;
+
+/**
+ * The two numbers on either side of a range separator.
+ *
+ * Captures the PAIR rather than merely proving a separator is present. The
+ * short gap allows the currency symbol and space people put on the second end
+ * ("$800 – $1,500") without letting a whole clause in between two unrelated
+ * numbers count as a range.
+ */
+const RANGE_RE = /(\d[\d,]*(?:\.\d+)?)\s*(?:-|–|—|to)\s*[^\d]{0,3}(\d[\d,]*(?:\.\d+)?)/gi;
+
+/** A currency symbol immediately before a number — the writer saying "money". */
+const CURRENCY_BEFORE = /(?:\$|£|€)\s*$/;
 
 /** "1,200" -> 1200, "1.2k" -> 1200, "1200.50" -> 1200.5. */
 function toNumber(text: string): number | undefined {
@@ -103,23 +117,40 @@ export function parsePrice(raw: string, defaultCurrency = "USD"): ParsedPrice {
 
   if (all.length === 0) return { ...out, currency, from };
 
-  // Numbers the writer marked as money. When any exist, ONLY they are
-  // candidates: "$1,200 for 2 doors" is twelve hundred dollars for two doors,
-  // not a price of two.
-  const marked = all.filter((x) => /(?:\$|£|€)\s*$/.test(text.slice(0, x.at)));
-  const nums = (marked.length ? marked : all).map((x) => x.n);
-
   const unitMatch = /(?:\/\s*([a-z]{1,12})|\bper\s+([a-z]{1,12}))/i.exec(text);
   const unit = unitMatch ? (unitMatch[1] ?? unitMatch[2]) : undefined;
 
-  // A range needs a separator BETWEEN two numbers, or "$1,200" reads as a range
-  // from 1 to 200 the moment the comma is taken for a dash.
-  const ranged = /\d[\d,.]*\s*(?:-|–|—|to)\s*\D{0,3}\d/i.test(text);
-
-  if (ranged && nums.length === 2) {
-    const [a, b] = [nums[0], nums[1]];
-    return { raw: text, currency: currency ?? defaultCurrency, min: Math.min(a, b), max: Math.max(a, b), from, unit, ok: true };
+  // A RANGE IS DECIDED FIRST, and by capturing the two numbers that actually
+  // flank the separator rather than by testing that a separator exists and
+  // then picking numbers from elsewhere in the string.
+  //
+  // Both halves matter. Requiring a separator BETWEEN two digits stops
+  // "$1,200" reading as one-to-two-hundred the moment a comma is taken for a
+  // dash. Capturing the flanking pair is what makes "2 doors from $800-1500"
+  // a range of 800 to 1500 rather than a range of 2 to 800.
+  //
+  // And it runs BEFORE the currency rule below, because a half-marked range
+  // is the common way people write one. Deciding "$500-1500" by counting
+  // marked numbers finds exactly one, reads it as a flat price, and publishes
+  // five hundred as THE price with the ceiling silently dropped — which is a
+  // worse lie than the parse it replaced.
+  const ranges = [...text.matchAll(RANGE_RE)];
+  if (ranges.length === 1) {
+    const a = toNumber(ranges[0][1]);
+    const b = toNumber(ranges[0][2]);
+    if (a !== undefined && b !== undefined) {
+      return { raw: text, currency: currency ?? defaultCurrency, min: Math.min(a, b), max: Math.max(a, b), from, unit, ok: true };
+    }
   }
+  // Two ranges in one box is two tiers in one box.
+  if (ranges.length > 1) return { raw: text, currency, from, unit, ok: false, ambiguous: true };
+
+  // Numbers the writer marked as money. When any exist, ONLY they are
+  // candidates: "$1,200 for 2 doors" is twelve hundred dollars for two doors,
+  // not a price of two.
+  const marked = all.filter((x) => CURRENCY_BEFORE.test(text.slice(0, x.at)));
+  const nums = (marked.length ? marked : all).map((x) => x.n);
+
   // More than one candidate and no separator saying they are the ends of a
   // range: this is a sentence listing several prices, or a sentence in which
   // only some of the numbers are money. Taking the first one is how a

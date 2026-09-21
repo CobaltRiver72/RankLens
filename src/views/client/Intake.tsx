@@ -38,7 +38,7 @@ import {
 import { targetFor, carryAnswer } from "@/lib/client/carry";
 import type { ServicePage } from "@/lib/client/services";
 
-export function Intake({ projectId }: { projectId: string }) {
+export function Intake({ projectId, formDirty }: { projectId: string; formDirty?: boolean }) {
   const live = useLiveQuery(
     () => db.intakeAnswer.where("projectId").equals(projectId).toArray(),
     [projectId],
@@ -149,7 +149,7 @@ export function Intake({ projectId }: { projectId: string }) {
           </div>
           <div className="divide-y">
             {list.map((a) => (
-              <AnswerRow key={a.id} a={a} projectId={projectId} services={services} />
+              <AnswerRow key={a.id} a={a} projectId={projectId} services={services} formDirty={formDirty} />
             ))}
           </div>
         </div>
@@ -162,19 +162,22 @@ function AnswerRow({
   a,
   projectId,
   services,
+  formDirty,
 }: {
   a: IntakeAnswer;
   projectId: string;
   services: ServicePage[];
+  /** The Business/Owner form has unsaved edits. See the Intake tab in Client.tsx. */
+  formDirty?: boolean;
 }) {
   const [copied, setCopied] = React.useState(false);
   const empty = isPlaceholder(a.answer);
 
   // What, if anything, this answer's content could become in the record. Most
   // answers map to nothing, which is the honest result rather than a gap:
-  // "Both 3-Year and 5-Year" is a sentence about tiers that do not exist yet,
-  // and no rule turns it into rows without inventing prices and an ordering
-  // nobody gave.
+  // an answer naming two package tiers at once is a sentence about rows that
+  // do not exist yet, and no rule turns it into them without inventing prices
+  // and an ordering nobody gave.
   const target = React.useMemo(() => targetFor(a.fieldId), [a.fieldId]);
   const plan = React.useMemo(() => target?.plan(a.answer), [target, a.answer]);
   const [svcId, setSvcId] = React.useState("");
@@ -262,9 +265,9 @@ function AnswerRow({
 
           {/* The carry. It shows the value BEFORE writing it, because the way
               a machine reads a sentence is the thing worth checking — a
-              coating price of "3 year from 1400" was read as three
-              dollars for months with nothing ever displaying that reading next
-              to the words it came from. */}
+              coating price written as a sentence of tiers was read as the
+              warranty term in front of the first one, for months, with nothing
+              ever displaying that reading beside the words it came from. */}
           {target && plan && !empty && (
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
               <CornerDownRight className="h-3 w-3 text-muted-foreground" />
@@ -292,11 +295,21 @@ function AnswerRow({
                     size="sm"
                     variant="outline"
                     className="h-6 px-2 text-[11px]"
-                    disabled={carrying || (target.needsService && !svcId)}
+                    disabled={carrying || formDirty || (target.needsService && !svcId)}
+                    title={
+                      formDirty
+                        ? "Save or discard your unsaved Business/Owner edits first — saving them would overwrite this"
+                        : undefined
+                    }
                     onClick={() => void carry()}
                   >
                     {a.appliedTo === target.path ? "Write again" : "Use it"}
                   </Button>
+                  {formDirty && (
+                    <span className="text-[11px] text-amber-600 dark:text-amber-400">
+                      save or discard your Business/Owner edits first
+                    </span>
+                  )}
                 </>
               ) : (
                 <span className="text-muted-foreground">— not written: {plan.because}</span>

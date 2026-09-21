@@ -159,8 +159,8 @@ async function knownVocabulary(projectId: string): Promise<Set<string>> {
   for (const city of places.written) add(city);
   add(places.region);
 
-  // The site's own paths. "/services/ceramic-coating-town/" teaches this
-  // three legitimate words for nothing.
+  // The site's own paths. A path like "/services/ceramic-coating-<town>/"
+  // teaches this three legitimate words for nothing.
   for (const p of pages) {
     try {
       add(decodeURIComponent(new URL(p.url).pathname).replace(/[-_/]+/g, " "));
@@ -193,36 +193,107 @@ const EVIDENCE_CAP = 12;
 // --- the check ---------------------------------------------------------------
 
 /**
+ * How much spam traffic it takes before this is worth saying out loud.
+ *
+ * Not zero. Without a floor a single one-impression query naming a spam word
+ * raised the full red "your site is compromised" panel above the KPIs, which
+ * is how a detector loses the operator's trust in its first week. A page that
+ * has taken fewer than this across a whole snapshot period is either brand
+ * new or not really ranking.
+ */
+const SPAM_MIN_IMPRESSIONS = 25;
+/** …or this many distinct spam queries, which is a pattern at any volume. */
+const SPAM_MIN_QUERIES = 3;
+
+/**
+ * Site-wide share of impressions arriving on words the business does not
+ * recognise, past which something is worth looking at even though no word in
+ * it matches the seed list.
+ *
+ * This is the half that catches the NEXT family. The seed list knows about
+ * gambling, pharma and adult spam because those are what is being injected
+ * today; an injected loan-broker or counterfeit-goods page names none of
+ * those words and would otherwise be invisible. A legitimate small business
+ * does not get a quarter of its impressions from vocabulary that appears in
+ * none of its services, cities, brands, description or page paths.
+ */
+const FOREIGN_SHARE = 0.25;
+const FOREIGN_MIN_IMPRESSIONS = 500;
+const FOREIGN_MIN_QUERIES = 20;
+
+export interface SpamGate {
+  /** Queries that name a spam vertical and mean nothing to this business. */
+  hits: IntegrityEvidence[];
+  /** Their impressions. */
+  impressions: number;
+  /** Everything foreign, named family or not — the next-family signal. */
+  foreignQueries: number;
+  foreignImpressions: number;
+  totalImpressions: number;
+  queriesSeen: number;
+  /** How many known terms this was judged against. Few terms, weak judgement. */
+  vocabulary: number;
+  /** Whether any of it clears the floor. The card renders on this alone. */
+  alarm: boolean;
+  /** Set when the alarm is the unknown-vocabulary signal rather than a named
+   *  family, because those two need very different words on screen. */
+  unnamedCluster: boolean;
+}
+
+/**
  * The cheap gate, safe to run unprompted on every page load.
  *
  * Reads queryRow — one row per query — rather than queryPageRow, which is the
  * largest table in the app and the one a big client's snapshot measures in
- * tens of thousands of rows. It answers the question that matters most
- * ("is this site ranking for words that belong to a spam vertical?") without
- * being able to say which page is serving them, which is the full check's job
- * and is worth paying for only once there is something to attribute.
+ * tens of thousands of rows. It answers "is anything wrong here at all"
+ * without being able to say which page is serving it, which is the full
+ * check's job and is worth paying for only once there is something to
+ * attribute.
  *
  * The distinction is not an optimisation for its own sake. A detector that
  * makes the dashboard slow is a detector that gets removed.
  */
-export async function scanQueriesForSpam(
-  projectId: string,
-  snapshotId: string,
-): Promise<{ hits: IntegrityEvidence[]; impressions: number; queriesSeen: number }> {
+export async function scanQueriesForSpam(projectId: string, snapshotId: string): Promise<SpamGate> {
   const [queries, vocab] = await Promise.all([
     db.queryRow.where("snapshotId").equals(snapshotId).toArray(),
     knownVocabulary(projectId),
   ]);
   const hits: IntegrityEvidence[] = [];
   let impressions = 0;
+  let foreignQueries = 0;
+  let foreignImpressions = 0;
+  let totalImpressions = 0;
+
   for (const q of queries) {
+    totalImpressions += q.impressions;
     const { foreign, family } = classifyQuery(q.query, vocab);
-    if (!foreign || !family) continue;
+    if (!foreign) continue;
+    foreignQueries += 1;
+    foreignImpressions += q.impressions;
+    if (!family) continue;
     hits.push({ query: q.query, impressions: q.impressions, clicks: q.clicks, family });
     impressions += q.impressions;
   }
   hits.sort((a, b) => b.impressions - a.impressions);
-  return { hits, impressions, queriesSeen: queries.length };
+
+  const named = hits.length >= SPAM_MIN_QUERIES || impressions >= SPAM_MIN_IMPRESSIONS;
+  const cluster =
+    foreignQueries >= FOREIGN_MIN_QUERIES &&
+    foreignImpressions >= FOREIGN_MIN_IMPRESSIONS &&
+    totalImpressions > 0 &&
+    foreignImpressions / totalImpressions >= FOREIGN_SHARE;
+
+  return {
+    hits,
+    impressions,
+    foreignQueries,
+    foreignImpressions,
+    totalImpressions,
+    queriesSeen: queries.length,
+    vocabulary: vocab.size,
+    alarm: named || cluster,
+    unnamedCluster: !named && cluster,
+  };
 }
 
 /**

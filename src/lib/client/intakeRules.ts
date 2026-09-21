@@ -124,7 +124,9 @@ export interface IntakeImportOutcome {
     added: number;
     updated: number;
     unchanged: number;
+    /** Another client's answers were removed to make room for these. */
     replacedClient?: string;
+    displaced?: number;
   }[];
   /** Carries the client itself, not just a count, so the operator can point it
    *  at a project by hand without re-loading the file. */
@@ -168,8 +170,15 @@ export function validateIntakeFile(parsed: unknown): { file: IntakeImportFile } 
       errors.push(`${where}: not an object.`);
       return;
     }
-    if (typeof c.clientSlug !== "string" && typeof c.clientName !== "string")
-      errors.push(`${where}: needs a clientSlug or a clientName to match a project by.`);
+    // The slug is REQUIRED, not merely useful. It is stored on every row as the
+    // answer's provenance, and it is what tells a later import "this is the
+    // same client again" from "somebody else's answers are already here". Two
+    // clients that both arrive without one compare as the same client, and the
+    // first one's notes and ticks get written onto the second one's words.
+    if (typeof c.clientSlug !== "string" || !c.clientSlug.trim())
+      errors.push(`${where}: needs a clientSlug — it is what says whose answers these are.`);
+    if (typeof c.clientName !== "string" || !c.clientName.trim())
+      errors.push(`${where}: needs a clientName to match a project by.`);
     if (!Array.isArray(c.answers)) {
       errors.push(`${where}: has no answers array.`);
       return;

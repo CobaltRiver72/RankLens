@@ -269,7 +269,14 @@ export function Client() {
           </Tabs.Content>
 
           <Tabs.Content value="intake" className="outline-none">
-            <Intake projectId={project.id} />
+            {/* The carry writes straight to the project row, while this page
+                edits a DRAFT copy of it and replaces the whole business and
+                owner objects on Save. So a carry made while an edit is pending
+                would be overwritten the moment the operator pressed Save — and
+                the answer would still be ticked and stamped with where it went,
+                claiming a value that is no longer there. The carry is refused
+                until the draft is settled, rather than racing it. */}
+            <Intake projectId={project.id} formDirty={dirty} />
           </Tabs.Content>
       </Tabs.Root>
     </ScrollView>
@@ -294,7 +301,9 @@ function ImportButton() {
   // they do. Tracked BY INDEX, not by slug: the slug comes straight out of the
   // file and is neither required nor unique, so two slugless clients keyed by
   // slug shared one React key and attaching either removed both cards.
-  const [orphans, setOrphans] = React.useState<IntakeImportOutcome["unmatched"]>([]);
+  const [orphans, setOrphans] = React.useState<
+    { id: number; u: IntakeImportOutcome["unmatched"][number] }[]
+  >([]);
   const [intakeFile, setIntakeFile] = React.useState(false);
 
   async function run(raw: string) {
@@ -328,7 +337,9 @@ function ImportButton() {
           ...r.matched.map(
             (m) =>
               `${m.project}: ${m.added} new, ${m.updated} changed, ${m.unchanged} already the same` +
-              (m.replacedClient ? ` — WARNING: replaced answers previously filed as ${m.replacedClient}` : ""),
+              (m.replacedClient
+                ? ` — WARNING: removed ${m.displaced ?? 0} answer(s) previously filed as ${m.replacedClient}`
+                : ""),
           ),
           ...r.unmatched
             .filter((u) => u.reason !== "no-project")
@@ -338,7 +349,7 @@ function ImportButton() {
                 : `${u.name}: NOT imported — another client in this file already claimed that project. Pick a different one below.`,
             ),
         ];
-        setOrphans(r.unmatched);
+        setOrphans(r.unmatched.map((u, i) => ({ id: i, u })));
         setNote(bits.join(" · "));
         setText("");
         return;
@@ -402,16 +413,18 @@ function ImportButton() {
         placeholder='…or paste it here: [{"domain":"example.com","business":{…},"owner":{…},"profiles":[…]}]'
         className="w-full resize-y rounded-md border bg-background px-2 py-1.5 font-mono text-[11px] outline-none focus:ring-1 focus:ring-ring"
       />
-      {orphans.map((u, i) => (
+      {orphans.map(({ id, u }) => (
         <AttachOrphan
-          key={i}
+          key={id}
           orphan={u}
           onDone={(projectName, counts) => {
-            setOrphans((prev) => prev.filter((_, j) => j !== i));
+            setOrphans((prev) => prev.filter((o) => o.id !== id));
             setNote(
               (n) =>
                 `${n} · ${projectName}: ${counts.added} new, ${counts.updated} changed, ${counts.unchanged} already the same` +
-                (counts.replacedClient ? ` — WARNING: replaced answers previously filed as ${counts.replacedClient}` : ""),
+                (counts.replacedClient
+                  ? ` — WARNING: removed ${counts.displaced ?? 0} answer(s) previously filed as ${counts.replacedClient}`
+                  : ""),
             );
           }}
         />
@@ -458,7 +471,13 @@ function AttachOrphan({
   orphan: IntakeImportOutcome["unmatched"][number];
   onDone: (
     projectName: string,
-    counts: { added: number; updated: number; unchanged: number; replacedClient?: string },
+    counts: {
+      added: number;
+      updated: number;
+      unchanged: number;
+      replacedClient?: string;
+      displaced?: number;
+    },
   ) => void;
 }) {
   const projects = useLiveQuery(() => db.project.toArray(), []) ?? [];
@@ -531,7 +550,7 @@ function AttachOrphan({
           <>
             <span className="text-xs text-destructive">
               {clash
-                ? `This replaces ${occupied!.answers} answers already filed as ${occupied!.slug}. Sure?`
+                ? `This DELETES the ${occupied!.answers} answers already filed as ${occupied!.slug} and puts these in their place. Sure?`
                 : `Write ${orphan.answers} answers to ${target ? projectLabel(target) : ""}?`}
             </span>
             <Button size="sm" variant={clash ? "destructive" : "default"} disabled={busy} onClick={() => void attach()}>

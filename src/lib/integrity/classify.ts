@@ -36,24 +36,70 @@
  * And every hit here ALSO has to be foreign to the business. On its own this
  * list would flag the tint shop across the road from a casino.
  */
-const SPAM_FAMILIES: { name: string; terms: string[] }[] = [
+/**
+ * Words that name a spam vertical.
+ *
+ * A SEED, not a fence. It catches the families actually being injected into
+ * small-business WordPress today — Indonesian-language gambling above all,
+ * which is what hit this client — and it will not catch whatever the next one
+ * is. The foreign-cluster rule is what catches that; this list is what makes
+ * the first hit unmistakable rather than merely suspicious.
+ *
+ * TWO MATCHING RULES, because one was wrong. Spam concatenates —
+ * "arwahtoto", "slotgacor", "situstogel" — so the distinctive words have to
+ * match at the EDGES of a token. But English, and automotive English in
+ * particular, hides several of these inside perfectly ordinary words, and
+ * edge-matching them produced a full red compromise alarm on real queries:
+ * "slotted rotors" (slot), "ford escort" and "escort radar detector"
+ * (escort), "replica wheels" (replica), "nexus wheels" (nexus), "poker run"
+ * (a charity drive shops sponsor). Those words are now EXACT-token only, and
+ * the ones with no automotive life at all are gone from the list entirely.
+ *
+ * Dropped on purpose: escort, nexus, replica, poker, pragmatic, mahjong,
+ * parlay, jackpot, bandar, ambien ("ambient lighting"), and the whole
+ * counterfeit family. Each was a real false-alarm risk on these sites and
+ * none of them is load-bearing — an injected gambling page that contains
+ * "poker" contains "gacor" or "togel" or "slot" too.
+ *
+ * And a hit here still has to be FOREIGN to the business. On its own this
+ * list would flag the tint shop across the road from a casino.
+ */
+interface SpamFamily {
+  name: string;
+  /** Matched at the start or end of a token: spam joins words together. */
+  edge: string[];
+  /** Matched as a whole token only: these are live English. */
+  exact: string[];
+}
+
+const SPAM_FAMILIES: SpamFamily[] = [
   {
     name: "gambling",
-    terms: [
-      "togel", "toto", "slot", "gacor", "maxwin", "judi", "sbobet", "bandar",
-      "situs", "casino", "poker", "baccarat", "roulette", "taruhan", "jackpot",
-      "pragmatic", "mahjong", "parlay", "nexus",
-    ],
+    // "toto" edge-matches "arwahtoto"; it cannot match "photo", where the
+    // string sits in the middle. "gacor", "togel" and "maxwin" have no
+    // English life at all.
+    edge: ["togel", "toto", "gacor", "maxwin", "sbobet", "taruhan"],
+    // Each of these is a word a real page might use. "judi" is exact because
+    // "Judith" and "judicial" both start with it.
+    exact: ["slot", "slots", "casino", "judi", "baccarat", "roulette", "situs"],
   },
-  { name: "pharma", terms: ["viagra", "cialis", "kamagra", "tramadol", "xanax", "ambien", "phentermine"] },
-  { name: "adult", terms: ["bokep", "porno", "xnxx", "xvideos", "hentai", "escort"] },
-  { name: "counterfeit", terms: ["replica", "rolex", "yeezy", "louboutin"] },
+  {
+    name: "pharma",
+    edge: ["viagra", "cialis", "kamagra", "tramadol", "phentermine", "xanax"],
+    exact: [],
+  },
+  {
+    name: "adult",
+    edge: ["bokep", "xnxx", "xvideos", "hentai", "porno"],
+    exact: [],
+  },
 ];
 
-/** The family a token names, if any. Edges only — see SPAM_FAMILIES. */
+/** The family a token names, if any. See SPAM_FAMILIES for why two rules. */
 export function familyOf(token: string): string | undefined {
   for (const f of SPAM_FAMILIES) {
-    for (const t of f.terms) {
+    if (f.exact.includes(token)) return f.name;
+    for (const t of f.edge) {
       if (token.length >= t.length && (token.startsWith(t) || token.endsWith(t))) return f.name;
     }
   }
@@ -79,7 +125,19 @@ const GENERIC = new Set(
     "professional pro expert experts specialist specialists installer installers installation install " +
     "repair repairs fix replace replacement removal remove maintenance care cleaning clean detail " +
     "phone number call contact email address directions map hours appointment booking book schedule " +
-    "car cars auto autos automotive vehicle vehicles truck trucks suv van motorcycle boat rv tesla " +
+    "car cars auto autos automotive vehicle vehicles truck trucks suv van motorcycle boat rv " +
+    // Makes and models. Without these a query like "ford escort" or "tacoma
+    // tint" has no recognised token and reads as foreign to the business —
+    // which is how an exact-match spam word on an ordinary query became a
+    // compromise alarm.
+    "tesla ford chevy chevrolet gmc dodge ram jeep toyota honda nissan subaru mazda kia hyundai " +
+    "bmw mercedes benz audi volkswagen vw porsche lexus acura infiniti volvo cadillac buick " +
+    "mustang camaro corvette silverado f150 f250 tacoma tundra 4runner wrangler bronco civic " +
+    "accord camry rav4 cx5 model3 modely models modelx " +
+    // Parts and jobs a shop is asked about, which are not services it sells.
+    "wheel wheels rim rims tire tires brake brakes rotor rotors suspension exhaust bumper hood " +
+    "roof glass windshield window windows door doors headlight headlights taillight mirror " +
+    "paint clear coat gloss matte satin chrome black white film tint shade vlt ceramic " +
     "front back rear side full half legal law laws percent darkest darkest light dark " +
     "before after diy vs versus difference between worth it long last lasts lasting take takes cheap " +
     "new used small large big"

@@ -4,7 +4,8 @@
 // Only the readers are exercised here — the writers need a database. The
 // readers are the part worth testing: they decide what a client's sentence
 // "means", and getting that confidently wrong is how a warranty term became a
-// three-dollar price elsewhere in this codebase.
+// three-dollar price elsewhere in this codebase. Every string below is
+// invented; no client's real answer is committed.
 import { targetFor } from "@/lib/client/carry";
 
 let failures = 0;
