@@ -541,9 +541,13 @@ function breadcrumb(ctx: Ctx, url: string, name: string): Node | undefined {
  * permits it — OFFER_EMPTY fires only when there is no price AND no
  * priceRange AND no availability AND no itemOffered.
  *
- * An Offer with nothing in it at all is still refused.
+ * An Offer with nothing in it at all is still refused. And every offer names
+ * what it is FOR, via itemOffered pointing at the enclosing Service — which
+ * is both true and the precise shape this repo's validator documents as the
+ * legitimate way to say "we do this, the price is not fixed". Without it a
+ * priceless tier emits an error and blocks the whole download.
  */
-function offersFor(svc: ServicePage): Node[] {
+function offersFor(svc: ServicePage, serviceId: string): Node[] {
   const out: Node[] = [];
   for (const t of svc.tiers ?? []) {
     const parsed = parsePrice(t.price ?? "");
@@ -561,6 +565,7 @@ function offersFor(svc: ServicePage): Node[] {
         ...(fields ?? { "@type": "Offer" as const }),
         name,
         description,
+        itemOffered: { "@id": serviceId },
       }),
     );
   }
@@ -878,7 +883,7 @@ function blockFor(
       }
       const crumb = breadcrumb(ctx, url, svc?.name ?? "Service");
       if (svc) {
-        const offers = offersFor(svc);
+        const offers = offersFor(svc, `${url}#service`);
         const brands = set(svc.brands ?? [], (b) => brandId(b))
           .map((b) => ctx.brands.get(brandId(b)))
           .filter((b): b is Brand => !!b);
@@ -1110,35 +1115,37 @@ function blockFor(
     }
   }
 
+  graph.unshift(data.business, data.website);
+
   // The owner, wherever the business names them.
   //
-  // The third time this same mistake had to be fixed in this file, and the one
+  // The third time this file has had to learn the same lesson, and the one
   // that survived the other two. businessNode carries `owner`/`founder` as an
-  // @id, and the business node goes on EVERY page — so every service page,
-  // location page, contact page and blog post asserted an owner and never said
-  // who. By this file's own argument that assertion carries nothing: a script
-  // block is an independent document and there is no cross-document @id
-  // resolution, which is exactly why the business node stopped being defined
-  // once and referenced 55 times, and why City nodes are described on every
-  // page that claims them. The Person was left behind both times.
+  // @id and the business node goes on EVERY page — so every service page,
+  // location page, contact page and blog post asserted an owner and never
+  // said who. By this file's own argument that assertion carries nothing: a
+  // script block is an independent document with no cross-document @id
+  // resolution, which is exactly why the business stopped being defined once
+  // and referenced 55 times, and why every city is described on each page
+  // that claims it. The Person was left behind both times.
   //
-  // No validator catches it either. DANGLING_REF only fires on a bare "#"
-  // fragment, and SITE_DANGLING_REF is satisfied because the Person IS defined
-  // somewhere on the site — which is the whole point: somewhere else is not
-  // this document.
+  // AFTER the unshift, deliberately. Written before it, this read a graph the
+  // business node was not in yet, found no owner reference, and pushed
+  // nothing — a fix that changed no output at all.
   //
-  // Byte-identical copies, because personNode is a pure function of the record
-  // and the id. Drift, the actual defect, stays impossible.
+  // No validator catches the original bug either: DANGLING_REF only fires on
+  // a bare "#" fragment, and SITE_DANGLING_REF is satisfied because the
+  // Person IS defined somewhere on the site. Somewhere else is not this
+  // document.
+  //
+  // Byte-identical copies, because personNode is a pure function of the
+  // record and the id. Drift, the actual defect, stays impossible.
   if (ctx.ownerNode && !graph.some((n) => n["@id"] === ctx.ownerId)) {
-    const namesOwner = graph.some(
-      (n) =>
-        (n.owner as { "@id"?: string } | undefined)?.["@id"] === ctx.ownerId ||
-        (n.founder as { "@id"?: string } | undefined)?.["@id"] === ctx.ownerId,
-    );
-    if (namesOwner) graph.push(ctx.ownerNode);
+    const refsOwner = (v: unknown) => (v as { "@id"?: string } | undefined)?.["@id"] === ctx.ownerId;
+    if (graph.some((n) => refsOwner(n.owner) || refsOwner(n.founder) || refsOwner(n.mainEntity))) {
+      graph.push(ctx.ownerNode);
+    }
   }
-
-  graph.unshift(data.business, data.website);
   // A page too shallow for a trail — the home page, anything one level deep —
   // builds no BreadcrumbList, and webPageNode links one unconditionally. Done
   // once here rather than in each of the six branches that push a crumb, since

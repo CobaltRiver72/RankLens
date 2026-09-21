@@ -38,7 +38,22 @@ const TOKEN_KEY = "ranklens:companion-token";
  * it, 127.0.0.1 means "the machine running the BROWSER", so a hosted app could
  * only ever reach a companion on the viewer's own laptop.
  */
-export const DEFAULT_COMPANION_URL = import.meta.env.DEV ? "http://127.0.0.1:7878" : "/api/companion";
+/**
+ * True under `vite dev`, false in a bundle — and false, not a crash, outside
+ * Vite altogether.
+ *
+ * `import.meta.env` is injected by Vite and simply does not exist under a
+ * plain Node runner, so the bare `import.meta.env.DEV` this used to be threw
+ * a TypeError at module load. Nothing in the app noticed, because the app
+ * always runs under Vite; what it blocked was the test suite. Any standalone
+ * check whose import graph reached this file — which is most of them, since
+ * the companion client is two hops from the schema module — died before its
+ * first assertion. Read defensively, the production behaviour is unchanged
+ * and the modules become testable.
+ */
+const IS_DEV = !!(import.meta as { env?: { DEV?: boolean } }).env?.DEV;
+
+export const DEFAULT_COMPANION_URL = IS_DEV ? "http://127.0.0.1:7878" : "/api/companion";
 
 const LOOPBACK_RE = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
 
@@ -80,7 +95,7 @@ export function isServerManaged(provider: string): boolean {
 function pickCompanionUrl(stored: string | undefined): string {
   const url = stored?.trim();
   if (!url) return DEFAULT_COMPANION_URL;
-  if (!import.meta.env.DEV && LOOPBACK_RE.test(url)) return DEFAULT_COMPANION_URL;
+  if (!IS_DEV && LOOPBACK_RE.test(url)) return DEFAULT_COMPANION_URL;
   return url;
 }
 
