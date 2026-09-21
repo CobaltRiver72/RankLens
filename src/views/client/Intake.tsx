@@ -52,7 +52,20 @@ export function Intake({ projectId, formDirty }: { projectId: string; formDirty?
 
   // A row that belongs to another project is the hook's previous answer, not
   // this client's record. See the file header.
-  const settled = live !== undefined && live.every((r) => r.projectId === projectId);
+  //
+  // An EMPTY previous answer needs the same treatment and does not get it from
+  // the row check, because every() is vacuously true on []: switching from a
+  // client with no answers to one with 55 would otherwise render "No intake
+  // answers for this client" over a client that has them. So the project the
+  // result was FOR is tracked alongside it.
+  const settledFor = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (live !== undefined && live.every((r) => r.projectId === projectId)) settledFor.current = projectId;
+  }, [live, projectId]);
+  const settled =
+    live !== undefined &&
+    live.every((r) => r.projectId === projectId) &&
+    (live.length > 0 || settledFor.current === projectId);
   const rows = React.useMemo(
     () => (live ?? []).filter((r) => r.projectId === projectId),
     [live, projectId],

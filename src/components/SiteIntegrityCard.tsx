@@ -27,13 +27,25 @@ export function SiteIntegrityCard({
   snapshotId?: string;
 }) {
   // The cheap gate: one row per query, not per query-and-page. See check.ts.
-  const gate = useLiveQuery(
-    () => (projectId && snapshotId ? scanQueriesForSpam(projectId, snapshotId) : undefined),
+  //
+  // Tagged with the run it answers for, because dexie-react-hooks returns its
+  // PREVIOUS result while the query for new dependencies is still in flight —
+  // so without this, switching client paints the last client's spam alarm over
+  // the newly selected one, complete with their queries, for as long as the
+  // read takes. Accusing the wrong business of being compromised is the worst
+  // thing this component could do.
+  const key = projectId && snapshotId ? `${projectId}|${snapshotId}` : "";
+  const tagged = useLiveQuery(
+    async () =>
+      projectId && snapshotId
+        ? { key: `${projectId}|${snapshotId}`, gate: await scanQueriesForSpam(projectId, snapshotId) }
+        : undefined,
     [projectId, snapshotId],
   );
+  const gate = tagged && tagged.key === key ? tagged.gate : undefined;
 
   const alarm = !!gate?.alarm;
-  const runKey = alarm && snapshotId ? `${projectId}|${snapshotId}` : "";
+  const runKey = alarm ? key : "";
 
   /**
    * ONE state object, keyed by the run it belongs to.

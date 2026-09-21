@@ -48,7 +48,6 @@ import {
   importIntake,
   attachIntakeClient,
   validateIntakeFile,
-  intakeClientOf,
   projectLabel,
   type IntakeImportOutcome,
 } from "@/lib/client/intake";
@@ -483,20 +482,32 @@ function AttachOrphan({
   const projects = useLiveQuery(() => db.project.toArray(), []) ?? [];
   // Who already occupies each project, so the dropdown can say so before the
   // click rather than the report saying so after it.
-  const occupants =
-    useLiveQuery(async () => {
-      const all = await db.project.toArray();
-      const pairs = await Promise.all(all.map(async (p) => [p.id, await intakeClientOf(p.id)] as const));
-      return new Map(pairs.filter(([, v]) => !!v) as [string, { slug: string; answers: number }][]);
-    }, []) ?? new Map<string, { slug: string; answers: number }>();
+  // Which projects already hold somebody's answers. Read ONCE over the whole
+  // table rather than per project: the per-project version was an N+1 scan,
+  // and until it landed the destructive-replace warning below was simply
+  // absent — the operator got the gentle "Write 25 answers?" confirm on a
+  // click that would delete another client's record.
+  const occupants = useLiveQuery(async () => {
+    const rows = await db.intakeAnswer.toArray();
+    const m = new Map<string, { slug: string; answers: number }>();
+    for (const r of rows) {
+      const e = m.get(r.projectId) ?? { slug: r.clientSlug, answers: 0 };
+      e.answers += 1;
+      m.set(r.projectId, e);
+    }
+    return m;
+  }, []);
 
   const [pick, setPick] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [confirming, setConfirming] = React.useState(false);
 
   const target = projects.find((p) => p.id === pick);
-  const occupied = pick ? occupants.get(pick) : undefined;
+  const occupied = pick ? occupants?.get(pick) : undefined;
   const clash = !!occupied && occupied.slug !== orphan.slug;
+  // Until the occupancy scan has answered, we do not know whether this click
+  // replaces a record. Not knowing is not the same as knowing it is safe.
+  const unknownYet = !occupants;
 
   async function attach() {
     if (!target) return;
@@ -537,7 +548,7 @@ function AttachOrphan({
         >
           <option value="">Choose a client…</option>
           {projects.map((p) => {
-            const held = occupants.get(p.id);
+            const held = occupants?.get(p.id);
             return (
               <option key={p.id} value={p.id}>
                 {projectLabel(p)}
@@ -561,7 +572,13 @@ function AttachOrphan({
             </Button>
           </>
         ) : (
-          <Button size="sm" variant="outline" disabled={!pick || busy} onClick={() => setConfirming(true)}>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!pick || busy || unknownYet}
+            title={unknownYet ? "Checking which clients already hold answers…" : undefined}
+            onClick={() => setConfirming(true)}
+          >
             Attach {orphan.answers} answers
           </Button>
         )}

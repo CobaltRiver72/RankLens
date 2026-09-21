@@ -68,12 +68,13 @@ export interface FlaggedPage {
  * How much this check could actually see.
  *
  * NOT a detail. The keyword-by-page table is only fetched when the GSC sync is
- * set to "querypage" — it is a dropdown, and the other setting is the default
- * on a fresh connection. Without it the check can still say WHICH WORDS the
- * site ranks for, but not which page is serving them, and a clean result on
- * half the evidence must never look like a clean result on all of it. That is
- * the same absent-beats-invented rule the generator runs on: a check that
- * cannot see is required to say so.
+ * set to "querypage". That IS the default in the connect dialog, so most
+ * snapshots have it — but it is a dropdown the operator can change, and a CSV
+ * import brings whatever the export happened to contain. Without that table
+ * the check can still say WHICH WORDS the site ranks for and not which page is
+ * serving them, and a clean result on half the evidence must never look like a
+ * clean result on all of it. Same absent-beats-invented rule the generator runs
+ * on: a check that cannot see is required to say so.
  */
 export type IntegrityCoverage =
   /** queryPageRow present: findings are attributed to a page. */
@@ -85,7 +86,8 @@ export type IntegrityCoverage =
 
 export interface IntegrityReport {
   coverage: IntegrityCoverage;
-  /** Pages the snapshot has query-level data for. */
+  /** Pages this run could examine: distinct pages in the keyword-by-page table
+   *  at page-level coverage, and the page table's row count otherwise. */
   pagesChecked: number;
   /** Whether a sitemap crawl has ever run for this project. */
   haveInventory: boolean;
