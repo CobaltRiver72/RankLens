@@ -12,7 +12,8 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { seedBrands, allBrands, addBrand, brandId, BRAND_CATEGORY_LABEL, type Brand, type BrandCategory } from "@/lib/schema/brands";
 import { createServicesFromPages } from "@/lib/client/services";
 import { Sparkles } from "lucide-react";
-import { parsePrice, describePrice, priceProblem } from "@/lib/schema/price";
+import { parsePrice, describePrice, priceProblem, currencyForCountry } from "@/lib/schema/price";
+import { safeHref } from "@/lib/safeHref";
 import { PAGE_KIND_LABEL, type PageKind } from "@/lib/schema/pageKinds";
 import type { SitePage } from "@/lib/schema/sitePages";
 import { ChevronRight, Plus, Trash2, Wrench, ExternalLink } from "lucide-react";
@@ -47,6 +48,10 @@ export function Services({ projectId }: { projectId: string }) {
   );
   const [note, setNote] = React.useState("");
   React.useEffect(() => { setNote(""); }, [projectId]);
+  // The currency a bare "$" means for THIS business, so the reading shown
+  // under each price box is the one the markup will publish.
+  const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
+  const currency = currencyForCountry(project?.business?.addressCountry);
 
   const [openId, setOpenId] = React.useState<string | null>(null);
   const [newName, setNewName] = React.useState("");
@@ -146,6 +151,7 @@ export function Services({ projectId }: { projectId: string }) {
               key={s.id}
               service={s}
               projectId={projectId}
+              currency={currency}
               counts={counts.get(s.id) ?? { links: 0, refDomains: 0 }}
               trackedByQuery={trackedByQuery}
               open={openId === s.id}
@@ -161,6 +167,7 @@ export function Services({ projectId }: { projectId: string }) {
 function ServiceCard({
   service,
   projectId,
+  currency,
   counts,
   trackedByQuery,
   pageChoices,
@@ -170,6 +177,7 @@ function ServiceCard({
 }: {
   service: ServicePage;
   projectId: string;
+  currency: string;
   counts: { links: number; refDomains: number };
   trackedByQuery: Map<string, TrackedKeyword>;
   pageChoices: SitePage[];
@@ -264,7 +272,7 @@ function ServiceCard({
             onChange={(v) => save({ keywords: v })}
           />
 
-          <TierEditor tiers={service.tiers ?? []} onChange={(t) => save({ tiers: t })} />
+          <TierEditor tiers={service.tiers ?? []} currency={currency} onChange={(t) => save({ tiers: t })} />
 
           <label className="block space-y-1">
             <span className="text-xs font-medium text-muted-foreground">Notes</span>
@@ -281,7 +289,12 @@ function ServiceCard({
               variant="ghost"
               size="sm"
               className="text-muted-foreground hover:text-destructive"
-              onClick={() => void deleteService(service.id)}
+              // Asked first: one click took the tiers, brands and keywords
+              // with it, with nothing to bring them back.
+              onClick={() => {
+                if (!window.confirm(`Remove ${service.name}? Its tiers, brands and keywords go with it.`)) return;
+                void deleteService(service.id);
+              }}
             >
               <Trash2 className="h-4 w-4" /> Remove service
             </Button>
@@ -396,7 +409,43 @@ function KeywordField({
   );
 }
 
-function TierEditor({ tiers, onChange }: { tiers: ServiceTier[]; onChange: (t: ServiceTier[]) => void }) {
+/**
+ * A box that writes when you leave it, not on every keystroke.
+ *
+ * The tier fields were bound straight to the stored record and wrote it on
+ * each key. React puts a controlled box back to its value until the database
+ * round trip comes home, so the caret jumped to the end on every keystroke and
+ * a fast typist lost letters — and each letter was a write, a re-render of
+ * every card and a recount of every backlink.
+ */
+function BlurInput({
+  value,
+  onCommit,
+  ...rest
+}: { value: string; onCommit: (v: string) => void } & Omit<React.ComponentProps<typeof Input>, "value" | "onChange" | "onBlur">) {
+  const [draft, setDraft] = React.useState(value);
+  React.useEffect(() => setDraft(value), [value]);
+  return (
+    <Input
+      {...rest}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        if (draft !== value) onCommit(draft);
+      }}
+    />
+  );
+}
+
+function TierEditor({
+  tiers,
+  currency,
+  onChange,
+}: {
+  tiers: ServiceTier[];
+  currency: string;
+  onChange: (t: ServiceTier[]) => void;
+}) {
   function set(i: number, patch: Partial<ServiceTier>) {
     onChange(tiers.map((t, idx) => (idx === i ? { ...t, ...patch } : t)));
   }
@@ -414,10 +463,10 @@ function TierEditor({ tiers, onChange }: { tiers: ServiceTier[]; onChange: (t: S
         <div className="space-y-1.5">
           {tiers.map((t, i) => (
             <div key={i} className="flex flex-wrap items-center gap-2">
-              <Input className="h-8 w-40" value={t.name} placeholder="Tier name" onChange={(e) => set(i, { name: e.target.value })} />
-              <PriceField value={t.price ?? ""} onChange={(v) => set(i, { price: v })} />
-              <Input className="h-8 w-32" value={t.warranty ?? ""} placeholder="Warranty" onChange={(e) => set(i, { warranty: e.target.value })} />
-              <Input className="h-8 min-w-[10rem] flex-1" value={t.notes ?? ""} placeholder="Notes" onChange={(e) => set(i, { notes: e.target.value })} />
+              <BlurInput className="h-8 w-40" value={t.name} placeholder="Tier name" onCommit={(v) => set(i, { name: v })} />
+              <PriceField value={t.price ?? ""} currency={currency} onChange={(v) => set(i, { price: v })} />
+              <BlurInput className="h-8 w-32" value={t.warranty ?? ""} placeholder="Warranty" onCommit={(v) => set(i, { warranty: v })} />
+              <BlurInput className="h-8 min-w-[10rem] flex-1" value={t.notes ?? ""} placeholder="Notes" onCommit={(v) => set(i, { notes: v })} />
               <button type="button" className="p-1 text-muted-foreground hover:text-destructive" onClick={() => onChange(tiers.filter((_, idx) => idx !== i))}>
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
@@ -483,8 +532,10 @@ function PagePicker({
             </option>
           ))}
         </select>
-        {value && (
-          <a href={value} target="_blank" rel="noopener noreferrer" className="shrink-0 p-1 text-muted-foreground hover:text-primary">
+        {/* http(s) only: a service's URL can arrive from an import or a vault
+            sync, and React renders a javascript: href as given. */}
+        {safeHref(value) && (
+          <a href={safeHref(value)} target="_blank" rel="noopener noreferrer" className="shrink-0 p-1 text-muted-foreground hover:text-primary">
             <ExternalLink className="h-4 w-4" />
           </a>
         )}
@@ -688,26 +739,34 @@ const GROUPS: [BrandCategory, string][] = (
  * being typed, so "Call for pricing" is visibly kept-but-not-a-number rather
  * than appearing to have worked and then disappearing.
  */
-function PriceField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const parsed = parsePrice(value);
+function PriceField({ value, currency, onChange }: { value: string; currency: string; onChange: (v: string) => void }) {
+  // Written on blur like the other tier boxes (see BlurInput); the reading
+  // below follows what is being typed, so it still says what it understood
+  // before anything is stored — in the currency the markup will use.
+  const [draft, setDraft] = React.useState(value);
+  React.useEffect(() => setDraft(value), [value]);
+  const parsed = parsePrice(draft, currency);
   const said = describePrice(parsed);
   const problem = priceProblem(parsed);
   return (
     <span className="flex flex-col">
       <Input
         className="h-8 w-28"
-        value={value}
+        value={draft}
         placeholder="Price"
         title={
-          value.trim() && !parsed.ok
+          draft.trim() && !parsed.ok
             ? parsed.ambiguous
               ? "Several numbers here and no way to tell which is the price — nothing will be published until there is one price per tier"
               : "Kept as written — no Offer will be published for it"
             : said
         }
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => {
+          if (draft !== value) onChange(draft);
+        }}
       />
-      {value.trim() && (
+      {draft.trim() && (
         <span className={"mt-0.5 text-[10px] " + (parsed.ok ? "text-muted-foreground" : "text-amber-600 dark:text-amber-400")}>
           {parsed.ok ? said : problem}
         </span>

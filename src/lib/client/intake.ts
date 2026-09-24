@@ -130,6 +130,15 @@ export async function attachIntakeClient(
     }
     if (was) updated++;
     else added++;
+    // The tick and the "carried into business.foundingDate" stamp are about the
+    // WORDS they were made against. When the client re-words an answer they
+    // no longer describe it: the record still holds what the old wording said,
+    // and a stamp beside the new one claims it came from there. So a changed
+    // answer comes back unticked. Whitespace alone is not a re-wording — a
+    // re-export that adds a trailing space has changed nothing anyone acted on.
+    const reworded =
+      !!was && was.answer.replace(/\s+/g, " ").trim() !== a.answer.replace(/\s+/g, " ").trim();
+    const keepMarks = sameClient && !reworded;
     rows.push({
       id: ids[i],
       projectId,
@@ -142,10 +151,12 @@ export async function attachIntakeClient(
       // held: WHEN the client said it is exactly the class of fact this table
       // exists for, and nothing else in the world still knows it.
       submittedAt: a.submittedAt ?? (sameClient ? was?.submittedAt : undefined),
-      // The operator's own marks survive a re-import of the SAME client only.
+      // The operator's own marks survive a re-import of the SAME client only —
+      // the note always, since it is theirs; the tick only while the words it
+      // was made against are still the words.
       notes: sameClient ? was?.notes : undefined,
-      applied: sameClient ? was?.applied : undefined,
-      appliedTo: sameClient ? was?.appliedTo : undefined,
+      applied: keepMarks ? was?.applied : undefined,
+      appliedTo: keepMarks ? was?.appliedTo : undefined,
       importedAt: now,
     });
   });
@@ -207,6 +218,29 @@ export async function importIntake(file: IntakeImportFile): Promise<IntakeImport
       continue;
     }
     claimed.add(m.project.id);
+
+    // A project already holding a DIFFERENT client's answers is not written on
+    // a name match. attachIntakeClient would delete every one of them — notes
+    // and ticks with them — and the only sign was a WARNING in the report
+    // afterwards. The likeliest cause is harmless-looking: the form's slug for
+    // the same client changed between two exports. The hand-attach path asks
+    // twice and names whose answers go; this sends the client there instead.
+    const held = await db.intakeAnswer.where("projectId").equals(m.project.id).toArray();
+    const slugNow = (c.clientSlug ?? "").trim();
+    const other = held.find((r) => (r.clientSlug ?? "").trim() !== slugNow || !slugNow);
+    if (other) {
+      outcome.unmatched.push({
+        slug: c.clientSlug,
+        name: c.clientName,
+        answers: c.answers?.length ?? 0,
+        reason: "project-held",
+        candidates: [projectLabel(m.project)],
+        projectId: m.project.id,
+        heldBy: other.clientSlug || "an unidentified client",
+        client: c,
+      });
+      continue;
+    }
 
     const counts = await attachIntakeClient(m.project.id, c);
     outcome.matched.push({ slug: c.clientSlug, project: projectLabel(m.project), ...counts });

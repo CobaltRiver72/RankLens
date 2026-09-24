@@ -33,6 +33,8 @@ export interface ParsedPrice {
   max?: number;
   /** "From $800", "starting at $800" — a floor, not a price. */
   from?: boolean;
+  /** "Up to $500" — a ceiling, which is no more the price than a floor is. */
+  upTo?: boolean;
   /** What it is per, when said: "/yr", "per panel". Kept as written. */
   unit?: string;
   /** Whether a number was recovered at all. Gates Offer emission. */
@@ -53,14 +55,40 @@ export interface ParsedPrice {
 }
 
 const SYMBOLS: Record<string, string> = {
-  "$": "USD", "US$": "USD", "usd": "USD",
-  "£": "GBP", "gbp": "GBP",
-  "€": "EUR", "eur": "EUR",
-  "C$": "CAD", "cad": "CAD",
-  "A$": "AUD", "aud": "AUD",
+  "$": "USD", "US$": "USD",
+  "£": "GBP",
+  "€": "EUR",
+  "C$": "CAD",
+  "A$": "AUD",
 };
 
-const FROM_WORDS = /\b(from|starting at|starts at|as low as|min(?:imum)?)\b/i;
+/**
+ * Currency CODES, as whole words.
+ *
+ * They were matched as substrings alongside the symbols, so a tier reading
+ * "audio install $500" was read as Australian dollars, "Cadillac" as Canadian
+ * ones and "amateur-proof" as euros.
+ */
+const CODES = /\b(usd|cad|aud|nzd|gbp|eur)\b/i;
+
+/** Currencies a bare "$" can mean. Which one is the business's own dollar. */
+const DOLLARS = new Set(["USD", "CAD", "AUD", "NZD"]);
+
+// "min" only when a price follows it: "min $500" is a floor, and "$50 / 30
+// min" is half an hour, which this read as "from $50".
+const FROM_WORDS = /\b(?:from|starting at|starts at|as low as|minimum)\b|\bmin\b(?=\.?\s*[$£€\d])/i;
+
+/** "Up to", immediately before the number it limits. */
+const UP_TO = /\bup\s+to\s+(?=[$£€]?\s*\d)/gi;
+
+/**
+ * A phone number, however it is punctuated.
+ *
+ * Removed before anything is read. "Call for pricing" is the commonest answer
+ * in this vertical, and written with the number — "Call (910) 555-1234" — its
+ * last two groups read as a range: an Offer of $555 to $1,234.
+ */
+const PHONE = /(?<!\d)(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]\d{4}(?!\d)/g;
 
 /**
  * The two numbers on either side of a range separator.
@@ -68,9 +96,10 @@ const FROM_WORDS = /\b(from|starting at|starts at|as low as|min(?:imum)?)\b/i;
  * Captures the PAIR rather than merely proving a separator is present. The
  * short gap allows the currency symbol and space people put on the second end
  * ("$800 – $1,500") without letting a whole clause in between two unrelated
- * numbers count as a range.
+ * numbers count as a range. Each end may carry its own "k" — without that,
+ * "$1.5k-2k" was no range at all and published $1,500 as THE price.
  */
-const RANGE_RE = /(\d[\d,]*(?:\.\d+)?)\s*(?:-|–|—|to)\s*[^\d]{0,3}(\d[\d,]*(?:\.\d+)?)/gi;
+const RANGE_RE = /(\d[\d,]*(?:\.\d+)?)(\s*k\b)?\s*(?:-|–|—|to)\s*([^\d]{0,3})(\d[\d,]*(?:\.\d+)?)(\s*k\b)?/gi;
 
 /** A currency symbol immediately before a number — the writer saying "money". */
 const CURRENCY_BEFORE = /(?:\$|£|€)\s*$/;
@@ -85,12 +114,38 @@ function toNumber(text: string): number | undefined {
   return Number.isFinite(n) && n >= 0 ? n * mult : undefined;
 }
 
-function currencyOf(raw: string): string | undefined {
+/**
+ * The currency a price names, if it names one.
+ *
+ * A bare "$" is the business's OWN dollar. A Canadian shop writes "$500" and
+ * means Canadian dollars, and reading every "$" as USD would publish its
+ * prices in the wrong currency with nothing on screen to say so.
+ */
+function currencyOf(raw: string, localDollar: string): string | undefined {
+  const code = CODES.exec(raw);
+  if (code) return code[1].toUpperCase();
   // Longest symbols first so "C$" is not read as "$".
   for (const sym of Object.keys(SYMBOLS).sort((a, b) => b.length - a.length)) {
-    if (raw.toLowerCase().includes(sym.toLowerCase())) return SYMBOLS[sym];
+    if (raw.toLowerCase().includes(sym.toLowerCase())) return sym === "$" ? localDollar : SYMBOLS[sym];
   }
   return undefined;
+}
+
+/**
+ * The currency a business trades in, from the country on its record.
+ *
+ * Only the countries this app's clients are actually in. Anything else keeps
+ * the USD this module has always assumed, which is no worse than before.
+ */
+export function currencyForCountry(country?: string): string {
+  switch (String(country ?? "").trim().toUpperCase()) {
+    case "CA": return "CAD";
+    case "AU": return "AUD";
+    case "NZ": return "NZD";
+    case "GB":
+    case "UK": return "GBP";
+    default: return "USD";
+  }
 }
 
 /**
@@ -106,19 +161,26 @@ export function parsePrice(raw: string, defaultCurrency = "USD"): ParsedPrice {
   const out: ParsedPrice = { raw: text, ok: false };
   if (!text.trim()) return out;
 
-  const currency = currencyOf(text);
-  const from = FROM_WORDS.test(text);
+  // Everything below reads `scan`, which is the text with any phone number
+  // blanked out so its digits cannot become a price. `raw` keeps what was
+  // typed, phone number and all.
+  const scan = text.replace(PHONE, " ");
+  const localDollar = DOLLARS.has(defaultCurrency) ? defaultCurrency : "USD";
+  const currency = currencyOf(scan, localDollar);
+  const from = FROM_WORDS.test(scan);
 
   // Everything that looks like a quantity, in order. The unit suffix is read
   // from what follows the last one.
-  const all = [...text.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(k\b)?/gi)]
+  const all = [...scan.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(k\b)?/gi)]
     .map((m) => ({ n: toNumber(m[1] + (m[2] ? "k" : "")), at: m.index ?? 0 }))
     .filter((x): x is { n: number; at: number } => x.n !== undefined);
 
   if (all.length === 0) return { ...out, currency, from };
 
-  const unitMatch = /(?:\/\s*([a-z]{1,12})|\bper\s+([a-z]{1,12}))/i.exec(text);
+  const unitMatch = /(?:\/\s*([a-z]{1,12})|\bper\s+([a-z]{1,12}))/i.exec(scan);
   const unit = unitMatch ? (unitMatch[1] ?? unitMatch[2]) : undefined;
+  const isMarked = (at: number) => CURRENCY_BEFORE.test(scan.slice(0, at));
+  const anyMarked = all.some((x) => isMarked(x.at));
 
   // A RANGE IS DECIDED FIRST, and by capturing the two numbers that actually
   // flank the separator rather than by testing that a separator exists and
@@ -134,13 +196,23 @@ export function parsePrice(raw: string, defaultCurrency = "USD"): ParsedPrice {
   // marked numbers finds exactly one, reads it as a flat price, and publishes
   // five hundred as THE price with the ceiling silently dropped — which is a
   // worse lie than the parse it replaced.
-  const ranges = [...text.matchAll(RANGE_RE)];
+  //
+  // Two conditions on the pair, each one a price this used to invent. It must
+  // ASCEND: nobody writes a range high to low, and "$299 - 5 year warranty" is
+  // a price and a warranty, not five dollars to 299. And where the writer
+  // marked any number as money, a range needs a marked end — in "$500 (1-2
+  // days)" the one-to-two is days, and it was published as the price.
+  const ranges = [...scan.matchAll(RANGE_RE)]
+    .map((m) => ({
+      a: toNumber(m[1] + (m[2] ? "k" : "")),
+      b: toNumber(m[4] + (m[5] ? "k" : "")),
+      marked: isMarked(m.index ?? 0) || /[$£€]/.test(m[3]),
+    }))
+    .filter((r): r is { a: number; b: number; marked: boolean } =>
+      r.a !== undefined && r.b !== undefined && r.a < r.b && (r.marked || !anyMarked),
+    );
   if (ranges.length === 1) {
-    const a = toNumber(ranges[0][1]);
-    const b = toNumber(ranges[0][2]);
-    if (a !== undefined && b !== undefined) {
-      return { raw: text, currency: currency ?? defaultCurrency, min: Math.min(a, b), max: Math.max(a, b), from, unit, ok: true };
-    }
+    return { raw: text, currency: currency ?? defaultCurrency, min: ranges[0].a, max: ranges[0].b, from, unit, ok: true };
   }
   // Two ranges in one box is two tiers in one box.
   if (ranges.length > 1) return { raw: text, currency, from, unit, ok: false, ambiguous: true };
@@ -148,17 +220,32 @@ export function parsePrice(raw: string, defaultCurrency = "USD"): ParsedPrice {
   // Numbers the writer marked as money. When any exist, ONLY they are
   // candidates: "$1,200 for 2 doors" is twelve hundred dollars for two doors,
   // not a price of two.
-  const marked = all.filter((x) => CURRENCY_BEFORE.test(text.slice(0, x.at)));
-  const nums = (marked.length ? marked : all).map((x) => x.n);
+  const marked = all.filter((x) => isMarked(x.at));
+  const picks = marked.length ? marked : all;
 
   // More than one candidate and no separator saying they are the ends of a
   // range: this is a sentence listing several prices, or a sentence in which
   // only some of the numbers are money. Taking the first one is how a
   // three-year warranty became a three-dollar offer. Say so instead.
-  if (nums.length > 1) {
+  if (picks.length > 1) {
     return { raw: text, currency, from, unit, ok: false, ambiguous: true };
   }
-  return { raw: text, currency: currency ?? defaultCurrency, amount: nums[0], from, unit, ok: true };
+  // "Up to" counts only when it sits right in front of THIS number. "Up to 2
+  // doors: $300" limits the doors, and $300 is still the price.
+  const pick = picks[0];
+  const upTo = [...scan.matchAll(UP_TO)].some((m) => {
+    const end = (m.index ?? 0) + m[0].length;
+    return end + (/^[$£€]?\s*/.exec(scan.slice(end))?.[0].length ?? 0) === pick.at;
+  });
+  return {
+    raw: text,
+    currency: currency ?? defaultCurrency,
+    amount: pick.n,
+    from: from && !upTo,
+    upTo: upTo || undefined,
+    unit,
+    ok: true,
+  };
 }
 
 /**
@@ -182,7 +269,7 @@ export function describePrice(p: ParsedPrice): string {
   const money = (n: number) =>
     new Intl.NumberFormat(undefined, { style: "currency", currency: p.currency ?? "USD", maximumFractionDigits: n % 1 ? 2 : 0 }).format(n);
   const body = p.min !== undefined && p.max !== undefined ? `${money(p.min)} – ${money(p.max)}` : money(p.amount ?? 0);
-  return `${p.from ? "from " : ""}${body}${p.unit ? ` per ${p.unit}` : ""}`;
+  return `${p.from ? "from " : ""}${p.upTo ? "up to " : ""}${body}${p.unit ? ` per ${p.unit}` : ""}`;
 }
 
 /**
@@ -215,6 +302,11 @@ export function offerFields(
   // "From $800" is a floor and nothing more, which is lowPrice with no ceiling.
   if (p.from && p.amount !== undefined) {
     return { "@type": "AggregateOffer", lowPrice: String(p.amount), priceCurrency: cur };
+  }
+  // And "up to $500" is the mirror: a ceiling with no floor. Publishing it as
+  // `price` told a customer every job costs exactly the most it can cost.
+  if (p.upTo && p.amount !== undefined) {
+    return { "@type": "AggregateOffer", highPrice: String(p.amount), priceCurrency: cur };
   }
   if (p.amount !== undefined) return { "@type": "Offer", price: String(p.amount), priceCurrency: cur };
   return null;

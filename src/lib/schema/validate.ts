@@ -92,8 +92,57 @@ const MEDIA_TYPES = /^(ImageObject|MediaObject|VideoObject|AudioObject|DataDownl
 /** A path that names a file. Not proof, but enough to stay quiet about it. */
 const FILE_EXT = /\.(jpe?g|png|gif|webp|avif|svg|ico|pdf|mp4|webm|mp3|zip|kml|xml|json|css|js)$/i;
 
+/**
+ * Text that ends, or corrupts, the <script> element the block is pasted into.
+ *
+ * The markup goes into `<script type="application/ld+json">` on the client's
+ * live site, and the HTML parser does not know it is JSON: a literal
+ * `</script` anywhere in it closes the element there, and whatever follows
+ * runs as the page's own HTML. `<!--` is the quieter half — followed later by
+ * `<script` it puts the parser in a state where the real closing tag no longer
+ * closes anything. The export escapes both (blockJson in generate.ts), so this
+ * is the second lock: a business description containing either is never a
+ * legitimate description, and it should be looked at rather than shipped.
+ */
+const SCRIPT_BREAKOUT = /<\/script|<!--/i;
+
+/** URL schemes that run something when a reader follows them. */
+const UNSAFE_SCHEMES = new Set(["javascript:", "data:", "vbscript:"]);
+
+/**
+ * How deep a real document ever nests, with room to spare.
+ *
+ * Real JSON-LD is a dozen levels at most. The limit exists because every walk
+ * below recurses, and a scanned page is written by whoever wrote the page: a
+ * 430 KB block nested twenty thousand deep — well inside the scan's size cap —
+ * overflows the stack, and the thrown error takes the whole audit down.
+ */
+const MAX_DEPTH = 64;
+
 function isObj(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === "object" && !Array.isArray(v);
+}
+
+/** Present, as opposed to absent. Zero is a price; `!o.price` said it was not. */
+function has(v: unknown): boolean {
+  return v !== undefined && v !== null && v !== "";
+}
+
+/**
+ * Does this document nest deeper than `max`?
+ *
+ * Measured with an explicit stack rather than recursion, because recursion is
+ * exactly what a document this deep defeats.
+ */
+function deeperThan(doc: unknown, max: number): boolean {
+  const stack: [unknown, number][] = [[doc, 0]];
+  while (stack.length > 0) {
+    const [v, d] = stack.pop()!;
+    if (d > max) return true;
+    if (Array.isArray(v)) for (const c of v) stack.push([c, d + 1]);
+    else if (isObj(v)) for (const c of Object.values(v)) stack.push([c, d + 1]);
+  }
+  return false;
 }
 
 /**
@@ -182,18 +231,25 @@ export function validateDocument(doc: unknown, ctx: ValidateContext = {}, page?:
   const add = (code: string, layer: Layer, severity: Severity, message: string, p?: string) =>
     out.push({ code, layer, severity, message, path: p, page });
 
+  // Every document-level finding carries the path "$". A finding with no path
+  // is how the live audit recognises a SITE-level one, so without it an empty
+  // block was filed against the site and its page still read as clean.
   if (doc == null || (Array.isArray(doc) && doc.length === 0)) {
-    add("EMPTY_DOCUMENT", "structure", "error", "This page produced no JSON-LD at all.");
+    add("EMPTY_DOCUMENT", "structure", "error", "This page produced no JSON-LD at all.", "$");
+    return out;
+  }
+  if (deeperThan(doc, MAX_DEPTH)) {
+    add("NESTED_TOO_DEEP", "structure", "error", `Nested more than ${MAX_DEPTH} levels deep. No real JSON-LD is, and it was not read any further.`, "$");
     return out;
   }
 
   // --- layer: structure ----------------------------------------------------
   const definitions = new Map<string, { body: string; type: string; path: string }[]>();
   const references: { id: string; path: string }[] = [];
-  let nodeCount = 0;
+  let typedCount = 0;
 
   walk(doc, (o, path) => {
-    nodeCount++;
+    if (o["@type"] !== undefined) typedCount++;
     const id = typeof o["@id"] === "string" ? o["@id"] : undefined;
 
     if (id) {
@@ -205,6 +261,13 @@ export function validateDocument(doc: unknown, ctx: ValidateContext = {}, page?:
     }
 
     for (const [k, v] of Object.entries(o)) {
+      // Array members too, and the key itself: all of it is text in the
+      // <script> element, and a list of strings is the commonest place for
+      // pasted-in junk to sit.
+      if (SCRIPT_BREAKOUT.test(k) || (Array.isArray(v) ? v : [v]).some((s) => typeof s === "string" && SCRIPT_BREAKOUT.test(s))) {
+        add("SCRIPT_BREAKOUT", "structure", "error", `${k} contains "</script" or "<!--", which ends or corrupts the <script> block on the client's page. Remove it from the record.`, `${path}.${k}`);
+      }
+
       // Sentinels, at every depth and on every property.
       if (typeof v === "string") {
         const t = v.trim().toLowerCase();
@@ -232,7 +295,9 @@ export function validateDocument(doc: unknown, ctx: ValidateContext = {}, page?:
     }
   });
 
-  if (nodeCount === 0) add("EMPTY_DOCUMENT", "structure", "error", "No nodes in this document.");
+  // Counted by @type rather than by objects: `{}` and `{"@graph": [1, "x"]}`
+  // are objects, and both said nothing while passing as clean.
+  if (typedCount === 0) add("EMPTY_DOCUMENT", "structure", "error", "No node in this document says what it is (@type), so a reader learns nothing from it.", "$");
 
   for (const [id, defs] of definitions) {
     if (defs.length < 2) continue;
@@ -281,6 +346,13 @@ export function validateDocument(doc: unknown, ctx: ValidateContext = {}, page?:
           parsed = new URL(url);
         } catch {
           add("URL_UNPARSEABLE", "identity", "error", `${k} is not a URL: ${JSON.stringify(url)}`, at);
+          return;
+        }
+        // A scheme that RUNS something is not a link to anywhere. JSON-LD itself
+        // never executes it, but themes and plugins render sameAs and url as
+        // anchors, and a javascript: one then runs on the client's own site.
+        if (UNSAFE_SCHEMES.has(parsed.protocol)) {
+          add("URL_UNSAFE_SCHEME", "identity", "error", `${k} is a ${parsed.protocol} URL — it points at nothing and can run script where it is rendered as a link.`, at);
           return;
         }
         if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return; // mailto:, tel: are fine
@@ -406,14 +478,30 @@ export function validateDocument(doc: unknown, ctx: ValidateContext = {}, page?:
       // catalogue: the offer names WHAT is offered and the price genuinely is
       // not fixed. Treating that as empty produced 4,035 false errors across 306
       // real pages — a validator nobody would read twice.
-      if (!o.price && !o.priceRange && !o.availability && !o.itemOffered && !o.priceSpecification && !o.lowPrice) {
+      // has(), not truthiness: a free inspection is price 0, and "no price"
+      // is what `!o.price` read it as.
+      const priced = has(o.price) || has(o.priceRange) || has(o.lowPrice) || has(o.highPrice);
+      if (!priced && !o.availability && !o.itemOffered && !o.priceSpecification) {
         add("OFFER_EMPTY", "honesty", "error", "An Offer with no price, no availability and nothing offered is a commercial claim with nothing in it.", path);
       }
       if (typeof o.price === "string" && /[^\d.]/.test(o.price)) {
         add("PRICE_NOT_A_NUMBER", "shape", "error", `price is "${o.price}" — it must be a bare number, with the currency in priceCurrency.`, `${path}.price`);
       }
-      if ((o.price || o.priceRange) && !o.priceCurrency) {
+      if (priced && !o.priceCurrency) {
         add("PRICE_NO_CURRENCY", "shape", "error", "A price without priceCurrency does not say what the number means.", path);
+      }
+    }
+
+    // A coordinate that is not a number serializes as null — which is what a
+    // pasted "32.93, -97.25" becomes, emitted as the business's location with
+    // nothing here to say so.
+    if (t === "GeoCoordinates") {
+      for (const [prop, limit] of [["latitude", 90], ["longitude", 180]] as const) {
+        const v = o[prop];
+        const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
+        if (!Number.isFinite(n) || Math.abs(n) > limit) {
+          add("GEO_INVALID", "shape", "error", `${prop} is ${JSON.stringify(v) ?? "missing"} — a coordinate is a number between -${limit} and ${limit}.`, `${path}.${prop}`);
+        }
       }
     }
 
@@ -452,12 +540,18 @@ export function validateSite(
     return [{ code: "NO_PAGES", layer: "structure", severity: "error", message: "Nothing was generated for this site at all." }];
   }
 
-  for (const p of pages) out.push(...validateDocument(p.doc, ctx, p.page));
+  // A loop, not push(...spread): a page can produce a finding per string, and
+  // spreading a few hundred thousand of them into one call's arguments is its
+  // own stack overflow.
+  for (const p of pages) for (const f of validateDocument(p.doc, ctx, p.page)) out.push(f);
 
   // Cross-page identity.
   const byId = new Map<string, { body: string; type: string; page: string }[]>();
   const siteRefs = new Map<string, string>(); // @id -> first page that references it
   for (const p of pages) {
+    // Already reported as NESTED_TOO_DEEP above, and walking it is the thing
+    // that limit exists to prevent.
+    if (deeperThan(p.doc, MAX_DEPTH)) continue;
     walk(p.doc, (o) => {
       const id = typeof o["@id"] === "string" ? o["@id"] : undefined;
       if (!id) return;

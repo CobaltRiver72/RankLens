@@ -89,6 +89,26 @@ const STATE_ABBR: Record<string, string> = {
 
 const NAME_TO_ABBR = new Map(Object.entries(STATE_ABBR).map(([a, n]) => [n.toLowerCase(), a]));
 
+/**
+ * Words that are never part of a place's name.
+ *
+ * A minimal copy of the idea behind NOT_CITY_WORDS in src/lib/engine/enrich.ts,
+ * which that file does not export. Sixteen state codes are also English words,
+ * and a location page's slug is often a phrase rather than a town: "tinting
+ * near me" was read as the town "Tinting Near" in MAINE, and on a client with
+ * no address such slugs can outvote its real state when the region is
+ * inferred. Only words that cannot appear in a US town's name are listed —
+ * enrich's own list has "mobile" and "price", and Mobile and Price are real
+ * cities — so any one of these in front of a trailing code means the code is
+ * not a state.
+ */
+const NOT_PLACE_WORDS = new Set([
+  "near", "tint", "tinting", "detail", "detailing", "ceramic", "coating", "coatings", "ppf",
+  "wrap", "wraps", "film", "films", "repair", "repairs", "service", "services", "best", "cheap",
+  "cost", "pricing", "quote", "quotes", "reviews", "scratch", "scratches", "swirl", "swirls",
+  "polish", "polishing", "correction", "headlight", "headlights", "windshield",
+]);
+
 function slug(s: string): string {
   return s.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 }
@@ -122,7 +142,9 @@ export function splitPlace(raw: string): { name: string; region: string } {
   const tail = /^(.*?)[\s-]+([A-Za-z]{2})$/.exec(text);
   if (tail) {
     const abbr = tail[2].toLowerCase();
-    if (STATE_ABBR[abbr] && tail[1].trim()) return { name: titleCase(tail[1]), region: STATE_ABBR[abbr] };
+    const before = tail[1].trim();
+    const phrase = before.toLowerCase().split(/[\s-]+/).some((w) => NOT_PLACE_WORDS.has(w));
+    if (STATE_ABBR[abbr] && before && !phrase) return { name: titleCase(before), region: STATE_ABBR[abbr] };
   }
 
   return { name: titleCase(text), region: "" };
@@ -269,37 +291,26 @@ export async function notePlaces(written: readonly string[]): Promise<string[]> 
     const existing = new Set((await db.placeRef.bulkGet([...wanted.keys()])).filter(Boolean).map((p) => p!.id));
     const now = Date.now();
 
-    // The row key contains the region, so learning a client's state MOVES every
-    // one of its places to a new id — and a client whose state was blank, then
-    // typed in on the Client tab, would silently abandon every place it had
-    // already resolved and start again from nothing. That is an ordinary
-    // correction, and it must not cost the work.
+    // Every new row starts unresolved — INCLUDING one whose region has only
+    // just been learned.
     //
-    // Carried forward only from a row whose region was EMPTY. A place that
-    // already knows it is in Florida is not the same place as one in Colorado,
-    // and merging those would be the collision this module exists to prevent.
-    const orphans = new Map<string, PlaceRef>();
-    for (const p of await db.placeRef.toArray()) {
-      if (p.region) continue;
-      if (p.resolution === "unresolved") continue;
-      orphans.set(looseKey(p.name), p);
-    }
-
+    // This used to carry a no-region row's resolution across to the new key
+    // and delete the original, so that typing in a client's state would not
+    // cost the places it had already resolved. But this table is SHARED, and
+    // the no-region row was matched by name alone: a Missouri client could
+    // inherit another client's "Springfield", picked by hand as Springfield,
+    // Illinois — so merely opening one client's Schema tab moved Illinois's
+    // Wikidata id and county onto the Missouri row and deleted the other
+    // client's answer.
+    // A pick made with no state is not evidence about the state now recorded,
+    // for this client or any other. The lookup that replaces it is one request
+    // for the whole state, and the old row stays with whoever it belongs to.
     const fresh: PlaceRef[] = [];
-    const retired: string[] = [];
     for (const [id, { name, region }] of wanted) {
       if (existing.has(id)) continue;
-      const was = region ? orphans.get(looseKey(name)) : undefined;
-      if (was) {
-        fresh.push({ ...was, id, name, region, updatedAt: now });
-        retired.push(was.id);
-      } else {
-        fresh.push({ id, name, region, resolution: "unresolved", updatedAt: now });
-      }
+      fresh.push({ id, name, region, resolution: "unresolved", updatedAt: now });
     }
     if (fresh.length > 0) await db.placeRef.bulkAdd(fresh);
-    // The predecessor goes only after its replacement is safely in place.
-    if (retired.length > 0) await db.placeRef.bulkDelete(retired);
   });
   return [...wanted.keys()];
 }
@@ -459,6 +470,29 @@ async function storeResolutions(results: readonly ResolveResult[]) {
 
   if (updates.length > 0) await db.placeRef.bulkPut(updates);
   return count;
+}
+
+/**
+ * Take a pick back.
+ *
+ * The undo for choosePlace, which had none: a pick is "manual", the one state
+ * no lookup may overrule, so a mis-click on the wrong Springfield stayed
+ * published until somebody edited the database. Back to unresolved — the next
+ * lookup asks again and offers the choice again. The row is shared, so this
+ * takes the pick back for every client that serves the place, exactly as the
+ * pick itself was made for all of them.
+ */
+export async function resetPlace(id: string): Promise<void> {
+  const row = await db.placeRef.get(id);
+  if (!row || row.resolution !== "manual") return;
+  await db.placeRef.put({
+    id: row.id,
+    name: row.name,
+    region: row.region,
+    country: row.country,
+    resolution: "unresolved",
+    updatedAt: Date.now(),
+  });
 }
 
 /** The operator picking one of several candidates. Becomes "manual", so no

@@ -74,7 +74,16 @@ function meaningful(s: string, max = 60): boolean {
  * coating. A price nobody marked as money is not a price this will publish.
  */
 export function parseNamedPrices(text: string): ParsedTier[] | undefined {
-  const re = /[$£€]\s?[\d,]+(?:\.\d{2})?/g;
+  // Ends on a digit, so the comma after "$400," is punctuation rather than
+  // part of the price; takes any decimals and a "k", so "$1.5k" is fifteen
+  // hundred rather than "$1" with ".5k, Premium" as the next tier's name.
+  const re = /[$£€]\s?[\d,]*\d(?:\.\d+)?(?:\s?k\b)?/gi;
+  // The far end of a range written straight after a price, marked or not.
+  const rangeEnd = /^\s*(?:-|–|—|to)\s*[$£€]?\s?[\d,]*\d(?:\.\d+)?(?:\s?k\b)?/i;
+  // A floor or a ceiling the client put in front of the price.
+  const qualifier = /\s*\b(from|starting at|starts at|as low as|up to)$/i;
+  const trimName = (s: string) => tidy(s.replace(/^[\s,;/|+&\-–—]+/, "").replace(/[\s:.\-–—]+$/, ""));
+
   const hits = [...text.matchAll(re)];
   if (hits.length === 0) return undefined;
 
@@ -82,13 +91,31 @@ export function parseNamedPrices(text: string): ParsedTier[] | undefined {
   let from = 0;
   for (const h of hits) {
     const at = h.index ?? 0;
+    // Already read, as the far end of the range before it.
+    if (at < from) continue;
+    // "$500-$800" is ONE price. Read as two, the first became the tier's price
+    // and the ceiling was silently thrown away — "a range stays a range", the
+    // rule the price reader already keeps.
+    const tail = rangeEnd.exec(text.slice(at + h[0].length))?.[0] ?? "";
+    let price = (h[0] + tail).replace(/\s+/g, "");
     // The name is the run of text since the last price ended. Trailing
     // separators and leading connectives come off; everything else — brackets,
     // commas, ampersands — is part of what the client called it.
-    const name = tidy(text.slice(from, at).replace(/[\s:.\-–—]+$/, ""));
-    from = at + h[0].length;
-    if (!meaningful(name, 90)) continue;
-    out.push({ name, price: h[0].replace(/\s+/g, "") });
+    let name = trimName(text.slice(from, at));
+    from = at + h[0].length + tail.length;
+    // "Standard starting at $400" is a floor on Standard, not a tier called
+    // "Standard starting at" with an exact price of $400.
+    const q = qualifier.exec(name);
+    if (q) {
+      name = trimName(name.slice(0, q.index));
+      price = `${q[1].toLowerCase()} ${price}`;
+    }
+    // A price with no name before it, or a name that starts inside a number,
+    // means the answer is not "<name> <price>" throughout — "$600 Standard,
+    // $900 Deluxe" would pair Standard with $900. Every parser here refuses
+    // rather than returning part of an answer.
+    if (!meaningful(name, 90) || /^[.)\]%]/.test(name)) return undefined;
+    out.push({ name, price });
   }
   if (out.length === 0) return undefined;
   const names = new Set(out.map((t) => t.name.toLowerCase()));

@@ -32,10 +32,11 @@ import {
   type CrawlSummary,
 } from "@/lib/schema/sitePages";
 import { PAGE_KIND_LABEL, type PageKind } from "@/lib/schema/pageKinds";
-import { resolveProjectPlaces, choosePlace, placesForProject, notePlaces, type PlaceRef } from "@/lib/schema/places";
+import { resolveProjectPlaces, choosePlace, resetPlace, placesForProject, notePlaces, type PlaceRef } from "@/lib/schema/places";
 import { MapPin, ShieldCheck } from "lucide-react";
 import { auditLiveSchema, type AuditReport } from "@/lib/schema/liveAudit";
 import { GeneratePanel } from "@/views/schema/GeneratePanel";
+import { safeHref } from "@/lib/safeHref";
 
 const fmtInt = (n: number) => n.toLocaleString();
 
@@ -57,7 +58,18 @@ export function Schema() {
   const [site, setSite] = React.useState(saved);
   React.useEffect(() => setSite(saved), [saved]);
 
-  const [busy, setBusy] = React.useState(false);
+  // WHICH client a running job belongs to, not merely whether one is running.
+  // A crawl, lookup or audit takes seconds to minutes and this view stays
+  // mounted across a client switch, so a job for A used to finish on B's
+  // screen: A's sitemap report, note and live-audit table painted under B's
+  // name, with B's buttons disabled behind A's progress bar until it did.
+  const [busyFor, setBusyFor] = React.useState<string | null>(null);
+  const busy = busyFor !== null && busyFor === projectId;
+  const showing = React.useRef(projectId);
+  React.useEffect(() => { showing.current = projectId; }, [projectId]);
+  /** Is this job's client still the one on screen? */
+  const live = (pid: string) => showing.current === pid;
+  const done = (pid: string) => setBusyFor((b) => (b === pid ? null : b));
   const [pct, setPct] = React.useState(0);
   const [note, setNote] = React.useState("");
   const [summary, setSummary] = React.useState<CrawlSummary | null>(null);
@@ -101,41 +113,45 @@ export function Schema() {
 
   async function run() {
     if (!projectId || busy) return;
-    setBusy(true);
+    const pid = projectId;
+    setBusyFor(pid);
     setNote("");
     setPct(0);
     setSummary(null);
     try {
-      const res = await crawlSite(projectId, site, (p, m) => {
+      const res = await crawlSite(pid, site, (p, m) => {
+        if (!live(pid)) return;
         setPct(p);
         setNote(m);
       });
-      setSummary(res);
-      setNote(
-        res.error
-          ? res.error
-          : `Found ${fmtInt(res.found)} page${res.found === 1 ? "" : "s"}.` +
-              (res.offSite > 0 ? ` ${fmtInt(res.offSite)} URL(s) pointed off this site and were skipped.` : "") +
-              (res.truncated ? " Stopped at the cap — there may be more." : ""),
-      );
-      // Re-read rather than write back the record captured when the run began.
-      // Dexie's update replaces the whole `business` value, and a crawl takes
-      // seconds to minutes — anything edited on the Client tab meanwhile would
-      // be silently reverted by this write.
-      const typed = site.trim();
+      if (live(pid)) {
+        setSummary(res);
+        setNote(
+          res.error
+            ? res.error
+            : `Found ${fmtInt(res.found)} page${res.found === 1 ? "" : "s"}.` +
+                (res.offSite > 0 ? ` ${fmtInt(res.offSite)} URL(s) pointed off this site and were skipped.` : "") +
+                (res.truncated ? " Stopped at the cap — there may be more." : ""),
+        );
+      }
+      // Written back only when the crawl WORKED — the header's promise. A
+      // mistyped address that found nothing used to replace the correct one
+      // on the client record anyway.
+      //
       // Re-read, never write back the snapshot captured when the run started.
       // Dexie's update replaces the whole `business` value rather than merging
       // its leaves, and a crawl runs for seconds to minutes — so anything edited
       // on the Client tab meanwhile was being silently reverted by this write.
-      const current = await db.project.get(projectId);
-      if (typed && typed !== current?.business?.website) {
-        await db.project.update(projectId, { business: { ...(current?.business ?? {}), website: typed } });
+      const typed = site.trim();
+      const current = await db.project.get(pid);
+      if (!res.error && res.found > 0 && typed && typed !== current?.business?.website) {
+        await db.project.update(pid, { business: { ...(current?.business ?? {}), website: typed } });
       }
     } catch (e) {
-      setNote(e instanceof Error ? e.message : String(e));
+      if (live(pid)) setNote(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy(false);
-      setPct(0);
+      done(pid);
+      if (live(pid)) setPct(0);
     }
   }
 
@@ -166,20 +182,25 @@ export function Schema() {
 
   async function resolvePlaces() {
     if (!projectId || busy) return;
-    setBusy(true);
+    const pid = projectId;
+    setBusyFor(pid);
     setNote("");
     try {
-      const r = await resolveProjectPlaces(projectId, (p, m) => { setPct(p); setNote(m); });
-      setNote(
-        r.asked === 0
-          ? "Nothing to look up — add service areas on the Client tab, or classify some location pages."
-          : `${r.resolved} resolved · ${r.ambiguous} need a choice · ${r.none} not found${r.failed ? ` · ${r.failed} failed` : ""}.`,
-      );
+      const r = await resolveProjectPlaces(pid, (p, m) => { if (live(pid)) { setPct(p); setNote(m); } });
+      // Service areas are the project's Enrichment rules, not a Client tab
+      // field — the note used to send the operator to a box that is not there.
+      if (live(pid)) {
+        setNote(
+          r.asked === 0
+            ? "Nothing to look up — add service-area cities under Enrichment rules on the project menu, or classify some location pages."
+            : `${r.resolved} resolved · ${r.ambiguous} need a choice · ${r.none} not found${r.failed ? ` · ${r.failed} failed` : ""}.`,
+        );
+      }
     } catch (e) {
-      setNote(String((e as Error)?.message || e));
+      if (live(pid)) setNote(String((e as Error)?.message || e));
     } finally {
-      setBusy(false);
-      setPct(0);
+      done(pid);
+      if (live(pid)) setPct(0);
     }
   }
 
@@ -188,28 +209,35 @@ export function Schema() {
 
   async function auditLive() {
     if (!projectId || busy) return;
-    setBusy(true);
+    const pid = projectId;
+    setBusyFor(pid);
     setNote("");
     setReport(null);
     try {
       // The pages that earn money first. Two hundred blog posts can wait, and
       // scanning them all on a first look just makes the answer slower.
       const r = await auditLiveSchema(
-        projectId,
+        pid,
         { kinds: ["home", "service", "serviceshub", "location", "locindex", "about", "contact"], limit: 40 },
-        (p, m) => { setPct(p); setNote(m); },
+        (p, m) => { if (live(pid)) { setPct(p); setNote(m); } },
       );
-      setReport(r);
-      setNote(
-        r.scanned === 0
-          ? "No pages of those kinds yet — crawl the site and classify some first."
-          : `${r.clean} of ${r.scanned} page(s) publish schema with no errors.`,
-      );
+      if (live(pid)) {
+        setReport(r);
+        // A scan that stopped early says so FIRST: "12 of 12 clean" over a run
+        // that read 12 of 40 is a total failure dressed as a pass.
+        setNote(
+          r.scanned === 0
+            ? "No pages of those kinds yet — crawl the site and classify some first."
+            : r.partial
+              ? `${r.partial} ${r.clean} of the ${r.scanned} read publish schema with no errors.`
+              : `${r.clean} of ${r.scanned} page(s) publish schema with no errors.`,
+        );
+      }
     } catch (e) {
-      setNote(String((e as Error)?.message || e));
+      if (live(pid)) setNote(String((e as Error)?.message || e));
     } finally {
-      setBusy(false);
-      setPct(0);
+      done(pid);
+      if (live(pid)) setPct(0);
     }
   }
 
@@ -403,15 +431,20 @@ export function Schema() {
                     <td className="px-3 py-1.5 text-xs text-muted-foreground">{fmtLastmod(p.lastmod)}</td>
                     <td className="px-3 py-1.5 text-xs text-muted-foreground">{shortSitemap(p.sitemap)}</td>
                     <td className="px-1 py-1.5">
-                      <a
-                        href={p.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        title={p.url}
-                        className="text-muted-foreground hover:text-foreground"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </a>
+                      {/* The URL came out of the client's sitemap, which
+                          anyone who controls that site writes. http(s) only:
+                          React renders a javascript: href as given. */}
+                      {safeHref(p.url) && (
+                        <a
+                          href={safeHref(p.url)}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={p.url}
+                          className="text-muted-foreground hover:text-foreground"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -448,7 +481,7 @@ function LiveAuditPanel({
         <h3 className="text-xs font-semibold">Schema on the live site</h3>
         <span className="text-xs text-muted-foreground">
           {report
-            ? `${report.clean} of ${report.scanned} clean · ${report.withSchema} publish any schema at all`
+            ? `${report.clean} of ${report.scanned} clean · ${report.withSchema} publish any schema at all${report.partial ? " · INCOMPLETE" : ""}`
             : "Reads the markup these pages already publish and grades it."}
         </span>
         <span className="flex-1" />
@@ -456,6 +489,14 @@ function LiveAuditPanel({
           <ShieldCheck className="h-3.5 w-3.5" /> Check live schema
         </Button>
       </div>
+
+      {/* Above the grades, because every grade below is about a subset. */}
+      {report?.partial && (
+        <p className="flex items-start gap-1.5 border-b bg-amber-500/10 px-3 py-1.5 text-xs text-amber-700 dark:text-amber-400">
+          <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+          {report.partial}
+        </p>
+      )}
 
       {report && report.byCode.length > 0 && (
         <div className="divide-y border-b">
@@ -593,6 +634,21 @@ function PlacesPanel({
             >
               {p.name}
               {p.region ? <span className="opacity-60">{p.region}</span> : null}
+              {/* A pick is the one answer no lookup overrules, so it needs
+                  an undo of its own — without one a mis-click was permanent. */}
+              {p.resolution === "manual" && (
+                <button
+                  className="ml-0.5 opacity-60 hover:opacity-100"
+                  title="Undo this pick — the place is looked up again and offered as a choice again"
+                  onClick={() => {
+                    if (window.confirm(`Undo the pick for ${p.name}? Every client that serves it will need it chosen again.`)) {
+                      void resetPlace(p.id);
+                    }
+                  }}
+                >
+                  ×
+                </button>
+              )}
             </span>
           ))}
         </div>

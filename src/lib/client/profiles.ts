@@ -147,6 +147,24 @@ export async function upsertProfile(entry: ProfileEntry): Promise<void> {
   await db.profileEntry.put({ ...entry, updatedAt: Date.now() });
 }
 
+/**
+ * Add a platform the list does not have yet. Create-only, and says whether it
+ * did.
+ *
+ * The "+ add" row used upsertProfile, and a name that slugs to one already in
+ * the list — "instagram " beside the seeded "Instagram" — REPLACED that row
+ * with a blank one: its URL, its live status and its tick gone, and with them
+ * the profile's place in the business's sameAs. The read and the write share
+ * one transaction because together they are the check.
+ */
+export async function addProfile(entry: ProfileEntry): Promise<boolean> {
+  return db.transaction("rw", db.profileEntry, async () => {
+    if (await db.profileEntry.get(entry.id)) return false;
+    await db.profileEntry.add({ ...entry, updatedAt: Date.now() });
+    return true;
+  });
+}
+
 export async function deleteProfile(id: string): Promise<void> {
   await db.profileEntry.delete(id);
 }

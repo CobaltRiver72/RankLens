@@ -115,7 +115,13 @@ export type UnmatchedReason =
   /** More than one project matches, so choosing would be a coin toss. */
   | "ambiguous"
   /** An earlier client in the same file already claimed this project. */
-  | "project-taken";
+  | "project-taken"
+  /**
+   * The project matched, but it already holds answers filed under a DIFFERENT
+   * slug. Writing would delete them, so it is not done on a name match: the
+   * operator attaches by hand, which asks twice and says whose answers go.
+   */
+  | "project-held";
 
 export interface IntakeImportOutcome {
   matched: {
@@ -137,6 +143,10 @@ export interface IntakeImportOutcome {
     reason: UnmatchedReason;
     /** For "ambiguous": the projects that matched, so the operator can see why. */
     candidates?: string[];
+    /** For "project-held": the project it matched, so the attach card can
+     *  start on it, and the slug whose answers are filed there now. */
+    projectId?: string;
+    heldBy?: string;
     client: IntakeImportClient;
   }[];
   totalAnswers: number;

@@ -77,10 +77,27 @@ export async function upsertService(s: ServicePage): Promise<void> {
   await db.servicePage.put({ ...s, urlKey: keys?.urlKey, updatedAt: Date.now() });
 }
 
+/**
+ * Add a service by name, or find it if it is already here.
+ *
+ * The id is derived from the name the service was CREATED with, and renaming
+ * keeps it — so "Ceramic Coating" renamed to "Tint" still holds the id
+ * `…|ceramic-coating`. Returning whatever held that id handed the renamed
+ * service back as if it were a new "Ceramic Coating": the Add button opened
+ * the wrong card, and the intake fill wrote coating tiers over the tint
+ * service's own. An id held by a service with a DIFFERENT name is taken, and
+ * the new one gets the next free id instead.
+ */
 export async function addService(projectId: string, name: string): Promise<string> {
-  const id = serviceId(projectId, name);
-  const existing = await db.servicePage.get(id);
-  if (existing) return id;
+  const base = serviceId(projectId, name);
+  const same = (s: ServicePage) => s.name.trim().toLowerCase() === name.trim().toLowerCase();
+  let id = base;
+  for (let n = 2; ; n++) {
+    const existing = await db.servicePage.get(id);
+    if (!existing) break;
+    if (same(existing)) return id;
+    id = `${base}--${n}`;
+  }
   const now = Date.now();
   await db.servicePage.put({ id, projectId, name: name.trim(), createdAt: now, updatedAt: now });
   return id;
@@ -127,8 +144,11 @@ export async function createServicesFromPages(
     if (!proposed) { skipped++; continue; }
     const id = serviceId(projectId, proposed);
     // Two pages can propose the same name; the second keeps its own identity
-    // rather than overwriting the first.
-    const unique = usedIds.has(id) ? `${id}--${p.urlKey.slice(-12)}` : id;
+    // rather than overwriting the first. A THIRD page ending in the same twelve
+    // characters — /ppf/window-tinting/, /tint/window-tinting/, … — collided
+    // with the second, and the whole bulkAdd threw with nothing on screen.
+    let unique = usedIds.has(id) ? `${id}--${p.urlKey.slice(-12)}` : id;
+    for (let n = 2; usedIds.has(unique); n++) unique = `${id}--${p.urlKey.slice(-12)}-${n}`;
     usedIds.add(unique);
     rows.push({
       id: unique,

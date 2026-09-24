@@ -31,7 +31,7 @@
 // ---------------------------------------------------------------------------
 
 import { db } from "@/lib/db";
-import type { BusinessFacts, OwnerIdentity, DayHours } from "@/lib/client/types";
+import { WEEKDAYS, type BusinessFacts, type OwnerIdentity, type DayHours } from "@/lib/client/types";
 import type { SitePage } from "@/lib/schema/sitePages";
 import type { ServicePage } from "@/lib/client/services";
 import type { PlaceRef } from "@/lib/schema/places";
@@ -39,7 +39,7 @@ import type { Brand } from "@/lib/schema/brands";
 import { placeSchemaId, placeSameAs, placeIdOf, placesForProject, expandRegion } from "@/lib/schema/places";
 import { brandId, brandSameAs } from "@/lib/schema/brands";
 import { conceptFor, conceptThing } from "@/lib/schema/concepts";
-import { parsePrice, offerFields } from "@/lib/schema/price";
+import { parsePrice, offerFields, currencyForCountry } from "@/lib/schema/price";
 import { validateSite, summarize, type Finding } from "@/lib/schema/validate";
 import { keysForUrl } from "@/lib/backlinks/canonical";
 import type { PageKind } from "@/lib/schema/pageKinds";
@@ -80,6 +80,47 @@ export interface GenerateResult {
   findings: Finding[];
   /** Facts that would improve the output, named so they can be filled in. */
   gaps: string[];
+}
+
+/**
+ * A block as the text that goes on the client's site. The ONE serializer for
+ * everything that leaves this app as markup — the copy button, the download
+ * and the preview — so what is checked on screen is byte for byte what ships.
+ *
+ * The operator pastes this inside `<script type="application/ld+json">`, and
+ * the HTML parser does not know it is holding JSON: a `</script` in any value
+ * — a description, a service name, a county label that came back from
+ * Wikidata, which anyone can edit — ends the element there and runs the rest
+ * as the client's page. JSON.stringify escapes none of it. `<`, `>` and `&`
+ * written as \u escapes are the same JSON to every parser and inert to the
+ * HTML one; U+2028 and U+2029 go too, for the consumers that read the block
+ * as JavaScript. Only string contents can hold any of these, so the escape can
+ * never land in the JSON's own syntax.
+ */
+export function blockJson(node: unknown): string {
+  return JSON.stringify(node, null, 2).replace(
+    /[<>&\u2028\u2029]/g,
+    (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"),
+  );
+}
+
+/**
+ * A coordinate pair worth publishing, or nothing.
+ *
+ * NaN is what Number() makes of a pasted "32.93, -97.25", and JSON.stringify
+ * writes NaN as null — so a business's location was emitted as `"latitude":
+ * null`, and the validator had no rule to see it.
+ */
+function coords(lat?: number, lng?: number): { latitude: number; longitude: number } | undefined {
+  if (typeof lat !== "number" || typeof lng !== "number") return undefined;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return undefined;
+  return { latitude: lat, longitude: lng };
+}
+
+/** An array field as an array. A records file could put a string here, and a
+ *  string iterates as its characters: alternateName came out as ["S","h","o"…]. */
+function list<T>(v: readonly T[] | undefined): readonly T[] {
+  return Array.isArray(v) ? v : [];
 }
 
 // --- small helpers -----------------------------------------------------------
@@ -189,8 +230,12 @@ function businessType(facts: BusinessFacts): string | undefined {
  * emitted; a day marked closed is emitted as closed, which is a real fact
  * somebody entered.
  */
-function openingHours(hours?: DayHours[]): Node[] {
-  if (!hours?.length) return [];
+/** A time the way the hours editor writes one, and schema.org reads one. */
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
+
+function openingHours(hours: DayHours[] | undefined, gaps: Set<string>): Node[] {
+  const rows = list(hours);
+  if (!rows.length) return [];
 
   // Days sharing the same hours are grouped into one specification with a
   // dayOfWeek ARRAY, which Google documents and which turns seven near-identical
@@ -198,15 +243,21 @@ function openingHours(hours?: DayHours[]): Node[] {
   // sees their week the way they wrote it.
   const out: Node[] = [];
   const byHours = new Map<string, { days: string[]; opens: string; closes: string }>();
-  for (const h of hours) {
-    if (!h?.day) continue;
+  let unreadable = 0;
+  for (const h of rows) {
+    // A day this app can name and times it can read. The editor only writes
+    // those, but a record can arrive from a file — "mon", "9am" — and a day
+    // or a time nobody can read is not one to publish by guessing at it.
+    const dayName = typeof h?.day === "string" ? WEEKDAYS.find((d) => d.toLowerCase() === h.day.trim().toLowerCase()) : undefined;
+    if (!dayName) { unreadable++; continue; }
     // A closed day is opens and closes both 00:00, which is what Google
     // documents for it — explicitly shut, rather than absent and ambiguous.
     const opens = h.closed ? "00:00" : h.opens;
     const closes = h.closed ? "00:00" : h.closes;
     if (!opens || !closes) continue;
+    if (!HHMM.test(opens) || !HHMM.test(closes)) { unreadable++; continue; }
     const key = `${opens}-${closes}`;
-    const day = `https://schema.org/${h.day[0].toUpperCase()}${h.day.slice(1).toLowerCase()}`;
+    const day = `https://schema.org/${dayName}`;
     const g = byHours.get(key);
     if (g) {
       if (!g.days.includes(day)) g.days.push(day);
@@ -221,6 +272,9 @@ function openingHours(hours?: DayHours[]): Node[] {
       opens: g.opens,
       closes: g.closes,
     });
+  }
+  if (unreadable > 0) {
+    gaps.add(`${unreadable} opening-hours row(s) name a day or a time in a form that cannot be read, and were left out. Re-enter them on the Client tab.`);
   }
   return out;
 }
@@ -247,6 +301,14 @@ function sameAsFor(profiles: readonly { status: string; profileUrl?: string }[])
     (u) => u.toLowerCase(),
   );
 }
+
+/** A recorded role as a job title. "other" says nothing, so it gets none. */
+const ROLE_TITLE: Record<NonNullable<OwnerIdentity["role"]>, string | undefined> = {
+  owner: "Owner",
+  founder: "Founder",
+  ceo: "CEO",
+  other: undefined,
+};
 
 /**
  * The owner, emitted only when there is something to corroborate them with.
@@ -278,20 +340,20 @@ function personNode(
     // givenName/familyName are what a knowledge graph matches a person on.
     givenName: owner.firstName,
     familyName: owner.lastName,
-    jobTitle: owner.roleLabel || (owner.role && owner.role !== "other" ? owner.role : undefined),
+    // Written as a title, because for an owner it is now the ONLY place the
+    // markup says so (see ownerRelation) and "owner" in lower case reads as
+    // the enum value it is.
+    jobTitle: owner.roleLabel || (owner.role ? ROLE_TITLE[owner.role] : undefined),
     description: owner.bio,
     disambiguatingDescription: owner.disambiguatingDescription,
     image: owner.imageUrl,
     sameAs: sameAs.length ? sameAs : undefined,
-    // Both directions of the link. The business already names its owner; saying
-    // so from this side too is what lets either node be read on its own.
+    // The link from this side, so the Person can be read on its own.
     worksFor: { "@id": businessId },
-    // `owns` ONLY when the record says owner. It used to be unconditional, so
-    // a person recorded as "ceo" — or as nothing at all, which is the default
-    // — was published as owning the business. A CEO is frequently not an
-    // owner and a person whose role nobody wrote down is certainly not one.
-    // ABSENT BEATS INVENTED applies to relationships too.
-    owns: owner.role === "owner" ? { "@id": businessId } : undefined,
+    // No `owns`, whatever the role. It used to be emitted for an owner, but
+    // schema.org's `owns` takes an OwnershipInfo or a Product — a thing
+    // bought — and a business is neither, so it said nothing any consumer
+    // defines. The ownership is still stated, in words, by jobTitle.
     hasOccupation: owner.occupation ? { "@type": "Occupation", name: owner.occupation } : undefined,
     // gender is deliberately absent. It is recorded as a private note about a
     // named third party and is not this app's to publish.
@@ -319,13 +381,20 @@ interface Ctx {
  * Returns a property to spread, so "no property" is expressible. The previous
  * shape was `[role === "founder" ? "founder" : "owner"]`, which meant every
  * role that was not "founder" — including undefined — asserted ownership.
+ *
+ * ONLY A FOUNDER GETS ONE. An owner used to publish `owner`, which is not a
+ * property schema.org defines on Organization or anything below it, so every
+ * page asserted a relationship no consumer reads. The nearest real property is
+ * `founder`, and it is not the same claim: plenty of owners bought the shop
+ * somebody else started. So an owner is introduced as a Person whose jobTitle
+ * says so, and the business names no relationship it cannot state truthfully.
  */
 function ownerRelation(ctx: Ctx): Node {
   if (!ctx.ownerNode) return {};
   const ref = { "@id": ctx.ownerId };
   switch (ctx.owner?.role) {
     case "owner":
-      return { owner: ref };
+      return {};
     case "founder":
       return { founder: ref };
     default:
@@ -357,11 +426,17 @@ function businessNode(
   const address = postalAddress(f);
   const type = businessType(f);
 
+  const at = coords(f.latitude, f.longitude);
+  const strings = (v: readonly unknown[]) => v.filter((s): s is string => typeof s === "string" && !!s.trim());
+
   if (!address) ctx.gaps.add("No address — emitted as Organization, which cannot win a Local Business result.");
   if (!type) ctx.gaps.add("Business type not set — the markup cannot say what kind of business this is.");
   if (!f.telephone) ctx.gaps.add("No phone number.");
-  if (!f.hours?.length) ctx.gaps.add("No opening hours recorded — none will be published.");
-  if (!f.logoUrl && !f.imageUrls?.length) ctx.gaps.add("No logo or photo.");
+  if (!list(f.hours).length) ctx.gaps.add("No opening hours recorded — none will be published.");
+  if (!f.logoUrl && !list(f.imageUrls).length) ctx.gaps.add("No logo or photo.");
+  if ((f.latitude !== undefined || f.longitude !== undefined) && !at) {
+    ctx.gaps.add("The recorded coordinates are not a readable latitude and longitude, so no location is published. Re-enter them on the Client tab.");
+  }
 
   return clean({
     // Without an address this is NOT a LocalBusiness. Google requires one, and
@@ -372,7 +447,7 @@ function businessNode(
     "@id": ctx.businessId,
     name: ctx.businessName,
     legalName: f.legalName,
-    alternateName: set(f.alternateNames ?? [], (s) => s.trim().toLowerCase()),
+    alternateName: set(strings(list(f.alternateNames)), (s) => s.trim().toLowerCase()),
     description: f.description,
     disambiguatingDescription: f.disambiguatingDescription,
     url: ctx.origin + "/",
@@ -383,7 +458,7 @@ function businessNode(
     // them off it is markup schema.org does not define.
     priceRange: address ? f.priceRange : undefined,
     logo: f.logoUrl,
-    image: set(f.imageUrls ?? [], (s) => s.toLowerCase()),
+    image: set(strings(list(f.imageUrls)), (s) => s.toLowerCase()),
     // Organization properties, so unlike priceRange they are correct with or
     // without an address. Both come from the client's own mouth by way of the
     // intake record; nothing derives them and nothing else in the toolchain
@@ -391,12 +466,9 @@ function businessNode(
     foundingDate: f.foundingDate,
     numberOfEmployees: employeeCount(f),
     address,
-    geo:
-      address && f.latitude !== undefined && f.longitude !== undefined
-        ? { "@type": "GeoCoordinates", latitude: f.latitude, longitude: f.longitude }
-        : undefined,
+    geo: address && at ? { "@type": "GeoCoordinates", ...at } : undefined,
     hasMap: address ? f.hasMap : undefined,
-    openingHoursSpecification: address ? openingHours(f.hours) : [],
+    openingHoursSpecification: address ? openingHours(f.hours, ctx.gaps) : [],
     sameAs: sameAs.length ? sameAs : undefined,
     // Expertise that is NOT already a sellable service — the brands they are
     // certified in. The old generator filled this with a verbatim copy of the
@@ -404,10 +476,10 @@ function businessNode(
     knowsAbout: knowsAbout.length ? knowsAbout : undefined,
     areaServed: areaServed.length ? areaServed : undefined,
     hasOfferCatalog,
-    // The mirror of `owns` above, and the same rule. Only two roles justify a
-    // relationship property here; "ceo", "other" and — the common case —
-    // nothing recorded at all justify none, and the person is still present on
-    // the page as a Person with a jobTitle.
+    // Only a founder justifies a relationship property here — see
+    // ownerRelation for why an owner no longer does. Every other role, and the
+    // common case of nothing recorded, justifies none, and the person is still
+    // present on the page as a Person with a jobTitle.
     ...ownerRelation(ctx),
   });
 }
@@ -435,6 +507,7 @@ function employeeCount(f: BusinessFacts): Node | undefined {
 
 /** A resolved place, as a node. Unresolved places never reach here. */
 function placeNode(p: PlaceRef): Node {
+  const at = coords(p.latitude, p.longitude);
   return clean({
     "@type": "City",
     "@id": placeSchemaId(p),
@@ -447,10 +520,7 @@ function placeNode(p: PlaceRef): Node {
       : p.region
         ? { "@type": "AdministrativeArea", name: p.region }
         : undefined,
-    geo:
-      p.latitude !== undefined && p.longitude !== undefined
-        ? { "@type": "GeoCoordinates", latitude: p.latitude, longitude: p.longitude }
-        : undefined,
+    geo: at ? { "@type": "GeoCoordinates", ...at } : undefined,
     sameAs: placeSameAs(p),
   });
 }
@@ -547,10 +617,12 @@ function breadcrumb(ctx: Ctx, url: string, name: string): Node | undefined {
  * legitimate way to say "we do this, the price is not fixed". Without it a
  * priceless tier emits an error and blocks the whole download.
  */
-function offersFor(svc: ServicePage, serviceId: string): Node[] {
+function offersFor(svc: ServicePage, serviceId: string, currency: string): Node[] {
   const out: Node[] = [];
-  for (const t of svc.tiers ?? []) {
-    const parsed = parsePrice(t.price ?? "");
+  for (const t of list(svc.tiers)) {
+    // In the business's own currency. A Canadian shop's "$500" is Canadian
+    // dollars, and every Offer used to say USD.
+    const parsed = parsePrice(t?.price ?? "", currency);
     const fields = offerFields(parsed);
     const name = t.name?.trim() || undefined;
     const description = t.warranty?.trim() ? `Warranty: ${t.warranty.trim()}` : undefined;
@@ -605,7 +677,11 @@ export async function generateForProject(projectId: string): Promise<GenerateRes
     return empty("NO_SITE_URL", "This client has no website recorded. Set it on the Client tab — nothing can be generated without knowing where it goes.");
   }
 
-  const businessName = (facts.gmbName || facts.legalName || project?.name || "").trim();
+  // The business's names and nothing else. `project.name` used to be the last
+  // resort, and it is the label the operator gave this client INSIDE the app —
+  // "TintProsWA" — which was emitted as the business's public name on every
+  // page while the refusal below could never fire.
+  const businessName = (facts.gmbName || facts.legalName || "").trim();
   if (!businessName) {
     return empty("NO_BUSINESS_NAME", "This client has no business name. Set the GMB name on the Client tab.");
   }
@@ -671,10 +747,11 @@ export async function generateForProject(projectId: string): Promise<GenerateRes
   // KNOWN to work, and how far they are WILLING to travel — so both belong when
   // both are recorded. Only emitted with a midpoint, since a circle with no
   // centre is not a claim about anywhere.
-  if (facts.serviceRadiusM && facts.latitude !== undefined && facts.longitude !== undefined) {
+  const midpoint = coords(facts.latitude, facts.longitude);
+  if (typeof facts.serviceRadiusM === "number" && Number.isFinite(facts.serviceRadiusM) && facts.serviceRadiusM > 0 && midpoint) {
     areaNodes.push({
       "@type": "GeoCircle",
-      geoMidpoint: { "@type": "GeoCoordinates", latitude: facts.latitude, longitude: facts.longitude },
+      geoMidpoint: { "@type": "GeoCoordinates", ...midpoint },
       geoRadius: facts.serviceRadiusM,
     });
   }
@@ -697,7 +774,7 @@ export async function generateForProject(projectId: string): Promise<GenerateRes
     seenConcept.add(c.qid);
     knowsAbout.push(conceptThing(c));
   }
-  for (const name of set(services.flatMap((s) => s.brands ?? []), (b) => brandId(b))) {
+  for (const name of set(services.flatMap((s) => list(s.brands)), (b) => brandId(b))) {
     const b = allBrands.find((x) => x.id === brandId(name));
     knowsAbout.push(clean({ "@type": "Brand", name: b?.name ?? name, url: b?.url, sameAs: b ? brandSameAs(b) : undefined }));
   }
@@ -883,8 +960,8 @@ function blockFor(
       }
       const crumb = breadcrumb(ctx, url, svc?.name ?? "Service");
       if (svc) {
-        const offers = offersFor(svc, `${url}#service`);
-        const brands = set(svc.brands ?? [], (b) => brandId(b))
+        const offers = offersFor(svc, `${url}#service`, currencyForCountry(ctx.facts.addressCountry));
+        const brands = set(list(svc.brands), (b) => brandId(b))
           .map((b) => ctx.brands.get(brandId(b)))
           .filter((b): b is Brand => !!b);
         graph.push(
@@ -1120,14 +1197,15 @@ function blockFor(
   // The owner, wherever the business names them.
   //
   // The third time this file has had to learn the same lesson, and the one
-  // that survived the other two. businessNode carries `owner`/`founder` as an
-  // @id and the business node goes on EVERY page — so every service page,
-  // location page, contact page and blog post asserted an owner and never
-  // said who. By this file's own argument that assertion carries nothing: a
-  // script block is an independent document with no cross-document @id
-  // resolution, which is exactly why the business stopped being defined once
-  // and referenced 55 times, and why every city is described on each page
-  // that claims it. The Person was left behind both times.
+  // that survived the other two. businessNode carries `founder` as an @id
+  // (and once carried `owner`) and the business node goes on EVERY page — so
+  // every service page, location page, contact page and blog post asserted a
+  // person and never said who. By this file's own argument that assertion
+  // carries nothing: a script block is an independent document with no
+  // cross-document @id resolution, which is exactly why the business stopped
+  // being defined once and referenced 55 times, and why every city is
+  // described on each page that claims it. The Person was left behind both
+  // times.
   //
   // AFTER the unshift, deliberately. Written before it, this read a graph the
   // business node was not in yet, found no owner reference, and pushed
@@ -1142,7 +1220,7 @@ function blockFor(
   // record and the id. Drift, the actual defect, stays impossible.
   if (ctx.ownerNode && !graph.some((n) => n["@id"] === ctx.ownerId)) {
     const refsOwner = (v: unknown) => (v as { "@id"?: string } | undefined)?.["@id"] === ctx.ownerId;
-    if (graph.some((n) => refsOwner(n.owner) || refsOwner(n.founder) || refsOwner(n.mainEntity))) {
+    if (graph.some((n) => refsOwner(n.founder) || refsOwner(n.mainEntity))) {
       graph.push(ctx.ownerNode);
     }
   }

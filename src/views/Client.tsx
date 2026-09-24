@@ -28,6 +28,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { WEEKDAYS, type BusinessFacts, type BusinessKind, type OwnerIdentity } from "@/lib/client/types";
+import { changedKeys, mergeChanges, readCoordinate, readMiles, setDayHours } from "@/lib/client/form";
 import {
   PROFILE_OWNER_LABEL,
   PROFILE_STATUS_LABEL,
@@ -35,6 +36,7 @@ import {
   platformKeyOf,
   seedProfiles,
   upsertProfile,
+  addProfile,
   deleteProfile,
   PROFILE_SEED,
   type ProfileEntry,
@@ -65,6 +67,22 @@ const KINDS: { v: BusinessKind; label: string }[] = [
 
 type Tab = "business" | "owner" | "services" | "profiles" | "intake";
 
+/**
+ * An edit in progress, and what it is an edit OF.
+ *
+ * `pid` because this view stays mounted across a client switch: after "Leave
+ * without saving?" the old draft stayed on screen under the next client's
+ * name, and Save wrote client A's business and owner onto client B. `base`
+ * because Save writes only what the operator changed from it (mergeChanges),
+ * so anything else that landed while the form was open is kept.
+ */
+interface Draft {
+  pid: string;
+  base: { business: BusinessFacts; owner: OwnerIdentity };
+  business: BusinessFacts;
+  owner: OwnerIdentity;
+}
+
 export function Client() {
   const { projectId, registerNavGuard } = useAppState();
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
@@ -88,13 +106,29 @@ export function Client() {
    * it. A draft costs one explicit click and buys an answer to "did that
    * stick", plus something for the leave-guard below to protect.
    */
-  const [draft, setDraft] = React.useState<{ business: BusinessFacts; owner: OwnerIdentity } | null>(null);
+  const [draft, setDraft] = React.useState<Draft | null>(null);
   const saved = React.useMemo(
     () => ({ business: project?.business ?? {}, owner: project?.owner ?? {} }),
     [project?.business, project?.owner],
   );
-  const current = draft ?? saved;
-  const dirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(saved);
+  // A draft for another client is not this client's draft, whatever the state
+  // variable still holds.
+  const mine = draft && draft.pid === projectId ? draft : null;
+  // What is shown is what Save will write: the record as it is now, with the
+  // operator's own changes on top.
+  const current = React.useMemo(
+    () =>
+      mine
+        ? {
+            business: mergeChanges(saved.business, mine.base.business, mine.business),
+            owner: mergeChanges(saved.owner, mine.base.owner, mine.owner),
+          }
+        : saved,
+    [mine, saved],
+  );
+  const dirty =
+    !!mine &&
+    (changedKeys(mine.base.business, mine.business).length > 0 || changedKeys(mine.base.owner, mine.owner).length > 0);
   const [justSaved, setJustSaved] = React.useState(false);
   /**
    * Bumped whenever the draft is thrown away, and used to key the forms.
@@ -110,17 +144,47 @@ export function Client() {
     setFormKey((n) => n + 1);
   }, []);
 
+  // The draft this edit continues, or a new one started from the record as
+  // shown — never one left over from another client.
+  const startFrom = (d: Draft | null): Draft | null =>
+    d && d.pid === project?.id
+      ? d
+      : project
+        ? { pid: project.id, base: saved, business: saved.business, owner: saved.owner }
+        : null;
   const editBusiness = (patch: Partial<BusinessFacts>) =>
-    setDraft((d) => ({ business: { ...(d ?? saved).business, ...patch }, owner: (d ?? saved).owner }));
+    setDraft((d) => {
+      const cur = startFrom(d);
+      return cur && { ...cur, business: { ...cur.business, ...patch } };
+    });
   const editOwner = (patch: Partial<OwnerIdentity>) =>
-    setDraft((d) => ({ business: (d ?? saved).business, owner: { ...(d ?? saved).owner, ...patch } }));
+    setDraft((d) => {
+      const cur = startFrom(d);
+      return cur && { ...cur, owner: { ...cur.owner, ...patch } };
+    });
+
+  // Switching client IS leaving the form — the nav guard has already asked —
+  // so the draft goes, and the forms remount so their uncontrolled boxes stop
+  // showing the last client's text.
+  React.useEffect(() => {
+    setDraft(null);
+    setFormKey((n) => n + 1);
+  }, [projectId]);
 
   const save = React.useCallback(async () => {
-    if (!project || !draft) return;
-    await db.project.update(project.id, {
-      business: draft.business,
-      owner: draft.owner,
-      updatedAt: Date.now(),
+    if (!project || !draft || draft.pid !== project.id) return;
+    const d = draft;
+    // Only the fields the operator changed, laid onto a fresh read. Writing
+    // the draft whole put back the record as it was when editing began, over
+    // whatever else had landed since.
+    await db.transaction("rw", db.project, async () => {
+      const fresh = await db.project.get(d.pid);
+      if (!fresh) return;
+      await db.project.update(d.pid, {
+        business: mergeChanges(fresh.business ?? {}, d.base.business, d.business),
+        owner: mergeChanges(fresh.owner ?? {}, d.base.owner, d.owner),
+        updatedAt: Date.now(),
+      });
     });
     setDraft(null);
     setFormKey((n) => n + 1);
@@ -147,7 +211,10 @@ export function Client() {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty]);
 
-  if (!projectId || !project) return null;
+  // `project.id !== projectId` is the live query's previous answer, which it
+  // keeps returning until the new one arrives. Rendering it would put one
+  // client's record — editable — under another client's name for a frame.
+  if (!projectId || !project || project.id !== projectId) return null;
 
   const hasFacts = !!project.business && Object.keys(project.business).length > 0;
   const empty = !hasFacts && profiles.length === 0;
@@ -361,7 +428,9 @@ function ImportButton() {
             .map((u) =>
               u.reason === "ambiguous"
                 ? `${u.name}: NOT imported — ${u.candidates?.length ?? 0} clients match that name (${(u.candidates ?? []).join(", ")}). Pick one below.`
-                : `${u.name}: NOT imported — another client in this file already claimed that project. Pick a different one below.`,
+                : u.reason === "project-held"
+                  ? `${u.name}: NOT imported — ${u.candidates?.[0] ?? "that client"} already holds answers filed as ${u.heldBy}, and importing would delete them. Attach it below if these replace them.`
+                  : `${u.name}: NOT imported — another client in this file already claimed that project. Pick a different one below.`,
             ),
         ];
         setOrphans(r.unmatched.map((u, i) => ({ id: i, u })));
@@ -387,6 +456,10 @@ function ImportButton() {
       if (r.unmatched.length) bits.push(`no project for: ${r.unmatched.join(", ")}`);
       if (r.unmatched.length && r.projectsWithoutDomain.length)
         bits.push(`projects with no domain set: ${r.projectsWithoutDomain.join(", ")}`);
+      // Named in full, like the misses: a value refused for its shape is a
+      // field that still looks empty afterwards, and this is the only place
+      // that says why.
+      if (r.rejected.length) bits.push(`NOT written, wrong shape: ${r.rejected.join(", ")}`);
       setNote(bits.join(" · "));
       setText("");
     } catch (e) {
@@ -416,6 +489,9 @@ function ImportButton() {
           className="text-xs"
           onChange={(e) => {
             const f = e.target.files?.[0];
+            // Cleared, or choosing the same file again — the usual move after
+            // fixing it — fires no change event and imports nothing.
+            e.target.value = "";
             if (f) void f.text().then(run);
           }}
         />
@@ -456,7 +532,7 @@ function ImportButton() {
       </div>
       <p className="text-[11px] text-muted-foreground">
         {intakeFile
-          ? "Intake file. Matched by client name, not by domain, and an answer whose text has changed is REPLACED — your notes and ticks are kept."
+          ? "Intake file. Matched by client name, not by domain, and an answer whose text has changed is REPLACED — your note is kept, its tick is cleared because it was about the old words. A client already holding someone else's answers is not written until you attach it below."
           : "Records file. Matched by domain. Fills blanks only — anything already typed here wins."}
       </p>
     </div>
@@ -514,7 +590,10 @@ function AttachOrphan({
     return m;
   }, []);
 
-  const [pick, setPick] = React.useState("");
+  // A client held back because its project already holds other answers starts
+  // on THAT project, so the choice on screen is the one being asked about —
+  // and the replace confirmation below names whose answers would go.
+  const [pick, setPick] = React.useState(orphan.projectId ?? "");
   const [busy, setBusy] = React.useState(false);
   const [confirming, setConfirming] = React.useState(false);
 
@@ -542,7 +621,9 @@ function AttachOrphan({
       ? `matches ${orphan.candidates?.length ?? 0} clients at once (${(orphan.candidates ?? []).join(", ")}), so nothing was written`
       : orphan.reason === "project-taken"
         ? "resolves to a client another entry in this file already claimed, so nothing was written"
-        : "matched no client";
+        : orphan.reason === "project-held"
+          ? `matched ${orphan.candidates?.[0] ?? "a client"}, which already holds answers filed as ${orphan.heldBy}, so nothing was written`
+          : "matched no client";
 
   return (
     <div className="space-y-1 rounded-md border border-dashed bg-muted/30 px-2 py-1.5">
@@ -620,6 +701,7 @@ function TextField({
   label,
   value,
   onCommit,
+  accept,
   placeholder,
   hint,
   type,
@@ -627,20 +709,33 @@ function TextField({
   label: string;
   value: string | number | undefined;
   onCommit: (v: string) => void;
+  /** When given, text it rejects is not committed: the box goes back to the
+   *  stored value and says so, rather than storing something unreadable. */
+  accept?: (v: string) => boolean;
   placeholder?: string;
   hint?: string;
   type?: string;
 }) {
   const [draft, setDraft] = React.useState(value === undefined ? "" : String(value));
+  const [refused, setRefused] = React.useState(false);
   React.useEffect(() => setDraft(value === undefined ? "" : String(value)), [value]);
   return (
-    <Field label={label} hint={hint}>
+    <Field label={label} hint={refused ? `Not understood, so the previous value was kept. ${hint ?? ""}`.trim() : hint}>
       <Input
         type={type}
         value={draft}
         placeholder={placeholder}
         onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => onCommit(draft.trim())}
+        onBlur={() => {
+          const v = draft.trim();
+          if (accept && !accept(v)) {
+            setRefused(true);
+            setDraft(value === undefined ? "" : String(value));
+            return;
+          }
+          setRefused(false);
+          onCommit(v);
+        }}
       />
     </Field>
   );
@@ -691,9 +786,11 @@ function BusinessForm({ b, onPatch }: { b: BusinessFacts; onPatch: (p: Partial<B
       <TextField
         label="Service radius (miles)"
         value={b.serviceRadiusM ? String(Math.round(b.serviceRadiusM / 1609.344)) : ""}
+        // One number. "25-30" used to lose its dash and become 2,530 miles.
+        accept={(v) => readMiles(v).kind !== "unreadable"}
         onCommit={(v) => {
-          const miles = Number(String(v).replace(/[^\d.]/g, ""));
-          onPatch({ serviceRadiusM: Number.isFinite(miles) && miles > 0 ? Math.round(miles * 1609.344) : undefined });
+          const r = readMiles(v);
+          onPatch({ serviceRadiusM: r.kind === "metres" ? r.value : undefined });
         }}
         placeholder="23"
         hint="How far they will travel. Published alongside the named cities, not instead of them — where they are known to work and how far they will go are two different claims. Needs the coordinates set."
@@ -707,16 +804,29 @@ function BusinessForm({ b, onPatch }: { b: BusinessFacts; onPatch: (p: Partial<B
         <TextField label="State" value={b.addressRegion} onCommit={(v) => onPatch({ addressRegion: v || undefined })} />
         <TextField label="ZIP" value={b.postalCode} onCommit={(v) => onPatch({ postalCode: v || undefined })} />
         <TextField label="Country" value={b.addressCountry} onCommit={(v) => onPatch({ addressCountry: v || undefined })} placeholder="US" />
+        {/* Read, not Number()'d: a pasted "32.93, -97.25" was stored as NaN
+            and published as "latitude": null. The pair Google Maps copies
+            fills both boxes from either one. */}
         <TextField
           label="Latitude"
           value={b.latitude}
-          onCommit={(v) => onPatch({ latitude: v ? Number(v) : undefined })}
-          hint="5+ decimals"
+          accept={(v) => readCoordinate(v, 90).kind !== "unreadable"}
+          onCommit={(v) => {
+            const r = readCoordinate(v, 90);
+            if (r.kind === "pair") onPatch({ latitude: r.latitude, longitude: r.longitude });
+            else onPatch({ latitude: r.kind === "one" ? r.value : undefined });
+          }}
+          hint="5+ decimals, or paste the “lat, lng” pair Google Maps copies"
         />
         <TextField
           label="Longitude"
           value={b.longitude}
-          onCommit={(v) => onPatch({ longitude: v ? Number(v) : undefined })}
+          accept={(v) => readCoordinate(v, 180).kind !== "unreadable"}
+          onCommit={(v) => {
+            const r = readCoordinate(v, 180);
+            if (r.kind === "pair") onPatch({ latitude: r.latitude, longitude: r.longitude });
+            else onPatch({ longitude: r.kind === "one" ? r.value : undefined });
+          }}
         />
       </div>
 
@@ -727,18 +837,23 @@ function BusinessForm({ b, onPatch }: { b: BusinessFacts; onPatch: (p: Partial<B
 }
 
 function HoursEditor({ b, onPatch }: { b: BusinessFacts; onPatch: (p: Partial<BusinessFacts>) => void }) {
-  const byDay = new Map((b.hours ?? []).map((h) => [h.day, h]));
+  // An array, whatever the record holds: a records file once stored a string
+  // here, and `.map` on it took the whole Client tab down — the only place the
+  // hours can be fixed. The first edit replaces the junk with a real list.
+  const hours = Array.isArray(b.hours) ? b.hours : [];
+  // The FIRST row for each day is the one shown and edited. setDayHours keeps
+  // every other row, which is what a split shift is; this used to key the
+  // rows by day, show the last one and rebuild the week from that.
+  const firstOf = (d: (typeof WEEKDAYS)[number]) => hours.find((h) => h?.day === d);
+  const moreOf = (d: (typeof WEEKDAYS)[number]) => hours.filter((h) => h?.day === d).length - 1;
   function set(day: (typeof WEEKDAYS)[number], patch: Partial<{ opens: string; closes: string; closed: boolean }>) {
-    const next = WEEKDAYS.map((d) => {
-      const cur = byDay.get(d) ?? { day: d };
-      return d === day ? { ...cur, ...patch } : cur;
-    }).filter((h) => h.closed || h.opens || h.closes);
-    onPatch({ hours: next });
+    onPatch({ hours: setDayHours(hours, day, patch) });
   }
   return (
     <div className="space-y-1.5">
       {WEEKDAYS.map((d) => {
-        const h = byDay.get(d);
+        const h = firstOf(d);
+        const more = moreOf(d);
         return (
           <div key={d} className="flex items-center gap-2 text-sm">
             <span className="w-20 shrink-0 text-xs text-muted-foreground">{d}</span>
@@ -764,6 +879,11 @@ function HoursEditor({ b, onPatch }: { b: BusinessFacts; onPatch: (p: Partial<Bu
               value={h?.closes ?? ""}
               onChange={(e) => set(d, { closes: e.target.value })}
             />
+            {more > 0 && !h?.closed && (
+              <span className="text-[11px] text-muted-foreground" title="Recorded as a split shift. Kept as it is when you edit this row.">
+                +{more} more shift{more === 1 ? "" : "s"} kept
+              </span>
+            )}
           </div>
         );
       })}
@@ -875,6 +995,11 @@ function ProfilesTab({ projectId, entries }: { projectId: string; entries: Profi
   }
 
   const live = entries.filter((e) => e.status === "live").length;
+  // A name that slugs to a row already in this group IS that row. Adding it
+  // used to replace the row with a blank one — URL, status and tick gone —
+  // so it is refused, and the reason shown while it is still being typed.
+  const taken = (name: string, group: ProfileOwner) =>
+    !!name.trim() && entries.some((e) => e.id === profileEntryId(projectId, name, group));
 
   return (
     <div className="space-y-4">
@@ -963,7 +1088,8 @@ function ProfilesTab({ projectId, entries }: { projectId: string; entries: Profi
                               setAdding(null);
                             }
                             if (e.key === "Enter" && newName.trim()) {
-                              void upsertProfile({
+                              if (taken(newName, group)) return;
+                              void addProfile({
                                 id: profileEntryId(projectId, newName, group),
                                 projectId,
                                 platformKey: platformKeyOf(newName),
@@ -977,9 +1103,13 @@ function ProfilesTab({ projectId, entries }: { projectId: string; entries: Profi
                             }
                           }}
                         />
-                        <span className="text-xs text-muted-foreground">
-                          Enter to add · Esc to close
-                        </span>
+                        {taken(newName, group) ? (
+                          <span className="text-xs text-amber-700 dark:text-amber-400">
+                            {newName.trim()} is already in this list — edit that row instead.
+                          </span>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">Enter to add · Esc to close</span>
+                        )}
                       </div>
                     ) : (
                       <button

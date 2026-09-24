@@ -55,6 +55,14 @@ export interface AuditReport {
   verdicts: PageVerdict[];
   /** Every distinct problem, commonest first — the fix list. */
   byCode: { code: string; severity: string; message: string; pages: number }[];
+  /**
+   * Set when the scan stopped before reading every page it was asked to.
+   *
+   * The pages it did read are graded as usual — but without this the report
+   * could say "12 of 12 clean" over a run that read 12 of 40, which is the
+   * green banner over a failure this app keeps being rebuilt to stop printing.
+   */
+  partial?: string;
 }
 
 /**
@@ -105,7 +113,10 @@ export async function auditLiveSchema(
     return grade(status.results, kindByKey, { inventory, origin });
   } catch (e) {
     if (e instanceof PartialJobError && e.results.length > 0) {
-      return grade(e.results as ScanResult[], kindByKey, { inventory, origin });
+      return {
+        ...grade(e.results as ScanResult[], kindByKey, { inventory, origin }),
+        partial: `Only ${e.results.length} of ${pages.length} page(s) were read before the scan stopped: ${e.message}`,
+      };
     }
     throw e;
   }

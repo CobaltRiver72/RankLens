@@ -123,21 +123,41 @@ const typed = (g: Node[], t: string) => g.find((n) => String(n["@type"]) === t);
 const businessOf = (g: Node[]) => g.find((n) => /Business|Organization|Auto/.test(String(n["@type"])));
 
 async function main(): Promise<void> {
-  console.log("a recorded OWNER is described on every page that names them");
-  await seed("owner");
+  // A FOUNDER, because `founder` is now the only relationship the business
+  // names — see ownerRelation in generate.ts. It used to be run as an owner,
+  // whose `owner` property schema.org does not define.
+  console.log("a recorded FOUNDER is described on every page that names them");
+  await seed("founder");
   let r = await generateForProject("p1");
   assert(!r.refusal, "the build was not refused");
   assert(r.blocks.length === 4, `four pages produced four blocks (got ${r.blocks.length})`);
   for (const kind of ["home", "service", "contact", "serviceshub"]) {
     const g = graphOf(r, kind);
     const biz = businessOf(g);
-    const named = !!(biz?.owner || biz?.founder);
+    const named = !!biz?.founder;
     const described = !!typed(g, "Person");
-    assert(named, `${kind}: the business names the owner`);
+    assert(named, `${kind}: the business names the founder`);
     assert(
       described,
       `${kind}: and the Person is DESCRIBED in this document — a reference to an entity defined on another page says nothing`,
     );
+  }
+  assert(
+    r.findings.filter((f) => f.severity === "error").length === 0,
+    `no validator errors (got: ${r.findings.filter((f) => f.severity === "error").map((f) => f.code).join(", ")})`,
+  );
+
+  console.log("\nan OWNER is introduced by title, and nothing claims a property schema.org lacks");
+  await seed("owner");
+  r = await generateForProject("p1");
+  for (const kind of ["home", "service", "contact", "serviceshub"]) {
+    const biz = businessOf(graphOf(r, kind));
+    assert(biz?.owner === undefined && biz?.founder === undefined, `${kind}: no owner property, and no founding nobody recorded`);
+  }
+  {
+    const person = typed(graphOf(r, "home"), "Person");
+    assert(person?.jobTitle === "Owner", `the home page introduces them as the Owner (got ${JSON.stringify(person?.jobTitle)})`);
+    assert(person?.owns === undefined, "with no `owns`, which takes a product, not a business");
   }
   assert(
     r.findings.filter((f) => f.severity === "error").length === 0,
@@ -168,7 +188,7 @@ async function main(): Promise<void> {
     const n = biz.numberOfEmployees as Node;
     assert(n?.["@type"] === "QuantitativeValue", "numberOfEmployees is a QuantitativeValue");
     assert(n?.minValue === 2 && n?.maxValue === 5, "a range stays a range rather than picking an end");
-    assert(biz.owner !== undefined && biz.founder === undefined, "role 'owner' publishes owner, not founder");
+    assert(biz.owner === undefined && biz.founder === undefined, "role 'owner' publishes neither owner nor founder");
   }
 
   console.log("\nan unconfirmed name reaches no list");

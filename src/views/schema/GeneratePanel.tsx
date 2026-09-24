@@ -23,7 +23,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { FileJson, Download, Copy, Check, AlertTriangle, Ban } from "lucide-react";
 import { db } from "@/lib/db";
 import { Button } from "@/components/ui/button";
-import { generateForProject, type GenerateResult } from "@/lib/schema/generate";
+import { generateForProject, blockJson, type GenerateResult } from "@/lib/schema/generate";
 
 export function GeneratePanel({ projectId, busy }: { projectId: string; busy: boolean }) {
   const [result, setResult] = React.useState<GenerateResult | null>(null);
@@ -34,6 +34,12 @@ export function GeneratePanel({ projectId, busy }: { projectId: string; busy: bo
   // A result belongs to the client it was built for. Leaving it on screen after
   // a switch would show one business's markup under another's name.
   React.useEffect(() => { setResult(null); setOpenPage(null); }, [projectId]);
+  // …and so does a build still running when the switch happens. The effect
+  // above clears the screen, then the old build lands on it: one client's
+  // blocks under another's name, downloadable with the NEW client's id in the
+  // manifest. So a result is only kept if its client is still the one shown.
+  const showing = React.useRef(projectId);
+  React.useEffect(() => { showing.current = projectId; }, [projectId]);
 
   const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
   const rankmath = project?.business?.schemaVars === "rankmath";
@@ -67,10 +73,13 @@ export function GeneratePanel({ projectId, busy }: { projectId: string; busy: bo
   }, [result]);
 
   async function build() {
+    const pid = projectId;
     setWorking(true);
     try {
-      setResult(await generateForProject(projectId));
+      const r = await generateForProject(pid);
+      if (showing.current === pid) setResult(r);
     } catch (e) {
+      if (showing.current !== pid) return;
       setResult({
         ok: false,
         refusal: { code: "NO_PAGES", message: String((e as Error)?.message || e) },
@@ -82,6 +91,13 @@ export function GeneratePanel({ projectId, busy }: { projectId: string; busy: bo
       setWorking(false);
     }
   }
+
+  // Serialized once per build rather than once per block per render — and by
+  // blockJson, the one serializer, so the text shown is the text that ships.
+  const texts = React.useMemo(
+    () => new Map((result?.blocks ?? []).map((b) => [b.page, blockJson(b.node)])),
+    [result],
+  );
 
   async function copy(text: string, key: string) {
     try {
@@ -97,17 +113,13 @@ export function GeneratePanel({ projectId, busy }: { projectId: string; busy: bo
     if (!result?.blocks.length) return;
     const { default: JSZip } = await import("jszip");
     const zip = new JSZip();
-    for (const b of result.blocks) zip.file(b.filename, JSON.stringify(b.node, null, 2));
+    for (const b of result.blocks) zip.file(b.filename, blockJson(b.node));
     // A manifest, because a filename should not be the only record of where a
     // block goes. The old export renamed collisions to name-2.json and 100+
     // files stopped identifying their own page.
     zip.file(
       "manifest.json",
-      JSON.stringify(
-        { generatedFor: projectId, blocks: result.blocks.map((b) => ({ file: b.filename, page: b.page, kind: b.kind })) },
-        null,
-        2,
-      ),
+      blockJson({ generatedFor: projectId, blocks: result.blocks.map((b) => ({ file: b.filename, page: b.page, kind: b.kind })) }),
     );
     const blob = await zip.generateAsync({ type: "blob" });
     const a = document.createElement("a");
@@ -216,7 +228,7 @@ export function GeneratePanel({ projectId, busy }: { projectId: string; busy: bo
         <table className="w-full text-sm">
           <tbody className="divide-y">
             {result.blocks.map((b) => {
-              const json = JSON.stringify(b.node, null, 2);
+              const json = texts.get(b.page) ?? "";
               return (
                 <React.Fragment key={b.page}>
                   <tr className="cursor-pointer hover:bg-muted/20" onClick={() => setOpenPage(openPage === b.page ? null : b.page)}>
@@ -228,9 +240,17 @@ export function GeneratePanel({ projectId, busy }: { projectId: string; busy: bo
                       {(json.length / 1024).toFixed(1)} KB
                     </td>
                     <td className="w-10 px-1 py-1.5">
+                      {/* Gated exactly like Download. Copying one block into
+                          Rank Math IS publishing it, and a per-block button
+                          that ignored the errors made the Download gate a
+                          formality. The block stays readable below. */}
                       <button
-                        className="text-muted-foreground hover:text-foreground"
-                        title="Copy this block"
+                        className={
+                          "text-muted-foreground " +
+                          (errors.length > 0 ? "cursor-not-allowed opacity-40" : "hover:text-foreground")
+                        }
+                        title={errors.length > 0 ? "Fix the errors first — this would publish broken markup." : "Copy this block"}
+                        disabled={errors.length > 0}
                         onClick={(e) => { e.stopPropagation(); void copy(json, b.page); }}
                       >
                         {copied === b.page ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}

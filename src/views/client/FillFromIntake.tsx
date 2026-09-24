@@ -50,12 +50,24 @@ export function FillFromIntake({ projectId, disabled }: { projectId: string; dis
   }
 
   async function run() {
-    if (!plan) return;
+    if (!plan || disabled) return;
     setBusy(true);
     try {
       const n = await applyFill(plan, keep);
-      setNote(`${n} field(s) filled. The answers they came from are ticked on the Intake tab.`);
-      setPlan(await planFill(projectId));
+      // Counted from what was WRITTEN. A kept write can find nothing to do —
+      // its new service was left unticked, or the field was filled by hand
+      // since this list was made — and it is no longer counted or stamped.
+      const skipped = keep.size - n;
+      setNote(
+        `${n} field(s) filled. The answers they came from are ticked on the Intake tab.` +
+          (skipped > 0 ? ` ${skipped} kept change(s) had nothing left to fill and were skipped.` : ""),
+      );
+      const next = await planFill(projectId);
+      setPlan(next);
+      // Only ticks that are still on the list. Kept as a stale set, the Apply
+      // button counted writes that no longer existed; re-ticked from scratch,
+      // it would undo every "no" the operator had just given.
+      setKeep((prev) => new Set(next.writes.map((w) => w.id).filter((id) => prev.has(id))));
     } catch (e) {
       setNote(String((e as Error)?.message ?? e));
     } finally {
@@ -96,12 +108,26 @@ export function FillFromIntake({ projectId, disabled }: { projectId: string; dis
           Close
         </Button>
         {plan.writes.length > 0 && (
-          <Button size="sm" disabled={busy || keep.size === 0} onClick={() => void run()}>
+          // Gated on the form as well as the open button. With this list open,
+          // an edit on the Business or Owner tab made the form dirty, Apply
+          // still wrote, and Save then put the old record back over it while
+          // the answers stayed ticked as carried.
+          <Button
+            size="sm"
+            disabled={busy || keep.size === 0 || disabled}
+            title={disabled ? "Save or discard your Business/Owner edits first — saving them would undo this" : undefined}
+            onClick={() => void run()}
+          >
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />} Apply{" "}
             {keep.size}
           </Button>
         )}
       </div>
+      {disabled && plan.writes.length > 0 && (
+        <p className="text-[11px] text-amber-600 dark:text-amber-400">
+          Save or discard your Business/Owner edits before applying.
+        </p>
+      )}
 
       {note && <p className="text-xs text-muted-foreground">{note}</p>}
 

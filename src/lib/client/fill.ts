@@ -27,6 +27,7 @@
 // ---------------------------------------------------------------------------
 
 import { db } from "@/lib/db";
+import type { BusinessFacts, OwnerIdentity } from "@/lib/client/types";
 import { addService, upsertService, type ServicePage, type ServiceTier } from "@/lib/client/services";
 import { addBrand, allBrands, brandId } from "@/lib/schema/brands";
 import { saysNothing, type IntakeAnswer } from "@/lib/client/intakeRules";
@@ -51,7 +52,15 @@ export interface FillWrite {
   from: { fieldId: string; answer: string }[];
   /** True when this creates something rather than filling a blank. */
   creates?: boolean;
-  apply: () => Promise<void>;
+  /**
+   * Do it, and say whether anything was actually written.
+   *
+   * The answer matters because the answers are stamped with where they went.
+   * A write whose target had gone — its service unticked, or filled by hand
+   * since the list was drawn up — used to do nothing and stamp the answer
+   * anyway, which is the record asserting a value that is not there.
+   */
+  apply: () => Promise<boolean>;
 }
 
 export interface FillPlan {
@@ -108,14 +117,36 @@ function roleOf(fieldId: string, g: ServiceGroup): string {
   return fieldId.slice(g.key.length).toLowerCase();
 }
 
-function matchService(g: ServiceGroup, services: readonly ServicePage[]): ServicePage | undefined {
-  const hits = services.filter((s) => {
+/**
+ * The existing services a group could mean.
+ *
+ * All of them, not "one or nothing". Exactly one is a match. Two or more is a
+ * question for the operator — and it used to come back as nothing, which the
+ * caller read as "this client has no such service" and proposed creating one:
+ * whose id could belong to one of the two, so the "new" service's tiers,
+ * brands and notes were written straight over hand-typed ones.
+ */
+function matchServices(g: ServiceGroup, services: readonly ServicePage[]): ServicePage[] {
+  return services.filter((s) => {
     const n = s.name.toLowerCase();
     return g.terms.some((t) => n.includes(t));
   });
-  // Exactly one, for the same reason the intake matcher takes exactly one
-  // project: a guess between two is worse than asking.
-  return hits.length === 1 ? hits[0] : undefined;
+}
+
+/** Whether the record already holds what a single-field target would write.
+ *  Asked when the list is drawn up AND again at the moment of writing, since
+ *  the operator may have filled it in by hand in between. */
+function holds(path: string, business: BusinessFacts, owner: OwnerIdentity): boolean {
+  switch (path) {
+    case "business.foundingDate": return !!business.foundingDate;
+    case "business.numberOfEmployees": return business.employeesMin !== undefined || business.employeesMax !== undefined;
+    case "owner.gender": return !!owner.gender;
+    case "owner.birthDate": return !!owner.birthDate;
+    case "owner.education": return !!owner.education;
+    case "owner.imageUrl": return !!owner.imageUrl;
+    case "owner.name": return !!(owner.firstName || owner.lastName || owner.displayName);
+    default: return false;
+  }
 }
 
 function tierText(t: ServiceTier[]): string {
@@ -150,15 +181,7 @@ export async function planFill(projectId: string): Promise<FillPlan> {
     if (!t || t.needsService) continue;
     used.add(a.fieldId);
 
-    const already =
-      (t.path === "business.foundingDate" && business.foundingDate) ||
-      (t.path === "business.numberOfEmployees" && business.employeesMin !== undefined) ||
-      (t.path === "owner.gender" && owner.gender) ||
-      (t.path === "owner.birthDate" && owner.birthDate) ||
-      (t.path === "owner.education" && owner.education) ||
-      (t.path === "owner.imageUrl" && owner.imageUrl) ||
-      (t.path === "owner.name" && (owner.firstName || owner.displayName));
-    if (already) { plan.alreadySet.push({ label: t.label, fieldId: a.fieldId }); continue; }
+    if (holds(t.path, business, owner)) { plan.alreadySet.push({ label: t.label, fieldId: a.fieldId }); continue; }
 
     const p = t.plan(a.answer);
     if (!p.ok) {
@@ -171,8 +194,13 @@ export async function planFill(projectId: string): Promise<FillPlan> {
       shown: p.shown,
       from: [say(a)],
       apply: async () => {
-        await t.apply(projectId, a.answer);
+        // Fill-only at the moment of writing, not only when the list was
+        // drawn up: the field may have been typed into since.
+        const cur = await db.project.get(projectId);
+        if (!cur || holds(t.path, cur.business ?? {}, cur.owner ?? {})) return false;
+        if (!(await t.apply(projectId, a.answer))) return false;
         await db.intakeAnswer.update(a.id, { applied: true, appliedTo: t.path });
+        return true;
       },
     });
   }
@@ -191,7 +219,24 @@ export async function planFill(projectId: string): Promise<FillPlan> {
 
   for (const [key, group] of perGroup) {
     const g = GROUPS.find((x) => x.key === key)!;
-    const existing = matchService(g, services);
+    const matches = matchServices(g, services);
+    // Two services that both answer to this group — "Ceramic Coating" and
+    // "Ceramic Coating (Wheels)" — and nothing here can say which one the
+    // client meant. Handed back whole rather than guessed between, and never
+    // "solved" by creating a third.
+    if (matches.length > 1) {
+      const names = matches.map((s) => s.name).join(", ");
+      for (const a of group) {
+        plan.leftForYou.push({
+          fieldId: a.fieldId,
+          fieldLabel: a.fieldLabel,
+          answer: a.answer,
+          why: `this client has ${matches.length} services it could belong to (${names}) — fill it in on the right one by hand`,
+        });
+      }
+      continue;
+    }
+    const existing = matches[0];
     const svcName = existing?.name ?? g.name;
     const pick = (role: string) => group.find((a) => roleOf(a.fieldId, g) === role);
     const label = (what: string) => `${svcName} ▸ ${what}`;
@@ -206,20 +251,40 @@ export async function planFill(projectId: string): Promise<FillPlan> {
         creates: true,
         from: group.slice(0, 2).map(say),
         apply: async () => {
+          // A service of exactly this name may have been added by hand since
+          // the list was drawn up. Then THAT is the target and nothing is
+          // created; the writes below are fill-only, so its values stay.
+          const same = (await db.servicePage.where("projectId").equals(projectId).toArray()).find(
+            (s) => s.name.trim().toLowerCase() === g.name.toLowerCase(),
+          );
+          if (same) {
+            createdId = same.id;
+            return false;
+          }
           createdId = await addService(projectId, g.name);
           const svc = await db.servicePage.get(createdId);
           // Named from this list, not proposed from a URL slug — so it is a
           // confirmed name and may reach the markup.
           if (svc) await upsertService({ ...svc, nameConfirmed: true });
+          return true;
         },
       });
     }
     const targetId = () => existing?.id ?? createdId;
-    const patch = async (fn: (s: ServicePage) => ServicePage) => {
+    /**
+     * Change the target service, if there is one and `fn` has something to
+     * change. `fn` returns undefined for a field that already holds a value:
+     * FILL-ONLY is checked again here, at the moment of writing, because the
+     * plan was drawn up from a read that may be minutes old.
+     */
+    const patch = async (fn: (s: ServicePage) => ServicePage | undefined): Promise<boolean> => {
       const id = targetId();
-      if (!id) return;
+      if (!id) return false;
       const svc = await db.servicePage.get(id);
-      if (svc) await upsertService(fn(svc));
+      const next = svc && fn(svc);
+      if (!next) return false;
+      await upsertService(next);
+      return true;
     };
     const stamp = async (a: IntakeAnswer, to: string) => {
       await db.intakeAnswer.update(a.id, { applied: true, appliedTo: to });
@@ -243,9 +308,10 @@ export async function planFill(projectId: string): Promise<FillPlan> {
           shown: wantBrands.join(", ") + (unlisted.length ? `  (adds ${unlisted.join(", ")} to the catalogue)` : ""),
           from: brandAnswers.map(say),
           apply: async () => {
+            if (!(await patch((s) => ((s.brands ?? []).length > 0 ? undefined : { ...s, brands: wantBrands })))) return false;
             for (const b of unlisted) await addBrand(b);
-            await patch((s) => ({ ...s, brands: wantBrands }));
             for (const a of brandAnswers) await stamp(a, `${svcName}.brands`);
+            return true;
           },
         });
       }
@@ -262,8 +328,9 @@ export async function planFill(projectId: string): Promise<FillPlan> {
           shown: turn.answer.trim(),
           from: [say(turn)],
           apply: async () => {
-            await patch((s) => ({ ...s, turnaround: turn.answer.trim() }));
+            if (!(await patch((s) => (s.turnaround ? undefined : { ...s, turnaround: turn.answer.trim() })))) return false;
             await stamp(turn, `${svcName}.turnaround`);
+            return true;
           },
         });
     }
@@ -279,8 +346,9 @@ export async function planFill(projectId: string): Promise<FillPlan> {
           shown: note.answer.trim(),
           from: [say(note)],
           apply: async () => {
-            await patch((s) => ({ ...s, notes: note.answer.trim() }));
+            if (!(await patch((s) => (s.notes ? undefined : { ...s, notes: note.answer.trim() })))) return false;
             await stamp(note, `${svcName}.notes`);
+            return true;
           },
         });
     }
@@ -331,8 +399,9 @@ export async function planFill(projectId: string): Promise<FillPlan> {
           shown: tierText(rows),
           from: sources.map(say),
           apply: async () => {
-            await patch((s) => ({ ...s, tiers: rows }));
+            if (!(await patch((s) => ((s.tiers ?? []).length > 0 ? undefined : { ...s, tiers: rows })))) return false;
             for (const a of sources) await stamp(a, `${svcName}.tiers`);
+            return true;
           },
         });
       }
@@ -403,19 +472,20 @@ function whyNot(role: string, answer: string): string {
 }
 
 /**
- * Run the writes the operator kept.
+ * Run the writes the operator kept, and count the ones that WROTE.
  *
  * In plan order, because a service has to exist before anything can be
  * written onto it — the create closure records the new id for the writes that
- * follow it.
+ * follow it. A kept write can still find nothing to do (its new service was
+ * not kept, or the field was filled in by hand meanwhile), and counting it as
+ * done is how "5 fields filled" appeared over a fill that filled four.
  */
 export async function applyFill(plan: FillPlan, keep: ReadonlySet<string>): Promise<number> {
   let done = 0;
   const creates = plan.writes.filter((w) => w.creates && keep.has(w.id));
   const rest = plan.writes.filter((w) => !w.creates && keep.has(w.id));
   for (const w of [...creates, ...rest]) {
-    await w.apply();
-    done++;
+    if (await w.apply()) done++;
   }
   return done;
 }
