@@ -371,12 +371,13 @@ async function main() {
       void (async () => {
         try {
           const file = path.join(VAULT_DIR, "ranklens-vault.json");
-          const str = await fs.readFile(file, "utf8");
+          const buf = await fs.readFile(file);
           const stamp = new Date().toISOString().replace(/[:.]/g, "-");
           const zlib = await import("node:zlib");
+          const { promisify } = await import("node:util");
           const out = path.join(VAULT_DIR, "backups", `ranklens-vault.${stamp}.json.gz`);
           await fs.mkdir(path.dirname(out), { recursive: true });
-          await fs.writeFile(out, zlib.gzipSync(Buffer.from(str, "utf8")));
+          await fs.writeFile(out, await promisify(zlib.gzip)(buf));
           console.log(`[ranklens] daily snapshot → ${path.basename(out)}`);
         } catch (e) {
           console.warn("[ranklens] daily snapshot failed:", e?.message || e);

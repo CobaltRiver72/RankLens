@@ -26,6 +26,9 @@ import { createReadStream, createWriteStream } from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { pipeline } from "node:stream/promises";
+import { promisify } from "node:util";
+
+const gzip = promisify(zlib.gzip);
 
 const BACKUP_MIN_INTERVAL_MS = 5 * 60 * 1000; // at most one routine snapshot every 5 minutes...
 const BACKUP_KEEP_RECENT = 30; // ...but always keep the most recent 30 regardless of age
@@ -56,6 +59,148 @@ const BACKUPS_MAX_BYTES = 5 * 1024 * 1024 * 1024;
  * each of those checks hangs off.
  */
 export const SHRINK_GUARDED_TABLES = ["linkVendor", "domainMetricsResult", "domainEntity"];
+
+/**
+ * Per-table row counts of a whole snapshot, WITHOUT parsing it. Returns null
+ * when the payload isn't a well-formed `{ "table": [ … ], … }` object.
+ *
+ * This used to be JSON.parse + .length. At 184 MB that parse builds a ~1 GB
+ * object graph, and a save ran it up to three times (incoming payload,
+ * outgoing file, backup sidecar) while also holding both 184 MB copies as
+ * strings. Measured locally against the real 184 MB vault, one save peaked at
+ * 1.9 GB RSS. With the heap capped at 1 GB it killed the process with an
+ * out-of-memory crash, which no handler can catch, and the browser saw only a
+ * dropped socket and retried. The hosted vault has not been written since
+ * Aug 20, 2026, which is what that loop would look like.
+ *
+ * So this walks the bytes instead: strings (escapes included), bracket nesting
+ * with type matching, commas between elements. It allocates nothing per row.
+ * It is a structural check, not a full grammar check (a bad number literal
+ * would pass). That is enough here because the parse was never the real
+ * integrity gate. A gzipped body, which is every browser save, has its CRC and
+ * length checked by gunzip. A truncated body leaves brackets unbalanced. And
+ * the client's X-Vault-Counts header must match these counts exactly.
+ *
+ * @param {Buffer|string} data
+ * @returns {Record<string, number> | null}
+ */
+export function countsOf(data) {
+  const b = typeof data === "string" ? Buffer.from(data, "utf8") : data;
+  const n = b.length;
+  let i = 0;
+  const QUOTE = 0x22, BSLASH = 0x5c, COMMA = 0x2c, COLON = 0x3a;
+  const LBRACE = 0x7b, RBRACE = 0x7d, LBRACK = 0x5b, RBRACK = 0x5d;
+  const skipWs = () => {
+    while (i < n) {
+      const c = b[i];
+      if (c !== 0x20 && c !== 0x0a && c !== 0x0d && c !== 0x09) return;
+      i++;
+    }
+  };
+  // b[i] is the opening quote; leaves i just past the closing one.
+  const skipString = () => {
+    i++;
+    while (i < n) {
+      const c = b[i++];
+      if (c === BSLASH) i++;
+      else if (c === QUOTE) return true;
+    }
+    return false;
+  };
+  const skipValue = () => {
+    const c = b[i];
+    if (c === QUOTE) return skipString();
+    if (c === LBRACE || c === LBRACK) {
+      const stack = [];
+      while (i < n) {
+        const d = b[i];
+        if (d === QUOTE) {
+          if (!skipString()) return false;
+          continue;
+        }
+        if (d === LBRACE || d === LBRACK) stack.push(d);
+        else if (d === RBRACE || d === RBRACK) {
+          if (stack.pop() !== (d === RBRACE ? LBRACE : LBRACK)) return false;
+          if (stack.length === 0) {
+            i++;
+            return true;
+          }
+        }
+        i++;
+      }
+      return false;
+    }
+    const start = i;
+    while (i < n) {
+      const d = b[i];
+      if (d === COMMA || d === RBRACE || d === RBRACK || d === 0x20 || d === 0x0a || d === 0x0d || d === 0x09) break;
+      i++;
+    }
+    return i > start;
+  };
+
+  skipWs();
+  if (b[i] !== LBRACE) return null;
+  i++;
+  skipWs();
+  const out = {};
+  if (b[i] === RBRACE) i++;
+  else
+    for (;;) {
+      skipWs();
+      if (b[i] !== QUOTE) return null;
+      const keyStart = i;
+      if (!skipString()) return null;
+      let key;
+      try {
+        key = JSON.parse(b.toString("utf8", keyStart, i));
+      } catch {
+        return null;
+      }
+      skipWs();
+      if (b[i] !== COLON) return null;
+      i++;
+      skipWs();
+      if (b[i] === LBRACK) {
+        i++;
+        let count = 0;
+        skipWs();
+        if (b[i] === RBRACK) i++;
+        else
+          for (;;) {
+            skipWs();
+            if (!skipValue()) return null;
+            count++;
+            skipWs();
+            if (b[i] === COMMA) {
+              i++;
+              continue;
+            }
+            if (b[i] === RBRACK) {
+              i++;
+              break;
+            }
+            return null;
+          }
+        out[key] = count;
+      } else {
+        if (!skipValue()) return null;
+        out[key] = 0;
+      }
+      skipWs();
+      if (b[i] === COMMA) {
+        i++;
+        continue;
+      }
+      if (b[i] === RBRACE) {
+        i++;
+        break;
+      }
+      return null;
+    }
+  skipWs();
+  return i === n ? out : null;
+}
 
 /**
  * Build the vault route handler.
@@ -155,32 +300,11 @@ export function createVaultRoutes(opts) {
     if (live === null) return null;
     const sc = await readSidecar();
     if (sc && Math.abs(sc.mtimeMs - live) <= 1) return sc.tables;
-    const str = await fs.readFile(file, "utf8").catch(() => null);
-    if (str === null) return null;
-    const counts = countsOf(str);
+    const buf = await fs.readFile(file).catch(() => null);
+    if (buf === null) return null;
+    const counts = countsOf(buf);
     if (counts) await writeSidecar(live, counts).catch(() => {});
     return counts;
-  }
-
-  /** Per-table row counts of a whole snapshot string. */
-  function countsOf(dataStr) {
-    try {
-      const parsed = JSON.parse(dataStr);
-      const out = {};
-      for (const [k, v] of Object.entries(parsed)) out[k] = Array.isArray(v) ? v.length : 0;
-      return out;
-    } catch {
-      return null;
-    }
-  }
-
-  /** Row counts for the guarded tables, or null when the payload can't be parsed. */
-  function guardedCounts(dataStr) {
-    const all = countsOf(dataStr);
-    if (!all) return null;
-    const out = {};
-    for (const t of SHRINK_GUARDED_TABLES) out[t] = all[t] ?? 0;
-    return out;
   }
 
   /**
@@ -203,20 +327,20 @@ export function createVaultRoutes(opts) {
   }
 
   /** Write one immutable timestamped snapshot into backups/ and prune old ones. */
-  async function writeBackup(dataStr, tag) {
+  async function writeBackup(data, tag) {
     await fs.mkdir(backupsDir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     const name = `ranklens-vault.${stamp}${tag ? `.${tag}` : ""}.json${gzipBackups ? ".gz" : ""}`;
     const backupTmp = tmpPath(backupsDir, "backup");
     if (gzipBackups) {
-      await fs.writeFile(backupTmp, zlib.gzipSync(Buffer.from(dataStr, "utf8")));
+      await fs.writeFile(backupTmp, await gzip(data)); // async: off the event loop for 184 MB
     } else {
-      await fs.writeFile(backupTmp, dataStr, "utf8");
+      await fs.writeFile(backupTmp, data);
     }
     await fs.rename(backupTmp, path.join(backupsDir, name));
     // A counts sidecar beside each backup, so "did we lose rows" is answerable
     // without parsing 23 MB back out of it.
-    const counts = countsOf(dataStr);
+    const counts = countsOf(data);
     if (counts) {
       await fs.writeFile(path.join(backupsDir, `${name}.counts.json`), JSON.stringify(counts), "utf8").catch(() => {});
     }
@@ -226,21 +350,21 @@ export function createVaultRoutes(opts) {
   /**
    * Best-effort — a backup hiccup must never block or fail the actual save.
    *
-   * `previousStr` is the content that's about to be (or was just) overwritten
+   * `previous` is the content that's about to be (or was just) overwritten
    * — null on the very first write, when there's nothing to snapshot yet.
-   * `nextStr` is the payload being published. Shrink detection compares the
+   * `next` is the payload being published. Shrink detection compares the
    * two directly: by the time this runs, `file` on disk already holds
-   * `nextStr` (the rename happens first), so the ONLY way to capture the
+   * `next` (the rename happens first), so the ONLY way to capture the
    * actual last-known-good state — the larger content that just got replaced
-   * — is to snapshot `previousStr`, not `nextStr`. Backing up `nextStr` under
+   * — is to snapshot `previous`, not `next`. Backing up `next` under
    * a ".pre-shrink" name would just be re-saving the same shrunk data that
    * caused the alarm.
    */
-  async function maybeBackup(previousStr, nextStr, nextCountsHint) {
+  async function maybeBackup(previous, next, nextCountsHint) {
     try {
       const sidecar = await readSidecar();
-      const prevCounts = previousStr !== null ? countsOf(previousStr) : (sidecar?.tables ?? null);
-      const nextCounts = nextCountsHint ?? countsOf(nextStr);
+      const prevCounts = previous !== null ? countsOf(previous) : (sidecar?.tables ?? null);
+      const nextCounts = nextCountsHint ?? countsOf(next);
       const shrank = shrunkTables(prevCounts, nextCounts);
 
       if (shrank.length > 0) {
@@ -249,15 +373,15 @@ export function createVaultRoutes(opts) {
         // exists at the moment it happens.
         console.warn(`[vault] row-count shrink detected — ${shrank.join(", ")}; snapshotting the outgoing state first`);
       }
-      if (shrank.length > 0 && previousStr !== null) {
+      if (shrank.length > 0 && previous !== null) {
         // The outgoing, larger, still-good content — snapshotted before it's gone for good.
-        await writeBackup(previousStr, "pre-shrink");
+        await writeBackup(previous, "pre-shrink");
       }
 
       const now = Date.now();
       if (shrank.length > 0 || now - lastBackupAt >= BACKUP_MIN_INTERVAL_MS) {
         lastBackupAt = now;
-        await writeBackup(nextStr);
+        await writeBackup(next);
       }
       if (nextCounts) await writeSidecar((await mtime()) ?? 0, nextCounts);
     } catch {
@@ -401,15 +525,15 @@ export function createVaultRoutes(opts) {
 
   // --- the write path, shared by PUT and restore ---------------------------
 
-  async function publish(dataStr, nextCounts) {
+  async function publish(data, nextCounts) {
     await fs.mkdir(dataDir, { recursive: true });
     // Read what's live BEFORE it's overwritten — this is the only way
     // maybeBackup() can snapshot the actual outgoing state on a shrink.
-    const previousStr = await fs.readFile(file, "utf8").catch(() => null);
+    const previous = await fs.readFile(file).catch(() => null);
     const tmp = tmpPath(dataDir, "ranklens-vault"); // unique per write — no shared-path rename race
-    await fs.writeFile(tmp, dataStr, "utf8");
+    await fs.writeFile(tmp, data);
     await fs.rename(tmp, file); // atomic swap
-    await maybeBackup(previousStr, dataStr, nextCounts);
+    await maybeBackup(previous, data, nextCounts);
     return mtime();
   }
 
@@ -507,7 +631,7 @@ export function createVaultRoutes(opts) {
       // the legacy {data,counts} envelope. Distinguished by the header, never
       // guessed: a body-shape sniff would have to parse 24 MB to find out.
       const countsHeader = req.headers["x-vault-counts"];
-      let dataStr = null;
+      let payload = null;
       let nextCounts = null;
       let stagedTmp = null;
 
@@ -521,7 +645,7 @@ export function createVaultRoutes(opts) {
             nextCounts = null;
           }
         }
-        dataStr = await fs.readFile(stagedTmp, "utf8");
+        payload = await fs.readFile(stagedTmp); // a Buffer: off-heap, and never widened to UTF-16
       } catch (e) {
         if (stagedTmp) await fs.unlink(stagedTmp).catch(() => {});
         return sendJson(res, 413, { ok: false, code: "too-large", error: String(e?.message || e) });
@@ -532,7 +656,7 @@ export function createVaultRoutes(opts) {
         // Legacy envelope. Kept so a client older than this server still saves.
         let parsed;
         try {
-          parsed = JSON.parse(dataStr);
+          parsed = JSON.parse(payload.toString("utf8"));
         } catch {
           return sendJson(res, 400, { ok: false, code: "unparseable" });
         }
@@ -541,13 +665,13 @@ export function createVaultRoutes(opts) {
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !parsed.data) {
           return sendJson(res, 400, { ok: false, code: "missing-data" });
         }
-        dataStr = JSON.stringify(parsed.data);
-        nextCounts = countsOf(dataStr);
+        payload = JSON.stringify(parsed.data);
+        nextCounts = countsOf(payload);
       }
 
       // GATE 3 — shape, for the streaming path too: top level must be a plain
       // object of arrays, and any counts header must match the payload.
-      const actual = countsOf(dataStr);
+      const actual = countsOf(payload);
       if (!actual) return sendJson(res, 400, { ok: false, code: "unparseable" });
       if (nextCounts) {
         for (const [t, n] of Object.entries(nextCounts)) {
@@ -587,7 +711,7 @@ export function createVaultRoutes(opts) {
         }
       }
 
-      const m = await publish(dataStr, nextCounts);
+      const m = await publish(payload, nextCounts);
       // Once a real snapshot exists the vault is no longer virgin.
       await fs.unlink(virginSentinel).catch(() => {});
       return sendJson(res, 200, { ok: true, mtimeMs: m });
@@ -623,18 +747,18 @@ export function createVaultRoutes(opts) {
       }
       const full = path.join(backupsDir, name);
       const content = name.endsWith(".gz")
-        ? zlib.gunzipSync(await fs.readFile(full)).toString("utf8")
-        : await fs.readFile(full, "utf8");
+        ? zlib.gunzipSync(await fs.readFile(full))
+        : await fs.readFile(full);
       await fs.mkdir(dataDir, { recursive: true });
       // Snapshot whatever is live right before this explicit restore
       // overwrites it. Without this, restoring the wrong/older backup by
       // mistake discards the current state with no automatic undo point.
-      const previousStr = await fs.readFile(file, "utf8").catch(() => null);
-      if (previousStr !== null) {
-        await writeBackup(previousStr, "pre-restore").catch(() => {});
+      const previous = await fs.readFile(file).catch(() => null);
+      if (previous !== null) {
+        await writeBackup(previous, "pre-restore").catch(() => {});
       }
       const tmp = tmpPath(dataDir, "ranklens-vault"); // unique per write — no shared-path rename race
-      await fs.writeFile(tmp, content, "utf8");
+      await fs.writeFile(tmp, content);
       await fs.rename(tmp, file);
       const counts = countsOf(content);
       if (counts) await writeSidecar((await mtime()) ?? 0, counts).catch(() => {});
