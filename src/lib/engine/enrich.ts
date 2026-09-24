@@ -34,16 +34,94 @@ const US_STATES: Record<string, string> = {
   sd: "SD", tn: "TN", tx: "TX", ut: "UT", vt: "VT", va: "VA", wa: "WA", wv: "WV", wi: "WI", wy: "WY",
 };
 const STATE_ALT = Object.keys(US_STATES).join("|");
-// Known multi-word cities so "san antonio tx" isn't read as city "antonio".
+
+/**
+ * State codes that are also ordinary English words.
+ *
+ * This is the whole reason the geo stamp was wrong. "<something> <state>" with
+ * no comma is a real shape — "ceramic coating keller tx" — but sixteen of the
+ * fifty codes are words people write in queries, so the same pattern read
+ * "ceramic coating in naples" as the city "coating" in the state of Indiana,
+ * "detailing near me" (mistyped "mear me") as Maine, and "... before or
+ * after ..." as Oregon. One Florida client had eleven such geos, all junk.
+ *
+ * An ambiguous code is only a state when something else vouches for it: the
+ * words before it have to form a city this project actually knows. An
+ * unambiguous code — fl, tx, nc — needs no such help.
+ */
+const AMBIGUOUS_STATES = new Set([
+  "in", "me", "or", "oh", "ok", "hi", "la", "pa", "co", "de", "al", "ma", "mi", "mo", "ne", "id",
+]);
+
+/**
+ * Words that commonly END a US city name.
+ *
+ * Without these the detector took only the last word and produced "springs,
+ * fl" for Bonita Springs, "island, fl" for Marco Island and "shores, fl" — a
+ * city name that is a real place only when you keep the word in front of it.
+ */
+const CITY_SUFFIXES = new Set([
+  "springs", "shores", "island", "beach", "park", "city", "gate", "gates", "hills", "heights",
+  "harbor", "harbour", "bay", "grove", "point", "pointe", "ridge", "valley", "falls", "creek",
+  "lake", "lakes", "mills", "meadows", "estates", "gardens", "haven", "village", "junction",
+]);
+
+/** …and words that commonly START one: "fort myers", "cape coral", "north port". */
+const CITY_PREFIXES = new Set([
+  "fort", "ft", "saint", "st", "san", "santa", "new", "north", "south", "east", "west", "port",
+  "lake", "mount", "mt", "cape", "palm", "big", "little", "old", "upper", "lower",
+]);
+
+/**
+ * Words that are definitely NOT part of a city name.
+ *
+ * The expansion rules above walk backwards from the state code, and without a
+ * stop they would happily read "mobile detailing park fl" as a city called
+ * "detailing park". A project's own service terms are added to this at parse
+ * time, because they are the words most likely to sit directly in front of a
+ * place name in this industry.
+ */
+const NOT_CITY_WORDS = new Set([
+  "auto", "car", "cars", "truck", "trucks", "mobile", "ceramic", "coating", "coatings", "detail",
+  "detailing", "tint", "tinting", "window", "windows", "paint", "painting", "correction", "wash",
+  "washing", "wrap", "wraps", "ppf", "film", "repair", "repairs", "service", "services", "shop",
+  "shops", "best", "cheap", "top", "near", "cost", "price", "pricing", "quote", "company",
+  "reviews", "in", "at", "the", "a", "of", "for", "and", "or", "me", "my", "how", "what", "why",
+  // The things these shops fix. One live geo read "scratches, az" — Arizona is
+  // a real state code with no English meaning, so the only thing that could
+  // have stopped it is knowing that a scratch is not a town.
+  "scratch", "scratches", "swirl", "swirls", "stain", "stains", "odor", "odour", "wax", "polish",
+  "sealant", "clay", "buffing", "headlight", "headlights", "bumper", "hood", "glass", "windshield",
+  "interior", "exterior", "leather", "seats", "carpet", "engine", "wheels", "rims", "tires",
+]);
+
+/**
+ * Multi-word city names the detector would otherwise cut in half.
+ *
+ * A convenience, not the authority: the project's own city list is what makes
+ * this right for a given client, and is merged in at parse time. This covers
+ * the ones that turn up everywhere plus the Gulf-coast names that were being
+ * reported as "myers, fl" and "springs, fl".
+ */
 const MULTIWORD_CITIES = new Set([
   "san antonio", "fort worth", "round rock", "cedar park", "san marcos", "el paso", "new york",
   "los angeles", "san diego", "san jose", "san francisco", "santa fe", "las vegas", "salt lake city",
   "kansas city", "oklahoma city", "fort lauderdale", "saint paul", "st paul", "st louis", "saint louis",
   "new orleans", "hope mills", "holly springs", "myrtle beach",
+  // Florida, where the partial-name reports came from.
+  "fort myers", "north fort myers", "fort myers beach", "bonita springs", "marco island",
+  "cape coral", "punta gorda", "port charlotte", "north port", "pelican bay", "bonita shores",
+  "west palm beach", "palm beach", "boca raton", "delray beach", "pompano beach", "coral springs",
+  "miami beach", "miami shores", "key west", "st petersburg", "saint petersburg", "winter park",
+  "altamonte springs", "tarpon springs", "palm harbor", "safety harbor", "new port richey",
+  "pinellas park", "temple terrace", "sanibel island", "captiva island", "golden gate",
+  "lehigh acres", "port st lucie", "vero beach", "daytona beach", "panama city",
 ]);
 
 const RE_COMMA = new RegExp(`\\b([a-z][a-z .'\\-]{1,28}?),\\s*(${STATE_ALT})\\b`, "i");
-const RE_END = new RegExp(`\\b([a-z][a-z'\\-]+(?:\\s+[a-z][a-z'\\-]+){0,2})\\s+(${STATE_ALT})\\b`, "i");
+// Global: a rejected ambiguous match must not stop a real one later in the
+// string from being found.
+const RE_END_G = new RegExp(`\\b([a-z][a-z'\\-]+(?:\\s+[a-z][a-z'\\-]+){0,3})\\s+(${STATE_ALT})\\b`, "gi");
 const RE_ZIP = /\b(\d{5})\b/;
 
 export interface Location {
@@ -52,26 +130,77 @@ export interface Location {
   state?: string; // abbr, lowercase
 }
 
+/**
+ * Take the whole city name out of the words before a state code.
+ *
+ * Longest known name first, then the generic shapes: a trailing suffix word
+ * ("bonita springs"), a leading prefix word ("fort myers"), or both ("west
+ * palm beach"). Expansion stops at any word known not to be part of a place —
+ * otherwise "mobile detailing park fl" becomes a city called "detailing park".
+ */
+function pickCity(raw: string, known: Set<string>, notCity: Set<string>): string {
+  const words = raw.trim().split(/\s+/);
+  const last = words[words.length - 1];
+
+  // A name this project (or the built-in list) already knows beats any rule.
+  for (const n of [4, 3, 2]) {
+    if (words.length >= n) {
+      const cand = words.slice(-n).join(" ");
+      if (known.has(cand)) return cand;
+    }
+  }
+
+  const take = (n: number): string | undefined => {
+    if (words.length < n) return undefined;
+    const slice = words.slice(-n);
+    if (slice.some((w) => notCity.has(w))) return undefined;
+    return slice.join(" ");
+  };
+
+  const prev = words[words.length - 2];
+  const prev2 = words[words.length - 3];
+  if (prev && CITY_SUFFIXES.has(last)) {
+    // "<prefix> <word> <suffix>" — west palm beach.
+    if (prev2 && CITY_PREFIXES.has(prev2)) return take(3) ?? take(2) ?? last;
+    return take(2) ?? last;
+  }
+  if (prev && CITY_PREFIXES.has(prev)) return take(2) ?? last;
+  return last;
+}
+
 /** Best-effort location parse: "near me", "city, ST", "<city> ST", or a 5-digit zip. */
-export function parseLocation(query: string, extraCities: string[] = []): Location | undefined {
+export function parseLocation(query: string, extraCities: string[] = [], services: string[] = []): Location | undefined {
   const q = query.toLowerCase();
   if (NEAR_ME.test(q)) return { geo: "near me" };
 
-  const pickCity = (raw: string): string => {
-    const words = raw.trim().split(/\s+/);
-    if (words.length >= 2 && MULTIWORD_CITIES.has(words.slice(-2).join(" "))) return words.slice(-2).join(" ");
-    return words[words.length - 1];
-  };
+  const known = new Set<string>(MULTIWORD_CITIES);
+  for (const c of extraCities) {
+    const cc = c.trim().toLowerCase();
+    if (cc) known.add(cc);
+  }
+  const notCity = new Set<string>(NOT_CITY_WORDS);
+  for (const sv of services) for (const w of sv.toLowerCase().split(/\s+/)) if (w) notCity.add(w);
 
   const comma = q.match(RE_COMMA);
   if (comma) {
-    const city = pickCity(comma[1]);
+    const city = pickCity(comma[1], known, notCity);
     return { geo: `${city}, ${comma[2].toLowerCase()}`, city, state: comma[2].toLowerCase() };
   }
-  const end = q.match(RE_END);
-  if (end) {
-    const city = pickCity(end[1]);
-    return { geo: `${city}, ${end[2].toLowerCase()}`, city, state: end[2].toLowerCase() };
+
+  // Every "<words> <state>" in the string, taking the first ACCEPTABLE one. An
+  // ambiguous code needs the words in front of it to be a city this project
+  // knows; otherwise the match is skipped and the search carries on.
+  RE_END_G.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = RE_END_G.exec(q))) {
+    const state = m[2].toLowerCase();
+    const city = pickCity(m[1], known, notCity);
+    // A word we know is not a place cannot be the city, whatever follows it.
+    // This is the only thing that catches an UNAMBIGUOUS code sitting behind a
+    // service noun — "remove scratches az" was being filed under Arizona.
+    if (!known.has(city) && city.split(" ").some((w) => notCity.has(w))) continue;
+    if (AMBIGUOUS_STATES.has(state) && !known.has(city)) continue;
+    return { geo: `${city}, ${state}`, city, state };
   }
   // User-supplied cities (no state needed), then a zip fallback.
   for (const c of extraCities) {
@@ -115,7 +244,9 @@ export interface EnrichOptions {
 
 export function enrichQuery(query: string, isBranded: boolean, opts: EnrichOptions = {}): Enrichment {
   const q = query.toLowerCase();
-  const loc = parseLocation(q, opts.cities);
+  // Service terms are passed so the city walker knows which words in front
+  // of a state code are a service rather than part of a place name.
+  const loc = parseLocation(q, opts.cities, opts.services);
 
   let intent: Intent = "unknown";
   if (isBranded && NAVIGATIONAL_PATTERN.test(q)) {
