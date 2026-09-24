@@ -55,6 +55,8 @@ Rough costs (for the estimate the companion returns before a run): DataForSEO st
 - **Origin allowlist + Private Network Access.** Only allowlisted browser origins get CORS access; preflight answers `Access-Control-Allow-Private-Network`.
 - **No secret logging.** Request URLs and bodies (which may carry SERP API keys) are never written to the log. The only secret printed is your own session token, on the startup line.
 - **Politeness.** live-check honors `robots.txt` (for `*`/`Googlebot`) by default, spaces requests per host, and caps concurrency. If a page is blocked or errors, the result carries an `error` and never a false "link gone".
+- **Untrusted pages stay untrusted.** Every page, robots.txt and sitemap fetch goes through `net.mjs`: no connection is made to a private, loopback, link‑local or otherwise reserved address (checked on the address actually connected to, after every redirect), one deadline covers the body as well as the headers, and bodies stop at a byte cap after decompression. HTML, robots rules and sitemaps are scanned in linear time, so a hostile page cannot stall the process. Set `RANKLENS_ALLOW_PRIVATE_FETCH=1` only to check a site on your own network on purpose.
+- **Cancel means stop.** `DELETE /v1/jobs/:id` aborts a running job: no further paid calls are made. Results already returned stand.
 
 ## Why no dependencies?
 
@@ -95,11 +97,11 @@ Returns immediately; the job runs in the background:
 { "status": "running", "done": 3, "total": 10, "results": [ /* … */ ] }
 ```
 
-`status` is `running` | `done` | `error`. Poll until `done`/`error`. Result shapes:
+`status` is `running` | `done` | `error` | `cancelled`. Poll until it is no longer `running`. Pass `?since=N` to receive only `results[N..]` (the response then carries `"since": N`) — a poller that already holds the first N results need not be sent them again. Result shapes:
 
 - **IndexCheckResult** `{ id, pageUrl, checkedAt, status: "indexed"|"not_found"|"error", matchedUrl?, queriesUsed, error? }`
 - **LiveCheckResult** `{ id, pageUrl, fetchedAt, httpStatus, redirectedTo?, metaRobots?, xRobotsTag?, robotsTxtBlocked?, canonical?, error?, links: [{ targetUrl, found, rel[], anchorText? }] }`
 
 ### `DELETE /v1/jobs/:id` (Bearer)
 
-Forgets the job. `{ "deleted": true }`.
+Stops the job — a running one is aborted before its next upstream call, so nothing further is spent — and forgets it. `{ "deleted": true, "aborted": true|false }`.

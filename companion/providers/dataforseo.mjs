@@ -40,7 +40,7 @@ function authHeader(login, password) {
   return "Basic " + Buffer.from(`${login}:${password}`).toString("base64");
 }
 
-async function dfsRequest(path, method, auth, body) {
+async function dfsRequest(path, method, auth, body, signal) {
   const res = await fetch(BASE + path, {
     method,
     headers: {
@@ -48,6 +48,7 @@ async function dfsRequest(path, method, auth, body) {
       "content-type": "application/json",
     },
     body: body ? JSON.stringify(body) : undefined,
+    signal,
   });
   let json = null;
   try {
@@ -94,15 +95,23 @@ function organicItems(task) {
 const NOT_FOUND_GRACE_MS = 2 * 60 * 1000;
 
 /** Poll one task until ready or the batch deadline passes. Returns organic
- *  items, [] for "no results", or throws on a real failure/timeout. */
-async function pollTaskItems(id, auth, deadline) {
+ *  items, [] for "no results", or throws on a real failure/timeout.
+ *
+ *  `initialDelay` is for the FIRST task of a batch only. Every task used to
+ *  wait POLL_DELAY_MS before its first poll, one after another, so a batch of
+ *  100 tasks that were all long since ready still took 100 × 5 s = 8+ minutes
+ *  — and against one 45-minute deadline per batch, a slow queue timed out the
+ *  tail of the batch: tasks already paid for, reported as failures, and (for
+ *  serp-check) only recoverable by buying them again. */
+async function pollTaskItems(id, auth, deadline, { initialDelay = true, signal } = {}) {
   // Give DataForSEO a moment to make the task queryable before asking at all
   // — the first real progress rarely happens in under a few seconds anyway,
   // so this costs nothing and avoids the race entirely in the common case.
-  await sleep(POLL_DELAY_MS);
+  if (initialDelay) await sleep(POLL_DELAY_MS);
   let notFoundSince = 0;
   while (Date.now() < deadline) {
-    const json = await dfsRequest(`/v3/serp/google/organic/task_get/advanced/${id}`, "GET", auth);
+    if (signal?.aborted) throw new Error("Cancelled");
+    const json = await dfsRequest(`/v3/serp/google/organic/task_get/advanced/${id}`, "GET", auth, undefined, signal);
     const task = Array.isArray(json.tasks) ? json.tasks[0] : null;
     const code = task?.status_code;
     // 20000 = ok/ready. 40102 = "No Search Results" — a definitive empty
@@ -126,9 +135,9 @@ async function pollTaskItems(id, auth, deadline) {
   throw new Error(`Timed out waiting for DataForSEO task ${id} — it stays retrievable (free) for 30 days`);
 }
 
-async function liveBatch(batch, auth, payloadFn, resultBuilder) {
+async function liveBatch(batch, auth, payloadFn, resultBuilder, signal) {
   const body = batch.map(payloadFn);
-  const json = await dfsRequest("/v3/serp/google/organic/live/advanced", "POST", auth, body);
+  const json = await dfsRequest("/v3/serp/google/organic/live/advanced", "POST", auth, body, signal);
   const tasks = Array.isArray(json.tasks) ? json.tasks : [];
   return batch.map((it, i) => {
     const task = tasks[i];
@@ -144,12 +153,13 @@ async function liveBatch(batch, auth, payloadFn, resultBuilder) {
   });
 }
 
-async function standardBatch(batch, auth, payloadFn, resultBuilder) {
+async function standardBatch(batch, auth, payloadFn, resultBuilder, signal) {
   const body = batch.map(payloadFn);
-  const json = await dfsRequest("/v3/serp/google/organic/task_post", "POST", auth, body);
+  const json = await dfsRequest("/v3/serp/google/organic/task_post", "POST", auth, body, signal);
   const tasks = Array.isArray(json.tasks) ? json.tasks : [];
   const deadline = Date.now() + BATCH_DEADLINE_MS;
   const out = [];
+  let waited = false;
   for (let i = 0; i < batch.length; i++) {
     const it = batch[i];
     const id = tasks[i]?.id;
@@ -157,11 +167,16 @@ async function standardBatch(batch, auth, payloadFn, resultBuilder) {
       out.push(resultBuilder(it, undefined, tasks[i]?.status_message || "DataForSEO returned no task id"));
       continue;
     }
+    // The task id travels with the result, success or not: a task that timed
+    // out here is paid for and stays fetchable, free, for 30 days — but only
+    // by someone who still knows its id.
     try {
-      out.push(resultBuilder(it, await pollTaskItems(id, auth, deadline)));
+      const items = await pollTaskItems(id, auth, deadline, { initialDelay: !waited, signal });
+      out.push({ ...resultBuilder(it, items), taskId: id });
     } catch (e) {
-      out.push(resultBuilder(it, undefined, e?.message || e));
+      out.push({ ...resultBuilder(it, undefined, e?.message || e), taskId: id });
     }
+    waited = true;
   }
   return out;
 }
@@ -169,16 +184,19 @@ async function standardBatch(batch, auth, payloadFn, resultBuilder) {
 /** `onResult`, if given, fires as each BATCH finishes (not at the very end) —
  *  callers use it to stream progress (job.done/job.results) incrementally
  *  across a large multi-batch run, matching the pre-refactor timing exactly. */
-async function runBatched(items, auth, mode, payloadFn, resultBuilder, onErrorResult, onResult) {
+async function runBatched(items, auth, mode, payloadFn, resultBuilder, onErrorResult, onResult, signal) {
   const results = [];
   for (let i = 0; i < items.length; i += 100) {
+    // Between batches is where a cancel stops the spending: each batch is one
+    // paid POST, and nothing after an abort should be posted.
+    if (signal?.aborted) break;
     const batch = items.slice(i, i + 100);
     let batchResults;
     try {
       batchResults =
         mode === "live"
-          ? await liveBatch(batch, auth, payloadFn, resultBuilder)
-          : await standardBatch(batch, auth, payloadFn, resultBuilder);
+          ? await liveBatch(batch, auth, payloadFn, resultBuilder, signal)
+          : await standardBatch(batch, auth, payloadFn, resultBuilder, signal);
     } catch (e) {
       // A batch-level failure (auth, network) is reported per item so the job
       // still returns a complete result set rather than aborting outright.
@@ -301,13 +319,13 @@ export async function collectReady(opts = {}) {
  * @returns {Promise<object[]>} IndexCheckResult[]
  */
 export async function indexCheck(items, opts = {}, onResult) {
-  const { login, password, mode = "standard", location = DEFAULT_LOCATION, language = DEFAULT_LANGUAGE } = opts;
+  const { login, password, mode = "standard", location = DEFAULT_LOCATION, language = DEFAULT_LANGUAGE, signal } = opts;
   if (!login || !password) {
     throw new Error("DataForSEO requires login and password.");
   }
   const auth = authHeader(login, password);
   const payloadFn = (it) => taskPayload(it, location, language);
-  return runBatched(items, auth, mode, payloadFn, buildIndexResult, (it, e) => errResult(it, e), onResult);
+  return runBatched(items, auth, mode, payloadFn, buildIndexResult, (it, e) => errResult(it, e), onResult, signal);
 }
 
 // --- serpCheck (real keyword → raw organic + local_pack snapshot) ----------
@@ -407,11 +425,11 @@ function buildSerpResult(item, items, error) {
  * @param {(r:object)=>void} [onResult] called as each result is produced
  */
 export async function serpCheck(items, opts = {}, onResult) {
-  const { login, password, mode = "standard", language = DEFAULT_LANGUAGE } = opts;
+  const { login, password, mode = "standard", language = DEFAULT_LANGUAGE, signal } = opts;
   if (!login || !password) {
     throw new Error("DataForSEO requires login and password.");
   }
   const auth = authHeader(login, password);
   const payloadFn = (it) => serpTaskPayload(it, language);
-  return runBatched(items, auth, mode, payloadFn, buildSerpResult, (it, e) => serpErrResult(it, e), onResult);
+  return runBatched(items, auth, mode, payloadFn, buildSerpResult, (it, e) => serpErrResult(it, e), onResult, signal);
 }

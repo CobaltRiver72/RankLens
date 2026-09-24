@@ -32,10 +32,12 @@ function readJson(p, fallback) {
   }
 }
 
+// Owner-only (client data), and compact: a backlinks cache is tens of MB, and
+// two-space indentation made every push write roughly half again as much.
 function writeJsonAtomic(p, obj) {
-  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 });
   const tmp = `${p}.tmp${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2));
+  fs.writeFileSync(tmp, JSON.stringify(obj), { mode: 0o600 });
   fs.renameSync(tmp, p);
 }
 
@@ -78,4 +80,19 @@ export function saveBacklinks(clientId, rows) {
 /** @returns {{clientId:string, rows:object[], pushedAt:number}|null} */
 export function getBacklinksRaw(clientId) {
   return readJson(backlinksPath(clientId), null);
+}
+
+/**
+ * Whether a cache exists and when it was written, WITHOUT parsing it. The
+ * health route asked this of every client by reading and parsing each whole
+ * cache, tens of MB apiece, to report one timestamp. The file is written once
+ * per push, so its mtime is that push.
+ * @returns {{pushedAt:number}|null}
+ */
+export function getBacklinksMeta(clientId) {
+  try {
+    return { pushedAt: fs.statSync(backlinksPath(clientId)).mtimeMs };
+  } catch {
+    return null;
+  }
 }

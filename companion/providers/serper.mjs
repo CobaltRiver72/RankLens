@@ -19,7 +19,7 @@ function errResult(item, error) {
   };
 }
 
-async function searchOne(item, apiKey, location, language) {
+async function searchOne(item, apiKey, location, language, signal) {
   const body = { q: "site:" + String(item.pageUrl) };
   if (location) body.location = location;
   if (language) body.hl = language;
@@ -28,6 +28,7 @@ async function searchOne(item, apiKey, location, language) {
     method: "POST",
     headers: { "X-API-KEY": apiKey, "content-type": "application/json" },
     body: JSON.stringify(body),
+    signal,
   });
 
   let json = null;
@@ -71,15 +72,16 @@ async function searchOne(item, apiKey, location, language) {
  * @returns {Promise<object[]>} IndexCheckResult[]
  */
 export async function indexCheck(items, opts = {}, onResult) {
-  const { apiKey, location, language } = opts;
+  const { apiKey, location, language, signal } = opts;
   if (!apiKey) {
     throw new Error("Serper requires an apiKey.");
   }
   const results = [];
   for (const item of items) {
+    if (signal?.aborted) break;
     let r;
     try {
-      r = await searchOne(item, apiKey, location, language);
+      r = await searchOne(item, apiKey, location, language, signal);
     } catch (e) {
       r = errResult(item, e?.message || e);
     }

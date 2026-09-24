@@ -19,6 +19,7 @@
 // fragment is dropped, tracking params are removed and the rest are sorted.
 
 import zlib from "node:zlib";
+import { safeFetch } from "./net.mjs";
 
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
 
@@ -83,14 +84,19 @@ export function normalizeUrl(raw, base) {
 
 const UA = "RankLensCompanion/0.1 (+local link verification)";
 
-async function fetchWithTimeout(url, opts, timeoutMs) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...opts, signal: ctrl.signal });
-  } finally {
-    clearTimeout(timer);
-  }
+/** Ceiling on a linking page's HTML. Far above any real page; far below an OOM. */
+const MAX_PAGE_BYTES = 8 * 1024 * 1024;
+/** Google reads the first 500 KiB of robots.txt and ignores the rest; so do we. */
+const MAX_ROBOTS_BYTES = 500 * 1024;
+
+/**
+ * Every outbound page fetch goes through safeFetch (./net.mjs): no private or
+ * loopback destinations, one deadline covering the body as well as the
+ * headers, and a byte ceiling on what is read. Global fetch had none of the
+ * three, and these URLs come from backlink exports — i.e. from strangers.
+ */
+function fetchWithTimeout(url, opts, timeoutMs, maxBytes = MAX_PAGE_BYTES) {
+  return safeFetch(url, { ...opts, timeoutMs, maxBytes });
 }
 
 // --- HTML scanning (regex, zero-dependency) ---------------------------------
@@ -108,15 +114,60 @@ function attr(tag, name) {
   return m[2] ?? m[3] ?? m[4] ?? null;
 }
 
+// --- linear-time tag scanning ----------------------------------------------
+//
+// The scanners below used regexes like /<a\b([^>]*)>([\s\S]*?)<\/a>/gi. On a
+// page with many openers and no closer, each opener scans to the end of the
+// document before failing: quadratic, and a few MB of "<a<a<a…" is hours of
+// CPU on the event loop that also serves the app and the vault. The pages
+// being scanned are backlink pages, i.e. written by strangers. extractJsonLd
+// was already rewritten this way for exactly this reason; these follow it.
+
+const isTagBoundary = (c) => c === 32 || c === 9 || c === 10 || c === 12 || c === 13 || c === 47 || c === 62; // space \t \n \f \r / >
+
+/**
+ * Every `<name …>` opening tag, in document order: {start, end, attrs}.
+ * `lower` is html.toLowerCase(), computed once by the caller.
+ */
+function* openTags(html, lower, name) {
+  const needle = "<" + name;
+  let i = 0;
+  for (;;) {
+    const at = lower.indexOf(needle, i);
+    if (at === -1) return;
+    if (!isTagBoundary(lower.charCodeAt(at + needle.length))) {
+      i = at + needle.length;
+      continue;
+    }
+    const gt = html.indexOf(">", at + needle.length);
+    if (gt === -1) return; // no tag can close after this point, so none can follow
+    yield { start: at, end: gt + 1, attrs: html.slice(at + needle.length, gt) };
+    i = gt + 1;
+  }
+}
+
+/** Text with tags removed, in one pass (a regex strip is quadratic on "<<<<"). */
+function stripTags(s) {
+  let out = "";
+  let i = 0;
+  for (;;) {
+    const lt = s.indexOf("<", i);
+    if (lt === -1) return out + s.slice(i);
+    out += s.slice(i, lt);
+    const gt = s.indexOf(">", lt);
+    if (gt === -1) return out;
+    i = gt + 1;
+  }
+}
+
 /** Join every <meta name="robots"|"googlebot"> content value found. */
 function extractMetaRobots(html) {
-  const re = /<meta\b[^>]*>/gi;
+  const lower = String(html).toLowerCase();
   const vals = [];
-  let m;
-  while ((m = re.exec(html))) {
-    const name = (attr(m[0], "name") || "").toLowerCase();
+  for (const t of openTags(html, lower, "meta")) {
+    const name = (attr(t.attrs, "name") || "").toLowerCase();
     if (name === "robots" || name === "googlebot") {
-      const c = attr(m[0], "content");
+      const c = attr(t.attrs, "content");
       if (c) vals.push(c.trim());
     }
   }
@@ -125,12 +176,11 @@ function extractMetaRobots(html) {
 
 /** Absolute href of the first <link rel="canonical">, resolved against base. */
 function extractCanonical(html, base) {
-  const re = /<link\b[^>]*>/gi;
-  let m;
-  while ((m = re.exec(html))) {
-    const rel = (attr(m[0], "rel") || "").toLowerCase().split(/\s+/);
+  const lower = String(html).toLowerCase();
+  for (const t of openTags(html, lower, "link")) {
+    const rel = (attr(t.attrs, "rel") || "").toLowerCase().split(/\s+/);
     if (!rel.includes("canonical")) continue;
-    const href = attr(m[0], "href");
+    const href = attr(t.attrs, "href");
     if (!href) continue;
     try {
       return new URL(href, base).toString();
@@ -158,19 +208,35 @@ function scanLinks(html, base, targets) {
   }
 
   if (html && acc.size) {
-    const re = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
-    let m;
-    while ((m = re.exec(html))) {
-      const href = attr(m[1], "href");
+    const lower = html.toLowerCase();
+    // Where the next </a> is, found lazily and only ever moving forward, so the
+    // whole scan stays linear however the anchors are nested or left unclosed.
+    let close = -2; // -2: not looked for yet; -1: there are no more
+    const nextClose = (from) => {
+      if (close === -1 || close >= from) return close;
+      let j = from;
+      for (;;) {
+        const at = lower.indexOf("</a", j);
+        if (at === -1) return (close = -1);
+        if (isTagBoundary(lower.charCodeAt(at + 3))) return (close = at);
+        j = at + 3;
+      }
+    };
+    for (const t of openTags(html, lower, "a")) {
+      const href = attr(t.attrs, "href");
       if (!href) continue;
       const key = normalizeUrl(href, base);
       if (!key || !acc.has(key)) continue;
       const rec = acc.get(key);
       rec.seen = true;
-      const relRaw = attr(m[1], "rel");
+      const relRaw = attr(t.attrs, "rel");
       if (relRaw) for (const tok of relRaw.trim().split(/\s+/)) if (tok) rec.rel.add(tok.toLowerCase());
       if (!rec.anchorText) {
-        const text = m[2].replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
+        // Bounded, so thousands of anchors sharing one far-off </a> cannot
+        // each strip the rest of the document.
+        const c = nextClose(t.end);
+        const end = Math.min(c === -1 ? html.length : c, t.end + 4096);
+        const text = stripTags(html.slice(t.end, end)).replace(/\s+/g, " ").trim();
         if (text) rec.anchorText = text;
       }
     }
@@ -219,18 +285,35 @@ function parseRobots(txt) {
   return groups;
 }
 
+/**
+ * Does a robots.txt rule match this path? `*` is any run of characters and a
+ * trailing `$` anchors to the end; otherwise a rule matches a path PREFIX.
+ *
+ * Matched literally, segment by segment, never as a regex. The rules come from
+ * the robots.txt of whatever site is being checked, and "/*a*a*a*a*a*a*a*a*b"
+ * compiled to /^\/.*a.*a.*a…b/ backtracks polynomially in the path length —
+ * one hostile robots.txt could pin the process that also serves the app.
+ * Leftmost placement of each literal segment is optimal for a pattern whose
+ * only wildcard is `*`, so this is exact, and linear per segment.
+ */
 function ruleMatches(path, rule) {
-  let re = "";
-  for (const ch of rule) {
-    if (ch === "*") re += ".*";
-    else if (ch === "$") re += "$";
-    else re += ch.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+  let r = String(rule);
+  const anchored = r.endsWith("$");
+  if (anchored) r = r.slice(0, -1);
+  const parts = r.split("*");
+  if (!path.startsWith(parts[0])) return false;
+  let pos = parts[0].length;
+  if (parts.length === 1) return anchored ? pos === path.length : true;
+  for (let k = 1; k < parts.length; k++) {
+    const part = parts[k];
+    if (k === parts.length - 1 && anchored) {
+      return path.length - part.length >= pos && path.endsWith(part);
+    }
+    const at = path.indexOf(part, pos);
+    if (at === -1) return false;
+    pos = at + part.length;
   }
-  try {
-    return new RegExp("^" + re).test(path);
-  } catch {
-    return path.startsWith(rule.replace(/[*$].*/, ""));
-  }
+  return true;
 }
 
 /** Longest-match Allow/Disallow for * and Googlebot groups. */
@@ -270,8 +353,11 @@ async function robotsBlocked(pageUrl, timeoutMs) {
       { redirect: "follow", headers: { "user-agent": UA } },
       timeoutMs,
     );
-    if (!res.ok) return false; // no usable robots.txt → not blocked
-    const txt = await res.text();
+    if (!res.ok) {
+      res.cancel();
+      return false; // no usable robots.txt → not blocked
+    }
+    const txt = await res.text({ maxBytes: MAX_ROBOTS_BYTES, truncate: true });
     return isDisallowed(u.pathname || "/", parseRobots(txt));
   } catch {
     return false; // best-effort: never block on a robots fetch failure
@@ -296,11 +382,13 @@ function makeHostGate(delayMs) {
   };
 }
 
-async function runPool(items, concurrency, worker) {
+/** Run `worker` over items, `concurrency` at a time; stops starting new items once `signal` aborts. */
+async function runPool(items, concurrency, worker, signal) {
   let i = 0;
   const width = Math.max(1, Math.min(concurrency, items.length));
   const runners = Array.from({ length: width }, async () => {
     while (true) {
+      if (signal?.aborted) break;
       const idx = i++;
       if (idx >= items.length) break;
       await worker(items[idx], idx);
@@ -358,10 +446,18 @@ async function liveCheckOne(item, settings, gate) {
   const ctype = (res.headers.get("content-type") || "").toLowerCase();
   if (ctype.includes("html") || ctype === "") {
     try {
-      html = await res.text();
-    } catch {
-      /* leave html empty; targets will report found:false honestly */
+      html = await res.text({ maxBytes: MAX_PAGE_BYTES });
+    } catch (e) {
+      // An unread page is not a page without the link. Scanning "" here used
+      // to report every target found:false — a false "link gone" for a page
+      // that merely timed out mid-body — so this is an error like any other
+      // failed fetch, with links left empty.
+      result.error =
+        e && e.name === "AbortError" ? "Request timed out reading the page" : "Could not read the page: " + (e?.message || e);
+      return result;
     }
+  } else {
+    res.cancel();
   }
 
   if (html) {
@@ -395,7 +491,7 @@ export async function runLiveCheck(items, settings = {}, onResult) {
       result = { id: item.id, pageUrl: item.pageUrl, fetchedAt: Date.now(), httpStatus: null, links: [], error: String(e?.message || e) };
     }
     if (onResult) onResult(result);
-  });
+  }, settings.signal);
 }
 
 function clampInt(v, dflt, min, max) {
@@ -437,7 +533,7 @@ export async function traceRedirects(items, settings = {}, onResult) {
       result = { id: item.id, url: item.pageUrl, chain: [], error: String(e?.message || e) };
     }
     if (onResult) onResult(result);
-  });
+  }, settings.signal);
 }
 
 /**
@@ -464,17 +560,22 @@ async function traceOne(item, cfg, gate) {
     return out;
   }
 
-  // Keyed, not href-keyed: http->https and a trailing slash are the same stop on
-  // the journey, and a loop that alternates between them is still a loop.
+  // Keyed on the EXACT href. It used to be normalizeUrl's key, which drops the
+  // scheme, "www." and the trailing slash — so the most ordinary redirects on
+  // the web, http→https, www→bare and /about→/about/, all "revisited" their
+  // own first stop and were reported as loops, cut off before their real
+  // destination and counted as wasted links. A genuine loop (a→b→a, or http
+  // and https bouncing between each other) repeats an exact href within two
+  // hops, so nothing real is missed.
   const seen = new Set();
 
   for (let hop = 0; hop <= cfg.maxHops; hop++) {
-    const key = normalizeUrl(current.href);
-    if (key && seen.has(key)) {
+    const key = current.href;
+    if (seen.has(key)) {
       out.loop = true;
       break;
     }
-    if (key) seen.add(key);
+    seen.add(key);
 
     await gate(current.host);
 
@@ -487,6 +588,7 @@ async function traceOne(item, cfg, gate) {
       );
       // A refused HEAD says nothing about the redirect; ask again properly.
       if (res.status === 405 || res.status === 501) {
+        res.cancel();
         res = await fetchWithTimeout(
           current.href,
           { redirect: "manual", method: "GET", headers: { "user-agent": UA } },
@@ -497,6 +599,9 @@ async function traceOne(item, cfg, gate) {
       out.error = e && e.name === "AbortError" ? "Request timed out" : "Fetch failed: " + (e?.message || e);
       break;
     }
+    // Only the status line and headers are wanted; the body is never read, so
+    // let the socket go now rather than whenever the deadline reaps it.
+    res.cancel();
 
     const location = res.headers.get("location");
     out.chain.push({ url: current.href, status: res.status, location: location || undefined });
@@ -564,14 +669,31 @@ function sitemapsFromRobots(txt) {
 
 /** The five XML entities, plus numeric escapes. &amp; is last or it re-escapes. */
 function decodeXmlEntities(s) {
+  // A numeric escape outside Unicode (&#x110000;) made fromCodePoint throw,
+  // which lost the whole site's inventory over one bad character.
+  const cp = (n) => (Number.isInteger(n) && n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "�");
   return String(s)
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
-    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+    .replace(/&#x([0-9a-f]{1,8});/gi, (_, h) => cp(parseInt(h, 16)))
+    .replace(/&#(\d{1,10});/g, (_, d) => cp(Number(d)))
     .replace(/&amp;/g, "&");
+}
+
+/**
+ * The text of the first `<tag>…</tag>` inside [from, to) of xml, trimmed, or
+ * null. `lower` is xml.toLowerCase(). indexOf-based: see openTags for why no
+ * lazy `[\s\S]*?` regex is run over a document of this size.
+ */
+function innerText(xml, lower, tag, from, to) {
+  const open = lower.indexOf("<" + tag + ">", from);
+  if (open === -1 || open >= to) return null;
+  const start = open + tag.length + 2;
+  const close = lower.indexOf("</" + tag, start);
+  if (close === -1 || close >= to) return null;
+  return xml.slice(start, close).trim();
 }
 
 /**
@@ -581,22 +703,44 @@ function decodeXmlEntities(s) {
  * ever pair with the URL it actually belongs to. If no blocks are recognised —
  * a generator using an odd namespace prefix, say — every bare <loc> is taken
  * instead, because a list of URLs with no dates still answers the question.
+ *
+ * Scanned with indexOf rather than /<url[\s>][\s\S]*?<\/url\s*>/gi, which is
+ * quadratic on a document full of openers with no closers — and a sitemap may
+ * be tens of MB.
  */
 function parseSitemap(xml) {
-  const isIndex = /<sitemapindex[\s>]/i.test(xml);
-  const blockRe = isIndex ? /<sitemap[\s>][\s\S]*?<\/sitemap\s*>/gi : /<url[\s>][\s\S]*?<\/url\s*>/gi;
+  const text = String(xml);
+  const lower = text.toLowerCase();
+  const isIndex = /<sitemapindex[\s>]/.test(lower);
+  const blockTag = isIndex ? "sitemap" : "url";
   const entries = [];
-  let m;
-  while ((m = blockRe.exec(xml)) !== null) {
-    const loc = /<loc>\s*([\s\S]*?)\s*<\/loc\s*>/i.exec(m[0]);
-    if (!loc) continue;
-    const lastmod = /<lastmod>\s*([\s\S]*?)\s*<\/lastmod\s*>/i.exec(m[0]);
-    entries.push({ loc: decodeXmlEntities(loc[1].trim()), lastmod: lastmod ? lastmod[1].trim() : undefined });
+  let i = 0;
+  for (;;) {
+    let open = lower.indexOf("<" + blockTag, i);
+    // <url must be <url> or <url …>, not <urlset>; same for <sitemap vs <sitemapindex.
+    while (open !== -1 && !/[\s>]/.test(lower[open + blockTag.length + 1] ?? "")) {
+      open = lower.indexOf("<" + blockTag, open + 1);
+    }
+    if (open === -1) break;
+    const close = lower.indexOf("</" + blockTag, open);
+    if (close === -1) break;
+    const loc = innerText(text, lower, "loc", open, close);
+    if (loc !== null) {
+      const lastmod = innerText(text, lower, "lastmod", open, close);
+      entries.push({ loc: decodeXmlEntities(loc), lastmod: lastmod ?? undefined });
+    }
+    i = close + blockTag.length + 2;
   }
   if (entries.length === 0) {
-    const locRe = /<loc>\s*([\s\S]*?)\s*<\/loc\s*>/gi;
-    let l;
-    while ((l = locRe.exec(xml)) !== null) entries.push({ loc: decodeXmlEntities(l[1].trim()) });
+    let j = 0;
+    for (;;) {
+      const open = lower.indexOf("<loc>", j);
+      if (open === -1) break;
+      const close = lower.indexOf("</loc", open + 5);
+      if (close === -1) break;
+      entries.push({ loc: decodeXmlEntities(text.slice(open + 5, close).trim()) });
+      j = close + 5;
+    }
   }
   return { isIndex, entries };
 }
@@ -617,6 +761,8 @@ function parseSitemap(xml) {
  * "sitemap" wins. Counting while reading is what actually bounds it.
  */
 async function readCapped(resp, maxBytes) {
+  // safeFetch responses count decoded bytes as they arrive and stop at the cap.
+  if (typeof resp.buffer === "function") return resp.buffer({ maxBytes });
   const declared = Number(resp.headers.get("content-length") || 0);
   if (declared && declared > maxBytes) throw new Error(`Body declares ${declared} bytes, over the ${maxBytes} cap`);
   if (!resp.body) return Buffer.from(await resp.arrayBuffer());
@@ -638,11 +784,15 @@ async function fetchSitemapText(url, cfg, gate) {
       url.href,
       { redirect: "follow", headers: { "user-agent": cfg.userAgent, accept: "application/xml,text/xml,*/*" } },
       cfg.timeoutMs,
+      cfg.maxBytes,
     );
   } catch (e) {
     return { status: 0, text: null, error: String(e?.message || e) };
   }
-  if (!resp.ok) return { status: resp.status, text: null, error: `HTTP ${resp.status}` };
+  if (!resp.ok) {
+    resp.cancel?.();
+    return { status: resp.status, text: null, error: `HTTP ${resp.status}` };
+  }
   let buf;
   try {
     buf = await readCapped(resp, cfg.maxBytes);
@@ -706,6 +856,7 @@ async function discoverOne(item, cfg, gate) {
   // per-host gate would serialise these regardless.
   const drain = async (queue, quiet404) => {
     while (queue.length > 0) {
+      if (cfg.signal?.aborted) return;
       if (fetched >= cfg.maxSitemaps) {
         out.truncated = true;
         return;
@@ -810,9 +961,11 @@ export async function discoverSitePages(items, settings = {}, onResult) {
     maxDepth: clampInt(settings.maxDepth, 3, 1, 5),
     maxBytes: clampInt(settings.maxBytes, 20 * 1024 * 1024, 1024, 64 * 1024 * 1024),
     userAgent: typeof settings.userAgent === "string" && settings.userAgent ? settings.userAgent : "RankLensBot/1.0",
+    signal: settings.signal,
   };
   const gate = makeHostGate(cfg.perHostDelayMs);
   for (const item of items) {
+    if (cfg.signal?.aborted) break;
     let result;
     try {
       result = await discoverOne(item, cfg, gate);
@@ -837,6 +990,20 @@ export async function discoverSitePages(items, settings = {}, onResult) {
  * Google also chokes on, and silently dropping it would hide the most severe
  * problem a page can have behind a clean-looking report.
  */
+const MAX_JSONLD_DEPTH = 64;
+
+/** Whether a parsed JSON value nests deeper than `limit` — iteratively, so it cannot overflow itself. */
+function depthExceeds(value, limit) {
+  const stack = [[value, 1]];
+  while (stack.length) {
+    const [v, d] = stack.pop();
+    if (v === null || typeof v !== "object") continue;
+    if (d > limit) return true;
+    for (const k in v) stack.push([v[k], d + 1]);
+  }
+  return false;
+}
+
 function extractJsonLd(html) {
   const out = [];
   // Commented-out markup is not live markup. A page carrying an old block inside
@@ -863,11 +1030,22 @@ function extractJsonLd(html) {
 
     if (!/ld\+json/i.test(attr("<x " + attrs + ">", "type") || "")) continue;
     if (!body) continue;
+    let node;
     try {
-      out.push({ ok: true, node: JSON.parse(body) });
+      node = JSON.parse(body);
     } catch (e) {
       out.push({ ok: false, error: String(e?.message || e), excerpt: body.slice(0, 200) });
+      continue;
     }
+    // JSON.parse copes with any depth; JSON.stringify (every job poll) and the
+    // browser's recursive validator do not. One block nested 20,000 deep —
+    // 430 KB, far under the size cap — made every poll of the job throw, so
+    // the whole scan's results became unreadable. Reported, not carried.
+    if (depthExceeds(node, MAX_JSONLD_DEPTH)) {
+      out.push({ ok: false, error: `JSON-LD nested more than ${MAX_JSONLD_DEPTH} levels deep`, excerpt: body.slice(0, 200) });
+      continue;
+    }
+    out.push({ ok: true, node });
   }
   return out;
 }
@@ -911,10 +1089,12 @@ export async function scanPageSchema(items, settings = {}, onResult) {
         target.href,
         { redirect: "follow", headers: { "user-agent": cfg.userAgent, accept: "text/html,*/*" } },
         cfg.timeoutMs,
+        cfg.maxBytes,
       );
       result.status = resp.status;
       result.finalUrl = resp.url || target.href;
       if (!resp.ok) {
+        resp.cancel?.();
         result.error = `HTTP ${resp.status}`;
       } else {
         const buf = await readCapped(resp, cfg.maxBytes);
@@ -924,7 +1104,7 @@ export async function scanPageSchema(items, settings = {}, onResult) {
       result.error = String(e?.message || e);
     }
     if (onResult) onResult(result);
-  });
+  }, settings.signal);
 }
 
-export const __test = { scanLinks, extractMetaRobots, extractCanonical, parseRobots, isDisallowed, traceOne, parseSitemap, sitemapsFromRobots, decodeXmlEntities, sameSite, discoverOne, extractJsonLd };
+export const __test = { scanLinks, extractMetaRobots, extractCanonical, parseRobots, isDisallowed, traceOne, parseSitemap, sitemapsFromRobots, decodeXmlEntities, sameSite, discoverOne, extractJsonLd, depthExceeds };

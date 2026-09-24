@@ -7,11 +7,19 @@
 // Identity Services token client this used before).
 //
 // One-time setup: create an OAuth client at
-// console.cloud.google.com/apis/credentials — Application type "Desktop app"
-// (NOT "Web application"; Desktop app is Google's documented pattern for
-// exactly this loopback-redirect case and needs no exact-port pre-registration
-// beyond the redirect URI itself). Paste the Client ID + Secret into RankLens
-// once; from then on it's a normal "Connect" button, no reconnecting.
+// console.cloud.google.com/apis/credentials.
+//   • Local (companion on 127.0.0.1): Application type "Desktop app" — Google's
+//     documented pattern for exactly this loopback-redirect case, with no
+//     exact-port pre-registration beyond the redirect URI itself.
+//   • Hosted: Application type "Web application", with the authorized redirect
+//     URI set to exactly `${PUBLIC_BASE_URL}/api/companion/v1/gsc/callback`.
+//     A Desktop-app client refuses that redirect (redirect_uri_mismatch), since
+//     it only accepts loopback addresses.
+// Paste the Client ID + Secret into RankLens (or set GOOGLE_OAUTH_CLIENT_ID /
+// GOOGLE_OAUTH_CLIENT_SECRET on the host) once; from then on it's a normal
+// "Connect" button. An app left in Google's "Testing" publishing status issues
+// refresh tokens that expire after 7 days — publish it to stop the weekly
+// reconnect.
 //
 // Storage: companion/data/gsc-config.json {clientId, clientSecret}
 //          companion/data/gsc-token.json  {refreshToken, obtainedAt}
@@ -24,7 +32,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 
 // RANKLENS_DATA_DIR because the default lives INSIDE the checkout, and a host
 // that replaces the app directory on every deploy would destroy the Google
@@ -46,10 +54,14 @@ function readJson(p) {
   }
 }
 
+// Owner-only. These files hold the OAuth client secret and a Google refresh
+// token — standing read access to every Search Console property the account
+// can see — and the default umask made them readable by every other user on
+// a shared host.
 function writeJsonAtomic(p, obj) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
   const tmp = `${p}.tmp${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2));
+  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), { mode: 0o600 });
   fs.renameSync(tmp, p);
 }
 
@@ -75,6 +87,9 @@ function getStoredToken() {
 
 function saveRefreshToken(refreshToken) {
   writeJsonAtomic(TOKEN_PATH, { refreshToken, obtainedAt: Date.now() });
+  // A new consent may be a different Google account: the access token minted
+  // from the old refresh token must not go on answering for up to an hour.
+  cached = null;
 }
 
 export function disconnect() {
@@ -86,10 +101,39 @@ export function disconnect() {
   cached = null;
 }
 
+/**
+ * `connected` means a refresh token Google still accepts — not merely one on
+ * disk. After Google rejected it (invalid_grant: revoked, unused for six
+ * months, or — for an OAuth app still in "Testing" — simply seven days old),
+ * this used to keep answering connected:true, so the app went on saying
+ * "Connected — refreshes automatically" while every sync failed in the
+ * console. The rejection is now recorded beside the token and reported as
+ * needsReconnect until a fresh consent replaces it.
+ */
 export function status() {
   const cfg = getConfig();
   const tok = getStoredToken();
-  return { configured: !!(cfg?.clientId && cfg?.clientSecret), connected: !!tok?.refreshToken };
+  const configured = !!(cfg?.clientId && cfg?.clientSecret);
+  const needsReconnect = !!(tok?.refreshToken && tok.invalidAt);
+  const out = { configured, connected: !!tok?.refreshToken && !needsReconnect };
+  // When the current token was issued — what lets "Switch account" wait for a
+  // NEW consent without disconnecting the old one first.
+  if (tok?.refreshToken && typeof tok.obtainedAt === "number") out.obtainedAt = tok.obtainedAt;
+  if (needsReconnect) {
+    out.needsReconnect = true;
+    if (tok.invalidReason) out.lastError = String(tok.invalidReason);
+  }
+  return out;
+}
+
+function markTokenRejected(reason) {
+  const tok = getStoredToken();
+  if (!tok?.refreshToken || tok.invalidAt) return;
+  try {
+    writeJsonAtomic(TOKEN_PATH, { ...tok, invalidAt: Date.now(), invalidReason: reason });
+  } catch {
+    /* status() will just keep saying connected; the sync error still surfaces */
+  }
 }
 
 // --- connect flow (state guards against a stale/forged callback) -----------
@@ -103,31 +147,55 @@ const STATE_TTL_MS = 10 * 60 * 1000;
 
 function writePendingState(state) {
   try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(STATE_FILE, JSON.stringify({ state, at: Date.now() }));
+    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(STATE_FILE, JSON.stringify({ state, at: Date.now() }), { mode: 0o600 });
   } catch {
     /* falls back to in-memory below */
   }
 }
-function takePendingState() {
+function readPendingStateFile() {
   try {
     const { state, at } = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
-    fs.unlinkSync(STATE_FILE); // single use
-    if (Date.now() - at > STATE_TTL_MS) return null;
-    return state;
+    return typeof state === "string" && typeof at === "number" ? { state, at } : null;
   } catch {
     return null;
   }
 }
+/**
+ * True, and the state consumed, only when `presented` is the live pending one.
+ *
+ * Single use, for real: the file AND the in-memory copy are consumed together,
+ * and both carry the TTL. The in-memory path used to win without ever deleting
+ * the file, so a state that had "been used" still verified a second time from
+ * disk — and the in-memory copy had no expiry at all.
+ *
+ * A WRONG state consumes nothing. The callback is reachable without signing
+ * in, so consuming on mismatch would let anyone who fires one bogus callback
+ * break the operator's real connect in the middle of it.
+ */
+function takePendingState(presented) {
+  const rec = pendingState ?? readPendingStateFile();
+  if (!rec || Date.now() - rec.at > STATE_TTL_MS) return false;
+  const a = Buffer.from(String(presented ?? ""));
+  const b = Buffer.from(rec.state);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return false;
+  pendingState = null;
+  try {
+    fs.unlinkSync(STATE_FILE);
+  } catch {
+    /* already gone */
+  }
+  return true;
+}
 
-let pendingState = null;
+let pendingState = null; // {state, at} | null
 
 /** @param {string} redirectUri computed by the caller from its own runtime port */
 export function buildAuthUrl(redirectUri) {
   const cfg = getConfig();
   if (!cfg) throw new Error("Google OAuth client not configured yet — paste your Client ID + Secret first.");
   const state = randomBytes(16).toString("hex");
-  pendingState = state;
+  pendingState = { state, at: Date.now() };
   writePendingState(state);
   const qs = new URLSearchParams({
     client_id: cfg.clientId,
@@ -146,11 +214,10 @@ export function buildAuthUrl(redirectUri) {
 
 /** @param {string} redirectUri MUST match the one used in buildAuthUrl exactly (Google checks it). */
 export async function handleCallback(code, state, redirectUri) {
-  const stored = pendingState ?? takePendingState();
-  if (!stored || state !== stored) {
+  if (typeof state !== "string" || !takePendingState(state)) {
     throw new Error("That connect link expired or was already used — start again from RankLens.");
   }
-  pendingState = null;
+  if (typeof code !== "string" || !code) throw new Error("Google did not send an authorization code.");
   const cfg = getConfig();
   if (!cfg) throw new Error("Google OAuth client not configured.");
   const body = new URLSearchParams({
@@ -202,7 +269,9 @@ export async function getAccessToken() {
   if (!res.ok) {
     // Most often means the refresh token was revoked (account permissions page,
     // or 6 months unused) — surface a message that points at reconnecting,
-    // not a generic error.
+    // not a generic error. Only invalid_grant is a verdict on the token itself;
+    // a 5xx or a network failure says nothing about it and is not recorded.
+    if (json?.error === "invalid_grant") markTokenRejected(json?.error_description || "invalid_grant");
     throw new Error(
       `Google token refresh failed (${json?.error || res.status}) — reconnect Google Search Console in RankLens.`,
     );

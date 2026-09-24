@@ -91,7 +91,7 @@ function pointOf(value) {
  * label in Wikidata — the FILTER form timed the endpoint out at six names.
  */
 async function resolveInState(names, qid, timeoutMs) {
-  const query = `SELECT ?lbl ?item ?countyLabel ?coord ?article WHERE {
+  const query = `SELECT ?lbl ?item ?itemDescription ?countyLabel ?coord ?article WHERE {
   VALUES ?lbl { ${names.map(lit).join(" ")} }
   ?item rdfs:label ?lbl .
   ?item wdt:P31/wdt:P279* wd:Q486972 .
@@ -125,6 +125,9 @@ async function resolveInState(names, qid, timeoutMs) {
     const e = ents.get(q) ?? {
       qid: q,
       counties: [],
+      // So a human choosing between a town and the village inside it sees
+      // "town in Monroe County" rather than two bare Q-numbers.
+      description: r.itemDescription?.value,
       wikipedia: r.article?.value,
       ...pointOf(r.coord?.value),
     };
@@ -183,6 +186,7 @@ export async function resolvePlaces(items, settings = {}, onResult) {
   }
 
   for (const [qid, group] of byRegion) {
+    if (settings.signal?.aborted) return;
     let byName;
     try {
       byName = await resolveInState([...new Set(group.map((g) => g.name))], qid, timeoutMs);
@@ -194,7 +198,17 @@ export async function resolvePlaces(items, settings = {}, onResult) {
       const ents = byName.get(it.name);
       if (!ents || ents.size === 0) { emit({ id: it.id, status: "none" }); continue; }
       if (ents.size > 1) {
-        emit({ id: it.id, status: "ambiguous", candidates: [...ents.values()].map((e) => ({ ...e, label: it.name })) });
+        emit({
+          id: it.id,
+          status: "ambiguous",
+          candidates: [...ents.values()].map((e) => ({
+            ...e,
+            label: it.name,
+            // The same single-county rule as a resolved place, so picking a
+            // candidate stores its county instead of silently dropping it.
+            containedIn: e.counties.length === 1 ? e.counties[0] : undefined,
+          })),
+        });
         continue;
       }
       const e = [...ents.values()][0];
@@ -216,10 +230,13 @@ export async function resolvePlaces(items, settings = {}, onResult) {
 
   // No state: never guessed. Ask, and hand back the options.
   for (const it of stateless) {
+    if (settings.signal?.aborted) return;
     try {
       const candidates = await candidatesFor(it.name, timeoutMs);
+      // Even ONE worldwide match is a candidate, not an answer. Without a state
+      // the single hit for "Springfield" is simply whichever one Wikidata has
+      // labelled exactly that — the header's rule, never guess, applies to it too.
       if (candidates.length === 0) emit({ id: it.id, status: "none" });
-      else if (candidates.length === 1) emit({ id: it.id, status: "resolved", ...candidates[0], counties: [] });
       else emit({ id: it.id, status: "ambiguous", candidates });
     } catch (e) {
       emit({ id: it.id, status: "error", error: String(e?.message || e) });

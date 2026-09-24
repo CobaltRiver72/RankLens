@@ -23,9 +23,10 @@ function authHeader(apiKey) {
   return "Bearer " + apiKey;
 }
 
-async function ahrefsRequest(path, apiKey) {
+async function ahrefsRequest(path, apiKey, signal) {
   const res = await fetch(BASE + path, {
     headers: { authorization: authHeader(apiKey) },
+    signal,
   });
   let json = null;
   try {
@@ -56,13 +57,14 @@ function errResult(item, kind, error) {
  * @param {(r:object)=>void} [onResult]
  * @returns {Promise<object[]>}
  */
-export async function domainRatingFree(items, apiKey, onResult) {
+export async function domainRatingFree(items, apiKey, onResult, signal) {
   const out = [];
   for (const item of items) {
+    if (signal?.aborted) break;
     let r;
     try {
       const qs = new URLSearchParams({ target: item.domain });
-      const json = await ahrefsRequest(`/v3/public/domain-rating-free?${qs}`, apiKey);
+      const json = await ahrefsRequest(`/v3/public/domain-rating-free?${qs}`, apiKey, signal);
       const dr = json?.domain_rating?.domain_rating;
       r = {
         id: item.id,
@@ -91,16 +93,19 @@ export const UNITS_PER_TRAFFIC_CALL = 10;
  * @param {(r:object)=>void} [onResult]
  * @returns {Promise<object[]>}
  */
-export async function domainTraffic(items, apiKey, onResult) {
+export async function domainTraffic(items, apiKey, onResult, signal) {
   const date = todayIso();
   const out = [];
   for (const item of items) {
+    // Checked before EVERY paid call: a cancelled sweep stops spending at the
+    // next domain, instead of paying for the rest with nobody left to read it.
+    if (signal?.aborted) break;
     let r;
     try {
       // mode=subdomains: a bare domain (no scheme) under "mode=domain" silently
       // excludes www/other subdomains — Ahrefs' own docs warn about this.
       const qs = new URLSearchParams({ target: item.domain, date, mode: "subdomains", protocol: "both" });
-      const json = await ahrefsRequest(`/v3/site-explorer/metrics?${qs}`, apiKey);
+      const json = await ahrefsRequest(`/v3/site-explorer/metrics?${qs}`, apiKey, signal);
       const m = json?.metrics || {};
       r = {
         id: item.id,

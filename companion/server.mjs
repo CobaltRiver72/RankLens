@@ -103,8 +103,9 @@ const TOKEN_BUF = Buffer.from(TOKEN);
 // access the companion itself trusts (it only ever binds 127.0.0.1).
 if (!TOKEN_FROM_ENV) {
   try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(path.join(DATA_DIR, "current-token.txt"), TOKEN + "\n");
+    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+    // Owner-only: this token opens every route, including the paid ones.
+    fs.writeFileSync(path.join(DATA_DIR, "current-token.txt"), TOKEN + "\n", { mode: 0o600 });
   } catch {
     /* best-effort — the printed token still works either way */
   }
@@ -119,12 +120,23 @@ if (!TOKEN_FROM_ENV) {
  * mystery 401 from a provider, or worse, spend against the wrong account.
  *
  * Returns a NEW object; the request body is never mutated.
+ *
+ * EACH KEY GOES ONLY TO ITS OWN PROVIDER. The Ahrefs key used to be written
+ * into `apiKey` for every request, whatever it was for — and serper.mjs sends
+ * `apiKey` to google.serper.dev as X-API-KEY. With AHREFS_API_KEY set and
+ * SERPER_API_KEY not, every Serper index check shipped the agency's Ahrefs key
+ * to a third party (and failed, having overwritten the Serper key the browser
+ * sent). `kind` says which provider a job actually talks to.
  */
-function withServerCreds(provider) {
-  const p = { ...(provider || {}) };
+function withServerCreds(provider, kind) {
+  const p = { ...(provider && typeof provider === "object" ? provider : {}) };
   const name = p.name;
-  if (process.env.AHREFS_API_KEY) p.apiKey = process.env.AHREFS_API_KEY;
+  if (DOMAIN_JOB_KINDS.has(kind)) {
+    if (process.env.AHREFS_API_KEY) p.apiKey = process.env.AHREFS_API_KEY;
+    return p;
+  }
   if (name === "dataforseo") {
+    delete p.apiKey;
     if (process.env.DATAFORSEO_LOGIN) p.login = process.env.DATAFORSEO_LOGIN;
     if (process.env.DATAFORSEO_PASSWORD) p.password = process.env.DATAFORSEO_PASSWORD;
   }
@@ -294,8 +306,38 @@ function round1(n) {
 
 const ALLOWED_DIMENSIONS = new Set(["date", "query", "page", "device", "country", "searchAppearance"]);
 
+/** The request fields searchAnalytics.query accepts (Search Console API v3). */
+const GSC_QUERY_FIELDS = [
+  "startDate",
+  "endDate",
+  "dimensions",
+  "type",
+  "searchType",
+  "dimensionFilterGroups",
+  "aggregationType",
+  "rowLimit",
+  "startRow",
+  "dataState",
+];
+
 function isoDate(d) {
   return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Today's date as Search Console counts days — in Pacific time. toISOString()
+ * is UTC, which from 4-5 pm Pacific onwards is already "tomorrow": the
+ * partial-day flags then marked the wrong three days, and /v1/changes put a
+ * day with no data at all at the end of every "after" window.
+ */
+const GSC_DAY_FMT = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Los_Angeles",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+function gscToday() {
+  return GSC_DAY_FMT.format(new Date()); // en-CA formats as YYYY-MM-DD
 }
 function daysBetween(a, b) {
   return Math.round((new Date(`${b}T00:00:00Z`) - new Date(`${a}T00:00:00Z`)) / 86_400_000);
@@ -465,27 +507,37 @@ function estimate(kind, items, provider) {
   return { requests, usd: +(requests * per).toFixed(4) };
 }
 
+/**
+ * Run a job to completion — or until DELETE /v1/jobs/:id aborts it.
+ *
+ * The abort signal reaches every provider and check, and each of them looks at
+ * it before starting the next paid (or fetched) item. DELETE used to forget
+ * the job and nothing more: a 400-domain Ahrefs traffic sweep deleted after six
+ * calls went on to make the other 394 — billed, with nobody left to read them.
+ */
 async function processJob(job) {
   job.status = "running";
+  const signal = job.abort.signal;
   const onResult = (r) => {
     job.results.push(r);
     job.done = job.results.length;
   };
+  const settings = { ...(job.settings && typeof job.settings === "object" ? job.settings : {}), signal };
   try {
     if (job.kind === "live-check") {
-      await runLiveCheck(job.items, job.settings, onResult);
+      await runLiveCheck(job.items, settings, onResult);
     } else if (job.kind === "redirect-trace") {
-      await traceRedirects(job.items, job.settings, onResult);
+      await traceRedirects(job.items, settings, onResult);
     } else if (job.kind === "site-inventory") {
-      await discoverSitePages(job.items, job.settings, onResult);
+      await discoverSitePages(job.items, settings, onResult);
     } else if (job.kind === "schema-scan") {
-      await scanPageSchema(job.items, job.settings, onResult);
+      await scanPageSchema(job.items, settings, onResult);
     } else if (job.kind === "entity-resolve") {
-      await resolvePlaces(job.items, job.settings, onResult);
+      await resolvePlaces(job.items, settings, onResult);
     } else if (job.kind === "index-check") {
       const p = job.provider;
       if (!p || !p.name) throw new Error("index-check requires a provider {name,...}");
-      const opts = { ...p, location: job.settings.location, language: job.settings.language };
+      const opts = { ...p, location: settings.location, language: settings.language, signal };
       if (p.name === "dataforseo") await dataforseo.indexCheck(job.items, opts, onResult);
       else if (p.name === "serper") await serper.indexCheck(job.items, opts, onResult);
       else throw new Error(`Unknown provider: ${p.name}`);
@@ -493,19 +545,19 @@ async function processJob(job) {
       const p = job.provider;
       if (!p || !p.name) throw new Error("serp-check requires a provider {name,...}");
       if (p.name !== "dataforseo") throw new Error(`serp-check only supports the dataforseo provider, got: ${p.name}`);
-      const opts = { ...p, language: job.settings.language };
+      const opts = { ...p, language: settings.language, signal };
       await dataforseo.serpCheck(job.items, opts, onResult);
     } else if (job.kind === "domain-dr-free" || job.kind === "domain-traffic") {
       const apiKey = job.provider?.apiKey;
       if (!apiKey) throw new Error(`${job.kind} requires provider {apiKey}`);
-      if (job.kind === "domain-dr-free") await ahrefs.domainRatingFree(job.items, apiKey, onResult);
-      else await ahrefs.domainTraffic(job.items, apiKey, onResult);
+      if (job.kind === "domain-dr-free") await ahrefs.domainRatingFree(job.items, apiKey, onResult, signal);
+      else await ahrefs.domainTraffic(job.items, apiKey, onResult, signal);
     } else {
       throw new Error(`Unknown job kind: ${job.kind}`);
     }
-    job.status = "done";
+    job.status = signal.aborted ? "cancelled" : "done";
   } catch (e) {
-    job.status = "error";
+    job.status = signal.aborted ? "cancelled" : "error";
     job.error = String(e?.message || e);
   } finally {
     job.finishedAt = Date.now();
@@ -692,7 +744,7 @@ async function handle(req, res) {
     // Injected BEFORE validation: hosted, the browser sends no credential at
     // all, so validating the raw body would reject a request the server is
     // perfectly able to serve.
-    const provider = withServerCreds(body?.provider);
+    const provider = withServerCreds(body?.provider, kind);
     if (isDomainKind && !provider.apiKey) {
       return send(res, 400, { error: `${kind} requires provider {apiKey}` });
     }
@@ -709,6 +761,7 @@ async function handle(req, res) {
       results: [],
       error: undefined,
       createdAt: Date.now(),
+      abort: new AbortController(),
     };
     sweepJobs();
     jobs.set(jobId, job);
@@ -729,7 +782,7 @@ async function handle(req, res) {
     } catch (e) {
       return send(res, 400, { error: String(e?.message || e) });
     }
-    const p = withServerCreds(body?.provider);
+    const p = withServerCreds(body?.provider, "collect");
     if (p?.name !== "dataforseo") {
       return send(res, 400, { error: "collect currently supports provider dataforseo only" });
     }
@@ -745,6 +798,7 @@ async function handle(req, res) {
       results: [],
       error: undefined,
       createdAt: Date.now(),
+      abort: new AbortController(),
     };
     sweepJobs();
     jobs.set(jobId, job);
@@ -758,6 +812,8 @@ async function handle(req, res) {
       } catch (e) {
         job.status = "error";
         job.error = String(e?.message || e);
+      } finally {
+        job.finishedAt = Date.now();
       }
     })();
     return send(res, 200, { jobId, estimated: { requests: 0, usd: 0 } });
@@ -916,12 +972,21 @@ async function handle(req, res) {
     } catch (e) {
       return send(res, 400, { error: String(e?.message || e) });
     }
-    if (!body?.siteUrl) return send(res, 400, { error: "siteUrl is required" });
+    if (!body?.siteUrl || typeof body.siteUrl !== "string") return send(res, 400, { error: "siteUrl is required" });
+    // Only the fields searchAnalytics.query defines go to Google. The whole
+    // request body used to be spread into it — siteUrl included, and anything
+    // else a caller sent — which Google tolerates today and need not tomorrow.
+    const query = {};
+    for (const k of GSC_QUERY_FIELDS) if (body[k] !== undefined) query[k] = body[k];
     try {
-      const rows = await gsc.searchAnalyticsQuery(body.siteUrl, body);
+      const rows = await gsc.searchAnalyticsQuery(body.siteUrl, query);
       return send(res, 200, { rows });
     } catch (e) {
-      return send(res, 502, { error: String(e?.message || e) });
+      // The real status, not 502 for everything: "not connected" and "token
+      // revoked" need a reconnect, a quota hit needs a wait, and only the rest
+      // is worth an automatic retry.
+      const { code, status } = classifyGscError(e?.message);
+      return send(res, status, { error: String(e?.message || e), code });
     }
   }
 
@@ -974,7 +1039,7 @@ async function handle(req, res) {
     return send(res, 200, {
       pushed_at: pushedAt ? new Date(pushedAt).toISOString() : null,
       clients: clients.map((c) => {
-        const backlinksCache = registry.getBacklinksRaw(c.clientId);
+        const backlinksCache = registry.getBacklinksMeta(c.clientId);
         return {
           client_id: c.clientId,
           sources: {
@@ -1098,8 +1163,8 @@ async function handle(req, res) {
         message: `Unknown dimension "${badDim}" — allowed: ${[...ALLOWED_DIMENSIONS].join(", ")}`,
       });
     }
-    const limit = Math.min(intOr(url.searchParams.get("limit"), 25000), 25000);
-    const startRow = intOr(url.searchParams.get("start_row"), 0);
+    const limit = Math.max(1, Math.min(intOr(url.searchParams.get("limit"), 25000), 25000));
+    const startRow = Math.max(0, intOr(url.searchParams.get("start_row"), 0));
     try {
       const rawRows = await gsc.searchAnalyticsQuery(client.gscProperty, {
         startDate: start,
@@ -1108,7 +1173,7 @@ async function handle(req, res) {
         rowLimit: limit,
         startRow,
       });
-      const today = isoDate(new Date());
+      const today = gscToday();
       const hasDateDim = dimensions.includes("date");
       let partialCount = 0;
       const rows = gsc.namedRows(dimensions, rawRows).map((r) => {
@@ -1163,7 +1228,11 @@ async function handle(req, res) {
     const clientId = getClientParam(url);
     if (!clientId) return sendClientError(res, 400, { source: "changes", code: "BAD_REQUEST", message: "client (or client_id) query param is required" });
     const since = url.searchParams.get("since");
-    if (!since) return sendClientError(res, 400, { clientId, source: "changes", code: "BAD_REQUEST", message: "since (YYYY-MM-DD) is required" });
+    // Validated as a real calendar date: anything else made daysBetween() NaN,
+    // and addDays(NaN) threw a RangeError from toISOString — a 500 for a typo.
+    if (!since || !/^\d{4}-\d{2}-\d{2}$/.test(since) || Number.isNaN(Date.parse(`${since}T00:00:00Z`))) {
+      return sendClientError(res, 400, { clientId, source: "changes", code: "BAD_REQUEST", message: "since (YYYY-MM-DD) is required" });
+    }
     const client = registry.resolveClient(clientId);
     if (!client) {
       return sendClientError(res, 404, {
@@ -1174,8 +1243,12 @@ async function handle(req, res) {
       });
     }
 
-    const today = isoDate(new Date());
-    const spanDays = Math.max(1, daysBetween(since, today));
+    const today = gscToday();
+    // Both windows are inclusive of their ends, so [since, today] holds
+    // daysBetween + 1 days. Sizing the "before" window by daysBetween alone
+    // compared eight days against seven and skewed every delta up by ~14% on
+    // perfectly flat traffic.
+    const spanDays = Math.max(1, daysBetween(since, today) + 1);
     const afterWindow = { start: since, end: today };
     const beforeWindow = { start: addDays(since, -spanDays), end: addDays(since, -1) };
     const result = {
@@ -1255,18 +1328,37 @@ async function handle(req, res) {
   // GET|DELETE /v1/jobs/:id
   const jobMatch = /^\/v1\/jobs\/([^/]+)$/.exec(path);
   if (jobMatch) {
-    const id = decodeURIComponent(jobMatch[1]);
+    let id;
+    try {
+      id = decodeURIComponent(jobMatch[1]);
+    } catch {
+      return send(res, 404, { error: "Job not found" });
+    }
     const job = jobs.get(id);
     if (!job) return send(res, 404, { error: "Job not found" });
 
     if (method === "GET") {
-      const out = { status: job.status, done: job.done, total: job.total, results: job.results };
+      // ?since=N returns only results N.. — a poller that already holds the
+      // first N need not be sent them again every two seconds. Without it,
+      // every result, as before.
+      const since = Math.max(0, intOr(url.searchParams.get("since"), 0));
+      const out = {
+        status: job.status,
+        done: job.done,
+        total: job.total,
+        results: since > 0 ? job.results.slice(since) : job.results,
+      };
+      if (since > 0) out.since = since;
       if (job.error) out.error = job.error;
       return send(res, 200, out);
     }
     if (method === "DELETE") {
+      // Stops the work, not just the bookkeeping: a running job is aborted so
+      // no further upstream calls are made. Results already returned stand.
+      const wasRunning = job.status === "running";
+      job.abort?.abort();
       jobs.delete(id);
-      return send(res, 200, { deleted: true });
+      return send(res, 200, { deleted: true, aborted: wasRunning });
     }
   }
 
