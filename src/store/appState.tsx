@@ -4,6 +4,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db, uid, type Project } from "@/lib/db";
 import { vaultSettled } from "@/lib/vault";
 import { deleteProjectData } from "@/lib/projects";
+import { isRangeId, resolveRange } from "@/lib/gsc/live";
 
 export type ViewKey =
   | "today"
@@ -132,7 +133,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       let snapId = saved?.activeSnapshotId ?? null;
       if (pid) {
         const snaps = await db.snapshot.where("projectId").equals(pid).toArray();
-        if (!snapId || !snaps.some((s) => s.id === snapId)) {
+        // A saved live range for this project is kept as is — it is a question
+        // for the server, not a row that has to exist here.
+        const liveForProject = isRangeId(snapId) && resolveRange(snapId)?.projectId === pid;
+        if (!liveForProject && (!snapId || !snaps.some((s) => s.id === snapId))) {
           snaps.sort((a, b) => b.importedAt - a.importedAt);
           snapId = snaps[0]?.id ?? null;
         }
@@ -173,19 +177,46 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   // A snapshot can disappear while it is on screen: a newer copy of the same
   // window supersedes it (see writeParsedSnapshot), or it is deleted. Follow
   // to the newest one instead of leaving every view empty until a reload.
+  //
+  // The list is only a hint. useLiveQuery keeps its previous answer while the
+  // next one loads, so right after startup or a client switch it is the OLD
+  // project's list (at startup: the empty one) — and acting on it cleared the
+  // snapshot just chosen, leaving "No snapshot" on screen. It also trails a
+  // write by a moment, so a freshly imported snapshot, selected as soon as it
+  // was saved, could be swapped for an older one. So the answer is tagged with
+  // the project it is for, and a snapshot is only given up after the database
+  // itself says it is gone.
   const projectSnapshots = useLiveQuery(
-    () => (projectId ? db.snapshot.where("projectId").equals(projectId).toArray() : []),
+    async () => (projectId ? { projectId, ids: await db.snapshot.where("projectId").equals(projectId).primaryKeys() } : null),
     [projectId],
   );
   React.useEffect(() => {
-    if (!ready || !projectSnapshots) return;
-    const ids = new Set(projectSnapshots.map((s) => s.id));
-    if (activeSnapshotId && !ids.has(activeSnapshotId)) {
-      const newest = [...projectSnapshots].sort((a, b) => b.importedAt - a.importedAt)[0];
-      setActiveSnapshotIdState(newest?.id ?? null);
-    }
-    if (compareSnapshotId && !ids.has(compareSnapshotId)) setCompareSnapshotIdState(null);
-  }, [ready, projectSnapshots, activeSnapshotId, compareSnapshotId]);
+    if (!ready || !projectId || projectSnapshots?.projectId !== projectId) return;
+    const ids = new Set<string>(projectSnapshots.ids as string[]);
+    // Live range ids are never stored snapshots; only real ones can vanish.
+    const missing = (id: string | null): id is string => !!id && !isRangeId(id) && !ids.has(id);
+    const activeMissing = missing(activeSnapshotId);
+    const compareMissing = missing(compareSnapshotId);
+    if (!activeMissing && !compareMissing) return;
+    const seq = snapSeq.current;
+    let cancelled = false;
+    void (async () => {
+      const [active, compare, snaps] = await Promise.all([
+        activeMissing ? db.snapshot.get(activeSnapshotId) : undefined,
+        compareMissing ? db.snapshot.get(compareSnapshotId) : undefined,
+        db.snapshot.where("projectId").equals(projectId).toArray(),
+      ]);
+      if (cancelled) return;
+      if (activeMissing && !active && seq === snapSeq.current) {
+        const newest = snaps.sort((a, b) => b.importedAt - a.importedAt)[0];
+        setActiveSnapshotIdState(newest?.id ?? null);
+      }
+      if (compareMissing && !compare) setCompareSnapshotIdState(null);
+    })().catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, projectId, projectSnapshots, activeSnapshotId, compareSnapshotId]);
 
   const setFilter = React.useCallback((key: string, value: unknown) => {
     setFilters((prev) => ({ ...prev, [key]: value }));
@@ -251,11 +282,30 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
    * the active one. Views load rows by snapshotId alone, so a late answer from
    * a sync started for client A, landing after a switch to client B, used to
    * show A's keywords under B's name.
+   *
+   * A live range id (range:<project>:…) is not a stored snapshot, so it is
+   * judged by the project it names instead of by a database lookup — which
+   * would find nothing and refuse every live range. And a comparison chosen for
+   * one live range (e.g. "same period last year") is meaningless for the next,
+   * so picking a new range resets it to the default.
    */
   const setActiveSnapshotId = React.useCallback((id: string | null) => {
     const seq = ++snapSeq.current;
     if (id === null) {
       setActiveSnapshotIdState(null);
+      return;
+    }
+    if (isRangeId(id)) {
+      const owner = resolveRange(id)?.projectId;
+      if (owner !== projectIdRef.current) {
+        console.warn(
+          `[ranklens] refused to activate range ${id}: it belongs to ${owner ?? "no project"}, ` +
+            `not the active ${projectIdRef.current ?? "(none)"}`,
+        );
+        return;
+      }
+      setActiveSnapshotIdState(id);
+      setCompareSnapshotIdState(null);
       return;
     }
     void db.snapshot

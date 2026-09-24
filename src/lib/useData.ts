@@ -1,5 +1,15 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, type Snapshot, type GamePlanKind } from "@/lib/db";
+import {
+  isRangeId,
+  resolveRange,
+  rangeId,
+  previousPeriod,
+  daysInRange,
+  useRows,
+  useLiveGsc,
+  type RowFilter,
+} from "@/lib/gsc/live";
 import { rankStrings } from "@/lib/engine/search";
 import { pageSearchText } from "@/lib/utils";
 import { makeExcluder } from "@/lib/exclude";
@@ -56,8 +66,13 @@ export function useExclusion(projectId: string | null, snapshotId: string | null
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const ex = React.useMemo(() => makeExcluder(project), [sig]);
 
-  const qp = useLiveQuery(async () => {
-    if (!snapshotId || !ex.active || !withQueries) return [];
+  // A live range is answered by the server: only fetched when the project
+  // actually has exclusions, since for a long range it is every keyword × page
+  // pair. A stored snapshot reads only the keywords that touch an excluded page.
+  const live = isRangeId(snapshotId);
+  const liveQp = useRows("queryPages", live && ex.active && withQueries ? snapshotId : null);
+  const storedQp = useLiveQuery(async () => {
+    if (!snapshotId || live || !ex.active || !withQueries) return [];
     // Only a keyword that TOUCHES an excluded page can end up hidden, so read
     // those keywords' join rows and nothing else. This used to load the
     // snapshot's entire query×page table — hundreds of thousands of rows — once
@@ -77,7 +92,8 @@ export function useExclusion(projectId: string | null, snapshotId: string | null
       .anyOf(queries)
       .filter((r) => r.snapshotId === snapshotId)
       .toArray();
-  }, [snapshotId, sig, withQueries]);
+  }, [snapshotId, sig, withQueries, live]);
+  const qp = live ? liveQp : storedQp;
 
   const excludedQueries = React.useMemo(() => {
     const set = new Set<string>();
@@ -131,6 +147,19 @@ export function monthlyFactor(s: Snapshot | null | undefined): number {
   return days && days > 0 ? 30 / days : 1;
 }
 
+/**
+ * monthlyFactor for a live range id: its own dates, with the client's real
+ * first stored day for "all history" (unknown, it resolves to 16 months).
+ */
+function liveFactor(id: string, firstDay: string | null | undefined): number {
+  const r = resolveRange(id, firstDay);
+  const days = r ? daysInRange(r.start, r.end) : 0;
+  return days > 0 ? 30 / days : 1;
+}
+
+/** The project a live range id names, or null for anything else. */
+const liveProjectOf = (id: string | null): string | null => (isRangeId(id) ? (resolveRange(id)?.projectId ?? null) : null);
+
 /** Two windows share at least one day. Without dates on both, they don't. */
 function overlaps(a: Snapshot, b: Snapshot): boolean {
   if (!a.rangeStart || !a.rangeEnd || !b.rangeStart || !b.rangeEnd) return false;
@@ -175,6 +204,16 @@ export function resolveCompareId(
   activeId: string | null,
   explicit: string | null,
 ): string | null {
+  // A live range compares against another range — by default the period just
+  // before it, of the same length. Nothing is fetched until a view asks, and
+  // nothing is stored either way.
+  if (isRangeId(activeId)) {
+    if (isRangeId(explicit)) return explicit;
+    const r = resolveRange(activeId);
+    if (!r || r.spec.kind === "all") return null;
+    const prev = previousPeriod(r);
+    return rangeId(r.projectId, { kind: "fixed", start: prev.start, end: prev.end });
+  }
   const active = activeId ? snapshots.find((s) => s.id === activeId) : undefined;
   if (explicit && explicit !== activeId) {
     const chosen = snapshots.find((s) => s.id === explicit);
@@ -267,25 +306,33 @@ export function useScoredQueries(
   compareId: string | null,
   opts: { withLost?: boolean } = {},
 ): ScoredQuery[] {
-  const rows = useLiveQuery(
-    () => (activeId ? db.queryRow.where("snapshotId").equals(activeId).toArray() : []),
-    [activeId],
-  );
-  const prev = useLiveQuery(
-    () => (compareId ? db.queryRow.where("snapshotId").equals(compareId).toArray() : []),
-    [compareId],
-  );
-  const snap = useActiveSnapshot(activeId);
+  const rows = useRows("queries", activeId);
+  const prev = useRows("queries", compareId);
+  const liveProject = liveProjectOf(activeId);
+  const { client } = useLiveGsc(liveProject);
+  const firstDay = client?.stored?.firstDay;
+  const snap = useActiveSnapshot(liveProject ? null : activeId);
   const withLost = !!opts.withLost;
   return React.useMemo(() => {
-    if (!rows || snap === undefined) return EMPTY_QUERIES;
-    const scored = scoreQueries(rows, monthlyFactor(snap));
+    if (!rows) return EMPTY_QUERIES;
+    let factor: number;
+    let complete: boolean;
+    if (liveProject && activeId) {
+      // The server's answer for a range is every keyword, never capped.
+      factor = liveFactor(activeId, firstDay);
+      complete = true;
+    } else {
+      if (snap === undefined) return EMPTY_QUERIES;
+      factor = monthlyFactor(snap);
+      // A manual export stops at 1,000 rows, so absence from it proves nothing.
+      complete = !!snap && !snap.queriesCapped;
+    }
+    const scored = scoreQueries(rows, factor);
     if (!prev || prev.length === 0) return scored;
     const moved = attachMomentum(scored, (r) => r.query, prev, (p) => p.query);
-    // A manual export stops at 1,000 rows, so absence from it proves nothing.
-    if (!withLost || !snap || snap.queriesCapped) return moved;
+    if (!withLost || !complete) return moved;
     return moved.concat(lostSince(new Set(rows.map((r) => r.query)), prev, (p) => p.query));
-  }, [rows, prev, snap, withLost]);
+  }, [rows, prev, snap, withLost, liveProject, activeId, firstDay]);
 }
 
 export function useScoredPages(
@@ -293,27 +340,58 @@ export function useScoredPages(
   compareId: string | null,
   opts: { withLost?: boolean } = {},
 ): ScoredPage[] {
-  const rows = useLiveQuery(
-    () => (activeId ? db.pageRow.where("snapshotId").equals(activeId).toArray() : []),
-    [activeId],
-  );
-  const prev = useLiveQuery(
-    () => (compareId ? db.pageRow.where("snapshotId").equals(compareId).toArray() : []),
-    [compareId],
-  );
-  const snap = useActiveSnapshot(activeId);
+  const rows = useRows("pages", activeId);
+  const prev = useRows("pages", compareId);
+  const liveProject = liveProjectOf(activeId);
+  const { client } = useLiveGsc(liveProject);
+  const firstDay = client?.stored?.firstDay;
+  const snap = useActiveSnapshot(liveProject ? null : activeId);
   const withLost = !!opts.withLost;
   return React.useMemo(() => {
-    if (!rows || snap === undefined) return EMPTY_PAGES;
-    const scored = scorePages(rows, monthlyFactor(snap));
+    if (!rows) return EMPTY_PAGES;
+    let factor: number;
+    let complete: boolean;
+    if (liveProject && activeId) {
+      factor = liveFactor(activeId, firstDay);
+      complete = true;
+    } else {
+      if (snap === undefined) return EMPTY_PAGES;
+      factor = monthlyFactor(snap);
+      // Pages carry no "capped" flag; an API pull is uncapped, and a file export
+      // is complete only when it stopped short of GSC's 1,000-row limit.
+      complete = !!snap && (snap.sourceType === "api" || snap.tables.pages < 1000);
+    }
+    const scored = scorePages(rows, factor);
     if (!prev || prev.length === 0) return scored;
     const moved = attachMomentum(scored, (r) => r.page, prev, (p) => p.page);
-    // Pages carry no "capped" flag; an API pull is uncapped, and a file export
-    // is complete only when it stopped short of GSC's 1,000-row limit.
-    const complete = !!snap && (snap.sourceType === "api" || snap.tables.pages < 1000);
     if (!withLost || !complete) return moved;
     return moved.concat(lostSince(new Set(rows.map((r) => r.page)), prev, (p) => p.page));
-  }, [rows, prev, snap, withLost]);
+  }, [rows, prev, snap, withLost, liveProject, activeId, firstDay]);
+}
+
+/** Raw GSC rows for a snapshot or a live range. undefined while loading. */
+export const useQueryRows = (id: string | null, f?: RowFilter) => useRows("queries", id, f);
+export const usePageRows = (id: string | null, f?: RowFilter) => useRows("pages", id, f);
+export const useDateRows = (id: string | null) => useRows("dates", id);
+export const useDeviceRows = (id: string | null) => useRows("devices", id);
+export const useCountryRows = (id: string | null) => useRows("countries", id);
+export const useQueryPageRows = (id: string | null, f?: RowFilter) => useRows("queryPages", id, f);
+
+/** The id for "everything stored" for a live client, or null when not live. */
+function useAllRangeId(projectId: string | null): string | null {
+  const { mode } = useLiveGsc(projectId);
+  return mode === "live" && projectId ? rangeId(projectId, { kind: "all" }) : null;
+}
+
+/**
+ * monthlyFactor for whatever is active — a stored snapshot or a live range —
+ * so a single row's "clicks/mo" (the detail drawer) matches the tables'.
+ */
+export function useMonthlyFactor(activeId: string | null): number {
+  const liveProject = liveProjectOf(activeId);
+  const { client } = useLiveGsc(liveProject);
+  const snap = useActiveSnapshot(liveProject ? null : activeId);
+  return liveProject && activeId ? liveFactor(activeId, client?.stored?.firstDay) : monthlyFactor(snap);
 }
 
 /** The snapshot record itself: undefined while loading, null when there is none. */
@@ -334,9 +412,13 @@ function useActiveSnapshot(activeId: string | null): Snapshot | null | undefined
  * millions of rows held at once; now only the running result stays in memory.
  */
 export function useAllProjectQueries(projectId: string | null, anchorId: string | null = null): ScoredQuery[] {
-  return (
-    useLiveQuery(async () => {
-      if (!projectId) return EMPTY_QUERIES;
+  // Live: every keyword across every stored day, summed once by the server.
+  const allId = useAllRangeId(projectId);
+  const liveRows = useRows("queries", allId);
+  const { client } = useLiveGsc(allId ? projectId : null);
+  const firstDay = client?.stored?.firstDay;
+  const stored = useLiveQuery(async () => {
+      if (!projectId || allId) return EMPTY_QUERIES;
       const snaps = unionSnapshots(await db.snapshot.where("projectId").equals(projectId).toArray(), anchorId);
       const byQuery = new Map<string, ScoredQuery>();
       for (const s of snaps) {
@@ -348,15 +430,22 @@ export function useAllProjectQueries(projectId: string | null, anchorId: string 
         }
       }
       return [...byQuery.values()];
-    }, [projectId, anchorId]) ?? EMPTY_QUERIES
-  );
+    }, [projectId, anchorId, allId]);
+  return React.useMemo(() => {
+    if (!allId) return stored ?? EMPTY_QUERIES;
+    const perMonth = liveFactor(allId, firstDay);
+    return (liveRows ?? []).map((r) => ({ ...r, ...computeOpp(r, perMonth), seenIn: 1 }));
+  }, [allId, liveRows, stored, firstDay]);
 }
 
 /** Every UNIQUE page across the project's snapshots of the anchor's kind (newest metrics + count). */
 export function useAllProjectPages(projectId: string | null, anchorId: string | null = null): ScoredPage[] {
-  return (
-    useLiveQuery(async () => {
-      if (!projectId) return EMPTY_PAGES;
+  const allId = useAllRangeId(projectId);
+  const liveRows = useRows("pages", allId);
+  const { client } = useLiveGsc(allId ? projectId : null);
+  const firstDay = client?.stored?.firstDay;
+  const stored = useLiveQuery(async () => {
+      if (!projectId || allId) return EMPTY_PAGES;
       const snaps = unionSnapshots(await db.snapshot.where("projectId").equals(projectId).toArray(), anchorId);
       const byPage = new Map<string, ScoredPage>();
       for (const s of snaps) {
@@ -368,8 +457,12 @@ export function useAllProjectPages(projectId: string | null, anchorId: string | 
         }
       }
       return [...byPage.values()];
-    }, [projectId, anchorId]) ?? EMPTY_PAGES
-  );
+    }, [projectId, anchorId, allId]);
+  return React.useMemo(() => {
+    if (!allId) return stored ?? EMPTY_PAGES;
+    const perMonth = liveFactor(allId, firstDay);
+    return (liveRows ?? []).map((r) => ({ ...r, ...computeOpp(r, perMonth), seenIn: 1 }));
+  }, [allId, liveRows, stored, firstDay]);
 }
 
 export interface TrendPoint {
@@ -383,7 +476,9 @@ export interface TrendPoint {
 }
 
 /**
- * A keyword/page's metrics across the snapshots it appears in, oldest first.
+ * A keyword/page's metrics over time, oldest first. Live: one point per week
+ * across all stored history, summed from its days. Otherwise: one point per
+ * snapshot it appears in.
  *
  * @param anchorId  when given (the active snapshot), only period-over-period
  *                  windows comparable to it are plotted — see trendSnapshots().
@@ -394,9 +489,32 @@ export function useTrend(
   value: string | null,
   anchorId: string | null = null,
 ): TrendPoint[] {
-  return (
-    useLiveQuery(async () => {
-      if (!projectId || !value) return [];
+  const allId = useAllRangeId(projectId);
+  const [live, setLive] = React.useState<{ key: string; points: TrendPoint[] } | null>(null);
+  const liveKey = `${allId}|${kind}|${value}`;
+  React.useEffect(() => {
+    if (!allId || !value) return;
+    let cancelled = false;
+    const r = resolveRange(allId);
+    void (async () => {
+      const { liveStatus } = await import("@/lib/gsc/live");
+      const st = await liveStatus();
+      const client = r ? st.byProject.get(r.projectId) : undefined;
+      if (!client || !r) return;
+      const all = resolveRange(allId, client.stored?.firstDay)!;
+      const q = new URLSearchParams({ client: client.clientId, start: all.start, end: all.end });
+      q.set(kind === "keyword" ? "query" : "page", value);
+      const res = await fetch(`/api/gsc/series?${q}`, { cache: "no-store" });
+      const body = res.ok ? ((await res.json()) as { rows: { date: string; clicks: number; impressions: number; position: number }[] }) : { rows: [] };
+      if (!cancelled) setLive({ key: liveKey, points: weekly(body.rows, allId) });
+    })().catch(() => !cancelled && setLive({ key: liveKey, points: [] }));
+    return () => {
+      cancelled = true;
+    };
+  }, [liveKey, allId, kind, value]);
+
+  const stored = useLiveQuery(async () => {
+      if (!projectId || !value || allId) return [];
       const all = await db.snapshot.where("projectId").equals(projectId).toArray();
       const snaps = anchorId ? trendSnapshots(all, anchorId) : all;
       const byId = new Map(snaps.map((s) => [s.id, s]));
@@ -420,8 +538,38 @@ export function useTrend(
         });
       }
       return points.sort((a, b) => a.sort - b.sort);
-    }, [projectId, kind, value, anchorId]) ?? []
-  );
+    }, [projectId, kind, value, anchorId, allId]);
+  if (allId) return live?.key === liveKey ? live.points : [];
+  return stored ?? [];
+}
+
+/** Sum a day series into weeks (Monday start); position weighted by impressions. */
+function weekly(
+  days: { date: string; clicks: number; impressions: number; position: number }[],
+  id: string,
+): TrendPoint[] {
+  const byWeek = new Map<string, { clicks: number; impressions: number; posW: number }>();
+  for (const d of days) {
+    const dt = new Date(`${d.date}T12:00:00`);
+    dt.setDate(dt.getDate() - ((dt.getDay() + 6) % 7));
+    const wk = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+    const a = byWeek.get(wk) ?? { clicks: 0, impressions: 0, posW: 0 };
+    a.clicks += d.clicks;
+    a.impressions += d.impressions;
+    a.posW += d.position * d.impressions;
+    byWeek.set(wk, a);
+  }
+  return [...byWeek.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([wk, a]) => ({
+      snapshotId: id,
+      label: `Week of ${wk}`,
+      sort: Date.parse(wk),
+      clicks: a.clicks,
+      impressions: a.impressions,
+      ctr: a.impressions ? a.clicks / a.impressions : 0,
+      position: a.impressions ? a.posW / a.impressions : 0,
+    }));
 }
 
 export interface Relation {
@@ -440,67 +588,55 @@ const INFER_LIMIT = 8;
 
 /** Pages a keyword likely ranks on — real query×page data if present, else inferred. */
 export function useRelatedPages(snapshotId: string | null, query: string | null): RelationResult {
-  return (
-    useLiveQuery(async () => {
-      if (!snapshotId || !query) return { items: [], real: false };
-      // Through the `query` index: filtering the snapshot's whole join table
-      // for one keyword walked every row of it on each drawer open.
-      const joined = await db.queryPageRow
-        .where("query")
-        .equals(query)
-        .filter((r) => r.snapshotId === snapshotId)
-        .toArray();
-      if (joined.length > 0) {
-        return {
-          real: true,
-          items: joined
-            .sort((a, b) => b.clicks - a.clicks)
-            .map((r) => ({ value: r.page, clicks: r.clicks, impressions: r.impressions, position: r.position })),
-        };
-      }
-      const pages = await db.pageRow.where("snapshotId").equals(snapshotId).toArray();
-      const ranked = rankStrings(query, pages.map((p) => pageSearchText(p.page)))
-        .filter((r) => r.score >= INFER_MIN_SCORE)
-        .slice(0, INFER_LIMIT)
-        .map((r) => pages[r.index]);
+  // Filtered by query: through the `query` index for a stored snapshot (see
+  // rowsFor), by the server for a live range.
+  const joinedRows = useRows("queryPages", query ? snapshotId : null, { query: query ?? undefined });
+  const pageRows = useRows("pages", query ? snapshotId : null);
+  return React.useMemo(() => {
+    if (!snapshotId || !query || !joinedRows || !pageRows) return { items: [], real: false };
+    if (joinedRows.length > 0) {
       return {
-        real: false,
-        items: ranked.map((p) => ({ value: p.page, clicks: p.clicks, impressions: p.impressions, position: p.position })),
+        real: true,
+        items: [...joinedRows]
+          .sort((a, b) => b.clicks - a.clicks)
+          .map((r) => ({ value: r.page, clicks: r.clicks, impressions: r.impressions, position: r.position })),
       };
-    }, [snapshotId, query]) ?? { items: [], real: false }
-  );
+    }
+    const ranked = rankStrings(query, pageRows.map((p) => pageSearchText(p.page)))
+      .filter((r) => r.score >= INFER_MIN_SCORE)
+      .slice(0, INFER_LIMIT)
+      .map((r) => pageRows[r.index]);
+    return {
+      real: false,
+      items: ranked.map((p) => ({ value: p.page, clicks: p.clicks, impressions: p.impressions, position: p.position })),
+    };
+  }, [snapshotId, query, joinedRows, pageRows]);
 }
 
 /** Keywords a page likely ranks for — real query×page data if present, else inferred. */
 export function useRelatedKeywords(snapshotId: string | null, page: string | null): RelationResult {
-  return (
-    useLiveQuery(async () => {
-      if (!snapshotId || !page) return { items: [], real: false };
-      const joined = await db.queryPageRow
-        .where("page")
-        .equals(page)
-        .filter((r) => r.snapshotId === snapshotId)
-        .toArray();
-      if (joined.length > 0) {
-        return {
-          real: true,
-          items: joined
-            .sort((a, b) => b.clicks - a.clicks)
-            .map((r) => ({ value: r.query, clicks: r.clicks, impressions: r.impressions, position: r.position })),
-        };
-      }
-      const queries = await db.queryRow.where("snapshotId").equals(snapshotId).toArray();
-      const slug = pageSearchText(page);
-      const ranked = rankStrings(slug, queries.map((q) => q.query))
-        .filter((r) => r.score >= INFER_MIN_SCORE)
-        .slice(0, INFER_LIMIT)
-        .map((r) => queries[r.index]);
+  const joinedRows = useRows("queryPages", page ? snapshotId : null, { pageExact: page ?? undefined });
+  const queryRows = useRows("queries", page ? snapshotId : null);
+  return React.useMemo(() => {
+    if (!snapshotId || !page || !joinedRows || !queryRows) return { items: [], real: false };
+    if (joinedRows.length > 0) {
       return {
-        real: false,
-        items: ranked.map((q) => ({ value: q.query, clicks: q.clicks, impressions: q.impressions, position: q.position })),
+        real: true,
+        items: [...joinedRows]
+          .sort((a, b) => b.clicks - a.clicks)
+          .map((r) => ({ value: r.query, clicks: r.clicks, impressions: r.impressions, position: r.position })),
       };
-    }, [snapshotId, page]) ?? { items: [], real: false }
-  );
+    }
+    const slug = pageSearchText(page);
+    const ranked = rankStrings(slug, queryRows.map((q) => q.query))
+      .filter((r) => r.score >= INFER_MIN_SCORE)
+      .slice(0, INFER_LIMIT)
+      .map((r) => queryRows[r.index]);
+    return {
+      real: false,
+      items: ranked.map((q) => ({ value: q.query, clicks: q.clicks, impressions: q.impressions, position: q.position })),
+    };
+  }, [snapshotId, page, joinedRows, queryRows]);
 }
 
 /**
@@ -508,15 +644,15 @@ export function useRelatedKeywords(snapshotId: string | null, page: string | nul
  * falling back to summing query rows when no Dates table was imported.
  */
 export function useSnapshotTotals(snapshotId: string | null): Totals | null {
-  return (
-    useLiveQuery(async () => {
-      if (!snapshotId) return null;
-      const dates = await db.dateRow.where("snapshotId").equals(snapshotId).toArray();
-      if (dates.length > 0) return totalsFrom(dates);
-      const queries = await db.queryRow.where("snapshotId").equals(snapshotId).toArray();
-      return totalsFrom(queries);
-    }, [snapshotId]) ?? null
-  );
+  const dates = useRows("dates", snapshotId);
+  // Only needed when there is no Dates table (some file imports).
+  const queries = useRows("queries", dates && dates.length === 0 ? snapshotId : null);
+  return React.useMemo(() => {
+    if (!snapshotId || !dates) return null;
+    if (dates.length > 0) return totalsFrom(dates);
+    if (!queries) return null;
+    return queries.length ? totalsFrom(queries) : null;
+  }, [snapshotId, dates, queries]);
 }
 
 /**

@@ -11,6 +11,7 @@ import {
   unionSnapshots,
 } from "@/lib/useData";
 import { useAppState } from "@/store/appState";
+import { isRangeId, useLiveGsc } from "@/lib/gsc/live";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -76,6 +77,8 @@ export function Pages() {
   const hidden = rawScored.length - scored.length;
   const inSnapshot = React.useMemo(() => scored.reduce((n, r) => (r.lost ? n : n + 1), 0), [scored]);
   const merged = React.useMemo(() => unionSnapshots(snapshots, activeSnapshotId).length, [snapshots, activeSnapshotId]);
+  // For a live client, "all" is every stored day summed by the server.
+  const liveAll = useLiveGsc(projectId).mode === "live";
   // Built once per row set, not on every render: the dialog scans it per keystroke.
   const allPageUrls = React.useMemo(() => rawScored.filter((p) => !p.lost).map((p) => p.page), [rawScored]);
 
@@ -123,8 +126,10 @@ export function Pages() {
         title="Pages"
         subtitle={
           (scope === "all"
-            ? `${scored.length.toLocaleString()} unique pages across ${merged} snapshot${merged === 1 ? "" : "s"}${merged < snapshots.length ? " of this one's length" : ""}.`
-            : `${inSnapshot.toLocaleString()} pages in this snapshot.`) +
+            ? liveAll
+              ? `${scored.length.toLocaleString()} unique pages across all stored history.`
+              : `${scored.length.toLocaleString()} unique pages across ${merged} snapshot${merged === 1 ? "" : "s"}${merged < snapshots.length ? " of this one's length" : ""}.`
+            : `${inSnapshot.toLocaleString()} pages in this ${isRangeId(activeSnapshotId) ? "date range" : "snapshot"}.`) +
           (hidden > 0 ? ` ${fmtInt(hidden)} hidden by exclusions.` : " Click a row for detail.")
         }
         actions={

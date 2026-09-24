@@ -1,11 +1,10 @@
 import * as React from "react";
-import { useLiveQuery } from "dexie-react-hooks";
 import { ArrowLeft, FileText } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { db } from "@/lib/db";
+import { usePageRows, useQueryPageRows } from "@/lib/useData";
 import { computeOpp } from "@/lib/engine/opportunities";
 import { hasPosition } from "@/lib/engine/ctrCurve";
-import { monthlyFactor } from "@/lib/useData";
+import { useMonthlyFactor } from "@/lib/useData";
 import { useAppState } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
@@ -121,33 +120,14 @@ const columns: ColumnDef<PageKw, unknown>[] = [
 export function PageKeywords() {
   const { activeSnapshotId, focusedPage, setView } = useAppState();
 
-  // Both through the `page` index: filtering the snapshot's whole table for one
-  // page walked every row of it (the join table runs to hundreds of thousands).
-  const pageRow = useLiveQuery(
-    async () =>
-      activeSnapshotId && focusedPage
-        ? (await db.pageRow.where("page").equals(focusedPage).filter((r) => r.snapshotId === activeSnapshotId).first()) ??
-          null
-        : null,
-    [activeSnapshotId, focusedPage],
-  );
+  // The page's own row, and its keyword × page rows: through the `page` index
+  // for a stored snapshot (filtering the whole table for one page walked every
+  // row of it; the join runs to hundreds of thousands), the server for a range.
+  const pageRows = usePageRows(focusedPage ? activeSnapshotId : null, { pageExact: focusedPage ?? undefined });
+  const pageRow = pageRows === undefined ? undefined : (pageRows[0] ?? null);
 
-  const qpRows = useLiveQuery(
-    async () =>
-      activeSnapshotId && focusedPage
-        ? await db.queryPageRow
-            .where("page")
-            .equals(focusedPage)
-            .filter((r) => r.snapshotId === activeSnapshotId)
-            .toArray()
-        : [],
-    [activeSnapshotId, focusedPage],
-  );
-  const snap = useLiveQuery(
-    () => (activeSnapshotId ? db.snapshot.get(activeSnapshotId) : undefined),
-    [activeSnapshotId],
-  );
-  const perMonth = monthlyFactor(snap);
+  const qpRows = useQueryPageRows(focusedPage ? activeSnapshotId : null, { pageExact: focusedPage ?? undefined });
+  const perMonth = useMonthlyFactor(activeSnapshotId);
 
   const rows = React.useMemo<PageKw[]>(
     () =>

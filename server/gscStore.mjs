@@ -300,6 +300,10 @@ function createStore(db, file) {
       where += " AND u.text LIKE ?";
       args.push(`%${o.page}%`);
     }
+    if (o.pageExact !== undefined) {
+      where += " AND u.text = ?";
+      args.push(o.pageExact);
+    }
     return prep(
       `SELECT t.text AS query, u.text AS page, ${AGG} FROM d_qp x JOIN term t ON t.id = x.q JOIN url u ON u.id = x.p ` +
         `WHERE x.site = ? AND x.day BETWEEN ? AND ?${where} GROUP BY x.q, x.p ORDER BY clicks DESC, impressions DESC LIMIT ?`,

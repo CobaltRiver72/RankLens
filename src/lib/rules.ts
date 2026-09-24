@@ -26,6 +26,9 @@ export async function setEnrichmentRules(
   rules: { brandTerms?: string[]; serviceTerms?: string[]; cities?: string[] },
 ): Promise<void> {
   await db.project.update(id, { ...rules, updatedAt: Date.now() });
+  // Live ranges classify keywords on the way out; drop the cached answers so
+  // the next read uses the new rules. Dynamic: live.ts imports this file.
+  void import("@/lib/gsc/live").then((m) => m.invalidateLive(id));
 }
 
 /**

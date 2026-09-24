@@ -10,6 +10,10 @@
 // ensureRangeSnapshot() no-ops on a cache hit (same project + property + exact
 // range already synced), so pressing this twice in a minute is free — and says
 // so, rather than reporting a sync that did not happen.
+//
+// With the server's lifetime store this creates nothing at all: it asks the
+// server to fetch the days it is missing and re-fetch the few Google is still
+// revising, which REPLACES those days in place. The range on screen stays.
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
@@ -20,6 +24,7 @@ import { db, type Project } from "@/lib/db";
 import { useLiveQuery } from "dexie-react-hooks";
 import { checkGscCompanion, getGscStatus } from "@/lib/gsc/auth";
 import { ensureRangeSnapshot, findRangeSnapshot, syncRefreshPlan } from "@/lib/gsc/range";
+import { isRangeId, rangeId, syncClient, useLiveGsc } from "@/lib/gsc/live";
 
 const WINDOW_DAYS = 28;
 
@@ -30,10 +35,15 @@ export function SyncGscButton() {
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
   const [phase, setPhase] = React.useState<Phase>("idle");
   const [msg, setMsg] = React.useState("");
+  const { mode } = useLiveGsc(projectId);
   // A pull takes minutes and this button stays mounted across a client switch,
-  // so the snapshot it returns is only selected if that client is still open.
+  // so the snapshot it returns is only selected if that client is still open —
+  // and a range picked meanwhile is not overridden (hence the ref, not the
+  // value captured at click time).
   const projectIdRef = React.useRef(projectId);
   projectIdRef.current = projectId;
+  const activeRef = React.useRef(activeSnapshotId);
+  activeRef.current = activeSnapshotId;
   const mounted = React.useRef(true);
   React.useEffect(() => {
     mounted.current = true;
@@ -58,6 +68,17 @@ export function SyncGscButton() {
     setPhase("syncing");
     setMsg("");
     try {
+      if (mode === "live") {
+        const stored = await syncClient(p.id, (m) => {
+          if (stillHere()) setMsg(m);
+        });
+        if (!stillHere()) return;
+        if (!isRangeId(activeRef.current)) setActiveSnapshotId(rangeId(p.id, { kind: "last", days: WINDOW_DAYS }));
+        setPhase("done");
+        setMsg(stored?.lastDay ? `Up to date through ${stored.lastDay}` : "Up to date");
+        setTimeout(() => mounted.current && setPhase("idle"), 4000);
+        return;
+      }
       const companion = await checkGscCompanion();
       if (!companion.available || companion.tokenValid === false) {
         throw new Error(
@@ -125,7 +146,11 @@ export function SyncGscButton() {
         size="sm"
         disabled={!project || phase === "syncing"}
         onClick={() => project && void run(project)}
-        title={`Pull the last ${WINDOW_DAYS} days from Search Console for this client`}
+        title={
+          mode === "live"
+            ? "Fetch any new days from Search Console. Days already stored are updated in place, never copied."
+            : `Pull the last ${WINDOW_DAYS} days from Search Console for this client`
+        }
       >
         <RefreshCw className={`h-4 w-4${phase === "syncing" ? " animate-spin" : ""}`} />
         {phase === "syncing" ? "Syncing…" : "Sync GSC"}

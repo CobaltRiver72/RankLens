@@ -14,13 +14,16 @@ import { db, type QueryRow, type TagRecord } from "@/lib/db";
 import { computeOpp } from "@/lib/engine/opportunities";
 import { addToGamePlan } from "@/lib/gameplan";
 import { addExcludedPages } from "@/lib/exclude";
+import { isRangeId } from "@/lib/gsc/live";
 import {
   useTrend,
   useRelatedPages,
   useRelatedKeywords,
   useExclusion,
-  monthlyFactor,
+  useMonthlyFactor,
   useDraft,
+  useQueryRows,
+  usePageRows,
 } from "@/lib/useData";
 import { useDetail } from "@/store/detail";
 import { useAppState } from "@/store/appState";
@@ -63,24 +66,18 @@ export function DetailDrawer() {
     : relationRaw;
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
 
-  // Active-snapshot row (for enrichment + opportunity). Found through the
-  // query/page index: filtering the whole snapshot for one value walked up to
-  // every row of it on each open.
-  const activeRow = useLiveQuery(async () => {
+  // Active-snapshot row (for enrichment + opportunity): just this value's row,
+  // through the query/page index for a stored snapshot (filtering the whole
+  // snapshot walked every row of it on each open) and out of the view's cached
+  // list for a live range.
+  const kwRows = useQueryRows(value && isKeyword ? activeSnapshotId : null, { query: value ?? undefined });
+  const pgRows = usePageRows(value && !isKeyword ? activeSnapshotId : null, { pageExact: value ?? undefined });
+  const activeRow = React.useMemo(() => {
     if (!value || !activeSnapshotId) return null;
-    if (isKeyword) {
-      return (
-        (await db.queryRow.where("query").equals(value).filter((r) => r.snapshotId === activeSnapshotId).first()) ?? null
-      );
-    }
-    return (
-      (await db.pageRow.where("page").equals(value).filter((r) => r.snapshotId === activeSnapshotId).first()) ?? null
-    );
-  }, [value, activeSnapshotId, isKeyword]);
-  const activeSnap = useLiveQuery(
-    () => (activeSnapshotId ? db.snapshot.get(activeSnapshotId) : undefined),
-    [activeSnapshotId],
-  );
+    const rows = isKeyword ? kwRows : pgRows;
+    return rows === undefined ? undefined : (rows[0] ?? null);
+  }, [value, activeSnapshotId, isKeyword, kwRows, pgRows]);
+  const perMonth = useMonthlyFactor(activeSnapshotId);
 
   const tagRec = useLiveQuery(async () => {
     if (!projectId || !value) return null;
@@ -96,7 +93,7 @@ export function DetailDrawer() {
   }, [projectId, kind, value]);
 
   // Per month, like every other "clicks/mo" (see monthlyFactor).
-  const opp = activeRow ? computeOpp(activeRow, monthlyFactor(activeSnap)) : null;
+  const opp = activeRow ? computeOpp(activeRow, perMonth) : null;
   const current = activeRow ?? trend[trend.length - 1] ?? null;
 
   /**
@@ -188,7 +185,7 @@ export function DetailDrawer() {
               {/* Trend chart */}
               <div>
                 <div className="mb-2 flex items-center justify-between">
-                  <h3 className="text-sm font-semibold">Trend across snapshots</h3>
+                  <h3 className="text-sm font-semibold">{isRangeId(activeSnapshotId) ? "Weekly trend, all stored history" : "Trend across snapshots"}</h3>
                   <div className="flex gap-1">
                     {METRICS.map((m) => (
                       <button

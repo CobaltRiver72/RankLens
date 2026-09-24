@@ -1,9 +1,17 @@
 import * as React from "react";
-import { useLiveQuery } from "dexie-react-hooks";
 import { LayoutDashboard, Upload, Target, TrendingDown, EyeOff } from "lucide-react";
-import { db } from "@/lib/db";
 import { PRESETS } from "@/lib/engine/opportunities";
-import { useProjectSnapshots, resolveCompareId, useScoredQueries, useSnapshotTotals, useExclusion } from "@/lib/useData";
+import {
+  useProjectSnapshots,
+  resolveCompareId,
+  useScoredQueries,
+  useSnapshotTotals,
+  useExclusion,
+  useDateRows,
+  useDeviceRows,
+  useCountryRows,
+} from "@/lib/useData";
+import { isRangeId, rangeLabel } from "@/lib/gsc/live";
 import { useAppState } from "@/store/appState";
 import { useDetail } from "@/store/detail";
 import { PageHeader } from "@/components/PageHeader";
@@ -35,20 +43,12 @@ export function TodaysFocus() {
   const totals = useSnapshotTotals(activeSnapshotId);
   const prevTotals = useSnapshotTotals(compareId);
 
-  const compareLabel = snapshots.find((s) => s.id === compareId)?.label;
+  const compareLabel = isRangeId(compareId) ? rangeLabel(compareId) : snapshots.find((s) => s.id === compareId)?.label;
+  const activeLabel = isRangeId(activeSnapshotId) ? rangeLabel(activeSnapshotId) : "Active snapshot";
 
-  const dates = useLiveQuery(
-    () => (activeSnapshotId ? db.dateRow.where("snapshotId").equals(activeSnapshotId).toArray() : []),
-    [activeSnapshotId],
-  );
-  const devices = useLiveQuery(
-    () => (activeSnapshotId ? db.deviceRow.where("snapshotId").equals(activeSnapshotId).toArray() : []),
-    [activeSnapshotId],
-  );
-  const countries = useLiveQuery(
-    () => (activeSnapshotId ? db.countryRow.where("snapshotId").equals(activeSnapshotId).toArray() : []),
-    [activeSnapshotId],
-  );
+  const dates = useDateRows(activeSnapshotId);
+  const devices = useDeviceRows(activeSnapshotId);
+  const countries = useCountryRows(activeSnapshotId);
   const series = React.useMemo(() => {
     const sorted = [...(dates ?? [])].sort((a, b) => a.date.localeCompare(b.date));
     return {
@@ -130,8 +130,10 @@ export function TodaysFocus() {
         title="Today's Focus"
         subtitle={
           compareLabel
-            ? `Active snapshot vs ${compareLabel}. Click any item to open its detail.`
-            : "Import a second snapshot to unlock trends and decay detection."
+            ? `${activeLabel} vs ${compareLabel}. Click any item to open its detail.`
+            : isRangeId(activeSnapshotId)
+              ? `${activeLabel}. Pick a shorter range to compare it with the period before.`
+              : "Import a second snapshot to unlock trends and decay detection."
         }
         actions={<SyncGscButton />}
       />
@@ -163,7 +165,7 @@ export function TodaysFocus() {
       </div>
 
       <div className="text-sm text-muted-foreground">
-        CTR this snapshot: <span className="font-medium text-foreground">{fmtPct(totals.ctr)}</span>
+        {isRangeId(activeSnapshotId) ? "CTR" : "CTR this snapshot"}: <span className="font-medium text-foreground">{fmtPct(totals.ctr)}</span>
       </div>
 
       {dates && dates.length > 1 && <PerformanceChart projectId={projectId} dates={dates} />}

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { resolveCompareId } from "@/lib/useData";
 import { DateRangePicker } from "@/components/layout/DateRangePicker";
+import { isRangeId, rangeId, resolveRange, previousPeriod, sameLastYear } from "@/lib/gsc/live";
 
 function snapLabel(label: string, start?: string, end?: string) {
   if (start && end) return `${label} · ${start} → ${end}`;
@@ -114,8 +115,11 @@ export function Topbar({ onOpenCommand }: { onOpenCommand: () => void }) {
       </DropdownMenu.Root>
       )}
 
+      {/* Live range: compare against another range — computed on the fly, never stored. */}
+      {isRangeId(activeSnapshotId) && <LiveCompare activeId={activeSnapshotId} compareId={compareSnapshotId} onPick={setCompareSnapshotId} />}
+
       {/* Compare snapshot selector */}
-      {snapshots.length > 1 && (
+      {!isRangeId(activeSnapshotId) && snapshots.length > 1 && (
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
             <button className="flex h-9 items-center gap-2 rounded-lg border bg-card px-3 text-sm shadow-sm transition-colors hover:bg-accent">
@@ -168,5 +172,54 @@ export function Topbar({ onOpenCommand }: { onOpenCommand: () => void }) {
         <Upload className="h-4 w-4" /> Import
       </Button>
     </header>
+  );
+}
+
+function LiveCompare({
+  activeId,
+  compareId,
+  onPick,
+}: {
+  activeId: string;
+  compareId: string | null;
+  onPick: (id: string | null) => void;
+}) {
+  const r = resolveRange(activeId);
+  if (!r || r.spec.kind === "all") return null;
+  const prev = previousPeriod(r);
+  const year = sameLastYear(r);
+  const yearId = rangeId(r.projectId, { kind: "fixed", start: year.start, end: year.end });
+  const isYear = compareId === yearId;
+  const options = [
+    { id: null, label: "Previous period", dates: `${prev.start} → ${prev.end}`, on: !isYear },
+    { id: yearId, label: "Same period last year", dates: `${year.start} → ${year.end}`, on: isYear },
+  ];
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <button className="flex h-9 items-center gap-2 rounded-lg border bg-card px-3 text-sm shadow-sm transition-colors hover:bg-accent">
+          <GitCompareArrows className="h-4 w-4 text-muted-foreground" />
+          <span className="max-w-[12rem] truncate">{isYear ? "vs last year" : "vs previous period"}</span>
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align="end"
+          sideOffset={6}
+          className="z-50 min-w-[16rem] rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
+        >
+          {options.map((o) => (
+            <DropdownMenu.Item
+              key={o.label}
+              onSelect={() => onPick(o.id)}
+              className={cn("cursor-pointer rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent", o.on && "bg-accent")}
+            >
+              <div>{o.label}</div>
+              <div className="text-xs tabular-nums text-muted-foreground">{o.dates}</div>
+            </DropdownMenu.Item>
+          ))}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
   );
 }

@@ -52,13 +52,14 @@ const ingest = createGscIngest({ store, query: fakeQuery, listSites: async () =>
 // chunking: contiguous runs, capped, newest first
 assert.deepEqual(chunkDays([1, 2, 3, 5, 6, 9], 2), [{ from: 9, to: 9 }, { from: 5, to: 6 }, { from: 3, to: 3 }, { from: 1, to: 2 }]);
 
-// 1. First run backfills everything Google still has, up to yesterday.
+// 1. First run backfills everything Google still has, up to and including
+//    today (dataState "all" serves the day in progress).
 await ingest.syncSite(SITE);
 const first = earliestAvailableDay(NOW);
 const cov = store.coverage(SITE);
 assert.equal(cov.firstDay, fromDay(first));
-assert.equal(cov.lastDay, fromDay(today - 1));
-assert.equal(cov.daysFetched, today - first);
+assert.equal(cov.lastDay, fromDay(today));
+assert.equal(cov.daysFetched, today - first + 1);
 const rowsAfterFirst = store.queries(SITE, cov.firstDay, cov.lastDay, { limit: 10 }).rows;
 console.log(`backfill: ${cov.daysFetched} days, ${calls} requests`);
 

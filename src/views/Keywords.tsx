@@ -11,6 +11,7 @@ import {
   unionSnapshots,
 } from "@/lib/useData";
 import { useAppState } from "@/store/appState";
+import { isRangeId, useLiveGsc } from "@/lib/gsc/live";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -78,6 +79,8 @@ export function Keywords() {
   const inSnapshot = React.useMemo(() => scored.reduce((n, r) => (r.lost ? n : n + 1), 0), [scored]);
   const merged = React.useMemo(() => unionSnapshots(snapshots, activeSnapshotId).length, [snapshots, activeSnapshotId]);
   const activeSnap = snapshots.find((s) => s.id === activeSnapshotId);
+  // For a live client, "all" is every stored day summed by the server.
+  const liveAll = useLiveGsc(projectId).mode === "live";
 
   React.useEffect(() => {
     const p = consumeNavPayload();
@@ -126,8 +129,10 @@ export function Keywords() {
         title="Keywords"
         subtitle={
           scope === "all"
-            ? `${scored.length.toLocaleString()} unique keywords across ${merged} snapshot${merged === 1 ? "" : "s"}${merged < snapshots.length ? " of this one's length" : ""} — newest metrics shown.`
-            : `${inSnapshot.toLocaleString()} keywords in this snapshot. Ranked by opportunity — presets, search, regex, filters. Click a row for detail.`
+            ? liveAll
+              ? `${scored.length.toLocaleString()} unique keywords across all stored history.`
+              : `${scored.length.toLocaleString()} unique keywords across ${merged} snapshot${merged === 1 ? "" : "s"}${merged < snapshots.length ? " of this one's length" : ""} — newest metrics shown.`
+            : `${inSnapshot.toLocaleString()} keywords in this ${isRangeId(activeSnapshotId) ? "date range" : "snapshot"}. Ranked by opportunity — presets, search, regex, filters. Click a row for detail.`
         }
         actions={<ScopeToggle value={scope} onChange={setScope} disabled={snapshots.length < 2} />}
       />

@@ -12,7 +12,7 @@
 //   GET  /api/gsc/summary?client=&start=&end=     site totals
 //   GET  /api/gsc/queries?client=&start=&end=&limit=&offset=&search=&order=
 //   GET  /api/gsc/pages?client=&start=&end=&limit=&offset=&search=&order=
-//   GET  /api/gsc/query-pages?client=&start=&end=&query=|&page=
+//   GET  /api/gsc/query-pages?client=&start=&end=&query=|&page=|&page_exact=
 //   GET  /api/gsc/series?client=&start=&end=[&query=|&page=]   day by day
 //   GET  /api/gsc/devices?client=&start=&end=
 //   GET  /api/gsc/countries?client=&start=&end=
@@ -29,6 +29,7 @@
 // a caller can tell "no data for these dates" from "nothing fetched yet".
 // ---------------------------------------------------------------------------
 
+import zlib from "node:zlib";
 import { toDay, fromDay } from "./gscStore.mjs";
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -43,7 +44,37 @@ const isDate = (s) => ISO.test(s) && Number.isFinite(Date.parse(`${s}T00:00:00Z`
  *   sendJson: (res:any, code:number, obj:any) => void,
  * }} deps
  */
-export function createGscApi({ store, unavailableReason, ingest, getClients, sendJson }) {
+export function createGscApi({ store, unavailableReason, ingest, getClients, sendJson: plainJson }) {
+  // A full keyword list for a long range is a few MB of very repetitive JSON;
+  // gzipped it is a tenth of that. Small answers go out as they are. Read off
+  // this response's own request, never shared state: requests interleave.
+  //
+  // Compressed on the thread pool, not with gzipSync: that held the event loop
+  // — every other request, the sign-in page included — for as long as a
+  // multi-megabyte list took to compress. Serialized once either way.
+  function sendJson(res, code, obj) {
+    const acceptsGzip = /\bgzip\b/.test(String(res.req?.headers?.["accept-encoding"] || ""));
+    if (!acceptsGzip) return plainJson(res, code, obj);
+    const body = JSON.stringify(obj);
+    const head = () => {
+      res.statusCode = code;
+      res.setHeader("Content-Type", "application/json");
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("Vary", "Accept-Encoding");
+    };
+    if (body.length < 4096) {
+      head();
+      return void res.end(body);
+    }
+    zlib.gzip(body, (err, gz) => {
+      if (res.writableEnded || res.destroyed) return; // the caller went away meanwhile
+      head();
+      if (err) return void res.end(body);
+      res.setHeader("Content-Encoding", "gzip");
+      res.end(gz);
+    });
+  }
+
   function resolve(clients, needle) {
     if (!needle) return null;
     const n = needle.toLowerCase();
@@ -182,7 +213,7 @@ export function createGscApi({ store, unavailableReason, ingest, getClients, sen
           return sendJson(res, 200, { ...head, summary: store.summary(site, start, end) }), true;
         case "/api/gsc/queries": {
           const r = store.queries(site, start, end, {
-            limit: int(url, "limit", 1000, 50000),
+            limit: int(url, "limit", 1000, 500000),
             offset: int(url, "offset", 0, 1e9),
             search: url.searchParams.get("search") || undefined,
             order: url.searchParams.get("order") === "impressions" ? "impressions" : "clicks",
@@ -191,7 +222,7 @@ export function createGscApi({ store, unavailableReason, ingest, getClients, sen
         }
         case "/api/gsc/pages": {
           const r = store.pages(site, start, end, {
-            limit: int(url, "limit", 1000, 50000),
+            limit: int(url, "limit", 1000, 500000),
             offset: int(url, "offset", 0, 1e9),
             search: url.searchParams.get("search") || undefined,
             order: url.searchParams.get("order") === "impressions" ? "impressions" : "clicks",
@@ -201,7 +232,8 @@ export function createGscApi({ store, unavailableReason, ingest, getClients, sen
         case "/api/gsc/query-pages": {
           const query = url.searchParams.get("query") ?? undefined;
           const page = url.searchParams.get("page") ?? undefined;
-          const rows = store.queryPages(site, start, end, { query, page, limit: int(url, "limit", 50000, 200000) });
+          const pageExact = url.searchParams.get("page_exact") ?? undefined;
+          const rows = store.queryPages(site, start, end, { query, page, pageExact, limit: int(url, "limit", 50000, 1000000) });
           return sendJson(res, 200, { ...head, rows }), true;
         }
         case "/api/gsc/series": {

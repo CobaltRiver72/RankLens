@@ -1,6 +1,5 @@
 import * as React from "react";
 import { Command } from "cmdk";
-import { useLiveQuery } from "dexie-react-hooks";
 import {
   LayoutDashboard,
   Search,
@@ -17,9 +16,9 @@ import {
   ClipboardList,
   Megaphone,
 } from "lucide-react";
-import { db } from "@/lib/db";
 import { rankStrings } from "@/lib/engine/search";
 import { pageSearchText } from "@/lib/utils";
+import { useQueryRows, usePageRows } from "@/lib/useData";
 import { useAppState, type ViewKey } from "@/store/appState";
 import { useDetail } from "@/store/detail";
 import { PositionBadge } from "@/components/PositionBadge";
@@ -53,20 +52,10 @@ export function CommandBar({ open, onOpenChange }: { open: boolean; onOpenChange
     if (!open) setQ("");
   }, [open]);
 
-  const keywords =
-    useLiveQuery(
-      () =>
-        activeSnapshotId && open
-          ? db.queryRow.where("snapshotId").equals(activeSnapshotId).toArray()
-          : [],
-      [activeSnapshotId, open],
-    ) ?? [];
-  const pages =
-    useLiveQuery(
-      () =>
-        activeSnapshotId && open ? db.pageRow.where("snapshotId").equals(activeSnapshotId).toArray() : [],
-      [activeSnapshotId, open],
-    ) ?? [];
+  const keywordRows = useQueryRows(open ? activeSnapshotId : null);
+  const pageRows = usePageRows(open ? activeSnapshotId : null);
+  const keywords = React.useMemo(() => keywordRows ?? [], [keywordRows]);
+  const pages = React.useMemo(() => pageRows ?? [], [pageRows]);
 
   const kwMatches = React.useMemo(() => {
     if (!q) return [];

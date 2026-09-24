@@ -136,8 +136,8 @@ export function GscStorageCard() {
             <div className="mt-3 flex items-center justify-between gap-3">
               <p className="text-xs text-muted-foreground">
                 Keeping {keep.size}
-                {oneEach ? " (one snapshot each)" : ""} · deleting GSC data for {removing.length} client(s),{" "}
-                {fmtInt(removingRows)} rows.
+                {trimming ? ", trimmed to one snapshot each" : ""}
+                {removing.length > 0 ? ` · deleting GSC data for ${removing.length} client(s), ${fmtInt(removingRows)} rows` : ""}.
               </p>
               <Button variant="destructive" size="sm" onClick={() => setPhase("confirm")}>
                 Delete for unchecked clients
@@ -148,9 +148,17 @@ export function GscStorageCard() {
           {phase === "confirm" && (
             <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
               <p>
-                Delete Search Console data for <b>{removing.length}</b> client(s) ({fmtInt(removingRows)} rows), keeping{" "}
+                {removing.length > 0 ? (
+                  <>
+                    Delete Search Console data for <b>{removing.length}</b> client(s) ({fmtInt(removingRows)} rows),
+                    keeping{" "}
+                  </>
+                ) : (
+                  <>Keep only the latest 28-day snapshot for </>
+                )}
                 <b>{withData.filter((r) => keep.has(r.projectId)).map((r) => r.name).join(", ") || "none"}</b>
-                {oneEach ? " — each trimmed to its latest 28-day snapshot" : ""}? Type <b>DELETE</b> to confirm.
+                {oneEach && removing.length > 0 ? " — each trimmed to its latest 28-day snapshot" : ""}? Type <b>DELETE</b> to
+                confirm.
               </p>
               <div className="mt-2 flex items-center gap-2">
                 <Input
