@@ -76,6 +76,26 @@ async function bulkInsert<T>(table: { bulkAdd: (items: T[]) => Promise<unknown> 
   }
 }
 
+/**
+ * Refuse an import that found nothing to show.
+ *
+ * An unreadable workbook, a header-only CSV or a file that was not a GSC export
+ * at all used to be saved anyway, as a snapshot with zero rows, and then made
+ * the ACTIVE one — so the result of a failed import was every dashboard going
+ * blank, which reads as "my data is gone". Queries, Pages, Dates and
+ * Query × Page are what the views are built on; without a row in one of them
+ * there is no snapshot worth keeping.
+ */
+export function assertImportable(parsed: ParsedImport): void {
+  if (parsed.queries.length || parsed.pages.length || parsed.dates.length || parsed.queryPages.length) return;
+  const seen = parsed.detected.map((d) =>
+    d.type === "unknown" ? `${d.fileName} (not recognized)` : `${d.fileName} (${d.type}, ${d.rows} rows)`,
+  );
+  throw new Error(
+    `Couldn't find Queries / Pages / Dates rows${seen.length ? ` in ${seen.join(", ")}` : " in those files"}. Is this a GSC export? Nothing was saved.`,
+  );
+}
+
 export async function importFiles(opts: ImportOptions): Promise<ImportResult> {
   const inputs = await toInputFiles(opts.files);
   const normalizeUrls = opts.normalizeUrls ?? true;
@@ -85,6 +105,7 @@ export async function importFiles(opts: ImportOptions): Promise<ImportResult> {
     normalizeUrls,
     opts.onProgress,
   );
+  assertImportable(parsed);
 
   opts.onProgress?.(96, "Saving to local database…");
   const result = await writeParsedSnapshot(
@@ -119,22 +140,6 @@ export interface WriteSnapshotOptions {
  * the GSC API sync so both flow through one code path.
  */
 export async function writeParsedSnapshot(opts: WriteSnapshotOptions, parsed: ParsedImport): Promise<ImportResult> {
-  // Re-sync of the same property+range replaces the prior snapshot instead of piling up.
-  if (opts.replaceExisting) {
-    const dupes = await db.snapshot
-      .where("projectId")
-      .equals(opts.projectId)
-      .filter(
-        (s) =>
-          s.sourceType === opts.sourceType &&
-          s.rangeStart === opts.rangeStart &&
-          s.rangeEnd === opts.rangeEnd &&
-          (s.gscProperty ?? "") === (opts.gscProperty ?? ""),
-      )
-      .toArray();
-    for (const d of dupes) await deleteSnapshot(d.id);
-  }
-
   const snapshotId = uid();
   const counts = {
     queries: parsed.queries.length,
@@ -174,6 +179,26 @@ export async function writeParsedSnapshot(opts: WriteSnapshotOptions, parsed: Pa
     "rw",
     [db.snapshot, db.queryRow, db.pageRow, db.dateRow, db.queryPageRow, db.deviceRow, db.countryRow],
     async () => {
+      // Re-sync of the same property+range replaces the prior snapshot instead
+      // of piling up — INSIDE this transaction. It used to delete first, in
+      // transactions of its own, so a write that then failed (quota, a closed
+      // tab) left neither the old snapshot nor the new one. Here a failed write
+      // rolls the deletion back with it, and two syncs finishing together are
+      // serialized by IndexedDB rather than each missing the other's copy.
+      if (opts.replaceExisting) {
+        const dupes = await db.snapshot
+          .where("projectId")
+          .equals(opts.projectId)
+          .filter(
+            (s) =>
+              s.sourceType === opts.sourceType &&
+              s.rangeStart === opts.rangeStart &&
+              s.rangeEnd === opts.rangeEnd &&
+              (s.gscProperty ?? "") === (opts.gscProperty ?? ""),
+          )
+          .toArray();
+        for (const d of dupes) await deleteSnapshot(d.id);
+      }
       await db.snapshot.add(snapshot);
       await bulkInsert(db.queryRow, queryRows);
       await bulkInsert(db.pageRow, pageRows);

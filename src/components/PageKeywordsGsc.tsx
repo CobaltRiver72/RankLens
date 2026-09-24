@@ -1,28 +1,41 @@
 import * as React from "react";
+import { useLiveQuery } from "dexie-react-hooks";
 import { Download, RefreshCw, AlertCircle } from "lucide-react";
+import { db } from "@/lib/db";
 import { fetchPageKeywords, type PageKeyword } from "@/lib/gsc/sync";
+import { gscDaysAgo } from "@/lib/gsc/range";
 import { downloadCsv } from "@/lib/export";
 import { useDetail } from "@/store/detail";
+import { useAppState } from "@/store/appState";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PositionBadge } from "@/components/PositionBadge";
 import { fmtInt, fmtPct } from "@/lib/utils";
 
-function isoDaysAgo(n: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return d.toISOString().slice(0, 10);
-}
-
 /** Pull every keyword a single page ranked for over a date range (uncapped, live from GSC). */
 export function PageKeywordsGsc({ page, siteUrl }: { page: string; siteUrl?: string }) {
   const { open } = useDetail();
-  const [start, setStart] = React.useState(isoDaysAgo(92));
-  const [end, setEnd] = React.useState(isoDaysAgo(2));
+  const { activeSnapshotId } = useAppState();
+  const snapshot = useLiveQuery(() => (activeSnapshotId ? db.snapshot.get(activeSnapshotId) : undefined), [activeSnapshotId]);
+  const [start, setStart] = React.useState(() => gscDaysAgo(92));
+  const [end, setEnd] = React.useState(() => gscDaysAgo(2));
   const [rows, setRows] = React.useState<PageKeyword[] | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [count, setCount] = React.useState(0);
   const [error, setError] = React.useState("");
+
+  // The drawer reuses this component when it moves from one page to another,
+  // so the previous page's keywords stayed listed under the new page's title —
+  // and a fetch still in flight for the old page landed there too. A new page
+  // starts empty, and only the latest run may write its answer.
+  const runId = React.useRef(0);
+  React.useEffect(() => {
+    runId.current += 1;
+    setRows(null);
+    setError("");
+    setCount(0);
+    setLoading(false);
+  }, [page, siteUrl]);
 
   if (!siteUrl) {
     return (
@@ -33,16 +46,20 @@ export function PageKeywordsGsc({ page, siteUrl }: { page: string; siteUrl?: str
   }
 
   async function run() {
+    const mine = ++runId.current;
+    const current = () => runId.current === mine;
     setLoading(true);
     setError("");
     setCount(0);
     try {
-      const r = await fetchPageKeywords(siteUrl!, page, start, end, setCount);
-      setRows(r);
+      const r = await fetchPageKeywords(siteUrl!, page, start, end, (n) => current() && setCount(n), {
+        consolidated: !!snapshot?.urlsNormalized,
+      });
+      if (current()) setRows(r);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (current()) setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
   }
 

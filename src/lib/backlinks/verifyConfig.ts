@@ -99,41 +99,89 @@ function pickCompanionUrl(stored: string | undefined): string {
   return url;
 }
 
-function defaultConfig(): VerifyConfig {
-  return { provider: "none", companionUrl: DEFAULT_COMPANION_URL };
+/** The credential fields a server can hold instead of this browser. */
+const CREDENTIAL_FIELDS = ["dataforseoLogin", "dataforseoPassword", "serperApiKey", "ahrefsApiKey", "linkDetectiveApiKey"] as const;
+
+/**
+ * A stored credential — unless it is the placeholder itself, which earlier
+ * builds saved over real keys (see setVerifyConfig) and must never be sent to
+ * a provider as if it were one.
+ */
+function stored(v: string | undefined): string | undefined {
+  return v === SERVER_MANAGED ? undefined : v;
 }
 
-/** Read the verify config from localStorage, falling back to safe defaults. */
-export function getVerifyConfig(): VerifyConfig {
+/** What to put on the wire for a credential: nothing when the server holds it and fills it in. */
+export function credential(v: string | undefined): string {
+  return v === SERVER_MANAGED ? "" : v ?? "";
+}
+
+/** The raw saved object, or {} when nothing (readable) was ever saved. */
+function readStored(): Partial<VerifyConfig> {
   try {
     const raw = localStorage.getItem(CONFIG_KEY);
-    if (!raw) return defaultConfig();
-    const parsed = JSON.parse(raw) as Partial<VerifyConfig>;
-    return {
-      provider: parsed.provider ?? "none",
-      dataforseoLogin: parsed.dataforseoLogin,
-      dataforseoPassword: parsed.dataforseoPassword,
-      dataforseoMode: parsed.dataforseoMode,
-      serperApiKey: parsed.serperApiKey,
-      // A persisted loopback URL is IGNORED off localhost. Every browser that
-      // ever ran the local build has http://127.0.0.1:7878 stored, and carrying
-      // that onto the hosted origin produces requests the browser blocks and a
-      // UI that says "Companion unreachable — is it running?" while the
-      // companion is running perfectly well, one path away.
-      companionUrl: pickCompanionUrl(parsed.companionUrl),
-      // Server-held credentials are never read from storage: a stale key left
-      // in localStorage must not shadow the one the operator set in hPanel.
-      ahrefsApiKey: isServerManaged("ahrefs") ? SERVER_MANAGED : parsed.ahrefsApiKey,
-      linkDetectiveApiKey: isServerManaged("linkdetective") ? SERVER_MANAGED : parsed.linkDetectiveApiKey,
-    };
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === "object" ? (parsed as Partial<VerifyConfig>) : {};
   } catch {
-    return defaultConfig();
+    return {};
   }
 }
 
-/** Persist the verify config to localStorage. Never included in exports. */
+/**
+ * Read the verify config from localStorage, falling back to safe defaults.
+ *
+ * Every path — including "nothing saved yet" and "storage unreadable" — goes
+ * through the server-held substitution. Those two used to return bare defaults
+ * BEFORE it ran, so a hosted browser that had never saved a setting reported
+ * "No key configured — paste one" for keys the server was holding all along,
+ * until the user happened to save something.
+ */
+export function getVerifyConfig(): VerifyConfig {
+  const parsed = readStored();
+  const dfsOnServer = isServerManaged("dataforseo");
+  const serperOnServer = isServerManaged("serper");
+  return {
+    // Unset follows what the server can run, so a hosted browser is not stuck
+    // on "none" while the server holds a DataForSEO login. An explicit choice,
+    // "none" included, is kept.
+    provider: parsed.provider ?? (dfsOnServer ? "dataforseo" : serperOnServer ? "serper" : "none"),
+    dataforseoLogin: dfsOnServer ? SERVER_MANAGED : stored(parsed.dataforseoLogin),
+    dataforseoPassword: dfsOnServer ? SERVER_MANAGED : stored(parsed.dataforseoPassword),
+    dataforseoMode: parsed.dataforseoMode,
+    serperApiKey: serperOnServer ? SERVER_MANAGED : stored(parsed.serperApiKey),
+    // A persisted loopback URL is IGNORED off localhost. Every browser that
+    // ever ran the local build has http://127.0.0.1:7878 stored, and carrying
+    // that onto the hosted origin produces requests the browser blocks and a
+    // UI that says "Companion unreachable — is it running?" while the
+    // companion is running perfectly well, one path away.
+    companionUrl: pickCompanionUrl(typeof parsed.companionUrl === "string" ? parsed.companionUrl : undefined),
+    // Server-held credentials are never read from storage: a stale key left
+    // in localStorage must not shadow the one the operator set in hPanel.
+    ahrefsApiKey: isServerManaged("ahrefs") ? SERVER_MANAGED : stored(parsed.ahrefsApiKey),
+    linkDetectiveApiKey: isServerManaged("linkdetective") ? SERVER_MANAGED : stored(parsed.linkDetectiveApiKey),
+  };
+}
+
+/**
+ * Persist the verify config to localStorage. Never included in exports.
+ *
+ * The server-held placeholder is what the settings dialog SHOWS, never a
+ * value to keep. Saving the whole config on any edit used to write
+ * "__server__" over the key this browser really had — and once the server
+ * stopped holding one, that string was sent to Ahrefs as the key while the
+ * dialog still claimed "configured on the server". Whatever was stored for
+ * those fields is kept instead.
+ */
 export function setVerifyConfig(cfg: VerifyConfig): void {
-  localStorage.setItem(CONFIG_KEY, JSON.stringify(cfg));
+  const prev = readStored();
+  const next: Partial<VerifyConfig> = { ...cfg };
+  for (const field of CREDENTIAL_FIELDS) {
+    if (next[field] !== SERVER_MANAGED) continue;
+    const kept = stored(prev[field]);
+    if (kept === undefined) delete next[field];
+    else next[field] = kept;
+  }
+  localStorage.setItem(CONFIG_KEY, JSON.stringify(next));
 }
 
 /** Companion bearer token (session-scoped — printed by the companion on startup). */

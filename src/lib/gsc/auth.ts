@@ -20,6 +20,17 @@ import { checkCompanion, type CompanionStatus } from "@/lib/backlinks/verify";
 export interface GscStatus {
   configured: boolean; // has a Client ID + Secret been saved?
   connected: boolean; // is a refresh token stored (i.e. actually connected)?
+  /**
+   * Google refused the stored refresh token (revoked, password changed, idle
+   * for six months, or a "Testing"-mode OAuth app's 7-day expiry). `connected`
+   * is false then too, but this is a different state to show: nothing local
+   * is missing, the user has to approve access again.
+   */
+  needsReconnect?: boolean;
+  /** Google's reason for the refusal, when needsReconnect is set. */
+  lastError?: string;
+  /** When the stored refresh token was issued (ms epoch). */
+  obtainedAt?: number;
 }
 
 /** Companion reachability + token validity — same check every other companion feature uses. */
@@ -48,17 +59,59 @@ export async function disconnectGsc(): Promise<GscStatus> {
  * completing (best-effort — we can't observe a popup closing from here, so a
  * generous timeout is the only signal).
  */
-export async function startGscConnect(onProgress?: (msg: string) => void): Promise<void> {
-  const { url } = await companionGet<{ url: string }>("/v1/gsc/connect-url");
-  const popup = window.open(url, "_blank", "noopener");
-  if (!popup) throw new Error("Your browser blocked the popup — allow popups for this site and try again.");
+/**
+ * Open the consent tab NOW, while the click that asked for it still counts as
+ * a user gesture — before any await. Returns null when the browser blocked it.
+ *
+ * The old code opened it AFTER awaiting the consent URL, with "noopener" — and
+ * window.open with noopener returns null BY SPEC, so every connect threw
+ * "your browser blocked the popup" while the Google tab had in fact opened.
+ * The status poll below never started, and the app never noticed the
+ * connection completing. An about:blank tab with its opener cut by hand gives
+ * the same isolation and a handle that actually says whether it opened.
+ */
+export function openConsentTab(): Window | null {
+  const tab = window.open("about:blank", "_blank");
+  if (tab) {
+    try {
+      tab.opener = null;
+    } catch {
+      /* already detached */
+    }
+  }
+  return tab;
+}
+
+export async function startGscConnect(
+  onProgress?: (msg: string) => void,
+  // Evaluated at call time, i.e. synchronously inside the caller's click handler.
+  tab: Window | null = openConsentTab(),
+  // Ends the wait when the screen that started it goes away. The Google tab is
+  // left alone — the callback still completes the connection server-side.
+  signal?: AbortSignal,
+  // What counts as "the connection landed". Plain `connected` for a first
+  // connect; "Switch account" waits for a token newer than the current one, so
+  // it no longer has to disconnect first — which left anyone who abandoned
+  // Google's screen with no connection at all.
+  done: (s: GscStatus) => boolean = (s) => s.connected,
+): Promise<void> {
+  if (!tab) throw new Error("Your browser blocked the popup — allow popups for this site and try again.");
+  let url: string;
+  try {
+    ({ url } = await companionGet<{ url: string }>("/v1/gsc/connect-url"));
+  } catch (e) {
+    tab.close();
+    throw e;
+  }
+  tab.location.href = url;
 
   onProgress?.("Waiting for you to approve access in the Google tab…");
   const deadline = Date.now() + 5 * 60_000; // 5 minutes to complete the consent screen
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 1500));
+    if (signal?.aborted) throw Object.assign(new Error("Stopped waiting for Google."), { name: "AbortError" });
     const status = await getGscStatus().catch(() => null);
-    if (status?.connected) return;
+    if (status && done(status)) return;
   }
   throw new Error("Didn't detect a completed connection within 5 minutes — try again.");
 }

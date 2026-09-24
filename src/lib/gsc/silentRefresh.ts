@@ -32,7 +32,9 @@ export async function silentlyRefreshGsc(project: Project | undefined | null): P
   try {
     if (!project?.gscProperty) return;
     const companion = await checkGscCompanion();
-    if (!companion.available || companion.tokenValid === false) return;
+    // hasToken as well: with no token at all tokenValid is simply absent, so the
+    // old test passed and the status call below was a guaranteed 401.
+    if (!companion.available || !companion.hasToken || companion.tokenValid === false) return;
     const status = await getGscStatus();
     if (!status.connected) return;
     if (!(await hasPriorApiSnapshot(project.id, project.gscProperty))) return;
@@ -97,7 +99,7 @@ export async function sweepAllProjectsOncePerDay(force = false): Promise<SweepRe
 
     // One connection check for the whole sweep rather than per client.
     const companion = await checkGscCompanion();
-    if (!companion.available || companion.tokenValid === false) return null;
+    if (!companion.available || !companion.hasToken || companion.tokenValid === false) return null;
     const status = await getGscStatus();
     if (!status.connected) return null;
 

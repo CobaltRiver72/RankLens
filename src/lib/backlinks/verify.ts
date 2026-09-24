@@ -17,8 +17,15 @@
 
 import { db, uid } from "@/lib/db";
 import { recomputeBacklinks } from "@/lib/backlinks/importer";
-import { getCompanionToken, getVerifyConfig, isProxiedCompanion} from "@/lib/backlinks/verifyConfig";
-import { authHeaders, companionBase as base, timedFetch, TOKEN_HINT } from "@/lib/backlinks/companionClient";
+import { getCompanionToken, getVerifyConfig, isProxiedCompanion, credential } from "@/lib/backlinks/verifyConfig";
+import {
+  authHeaders,
+  companionBase as base,
+  companionError,
+  CompanionHttpError,
+  SESSION_EXPIRED_HINT,
+  timedFetch,
+} from "@/lib/backlinks/companionClient";
 import type { LinkEntity, VerificationResult } from "@/lib/backlinks/types";
 
 // --- Freshness (skip re-checking a page verified recently) ------------------
@@ -128,6 +135,8 @@ export interface CompanionStatus {
   /** undefined = no token configured (couldn't validate); true/false = companion's verdict. */
   tokenValid?: boolean;
   error?: string;
+  /** Hosted only: the RankLens sign-in lapsed. Signing in again fixes it; companion settings cannot. */
+  sessionExpired?: boolean;
 }
 
 /**
@@ -164,17 +173,27 @@ export async function checkCompanion(): Promise<CompanionStatus> {
       headers: token ? { Authorization: "Bearer " + token } : undefined,
       signal: controller.signal,
     });
-    if (!resp.ok) return { available: false, capabilities: [], hasToken, error: `HTTP ${resp.status}` };
+    if (!resp.ok) {
+      const err = await companionError(resp, "health check failed");
+      if (proxied && err.code === "unauthenticated") {
+        return { available: false, capabilities: [], hasToken, error: SESSION_EXPIRED_HINT, sessionExpired: true };
+      }
+      return { available: false, capabilities: [], hasToken, error: `HTTP ${resp.status}` };
+    }
     const body = (await resp.json()) as HealthResponse;
     if (body.app !== "ranklens-companion") {
       return { available: false, capabilities: [], hasToken, error: "Unexpected health response" };
     }
     return { available: true, capabilities: body.capabilities ?? [], hasToken, tokenValid: body.tokenValid };
   } catch (err) {
+    // Hosted, there is no terminal to start anything in — the app server is
+    // the companion, and "is it running?" pointed at the wrong machine.
     const msg =
       err instanceof Error && err.name === "AbortError"
         ? "Companion did not respond"
-        : "Companion unreachable — is it running? Start it in a terminal: node companion/server.mjs";
+        : proxied
+          ? "Couldn't reach the RankLens server — check your connection and try again."
+          : "Companion unreachable — is it running? Start it in a terminal: node companion/server.mjs";
     return { available: false, capabilities: [], hasToken, error: msg };
   } finally {
     clearTimeout(timer);
@@ -278,55 +297,119 @@ function providerFromConfig(): JobProvider | undefined {
   if (cfg.provider === "dataforseo") {
     return {
       name: "dataforseo",
-      login: cfg.dataforseoLogin ?? "",
-      password: cfg.dataforseoPassword ?? "",
+      login: credential(cfg.dataforseoLogin),
+      password: credential(cfg.dataforseoPassword),
       mode: cfg.dataforseoMode ?? "standard",
     };
   }
-  if (cfg.provider === "serper") return { name: "serper", apiKey: cfg.serperApiKey ?? "" };
+  if (cfg.provider === "serper") return { name: "serper", apiKey: credential(cfg.serperApiKey) };
   return undefined;
 }
 
-async function createJob(body: CreateJobBody): Promise<CreateJobResponse> {
-  const resp = await timedFetch(
-    base() + "/v1/jobs",
-    { method: "POST", headers: authHeaders(), body: JSON.stringify(body) },
-    15_000,
-  );
-  if (resp.status === 401) throw new Error(`Companion rejected the job: ${TOKEN_HINT}.`);
-  if (!resp.ok) {
-    // The companion sends {error} JSON — surface the real reason, not a bare code.
-    let detail = "";
-    try {
-      detail = ((await resp.json()) as { error?: string }).error ?? "";
-    } catch {
-      /* keep generic */
-    }
-    throw new Error(detail ? `Companion rejected job: ${detail}` : `Companion rejected job (HTTP ${resp.status}).`);
-  }
-  return (await resp.json()) as CreateJobResponse;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * The error a refused verify call shows. A 401 keeps the shared wording —
+ * hosted it means the sign-in lapsed, and "paste the companion token" would
+ * send the user to a field that fixes nothing.
+ */
+function refusal(err: CompanionHttpError, prefix: string): Error {
+  if (err.status === 401) return err;
+  const detail = (err.body as { error?: string } | undefined)?.error;
+  return new Error(detail ? `${prefix}: ${detail}` : `${prefix} (HTTP ${err.status}).`);
 }
 
-async function pollJob(jobId: string, onProgress?: ProgressFn, label = "Checking"): Promise<JobStatusResponse> {
-  // Poll every 2s until the job is done or errors.
-  for (;;) {
+async function createJob(body: CreateJobBody): Promise<CreateJobResponse> {
+  for (let attempt = 0; ; attempt++) {
     const resp = await timedFetch(
-      base() + `/v1/jobs/${encodeURIComponent(jobId)}`,
-      { method: "GET", headers: authHeaders() },
+      base() + "/v1/jobs",
+      { method: "POST", headers: authHeaders(), body: JSON.stringify(body) },
       15_000,
     );
-    if (resp.status === 401) throw new Error(`Lost access to the running job: ${TOKEN_HINT}.`);
-    if (!resp.ok) throw new Error(`Companion job status failed (HTTP ${resp.status}).`);
-    const status = (await resp.json()) as JobStatusResponse;
+    if (resp.ok) return (await resp.json()) as CreateJobResponse;
+    // The companion sends {error} JSON — surface the real reason, not a bare code.
+    const err = await companionError(resp, "rejected the job");
+    // The hosted server's per-minute limit answers before any job exists, so
+    // nothing was submitted or charged: wait it out rather than fail a run the
+    // user already confirmed. Never the daily spend ceiling (not retryable).
+    if (err.status === 429 && err.retryable && attempt < 2) {
+      await sleep(Math.min(60_000, err.retryAfterMs ?? 10_000));
+      continue;
+    }
+    throw refusal(err, "Companion rejected job");
+  }
+}
+
+/**
+ * A poll that gave up, carrying the results the companion had finished by then.
+ *
+ * An index check is billed per page as the job runs, so an interrupted run is
+ * not a no-op — it is a bill for everything already checked. Those results
+ * used to be discarded with the poll; the caller now saves them.
+ */
+class PollInterruptedError extends Error {
+  constructor(
+    message: string,
+    readonly results: JobStatusResponse["results"],
+  ) {
+    super(message);
+    this.name = "PollInterruptedError";
+  }
+}
+
+/** Transient poll failures tolerated in a row, with a growing wait, before giving up. */
+const POLL_MAX_TRANSIENT = 8;
+
+async function pollJob(jobId: string, onProgress?: ProgressFn, label = "Checking"): Promise<JobStatusResponse> {
+  // Poll every 2s until the job is done or errors. One failed poll used to end
+  // the run: a hosted restart, a laptop waking up, a brief network drop — and
+  // every result paid for so far was thrown away with it.
+  let last: JobStatusResponse | null = null;
+  let transient = 0;
+  for (;;) {
+    let status: JobStatusResponse;
+    try {
+      const resp = await timedFetch(
+        base() + `/v1/jobs/${encodeURIComponent(jobId)}`,
+        { method: "GET", headers: authHeaders() },
+        15_000,
+      );
+      if (!resp.ok) throw await companionError(resp, "job status failed");
+      status = (await resp.json()) as JobStatusResponse;
+    } catch (e) {
+      // A 404 is not transient: the job is gone, and on a single-process host
+      // that means the process restarted and took the job with it.
+      const gone = e instanceof CompanionHttpError && e.status === 404;
+      const retry = !gone && (!(e instanceof CompanionHttpError) || e.retryable) && transient < POLL_MAX_TRANSIENT;
+      if (retry) {
+        transient += 1;
+        await sleep(2000 * Math.min(transient, 5));
+        continue;
+      }
+      const reason = gone
+        ? "the companion no longer has this job (it probably restarted)"
+        : e instanceof Error
+          ? e.message
+          : String(e);
+      if (last?.results.length) throw new PollInterruptedError(reason, last.results);
+      if (gone) throw new Error(`Companion job status failed (HTTP 404) — ${reason}.`);
+      throw e;
+    }
+    transient = 0;
+    last = status;
 
     if (status.total > 0) {
       const pct = Math.min(99, Math.round((status.done / status.total) * 100));
       onProgress?.(pct, `${label} ${status.done}/${status.total}…`);
     }
-    if (status.status === "error") throw new Error(status.error || "Companion job failed.");
+    if (status.status === "error") {
+      const reason = status.error || "Companion job failed.";
+      if (status.results.length) throw new PollInterruptedError(reason, status.results);
+      throw new Error(reason);
+    }
     if (status.status === "done") return status;
 
-    await new Promise((r) => setTimeout(r, 2000));
+    await sleep(2000);
   }
 }
 
@@ -399,7 +482,7 @@ async function runJob(
   kind: "index" | "live",
   onProgress?: ProgressFn,
   opts: VerifyRunOptions = {},
-): Promise<{ rows: VerificationResult[]; checked: number; errors: number; firstError?: string }> {
+): Promise<{ rows: VerificationResult[]; checked: number; errors: number; firstError?: string; interrupted?: string }> {
   const { verKind, ttl } = kindMeta(kind);
   const latest = await latestCheckedAt(projectId, verKind);
   const now = Date.now();
@@ -427,13 +510,22 @@ async function runJob(
   };
 
   const { jobId } = await createJob(body);
-  const status = await pollJob(jobId, onProgress, label);
+  let results: JobStatusResponse["results"];
+  let interrupted: string | undefined;
+  try {
+    results = (await pollJob(jobId, onProgress, label)).results;
+  } catch (e) {
+    if (!(e instanceof PollInterruptedError)) throw e;
+    // Keep what was finished (and, for index checks, billed) before it stopped.
+    results = e.results;
+    interrupted = e.message;
+  }
 
   const method = "serp:" + getVerifyConfig().provider;
   const rows: VerificationResult[] = [];
   let errors = 0;
   let firstError: string | undefined;
-  for (const res of status.results) {
+  for (const res of results) {
     if (kind === "live" && isLiveResult(res)) {
       const row = mapLiveResult(projectId, res);
       if (row.error) {
@@ -452,7 +544,7 @@ async function runJob(
   }
 
   if (rows.length > 0) await db.verificationResult.bulkAdd(rows);
-  return { rows, checked: rows.length, errors, firstError };
+  return { rows, checked: rows.length, errors, firstError, interrupted };
 }
 
 /**
@@ -474,16 +566,24 @@ export async function verifyLinks(
   let checked = 0;
   let errors = 0;
   let firstError: string | undefined;
+  let interrupted: string | undefined;
   for (const k of kinds) {
     const result = await runJob(projectId, entities, k, onProgress, opts);
     checked += result.checked;
     errors += result.errors;
     firstError ??= result.firstError;
+    if (result.interrupted) {
+      interrupted = `${k === "index" ? "Index check" : "Live check"} stopped after ${result.checked} page(s) — those results are saved: ${result.interrupted}`;
+      break;
+    }
   }
 
   onProgress?.(0, "Recomputing backlinks…");
   await recomputeBacklinks(projectId, onProgress);
 
+  // Raised only after the saved rows are recomputed in, so the buckets already
+  // reflect everything that was paid for.
+  if (interrupted) throw new Error(interrupted);
   return { checked, errors, firstError };
 }
 
@@ -519,18 +619,21 @@ export async function collectPaidResults(
     { method: "POST", headers: authHeaders(), body: JSON.stringify({ provider }) },
     15_000,
   );
-  if (resp.status === 401) throw new Error(`Companion rejected the request: ${TOKEN_HINT}.`);
   if (!resp.ok) {
-    let detail = "";
-    try {
-      detail = ((await resp.json()) as { error?: string }).error ?? "";
-    } catch {
-      /* keep generic */
-    }
-    throw new Error(detail || `Companion rejected the collect request (HTTP ${resp.status}).`);
+    const err = await companionError(resp, "rejected the collect request");
+    if (err.status === 401) throw err;
+    throw new Error((err.body as { error?: string } | undefined)?.error || err.message);
   }
   const { jobId } = (await resp.json()) as CreateJobResponse;
-  const status = await pollJob(jobId, onProgress, "Collecting");
+  let results: JobStatusResponse["results"];
+  let interrupted: string | undefined;
+  try {
+    results = (await pollJob(jobId, onProgress, "Collecting")).results;
+  } catch (e) {
+    if (!(e instanceof PollInterruptedError)) throw e;
+    results = e.results;
+    interrupted = e.message;
+  }
 
   // The provider echoes the page URL it was asked about; map it back to the
   // subjectKey the rest of the app uses. Pages were submitted as
@@ -544,7 +647,7 @@ export async function collectPaidResults(
   const method = "serp:dataforseo";
   const rows: VerificationResult[] = [];
   let skipped = 0;
-  for (const res of status.results) {
+  for (const res of results) {
     if (isLiveResult(res)) continue;
     const subjectKey = bySubmitted.get(res.pageUrl);
     if (!subjectKey) {
@@ -559,5 +662,6 @@ export async function collectPaidResults(
     onProgress?.(0, "Recomputing backlinks…");
     await recomputeBacklinks(projectId, onProgress);
   }
-  return { collected: status.results.length, applied: rows.length, skipped };
+  if (interrupted) throw new Error(`Collecting stopped after ${rows.length} result(s) — those are saved: ${interrupted}`);
+  return { collected: results.length, applied: rows.length, skipped };
 }

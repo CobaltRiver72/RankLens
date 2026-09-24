@@ -50,6 +50,20 @@ export function Imports() {
   const [summary, setSummary] = React.useState<string>("");
   const fileInput = React.useRef<HTMLInputElement>(null);
 
+  // An import finishes after its own await; by then the user may have switched
+  // client. Its snapshot belongs to the client it started on, and selecting it
+  // under another one showed that other client someone else's data.
+  const projectIdRef = React.useRef(projectId);
+  projectIdRef.current = projectId;
+  const mounted = React.useRef(true);
+  React.useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const stillOn = (pid: string) => mounted.current && projectIdRef.current === pid;
+
   function pickFiles(list: FileList | null) {
     if (!list || list.length === 0) return;
     const arr = Array.from(list);
@@ -70,14 +84,15 @@ export function Imports() {
 
   async function runImport() {
     if (!projectId || files.length === 0) return;
+    const forProject = projectId;
     setPhase("running");
     setPct(0);
     setError("");
     try {
-      const project = await db.project.get(projectId);
+      const project = await db.project.get(forProject);
       const rules = rulesFor(project);
       const res = await importFiles({
-        projectId,
+        projectId: forProject,
         files,
         brandTerms: rules.brandTerms,
         cities: rules.cities,
@@ -92,17 +107,32 @@ export function Imports() {
           setProgressMsg(m);
         },
       });
+      // importFiles() refuses an import with nothing recognized, so reaching
+      // here means at least one of these has rows.
       const stored = new Set(["queries", "pages", "dates", "queryPages"]);
       const recognized = res.detected.filter((d) => stored.has(d.type) && d.rows > 0);
-      setSummary(
-        recognized.length
-          ? recognized.map((d) => `${d.type} (${fmtInt(d.rows)})`).join(" · ")
-          : "No GSC tables were recognized in those files.",
-      );
-      setActiveSnapshotId(res.snapshotId);
-      setPhase(recognized.length ? "done" : "error");
-      if (!recognized.length) setError("Couldn't find Queries / Pages / Dates tables. Is this a GSC export?");
+      if (!mounted.current) return;
+      setSummary(recognized.map((d) => `${d.type} (${fmtInt(d.rows)})`).join(" · "));
+      if (stillOn(forProject)) setActiveSnapshotId(res.snapshotId);
+      setPhase("done");
       resetForm();
+    } catch (e) {
+      if (!mounted.current) return;
+      setError(e instanceof Error ? e.message : String(e));
+      setPhase("error");
+    }
+  }
+
+  async function removeSnapshot(id: string, label: string) {
+    if (!confirm(`Delete snapshot "${label}"? This removes its rows.`)) return;
+    // Was unguarded: a failed delete surfaced as an unhandled rejection and
+    // nothing on screen.
+    try {
+      await deleteSnapshot(id);
+      if (activeSnapshotId === id) {
+        const rest = snapshots.filter((x) => x.id !== id);
+        setActiveSnapshotId(rest[0]?.id ?? null);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setPhase("error");
@@ -126,10 +156,12 @@ export function Imports() {
         setPct(p);
         setProgressMsg(m);
       });
-      setActiveSnapshotId(snapId);
+      if (!mounted.current) return;
+      if (stillOn(pid)) setActiveSnapshotId(snapId);
       setSummary("Loaded 2 snapshots (April & May 2024) for a sample plumbing client.");
       setPhase("done");
     } catch (e) {
+      if (!mounted.current) return;
       setError(e instanceof Error ? e.message : String(e));
       setPhase("error");
     }
@@ -304,15 +336,8 @@ export function Imports() {
                   variant="ghost"
                   size="icon"
                   className="text-muted-foreground hover:text-destructive"
-                  onClick={async () => {
-                    if (confirm(`Delete snapshot "${s.label}"? This removes its rows.`)) {
-                      await deleteSnapshot(s.id);
-                      if (activeSnapshotId === s.id) {
-                        const rest = snapshots.filter((x) => x.id !== s.id);
-                        setActiveSnapshotId(rest[0]?.id ?? null);
-                      }
-                    }
-                  }}
+                  disabled={busy}
+                  onClick={() => void removeSnapshot(s.id, s.label)}
                 >
                   <Trash2 className="h-4 w-4" />
                 </Button>

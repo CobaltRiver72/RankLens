@@ -9,6 +9,12 @@
 
 import { db, type Project } from "@/lib/db";
 
+/** The companion's own CLIENT_ID_RE (companion/server.mjs). An id it rejects is never registered at all. */
+const CLIENT_ID_RE = /^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$|^[a-z0-9]$/;
+
+/** Room inside the companion's 64 characters for a "-NNN" dedupe suffix. */
+const MAX_SLUG = 56;
+
 function slugify(s: string): string {
   return (
     s
@@ -16,13 +22,37 @@ function slugify(s: string): string {
       .normalize("NFKD")
       .replace(/[̀-ͯ]/g, "") // strip accents (combining diacritical marks)
       .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "") || "client"
+      .replace(/^-+|-+$/g, "")
+      // Capped: a long client name made an id the companion refuses, so that
+      // client was silently never registered and its backlinks never pushed.
+      .slice(0, MAX_SLUG)
+      .replace(/-+$/, "") || "client"
   );
 }
 
-/** Assign a project's apiClientId if it doesn't have one yet, deduped against every other project's. Idempotent — returns the existing id untouched if already set. */
+/** Does an OLDER project already hold this id? Then this one must not — the oldest keeps it. */
+function heldByOlder(project: Project, id: string, allProjects: Project[]): boolean {
+  return allProjects.some(
+    (p) =>
+      p.id !== project.id &&
+      p.apiClientId === id &&
+      (p.createdAt < project.createdAt || (p.createdAt === project.createdAt && p.id < project.id)),
+  );
+}
+
+/**
+ * Assign a project's apiClientId if it doesn't have a usable one yet, deduped
+ * against every other project's. Idempotent — an existing id is returned
+ * untouched, unless the companion would refuse it or an older project already
+ * holds it. Both used to be kept forever: two same-named clients shared one id
+ * (so one client's backlinks overwrote the other's and the API answered with
+ * the first one's Search Console property), and an over-long id was never
+ * accepted at all. Neither could ever have served its own client, so neither
+ * breaks a script that works today.
+ */
 export async function ensureApiClientId(project: Project, allProjects: Project[]): Promise<string> {
-  if (project.apiClientId) return project.apiClientId;
+  const existing = project.apiClientId;
+  if (existing && CLIENT_ID_RE.test(existing) && !heldByOlder(project, existing, allProjects)) return existing;
   // project.name is the human-facing display name (what the sidebar bolds);
   // project.client is actually a domain/website field despite its name (its
   // own "Client (optional)" placeholder is literally "acme.com") — slugifying

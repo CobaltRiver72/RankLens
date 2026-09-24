@@ -3,7 +3,8 @@ import { writeParsedSnapshot, type ImportResult } from "@/lib/import/importer";
 import { makeBrandMatcher, enrichQuery } from "@/lib/engine/enrich";
 import { rulesFor } from "@/lib/rules";
 import type { ParsedImport, ParsedQuery, ParsedPage, ParsedDate, ParsedQueryPage, ParsedBreakdown } from "@/lib/worker/messages";
-import { queryAll, type SaRow } from "./api";
+import { normalizeUrl } from "@/lib/import/normalize";
+import { queryAll, type DimensionFilter, type SaRow } from "./api";
 
 export type Coverage = "queries" | "querypage";
 
@@ -165,24 +166,49 @@ export interface PageKeyword {
   position: number;
 }
 
-/** All keywords a single page ranked for over a date range — uncapped. */
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * An RE2 pattern for every raw GSC URL that normalizeUrl() folds into `page`:
+ * either scheme, with or without "www.", with or without the trailing slash,
+ * with any query string or fragment.
+ */
+export function pageVariantsPattern(page: string): string {
+  let u: URL;
+  try {
+    u = new URL(page);
+  } catch {
+    return `^${escapeRe(page)}$`;
+  }
+  const host = u.hostname.replace(/^www\./, "");
+  const path = u.pathname.replace(/\/+$/, "");
+  return `^https?://(www\\.)?${escapeRe(host)}${escapeRe(path)}/?([?#].*)?$`;
+}
+
+/**
+ * All keywords a single page ranked for over a date range — uncapped.
+ *
+ * `consolidated`: `page` came from a snapshot imported with "Consolidate URLs"
+ * on, so it is a folded form ("https://ex.com/services") that no raw GSC URL
+ * ("https://www.ex.com/services/") equals — the exact filter returned nothing,
+ * every time. Those are matched by pattern instead. A page that merely LOOKS
+ * folded and comes back empty gets the same second try, for drill-ins opened
+ * from an all-snapshots list where the flag is not known.
+ */
 export async function fetchPageKeywords(
   siteUrl: string,
   page: string,
   startDate: string,
   endDate: string,
   onPage?: (total: number) => void,
+  opts: { consolidated?: boolean } = {},
 ): Promise<PageKeyword[]> {
-  const rows = await queryAll(
-    siteUrl,
-    {
-      startDate,
-      endDate,
-      dimensions: ["query"],
-      dimensionFilterGroups: [{ filters: [{ dimension: "page", operator: "equals", expression: page }] }],
-    },
-    onPage,
-  );
+  const exact: DimensionFilter = { dimension: "page", operator: "equals", expression: page };
+  const variants: DimensionFilter = { dimension: "page", operator: "includingRegex", expression: pageVariantsPattern(page) };
+  const pull = (filter: DimensionFilter) =>
+    queryAll(siteUrl, { startDate, endDate, dimensions: ["query"], dimensionFilterGroups: [{ filters: [filter] }] }, onPage);
+  let rows = await pull(opts.consolidated ? variants : exact);
+  if (!opts.consolidated && rows.length === 0 && normalizeUrl(page) === page) rows = await pull(variants);
   return rows
     .map((r) => ({ query: k0(r), clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position }))
     .sort((a, b) => b.clicks - a.clicks);

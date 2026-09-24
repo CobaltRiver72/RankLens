@@ -1,6 +1,6 @@
 import * as React from "react";
 import { PlugZap, CheckCircle2, AlertCircle, Loader2, ShieldCheck, Eye, EyeOff, X, Gauge, Lock } from "lucide-react";
-import { getVerifyConfig, setVerifyConfig, getCompanionToken, setCompanionToken, DEFAULT_COMPANION_URL, type VerifyConfig, SERVER_MANAGED } from "@/lib/backlinks/verifyConfig";
+import { getVerifyConfig, setVerifyConfig, getCompanionToken, setCompanionToken, DEFAULT_COMPANION_URL, type VerifyConfig, SERVER_MANAGED, isProxiedCompanion } from "@/lib/backlinks/verifyConfig";
 import { checkCompanion, type CompanionStatus } from "@/lib/backlinks/verify";
 import { getAhrefsUsage, type AhrefsUsage } from "@/lib/backlinks/domainMetrics";
 import { fmtInt } from "@/lib/utils";
@@ -143,6 +143,10 @@ export function VerifySettings({
     }
   }
 
+  // Through the app server there is no local process, no terminal and no
+  // token to paste — the server injects its own — so none of that is offered.
+  const proxied = isProxiedCompanion(cfg.companionUrl);
+
   async function checkAhrefsUsage() {
     setCheckingUsage(true);
     setAhrefsUsageError("");
@@ -162,8 +166,9 @@ export function VerifySettings({
         <DialogHeader>
           <DialogTitle>Verification settings</DialogTitle>
           <DialogDescription>
-            Verification uses a small companion process on your own machine to check whether linking pages are
-            indexed by Google and still carry your link. Everything below stays on this device.
+            {proxied
+              ? "Verification runs through the RankLens server, which checks whether linking pages are indexed by Google and still carry your link."
+              : "Verification uses a small companion process on your own machine to check whether linking pages are indexed by Google and still carry your link. Everything below stays on this device."}
           </DialogDescription>
         </DialogHeader>
 
@@ -212,7 +217,14 @@ export function VerifySettings({
                 </div>
               )}
 
-              {status && !status.available && (
+              {status && !status.available && proxied && (
+                <div className="mt-2 flex items-start gap-2 text-xs text-muted-foreground">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+                  <span>{status.error ?? "The RankLens server didn't answer."}</span>
+                </div>
+              )}
+
+              {status && !status.available && !proxied && (
                 <div className="mt-2 space-y-2 text-xs text-muted-foreground">
                   <div className="flex items-start gap-2">
                     <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
@@ -239,17 +251,19 @@ export function VerifySettings({
                 spellCheck={false}
               />
             </label>
-            <label className="space-y-1">
-              <span className="text-xs text-muted-foreground">Companion token</span>
-              <SecretInput
-                value={token}
-                onChange={updateToken}
-                placeholder="Bearer token printed on startup"
-              />
-              <span className="block text-[11px] text-muted-foreground">
-                The companion prints a <em>new</em> token every time it starts — always paste the latest one.
-              </span>
-            </label>
+            {!proxied && (
+              <label className="space-y-1">
+                <span className="text-xs text-muted-foreground">Companion token</span>
+                <SecretInput
+                  value={token}
+                  onChange={updateToken}
+                  placeholder="Bearer token printed on startup"
+                />
+                <span className="block text-[11px] text-muted-foreground">
+                  The companion prints a <em>new</em> token every time it starts — always paste the latest one.
+                </span>
+              </label>
+            )}
           </div>
         </div>
 
@@ -279,13 +293,17 @@ export function VerifySettings({
               <>
                 <label className="space-y-1">
                   <span className="text-xs text-muted-foreground">Login</span>
-                  <Input
-                    value={cfg.dataforseoLogin ?? ""}
-                    onChange={(e) => update({ dataforseoLogin: e.target.value })}
-                    placeholder="DataForSEO login (email)"
-                    autoComplete="off"
-                    spellCheck={false}
-                  />
+                  {cfg.dataforseoLogin === SERVER_MANAGED ? (
+                    <SecretInput value={SERVER_MANAGED} onChange={() => {}} placeholder="" />
+                  ) : (
+                    <Input
+                      value={cfg.dataforseoLogin ?? ""}
+                      onChange={(e) => update({ dataforseoLogin: e.target.value })}
+                      placeholder="DataForSEO login (email)"
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                  )}
                 </label>
                 <label className="space-y-1">
                   <span className="text-xs text-muted-foreground">API password</span>
@@ -415,9 +433,12 @@ export function VerifySettings({
         <div className="flex items-start gap-2 rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
           <span>
-            Stored only in this browser. Never included in exports. Index checks cost money (DataForSEO ~$3
-            per 1,000 URLs on standard — site: queries carry a 5× operator surcharge); live link checks are
-            free. Results are cached for 30 days, so pages aren&apos;t re-billed unless you force a re-check.
+            {proxied
+              ? "Keys typed here are stored in this browser and sent to the RankLens server only to run a check; keys marked “configured on the server” never reach the browser. Never included in exports."
+              : "Stored only in this browser. Never included in exports."}{" "}
+            Index checks cost money (DataForSEO ~$3 per 1,000 URLs on standard — site: queries carry a 5×
+            operator surcharge); live link checks are free. Results are cached for 30 days, so pages aren&apos;t
+            re-billed unless you force a re-check.
           </span>
         </div>
 

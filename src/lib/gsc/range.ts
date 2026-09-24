@@ -9,7 +9,7 @@
 // (persisted), clicking into a URL keeps the same range.
 // ---------------------------------------------------------------------------
 
-import { db, type Project } from "@/lib/db";
+import { db, type Project, type Snapshot } from "@/lib/db";
 import { syncGsc } from "./sync";
 
 export interface RangePreset {
@@ -52,17 +52,35 @@ export const RANGE_PRESETS: RangePreset[] = [
 ];
 
 /**
- * yyyy-mm-dd from the date's LOCAL calendar fields, not its UTC ones.
+ * Today's yyyy-mm-dd as Search Console counts days: in Pacific time.
  *
- * toISOString() would be shorter and wrong: it renders the UTC day, so local
- * midnight formats as the previous date at any positive offset, and an evening
- * "today" formats as tomorrow at any negative one. Search Console days are
- * calendar days, so the local fields are the ones that mean anything here.
+ * toISOString() renders the UTC day, which is tomorrow every US evening. The
+ * browser's own calendar, which this used next, is no better east of
+ * California: GSC's day starts at midnight PT for everyone, so at 1am in New
+ * York the local "today" was a day Google had not begun, and "Last 24 hours"
+ * came back empty for the first three hours of every day.
  */
-function iso(d: Date): string {
-  const m = `${d.getMonth() + 1}`.padStart(2, "0");
-  const day = `${d.getDate()}`.padStart(2, "0");
-  return `${d.getFullYear()}-${m}-${day}`;
+export function gscToday(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Los_Angeles",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+/** Calendar arithmetic on a yyyy-mm-dd, done in UTC so no DST change can skip or repeat a day. */
+function addDays(isoDate: string, n: number): string {
+  const d = new Date(`${isoDate}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** GSC's today minus `n` days. */
+export function gscDaysAgo(n: number): string {
+  return addDays(gscToday(), -n);
 }
 
 /**
@@ -75,15 +93,57 @@ function iso(d: Date): string {
  * not an error.
  */
 export function rangeForDays(days: number): { startDate: string; endDate: string } {
-  const end = new Date();
-  const start = new Date(end);
-  start.setDate(start.getDate() - (days - 1));
-  return { startDate: iso(start), endDate: iso(end) };
+  const endDate = gscToday();
+  return { startDate: addDays(endDate, -(days - 1)), endDate };
 }
 
 /** yyyy-mm-dd for today (used to bound the custom-range end input). */
 export function todayIso(): string {
-  return iso(new Date());
+  return gscToday();
+}
+
+/**
+ * The stored API snapshot for exactly this property+range, if there is one.
+ *
+ * Only one carrying the keyword×page join counts (unless the range has no
+ * keywords to join). A "keywords only" sync of the same range used to satisfy
+ * this, and the page→keywords drill-in for that range then had nothing real
+ * to show.
+ */
+export async function findRangeSnapshot(
+  projectId: string,
+  siteUrl: string,
+  startDate: string,
+  endDate: string,
+): Promise<Snapshot | undefined> {
+  return (await db.snapshot.where("projectId").equals(projectId).toArray()).find(
+    (s) =>
+      s.sourceType === "api" &&
+      s.gscProperty === siteUrl &&
+      s.rangeStart === startDate &&
+      s.rangeEnd === endDate &&
+      (s.tables.queryPages > 0 || s.tables.queries === 0),
+  );
+}
+
+/**
+ * One sync per project+property+range at a time.
+ *
+ * Several callers ask for the same window at nearly the same moment — the open
+ * project's silent refresh at load, the all-clients sweep eight seconds later,
+ * a Sync click, a second tab — and each used to see "not cached yet", run its
+ * own multi-minute pull, and write its own copy. Callers in this tab now share
+ * the one in flight; a Web Lock makes another tab wait for it and then find the
+ * finished snapshot on its re-check instead of pulling again.
+ */
+const inFlight = new Map<string, Promise<string>>();
+
+function withLock<T>(name: string, fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+  // request() resolves with whatever the callback returns, and a promise
+  // returned there is flattened like any other — the DOM typing just says so
+  // one level too literally.
+  return locks ? (locks.request(name, fn) as unknown as Promise<T>) : fn();
 }
 
 /**
@@ -92,29 +152,57 @@ export function todayIso(): string {
  * `coverage: "querypage"` is required so the page→keywords drill-in works for the
  * range. Never mutates selection — the caller activates the returned snapshot.
  */
-export async function ensureRangeSnapshot(
+export function ensureRangeSnapshot(
   project: Project,
   siteUrl: string,
   startDate: string,
   endDate: string,
   onProgress?: (pct: number, msg: string) => void,
 ): Promise<string> {
-  const existing = (await db.snapshot.where("projectId").equals(project.id).toArray()).find(
-    (s) =>
-      s.sourceType === "api" &&
-      s.gscProperty === siteUrl &&
-      s.rangeStart === startDate &&
-      s.rangeEnd === endDate,
-  );
-  if (existing) return existing.id; // cache hit → instant
+  const key = [project.id, siteUrl, startDate, endDate].join("|");
+  const running = inFlight.get(key);
+  if (running) return running;
 
-  const res = await syncGsc({
-    project: { ...project, gscProperty: siteUrl },
-    siteUrl,
-    startDate,
-    endDate,
-    coverage: "querypage",
-    onProgress,
-  });
-  return res.snapshotId;
+  const run = withLock(`ranklens:gsc-range:${key}`, async () => {
+    const existing = await findRangeSnapshot(project.id, siteUrl, startDate, endDate);
+    if (existing) return existing.id; // cache hit → instant
+
+    const res = await syncGsc({
+      project: { ...project, gscProperty: siteUrl },
+      siteUrl,
+      startDate,
+      endDate,
+      coverage: "querypage",
+      onProgress,
+    });
+    return res.snapshotId;
+  }).finally(() => inFlight.delete(key));
+  inFlight.set(key, run);
+  return run;
+}
+
+/** Longest window the Sync button re-pulls at the same length rather than leaving alone. */
+const FOLLOW_MAX_DAYS = 90;
+
+/**
+ * What the Sync button should pull for the snapshot on screen.
+ *
+ * A window of up to FOLLOW_MAX_DAYS is re-pulled at the SAME length, ending
+ * today, and selected: the view the user is looking at becomes current, and a
+ * 16-month picture never jumps to a 28-day one. A longer window is not
+ * re-pulled at all — Google only revises recent days, so refetching sixteen
+ * months of keyword×page every day spent minutes (and a whole new snapshot) to
+ * change the last few. For those the trailing window is refreshed and the
+ * selection left alone; `spanDays` lets the caller say why.
+ */
+export function syncRefreshPlan(
+  active: Pick<Snapshot, "rangeStart" | "rangeEnd"> | undefined,
+  trailingDays: number,
+): { startDate: string; endDate: string; select: boolean; spanDays?: number } {
+  const trailing = rangeForDays(trailingDays);
+  if (!active?.rangeStart || !active.rangeEnd) return { ...trailing, select: true };
+  const span = Math.round((Date.parse(`${active.rangeEnd}T00:00:00Z`) - Date.parse(`${active.rangeStart}T00:00:00Z`)) / 86_400_000) + 1;
+  if (!(span >= 1)) return { ...trailing, select: true };
+  if (span <= FOLLOW_MAX_DAYS) return { ...rangeForDays(span), select: true };
+  return { ...trailing, select: false, spanDays: span };
 }

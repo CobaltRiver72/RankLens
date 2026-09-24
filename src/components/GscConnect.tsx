@@ -7,11 +7,13 @@ import {
   getGscStatus,
   saveGscOAuthConfig,
   startGscConnect,
+  openConsentTab,
   disconnectGsc,
   type GscStatus,
 } from "@/lib/gsc/auth";
 import { listSites as fetchSites, type SiteEntry } from "@/lib/gsc/api";
 import { syncGsc, type Coverage } from "@/lib/gsc/sync";
+import { gscDaysAgo } from "@/lib/gsc/range";
 import { setGscProperty } from "@/lib/projects";
 import { useAppState } from "@/store/appState";
 import { Button } from "@/components/ui/button";
@@ -21,12 +23,8 @@ import { PropertyPicker } from "@/components/PropertyPicker";
 import { VerifySettings } from "@/views/backlinks/VerifySettings";
 import { fmtInt } from "@/lib/utils";
 import type { CompanionStatus } from "@/lib/backlinks/verify";
-
-function isoDaysAgo(n: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return d.toISOString().slice(0, 10);
-}
+import { CompanionHttpError, signInAgain } from "@/lib/backlinks/companionClient";
+import { isProxiedCompanion } from "@/lib/backlinks/verifyConfig";
 
 type SyncPhase = "idle" | "syncing" | "done" | "error";
 
@@ -56,8 +54,8 @@ export function GscConnect() {
   const [sites, setSites] = React.useState<SiteEntry[]>([]);
   const [site, setSite] = React.useState("");
   const [loadingSites, setLoadingSites] = React.useState(false);
-  const [startDate, setStartDate] = React.useState(isoDaysAgo(485)); // ~16 months (GSC max)
-  const [endDate, setEndDate] = React.useState(isoDaysAgo(2));
+  const [startDate, setStartDate] = React.useState(() => gscDaysAgo(485)); // ~16 months (GSC max)
+  const [endDate, setEndDate] = React.useState(() => gscDaysAgo(2));
   const [coverage, setCoverage] = React.useState<Coverage>("querypage");
 
   const [syncPhase, setSyncPhase] = React.useState<SyncPhase>("idle");
@@ -65,6 +63,24 @@ export function GscConnect() {
   const [msg, setMsg] = React.useState("");
   const [result, setResult] = React.useState("");
   const [error, setError] = React.useState("");
+
+  // The client a sync in flight belongs to. Deliberately NOT reset when the
+  // active project changes (syncPhase is): switching client mid-sync used to
+  // re-enable "Sync now", so a second pull could start alongside the first,
+  // and the first one's snapshot and "Synced: …" banner then landed under
+  // whichever client was open when it finished.
+  const [syncing, setSyncing] = React.useState<{ projectId: string; name: string } | null>(null);
+  const projectIdRef = React.useRef(projectId);
+  projectIdRef.current = projectId;
+  const mounted = React.useRef(true);
+  const connectAbort = React.useRef<AbortController | null>(null);
+  React.useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      connectAbort.current?.abort();
+    };
+  }, []);
 
   const refreshStatus = React.useCallback(async () => {
     setChecking(true);
@@ -160,46 +176,75 @@ export function GscConnect() {
     }
   }
 
+  /** A fresh abort handle for a connect wait, cancelled if this screen unmounts first. */
+  function connectSignal(): AbortSignal {
+    connectAbort.current?.abort();
+    connectAbort.current = new AbortController();
+    return connectAbort.current.signal;
+  }
+
   async function onConnect() {
+    // Opened before the first await, for the same user-gesture reason as below.
+    const tab = openConsentTab();
     setConnecting(true);
     setError("");
     setConnectMsg("");
     try {
-      await startGscConnect((m) => setConnectMsg(m));
+      await startGscConnect((m) => setConnectMsg(m), tab, connectSignal());
       await refreshStatus();
     } catch (e) {
+      if (!mounted.current) return;
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setConnecting(false);
+      if (mounted.current) setConnecting(false);
     }
   }
 
   async function onSwitchAccount() {
+    // Opened before the first await, while the click still counts as a user
+    // gesture — Safari blocks a tab opened after one.
+    const tab = openConsentTab();
+    // No disconnect first: the old connection stays until Google actually hands
+    // over a new token, so abandoning the consent screen leaves things as they
+    // were instead of disconnected.
+    const before = gsc?.obtainedAt ?? 0;
     setConnecting(true);
     setError("");
     setConnectMsg("");
     try {
-      await disconnectGsc();
+      await startGscConnect((m) => setConnectMsg(m), tab, connectSignal(), (s) => s.connected && (s.obtainedAt ?? 0) > before);
       setSites([]);
       setSite("");
-      await startGscConnect((m) => setConnectMsg(m));
       await refreshStatus();
     } catch (e) {
+      if (!mounted.current) return;
+      tab?.close();
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setConnecting(false);
+      if (mounted.current) setConnecting(false);
     }
   }
 
   async function onDisconnect() {
-    await disconnectGsc();
-    setSites([]);
-    setSite("");
-    await refreshStatus();
+    // Was unguarded: a failed disconnect surfaced as an unhandled rejection
+    // and nothing on screen, so it looked like the click did nothing.
+    try {
+      await disconnectGsc();
+      setSites([]);
+      setSite("");
+      await refreshStatus();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
   }
 
   async function doSync() {
-    if (!project || !site) return;
+    if (!project || !site || syncing) return;
+    const forProject = project.id;
+    // Everything below is about forProject. The user may be looking at another
+    // client by the time it finishes, and must not see it under that one.
+    const stillHere = () => mounted.current && projectIdRef.current === forProject;
+    setSyncing({ projectId: forProject, name: project.name });
     setError("");
     setSyncPhase("syncing");
     setPct(0);
@@ -212,10 +257,12 @@ export function GscConnect() {
         endDate,
         coverage,
         onProgress: (p, m) => {
+          if (!stillHere()) return;
           setPct(p);
           setMsg(m);
         },
       });
+      if (!stillHere()) return;
       setActiveSnapshotId(res.snapshotId);
       setResult(
         `${fmtInt(res.counts.queries)} keywords · ${fmtInt(res.counts.pages)} pages · ${fmtInt(res.counts.dates)} days` +
@@ -223,8 +270,18 @@ export function GscConnect() {
       );
       setSyncPhase("done");
     } catch (e) {
+      if (!stillHere()) return;
       setError(e instanceof Error ? e.message : String(e));
       setSyncPhase("error");
+      // Google refused the stored connection mid-sync: re-read the status so
+      // the Reconnect button appears, instead of "Connected" above the error.
+      if (e instanceof CompanionHttpError && e.status === 401 && (e.code === "AUTH_EXPIRED" || e.code === "NOT_CONNECTED")) {
+        void getGscStatus()
+          .then((s) => mounted.current && setGsc(s))
+          .catch(() => {});
+      }
+    } finally {
+      if (mounted.current) setSyncing(null);
     }
   }
 
@@ -251,8 +308,22 @@ export function GscConnect() {
 
       {checking && <p className="mt-4 text-sm text-muted-foreground">Checking companion…</p>}
 
+      {/* Signed out of the hosted app: nothing about the companion is wrong,
+          and its settings dialog cannot fix it. */}
+      {!checking && companion?.sessionExpired && (
+        <div className="mt-4 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{companion.error}</span>
+          </div>
+          <Button variant="outline" size="sm" onClick={signInAgain}>
+            Sign in again
+          </Button>
+        </div>
+      )}
+
       {/* Companion offline/token issue — same prerequisite Ahrefs/DataForSEO need. */}
-      {!checking && !companionOk && (
+      {!checking && !companionOk && !companion?.sessionExpired && (
         <div className="mt-4 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
           <div className="flex items-start gap-2">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -269,26 +340,48 @@ export function GscConnect() {
         </div>
       )}
 
-      {/* One-time: paste the Desktop-app OAuth Client ID + Secret. */}
+      {/* One-time: paste the OAuth Client ID + Secret. */}
       {!checking && companionOk && gsc && !gsc.configured && (
         <div className="mt-4 space-y-3">
           <div className="rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
             <p className="font-medium text-foreground">One-time setup</p>
-            <p className="mt-1">
-              Create a <span className="font-medium">Desktop app</span> OAuth client at{" "}
-              <a
-                href="https://console.cloud.google.com/apis/credentials"
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-0.5 text-primary hover:underline"
-              >
-                Google Cloud Console <ExternalLink className="h-3 w-3" />
-              </a>{" "}
-              — Create credentials → OAuth client ID → Application type <span className="font-medium">Desktop app</span>.
-              Desktop-app clients don&apos;t need a redirect URI registered (Google allows any loopback port
-              automatically), so there&apos;s nothing else to configure there. Paste the Client ID and Secret below —
-              you won&apos;t need to touch this again.
-            </p>
+            {/* Hosted, Google sends the browser back to this site's own HTTPS
+                callback, which a Desktop-app client refuses — it only accepts
+                loopback redirects. So the client type depends on where the
+                companion runs. */}
+            {isProxiedCompanion() ? (
+              <p className="mt-1">
+                Create a <span className="font-medium">Web application</span> OAuth client at{" "}
+                <a
+                  href="https://console.cloud.google.com/apis/credentials"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-0.5 text-primary hover:underline"
+                >
+                  Google Cloud Console <ExternalLink className="h-3 w-3" />
+                </a>{" "}
+                — Create credentials → OAuth client ID → Application type{" "}
+                <span className="font-medium">Web application</span>, and add this exact Authorized redirect URI:{" "}
+                <code className="break-all rounded bg-muted px-1">{`${window.location.origin}/api/companion/v1/gsc/callback`}</code>.
+                Paste the Client ID and Secret below — you won&apos;t need to touch this again.
+              </p>
+            ) : (
+              <p className="mt-1">
+                Create a <span className="font-medium">Desktop app</span> OAuth client at{" "}
+                <a
+                  href="https://console.cloud.google.com/apis/credentials"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-0.5 text-primary hover:underline"
+                >
+                  Google Cloud Console <ExternalLink className="h-3 w-3" />
+                </a>{" "}
+                — Create credentials → OAuth client ID → Application type <span className="font-medium">Desktop app</span>.
+                Desktop-app clients don&apos;t need a redirect URI registered (Google allows any loopback port
+                automatically), so there&apos;s nothing else to configure there. Paste the Client ID and Secret below —
+                you won&apos;t need to touch this again.
+              </p>
+            )}
           </div>
           <label className="block space-y-1">
             <span className="text-xs text-muted-foreground">Client ID</span>
@@ -321,9 +414,21 @@ export function GscConnect() {
       {/* Configured but not yet connected: the actual consent screen. */}
       {!checking && companionOk && gsc?.configured && !gsc.connected && (
         <div className="mt-4">
+          {/* Google turned the saved connection down. Nothing local is missing,
+              so say so — every sync (silent ones included) fails until the
+              user approves access again. */}
+          {gsc.needsReconnect && (
+            <div className="mb-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                Google stopped accepting RankLens&apos;s saved connection{gsc.lastError ? ` (${gsc.lastError})` : ""}, so
+                nothing is syncing. Reconnect to resume — your data is untouched.
+              </span>
+            </div>
+          )}
           <Button onClick={() => void onConnect()} disabled={connecting}>
             {connecting ? <Loader2 className="h-4 w-4 animate-spin" /> : <PlugZap className="h-4 w-4" />}
-            {connecting ? "Connecting…" : "Connect Google Search Console"}
+            {connecting ? "Connecting…" : gsc.needsReconnect ? "Reconnect Google Search Console" : "Connect Google Search Console"}
           </Button>
           {connecting && connectMsg && <p className="mt-2 text-xs text-muted-foreground">{connectMsg}</p>}
         </div>
@@ -398,9 +503,14 @@ export function GscConnect() {
               </select>
             </label>
           </div>
-          <Button className="mt-3" onClick={doSync} disabled={!site || syncPhase === "syncing"}>
+          <Button className="mt-3" onClick={doSync} disabled={!site || syncPhase === "syncing" || !!syncing}>
             <RefreshCw className={`h-4 w-4 ${syncPhase === "syncing" ? "animate-spin" : ""}`} /> Sync now
           </Button>
+          {syncing && syncing.projectId !== project?.id && (
+            <p className="mt-2 text-[11px] text-muted-foreground">
+              Still syncing {syncing.name} — Sync now unlocks when that finishes.
+            </p>
+          )}
           <p className="mt-2 text-[11px] text-muted-foreground">
             GSC data covers the last 16 months and lags 2–3 days behind real-time (a Google limit, not this app).
             RankLens also refreshes the trailing 28 days silently whenever you open a project — no button needed for
