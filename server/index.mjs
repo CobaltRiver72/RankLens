@@ -107,16 +107,25 @@ const companion = createCompanionMount({ token: COMPANION_TOKEN, stateDir: STATE
 // --- rate limiting --------------------------------------------------------
 // Fixed windows, in-process. One process per app means this is a real ceiling,
 // not a per-worker suggestion.
+//
+// Returns 0 when the request may proceed, otherwise the whole seconds until the
+// window resets — which goes out as Retry-After, so a caller can wait exactly
+// that long instead of guessing.
 const buckets = new Map();
 function overLimit(key, max, windowMs) {
   const now = Date.now();
   const b = buckets.get(key);
   if (!b || now - b.start > windowMs) {
     buckets.set(key, { start: now, n: 1 });
-    return false;
+    return 0;
   }
   b.n += 1;
-  return b.n > max;
+  return b.n > max ? Math.max(1, Math.ceil((b.start + windowMs - now) / 1000)) : 0;
+}
+
+function rateLimited(res, retryS) {
+  res.setHeader("Retry-After", String(retryS));
+  return json(res, 429, { ok: false, code: "rate-limited", retryAfterS: retryS });
 }
 setInterval(() => {
   const now = Date.now();
@@ -285,11 +294,19 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname.startsWith("/__vault/")) {
+      // THREE BUCKETS, NOT TWO. /meta used to share the read bucket with
+      // /snapshot at 10/min — but every open tab polls /meta every 4 s
+      // (vault.ts POLL_MS), which is 15/min from ONE tab. The browser was
+      // always over its own ceiling, and anything else on the same IP — the
+      // MCP server reading the snapshot from the same laptop — got a 429 for
+      // the rest of the minute. /meta is a stat() and a tiny JSON body; it
+      // gets room for several tabs. The snapshot is the whole database and
+      // keeps the tight ceiling.
       const isPut = req.method === "PUT";
-      const limitKey = `${ip}:${isPut ? "vput" : "vget"}`;
-      if (overLimit(limitKey, isPut ? 30 : 10, 60 * 1000)) {
-        return json(res, 429, { ok: false, code: "rate-limited" });
-      }
+      const isMeta = req.method === "GET" && pathname === "/__vault/meta";
+      const [bucket, max] = isPut ? ["vput", 30] : isMeta ? ["vmeta", 120] : ["vget", 10];
+      const retryS = overLimit(`${ip}:${bucket}`, max, 60 * 1000);
+      if (retryS) return rateLimited(res, retryS);
       return void (await vault.handle(req, res, pathname + url.search));
     }
 
@@ -307,12 +324,9 @@ const server = http.createServer(async (req, res) => {
     if (pathname.startsWith("/api/companion/")) {
       const isJob = req.method === "POST" && pathname.includes("/v1/jobs");
       const isLookup = req.method === "POST" && /linkdetective|ahrefs/.test(pathname);
-      if (isJob && overLimit(`${ip}:jobs`, 10, 60 * 1000)) {
-        return json(res, 429, { ok: false, code: "rate-limited" });
-      }
-      if (isLookup && overLimit(`${ip}:lookup`, 10, 60 * 1000)) {
-        return json(res, 429, { ok: false, code: "rate-limited" });
-      }
+      const retryS =
+        (isJob && overLimit(`${ip}:jobs`, 10, 60 * 1000)) || (isLookup && overLimit(`${ip}:lookup`, 10, 60 * 1000));
+      if (retryS) return rateLimited(res, retryS);
       if (await companion.handle(req, res, pathname, url.search)) return;
       return json(res, 404, { ok: false, code: "not-found" });
     }

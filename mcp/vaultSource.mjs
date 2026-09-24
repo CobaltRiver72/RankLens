@@ -69,7 +69,13 @@ const KEEP = {
 
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
 
+// Longest a 429 is waited out before giving up. The server's windows are 60 s,
+// so its Retry-After never legitimately exceeds this.
+const MAX_RETRY_WAIT_MS = 60 * 1000;
+
 let cache = null; // { at: number, projects: object[] }
+let inflight = null; // Promise<object[]> while a fetch is running
+let jar = null; // session cookie, reused until the server says 401
 
 function base() {
   return (process.env.RANKLENS_URL || "").replace(/\/+$/, "");
@@ -138,15 +144,56 @@ function splitByProject(snapshot) {
   return [...out.values()];
 }
 
-/** Fetch + split, with a short cache so a burst of tool calls is one request. */
+/**
+ * Fetch + split, with a short cache so a burst of tool calls is one request.
+ *
+ * The cache alone did not make a burst one request. A client fires several tool
+ * calls at once, and with the cache cold (first call, or straight after
+ * refresh_data) every one of them missed it, signed in, and downloaded the
+ * whole database in parallel — six calls, six logins, six copies of a payload
+ * that is 180 MB on the real vault, and the host's 10-per-minute snapshot
+ * ceiling gone in one turn. Concurrent callers now share the one fetch in
+ * flight.
+ */
 export async function loadFromVault() {
   const ttl = Number(process.env.RANKLENS_CACHE_MS || DEFAULT_TTL_MS);
   if (cache && Date.now() - cache.at < ttl) return cache.projects;
+  if (!inflight) inflight = fetchVault().finally(() => (inflight = null));
+  return inflight;
+}
 
-  const jar = await signIn();
-  const res = await fetch(`${base()}/__vault/snapshot`, {
-    headers: { Cookie: jar, "accept-encoding": "gzip" },
-  });
+/**
+ * GET the snapshot, signing in only when there is no session or it was refused,
+ * and waiting out one 429 for as long as the server's Retry-After asks.
+ */
+async function getSnapshot() {
+  const get = async () => {
+    jar ??= await signIn();
+    return fetch(`${base()}/__vault/snapshot`, { headers: { Cookie: jar, "accept-encoding": "gzip" } });
+  };
+  let res = await get();
+  if (res.status === 401) {
+    // Session expired or the site's session epoch was bumped: sign in afresh.
+    jar = null;
+    res = await get();
+  }
+  if (res.status === 429) {
+    const waitMs = Math.min(MAX_RETRY_WAIT_MS, 1000 * (Number(res.headers.get("retry-after")) || 30));
+    console.error(`[ranklens] hosted vault rate-limited; retrying in ${Math.round(waitMs / 1000)}s`);
+    await new Promise((r) => setTimeout(r, waitMs));
+    res = await get();
+  }
+  return res;
+}
+
+async function fetchVault() {
+  const res = await getSnapshot();
+  if (res.status === 429) {
+    throw new Error(
+      "The hosted RankLens site is rate-limiting reads from this IP (HTTP 429) and still was after waiting out its Retry-After. " +
+        "Something else on this network is reading the vault heavily — another MCP process, or a script looping on /__vault/snapshot.",
+    );
+  }
   // 404 is the vault saying "nothing has ever been saved here", which is a
   // different thing from a broken request and deserves different words.
   if (res.status === 404) {

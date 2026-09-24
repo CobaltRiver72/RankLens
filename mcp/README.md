@@ -21,6 +21,10 @@ whole-database payload into per-project shape — so every tool below works
 identically whichever source is used. Call `refresh_data` to drop the cache
 early.
 
+Parallel tool calls share one fetch, the session cookie is reused until the site
+answers 401, and a 429 from the host is waited out once (for its `Retry-After`,
+at most 60 s) before the call fails.
+
 > **Do not put `RANKLENS_PASSWORD` in a project-level `.mcp.json`.** That file is
 > tracked by git, so the password would be committed. Use a **user-scoped** MCP
 > config (`claude mcp add -s user …`) or export the variables in your shell.
