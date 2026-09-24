@@ -469,7 +469,15 @@ async function main() {
   setTimeout(daily, 5 * 60 * 1000).unref();
   setInterval(daily, 60 * 60 * 1000).unref();
 
-  await openGsc();
+  // Never between the process and listen(): without the store the app still
+  // serves everything else, so a failure here is logged and served as "store
+  // unavailable" instead of leaving the site down.
+  await openGsc().catch((e) => {
+    console.error("[ranklens] GSC store failed to start:", e);
+    const reason = `failed to start: ${e?.message || e}`;
+    const getClients = async () => (await import("../companion/registry.mjs")).getClients();
+    gscApi = createGscApi({ store: null, unavailableReason: reason, ingest: null, getClients, sendJson: json });
+  });
 
   server.listen(PORT, () => {
     console.log(`[ranklens] listening on :${PORT}`);
