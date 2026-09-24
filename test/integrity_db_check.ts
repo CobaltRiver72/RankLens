@@ -30,7 +30,7 @@ const HOST = "rivertontint.example";
 
 type Q = [query: string, page: string | null, impressions: number];
 
-async function seed(queries: Q[], opts: { pageLevel?: boolean } = {}): Promise<void> {
+async function seed(queries: Q[], opts: { pageLevel?: boolean; sitemapExtra?: string[] } = {}): Promise<void> {
   await db.delete();
   await db.open();
   await db.project.put({
@@ -51,7 +51,9 @@ async function seed(queries: Q[], opts: { pageLevel?: boolean } = {}): Promise<v
     { id: "s1", projectId: "p1", name: "Window Tinting", nameConfirmed: true, brands: ["XPEL"], createdAt: 0, updatedAt: 0 },
     { id: "s2", projectId: "p1", name: "Ceramic Coating", nameConfirmed: true, createdAt: 0, updatedAt: 0 },
   ]);
-  for (const [id, path] of [["a", "/"], ["b", "/window-tinting/"], ["c", "/ceramic-coating/"]] as [string, string][]) {
+  const paths: [string, string][] = [["a", "/"], ["b", "/window-tinting/"], ["c", "/ceramic-coating/"]];
+  (opts.sitemapExtra ?? []).forEach((p, i) => paths.push([`extra${i}`, p]));
+  for (const [id, path] of paths) {
     await db.sitePage.put({
       id,
       projectId: "p1",
@@ -114,6 +116,31 @@ async function main(): Promise<void> {
       !r.flagged.some((f) => f.page.includes("window-tinting")),
       "the legitimate service page is NOT flagged",
     );
+  }
+
+  console.log("\nan injected page the sitemap lists does not vouch for its own spam");
+  // WordPress sitemap plugins list injected posts on their own. The check used
+  // to learn every word of "/slot-gacor-hari-ini/" as this business's
+  // vocabulary, and the alarm went silent.
+  await seed(
+    [
+      ...NORMAL,
+      ["slot gacor hari ini", `${SITE}/slot-gacor-hari-ini/`, 400],
+      ["situs slot gacor", `${SITE}/slot-gacor-hari-ini/`, 300],
+      ["slot gacor maxwin", `${SITE}/slot-gacor-hari-ini/`, 200],
+    ],
+    { pageLevel: true, sitemapExtra: ["/slot-gacor-hari-ini/"] },
+  );
+  {
+    const g = await scanQueriesForSpam("p1", "sn1");
+    assert(g.alarm, "the gate still raises the alarm");
+    assert(g.hits.length === 3, `all three spam queries are hits (got ${g.hits.length})`);
+    const r = await checkSiteIntegrity("p1", "sn1");
+    assert(
+      r.flagged.length === 1 && r.flagged[0].page.endsWith("/slot-gacor-hari-ini/"),
+      "and the injected page is the one flagged",
+    );
+    assert(r.flagged[0]?.inSitemap === true, "even though the sitemap lists it");
   }
 
   console.log("\nordinary traffic raises nothing at all");

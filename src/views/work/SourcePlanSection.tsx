@@ -11,6 +11,7 @@ import { ExternalLink, Trash2 } from "lucide-react";
 import { setCitationStatus, unqueueCitation } from "@/lib/backlinks/sources";
 import { planStatusOf, CITATION_STATUS_FOR, type SourcePlanItem } from "@/lib/backlinks/planItems";
 import { categoryLabel } from "@/views/backlinks/SourceGapRow";
+import { safeHref } from "@/lib/safeHref";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -47,6 +48,9 @@ export function SourcePlanSection({
 
       {items.map((sp) => {
         const st = planStatusOf(sp);
+        // The url comes from library entries and crawled listings, i.e. from
+        // data; only an http(s) one becomes a link.
+        const href = safeHref(sp.url);
         return (
           <div
             key={sp.actionId}
@@ -62,16 +66,24 @@ export function SourcePlanSection({
                   {/* Evidence, not a status: an unclaimed listing is present and
                       still needs claiming, so this never overrides To do. */}
                   {sp.present && <Badge variant="success">Present ✓</Badge>}
-                  <a
-                    href={sp.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="truncate font-medium hover:underline"
-                    title={sp.url}
-                  >
-                    {sp.name}
-                  </a>
-                  <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
+                  {href ? (
+                    <>
+                      <a
+                        href={href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="truncate font-medium hover:underline"
+                        title={sp.url}
+                      >
+                        {sp.name}
+                      </a>
+                      <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
+                    </>
+                  ) : (
+                    <span className="truncate font-medium" title={sp.url}>
+                      {sp.name}
+                    </span>
+                  )}
                 </div>
                 <p className="mt-0.5 truncate text-xs text-muted-foreground">{sp.domainKey}</p>
               </div>

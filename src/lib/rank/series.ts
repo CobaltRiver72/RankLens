@@ -12,7 +12,7 @@
 // ---------------------------------------------------------------------------
 
 import { db } from "@/lib/db";
-import type { RankFact } from "./types";
+import { rosterKey, type RankFact } from "./types";
 
 export interface Window {
   start: string;
@@ -121,6 +121,7 @@ export interface ComparisonResult {
 export function buildComparison(
   beforeRows: RankFact[],
   afterRows: RankFact[],
+  /** rosterKey()s of the active roster. */
   tracked: Set<string>,
   before: Window,
   after: Window,
@@ -161,7 +162,7 @@ export function buildComparison(
 
     rows.push({
       query: q,
-      tracked: tracked.has(q),
+      tracked: tracked.has(rosterKey(q)),
       beforePos: bp,
       afterPos: ap,
       deltaPos: bp !== null && ap !== null ? ap - bp : null,
@@ -227,6 +228,12 @@ export function windowEndingAt(end: string, days: number): Window {
   const m = `${d.getMonth() + 1}`.padStart(2, "0");
   const day = `${d.getDate()}`.padStart(2, "0");
   return { start: `${d.getFullYear()}-${m}-${day}`, end };
+}
+
+/** Days in a window, both ends included; 0 when it runs backwards. */
+export function windowDays(w: Window): number {
+  const span = Math.round((Date.parse(`${w.end}T00:00:00`) - Date.parse(`${w.start}T00:00:00`)) / 86400000);
+  return Number.isFinite(span) && span >= 0 ? span + 1 : 0;
 }
 
 /** The `days`-long window immediately BEFORE `pivot` (pivot itself excluded). */

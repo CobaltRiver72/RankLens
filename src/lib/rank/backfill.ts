@@ -96,22 +96,27 @@ export interface CoverageSummary {
  *
  * Reads through the [projectId+date] index rather than filtering the whole
  * table, so it stays cheap as the cache grows past six figures.
+ *
+ * Index KEYS only, never the rows. The page runs this as a live query, so it
+ * re-ran after every 4,000-row chunk of a backfill; loading and decoding every
+ * stored fact each time was seconds of work per chunk on a busy property. The
+ * distinct dates and distinct queries are exactly what the two compound
+ * indexes already hold.
  */
 export async function coverageFor(projectId: string): Promise<CoverageSummary> {
-  const rows = await db.rankFact.where("[projectId+date]").between([projectId, ""], [projectId, "￿"]).toArray();
-  const dates = new Set<string>();
-  const kws = new Set<string>();
-  for (const r of rows) {
-    dates.add(r.date);
-    kws.add(r.query);
-  }
-  const sorted = [...dates].sort();
+  const [dateKeys, rows, queryKeys] = await Promise.all([
+    db.rankFact.where("[projectId+date]").between([projectId, ""], [projectId, "￿"]).uniqueKeys(),
+    db.rankFact.where("[projectId+date]").between([projectId, ""], [projectId, "￿"]).count(),
+    db.rankFact.where("[projectId+query]").between([projectId, ""], [projectId, "￿"]).uniqueKeys(),
+  ]);
+  // uniqueKeys() comes back in index order, i.e. oldest date first.
+  const dates = dateKeys.map((k) => String((k as unknown as [string, string])[1]));
   return {
-    days: sorted.length,
-    firstDate: sorted[0] ?? null,
-    lastDate: sorted[sorted.length - 1] ?? null,
-    rows: rows.length,
-    keywords: kws.size,
+    days: dates.length,
+    firstDate: dates[0] ?? null,
+    lastDate: dates[dates.length - 1] ?? null,
+    rows,
+    keywords: queryKeys.length,
   };
 }
 

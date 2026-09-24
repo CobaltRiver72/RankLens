@@ -60,8 +60,11 @@ export async function addWork(input: NewWorkInput): Promise<string> {
     subjectValue: input.subjectValue?.trim() || undefined,
     status,
     priority: input.priority ?? "medium",
-    plannedFor: input.plannedFor ?? monthKey(new Date()),
-    doneOn: status === "done" ? (input.doneOn ?? todayIso()) : undefined,
+    // `||`, not `??`: a cleared date input hands over "", and a done item with
+    // doneOn "" fell out of the Plan (it is done) AND the Log (which needs a
+    // date) — there, but visible nowhere.
+    plannedFor: input.plannedFor || monthKey(new Date()),
+    doneOn: status === "done" ? input.doneOn || todayIso() : undefined,
     notes: input.notes,
     createdAt: now,
     updatedAt: now,
@@ -84,8 +87,11 @@ export async function updateWork(id: string, patch: Partial<WorkItem>): Promise<
   if (!cur) return;
   const next: WorkItem = { ...cur, ...patch, updatedAt: Date.now() };
   if (patch.status && patch.status !== cur.status) {
-    if (patch.status === "done") next.doneOn = patch.doneOn ?? cur.doneOn ?? todayIso();
+    if (patch.status === "done") next.doneOn = patch.doneOn || cur.doneOn || todayIso();
     else next.doneOn = undefined;
+  } else if (next.status === "done" && !next.doneOn) {
+    // An emptied date on an item that stays done keeps the date it had.
+    next.doneOn = cur.doneOn || todayIso();
   }
   await db.workItem.put(next);
 }

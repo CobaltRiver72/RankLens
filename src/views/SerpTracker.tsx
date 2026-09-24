@@ -23,7 +23,23 @@ import { db } from "@/lib/db";
 import type { SerpDevice } from "@/lib/db";
 import { useAppState } from "@/store/appState";
 import { domainFor } from "@/lib/backlinks/companionSync";
-import { estimateSerpRun, runSerpChecks, matchDomainInItems, type SerpEstimate } from "@/lib/serp/serpCheck";
+import {
+  estimateSerpRun,
+  runSerpChecks,
+  matchDomainInItems,
+  freshSerpKeywords,
+  inflightSerpJobs,
+  subscribeInflightSerpJobs,
+  collectSerpJob,
+  watchSerpJob,
+  stopSerpJob,
+  forgetSerpJob,
+  SerpJobLostError,
+  type InflightSerpJob,
+  type ListingIdentity,
+  type SerpEstimate,
+  type SerpRunOutcome,
+} from "@/lib/serp/serpCheck";
 import { US_STATES, DEFAULT_STATE_CODE } from "@/lib/serp/usStates";
 import { FillView } from "@/components/ViewContainer";
 import { PageHeader } from "@/components/PageHeader";
@@ -59,6 +75,31 @@ interface ScopeChoice {
   locationName: string;
 }
 
+/** One scope as it will actually be billed: the keywords still due, and how many were left out as fresh. */
+interface PlannedScope extends ScopeChoice {
+  keywords: string[];
+  fresh: number;
+}
+
+/** The jobs still waiting to be collected, kept current as they are written down and crossed off. */
+function useInflightSerpJobs(): InflightSerpJob[] {
+  const [jobs, setJobs] = React.useState(inflightSerpJobs);
+  React.useEffect(() => {
+    const sync = () => setJobs(inflightSerpJobs());
+    sync();
+    return subscribeInflightSerpJobs(sync);
+  }, []);
+  return jobs;
+}
+
+function addOutcome(a: SerpRunOutcome | null, b: SerpRunOutcome): SerpRunOutcome {
+  return {
+    checked: (a?.checked ?? 0) + b.checked,
+    errors: (a?.errors ?? 0) + b.errors,
+    firstError: a?.firstError ?? b.firstError,
+  };
+}
+
 function RunPanel({ projectId, onRan }: { projectId: string; onRan: () => void }) {
   const [keywordsText, setKeywordsText] = React.useState("");
   const [runLocal, setRunLocal] = React.useState(true);
@@ -66,14 +107,60 @@ function RunPanel({ projectId, onRan }: { projectId: string; onRan: () => void }
   const [runState, setRunState] = React.useState(true);
   const [stateCode, setStateCode] = React.useState(DEFAULT_STATE_CODE);
   const [device, setDevice] = React.useState<SerpDevice>("desktop");
+  const [recheck, setRecheck] = React.useState(false);
 
   const [phase, setPhase] = React.useState<RunPhase>("idle");
-  const [estimate, setEstimate] = React.useState<{ keywords: string[]; scopes: ScopeChoice[]; cost: SerpEstimate } | null>(null);
+  const [estimate, setEstimate] = React.useState<{
+    keywords: string[];
+    scopes: PlannedScope[];
+    device: SerpDevice;
+    cost: SerpEstimate;
+  } | null>(null);
   const [pct, setPct] = React.useState(0);
   const [msg, setMsg] = React.useState("");
-  const [result, setResult] = React.useState<{ checked: number; errors: number; firstError?: string } | null>(null);
+  const [result, setResult] = React.useState<SerpRunOutcome | null>(null);
   const [error, setError] = React.useState("");
   const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const stopRef = React.useRef(false);
+
+  // A check started before this panel mounted — before a reload, or while the
+  // operator was on another page — is collected here rather than forgotten.
+  // Only ever re-polled: nothing on this path posts a paid job again.
+  const inflight = useInflightSerpJobs();
+  const attached = React.useRef(new Set<string>());
+  const [resumeProgress, setResumeProgress] = React.useState<{ pct: number; msg: string } | null>(null);
+  const [recovered, setRecovered] = React.useState<SerpRunOutcome | null>(null);
+  const [resumeError, setResumeError] = React.useState<{ jobId?: string; message: string } | null>(null);
+  // A job whose collection failed but which is kept written down (the token,
+  // or a companion out of reach) is no longer being collected by this panel,
+  // so it must not hold the "collecting" view open forever.
+  const [failedJobs, setFailedJobs] = React.useState<ReadonlySet<string>>(() => new Set());
+  const pending = inflight.filter((j) => !failedJobs.has(j.jobId));
+  const resuming = phase !== "running" && pending.length > 0;
+
+  React.useEffect(() => {
+    // This panel's own run collects its jobs itself; attaching as well would
+    // count them twice.
+    if (phase === "running") return;
+    for (const job of inflight) {
+      if (attached.current.has(job.jobId)) continue;
+      attached.current.add(job.jobId);
+      collectSerpJob(job)
+        .then((outcome) => setRecovered((prev) => addOutcome(prev, outcome)))
+        .catch((e: unknown) => {
+          setFailedJobs((prev) => new Set(prev).add(job.jobId));
+          setResumeError({
+            // A lost job is already crossed off; anything else stays written
+            // down so it can be collected once the companion is back.
+            jobId: e instanceof SerpJobLostError ? undefined : job.jobId,
+            message: e instanceof Error ? e.message : String(e),
+          });
+        });
+    }
+    const first = inflight.find((j) => !failedJobs.has(j.jobId));
+    if (!first) return;
+    return watchSerpJob(first.jobId, (p, m) => setResumeProgress({ pct: p, msg: m }));
+  }, [inflight, phase, failedJobs]);
 
   function buildScopes(): ScopeChoice[] | string {
     const scopes: ScopeChoice[] = [];
@@ -90,7 +177,7 @@ function RunPanel({ projectId, onRan }: { projectId: string; onRan: () => void }
     return scopes;
   }
 
-  function onEstimate() {
+  async function onEstimate() {
     setError("");
     setResult(null);
     const keywords = parseKeywords(keywordsText);
@@ -103,8 +190,29 @@ function RunPanel({ projectId, onRan }: { projectId: string; onRan: () => void }
       setError(scopes);
       return;
     }
-    const count = keywords.length * scopes.length;
-    setEstimate({ keywords, scopes, cost: estimateSerpRun(count) });
+    // Every keyword is billed again on every run, so one this exact check
+    // answered in the last 12 hours is left out unless asked for. The device
+    // is fixed here too: the estimate is what gets run.
+    const planned: PlannedScope[] = [];
+    try {
+      for (const s of scopes) {
+        const fresh = recheck
+          ? new Set<string>()
+          : await freshSerpKeywords(projectId, {
+              locationScope: s.scope,
+              locationCode: s.locationCode,
+              locationName: s.locationName,
+              device,
+            });
+        const due = keywords.filter((k) => !fresh.has(k.toLowerCase()));
+        planned.push({ ...s, keywords: due, fresh: keywords.length - due.length });
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      return;
+    }
+    const count = planned.reduce((n, s) => n + s.keywords.length, 0);
+    setEstimate({ keywords, scopes: planned, device, cost: estimateSerpRun(count) });
     setPhase("confirm");
   }
 
@@ -114,37 +222,68 @@ function RunPanel({ projectId, onRan }: { projectId: string; onRan: () => void }
     setPct(0);
     setMsg("");
     setError("");
-    try {
-      let checked = 0;
-      let errors = 0;
-      let firstError: string | undefined;
-      for (let i = 0; i < estimate.scopes.length; i++) {
-        const s = estimate.scopes[i];
+    stopRef.current = false;
+    const runs = estimate.scopes.filter((s) => s.keywords.length > 0);
+    let checked = 0;
+    let errors = 0;
+    let firstError: string | undefined;
+    let stopped = false;
+    let aborted: boolean | undefined;
+    for (let i = 0; i < runs.length; i++) {
+      const s = runs[i];
+      const label = s.scope === "local" ? "Local" : "State";
+      if (stopRef.current) {
+        // Stopped between scopes: the next one was simply never posted.
+        stopped = true;
+        aborted = true;
+        break;
+      }
+      try {
         const res = await runSerpChecks(
           {
             projectId,
-            keywords: estimate.keywords,
+            keywords: s.keywords,
             locationScope: s.scope,
             locationCode: s.locationCode,
             locationName: s.locationName,
-            device,
+            device: estimate.device,
           },
           (p, m) => {
-            setPct(Math.round(((i + p / 100) / estimate.scopes.length) * 100));
-            setMsg(`${s.scope === "local" ? "Local" : "State"}: ${m}`);
+            setPct(Math.round(((i + p / 100) / runs.length) * 100));
+            setMsg(`${label}: ${m}`);
           },
         );
         checked += res.checked;
         errors += res.errors;
         firstError ??= res.firstError;
+        if (res.stopped) {
+          stopped = true;
+          aborted = res.aborted;
+          break;
+        }
+      } catch (e) {
+        // A later scope failing — the daily spend ceiling, most often — must
+        // not hide the scope that already ran and was paid for. Reported as a
+        // plain error, it read as "nothing happened" and got run again.
+        setError(`${label}: ${e instanceof Error ? e.message : String(e)}`);
+        if (checked > 0) {
+          setResult({ checked, errors, firstError });
+          setPhase("done");
+          onRan();
+        } else {
+          setPhase("error");
+        }
+        return;
       }
-      setResult({ checked, errors, firstError });
-      setPhase("done");
-      onRan();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setPhase("error");
     }
+    setResult({ checked, errors, firstError, stopped, aborted });
+    setPhase("done");
+    onRan();
+  }
+
+  function onStop() {
+    stopRef.current = true;
+    for (const job of inflight) stopSerpJob(job.jobId);
   }
 
   function reset() {
@@ -154,7 +293,14 @@ function RunPanel({ projectId, onRan }: { projectId: string; onRan: () => void }
     setResult(null);
   }
 
+  function dismissRecovered() {
+    setRecovered(null);
+    setResumeError(null);
+    setResumeProgress(null);
+  }
+
   const busy = phase === "running";
+  const resumingJob = resuming ? pending[0] : undefined;
 
   return (
     <div className="space-y-3 rounded-xl border bg-card p-4 shadow-soft">
@@ -250,10 +396,71 @@ function RunPanel({ projectId, onRan }: { projectId: string; onRan: () => void }
             </button>
           ))}
         </div>
+        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <input
+            type="checkbox"
+            checked={recheck}
+            onChange={(e) => setRecheck(e.target.checked)}
+            disabled={busy}
+            className="h-3.5 w-3.5 rounded border-input"
+          />
+          Re-check keywords already checked in the last 12 hours
+        </label>
       </div>
 
-      {phase === "idle" && (
-        <Button onClick={onEstimate} disabled={!keywordsText.trim()}>
+      {resumingJob && (
+        <div className="space-y-1.5 rounded-md border bg-muted/30 px-3 py-2">
+          <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+            <span className="min-w-0">
+              Collecting a check that was already running — {resumingJob.keywordCount} keyword
+              {resumingJob.keywordCount === 1 ? "" : "s"} · {resumingJob.locationScope === "local" ? "Local" : "State"}:{" "}
+              {resumingJob.locationName}
+              {resumingJob.projectId !== projectId ? " · for another client" : ""}. Nothing is re-run; its results are
+              only fetched.
+            </span>
+            <Button variant="ghost" size="sm" onClick={onStop}>
+              Stop
+            </Button>
+          </div>
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>{resumeProgress?.msg ?? "Checking…"}</span>
+            <span>{resumeProgress?.pct ?? 0}%</span>
+          </div>
+          <Progress value={resumeProgress?.pct ?? 0} />
+        </div>
+      )}
+
+      {!resuming && (recovered || resumeError) && (
+        <div className="flex items-center justify-between gap-3">
+          <span className={"min-w-0 text-xs " + (resumeError ? "text-amber-700" : "text-emerald-700")}>
+            {recovered &&
+              `Collected ${recovered.checked} SERP${recovered.checked === 1 ? "" : "s"} from the earlier run${
+                recovered.errors ? ` · ${recovered.errors} error${recovered.errors === 1 ? "" : "s"}` : "."
+              } `}
+            {resumeError?.message}
+          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            {resumeError?.jobId && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  if (resumeError.jobId) forgetSerpJob(resumeError.jobId);
+                  dismissRecovered();
+                }}
+              >
+                Forget it
+              </Button>
+            )}
+            <Button variant="ghost" size="sm" onClick={dismissRecovered}>
+              Dismiss
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {phase === "idle" && !resuming && (
+        <Button onClick={() => void onEstimate()} disabled={!keywordsText.trim()}>
           <Search className="h-4 w-4" /> Estimate & run
         </Button>
       )}
@@ -261,15 +468,22 @@ function RunPanel({ projectId, onRan }: { projectId: string; onRan: () => void }
       {phase === "confirm" && estimate && (
         <div className="flex items-center justify-between gap-3 rounded-md border bg-muted/30 px-3 py-2">
           <span className="min-w-0 text-xs text-muted-foreground">
-            {estimate.keywords.length} keyword{estimate.keywords.length === 1 ? "" : "s"} × {estimate.scopes.length}{" "}
-            location{estimate.scopes.length === 1 ? "" : "s"} = {estimate.cost.count} check
-            {estimate.cost.count === 1 ? "" : "s"} · est. ${estimate.cost.estUsd.toFixed(4)}
+            {estimate.cost.count === 0
+              ? `Nothing to check — every keyword was checked at ${estimate.scopes.length === 1 ? "this location" : "these locations"} in the last 12 hours. Tick "Re-check" to run them anyway.`
+              : `${estimate.scopes
+                  .map(
+                    (s) =>
+                      `${s.scope === "local" ? "Local" : "State"}: ${s.keywords.length} keyword${s.keywords.length === 1 ? "" : "s"}${
+                        s.fresh ? ` (${s.fresh} checked in the last 12 h, skipped)` : ""
+                      }`,
+                  )
+                  .join(" · ")} = ${estimate.cost.count} check${estimate.cost.count === 1 ? "" : "s"} · est. $${estimate.cost.estUsd.toFixed(4)}`}
           </span>
           <div className="flex shrink-0 items-center gap-2">
             <Button variant="ghost" size="sm" onClick={reset}>
               Cancel
             </Button>
-            <Button size="sm" onClick={() => void onRun()}>
+            <Button size="sm" onClick={() => void onRun()} disabled={estimate.cost.count === 0}>
               <Search className="h-4 w-4" /> Run check
             </Button>
           </div>
@@ -280,7 +494,14 @@ function RunPanel({ projectId, onRan }: { projectId: string; onRan: () => void }
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>{msg || "Checking…"}</span>
-            <span>{pct}%</span>
+            <div className="flex items-center gap-2">
+              <span>{pct}%</span>
+              {/* Keeps what has come back and asks the companion to post
+                  nothing more. Batches it has already posted are billed. */}
+              <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={onStop}>
+                Stop
+              </Button>
+            </div>
           </div>
           <Progress value={pct} />
         </div>
@@ -289,8 +510,12 @@ function RunPanel({ projectId, onRan }: { projectId: string; onRan: () => void }
       {phase === "done" && result && (
         <div className="flex items-center justify-between gap-3">
           <span className="text-xs text-emerald-700">
-            Checked {result.checked} SERP{result.checked === 1 ? "" : "s"}
+            {result.stopped ? "Stopped — kept" : "Checked"} {result.checked} SERP{result.checked === 1 ? "" : "s"}
             {result.errors ? ` · ${result.errors} error${result.errors === 1 ? "" : "s"}${result.firstError ? `: ${result.firstError}` : ""}` : "."}
+            {result.stopped &&
+              (result.aborted
+                ? " Nothing more will be posted."
+                : " This companion could not cancel the job, so batches it had already queued may still be billed.")}
           </span>
           <Button variant="ghost" size="sm" onClick={reset}>
             Done
@@ -325,10 +550,18 @@ export function SerpTracker() {
   );
 
   const projectDomain = project ? domainFor(project) : undefined;
+  // A pack listing can be the client's with no website on it — matched on the
+  // Business Profile's own phone and name instead (see ListingIdentity).
+  const phone = project?.business?.telephone;
+  const gbpName = project?.business?.gmbName;
+  const identity: ListingIdentity | undefined = React.useMemo(
+    () => (phone || gbpName ? { phone, name: gbpName } : undefined),
+    [phone, gbpName],
+  );
 
   const rows: SerpCheckRow[] = React.useMemo(
-    () => (checks ?? []).map((c) => ({ ...c, domainMatch: matchDomainInItems(c.items, projectDomain) })),
-    [checks, projectDomain],
+    () => (checks ?? []).map((c) => ({ ...c, domainMatch: matchDomainInItems(c.items, projectDomain, identity) })),
+    [checks, projectDomain, identity],
   );
 
   // Resolve the sidebar's row LIVE, not from a stale click-time snapshot.
@@ -377,7 +610,13 @@ export function SerpTracker() {
         />
       </div>
 
-      <SerpDetailSheet open={sheetOpen} onOpenChange={setSheetOpen} check={selectedLive} projectDomain={projectDomain} />
+      <SerpDetailSheet
+        open={sheetOpen}
+        onOpenChange={setSheetOpen}
+        check={selectedLive}
+        projectDomain={projectDomain}
+        identity={identity}
+      />
     </FillView>
   );
 }

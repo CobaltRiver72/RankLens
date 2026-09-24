@@ -14,6 +14,19 @@ export type SerpCheckRow = SerpCheck & { domainMatch: DomainMatch };
 
 const SCOPE_LABEL: Record<SerpLocationScope, string> = { local: "Local", state: "State" };
 
+/**
+ * A check that failed — a bad location name, a timeout, an empty DataForSEO
+ * balance — has no answer about ranking at all. Rendering it as "—" and "Not
+ * shown" made a failed, paid check read as a real negative result.
+ */
+function CheckFailed({ error }: { error: string }) {
+  return (
+    <span className="text-amber-700" title={error}>
+      Check failed
+    </span>
+  );
+}
+
 function fmtDate(ms: number): string {
   return new Date(ms).toLocaleString(undefined, {
     month: "short",
@@ -62,13 +75,25 @@ export const serpCheckColumns: ColumnDef<SerpCheckRow, unknown>[] = [
   },
   {
     id: "organic",
-    accessorFn: (r) => r.domainMatch.organicPosition ?? null,
+    // undefined, never null, for "no position": sortUndefined only recognises
+    // undefined, and a null sorted as 0 — above #1. A featured snippet sorts as
+    // position zero, which is what it is.
+    accessorFn: (r) =>
+      r.error ? undefined : r.domainMatch.featuredSnippet ? 0 : r.domainMatch.organicPosition,
     header: "Organic #",
     size: 100,
     sortUndefined: "last",
     meta: { label: "Organic position", align: "right" } satisfies ColumnMetaRL,
     cell: ({ row }) => {
-      const pos = row.original.domainMatch.organicPosition;
+      if (row.original.error) return <CheckFailed error={row.original.error} />;
+      const { organicPosition: pos, featuredSnippet } = row.original.domainMatch;
+      if (featuredSnippet) {
+        return (
+          <span className="tabular-nums font-medium text-emerald-700" title="This site holds the featured snippet">
+            Snippet{pos != null ? ` · #${pos}` : ""}
+          </span>
+        );
+      }
       return pos != null ? (
         <span className="tabular-nums font-medium text-emerald-700">#{pos}</span>
       ) : (
@@ -78,13 +103,16 @@ export const serpCheckColumns: ColumnDef<SerpCheckRow, unknown>[] = [
   },
   {
     id: "localPack",
-    // Sorts: your position first, then "shown but not you" (-1), then "not shown" (null, sorted last).
-    accessorFn: (r) => r.domainMatch.localPackPosition ?? (r.itemTypes.includes("local_pack") ? -1 : null),
+    // Sorts: your position first, then "shown but not you" (99), then "not
+    // shown" and failed checks (undefined, always last).
+    accessorFn: (r) =>
+      r.error ? undefined : r.domainMatch.localPackPosition ?? (r.itemTypes.includes("local_pack") ? 99 : undefined),
     header: "Local pack",
     size: 140,
     sortUndefined: "last",
     meta: { label: "Local pack" } satisfies ColumnMetaRL,
     cell: ({ row }) => {
+      if (row.original.error) return <CheckFailed error={row.original.error} />;
       const mine = row.original.domainMatch.localPackPosition;
       const present = row.original.itemTypes.includes("local_pack");
       if (mine != null) return <span className="tabular-nums font-medium text-emerald-700">#{mine} in pack</span>;
@@ -105,7 +133,9 @@ export const serpCheckColumns: ColumnDef<SerpCheckRow, unknown>[] = [
     accessorFn: (r) => (r.error ? "error" : "ok"),
     header: "Status",
     size: 90,
-    meta: { label: "Status", defaultHidden: true } satisfies ColumnMetaRL,
+    // Visible by default: hidden, a failed check was indistinguishable from a
+    // real "not ranking" result unless you knew to go looking for it.
+    meta: { label: "Status" } satisfies ColumnMetaRL,
     cell: ({ row }) =>
       row.original.error ? (
         <span className="text-amber-700" title={row.original.error}>

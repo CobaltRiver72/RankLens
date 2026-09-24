@@ -103,6 +103,9 @@ export function WorkPlan() {
     () => items.filter((i) => i.status !== "done" && i.status !== "dropped" && (i.plannedFor ?? "") < months[0]),
     [items, months],
   );
+  // The trash button promises "kept, not deleted", so what it kept has to be
+  // somewhere: nothing else on this page shows a dropped item.
+  const dropped = React.useMemo(() => items.filter((i) => i.status === "dropped"), [items]);
 
   const submit = async () => {
     if (!projectId) return;
@@ -237,7 +240,10 @@ export function WorkPlan() {
               />
             </div>
           )}
-          <Button onClick={() => void submit()}>Add</Button>
+          {/* A cleared date would log finished work with no date at all. */}
+          <Button onClick={() => void submit()} disabled={alreadyDone && !doneDate}>
+            Add
+          </Button>
           <Button variant="outline" onClick={() => setAdding(false)}>
             Cancel
           </Button>
@@ -325,6 +331,39 @@ export function WorkPlan() {
                   onDelete={deleteWork}
                 />
               ))}
+              {dropped.length > 0 && (
+                <details>
+                  <summary className="cursor-pointer text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Dropped <span className="font-normal tabular-nums">· {dropped.length}</span>
+                  </summary>
+                  <ul className="mt-2 flex flex-col gap-1.5">
+                    {dropped.map((i) => (
+                      <li
+                        key={i.id}
+                        className={cn(
+                          "flex items-center gap-3 rounded-lg border border-l-2 bg-card px-3 py-2",
+                          AREA_ACCENT[i.area],
+                        )}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <span className="truncate text-sm text-muted-foreground line-through">{i.title}</span>
+                          {i.subjectValue && (
+                            <div className="truncate text-xs text-muted-foreground">{i.subjectValue}</div>
+                          )}
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 px-2 text-[11px]"
+                          onClick={() => void updateWork(i.id, { status: "planned" })}
+                        >
+                          Restore
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
             </div>
           )
         ) : log.length === 0 ? (
@@ -431,6 +470,7 @@ function PlanRow({
             <Button
               size="sm"
               className="h-7 px-2 text-[11px]"
+              disabled={!when}
               onClick={() => {
                 void onUpdate(item.id, { status: "done", doneOn: when });
                 setPicking(false);

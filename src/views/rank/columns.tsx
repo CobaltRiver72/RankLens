@@ -83,6 +83,11 @@ function DayCount({ n, of }: { n: number; of: number }) {
   );
 }
 
+/**
+ * Every "no value" accessor below returns undefined, never the row's null.
+ * sortUndefined:"last" only recognises undefined; a null went to the sorting
+ * function, compared as 0, and put keywords with no position ABOVE #1.
+ */
 export function rankColumns(
   beforeLen: number,
   afterLen: number,
@@ -126,7 +131,7 @@ export function rankColumns(
     },
     {
       id: "beforePos",
-      accessorFn: (r) => r.beforePos,
+      accessorFn: (r) => r.beforePos ?? undefined,
       header: "Before",
       size: 92,
       sortUndefined: "last",
@@ -143,7 +148,7 @@ export function rankColumns(
     },
     {
       id: "afterPos",
-      accessorFn: (r) => r.afterPos,
+      accessorFn: (r) => r.afterPos ?? undefined,
       header: "After",
       size: 92,
       sortUndefined: "last",
@@ -160,7 +165,7 @@ export function rankColumns(
     },
     {
       id: "deltaPos",
-      accessorFn: (r) => r.deltaPos,
+      accessorFn: (r) => r.deltaPos ?? undefined,
       header: "Δ Position",
       size: 104,
       sortUndefined: "last",
@@ -202,7 +207,7 @@ export function rankColumns(
     },
     {
       id: "bestAfter",
-      accessorFn: (r) => r.bestAfter,
+      accessorFn: (r) => r.bestAfter ?? undefined,
       header: "Best",
       size: 80,
       sortUndefined: "last",

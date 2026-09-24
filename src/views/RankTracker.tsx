@@ -25,8 +25,16 @@ import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/DataTable";
 import { FillView } from "@/components/ViewContainer";
 import { backfillRange, coverageFor, probeRetentionFloor } from "@/lib/rank/backfill";
-import { buildComparison, factsInWindow, windowBefore, windowEndingAt, type KeywordCompare } from "@/lib/rank/series";
+import {
+  buildComparison,
+  factsInWindow,
+  windowBefore,
+  windowDays,
+  windowEndingAt,
+  type KeywordCompare,
+} from "@/lib/rank/series";
 import { trackKeyword, untrackKeyword } from "@/lib/rank/roster";
+import { rosterKey } from "@/lib/rank/types";
 import { rankColumns } from "./rank/columns";
 import { fmtPos, cn } from "@/lib/utils";
 
@@ -72,27 +80,56 @@ export function RankTracker() {
   );
   // The relaunch marker doubles as the default pivot, and lives in the existing
   // annotation table so the same date also renders on the performance chart.
-  const launch = useLiveQuery(
+  //
+  // Tagged with the client it was read for: dexie-react-hooks hands back the
+  // PREVIOUS result while a new query is in flight, so straight after a client
+  // switch this still held the last client's launch, ready to be adopted.
+  const launchTagged = useLiveQuery(
     async () =>
       projectId
-        ? (await db.annotation.where("projectId").equals(projectId).toArray()).find((a) => a.kind === "launch")
+        ? {
+            projectId,
+            launch: (await db.annotation.where("projectId").equals(projectId).toArray()).find(
+              (a) => a.kind === "launch",
+            ),
+          }
         : undefined,
     [projectId],
   );
+  const launch = launchTagged?.projectId === projectId ? launchTagged.launch : undefined;
 
   const [pivot, setPivot] = React.useState("");
   const [windowLen, setWindowLen] = React.useState<number>(28);
   const [backfillDays, setBackfillDays] = React.useState<number>(365);
-  const [busy, setBusy] = React.useState(false);
-  const [progress, setProgress] = React.useState<{ pct: number; msg: string } | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
+  // Which client the running backfill belongs to, with its progress and error
+  // tagged the same way. This page outlives a client switch (the view boundary
+  // is keyed by view, not by client), so untagged, the next client showed the
+  // last one's progress — and its Stop button stopped the other client's run.
+  const [busyFor, setBusyFor] = React.useState<string | null>(null);
+  const [progress, setProgress] = React.useState<{ projectId: string; pct: number; msg: string } | null>(null);
+  const [error, setError] = React.useState<{ projectId: string; msg: string } | null>(null);
   const stopRef = React.useRef(false);
+
+  // The pivot belongs to one client as well. Reset during render, not in an
+  // effect, so the adopt-effect below never sees the old client's date: left
+  // in place, the new client was compared around the old client's relaunch,
+  // and one click on "Save as relaunch date" wrote that date onto its record.
+  const [pivotFor, setPivotFor] = React.useState(projectId);
+  if (pivotFor !== projectId) {
+    setPivotFor(projectId);
+    setPivot("");
+  }
 
   // Adopt the stored launch date once it loads, unless the operator has already
   // typed something — never stomp an in-progress edit.
   React.useEffect(() => {
     if (launch?.date && !pivot) setPivot(launch.date);
   }, [launch?.date, pivot]);
+
+  const busy = busyFor !== null;
+  const busyHere = busyFor === projectId;
+  const progressHere = progress?.projectId === projectId ? progress : null;
+  const errorHere = error?.projectId === projectId ? error.msg : null;
 
   const before = React.useMemo(() => (pivot ? windowBefore(pivot, windowLen) : null), [pivot, windowLen]);
   const after = React.useMemo(() => {
@@ -110,11 +147,22 @@ export function RankTracker() {
   const comparison = useLiveQuery(async () => {
     if (!projectId || !before || !after) return undefined;
     const [b, a] = await Promise.all([factsInWindow(projectId, before), factsInWindow(projectId, after)]);
-    const set = new Set((tracked ?? []).filter((t) => t.status === "active").map((t) => t.query));
-    return buildComparison(b, a, set, before, after);
-  }, [projectId, before?.start, before?.end, after?.start, after?.end, tracked]);
+    // The roster is applied below, outside this query. As a dependency here,
+    // every star click re-read both windows from IndexedDB to flip one flag.
+    return buildComparison(b, a, new Set(), before, after);
+  }, [projectId, before?.start, before?.end, after?.start, after?.end]);
 
-  const rows: KeywordCompare[] = React.useMemo(() => comparison?.rows ?? [], [comparison]);
+  const trackedKeys = React.useMemo(
+    () => new Set((tracked ?? []).filter((t) => t.status === "active").map((t) => rosterKey(t.query))),
+    [tracked],
+  );
+  const rows: KeywordCompare[] = React.useMemo(
+    () => (comparison?.rows ?? []).map((r) => ({ ...r, tracked: trackedKeys.has(rosterKey(r.query)) })),
+    [comparison, trackedKeys],
+  );
+  // How many days the after-window really spans. It is clipped at the pivot,
+  // and past the newest stored day it runs backwards to nothing.
+  const afterDays = after ? windowDays(after) : 0;
 
   const onToggleTrack = React.useCallback(
     async (query: string, next: boolean) => {
@@ -128,11 +176,15 @@ export function RankTracker() {
   );
 
   const runBackfill = React.useCallback(async () => {
-    if (!projectId || !project?.gscProperty) return;
-    setBusy(true);
+    // project must be THIS client's record, not the previous one still held by
+    // the live query mid-switch — that would pull one client's Search Console
+    // property into another client's history.
+    if (!projectId || project?.id !== projectId || !project.gscProperty) return;
+    const pid = projectId;
+    setBusyFor(pid);
     setError(null);
     stopRef.current = false;
-    setProgress({ pct: 0, msg: "Checking how far back Google goes…" });
+    setProgress({ projectId: pid, pct: 0, msg: "Checking how far back Google goes…" });
     try {
       const siteUrl = project.gscProperty;
       let start: string;
@@ -147,26 +199,27 @@ export function RankTracker() {
         start = floor && floor > wanted ? floor : wanted;
       }
       const res = await backfillRange({
-        projectId,
+        projectId: pid,
         siteUrl,
         startDate: start,
         endDate: todayIso(),
-        onProgress: (pct, msg) => setProgress({ pct, msg }),
+        onProgress: (pct, msg) => setProgress({ projectId: pid, pct, msg }),
         shouldStop: () => stopRef.current,
       });
       setProgress({
+        projectId: pid,
         pct: 100,
         msg: res.stopped
           ? `Stopped — kept ${res.rowsWritten.toLocaleString()} rows across ${res.daysCovered} days`
           : `Done — ${res.rowsWritten.toLocaleString()} rows across ${res.daysCovered} days`,
       });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError({ projectId: pid, msg: e instanceof Error ? e.message : String(e) });
       setProgress(null);
     } finally {
-      setBusy(false);
+      setBusyFor(null);
     }
-  }, [projectId, project?.gscProperty, backfillDays]);
+  }, [projectId, project?.id, project?.gscProperty, backfillDays]);
 
   const saveLaunch = React.useCallback(async () => {
     if (!projectId || !pivot) return;
@@ -242,19 +295,27 @@ export function RankTracker() {
             </select>
           </div>
           <Button onClick={() => void runBackfill()} disabled={busy}>
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-            {busy ? "Backfilling…" : hasData ? "Update history" : "Backfill from Search Console"}
+            {busyHere ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+            {busyHere ? "Backfilling…" : hasData ? "Update history" : "Backfill from Search Console"}
           </Button>
-          {busy && (
+          {busyHere && (
             <Button variant="outline" onClick={() => (stopRef.current = true)}>
               Stop
             </Button>
           )}
-          {progress && (
+          {busy && !busyHere && (
+            <span className="text-xs text-muted-foreground">
+              A backfill for another client is still running — this one can start when it finishes.
+            </span>
+          )}
+          {progressHere && (
             <div className="min-w-[16rem] flex-1">
-              <div className="mb-1 text-xs text-muted-foreground">{progress.msg}</div>
+              <div className="mb-1 text-xs text-muted-foreground">{progressHere.msg}</div>
               <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${progress.pct}%` }} />
+                <div
+                  className="h-full rounded-full bg-primary transition-all"
+                  style={{ width: `${progressHere.pct}%` }}
+                />
               </div>
             </div>
           )}
@@ -264,9 +325,9 @@ export function RankTracker() {
           fetched first, so stopping early still banks the part that expires. Re-running corrects existing days rather
           than duplicating them.
         </p>
-        {error && (
+        {errorHere && (
           <p className="mt-2 flex items-start gap-1.5 text-xs text-red-600">
-            <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {error}
+            <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {errorHere}
           </p>
         )}
       </div>
@@ -285,12 +346,15 @@ export function RankTracker() {
               <label htmlFor="rt-pivot" className="text-xs font-medium text-muted-foreground">
                 Compare either side of
               </label>
+              {/* Capped at the newest stored day, not today: Search Console runs
+                  two or three days behind, and a pivot inside that gap left an
+                  after-window with nothing in it — read as every keyword lost. */}
               <input
                 id="rt-pivot"
                 type="date"
                 value={pivot}
                 min={coverage?.firstDate ?? undefined}
-                max={todayIso()}
+                max={coverage?.lastDate ?? todayIso()}
                 onChange={(e) => setPivot(e.target.value)}
                 className="h-9 rounded-md border bg-background px-2 text-sm"
               />
@@ -336,6 +400,14 @@ export function RankTracker() {
               icon={CalendarClock}
               title="Pick a date to compare around"
               description="Usually the day the site relaunched. Two equal windows are placed either side of it."
+            />
+          ) : afterDays === 0 ? (
+            // Typed past the max, or the stored history ends before the pivot.
+            // Nothing after it is not the same as everything lost after it.
+            <EmptyState
+              icon={CalendarClock}
+              title="No stored days after this date yet"
+              description={`The newest day held is ${coverage?.lastDate ?? "unknown"}. Search Console runs two or three days behind — pick an earlier date, or update the history once more days are available.`}
             />
           ) : (
             <>
@@ -383,7 +455,7 @@ export function RankTracker() {
 
               <DataTable
                 data={rows}
-                columns={rankColumns(windowLen, windowLen, (q, n) => void onToggleTrack(q, n))}
+                columns={rankColumns(windowLen, afterDays, (q, n) => void onToggleTrack(q, n))}
                 getRowId={(r) => r.query}
                 searchText={(r) => r.query}
                 searchPlaceholder="Filter keywords…"

@@ -18,6 +18,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { ShieldAlert, ExternalLink, Loader2, EyeOff } from "lucide-react";
 import { scanQueriesForSpam, checkSiteIntegrity, type IntegrityReport } from "@/lib/integrity/check";
 import { fmtInt } from "@/lib/utils";
+import { safeHref } from "@/lib/safeHref";
 
 export function SiteIntegrityCard({
   projectId,
@@ -45,7 +46,14 @@ export function SiteIntegrityCard({
   const gate = tagged && tagged.key === key ? tagged.gate : undefined;
 
   const alarm = !!gate?.alarm;
-  const runKey = alarm ? key : "";
+  // The gate re-runs whenever the client record changes; the page report has
+  // to follow it. Keyed on project and snapshot alone, adding a service that
+  // explains some of the words re-ran the gate but not the report, which kept
+  // naming pages the operator had just accounted for.
+  const fingerprint = gate
+    ? `${gate.vocabulary}|${gate.hits.length}|${gate.impressions}|${gate.foreignQueries}|${gate.foreignImpressions}`
+    : "";
+  const runKey = alarm ? `${key}|${fingerprint}` : "";
 
   /**
    * ONE state object, keyed by the run it belongs to.
@@ -184,14 +192,19 @@ export function SiteIntegrityCard({
             <div className="space-y-1.5">
               {pages.map((f) => (
                 <div key={f.page} className="rounded border bg-background/60 px-2 py-1.5">
-                  <a
-                    href={f.page}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    className="inline-flex items-center gap-1 break-all text-xs font-medium hover:underline"
-                  >
-                    {f.page} <ExternalLink className="h-3 w-3 shrink-0" />
-                  </a>
+                  {/* The page URL is imported data (a CSV can carry anything); only an http(s) one is a link. */}
+                  {safeHref(f.page) ? (
+                    <a
+                      href={safeHref(f.page)}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      className="inline-flex items-center gap-1 break-all text-xs font-medium hover:underline"
+                    >
+                      {f.page} <ExternalLink className="h-3 w-3 shrink-0" />
+                    </a>
+                  ) : (
+                    <span className="break-all text-xs font-medium">{f.page}</span>
+                  )}
                   <p className="text-[11px] text-muted-foreground">
                     {fmtInt(f.foreignImpressions)} of {fmtInt(f.impressions)} impressions (
                     {Math.round(f.share * 100)}%) · {f.why}

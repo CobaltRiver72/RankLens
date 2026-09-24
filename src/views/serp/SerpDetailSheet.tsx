@@ -7,7 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
-import { isDomainMatch } from "@/lib/serp/serpCheck";
+import { isDomainMatch, type ListingIdentity } from "@/lib/serp/serpCheck";
 import type { SerpCheckRow } from "@/views/serp/columns";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Badge } from "@/components/ui/badge";
@@ -27,11 +27,13 @@ export function SerpDetailSheet({
   onOpenChange,
   check,
   projectDomain,
+  identity,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   check: SerpCheckRow | null;
   projectDomain?: string;
+  identity?: ListingIdentity;
 }) {
   if (!check) return null;
 
@@ -59,7 +61,7 @@ export function SerpDetailSheet({
             ) : (
               <ul className="space-y-1.5">
                 {check.items.map((it, i) => {
-                  const mine = isDomainMatch(it, projectDomain);
+                  const mine = isDomainMatch(it, projectDomain, identity);
                   return (
                     <li
                       key={i}
@@ -71,7 +73,13 @@ export function SerpDetailSheet({
                       <div className="flex items-center justify-between gap-2">
                         <Badge variant={it.type === "local_pack" ? "default" : "outline"}>{it.type}</Badge>
                         <span className="text-xs text-muted-foreground">
-                          {it.type === "local_pack" ? `#${it.rankGroup ?? "—"} in pack` : `#${it.rankAbsolute ?? it.rankGroup ?? "—"}`}
+                          {/* Organic results by their organic rank (rank_group), the same number the
+                              table shows; everything else by its place on the page. */}
+                          {it.type === "local_pack"
+                            ? `#${it.rankGroup ?? "—"} in pack`
+                            : it.type === "organic"
+                              ? `#${it.rankGroup ?? it.rankAbsolute ?? "—"}`
+                              : `#${it.rankAbsolute ?? it.rankGroup ?? "—"} on page`}
                         </span>
                       </div>
                       <div className="mt-1 truncate font-medium">{it.title || it.domain || it.url || "—"}</div>

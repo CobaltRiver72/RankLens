@@ -81,3 +81,15 @@ export function rankFactId(projectId: string, date: string, query: string): stri
 export function trackedKeywordId(projectId: string, query: string): string {
   return `${projectId}|${query}`;
 }
+
+/**
+ * The one spelling of a keyword the roster keys on.
+ *
+ * Search Console reports queries lower-cased, but the Services tab tracks
+ * keywords as they were typed. Keyed on the raw string, "Window Tint Riverton"
+ * tracked as a money keyword never lit its star in Rank Tracker, and starring
+ * it there made a second, tierless row beside it.
+ */
+export function rosterKey(query: string): string {
+  return query.trim().replace(/\s+/g, " ").toLowerCase();
+}

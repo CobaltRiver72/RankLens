@@ -8,7 +8,24 @@
 // ---------------------------------------------------------------------------
 
 import { db } from "@/lib/db";
-import { trackedKeywordId, type TrackedKeyword } from "@/lib/rank/types";
+import { rosterKey, trackedKeywordId, type TrackedKeyword } from "@/lib/rank/types";
+
+/**
+ * Every roster row for one keyword, whatever case it was written in.
+ *
+ * Rows written before rosterKey existed keep their original ids ("p1|Window
+ * Tint"). Deleting them would not stick — the vault restores by upsert and
+ * never deletes — so every write below keeps them in step with the canonical
+ * row instead, and any reader that finds either one sees the same answer. One
+ * client's roster is small and hand-made, so reading all of it is cheap.
+ */
+async function rowsFor(projectId: string, key: string): Promise<TrackedKeyword[]> {
+  return db.trackedKeyword
+    .where("projectId")
+    .equals(projectId)
+    .filter((t) => rosterKey(t.query) === key)
+    .toArray();
+}
 
 /**
  * Add or update a keyword in the roster, MERGING onto whatever is there.
@@ -22,25 +39,28 @@ export async function trackKeyword(
   query: string,
   patch: Partial<Pick<TrackedKeyword, "tier" | "pageUrl">> = {},
 ): Promise<void> {
-  const q = query.trim();
-  if (!q) return;
-  const id = trackedKeywordId(projectId, q);
-  const existing = await db.trackedKeyword.get(id);
-  await db.trackedKeyword.put({
-    id,
-    projectId,
-    query: q,
-    addedAt: existing?.addedAt ?? Date.now(),
-    status: "active",
-    tier: patch.tier ?? existing?.tier,
-    pageUrl: patch.pageUrl ?? existing?.pageUrl,
+  const key = rosterKey(query);
+  if (!key) return;
+  await db.transaction("rw", db.trackedKeyword, async () => {
+    const rows = await rowsFor(projectId, key);
+    const id = trackedKeywordId(projectId, key);
+    const tier = patch.tier ?? rows.find((r) => r.tier)?.tier;
+    const pageUrl = patch.pageUrl ?? rows.find((r) => r.pageUrl)?.pageUrl;
+    const addedAt = rows.length > 0 ? Math.min(...rows.map((r) => r.addedAt)) : Date.now();
+    const next: TrackedKeyword[] = rows
+      .filter((r) => r.id !== id)
+      .map((r) => ({ ...r, status: "active" as const, tier, pageUrl }));
+    next.push({ id, projectId, query: key, addedAt, status: "active", tier, pageUrl });
+    await db.trackedKeyword.bulkPut(next);
   });
 }
 
 /** Retire, never delete — a dropped keyword keeps its history so a past claim stays defensible. */
 export async function untrackKeyword(projectId: string, query: string): Promise<void> {
-  const existing = await db.trackedKeyword.get(trackedKeywordId(projectId, query));
-  if (existing) await db.trackedKeyword.put({ ...existing, status: "retired" });
+  await db.transaction("rw", db.trackedKeyword, async () => {
+    const rows = await rowsFor(projectId, rosterKey(query));
+    if (rows.length > 0) await db.trackedKeyword.bulkPut(rows.map((r) => ({ ...r, status: "retired" as const })));
+  });
 }
 
 export async function setKeywordTier(
@@ -48,8 +68,7 @@ export async function setKeywordTier(
   query: string,
   tier: TrackedKeyword["tier"],
 ): Promise<void> {
-  const id = trackedKeywordId(projectId, query);
-  const existing = await db.trackedKeyword.get(id);
-  if (existing) await db.trackedKeyword.put({ ...existing, tier });
+  const rows = await rowsFor(projectId, rosterKey(query));
+  if (rows.length > 0) await db.trackedKeyword.bulkPut(rows.map((r) => ({ ...r, tier })));
   else await trackKeyword(projectId, query, { tier });
 }

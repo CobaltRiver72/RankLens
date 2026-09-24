@@ -11,9 +11,16 @@
 // same stored credentials, not on which one is "active" for index checks.
 // ---------------------------------------------------------------------------
 
-import { db, uid } from "@/lib/db";
-import { getVerifyConfig } from "@/lib/backlinks/verifyConfig";
-import { companionPost, companionGet } from "@/lib/backlinks/companionClient";
+import { db } from "@/lib/db";
+import { credential, getVerifyConfig, isServerManaged } from "@/lib/backlinks/verifyConfig";
+import {
+  companionPost,
+  companionGet,
+  companionBase,
+  authHeaders,
+  timedFetch,
+  CompanionHttpError,
+} from "@/lib/backlinks/companionClient";
 import type { SerpCheck, SerpResultItem, SerpDevice, SerpLocationScope } from "@/lib/serp/types";
 
 export type ProgressFn = (pct: number, msg: string) => void;
@@ -23,14 +30,24 @@ const COST_PER_QUERY_LIVE = 0.002;
 
 function requireDataForSeoCreds(): { login: string; password: string; mode: "standard" | "live" } {
   const cfg = getVerifyConfig();
-  const login = cfg.dataforseoLogin?.trim();
-  const password = cfg.dataforseoPassword?.trim();
+  const mode = cfg.dataforseoMode ?? "standard";
+  // Hosted, the server holds the DataForSEO login and writes it into every job
+  // itself (withServerCreds in companion/server.mjs), exactly as it already
+  // does for index checks. Demanding a second copy in this browser made SERP
+  // Tracker refuse to run on the one deployment that had the credentials.
+  // credential() sends a server-held value as nothing, never as its
+  // placeholder string.
+  if (isServerManaged("dataforseo")) {
+    return { login: credential(cfg.dataforseoLogin), password: credential(cfg.dataforseoPassword), mode };
+  }
+  const login = credential(cfg.dataforseoLogin).trim();
+  const password = credential(cfg.dataforseoPassword).trim();
   if (!login || !password) {
     throw new Error(
       "SERP Tracker needs a DataForSEO login/password — open Verify settings and add your DataForSEO credentials (the same ones used for index checks).",
     );
   }
-  return { login, password, mode: cfg.dataforseoMode ?? "standard" };
+  return { login, password, mode };
 }
 
 /** Per-keyword cost — no search-operator surcharge applies here (unlike
@@ -77,17 +94,299 @@ interface JobStatusResponse {
   error?: string;
 }
 
-async function pollSerpJob(jobId: string, onProgress?: ProgressFn): Promise<JobStatusResponse> {
+/** What one job left behind. `stopped` when the operator ended it early; `aborted` when the companion confirmed it posted nothing more. */
+export interface SerpRunOutcome {
+  checked: number;
+  errors: number;
+  firstError?: string;
+  stopped?: boolean;
+  aborted?: boolean;
+}
+
+// --- runs that outlive the page ---------------------------------------------
+//
+// A SERP job is billed as the companion posts it to DataForSEO, and the only
+// record of it used to be a local variable. A reload, a closed tab, a single
+// failed poll or a companion restart threw away results that were already paid
+// for, while the job ran on — and the panel came back idle, inviting the same
+// keywords to be bought again. So a job is written down the moment it exists
+// and crossed off only once its rows are stored, and reopening SERP Tracker
+// collects anything still written down. Collecting is a free GET: nothing in
+// this file ever posts a paid job except runSerpChecks, on an explicit run.
+
+/** A job the companion has accepted — and is billing for — whose rows are not stored yet. */
+export interface InflightSerpJob {
+  jobId: string;
+  projectId: string;
+  locationScope: SerpLocationScope;
+  locationCode?: number;
+  locationName: string;
+  device: SerpDevice;
+  keywordCount: number;
+  startedAt: number;
+}
+
+const INFLIGHT_KEY = "ranklens:serp-inflight";
+
+/** Also kept in memory, so a browser that refuses storage still knows a run is in flight. */
+const known = new Map<string, InflightSerpJob>();
+const inflightListeners = new Set<() => void>();
+
+function isInflightJob(v: unknown): v is InflightSerpJob {
+  const j = v as Partial<InflightSerpJob> | null;
+  return (
+    !!j &&
+    typeof j.jobId === "string" &&
+    typeof j.projectId === "string" &&
+    typeof j.locationName === "string" &&
+    (j.locationScope === "local" || j.locationScope === "state") &&
+    (j.device === "desktop" || j.device === "mobile")
+  );
+}
+
+function readStored(): InflightSerpJob[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(INFLIGHT_KEY) ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter(isInflightJob) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStored(list: InflightSerpJob[]): void {
+  try {
+    if (list.length > 0) localStorage.setItem(INFLIGHT_KEY, JSON.stringify(list));
+    else localStorage.removeItem(INFLIGHT_KEY);
+  } catch {
+    /* storage unavailable: the job still runs, it just cannot survive a reload */
+  }
+  for (const fn of inflightListeners) fn();
+}
+
+function remember(job: InflightSerpJob): void {
+  known.set(job.jobId, job);
+  writeStored([...readStored().filter((j) => j.jobId !== job.jobId), job]);
+}
+
+/** Cross a job off. Also what the panel's "forget it" does for a job that can no longer be collected. */
+export function forgetSerpJob(jobId: string): void {
+  known.delete(jobId);
+  writeStored(readStored().filter((j) => j.jobId !== jobId));
+}
+
+/** Every job still waiting to be collected, from this tab or from before a reload. */
+export function inflightSerpJobs(): InflightSerpJob[] {
+  const out = new Map(readStored().map((j) => [j.jobId, j]));
+  for (const j of known.values()) if (!out.has(j.jobId)) out.set(j.jobId, j);
+  return [...out.values()];
+}
+
+export function subscribeInflightSerpJobs(fn: () => void): () => void {
+  inflightListeners.add(fn);
+  return () => inflightListeners.delete(fn);
+}
+
+/** The companion no longer has the job — it restarted, or the results sat uncollected past its 30-minute TTL. */
+export class SerpJobLostError extends Error {
+  constructor() {
+    super(
+      "The companion no longer has this check — it restarted, or the results waited more than 30 minutes to be collected. Whatever it had already bought cannot be fetched from here, and nothing has been re-run.",
+    );
+    this.name = "SerpJobLostError";
+  }
+}
+
+interface Collecting {
+  promise: Promise<SerpRunOutcome>;
+  listeners: Set<ProgressFn>;
+  last?: { pct: number; msg: string };
+  stop: boolean;
+}
+const collecting = new Map<string, Collecting>();
+
+const POLL_MS = 2000;
+/**
+ * How long the companion may stay unreachable before a poll gives up. Long
+ * enough to ride out a Wi-Fi drop or the host restarting its proxy; the job
+ * keeps running meanwhile, and stays written down so it can be collected later.
+ */
+const POLL_OUTAGE_MS = 5 * 60 * 1000;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+/** A failure of the link rather than of the job — worth asking again, since asking is free. */
+function isTransient(e: unknown): boolean {
+  if (!(e instanceof CompanionHttpError)) return true; // timeout, network drop, aborted fetch
+  return e.status === 429 || e.status >= 500 || (e.status >= 200 && e.status < 300);
+}
+
+/** Ask the companion to post nothing more for this job. Best-effort: what was already fetched is stored either way. */
+async function abortJob(jobId: string): Promise<boolean> {
+  try {
+    const resp = await timedFetch(
+      `${companionBase()}/v1/jobs/${encodeURIComponent(jobId)}`,
+      { method: "DELETE", headers: authHeaders() },
+      15_000,
+    );
+    const body = (await resp.json().catch(() => null)) as { aborted?: boolean } | null;
+    return body?.aborted === true;
+  } catch {
+    return false;
+  }
+}
+
+async function pollSerpJob(
+  jobId: string,
+  entry: Collecting,
+  report: ProgressFn,
+): Promise<{ status: JobStatusResponse; stopped: boolean; aborted?: boolean }> {
+  let last: JobStatusResponse | undefined;
+  let failingSince = 0;
+  let retryMs = POLL_MS;
   for (;;) {
-    const status = await companionGet<JobStatusResponse>(`/v1/jobs/${encodeURIComponent(jobId)}`);
+    if (entry.stop) {
+      // Read what has come back BEFORE the DELETE, which also discards the
+      // companion's copy of it.
+      const final = await companionGet<JobStatusResponse>(`/v1/jobs/${encodeURIComponent(jobId)}`).catch(() => last);
+      const aborted = await abortJob(jobId);
+      return { status: final ?? { status: "done", done: 0, total: 0, results: [] }, stopped: true, aborted };
+    }
+    let status: JobStatusResponse;
+    try {
+      status = await companionGet<JobStatusResponse>(`/v1/jobs/${encodeURIComponent(jobId)}`);
+    } catch (e) {
+      if (e instanceof CompanionHttpError && e.status === 404) throw new SerpJobLostError();
+      if (!isTransient(e)) throw e;
+      failingSince ||= Date.now();
+      if (Date.now() - failingSince > POLL_OUTAGE_MS) {
+        throw new Error(
+          "Lost contact with the companion for five minutes. The check may still be running — reopen SERP Tracker to collect its results.",
+        );
+      }
+      report(entry.last?.pct ?? 1, "The companion is not answering — still trying…");
+      await sleep(retryMs);
+      retryMs = Math.min(retryMs * 2, 30_000);
+      continue;
+    }
+    last = status;
+    failingSince = 0;
+    retryMs = POLL_MS;
     if (status.total > 0) {
       const pct = Math.min(99, Math.round((status.done / status.total) * 100));
-      onProgress?.(pct, `Checking SERP ${status.done}/${status.total}…`);
+      report(pct, `Checking SERP ${status.done}/${status.total}…`);
     }
-    if (status.status === "error") throw new Error(status.error || "Companion job failed.");
-    if (status.status === "done") return status;
-    await new Promise((r) => setTimeout(r, 2000));
+    if (status.status === "done" || status.status === "error") return { status, stopped: false };
+    await sleep(POLL_MS);
   }
+}
+
+async function storeResults(job: InflightSerpJob, results: RawSerpResult[]): Promise<SerpRunOutcome> {
+  const now = Date.now();
+  const rows: SerpCheck[] = results.map((r) => ({
+    // Derived from the job rather than a fresh uuid: the same job collected
+    // twice — two tabs, or a panel remounted mid-run — lands on the same rows
+    // instead of doubling the history. Still never overwrites an earlier RUN.
+    id: `${job.jobId}|${r.id}`,
+    projectId: job.projectId,
+    keyword: r.keyword,
+    locationScope: job.locationScope,
+    locationCode: job.locationCode,
+    locationName: job.locationName,
+    device: job.device,
+    checkedAt: r.checkedAt || now,
+    items: r.items ?? [],
+    itemTypes: r.itemTypes ?? [],
+    ...(r.error ? { error: r.error } : {}),
+  }));
+  if (rows.length > 0) await db.serpCheck.bulkPut(rows);
+  const errors = rows.filter((r) => r.error).length;
+  return { checked: rows.length, errors, firstError: rows.find((r) => r.error)?.error };
+}
+
+/**
+ * Poll a job to the end and store its rows. Idempotent per job: a second call
+ * while the first is still polling gets the same promise, so a remounted panel
+ * attaches to the run instead of starting a second poller.
+ */
+export function collectSerpJob(job: InflightSerpJob): Promise<SerpRunOutcome> {
+  const existing = collecting.get(job.jobId);
+  if (existing) return existing.promise;
+
+  const entry: Collecting = { listeners: new Set(), stop: false, promise: Promise.resolve({ checked: 0, errors: 0 }) };
+  const report: ProgressFn = (pct, msg) => {
+    entry.last = { pct, msg };
+    for (const fn of entry.listeners) fn(pct, msg);
+  };
+  // Registered BEFORE the first poll goes out, so a Stop or a second collector
+  // arriving while that request is in flight finds this entry, not nothing.
+  collecting.set(job.jobId, entry);
+  entry.promise = (async () => {
+    try {
+      const { status, stopped, aborted } = await pollSerpJob(job.jobId, entry, report);
+      // Stored before anything is thrown: a job that failed part-way still
+      // returned rows it had paid for.
+      const outcome = await storeResults(job, status.results ?? []);
+      forgetSerpJob(job.jobId);
+      if (status.status === "error") throw new Error(status.error || "Companion job failed.");
+      return stopped ? { ...outcome, stopped, aborted } : outcome;
+    } catch (e) {
+      if (e instanceof SerpJobLostError) forgetSerpJob(job.jobId);
+      throw e;
+    } finally {
+      collecting.delete(job.jobId);
+    }
+  })();
+  // Marked handled here; every real caller still sees the rejection.
+  entry.promise.catch(() => {});
+  return entry.promise;
+}
+
+/** Progress for a job being collected in this tab. Replays the latest message at once. */
+export function watchSerpJob(jobId: string, fn: ProgressFn): () => void {
+  const entry = collecting.get(jobId);
+  if (!entry) return () => {};
+  entry.listeners.add(fn);
+  if (entry.last) fn(entry.last.pct, entry.last.msg);
+  return () => entry.listeners.delete(fn);
+}
+
+/** Stop a job: keep what has come back, and ask the companion to post nothing more. */
+export function stopSerpJob(jobId: string): void {
+  const entry = collecting.get(jobId);
+  if (entry) entry.stop = true;
+}
+
+/** A check counts as fresh for this long: re-buying a SERP taken this morning is nearly always a slip, not a decision. */
+export const SERP_FRESH_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * Keywords already checked successfully at this exact location and device
+ * within `withinMs`, lower-cased. Read through the checkedAt index so it only
+ * touches recent rows, however long the history grows.
+ */
+export async function freshSerpKeywords(
+  projectId: string,
+  target: { locationScope: SerpLocationScope; locationCode?: number; locationName: string; device: SerpDevice },
+  withinMs = SERP_FRESH_MS,
+): Promise<Set<string>> {
+  const since = Date.now() - withinMs;
+  const rows = await db.serpCheck
+    .where("checkedAt")
+    .aboveOrEqual(since)
+    .filter((c) => c.projectId === projectId)
+    .toArray();
+  const out = new Set<string>();
+  for (const c of rows) {
+    if (c.error || c.device !== target.device || c.locationScope !== target.locationScope) continue;
+    const sameLocation =
+      target.locationCode != null
+        ? c.locationCode === target.locationCode
+        : c.locationCode == null && c.locationName.trim().toLowerCase() === target.locationName.trim().toLowerCase();
+    if (sameLocation) out.add(c.keyword.trim().toLowerCase());
+  }
+  return out;
 }
 
 /**
@@ -97,10 +396,7 @@ async function pollSerpJob(jobId: string, onProgress?: ProgressFn): Promise<JobS
  * purely which locationCode/locationName the caller passed; this function
  * treats every call identically.
  */
-export async function runSerpChecks(
-  input: RunSerpChecksInput,
-  onProgress?: ProgressFn,
-): Promise<{ checked: number; errors: number; firstError?: string }> {
+export async function runSerpChecks(input: RunSerpChecksInput, onProgress?: ProgressFn): Promise<SerpRunOutcome> {
   const { login, password, mode } = requireDataForSeoCreds();
   const keywords = [...new Set(input.keywords.map((k) => k.trim()).filter(Boolean))];
   if (keywords.length === 0) return { checked: 0, errors: 0 };
@@ -119,31 +415,42 @@ export async function runSerpChecks(
     provider: { name: "dataforseo", login, password, mode },
   });
 
-  const status = await pollSerpJob(jobId, onProgress);
-
-  const now = Date.now();
-  const rows: SerpCheck[] = status.results.map((r) => ({
-    id: uid(),
+  const job: InflightSerpJob = {
+    jobId,
     projectId: input.projectId,
-    keyword: r.keyword,
     locationScope: input.locationScope,
     locationCode: input.locationCode,
     locationName: input.locationName,
     device: input.device,
-    checkedAt: r.checkedAt || now,
-    items: r.items ?? [],
-    itemTypes: r.itemTypes ?? [],
-    ...(r.error ? { error: r.error } : {}),
-  }));
-  if (rows.length > 0) await db.serpCheck.bulkAdd(rows);
-
-  const errors = rows.filter((r) => r.error).length;
-  return { checked: rows.length, errors, firstError: rows.find((r) => r.error)?.error };
+    keywordCount: keywords.length,
+    startedAt: Date.now(),
+  };
+  remember(job);
+  const collected = collectSerpJob(job);
+  const unwatch = onProgress ? watchSerpJob(jobId, onProgress) : () => {};
+  try {
+    return await collected;
+  } finally {
+    unwatch();
+  }
 }
 
 export interface DomainMatch {
+  /** Position among the ORGANIC results only — DataForSEO's rank_group. */
   organicPosition?: number;
   localPackPosition?: number;
+  /** The project holds the featured snippet: position zero, which Google usually drops from the organic list below it. */
+  featuredSnippet?: boolean;
+}
+
+/**
+ * Who the client is in a local pack. A pack listing is a Business Profile, not
+ * a page: plenty carry no website button, and some link a different domain, so
+ * the host alone read the client's own listing as "shown (not you)".
+ */
+export interface ListingIdentity {
+  phone?: string;
+  name?: string;
 }
 
 function normalizeHost(raw: string): string {
@@ -155,19 +462,42 @@ function normalizeHost(raw: string): string {
     .replace(/\/.*$/, "");
 }
 
+/** The last ten digits, so "+1 (303) 856-5983" and "+13038565983" agree. */
+function phoneKey(raw: string | undefined): string {
+  const digits = (raw ?? "").replace(/\D+/g, "");
+  return digits.length >= 10 ? digits.slice(-10) : "";
+}
+
+function nameKey(raw: string | undefined): string {
+  return (raw ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
 /**
  * Does one SERP item belong to the project's own domain? Exact-host match
  * only (no subdomain leniency) to match the precision the rest of the app's
  * domain matching already uses (see dataforseo.mjs's matchResult/normalizeUrl).
+ * A local-pack listing may also match on the client's phone number or its
+ * exact Business Profile name — see ListingIdentity.
  * Exported so both the summary lookup below and the detail-sheet UI (which
  * highlights the matching item inline) share one matching rule.
  */
-export function isDomainMatch(item: SerpResultItem, projectDomain: string | undefined): boolean {
-  if (!projectDomain) return false;
-  const target = normalizeHost(projectDomain);
-  if (!target) return false;
-  const host = item.domain ? normalizeHost(item.domain) : item.url ? normalizeHost(item.url) : undefined;
-  return host === target;
+export function isDomainMatch(
+  item: SerpResultItem,
+  projectDomain: string | undefined,
+  identity?: ListingIdentity,
+): boolean {
+  const target = projectDomain ? normalizeHost(projectDomain) : "";
+  if (target) {
+    const host = item.domain ? normalizeHost(item.domain) : item.url ? normalizeHost(item.url) : undefined;
+    if (host === target) return true;
+  }
+  if (item.type === "local_pack" && identity) {
+    const phone = phoneKey(identity.phone);
+    if (phone && phoneKey(item.phone) === phone) return true;
+    const name = nameKey(identity.name);
+    if (name && nameKey(item.title) === name) return true;
+  }
+  return false;
 }
 
 /**
@@ -176,14 +506,23 @@ export function isDomainMatch(item: SerpResultItem, projectDomain: string | unde
  * of truth (same "raw not aggregated" rule as everywhere else in this app);
  * this is just a display-time lookup over it.
  */
-export function matchDomainInItems(items: SerpResultItem[], projectDomain: string | undefined): DomainMatch {
-  if (!projectDomain) return {};
+export function matchDomainInItems(
+  items: SerpResultItem[],
+  projectDomain: string | undefined,
+  identity?: ListingIdentity,
+): DomainMatch {
+  if (!projectDomain && !identity?.phone && !identity?.name) return {};
   const out: DomainMatch = {};
   for (const it of items) {
-    if (!isDomainMatch(it, projectDomain)) continue;
-    if (it.type === "organic" && out.organicPosition === undefined && it.rankAbsolute != null) {
-      out.organicPosition = it.rankAbsolute;
+    if (!isDomainMatch(it, projectDomain, identity)) continue;
+    // rank_group, not rank_absolute. rank_absolute counts every element on the
+    // page — each local-pack listing, the snippet, People Also Ask — so the #1
+    // organic result under a 3-pack read as #4.
+    const organicRank = it.rankGroup ?? it.rankAbsolute;
+    if (it.type === "organic" && out.organicPosition === undefined && organicRank != null) {
+      out.organicPosition = organicRank;
     }
+    if (it.type === "featured_snippet") out.featuredSnippet = true;
     if (it.type === "local_pack" && out.localPackPosition === undefined && it.rankGroup != null) {
       out.localPackPosition = it.rankGroup;
     }

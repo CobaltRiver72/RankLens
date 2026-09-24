@@ -95,8 +95,27 @@ const SPAM_FAMILIES: SpamFamily[] = [
   },
 ];
 
+/**
+ * Real words the edge rule would otherwise misread. Totowa is a town in New
+ * Jersey, and "totowa nj" edge-matched "toto" and read as Indonesian gambling
+ * for any shop near it that had not written the town down. Listed one by one on
+ * purpose: loosening the edge rule itself would give back "arwahtoto".
+ */
+const NOT_SPAM = new Set(["totowa"]);
+
+function edgeFamilyOf(token: string): string | undefined {
+  if (NOT_SPAM.has(token)) return undefined;
+  for (const f of SPAM_FAMILIES) {
+    for (const t of f.edge) {
+      if (token.length >= t.length && (token.startsWith(t) || token.endsWith(t))) return f.name;
+    }
+  }
+  return undefined;
+}
+
 /** The family a token names, if any. See SPAM_FAMILIES for why two rules. */
 export function familyOf(token: string): string | undefined {
+  if (NOT_SPAM.has(token)) return undefined;
   for (const f of SPAM_FAMILIES) {
     if (f.exact.includes(token)) return f.name;
     for (const t of f.edge) {
@@ -162,10 +181,25 @@ export function tokens(s: string): string[] {
  * Foreign means the WHOLE query says nothing the record recognises. One known
  * word is enough to make it a real query: "cost to tint a tesla" is about
  * tinting even though the rest of it is not in any field.
+ *
+ * Except that a GENERIC word is not a known word, and for the distinctive spam
+ * words it must not vouch for the query. "cheap viagra", "viagra price" and
+ * "buy viagra online cheap" are the pharma hack itself, and requiring every
+ * token to be unknown let one "cheap" or "price" wave all of them through. So
+ * an edge-list word is judged on the query's other real words only. The
+ * exact-list words keep the strict rule, because they are live English:
+ * "slot car track" is a hobby and "best casino" may be the shop's neighbour.
  */
 export function classifyQuery(query: string, vocab: Set<string>): { foreign: boolean; family?: string } {
   const ts = tokens(query);
   if (ts.length === 0) return { foreign: false };
+  const content = ts.filter((t) => !GENERIC.has(t));
+  if (content.length > 0 && !content.some((t) => vocab.has(t))) {
+    for (const t of content) {
+      const family = edgeFamilyOf(t);
+      if (family) return { foreign: true, family };
+    }
+  }
   const foreign = ts.every((t) => !vocab.has(t) && !GENERIC.has(t));
   if (!foreign) return { foreign: false };
   for (const t of ts) {

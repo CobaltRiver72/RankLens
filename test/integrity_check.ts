@@ -95,6 +95,28 @@ console.log("a query of nothing but generic words says nothing either way");
 assert(!classifyQuery("near me", VOCAB).foreign, "'near me' is not evidence of anything");
 assert(!classifyQuery("best price today", VOCAB).foreign, "'best price today' is not evidence of anything");
 
+console.log("a generic word does not vouch for a distinctive spam word");
+// The WordPress pharma hack ranks for exactly these, and every one of them
+// used to pass because "cheap", "price" or "cost" is ordinary search English.
+for (const q of ["cheap viagra", "viagra price", "buy viagra online cheap", "cialis cost", "best situstogel"]) {
+  const r = classifyQuery(q, VOCAB);
+  assert(r.foreign && !!r.family, `'${q}' is foreign and names a vertical (got ${JSON.stringify(r)})`);
+}
+{
+  const r = classifyQuery("viagra riverton", VOCAB);
+  assert(!r.foreign, "but a word this business really uses still clears the query");
+}
+{
+  // The exact-list words keep the strict rule: they are live English.
+  const r = classifyQuery("slot car track", VOCAB);
+  assert(!r.family, `'slot car track' names no vertical (got ${r.family ?? "none"})`);
+}
+
+console.log("a real town the edge rule would misread");
+assert(familyOf("totowa") === undefined, "'totowa' (NJ) is not gambling, though it starts with 'toto'");
+assert(!classifyQuery("totowa nj", VOCAB).family, "'totowa nj' names no vertical");
+assert(familyOf("totomacau") === "gambling", "while real 'toto' spam still edge-matches");
+
 console.log("empty and junk input");
 assert(!classifyQuery("", VOCAB).foreign, "an empty query is not foreign");
 assert(!classifyQuery("   ", VOCAB).foreign, "whitespace is not foreign");

@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 import { AREA_LABEL, WORK_KINDS, WORK_KIND_BY_KEY, kindLabel, type WorkItem, type WorkStatus } from "@/lib/work/types";
 import { horizonMonths, monthKey, monthLabel, updateWork } from "@/lib/work/store";
 import {
+  activeSteps,
   applyPlaybook,
   campaignGrid,
   createPlaybook,
@@ -34,16 +35,23 @@ import {
   newStep,
   savePlaybook,
   STARTER_STEPS,
+  withStepAdded,
+  withStepRemoved,
   type Playbook,
 } from "@/lib/work/playbook";
 
-/** Click order: planned -> doing -> done -> planned. Dropped is a right-click
- *  alternative rather than part of the cycle, so a stray extra click on a
- *  finished cell cannot silently mark work abandoned. */
+/** Click order: planned -> doing -> done, and there it stops. Dropped is a
+ *  right-click alternative rather than part of the cycle, so a stray extra
+ *  click on a finished cell cannot silently mark work abandoned.
+ *
+ *  Done does not cycle back either. It used to go to planned, which erased the
+ *  completion date; two more clicks then stamped TODAY in its place — a false
+ *  intervention date, the one number the rank pivot relies on. Reopening is
+ *  deliberate, from the client's Work Plan. */
 const NEXT: Record<WorkStatus, WorkStatus> = {
   planned: "doing",
   doing: "done",
-  done: "planned",
+  done: "done",
   dropped: "planned",
 };
 
@@ -65,6 +73,8 @@ export function Campaigns() {
   const playbooks = useLiveQuery(() => listPlaybooks(), []) ?? [];
   const projects = useLiveQuery(() => db.project.orderBy("name").toArray(), []) ?? [];
   const selected = playbooks.find((p) => p.id === selectedId) ?? playbooks[0] ?? null;
+  // Removed steps stay in the playbook (see PlaybookStep.retired) but are not columns.
+  const steps = selected ? activeSteps(selected) : [];
 
   const grid = useLiveQuery(
     () => (selected ? campaignGrid(selected.id, month) : Promise.resolve(new Map())),
@@ -122,7 +132,7 @@ export function Campaigns() {
     <FillView>
       <PageHeader
         title="Campaigns"
-        subtitle={selected ? `${selected.steps.length} steps · ${projects.length} clients` : undefined}
+        subtitle={selected ? `${steps.length} steps · ${projects.length} clients` : undefined}
         actions={
           <>
             <Button variant="outline" onClick={() => setEditing((v) => !v)}>
@@ -201,7 +211,7 @@ export function Campaigns() {
                 <th className="sticky left-0 z-20 border-b border-r bg-muted px-3 py-2 text-left text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
                   Client
                 </th>
-                {selected?.steps.map((s) => (
+                {steps.map((s) => (
                   <th
                     key={s.key}
                     className="border-b border-r px-2 py-2 text-left text-[11px] font-medium text-muted-foreground"
@@ -230,7 +240,7 @@ export function Campaigns() {
                         {proj.name}
                       </button>
                     </td>
-                    {selected?.steps.map((s) => {
+                    {steps.map((s) => {
                       const item = row.get(s.key);
                       if (!item)
                         return (
@@ -238,15 +248,23 @@ export function Campaigns() {
                             <span className="block h-6 rounded bg-card" title="Not applied" />
                           </td>
                         );
+                      const done = item.status === "done";
                       return (
                         <td key={s.key} className="border-b border-r p-1">
                           <button
-                            onClick={() => void updateWork(item.id, { status: NEXT[item.status] })}
+                            onClick={() => {
+                              if (!done) void updateWork(item.id, { status: NEXT[item.status] });
+                            }}
                             onContextMenu={(e) => {
                               e.preventDefault();
-                              void updateWork(item.id, { status: "dropped" });
+                              // Dropping finished work would erase its date the same way.
+                              if (!done) void updateWork(item.id, { status: "dropped" });
                             }}
-                            title={`${item.title} — ${item.status}${item.doneOn ? ` on ${item.doneOn}` : ""}\nClick to advance, right-click to drop`}
+                            title={
+                              done
+                                ? `${item.title} — done on ${item.doneOn ?? "an unrecorded date"}\nTo reopen it, use this client's Work Plan (Log tab)`
+                                : `${item.title} — ${item.status}\nClick to advance, right-click to drop`
+                            }
                             className={cn(
                               "block h-6 w-full rounded text-[10px] font-medium transition-colors",
                               CELL[item.status],
@@ -266,7 +284,7 @@ export function Campaigns() {
                 <td className="sticky left-0 z-20 border-t border-r bg-muted px-3 py-1.5 text-[11px] font-medium text-muted-foreground">
                   Still to do
                 </td>
-                {selected?.steps.map((s) => {
+                {steps.map((s) => {
                   let outstanding = 0;
                   for (const row of grid.values()) {
                     const it = row.get(s.key);
@@ -333,13 +351,23 @@ function StepEditor({ playbook }: { playbook: Playbook }) {
         </div>
         <Button
           variant="outline"
-          onClick={() => void savePlaybook({ ...playbook, steps: [...playbook.steps, newStep(addKind)] })}
+          onClick={() => void savePlaybook({ ...playbook, steps: withStepAdded(playbook, addKind) })}
         >
           <Plus className="h-4 w-4" /> Add
         </Button>
         <Button
           variant="outline"
-          onClick={() => void deletePlaybook(playbook.id)}
+          onClick={() => {
+            // One click used to take the playbook and every month of its grid
+            // with it. The work items survive either way; the grid does not.
+            if (
+              window.confirm(
+                `Delete the playbook "${playbook.name}"?\n\nThe work already created from it stays in each client's Work Plan, but this grid — for every month — goes, and a new playbook would start its columns afresh.`,
+              )
+            ) {
+              void deletePlaybook(playbook.id);
+            }
+          }}
           className="text-destructive hover:bg-destructive/10"
         >
           <Trash2 className="h-4 w-4" /> Delete playbook
@@ -347,14 +375,12 @@ function StepEditor({ playbook }: { playbook: Playbook }) {
       </div>
 
       <ul className="mt-3 flex flex-wrap gap-2">
-        {playbook.steps.map((s, i) => (
+        {activeSteps(playbook).map((s, i) => (
           <li key={s.key} className="flex items-center gap-2 rounded-md border bg-background px-2 py-1 text-xs">
             <span className="tabular-nums text-muted-foreground">{i + 1}</span>
             <span>{s.title || kindLabel(s.kind)}</span>
             <button
-              onClick={() =>
-                void savePlaybook({ ...playbook, steps: playbook.steps.filter((x) => x.key !== s.key) })
-              }
+              onClick={() => void savePlaybook({ ...playbook, steps: withStepRemoved(playbook, s.key) })}
               aria-label={`Remove ${kindLabel(s.kind)}`}
               className="text-muted-foreground hover:text-destructive"
             >
@@ -365,7 +391,8 @@ function StepEditor({ playbook }: { playbook: Playbook }) {
       </ul>
       <p className="mt-2 text-[11px] text-muted-foreground">
         Removing a step here does not delete work already created from it — those items stay in each client's Work
-        Plan. Steps keep their identity when renamed, so a column does not reset.
+        Plan. Steps keep their identity when renamed, so a column does not reset, and adding a removed kind back brings
+        its old column back rather than creating the work again.
       </p>
     </div>
   );

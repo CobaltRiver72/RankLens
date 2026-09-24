@@ -31,7 +31,7 @@
 import { db } from "@/lib/db";
 import { keysForUrl } from "@/lib/backlinks/canonical";
 import { placesForProject } from "@/lib/schema/places";
-import { classifyQuery, tokens } from "@/lib/integrity/classify";
+import { classifyQuery, familyOf, tokens } from "@/lib/integrity/classify";
 
 /** One query that should not be bringing this page traffic. */
 export interface IntegrityEvidence {
@@ -163,9 +163,18 @@ async function knownVocabulary(projectId: string): Promise<Set<string>> {
 
   // The site's own paths. A path like "/services/ceramic-coating-<town>/"
   // teaches this three legitimate words for nothing.
+  //
+  // But the sitemap can list the injected page itself — WordPress sitemap
+  // plugins add injected posts automatically, and a compromised site can have
+  // a Sitemap: line added to its robots.txt — and a path like
+  // "/slot-gacor-hari-ini/" then taught the check that every word of the spam
+  // was this business's own vocabulary, which silenced the alarm completely. A
+  // path that names a spam vertical teaches nothing, not even its other words.
   for (const p of pages) {
     try {
-      add(decodeURIComponent(new URL(p.url).pathname).replace(/[-_/]+/g, " "));
+      const pathTokens = tokens(decodeURIComponent(new URL(p.url).pathname).replace(/[-_/]+/g, " "));
+      if (pathTokens.some((t) => familyOf(t))) continue;
+      for (const t of pathTokens) out.add(t);
     } catch {
       /* a URL the inventory could not parse teaches nothing; skip it */
     }
