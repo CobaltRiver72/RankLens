@@ -4,6 +4,12 @@ Living record of what's built, the key decisions, and what's planned. (Companion
 
 _Last updated: 2026-06-18._
 
+> **2026-09-24 — read first:** GSC data now lives in a server-side lifetime store
+> (one row per day, synced per client), and the app reads date ranges live from
+> it instead of storing snapshots. "Local-first / no backend" below is no longer
+> true for GSC. See [`HANDOFF-2026-09-24-gsc-lifetime-store.md`](HANDOFF-2026-09-24-gsc-lifetime-store.md)
+> for what changed, the invariants, and merge guidance.
+
 ## What it is
 
 A **local-first** desktop-style web app that turns Google Search Console data into a prioritized SEO workspace for a solo / local SEO. 100% local: no backend, all data in **IndexedDB (Dexie)**, heavy work in a **Web Worker**, no network calls with user data except the optional GSC API sync (the user's own Google account).
