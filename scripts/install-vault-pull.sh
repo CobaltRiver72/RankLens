@@ -27,15 +27,38 @@ fi
 
 URL="${1:-}"
 PASSWORD="${2:-}"
-if [ -z "$URL" ] || [ -z "$PASSWORD" ]; then
-  echo "usage: $0 <https://your-host> <password>"
+if [ -z "$URL" ]; then
+  echo "usage: $0 <https://your-host> [password]"
+  echo "       (omit the password to be prompted for it — it then stays out of shell history)"
   echo "       $0 --uninstall"
   exit 1
 fi
+if [ -z "$PASSWORD" ]; then
+  read -r -s -p "RankLens site password: " PASSWORD
+  echo
+fi
+if [ -z "$PASSWORD" ]; then
+  echo "no password given"
+  exit 1
+fi
+case "$URL" in
+  https://*) ;;
+  *) echo "warning: $URL is not https:// — the password would travel unencrypted" >&2 ;;
+esac
+
+# Both values go into XML. Unescaped, a password containing & or < made the
+# plist invalid — launchd refused it and the "daily backup" never ran once.
+xml_escape() {
+  printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' -e "s/'/\&apos;/g"
+}
+URL_XML="$(xml_escape "$URL")"
+PASSWORD_XML="$(xml_escape "$PASSWORD")"
+REPO_XML="$(xml_escape "$REPO")"
 
 NODE_BIN="$(command -v node)"
 mkdir -p "$HOME/Library/LaunchAgents" "$HOME/.ranklens"
 
+umask 077   # the plist holds the password: never world-readable, not even briefly
 cat > "$PLIST" <<PLIST_EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -45,12 +68,12 @@ cat > "$PLIST" <<PLIST_EOF
   <key>ProgramArguments</key>
   <array>
     <string>$NODE_BIN</string>
-    <string>$REPO/scripts/vault-pull.mjs</string>
+    <string>$REPO_XML/scripts/vault-pull.mjs</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>RANKLENS_URL</key><string>$URL</string>
-    <key>RANKLENS_PASSWORD</key><string>$PASSWORD</string>
+    <key>RANKLENS_URL</key><string>$URL_XML</string>
+    <key>RANKLENS_PASSWORD</key><string>$PASSWORD_XML</string>
   </dict>
   <!-- Daily at 19:00. RunAtLoad so an install is proven immediately rather
        than a day later, and so a Mac that was asleep at 19:00 still pulls. -->

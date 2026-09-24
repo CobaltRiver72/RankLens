@@ -11,15 +11,20 @@
 // plan-expiry alarm: if the site is down, the certificate has expired or the
 // password no longer works, this fails loudly and daily.
 //
-// REFUSES to overwrite the previous pull when any table lost rows. A backup job
-// that faithfully mirrors a catastrophe is not a backup — the whole point is to
-// still hold yesterday's copy when today's is wrong.
+// When any table lost rows, the previous pull is set aside as a permanent
+// `.pre-shrink.json` copy — never pruned — before today's is written, and the
+// alarm fires. A backup job that faithfully mirrors a catastrophe is not a
+// backup; the whole point is to still hold yesterday's copy when today's is
+// wrong. It used to refuse to write at all instead, which kept that copy but
+// also stopped every backup after the first legitimate delete: each later pull
+// compared against the same larger file and refused again, forever.
 //
 // Usage:
 //   RANKLENS_URL=https://your-host RANKLENS_PASSWORD=... node scripts/vault-pull.mjs
 // Options:
 //   RANKLENS_PULL_DIR   where to write (default ~/.ranklens/hosted-backups)
 //   RANKLENS_PULL_KEEP  how many to keep (default 30)
+//   RANKLENS_PULL_QUIET 1 = no macOS notification (tests); the exit code still alarms
 // Exit codes: 0 ok · 1 fetch/auth failure · 2 row-count regression (ALARM)
 // ---------------------------------------------------------------------------
 
@@ -33,6 +38,7 @@ const URL_BASE = (process.env.RANKLENS_URL || "").replace(/\/+$/, "");
 const PASSWORD = process.env.RANKLENS_PASSWORD || "";
 const OUT_DIR = process.env.RANKLENS_PULL_DIR || path.join(os.homedir(), ".ranklens", "hosted-backups");
 const KEEP = Number(process.env.RANKLENS_PULL_KEEP || 30);
+const KEEP_PRE_SHRINK = 10; // the newest ten copies taken just before a row-count drop
 
 function log(msg) {
   process.stdout.write(`[vault-pull] ${msg}\n`);
@@ -41,23 +47,45 @@ function log(msg) {
 /** Loud on macOS — a backup that fails silently for six weeks is not a backup. */
 async function alarm(title, message) {
   process.stderr.write(`[vault-pull] ALARM: ${title} — ${message}\n`);
-  if (process.platform !== "darwin") return;
+  if (process.platform !== "darwin" || process.env.RANKLENS_PULL_QUIET === "1") return;
   try {
     const { spawn } = await import("node:child_process");
-    const esc = (s) => String(s).replace(/"/g, '\\"');
-    spawn("osascript", ["-e", `display notification "${esc(message)}" with title "RankLens backup: ${esc(title)}"`], {
-      stdio: "ignore",
-      detached: true,
-    }).unref();
+    // The text travels as ARGUMENTS, never spliced into the script. The old
+    // version escaped `"` but not `\`, so a message containing `\"` closed the
+    // AppleScript string early and whatever followed ran as AppleScript —
+    // `do shell script` included. Parts of these messages come from the server
+    // (table names, error text), so that was the server running code here.
+    const clean = (s) => String(s).replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 300);
+    spawn(
+      "osascript",
+      [
+        "-e",
+        "on run argv",
+        "-e",
+        'display notification (item 1 of argv) with title ("RankLens backup: " & (item 2 of argv))',
+        "-e",
+        "end run",
+        clean(message),
+        clean(title),
+      ],
+      { stdio: "ignore", detached: true },
+    ).unref();
   } catch {
     /* notification is best effort; the non-zero exit is the real signal */
   }
 }
 
-function countsOf(data) {
-  const out = {};
-  for (const [k, v] of Object.entries(data)) out[k] = Array.isArray(v) ? v.length : 0;
-  return out;
+/**
+ * The snapshot's `data` bytes, exactly as the server stored them, cut out of
+ * the `{"ok":true,"mtimeMs":…,"data":…}` envelope vaultCore streams — so the
+ * 184 MB vault is never JSON.parse'd into a ~1 GB object graph just to be
+ * stringified straight back. null when the envelope is not that exact shape.
+ */
+function dataBytesOf(buf) {
+  const head = buf.subarray(0, 96).toString("latin1");
+  const m = /^\{"ok":true,"mtimeMs":(?:-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|null),"data":/.exec(head);
+  if (!m || buf[buf.length - 1] !== 0x7d) return null;
+  return buf.subarray(m[0].length, buf.length - 1);
 }
 
 async function main() {
@@ -92,15 +120,33 @@ async function main() {
     await alarm("cannot read the vault", `snapshot returned ${res.status || "network error"}`);
     process.exit(1);
   }
-  const body = await res.json();
-  if (body.ok !== true || !body.data) {
-    await alarm("bad snapshot", "server answered without data");
+  const raw = Buffer.from(await res.arrayBuffer());
+  // Counted by walking the bytes (the server's own countsOf), not by parsing:
+  // a whole-vault JSON.parse is ~1 GB of heap, and this used to do it twice.
+  const { countsOf } = await import("../server/vaultCore.mjs");
+  let json = dataBytesOf(raw);
+  let counts = json ? countsOf(json) : null;
+  if (!counts) {
+    // An envelope this reader does not recognise: fall back to a real parse.
+    let body;
+    try {
+      body = JSON.parse(raw.toString("utf8"));
+    } catch {
+      body = null;
+    }
+    if (!body || body.ok !== true || !body.data || typeof body.data !== "object") {
+      await alarm("bad snapshot", "server answered without data");
+      process.exit(1);
+    }
+    json = Buffer.from(JSON.stringify(body.data), "utf8");
+    counts = countsOf(json);
+  }
+  if (!counts || counts.project === undefined) {
+    await alarm("bad snapshot", "the snapshot is not a readable vault (no project table)");
     process.exit(1);
   }
 
-  const counts = countsOf(body.data);
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
-  const json = JSON.stringify(body.data);
   const sha = crypto.createHash("sha256").update(json).digest("hex").slice(0, 16);
   log(`pulled ${json.length.toLocaleString()} bytes · ${Object.keys(counts).length} tables · ${total.toLocaleString()} rows · sha ${sha}`);
 
@@ -109,18 +155,33 @@ async function main() {
     .filter((f) => /^ranklens-hosted\.[\dTZ-]+\.json$/.test(f))
     .sort();
   const newest = prior[prior.length - 1];
+  let shrank = false;
   if (newest) {
     try {
-      const prevCounts = countsOf(JSON.parse(await fs.readFile(path.join(OUT_DIR, newest), "utf8")));
+      // The sidecar written beside every pull holds its counts; reading it is
+      // the difference between a stat and parsing yesterday's 184 MB again.
+      const sidecar = await fs
+        .readFile(path.join(OUT_DIR, `${newest}.counts.json`), "utf8")
+        .then((s) => JSON.parse(s)?.counts)
+        .catch(() => null);
+      const prevCounts =
+        sidecar && typeof sidecar === "object" ? sidecar : countsOf(await fs.readFile(path.join(OUT_DIR, newest)));
+      if (!prevCounts) throw new Error("unreadable");
+      // "~"-prefixed keys are sync bookkeeping (the deletes list), not tables:
+      // they shrink whenever old entries expire.
       const lost = Object.entries(prevCounts)
-        .filter(([t, n]) => (counts[t] ?? 0) < n)
+        .filter(([t, n]) => !t.startsWith("~") && (counts[t] ?? 0) < n)
         .map(([t, n]) => `${t} ${n}→${counts[t] ?? 0}`);
       if (lost.length) {
-        // Keep the older, larger copy. Writing this one would destroy the very
-        // thing that makes the regression survivable.
-        await alarm("ROW COUNT DROPPED", lost.join(", "));
-        log("refusing to write — previous pull kept intact");
-        process.exit(2);
+        // Keep the older, larger copy — PERMANENTLY. The retention pattern
+        // below does not match ".pre-shrink.json", so this copy is never
+        // pruned, and today's pull still gets written so the next comparison
+        // is against today rather than against this file forever.
+        const keep = newest.replace(/\.json$/, ".pre-shrink.json");
+        await fs.rename(path.join(OUT_DIR, newest), path.join(OUT_DIR, keep));
+        await fs.rename(path.join(OUT_DIR, `${newest}.counts.json`), path.join(OUT_DIR, `${keep}.counts.json`)).catch(() => {});
+        await alarm("ROW COUNT DROPPED", `${lost.join(", ")} — the previous copy is kept as ${keep}`);
+        shrank = true;
       }
     } catch {
       log(`could not read ${newest} to compare — writing anyway`);
@@ -131,7 +192,7 @@ async function main() {
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const out = path.join(OUT_DIR, `ranklens-hosted.${stamp}.json`);
   const tmp = `${out}.${crypto.randomUUID()}.tmp`;
-  await fs.writeFile(tmp, json, "utf8");
+  await fs.writeFile(tmp, json, { mode: 0o600 }); // every client's data: owner-only
   await fs.rename(tmp, out);
   await fs.writeFile(`${out}.counts.json`, JSON.stringify({ sha, total, counts }, null, 2), "utf8");
   log(`wrote ${path.basename(out)}`);
@@ -144,7 +205,17 @@ async function main() {
     await fs.unlink(path.join(OUT_DIR, f)).catch(() => {});
     await fs.unlink(path.join(OUT_DIR, `${f}.counts.json`)).catch(() => {});
   }
+  // Pre-shrink copies are exempt from the rolling KEEP above, but not
+  // unbounded: every legitimate delete makes one, each a full copy of the vault.
+  const kept = (await fs.readdir(OUT_DIR)).filter((f) => /^ranklens-hosted\.[\dTZ-]+\.pre-shrink\.json$/.test(f)).sort();
+  for (const f of kept.slice(0, Math.max(0, kept.length - KEEP_PRE_SHRINK))) {
+    await fs.unlink(path.join(OUT_DIR, f)).catch(() => {});
+    await fs.unlink(path.join(OUT_DIR, `${f}.counts.json`)).catch(() => {});
+  }
   log(`ok — ${Math.min(all.length, KEEP)} copies held in ${OUT_DIR}`);
+  // Still exit 2 on a shrink: the alarm is the point, even though the pull
+  // itself succeeded and the larger copy is safe.
+  if (shrank) process.exit(2);
 }
 
 main().catch(async (e) => {

@@ -127,7 +127,7 @@ server.registerTool(
   {
     title: "Search keywords",
     description: "Find keywords matching a query in the latest snapshot, ranked by closeness (typo-tolerant).",
-    inputSchema: { query: z.string(), project: z.string().optional(), limit: z.number().optional() },
+    inputSchema: { query: z.string(), project: z.string().optional(), limit: z.number().int().min(1).max(5000).optional() },
   },
   async ({ query, project, limit = 25 }) => {
     const p = await resolveProject(project);
@@ -154,7 +154,7 @@ server.registerTool(
     inputSchema: {
       project: z.string().optional(),
       preset: z.enum(["quickwins", "lowctr", "zeroclick", "branded", "local", "all"]).optional(),
-      limit: z.number().optional(),
+      limit: z.number().int().min(1).max(5000).optional(),
     },
   },
   async ({ project, preset = "quickwins", limit = 25 }) => {
@@ -207,7 +207,7 @@ server.registerTool(
   {
     title: "Keywords for a page",
     description: "All keywords a page ranks for (real query×page data from a GSC API sync).",
-    inputSchema: { page: z.string(), project: z.string().optional(), limit: z.number().optional() },
+    inputSchema: { page: z.string(), project: z.string().optional(), limit: z.number().int().min(1).max(5000).optional() },
   },
   async ({ page, project, limit = 100 }) => {
     const p = await resolveProject(project);
@@ -382,7 +382,7 @@ server.registerTool(
       bucket: z.enum(["confirmed", "gsc-only", "crawler-unverified", "crawler-indexed", "crawler-not-indexed"]).optional(),
       tool: z.enum(["gsc", "ahrefs", "semrush"]).optional(),
       rel: z.enum(["dofollow", "nofollow", "ugc", "sponsored"]).optional(),
-      limit: z.number().optional(),
+      limit: z.number().int().min(1).max(5000).optional(),
     },
   },
   async ({ project, bucket, tool, rel, limit = 200 }) => {
@@ -419,7 +419,7 @@ server.registerTool(
     title: "Backlink gaps (force-index candidates)",
     description:
       "Links that crawlers found but Google likely can't see yet: bucket crawler-not-indexed (linking page verified not indexed) plus dofollow crawler-unverified (not in the GSC export, index status unknown). These are the force-index / follow-up candidates. Absence from GSC is not proof Google ignores a link — verify unverified ones before acting.",
-    inputSchema: { project: z.string().optional(), limit: z.number().optional() },
+    inputSchema: { project: z.string().optional(), limit: z.number().int().min(1).max(5000).optional() },
   },
   async ({ project, limit = 200 }) => {
     const p = await resolveProject(project);
@@ -452,7 +452,7 @@ server.registerTool(
     inputSchema: {
       project: z.string().optional(),
       bucket: z.enum(["confirmed", "gsc-only", "crawler-unverified", "crawler-indexed", "crawler-not-indexed"]).optional(),
-      limit: z.number().optional(),
+      limit: z.number().int().min(1).max(5000).optional(),
     },
   },
   async ({ project, bucket, limit = 200 }) => {
@@ -507,7 +507,7 @@ server.registerTool(
     description:
       "Completed work for a project, newest first, with the date it was done and what was observed after. " +
       "The dated record of interventions.",
-    inputSchema: { project: z.string().optional(), since: z.string().optional(), limit: z.number().optional() },
+    inputSchema: { project: z.string().optional(), since: z.string().optional(), limit: z.number().int().min(1).max(5000).optional() },
   },
   async ({ project, since, limit = 100 }) => {
     const p = await resolveProject(project);
@@ -568,7 +568,10 @@ server.registerTool(
   },
   async ({ month, playbook }) => {
     const projects = await loadProjects();
-    const books = projects[0]?.playbooks ?? [];
+    // An archived playbook is the app's "deleted" (it is archived, never
+    // removed, so the vault cannot resurrect it): it must not answer here as if
+    // it were still running.
+    const books = (projects[0]?.playbooks ?? []).filter((b) => !b.archivedAt);
     if (books.length === 0) return json({ error: "No playbooks found.", playbooks: [] });
     const book =
       (playbook && books.find((b) => b.id === playbook || b.name.toLowerCase().includes(playbook.toLowerCase()))) ||
@@ -581,7 +584,11 @@ server.registerTool(
     const target = month || [...months].sort().reverse()[0];
     if (!target) return json({ playbook: book.name, error: "This playbook has not been applied to any month yet." });
 
-    const steps = (book.steps ?? []).map((st) => ({ key: st.key, label: st.title || st.kind, kind: st.kind }));
+    // Retired steps are columns the operator removed; the app keeps them only so
+    // re-adding the same kind can revive its key.
+    const steps = (book.steps ?? [])
+      .filter((st) => !st.retired)
+      .map((st) => ({ key: st.key, label: st.title || st.kind, kind: st.kind }));
     const rows = [];
     const outstanding = Object.fromEntries(steps.map((st) => [st.label, 0]));
     for (const p of projects) {

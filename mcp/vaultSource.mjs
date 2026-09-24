@@ -120,9 +120,12 @@ function splitByProject(snapshot) {
   }
 
   for (const [table, key] of Object.entries(KEEP)) {
+    // Every bucket gets every array, even for a table the vault does not have
+    // yet: the tools read p.snapshots.length and friends unguarded, so a
+    // missing key was a TypeError on every call instead of an empty answer.
+    for (const bucket of out.values()) bucket[key] = [];
     const rows = snapshot[table];
     if (!Array.isArray(rows)) continue;
-    for (const bucket of out.values()) bucket[key] = [];
     for (const r of rows) {
       const b = out.get(r.projectId);
       if (b) b[key].push(r);
