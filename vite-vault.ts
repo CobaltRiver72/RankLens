@@ -44,6 +44,15 @@ export function vaultPlugin(): Plugin {
       server.middlewares.use((req, res, next) => {
         const url = req.url || "";
         if (!url.startsWith("/__vault/")) return next();
+        // The dev vault has no password, so the browser's own fetch metadata is
+        // the only thing between it and every other site open in the same
+        // browser. A cross-site `fetch(..., {method:"POST", mode:"no-cors"})`
+        // is a "simple" request — no preflight, so no CORS check ever runs —
+        // and it reached /__vault/backups/restore, which overwrites the vault.
+        const site = req.headers["sec-fetch-site"];
+        if (site && site !== "same-origin" && site !== "none") {
+          return vault.sendJson(res, 403, { ok: false, code: "cross-site" });
+        }
         void vault.handle(req, res, url).catch((e) =>
           vault.sendJson(res, 500, { ok: false, error: String((e as Error)?.message || e) }),
         );

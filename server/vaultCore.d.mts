@@ -16,11 +16,14 @@ export interface VaultRouteOptions {
   sentinelGate?: boolean;
   readOnly?: () => boolean;
   maxPutBytes?: number;
+  maxInflatedBytes?: number;
 }
 
 export interface VaultRoutes {
   handle(req: IncomingMessage, res: ServerResponse, url: string): Promise<void>;
   sweepTmp(): Promise<void>;
+  /** Write a backup when none is newer than maxAgeMs and the vault changed since; true when one was written. */
+  checkpoint(maxAgeMs?: number): Promise<boolean>;
   sendJson(res: ServerResponse, code: number, obj: unknown): void;
   paths: { dataDir: string; file: string; backupsDir: string };
 }

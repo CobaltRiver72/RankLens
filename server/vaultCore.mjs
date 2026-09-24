@@ -29,10 +29,20 @@ import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 
 const gzip = promisify(zlib.gzip);
+const gunzip = promisify(zlib.gunzip);
 
 const BACKUP_MIN_INTERVAL_MS = 5 * 60 * 1000; // at most one routine snapshot every 5 minutes...
 const BACKUP_KEEP_RECENT = 30; // ...but always keep the most recent 30 regardless of age
 const BACKUP_KEEP_DAILY_DAYS = 90; // and one per calendar day beyond that, for 90 days
+// Tagged (pre-shrink / pre-restore) checkpoints used to be kept forever, by
+// count AND by bytes. Every ordinary delete is a shrink of some table, so a
+// cleanup session of fifty single deletes wrote fifty of them — each a full
+// copy of the vault — and nothing could ever remove one: the disk fills, and
+// on this host a full disk is a failed save. They are still the most
+// protected files here, just no longer unbounded.
+const BACKUP_KEEP_TAGGED = 40; // the most recent tagged checkpoints, whatever their age
+const BACKUP_KEEP_TAGGED_DAYS = 30; // plus every tagged one younger than this
+const BACKUP_KEEP_TAGGED_UNDER_PRESSURE = 10; // the byte ceiling never evicts these newest ones
 // Stamp format matches new Date().toISOString().replace(/[:.]/g, "-") exactly,
 // e.g. 2026-08-11T14-48-00-123Z — so date-reconstruction in pruneBackups()
 // never has to guess where the timestamp ends and an optional tag begins.
@@ -59,6 +69,24 @@ const BACKUPS_MAX_BYTES = 5 * 1024 * 1024 * 1024;
  * each of those checks hangs off.
  */
 export const SHRINK_GUARDED_TABLES = ["linkVendor", "domainMetricsResult", "domainEntity"];
+
+/**
+ * Tables a browser keeps to itself and never uploads (see UNSYNCED_TABLES in
+ * src/lib/vault.ts): per-browser UI state, run checkpoints, the local rank
+ * history, and the sync log. A vault file that ever held one — an older
+ * client once uploaded some of these — must not make every later save look
+ * like a writer that "does not know the table", or no save could ever land.
+ */
+const LOCAL_ONLY_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFact", "vaultLog"]);
+
+/**
+ * Top-level keys that are sync bookkeeping, not tables — today only
+ * "~tombstones", the deletes every device must apply. Its size falls whenever
+ * expired tombstones are pruned, which is not a lost row and must not trigger
+ * a pre-shrink backup or count toward a "big drop".
+ */
+const isBookkeeping = (key) => key.startsWith("~");
+const countsRows = (key) => !isBookkeeping(key) && !LOCAL_ONLY_TABLES.has(key);
 
 /**
  * Per-table row counts of a whole snapshot, WITHOUT parsing it. Returns null
@@ -215,7 +243,8 @@ export function countsOf(data) {
  *                                          wiped disk fails loudly instead of
  *                                          accepting an empty seed
  * @param {() => boolean} [opts.readOnly]   503 every write while true
- * @param {number}  [opts.maxPutBytes]      hard cap; socket destroyed above it
+ * @param {number}  [opts.maxPutBytes]      hard cap on the bytes RECEIVED; socket destroyed above it
+ * @param {number}  [opts.maxInflatedBytes] hard cap on the bytes a gzipped body INFLATES to
  */
 export function createVaultRoutes(opts) {
   const dataDir = opts.dataDir;
@@ -230,6 +259,12 @@ export function createVaultRoutes(opts) {
   const sentinelGate = !!opts.sentinelGate;
   const isReadOnly = opts.readOnly || (() => false);
   const maxPutBytes = opts.maxPutBytes ?? Infinity;
+  // maxPutBytes bounds what arrives, and every browser save arrives gzipped —
+  // so on its own it bounded nothing that mattered. A few MB of gzipped zeroes
+  // inflates to tens of GB of tmp file on the vault's own disk, and then the
+  // readFile below tries to hold it. The inflated size needs its own ceiling.
+  const maxInflatedBytes =
+    opts.maxInflatedBytes ?? (Number.isFinite(maxPutBytes) ? Math.max(1024 ** 3, maxPutBytes * 16) : Infinity);
 
   // Per-write, not module-level: two PUTs (or a PUT racing a restore) landing
   // close together must never share one tmp path. A shared path meant the
@@ -239,7 +274,43 @@ export function createVaultRoutes(opts) {
     return path.join(dir, `.${base}.${crypto.randomUUID()}.tmp`);
   }
 
+  /**
+   * ONE writer at a time: PUT, restore and the daily checkpoint.
+   *
+   * The precondition used to be checked BEFORE the body was streamed, which on
+   * a 25 MB upload is seconds. Two tabs saving on the same base both passed it,
+   * both streamed, and both published — the second silently replacing the
+   * first, which is precisely the concurrent-writer wipe the precondition
+   * exists to stop. Everything from "is the base still current" to "renamed
+   * into place" now happens inside this lock, so it is one step as far as any
+   * other writer can tell.
+   */
+  let writeChain = Promise.resolve();
+  function withWriteLock(fn) {
+    const run = writeChain.then(fn, fn);
+    writeChain = run.catch(() => {});
+    return run;
+  }
+
+  /**
+   * null when a write on this request's base may proceed, else the refusal.
+   *
+   * A base that is not a finite number is STALE, not absent: Math.abs(NaN - x)
+   * > 1 is false, so "X-Vault-Base-Mtime: abc" used to pass as current.
+   */
+  function preconditionFailure(req, live) {
+    if (!requirePrecondition || live === null) return null;
+    const base = req.headers["x-vault-base-mtime"];
+    if (base === undefined) return { status: 428, body: { ok: false, code: "precondition-required", mtimeMs: live } };
+    const b = Number(base);
+    if (!Number.isFinite(b) || Math.abs(b - live) > 1) {
+      return { status: 412, body: { ok: false, code: "stale-base", mtimeMs: live } };
+    }
+    return null;
+  }
+
   let lastBackupAt = 0;
+  let lastPreShrinkAt = 0;
 
   async function mtime() {
     try {
@@ -316,33 +387,49 @@ export function createVaultRoutes(opts) {
    */
   function shrunkTables(prev, next) {
     if (!prev || !next) return [];
-    const names = new Set([...Object.keys(prev), ...Object.keys(next)]);
+    const names = new Set([...Object.keys(prev), ...Object.keys(next)].filter(countsRows));
     const out = [];
     for (const t of names) {
       const a = prev[t] ?? 0;
       const b = next[t] ?? 0;
-      if (b < a) out.push(`${t} ${a}→${b}`);
+      if (b < a) out.push({ table: t, from: a, to: b });
     }
-    return out.sort();
+    return out.sort((x, y) => x.table.localeCompare(y.table));
   }
 
-  /** Write one immutable timestamped snapshot into backups/ and prune old ones. */
-  async function writeBackup(data, tag) {
+  /**
+   * Write one immutable timestamped snapshot into backups/ and prune old ones.
+   *
+   * `source` is the bytes, or `{ path }` to a file holding them — the outgoing
+   * vault is snapshotted from disk now, streamed through gzip, rather than
+   * read whole into memory first. `counts` saves a second pass over the data
+   * when the caller already has them.
+   */
+  async function writeBackup(source, tag, counts) {
     await fs.mkdir(backupsDir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     const name = `ranklens-vault.${stamp}${tag ? `.${tag}` : ""}.json${gzipBackups ? ".gz" : ""}`;
     const backupTmp = tmpPath(backupsDir, "backup");
-    if (gzipBackups) {
-      await fs.writeFile(backupTmp, await gzip(data)); // async: off the event loop for 184 MB
-    } else {
-      await fs.writeFile(backupTmp, data);
+    const fromFile = source && typeof source === "object" && !Buffer.isBuffer(source) && typeof source.path === "string";
+    try {
+      if (fromFile) {
+        if (gzipBackups) await pipeline(createReadStream(source.path), zlib.createGzip(), createWriteStream(backupTmp));
+        else await fs.copyFile(source.path, backupTmp);
+      } else if (gzipBackups) {
+        await fs.writeFile(backupTmp, await gzip(source)); // async: off the event loop for 184 MB
+      } else {
+        await fs.writeFile(backupTmp, source);
+      }
+      await fs.rename(backupTmp, path.join(backupsDir, name));
+    } catch (e) {
+      await fs.unlink(backupTmp).catch(() => {});
+      throw e;
     }
-    await fs.rename(backupTmp, path.join(backupsDir, name));
     // A counts sidecar beside each backup, so "did we lose rows" is answerable
     // without parsing 23 MB back out of it.
-    const counts = countsOf(data);
-    if (counts) {
-      await fs.writeFile(path.join(backupsDir, `${name}.counts.json`), JSON.stringify(counts), "utf8").catch(() => {});
+    const c = counts ?? (fromFile ? null : countsOf(source));
+    if (c) {
+      await fs.writeFile(path.join(backupsDir, `${name}.counts.json`), JSON.stringify(c), "utf8").catch(() => {});
     }
     await pruneBackups();
   }
@@ -350,38 +437,48 @@ export function createVaultRoutes(opts) {
   /**
    * Best-effort — a backup hiccup must never block or fail the actual save.
    *
-   * `previous` is the content that's about to be (or was just) overwritten
-   * — null on the very first write, when there's nothing to snapshot yet.
-   * `next` is the payload being published. Shrink detection compares the
-   * two directly: by the time this runs, `file` on disk already holds
-   * `next` (the rename happens first), so the ONLY way to capture the
-   * actual last-known-good state — the larger content that just got replaced
-   * — is to snapshot `previous`, not `next`. Backing up `next` under
-   * a ".pre-shrink" name would just be re-saving the same shrunk data that
+   * `outgoingPath` is a hard link (or copy) of the content that was just
+   * overwritten — null on the very first write, when there's nothing to
+   * snapshot yet — and `prevCounts` its row counts. `next` is the payload
+   * being published. By the time this runs, `file` on disk already holds
+   * `next` (the rename happens first), so the ONLY way to capture the actual
+   * last-known-good state — the larger content that just got replaced — is to
+   * snapshot the outgoing copy, not `next`. Backing up `next` under a
+   * ".pre-shrink" name would just be re-saving the same shrunk data that
    * caused the alarm.
+   *
+   * The outgoing content is no longer read into memory on every save to find
+   * this out: its counts come from the sidecar, and its bytes are only touched
+   * when a shrink actually needs them — that was a second full 184 MB copy
+   * resident on a heap that has already died of exactly this once.
    */
-  async function maybeBackup(previous, next, nextCountsHint) {
+  async function maybeBackup(outgoingPath, prevCounts, next, nextCountsHint) {
     try {
-      const sidecar = await readSidecar();
-      const prevCounts = previous !== null ? countsOf(previous) : (sidecar?.tables ?? null);
       const nextCounts = nextCountsHint ?? countsOf(next);
       const shrank = shrunkTables(prevCounts, nextCounts);
+      const guardedShrank = shrank.some((s) => SHRINK_GUARDED_TABLES.includes(s.table));
+      const now = Date.now();
 
       if (shrank.length > 0) {
         // Named, not just counted: "which table lost rows" is the first thing
         // anyone needs when this fires, and it is the only place the answer
         // exists at the moment it happens.
-        console.warn(`[vault] row-count shrink detected — ${shrank.join(", ")}; snapshotting the outgoing state first`);
+        console.warn(
+          `[vault] row-count shrink detected — ${shrank.map((s) => `${s.table} ${s.from}→${s.to}`).join(", ")}; snapshotting the outgoing state first`,
+        );
       }
-      if (shrank.length > 0 && previous !== null) {
-        // The outgoing, larger, still-good content — snapshotted before it's gone for good.
-        await writeBackup(previous, "pre-shrink");
+      // Always for a guarded table. For the others, at most one per interval:
+      // an ordinary delete-by-delete cleanup otherwise wrote two full copies of
+      // the vault per click, and the first one of a burst already holds the
+      // state from before all of it.
+      if (shrank.length > 0 && outgoingPath && (guardedShrank || now - lastPreShrinkAt >= BACKUP_MIN_INTERVAL_MS)) {
+        lastPreShrinkAt = now;
+        await writeBackup({ path: outgoingPath }, "pre-shrink", prevCounts);
       }
 
-      const now = Date.now();
-      if (shrank.length > 0 || now - lastBackupAt >= BACKUP_MIN_INTERVAL_MS) {
+      if (guardedShrank || now - lastBackupAt >= BACKUP_MIN_INTERVAL_MS) {
         lastBackupAt = now;
-        await writeBackup(next);
+        await writeBackup(next, undefined, nextCounts);
       }
       if (nextCounts) await writeSidecar((await mtime()) ?? 0, nextCounts);
     } catch {
@@ -403,19 +500,21 @@ export function createVaultRoutes(opts) {
       await fs.unlink(path.join(backupsDir, `${name}.counts.json`)).catch(() => {});
     };
 
-    if (entries.length > BACKUP_KEEP_RECENT) {
+    const stampMs = (name) => {
+      const stamp = BACKUP_NAME_RE.exec(name)?.[1]; // e.g. 2026-08-11T14-48-00-123Z
+      const isoish = stamp?.replace(/^(.{10})T(\d\d)-(\d\d)-(\d\d)-(\d\d\d)Z$/, "$1T$2:$3:$4.$5Z");
+      return isoish ? Date.parse(isoish) : NaN;
+    };
+    const isTagged = (name) => !!BACKUP_NAME_RE.exec(name)?.[2];
+
+    const untagged = entries.filter((n) => !isTagged(n));
+    if (untagged.length > BACKUP_KEEP_RECENT) {
       const cutoff = Date.now() - BACKUP_KEEP_DAILY_DAYS * 24 * 60 * 60 * 1000;
       const seenDay = new Set();
-      const candidates = entries.slice(0, entries.length - BACKUP_KEEP_RECENT);
+      const candidates = untagged.slice(0, untagged.length - BACKUP_KEEP_RECENT);
       for (const name of candidates) {
-        const m = BACKUP_NAME_RE.exec(name);
-        const tag = m?.[2];
-        // Shrink/restore checkpoints are exactly the ones most worth keeping — never prune them.
-        if (tag === "pre-shrink" || tag === "pre-restore") continue;
-        const stamp = m?.[1]; // e.g. 2026-08-11T14-48-00-123Z
-        const day = stamp?.slice(0, 10);
-        const isoish = stamp?.replace(/^(.{10})T(\d\d)-(\d\d)-(\d\d)-(\d\d\d)Z$/, "$1T$2:$3:$4.$5Z");
-        const t = isoish ? Date.parse(isoish) : NaN;
+        const day = BACKUP_NAME_RE.exec(name)?.[1]?.slice(0, 10);
+        const t = stampMs(name);
         if (day && !Number.isNaN(t) && t >= cutoff) {
           if (seenDay.has(day)) {
             await unlink(name);
@@ -428,20 +527,40 @@ export function createVaultRoutes(opts) {
       }
     }
 
-    // Byte ceiling, evicting oldest UNTAGGED first. Retention above is
+    // Shrink/restore checkpoints are the ones most worth keeping, so they get
+    // the most generous rule — but a rule. The newest BACKUP_KEEP_TAGGED always
+    // stay, and so does anything younger than BACKUP_KEEP_TAGGED_DAYS.
+    const tagged = entries.filter(isTagged);
+    if (tagged.length > BACKUP_KEEP_TAGGED) {
+      const cutoff = Date.now() - BACKUP_KEEP_TAGGED_DAYS * 24 * 60 * 60 * 1000;
+      for (const name of tagged.slice(0, tagged.length - BACKUP_KEEP_TAGGED)) {
+        const t = stampMs(name);
+        if (!Number.isNaN(t) && t < cutoff) await unlink(name);
+      }
+    }
+
+    // Byte ceiling, evicting oldest UNTAGGED first, then — only if that was not
+    // enough — the oldest tagged beyond the newest few. Retention above is
     // count-and-age based, which says nothing about disk — and on a hosting
     // plan a full disk is a failed write, i.e. a lost save.
     try {
-      let names = (await fs.readdir(backupsDir)).filter((f) => BACKUP_NAME_RE.test(f));
+      const names = (await fs.readdir(backupsDir)).filter((f) => BACKUP_NAME_RE.test(f)).sort();
       const stats = [];
       for (const name of names) {
         const st = await fs.stat(path.join(backupsDir, name)).catch(() => null);
-        if (st) stats.push({ name, bytes: st.size, tag: BACKUP_NAME_RE.exec(name)?.[2] });
+        if (st) stats.push({ name, bytes: st.size, tagged: isTagged(name) });
       }
       let total = stats.reduce((a, s) => a + s.bytes, 0);
       if (total <= BACKUPS_MAX_BYTES) return;
-      for (const s of stats.filter((x) => !x.tag).sort((a, b) => a.name.localeCompare(b.name))) {
+      for (const s of stats.filter((x) => !x.tagged)) {
         if (total <= BACKUPS_MAX_BYTES) break;
+        await unlink(s.name);
+        total -= s.bytes;
+      }
+      const taggedStats = stats.filter((x) => x.tagged);
+      for (const s of taggedStats.slice(0, Math.max(0, taggedStats.length - BACKUP_KEEP_TAGGED_UNDER_PRESSURE))) {
+        if (total <= BACKUPS_MAX_BYTES) break;
+        console.warn(`[vault] backups over ${BACKUPS_MAX_BYTES} bytes — evicting old checkpoint ${s.name}`);
         await unlink(s.name);
         total -= s.bytes;
       }
@@ -467,8 +586,9 @@ export function createVaultRoutes(opts) {
   async function streamBodyToTmp(req, dir) {
     await fs.mkdir(dir, { recursive: true });
     const tmp = tmpPath(dir, "ranklens-vault");
+    const { Transform } = await import("node:stream");
     let bytes = 0;
-    const cap = new (await import("node:stream")).Transform({
+    const cap = new Transform({
       transform(chunk, _enc, cb) {
         bytes += chunk.length;
         if (bytes > maxPutBytes) {
@@ -478,8 +598,21 @@ export function createVaultRoutes(opts) {
         cb(null, chunk);
       },
     });
+    let inflated = 0;
+    const inflatedCap = new Transform({
+      transform(chunk, _enc, cb) {
+        inflated += chunk.length;
+        if (inflated > maxInflatedBytes) {
+          cb(new Error(`vault: body inflates past ${maxInflatedBytes} bytes`));
+          return;
+        }
+        cb(null, chunk);
+      },
+    });
     const gz = (req.headers["content-encoding"] || "").toLowerCase().includes("gzip");
-    const stages = gz ? [req, cap, zlib.createGunzip(), createWriteStream(tmp)] : [req, cap, createWriteStream(tmp)];
+    const stages = gz
+      ? [req, cap, zlib.createGunzip(), inflatedCap, createWriteStream(tmp)]
+      : [req, cap, createWriteStream(tmp)];
     try {
       await pipeline(...stages);
     } catch (e) {
@@ -525,16 +658,79 @@ export function createVaultRoutes(opts) {
 
   // --- the write path, shared by PUT and restore ---------------------------
 
-  async function publish(data, nextCounts) {
+  /**
+   * Swap `data` in as the live vault. Caller holds the write lock.
+   *
+   * `stagedPath`, when given, is a file in dataDir already holding exactly
+   * `data`; it is renamed into place instead of writing the same bytes again.
+   */
+  async function publish(data, nextCounts, { stagedPath = null, prevCounts: prevCountsHint } = {}) {
     await fs.mkdir(dataDir, { recursive: true });
-    // Read what's live BEFORE it's overwritten — this is the only way
-    // maybeBackup() can snapshot the actual outgoing state on a shrink.
-    const previous = await fs.readFile(file).catch(() => null);
-    const tmp = tmpPath(dataDir, "ranklens-vault"); // unique per write — no shared-path rename race
-    await fs.writeFile(tmp, data);
-    await fs.rename(tmp, file); // atomic swap
-    await maybeBackup(previous, data, nextCounts);
+    // Keep the outgoing state reachable BEFORE it is overwritten — the only
+    // way maybeBackup() can snapshot it on a shrink. A hard link costs nothing
+    // and never reads a byte; a copy is the fallback on a filesystem without
+    // links.
+    let outgoing = null;
+    const liveBefore = await mtime();
+    if (liveBefore !== null) {
+      const hold = tmpPath(dataDir, "outgoing");
+      outgoing = await fs
+        .link(file, hold)
+        .then(() => hold)
+        .catch(() =>
+          fs
+            .copyFile(file, hold)
+            .then(() => hold)
+            .catch(() => null),
+        );
+    }
+    try {
+      const prevCounts =
+        prevCountsHint !== undefined
+          ? prevCountsHint
+          : liveBefore !== null
+            ? await liveCounts()
+            : ((await readSidecar())?.tables ?? null);
+      if (stagedPath) {
+        await fs.rename(stagedPath, file); // atomic swap
+      } else {
+        const tmp = tmpPath(dataDir, "ranklens-vault"); // unique per write — no shared-path rename race
+        await fs.writeFile(tmp, data);
+        await fs.rename(tmp, file); // atomic swap
+      }
+      await maybeBackup(outgoing, prevCounts, data, nextCounts);
+    } finally {
+      if (outgoing) await fs.unlink(outgoing).catch(() => {});
+    }
     return mtime();
+  }
+
+  /**
+   * One checkpoint a day even when nothing else takes one — a quiet day still
+   * leaves a restore point, and a restart-happy host that never let a 24-hour
+   * setInterval fire still gets its daily copy. Streams from disk; the vault is
+   * never read into memory for this. Returns true when one was written.
+   */
+  async function checkpoint(maxAgeMs = 24 * 60 * 60 * 1000) {
+    const live = await mtime();
+    if (live === null) return false;
+    let newest = 0;
+    try {
+      for (const f of await fs.readdir(backupsDir)) {
+        if (!BACKUP_NAME_RE.test(f)) continue;
+        const st = await fs.stat(path.join(backupsDir, f)).catch(() => null);
+        if (st && st.mtimeMs > newest) newest = st.mtimeMs;
+      }
+    } catch {
+      /* no backups yet */
+    }
+    // Nothing written since the newest backup: it already holds this state.
+    if (newest >= live || Date.now() - newest < maxAgeMs) return false;
+    return withWriteLock(async () => {
+      if ((await mtime()) === null) return false;
+      await writeBackup({ path: file }, undefined, await liveCounts());
+      return true;
+    });
   }
 
   async function handle(req, res, url) {
@@ -559,82 +755,140 @@ export function createVaultRoutes(opts) {
     }
 
     if (method === "GET" && url.startsWith("/__vault/snapshot")) {
-      const m = await mtime();
-      if (m === null) return sendJson(res, 404, { ok: false, exists: false });
-      res.statusCode = 200;
-      res.setHeader("Content-Type", "application/json");
-      res.setHeader("Cache-Control", "no-store");
-      // Embed the stored data object verbatim (avoids parse+stringify of MBs),
-      // now streamed and optionally gzipped. fetch() decodes Content-Encoding
-      // transparently, so the client read path is unchanged.
-      const wantsGzip = (req.headers["accept-encoding"] || "").toLowerCase().includes("gzip");
-      const st = await fs.stat(file);
-      const prefix = `{"ok":true,"mtimeMs":${m},"data":`;
-      const suffix = `}`;
-      if (st.size === 0) {
-        if (wantsGzip) res.setHeader("Content-Encoding", "gzip");
-        const flat = `${prefix}{}${suffix}`;
-        return void res.end(wantsGzip ? zlib.gzipSync(Buffer.from(flat, "utf8")) : flat);
+      // Open FIRST, then stat the open file. Stat-then-open let a save land
+      // between the two: the body was the new content under the old mtime, so
+      // the client's next save carried a base that no longer matched what it
+      // held. One handle means the mtime is the mtime of these exact bytes.
+      let fh;
+      try {
+        fh = await fs.open(file, "r");
+      } catch {
+        return sendJson(res, 404, { ok: false, exists: false });
       }
-      // Buffer mode throughout, and the prefix/suffix written directly to the
-      // sink rather than yielded from an async generator.
-      //
-      // The generator version fed an OBJECT-MODE stream of utf8 strings into
-      // createGzip(), and at 152 MB that silently truncated the response at
-      // ~10 MB — the uncompressed path through the same generator was fine, so
-      // it presented as "large snapshots are corrupt only in browsers", since
-      // browsers always send Accept-Encoding: gzip. A truncated snapshot fails
-      // JSON.parse client-side, so no partial data was ever written, but every
-      // hydrate failed and each browser kept pushing its own copy — which looks
-      // exactly like the app inventing different numbers on different days.
-      if (wantsGzip) {
-        res.setHeader("Content-Encoding", "gzip");
-        const gz = zlib.createGzip();
-        const toClient = pipeline(gz, res);
-        // Given a handler the moment it exists, not only at the await below.
-        // The read-and-gzip step between the two throws whenever a browser
-        // abandons a large download, and that skips the await — leaving this
-        // promise rejected with nobody listening, which Node answers by
-        // terminating the process. One cancelled snapshot download therefore
-        // took down the entire app: every route 503s, including the job polls
-        // holding results Ahrefs has already been paid for.
-        toClient.catch(() => {});
-        gz.write(prefix);
-        await pipeline(createReadStream(file), gz, { end: false });
-        gz.end(suffix);
-        return void (await toClient);
+      let handedOff = false;
+      try {
+        const st = await fh.stat();
+        const m = st.mtimeMs;
+        res.statusCode = 200;
+        res.setHeader("Content-Type", "application/json");
+        res.setHeader("Cache-Control", "no-store");
+        // Embed the stored data object verbatim (avoids parse+stringify of MBs),
+        // now streamed and optionally gzipped. fetch() decodes Content-Encoding
+        // transparently, so the client read path is unchanged.
+        const wantsGzip = (req.headers["accept-encoding"] || "").toLowerCase().includes("gzip");
+        const prefix = `{"ok":true,"mtimeMs":${m},"data":`;
+        const suffix = `}`;
+        if (st.size === 0) {
+          if (wantsGzip) res.setHeader("Content-Encoding", "gzip");
+          const flat = `${prefix}{}${suffix}`;
+          return void res.end(wantsGzip ? zlib.gzipSync(Buffer.from(flat, "utf8")) : flat);
+        }
+        const source = fh.createReadStream(); // closes the handle itself when done
+        handedOff = true;
+        return void (await streamSnapshot(res, source, prefix, suffix, wantsGzip));
+      } finally {
+        if (!handedOff) await fh.close().catch(() => {});
       }
-      res.write(prefix);
-      await pipeline(createReadStream(file), res, { end: false });
-      return void res.end(suffix);
     }
 
     if (method === "PUT" && url.startsWith("/__vault/snapshot")) {
-      // GATE 1 — read-only. The migration-window shield.
-      if (isReadOnly()) return sendJson(res, 503, { ok: false, code: "readonly" });
+      return putSnapshot(req, res);
+    }
 
-      const live = await mtime();
-
-      // GATE 2 — precondition. Closes the concurrent-writer wipe AND the
-      // seed-over-real-data hole: initVault()'s seed branch sends no
-      // precondition, so it can only ever create a vault that does not exist.
-      if (requirePrecondition && live !== null) {
-        const base = req.headers["x-vault-base-mtime"];
-        if (base === undefined) return sendJson(res, 428, { ok: false, code: "precondition-required", mtimeMs: live });
-        if (Math.abs(Number(base) - live) > 1) {
-          return sendJson(res, 412, { ok: false, code: "stale-base", mtimeMs: live });
-        }
+    if (method === "GET" && url.startsWith("/__vault/backups") && !url.includes("/restore")) {
+      let names = [];
+      try {
+        names = (await fs.readdir(backupsDir)).filter((f) => BACKUP_NAME_RE.test(f));
+      } catch {
+        // no backups directory yet
       }
+      // A file pruned between readdir and stat is dropped, not a 500 for the
+      // whole listing.
+      const withStats = (
+        await Promise.all(
+          names.map(async (name) => {
+            const st = await fs.stat(path.join(backupsDir, name)).catch(() => null);
+            if (!st) return null;
+            const counts = await fs
+              .readFile(path.join(backupsDir, `${name}.counts.json`), "utf8")
+              .then((s) => JSON.parse(s))
+              .catch(() => null);
+            return { name, mtimeMs: st.mtimeMs, bytes: st.size, counts };
+          }),
+        )
+      ).filter(Boolean);
+      withStats.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      return sendJson(res, 200, { ok: true, backups: withStats });
+    }
 
-      // The body is EITHER the bare snapshot object (when the client sends
-      // per-table counts in a header — the streaming path, no parse at all) or
-      // the legacy {data,counts} envelope. Distinguished by the header, never
-      // guessed: a body-shape sniff would have to parse 24 MB to find out.
-      const countsHeader = req.headers["x-vault-counts"];
-      let payload = null;
-      let nextCounts = null;
-      let stagedTmp = null;
+    if (method === "POST" && url.startsWith("/__vault/backups/restore")) {
+      return restoreBackup(req, res);
+    }
 
+    return sendJson(res, 404, { ok: false, error: "unknown vault route" });
+  }
+
+  /**
+   * Stream `{"ok":true,"mtimeMs":…,"data":` + the stored bytes + `}`.
+   *
+   * Buffer mode throughout, and the prefix/suffix written directly to the sink
+   * rather than yielded from an async generator.
+   *
+   * The generator version fed an OBJECT-MODE stream of utf8 strings into
+   * createGzip(), and at 152 MB that silently truncated the response at ~10 MB
+   * — the uncompressed path through the same generator was fine, so it
+   * presented as "large snapshots are corrupt only in browsers", since browsers
+   * always send Accept-Encoding: gzip. A truncated snapshot fails JSON.parse
+   * client-side, so no partial data was ever written, but every hydrate failed
+   * and each browser kept pushing its own copy — which looks exactly like the
+   * app inventing different numbers on different days.
+   */
+  async function streamSnapshot(res, source, prefix, suffix, wantsGzip) {
+    if (wantsGzip) {
+      res.setHeader("Content-Encoding", "gzip");
+      const gz = zlib.createGzip();
+      const toClient = pipeline(gz, res);
+      // Given a handler the moment it exists, not only at the await below.
+      // The read-and-gzip step between the two throws whenever a browser
+      // abandons a large download, and that skips the await — leaving this
+      // promise rejected with nobody listening, which Node answers by
+      // terminating the process. One cancelled snapshot download therefore
+      // took down the entire app: every route 503s, including the job polls
+      // holding results Ahrefs has already been paid for.
+      toClient.catch(() => {});
+      gz.write(prefix);
+      await pipeline(source, gz, { end: false });
+      gz.end(suffix);
+      return void (await toClient);
+    }
+    res.write(prefix);
+    await pipeline(source, res, { end: false });
+    res.end(suffix);
+  }
+
+  async function putSnapshot(req, res) {
+    // GATE 1 — read-only. The migration-window shield.
+    if (isReadOnly()) return sendJson(res, 503, { ok: false, code: "readonly" });
+
+    // GATE 2 — precondition. Closes the concurrent-writer wipe AND the
+    // seed-over-real-data hole: initVault()'s seed branch sends no
+    // precondition, so it can only ever create a vault that does not exist.
+    //
+    // Checked here only to refuse EARLY, before accepting an upload that would
+    // be thrown away. The binding check is the second one, inside the lock.
+    const early = preconditionFailure(req, await mtime());
+    if (early) return sendJson(res, early.status, early.body);
+
+    // The body is EITHER the bare snapshot object (when the client sends
+    // per-table counts in a header — the streaming path, no parse at all) or
+    // the legacy {data,counts} envelope. Distinguished by the header, never
+    // guessed: a body-shape sniff would have to parse 24 MB to find out.
+    const countsHeader = req.headers["x-vault-counts"];
+    let payload = null;
+    let nextCounts = null;
+    let stagedTmp = null;
+
+    try {
       try {
         const staged = await streamBodyToTmp(req, dataDir);
         stagedTmp = staged.tmp;
@@ -647,10 +901,9 @@ export function createVaultRoutes(opts) {
         }
         payload = await fs.readFile(stagedTmp); // a Buffer: off-heap, and never widened to UTF-16
       } catch (e) {
-        if (stagedTmp) await fs.unlink(stagedTmp).catch(() => {});
+        console.warn(`[vault] refused an upload: ${e?.message || e}`);
         return sendJson(res, 413, { ok: false, code: "too-large", error: String(e?.message || e) });
       }
-      await fs.unlink(stagedTmp).catch(() => {});
 
       if (countsHeader === undefined) {
         // Legacy envelope. Kept so a client older than this server still saves.
@@ -667,13 +920,16 @@ export function createVaultRoutes(opts) {
         }
         payload = JSON.stringify(parsed.data);
         nextCounts = countsOf(payload);
+        // The staged bytes are the envelope, not the snapshot — never publish them.
+        await fs.unlink(stagedTmp).catch(() => {});
+        stagedTmp = null;
       }
 
       // GATE 3 — shape, for the streaming path too: top level must be a plain
       // object of arrays, and any counts header must match the payload.
       const actual = countsOf(payload);
       if (!actual) return sendJson(res, 400, { ok: false, code: "unparseable" });
-      if (nextCounts) {
+      if (nextCounts && typeof nextCounts === "object") {
         for (const [t, n] of Object.entries(nextCounts)) {
           if (actual[t] !== n) {
             return sendJson(res, 400, { ok: false, code: "counts-mismatch", table: t, claimed: n, actual: actual[t] });
@@ -682,91 +938,118 @@ export function createVaultRoutes(opts) {
       }
       nextCounts = actual;
 
-      // GATE 4 — shrink refusal. Only the three unambiguous catastrophes; an
-      // ordinary delete must still be able to persist, or the client's retry
-      // loop spins forever and (per vault.ts) that browser also stops
-      // hydrating.
-      if (refuseShrink && req.headers["x-vault-allow-shrink"] !== "1") {
-        const prev = await liveCounts();
-        if (prev) {
-          const wiped = SHRINK_GUARDED_TABLES.filter((t) => (prev[t] ?? 0) > 0 && (actual[t] ?? 0) === 0);
-          const missing = SHRINK_GUARDED_TABLES.filter((t) => (prev[t] ?? 0) > 0 && actual[t] === undefined);
-          const prevTotal = Object.values(prev).reduce((a, b) => a + b, 0);
-          const nextTotal = Object.values(actual).reduce((a, b) => a + b, 0);
-          const bigDrop = prevTotal > 0 && nextTotal < prevTotal * 0.75;
-          if (wiped.length || missing.length || bigDrop) {
-            console.warn(
-              `[vault] REFUSED a shrinking write — wiped=[${wiped}] missing=[${missing}] total ${prevTotal}→${nextTotal}`,
-            );
-            return sendJson(res, 409, {
-              ok: false,
-              code: "shrink-refused",
-              wiped,
-              missing,
-              prevTotal,
-              nextTotal,
-              counts: actual,
-            });
+      return await withWriteLock(async () => {
+        // GATE 2, binding: the base must still be current NOW, with no other
+        // writer able to land between this check and the rename below.
+        const late = preconditionFailure(req, await mtime());
+        if (late) return sendJson(res, late.status, late.body);
+
+        // GATE 4 — shrink refusal. Only the three unambiguous catastrophes; an
+        // ordinary delete must still be able to persist, or the client's retry
+        // loop spins forever and (per vault.ts) that browser also stops
+        // hydrating.
+        let prev;
+        if (refuseShrink && req.headers["x-vault-allow-shrink"] !== "1") {
+          prev = await liveCounts();
+          // A table the payload does not carry AT ALL, while the live vault
+          // holds rows in it, is a writer that does not know the table exists:
+          // a tab still running the build from before a deploy added it. Its
+          // dump simply leaves the table out, and a 200 here would erase the
+          // table for every device. Only the three guarded tables used to be
+          // checked for this; any table can be the new one.
+          // "~tombstones" is NOT exempt here, deliberately: a writer that does
+          // not send it is a build that does not know about deletes, and its
+          // save would resurrect every row another device deleted.
+          const absent = prev
+            ? Object.keys(prev).filter((t) => !LOCAL_ONLY_TABLES.has(t) && prev[t] > 0 && actual[t] === undefined)
+            : [];
+          if (absent.length) {
+            console.warn(`[vault] REFUSED a write missing tables the vault has rows in: ${absent.join(", ")}`);
+            return sendJson(res, 409, { ok: false, code: "tables-missing", missing: absent.sort(), counts: actual });
+          }
+          if (prev) {
+            const wiped = SHRINK_GUARDED_TABLES.filter((t) => (prev[t] ?? 0) > 0 && (actual[t] ?? 0) === 0);
+            const missing = SHRINK_GUARDED_TABLES.filter((t) => (prev[t] ?? 0) > 0 && actual[t] === undefined);
+            const total = (c) => Object.entries(c).reduce((a, [t, n]) => a + (countsRows(t) ? n : 0), 0);
+            const prevTotal = total(prev);
+            const nextTotal = total(actual);
+            const bigDrop = prevTotal > 0 && nextTotal < prevTotal * 0.75;
+            if (wiped.length || missing.length || bigDrop) {
+              console.warn(
+                `[vault] REFUSED a shrinking write — wiped=[${wiped}] missing=[${missing}] total ${prevTotal}→${nextTotal}`,
+              );
+              return sendJson(res, 409, {
+                ok: false,
+                code: "shrink-refused",
+                wiped,
+                missing,
+                prevTotal,
+                nextTotal,
+                counts: actual,
+              });
+            }
           }
         }
-      }
 
-      const m = await publish(payload, nextCounts);
-      // Once a real snapshot exists the vault is no longer virgin.
-      await fs.unlink(virginSentinel).catch(() => {});
-      return sendJson(res, 200, { ok: true, mtimeMs: m });
+        const staged = stagedTmp;
+        stagedTmp = null; // publish owns it from here: renamed into place, not unlinked
+        const m = await publish(payload, nextCounts, { stagedPath: staged, prevCounts: prev });
+        // Once a real snapshot exists the vault is no longer virgin.
+        await fs.unlink(virginSentinel).catch(() => {});
+        return sendJson(res, 200, { ok: true, mtimeMs: m });
+      });
+    } finally {
+      if (stagedTmp) await fs.unlink(stagedTmp).catch(() => {});
     }
+  }
 
-    if (method === "GET" && url.startsWith("/__vault/backups") && !url.includes("/restore")) {
-      let names = [];
-      try {
-        names = (await fs.readdir(backupsDir)).filter((f) => BACKUP_NAME_RE.test(f));
-      } catch {
-        // no backups directory yet
-      }
-      const withStats = await Promise.all(
-        names.map(async (name) => {
-          const st = await fs.stat(path.join(backupsDir, name));
-          const counts = await fs
-            .readFile(path.join(backupsDir, `${name}.counts.json`), "utf8")
-            .then((s) => JSON.parse(s))
-            .catch(() => null);
-          return { name, mtimeMs: st.mtimeMs, bytes: st.size, counts };
-        }),
-      );
-      withStats.sort((a, b) => b.mtimeMs - a.mtimeMs);
-      return sendJson(res, 200, { ok: true, backups: withStats });
+  async function restoreBackup(req, res) {
+    if (isReadOnly()) return sendJson(res, 503, { ok: false, code: "readonly" });
+    // A body that is not JSON, or not an object, is the caller's mistake — a
+    // 400, not an exception bubbling up as a 500.
+    let name;
+    try {
+      const parsed = JSON.parse(await readSmallBody(req));
+      name = parsed && typeof parsed === "object" ? parsed.name : undefined;
+    } catch {
+      return sendJson(res, 400, { ok: false, error: "invalid request body" });
     }
+    if (typeof name !== "string" || !BACKUP_NAME_RE.test(name) || name.includes("/") || name.includes("..")) {
+      return sendJson(res, 400, { ok: false, error: "invalid backup name" });
+    }
+    const full = path.join(backupsDir, name);
+    let content;
+    try {
+      const raw = await fs.readFile(full);
+      // Async and capped: gunzipSync held the event loop for the whole inflate
+      // of a 184 MB vault, and an uncapped inflate has no ceiling at all.
+      content = name.endsWith(".gz") ? await gunzip(raw, { maxOutputLength: maxInflatedBytes }) : raw;
+    } catch (e) {
+      if (e?.code === "ENOENT") return sendJson(res, 404, { ok: false, error: "no such backup" });
+      return sendJson(res, 422, { ok: false, code: "backup-unreadable", error: String(e?.message || e) });
+    }
+    // A restore overwrites everything, so what it writes must at least be a
+    // well-formed snapshot. A truncated or corrupt backup used to be copied
+    // over the live vault unchecked.
+    const counts = countsOf(content);
+    if (!counts) return sendJson(res, 422, { ok: false, code: "backup-corrupt", error: "that backup is not a readable snapshot" });
 
-    if (method === "POST" && url.startsWith("/__vault/backups/restore")) {
-      if (isReadOnly()) return sendJson(res, 503, { ok: false, code: "readonly" });
-      const raw = await readSmallBody(req);
-      const { name } = JSON.parse(raw);
-      if (!name || !BACKUP_NAME_RE.test(name) || name.includes("/") || name.includes("..")) {
-        return sendJson(res, 400, { ok: false, error: "invalid backup name" });
-      }
-      const full = path.join(backupsDir, name);
-      const content = name.endsWith(".gz")
-        ? zlib.gunzipSync(await fs.readFile(full))
-        : await fs.readFile(full);
+    return withWriteLock(async () => {
       await fs.mkdir(dataDir, { recursive: true });
       // Snapshot whatever is live right before this explicit restore
       // overwrites it. Without this, restoring the wrong/older backup by
       // mistake discards the current state with no automatic undo point.
-      const previous = await fs.readFile(file).catch(() => null);
-      if (previous !== null) {
-        await writeBackup(previous, "pre-restore").catch(() => {});
+      if ((await mtime()) !== null) {
+        await writeBackup({ path: file }, "pre-restore", await liveCounts()).catch(() => {});
       }
       const tmp = tmpPath(dataDir, "ranklens-vault"); // unique per write — no shared-path rename race
       await fs.writeFile(tmp, content);
       await fs.rename(tmp, file);
-      const counts = countsOf(content);
-      if (counts) await writeSidecar((await mtime()) ?? 0, counts).catch(() => {});
+      await writeSidecar((await mtime()) ?? 0, counts).catch(() => {});
+      await fs.unlink(virginSentinel).catch(() => {});
       return sendJson(res, 200, { ok: true, mtimeMs: await mtime() });
-    }
-
-    return sendJson(res, 404, { ok: false, error: "unknown vault route" });
+    });
   }
 
-  return { handle, sweepTmp, sendJson, paths: { dataDir, file, backupsDir } };
+  return { handle, sweepTmp, sendJson, checkpoint, paths: { dataDir, file, backupsDir } };
 }
