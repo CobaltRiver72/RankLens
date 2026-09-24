@@ -1,25 +1,69 @@
 // ---------------------------------------------------------------------------
 // Folder-backed sync client.
 //
-// Pairs with the dev-server vault plugin (vite-vault.ts). Makes an on-disk
-// folder the shared source of truth so the SAME data appears in every browser
-// hitting this dev server (Chrome, the in-app browser, …):
+// Pairs with the vault routes in server/vaultCore.mjs (mounted by the dev
+// plugin, vite-vault.ts, and by the hosted server). The stored snapshot is the
+// copy every browser converges on; IndexedDB stays the working store (fast,
+// offline). `viewState` is intentionally NOT synced — each browser keeps its
+// own cursor (selected project / filters).
 //
-//   boot     → if the folder has a snapshot, hydrate IndexedDB from it;
-//              otherwise seed the folder from whatever is local (first run).
-//   on write → debounced full-DB snapshot pushed back to the folder.
-//   poll     → every few seconds, if the folder is newer than what we last
-//              saw (another browser wrote), re-hydrate.
+//   boot  → probe /meta until a vault answers, or says there is none; pull the
+//           stored copy unless this browser already holds that version; then
+//           push whatever this browser changed and never managed to save.
+//   write → debounced full-snapshot PUT, sent against the version it is built
+//           on top of (X-Vault-Base-Mtime).
+//   poll  → every few seconds, pull when another writer has moved the vault.
 //
-// IndexedDB stays the working store (fast, offline); the folder is the mirror.
-// `viewState` is intentionally NOT synced — each browser keeps its own cursor
-// (selected project / filters) so switching filters doesn't churn the folder or
-// yank the other browser's view around.
+// THE CHANGE LOG is what makes that safe. It replaced an in-memory `dirty`
+// flag that could not tell one row from another, and that was the root of
+// every way this file used to lose data: a pull or a 412 "merge" bulkPut the
+// stored rows straight over edits nobody had saved yet (the paid LinkDetective
+// prices of a whole import among them), a delete was quietly undone by the
+// next device to save, and a reload forgot that anything was unsaved at all.
 //
-// Degrades silently: if the vault endpoint isn't a dev server with the plugin
-// (e.g. a production build), sync stays off and the app runs pure-IndexedDB.
+// A Dexie middleware records every primary key a local write touches in the
+// local-only `vaultLog` table, inside the SAME IndexedDB transaction as the
+// write, so the two can never disagree — not across a crash, a reload, or a
+// second tab sharing this database. An entry stays "pending" until a PUT that
+// carried it succeeds. From that one record:
+//
+//   • A pull never overwrites a pending row. Every pull is a merge: the stored
+//     copy is applied, rows this browser (or a sibling tab) changed and has not
+//     saved are left alone, and the PUT that follows carries them on top of
+//     the new base. A 412 is simply "pull, then try again".
+//   • Deletes travel. A delete leaves a tombstone in the log; every PUT carries
+//     the live ones under "~tombstones", every pull applies the ones it has not
+//     seen, and each device carries them forward for 90 days. A deleted client
+//     or snapshot travels as ONE tombstone, not one per row. Pulls are still
+//     upsert-only otherwise: a row missing from the stored copy is never
+//     removed here without a tombstone saying so.
+//   • A reload, a closed tab or a session that expired mid-save loses nothing:
+//     the log is on disk, and boot pushes whatever it finds pending.
+//   • A pull running on a huge vault cannot swallow a write made during it:
+//     its own transactions are tagged and skipped by the middleware, every
+//     other write is logged as usual, and each table's pending set is read
+//     inside the very transaction that writes that table.
+//   • Paid data cannot be reverted by a merge: domainMetricsResult is
+//     append-only (a merge only ever fills gaps), and a linkVendor's
+//     LinkDetective, Ahrefs and backlink-scan fields travel with their own
+//     timestamps — the newest wins, whichever side wins the rest of the row.
+//
+// A build older than the stored copy — a tab left open across a deploy — stops
+// saving: its dump would leave out the tables it has never heard of. It says
+// so and asks for a reload; its pending changes wait in the log for the new
+// build to push.
 // ---------------------------------------------------------------------------
 
+import type {
+  DBCore,
+  DBCoreMutateRequest,
+  DBCoreMutateResponse,
+  DBCoreTable,
+  IndexableType,
+  Middleware,
+  Table,
+  Transaction,
+} from "dexie";
 import { db } from "@/lib/db";
 
 const BASE = "/__vault";
@@ -29,10 +73,37 @@ const BASE = "/__vault";
 // big batch (e.g. a 300-row CSV import) into one save instead of 300.
 const SAVE_DEBOUNCE_MS = 400;
 const POLL_MS = 4000;
-const RETRY_DELAY_MS = 5000; // a failed save retries on its own, not just on the next edit
+// Failed saves back off from here, doubling, to RETRY_MAX_MS. A fixed 5 s used
+// to mean a full dump + gzip + upload of the whole database every 5 s for as
+// long as the server said "read-only" or "too large" — answers a retry cannot
+// change.
+const RETRY_BASE_MS = 5000;
+const RETRY_MAX_MS = 5 * 60 * 1000;
+// Probing /meta is a stat() and a tiny body, so it may be retried quickly, but
+// never faster than the server's Retry-After.
+const PROBE_BASE_MS = 2000;
+const PROBE_MAX_MS = 60 * 1000;
+/** A PUT that keeps losing the race after this many merges backs off instead. */
+const MERGE_ROUNDS = 3;
+/** Rows per bulkPut inside a pull — one 119,000-row bulkPut stalls a frame badly. */
+const CHUNK = 5000;
+
+const LOG = "vaultLog";
+/** The pseudo-table a snapshot carries its tombstones in. Not a Dexie table. */
+const TOMBSTONES = "~tombstones";
+/**
+ * How long a tombstone is carried. Matches the server's daily backups window:
+ * a device offline for longer than this can bring a deleted row back, which is
+ * the same horizon on which anything else deleted could be restored anyway.
+ */
+const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+/** Set on a pull's own IDBTransaction; the change log ignores what it writes. */
+const RESTORE_TAG = "__rankLensVaultRestore";
+/** One sync operation at a time across every tab of this browser. */
+const LOCK_NAME = "ranklens-vault-sync";
 
 /**
- * Tables to mirror to the folder.
+ * Tables that never enter a snapshot.
  *
  * `viewState` is the per-browser UI cursor (see the header comment).
  * `marketplaceImportRun` is excluded for a sharper reason: it's the resume
@@ -41,60 +112,207 @@ const RETRY_DELAY_MS = 5000; // a failed save retries on its own, not just on th
  * browsers then race the same cursor and double-spend LinkDetective quota. Run
  * state is per-browser by nature; the vendor rows it produces are what belongs
  * in the shared file, and those sync normally.
- */
-/*
+ *
  * `rankFact` is excluded for a third reason again: SIZE, against a table whose
- * every row is free to re-fetch.
+ * every row is free to re-fetch. One client backfilled a year of per-day-per-
+ * keyword rows is ~50k records; eighteen clients is over a million. The roster
+ * (`trackedKeyword`) is small, hand-made and irreplaceable, so it syncs
+ * normally — the judgement is worth mirroring even though the observations are
+ * not. The change log skips every table here, so a million-row backfill costs
+ * the vault zero bytes and zero PUTs.
  *
- * One client backfilled a year of per-day-per-keyword rows is ~50k records;
- * eighteen clients is over a million. The vault is a whole-database JSON
- * snapshot pushed through a single PUT with a 64 MiB *compressed* ceiling, and
- * the measured growth already runs close to it — so mirroring a rank cache
- * would spend the remaining headroom on data Google hands back for nothing.
- *
- * This exclusion is also what makes the backfill cheap: registerHooks() below
- * iterates syncTables(), so writes to an unsynced table arm no save at all. A
- * million-row import therefore costs the vault zero bytes and zero PUTs,
- * instead of one full-database gzip per 400 ms gap in the write stream.
- *
- * The roster (`trackedKeyword`) is small, hand-made and irreplaceable, so it
- * syncs normally — the judgement is worth mirroring even though the
- * observations are not.
+ * `vaultLog` is this file's own bookkeeping, and means nothing to another
+ * browser.
  */
-const UNSYNCED_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFact"]);
-function syncTables() {
+const UNSYNCED_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFact", LOG]);
+function syncTables(): Table[] {
   return db.tables.filter((t) => !UNSYNCED_TABLES.has(t.name));
 }
+function knownTableNames(): Set<string> {
+  return new Set(db.tables.map((t) => t.name));
+}
+function tableNamed(name: string): Table | undefined {
+  return db.tables.find((t) => t.name === name);
+}
+
+// --- the change log ---------------------------------------------------------
+
+interface LogEntry {
+  /** JSON [table, key] — one row per key, so the latest write to a key is its entry. */
+  id: string;
+  table: string;
+  key: IndexableType;
+  op: "put" | "delete";
+  /** When it was written — or, for a tombstone learned from elsewhere, when the row was deleted. */
+  seq: number;
+  /** 1 until a successful PUT has carried it. Pending deletes are also tombstones. */
+  pending: 0 | 1;
+  /** For a delete: the rows this one hung off, so a deleted client travels as one tombstone. */
+  parents?: [string, IndexableType][];
+  /** On the bookkeeping row only: the newest version a merge has started applying (see BASE_ID). */
+  claim?: number;
+}
+
+/** A delete as it travels in a snapshot. */
+interface Tombstone {
+  t: string;
+  k: IndexableType;
+  at: number;
+}
+
+const vaultLog = () => db.table<LogEntry, string>(LOG);
+const idOf = (table: string, key: IndexableType): string => JSON.stringify([table, key]);
+
+/**
+ * domainMetricsResult is the record of which Ahrefs checks were paid for and
+ * when. Append-only by contract: a merge fills gaps in a row this browser
+ * holds, never replaces it, and never deletes one because a tombstone said so.
+ */
+const APPEND_ONLY = new Set(["domainMetricsResult"]);
+
+/**
+ * Which deletes swallow their children. A tombstone for a parent removes every
+ * row that points at it, which is what lets a deleted client travel as one
+ * tombstone instead of one for each of its hundred thousand rows.
+ */
+const SNAPSHOT_CHILDREN = new Set(["queryRow", "pageRow", "dateRow", "queryPageRow", "deviceRow", "countryRow"]);
+const PARENT_TABLES = new Set(["project", "snapshot", "backlinkImport"]);
+let projectChildrenMemo: Set<string> | null = null;
+/**
+ * Every synced table keyed to a client by a projectId index — the same set
+ * deleteProjectData() clears — except domainMetricsResult, the shared paid
+ * cache that outlives any one client (see projects.ts).
+ */
+function projectChildren(): Set<string> {
+  projectChildrenMemo ??= new Set(
+    syncTables()
+      .filter((t) => !APPEND_ONLY.has(t.name) && t.schema.indexes.some((i) => i.name === "projectId"))
+      .map((t) => t.name),
+  );
+  return projectChildrenMemo;
+}
+function childrenOf(parent: string): { table: string; via: string }[] {
+  if (parent === "project") {
+    return [...projectChildren()].map((table) => ({ table, via: "projectId" })).concat({ table: "backlinkMeta", via: "id" });
+  }
+  if (parent === "snapshot") return [...SNAPSHOT_CHILDREN].map((table) => ({ table, via: "snapshotId" }));
+  if (parent === "backlinkImport") return [{ table: "backlinkRow", via: "importId" }];
+  return [];
+}
+const HAS_PARENTS = (table: string) =>
+  table === "backlinkMeta" || table === "backlinkRow" || SNAPSHOT_CHILDREN.has(table) || projectChildren().has(table);
+
+function parentRefs(table: string, row: unknown): [string, IndexableType][] {
+  if (!isRecord(row)) return [];
+  const out: [string, IndexableType][] = [];
+  if (table === "backlinkMeta" && row.id != null) out.push(["project", row.id as IndexableType]);
+  else if (row.projectId != null && projectChildren().has(table)) out.push(["project", row.projectId as IndexableType]);
+  if (row.snapshotId != null && SNAPSHOT_CHILDREN.has(table)) out.push(["snapshot", row.snapshotId as IndexableType]);
+  if (row.importId != null && table === "backlinkRow") out.push(["backlinkImport", row.importId as IndexableType]);
+  return out;
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function isRestore(trans: unknown): boolean {
+  return isRecord(trans) && trans[RESTORE_TAG] === true;
+}
+function tagRestore(tx: Transaction): void {
+  (tx.idbtrans as unknown as Record<string, unknown>)[RESTORE_TAG] = true;
+}
+
+/**
+ * Record what a write touched, in the transaction that makes the write.
+ *
+ * Below Dexie's hooks layer, so it sees every write — add, put, update,
+ * modify, delete, a where().delete() and a clear() alike — and the log entry
+ * commits or rolls back with the data. The transaction's store list is widened
+ * to include the log, which is how Dexie Cloud tracks its own mutations too.
+ */
+async function mutateAndLog(table: DBCoreTable, log: DBCoreTable, req: DBCoreMutateRequest): Promise<DBCoreMutateResponse> {
+  if (isRestore(req.trans)) return table.mutate(req);
+  const name = table.name;
+  const pk = table.schema.primaryKey;
+  const withParents = HAS_PARENTS(name);
+  let op: LogEntry["op"];
+  let keys: IndexableType[];
+  let before: unknown[] | undefined; // the rows being deleted, for their parents
+  if (req.type === "deleteRange") {
+    op = "delete";
+    const q = await table.query({ trans: req.trans, values: withParents, query: { index: pk, range: req.range } });
+    if (withParents && pk.extractKey) {
+      before = q.result;
+      keys = q.result.map((v) => pk.extractKey!(v) as IndexableType);
+    } else keys = q.result as IndexableType[];
+  } else if (req.type === "delete") {
+    op = "delete";
+    keys = req.keys as IndexableType[];
+    // Read for every keyed delete, not only a child's: a delete of a key that
+    // was never there (clearing a verdict nobody set) must not leave a
+    // tombstone to be carried for 90 days.
+    if (keys.length) before = await table.getMany({ trans: req.trans, keys });
+  } else {
+    op = "put";
+    keys = (req.keys as IndexableType[] | undefined) ?? req.values.map((v) => (pk.extractKey ? pk.extractKey(v) : undefined));
+  }
+  const res = await table.mutate(req);
+  const seq = Date.now();
+  const entries: LogEntry[] = [];
+  keys.forEach((k, i) => {
+    const key = (res.results?.[i] ?? k) as IndexableType | undefined;
+    if (key == null || res.failures[i]) return;
+    if (before && before[i] === undefined) return; // nothing was there to delete
+    const e: LogEntry = { id: idOf(name, key), table: name, key, op, seq, pending: 1 };
+    if (before && withParents) {
+      const parents = parentRefs(name, before[i]);
+      if (parents.length) e.parents = parents;
+    }
+    entries.push(e);
+  });
+  if (entries.length) {
+    await log.mutate({ type: "put", trans: req.trans, values: entries });
+    noteLocalWrite();
+  }
+  return res;
+}
+
+const changeLog: Middleware<DBCore> = {
+  stack: "dbcore",
+  name: "RankLensVaultChangeLog",
+  // Below the hooks layer (2), above the observability and cache layers (0).
+  level: 1,
+  create(down) {
+    if (!down.schema.tables.some((t) => t.name === LOG)) return {};
+    const tracked = new Set(down.schema.tables.map((t) => t.name).filter((n) => !UNSYNCED_TABLES.has(n)));
+    const logTable = down.table(LOG);
+    return {
+      transaction(stores, mode, options) {
+        const widened =
+          mode === "readwrite" && !stores.includes(LOG) && stores.some((s) => tracked.has(s)) ? [...stores, LOG] : stores;
+        return down.transaction(widened, mode, options);
+      },
+      table(name) {
+        const table = down.table(name);
+        if (!tracked.has(name)) return table;
+        return { ...table, mutate: (req) => mutateAndLog(table, logTable, req) };
+      },
+    };
+  },
+};
+// Registered at import, before anything opens the database: the middleware
+// stack is built when Dexie opens.
+db.use(changeLog);
 
 // --- status (for a small UI indicator) --------------------------------------
 
 /**
  * "off" means this build has no vault at all (a dev build without the plugin) —
  * the sidebar renders nothing for it, correctly. Every other non-green state is
- * a real problem that MUST be visible: "signed-out" and "blocked" keep the
- * change pending and stop the retry loop, because retrying cannot help either.
+ * a real problem that MUST be visible. "signed-out", "blocked", "unavailable"
+ * and "outdated" keep every change pending in the log; none of them is lost.
  */
-/**
- * Resolves once the vault has reached a FIRST verdict: hydrated, seeded, or
- * definitively unavailable. Created at import time so a consumer can await it
- * without caring whether initVault() has been called yet.
- *
- * Exists because the app's bootstrap asks "are there any projects?" and, on a
- * hosted first load, was asking before the snapshot arrived — seeing zero and
- * helpfully creating an empty "My First Project" that then sat there next to
- * the real ones. Reading an empty database mid-hydrate and concluding anything
- * from it is the general bug; this is the general fix.
- */
-let settleVault: () => void;
-const settled = new Promise<void>((resolve) => {
-  settleVault = resolve;
-});
-export function vaultSettled(timeoutMs = 20000): Promise<void> {
-  // Never hang the UI on a vault that is wedged retrying: the caller gets a
-  // verdict either way, and "still unknown after 20s" is itself a verdict.
-  return Promise.race([settled, new Promise<void>((r) => setTimeout(r, timeoutMs))]);
-}
-
 export type SyncStatus =
   | "off"
   | "synced"
@@ -103,13 +321,49 @@ export type SyncStatus =
   | "error"
   | "signed-out"
   | "blocked"
-  | "unavailable";
+  | "unavailable"
+  | "outdated";
+
+/**
+ * The vault's FIRST verdict, for the bootstrap's "are there really no
+ * projects?" question. Only "off", "seeded" and "hydrated" mean the database
+ * is complete; anything else means the stored copy has not arrived yet, and
+ * an empty database says nothing about whether the user has clients.
+ */
+export type VaultVerdict = "hydrated" | "seeded" | "off" | "signed-out" | "unavailable" | "timeout";
+
+let settleVault: (v: VaultVerdict) => void;
+const settled = new Promise<VaultVerdict>((resolve) => {
+  settleVault = resolve;
+});
+let verdict: VaultVerdict | null = null;
+function settle(v: VaultVerdict): void {
+  if (verdict) return;
+  verdict = v;
+  settleVault(v);
+}
+/**
+ * Resolves with the vault's first verdict. Created at import time so a
+ * consumer can await it without caring whether initVault() has run yet.
+ *
+ * Exists because the app's bootstrap asks "are there any projects?" and, on a
+ * hosted first load, was asking before the snapshot arrived — seeing zero and
+ * helpfully creating an empty "My First Project" that then sat next to the
+ * real ones on every device. Never hangs the UI: "still unknown after 20 s" is
+ * reported as "timeout", which is not permission to create anything.
+ */
+export function vaultSettled(timeoutMs = 20000): Promise<VaultVerdict> {
+  return Promise.race([settled, new Promise<VaultVerdict>((r) => setTimeout(() => r("timeout"), timeoutMs))]);
+}
+
 let status: SyncStatus = "off";
 let statusAt = 0;
+let statusDetail: string | null = null;
 const listeners = new Set<(s: SyncStatus, at: number) => void>();
 
-function setStatus(s: SyncStatus): void {
+function setStatus(s: SyncStatus, detail: string | null = null): void {
   status = s;
+  statusDetail = detail;
   statusAt = Date.now();
   for (const l of listeners) l(s, statusAt);
 }
@@ -120,22 +374,50 @@ export function subscribeSync(fn: (s: SyncStatus, at: number) => void): () => vo
   return () => listeners.delete(fn);
 }
 
+/** Why the current status is what it is, in words, when there is more to say than the label. */
+export function getSyncDetail(): string | null {
+  return statusDetail;
+}
+
 // --- internal state ---------------------------------------------------------
 
+let started = false;
+/** A vault answered /meta. */
 let enabled = false;
-let saving = false;
-let hydrating = false;
+/**
+ * The first sync step (pull, fast path or seed) has completed. No save goes
+ * out before it: the dev vault checks no preconditions, so a save from a
+ * half-loaded database would publish exactly that.
+ */
+let ready = false;
+/** This tab made (or found in the log) changes that no successful PUT has carried yet. */
 let dirty = false;
+/**
+ * The vault is empty and this browser has not managed to seed it yet. A seed
+ * goes out whether or not anything is pending: a browser that held data before
+ * the change log existed has plenty to seed and nothing logged.
+ */
+let seedPending = false;
 let lastMtime = 0;
+let outdated = false;
+let outdatedReason: string | null = null;
+let signedOut = false;
+/** Why saving is on hold until someone decides. Pending changes stay in the log. */
+let blockedBy: null | "shrink" | "too-large" | "schema" = null;
+let blockDetail: string | null = null;
+let consecutiveFailures = 0;
+let pullFailures = 0;
+let nextPullAt = 0;
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
- * The server mtime this browser last successfully hydrated, kept across reloads.
+ * The server mtime this browser last pushed or pulled, kept across reloads.
  *
  * Without it, initVault() re-downloaded the ENTIRE snapshot and re-wrote every
- * row on every single page load. At 23.9 MB / 55k rows that was merely wasteful.
- * At 81.8 MB / 235k rows it hung the app: Dexie serialises on one connection, so
- * the bootstrap's first read queued behind a 235,000-row bulkPut and the UI sat
- * on "Loading your workspace…" indefinitely.
+ * row on every single page load. At 81.8 MB / 235k rows it hung the app. It is
+ * also how a tab tells that a sibling tab of this browser already brought the
+ * shared IndexedDB up to a version, and skips downloading it again.
  *
  * localStorage rather than Dexie on purpose — reading it must not itself queue
  * behind the transaction this exists to avoid.
@@ -153,7 +435,7 @@ function writeSeenMtime(m: number): void {
   try {
     localStorage.setItem(MTIME_KEY, String(m));
   } catch {
-    /* private mode — falls back to hydrating every load, which still works */
+    /* private mode — falls back to pulling every load, which still works */
   }
 }
 
@@ -165,52 +447,48 @@ async function hasLocalRows(): Promise<boolean> {
     return false;
   }
 }
-let saveTimer: ReturnType<typeof setTimeout> | null = null;
-let retryTimer: ReturnType<typeof setTimeout> | null = null;
-let consecutiveFailures = 0;
+
+async function countPending(): Promise<number> {
+  try {
+    return await vaultLog().where("pending").equals(1).count();
+  } catch {
+    return 0;
+  }
+}
+
+function noteLocalWrite(): void {
+  dirty = true;
+  scheduleSave();
+}
 
 // --- sync suspension -------------------------------------------------------
 //
-// One save is a FULL-DATABASE snapshot: dumpData() reads ~39k rows across 18
-// tables, JSON.stringify's ~15MB, PUTs it, and the dev-server plugin then
-// re-parses it, reads the previous 15MB file, and runs maybeBackup()'s further
-// full parses — all on Vite's single event loop. Fine for a single vendor edit
-// (the 400ms debounce coalesces a burst into one). Ruinous during a bulk
-// import that commits 250 times.
+// One save is a FULL-DATABASE snapshot. Fine for a single vendor edit (the
+// debounce coalesces a burst into one). Ruinous during a bulk import that
+// commits 250 times. Suspension holds the debounced save (and the poll's
+// pulls) for the duration; every write is still logged, so nothing it writes
+// can be lost or overwritten, only delayed until release.
 
 const SUSPEND_DEFAULT_MAX_MS = 60 * 60 * 1000; // an hour: past any plausible 25k run, short of "forever"
 
 let suspendDepth = 0;
 let suspendUntil = 0; // absolute deadline; 0 = no active suspension
-let suspendMarksDirty = false;
 
 /**
  * True while writes should NOT arm the debounced snapshot.
  *
  * Reads the DEADLINE as well as the depth, which is what makes a lost release
  * survivable: once `suspendUntil` passes, the guard is force-dropped and
- * normal save-on-write resumes. A permanently-suspended sync is silent data
- * loss (every edit stays browser-local while the sidebar says "synced"), so it
- * must not be reachable by any single bug.
+ * normal save-on-write resumes.
  */
 function syncSuspended(): boolean {
   if (suspendDepth === 0) return false;
   if (Date.now() > suspendUntil) {
     suspendDepth = 0;
     suspendUntil = 0;
-    if (suspendMarksDirty) {
-      suspendMarksDirty = false;
-      dirty = true;
-      // Deferred out of the current task, NOT called inline. The only caller of
-      // this predicate is scheduleSave(), which runs from Dexie's
-      // creating/updating/deleting hooks — inside the caller's transaction zone.
-      // saveNow() starts with dumpData(), an 18-table toArray(), and tables
-      // outside that transaction's rw scope reject. saveNow() catches it, so the
-      // symptom was a spurious "error" status and a retry loop rather than an
-      // aborted write, but issuing database reads from inside a write hook is
-      // not something to leave in. A setTimeout leaves the zone.
-      setTimeout(() => void saveNow(), 0);
-    }
+    // Deferred out of the current task: the caller may be the change log,
+    // running inside a write transaction.
+    if (dirty) setTimeout(() => scheduleSave(), 0);
     return false;
   }
   return true;
@@ -220,30 +498,20 @@ function syncSuspended(): boolean {
  * Hold off the debounced full-DB snapshot for the duration of a bulk write.
  * Returns the release — always call it from a `finally`.
  *
- * DEPTH-counted, not a boolean, and that is load-bearing: the poll loop's
- * hydrate also suspends, so a hydrate landing mid-import and clearing a shared
- * boolean in its own `finally` would silently re-arm save-on-write for the rest
- * of the import — thousands of 15MB snapshots.
+ * DEPTH-counted, not a boolean: two overlapping bulk writes must not have the
+ * first one's release re-arm save-on-write under the second. Self-healing:
+ * the release is idempotent, `maxMs` is an absolute deadline, and all of it is
+ * in-memory, so a crash or reload clears it by construction.
  *
- * Self-healing three ways, because a stuck suspension loses data silently:
- *   1. the returned release is idempotent and called from a `finally`;
- *   2. `maxMs` is an absolute deadline — past it the guard is ignored AND the
- *      pending work is flushed, so a lost release costs one late save rather
- *      than every future save;
- *   3. all of this is module-level in-memory state, so a crash, reload, or
- *      closed tab clears it by construction. Nothing is persisted that a crash
- *      could leave stuck.
- *
- * `markDirty` distinguishes the two callers: a bulk import CHANGES data and
- * must flush when it finishes, while a hydrate is writing data that came FROM
- * the folder and must not push it straight back.
+ * `markDirty` is kept for its callers but no longer needed: the change log
+ * records every write made under the suspension, and release schedules the
+ * save that carries them.
  */
 export function suspendSync(opts: { maxMs?: number; markDirty?: boolean } = {}): () => void {
   const deadline = Date.now() + (opts.maxMs ?? SUSPEND_DEFAULT_MAX_MS);
-  // Longest-deadline-wins, so a short hydrate nested inside a long import
+  // Longest-deadline-wins, so a short suspension nested inside a long import
   // can't shorten the import's window.
   suspendUntil = Math.max(suspendUntil, deadline);
-  if (opts.markDirty) suspendMarksDirty = true;
   suspendDepth += 1;
   let released = false;
   return () => {
@@ -252,10 +520,7 @@ export function suspendSync(opts: { maxMs?: number; markDirty?: boolean } = {}):
     suspendDepth = Math.max(0, suspendDepth - 1);
     if (suspendDepth === 0) {
       suspendUntil = 0;
-      if (suspendMarksDirty) {
-        suspendMarksDirty = false;
-        dirty = true; // the caller's writes never armed a save; make sure flushSync/poll sees them
-      }
+      if (dirty) scheduleSave();
     }
   };
 }
@@ -263,11 +528,14 @@ export function suspendSync(opts: { maxMs?: number; markDirty?: boolean } = {}):
 /**
  * Force the pending snapshot out NOW rather than waiting on the debounce —
  * the end-of-run save for a bulk import, and its periodic safety flush.
- * Resolves false when sync is off or the PUT failed (which self-retries).
+ * Resolves false when sync is off, not ready, or the PUT failed (which retries
+ * on its own schedule).
  */
 export async function flushSync(): Promise<boolean> {
   return saveNow();
 }
+
+// --- HTTP -------------------------------------------------------------------
 
 interface MetaResp {
   ok?: boolean;
@@ -277,7 +545,7 @@ interface MetaResp {
 interface SnapResp {
   ok?: boolean;
   mtimeMs?: number;
-  data?: Record<string, unknown[]>;
+  data?: unknown;
 }
 export interface BackupInfo {
   name: string;
@@ -295,19 +563,31 @@ export class VaultHttpError extends Error {
     readonly status: number,
     readonly code?: string,
     readonly detail?: unknown,
+    readonly retryAfterMs?: number,
   ) {
     super(`vault: HTTP ${status}${code ? ` ${code}` : ""}`);
   }
+}
+
+function retryAfterFrom(res: Response, body: unknown): number | undefined {
+  const h = res.headers.get("Retry-After");
+  if (h) {
+    const s = Number(h);
+    if (Number.isFinite(s)) return Math.max(0, s * 1000);
+    const at = Date.parse(h);
+    if (Number.isFinite(at)) return Math.max(0, at - Date.now());
+  }
+  if (isRecord(body) && typeof body.retryAfterMs === "number") return body.retryAfterMs;
+  return undefined;
 }
 
 /**
  * fetch + strict JSON guard + STATUS guard.
  *
  * The status check is not defensive tidiness. Without it, any JSON error body
- * counted as success: a 500 or a 401 made saveNow() clear `dirty`, report
- * "Synced to folder", and discard the change. Against a dev-only plugin that
- * never returned an error status it was invisible; against a real server with
- * sessions that expire it silently eats edits.
+ * counted as success: a 500 or a 401 made a save report "Synced" and discard
+ * the change. Against a real server with sessions that expire it silently
+ * eats edits.
  */
 async function api<T>(url: string, init: RequestInit = {}, timeoutMs = 8000): Promise<T> {
   const ctrl = new AbortController();
@@ -318,10 +598,10 @@ async function api<T>(url: string, init: RequestInit = {}, timeoutMs = 8000): Pr
     if (!ct.includes("application/json")) {
       // HTML here means "no vault behind this origin" (a 404 page, or a login
       // redirect that resolved to a 200) — never a saved write.
-      throw new VaultHttpError(res.status, "non-json");
+      throw new VaultHttpError(res.status, "non-json", undefined, retryAfterFrom(res, null));
     }
     const body = (await res.json()) as T & { code?: string };
-    if (!res.ok) throw new VaultHttpError(res.status, body?.code, body);
+    if (!res.ok) throw new VaultHttpError(res.status, body?.code, body, retryAfterFrom(res, body));
     return body;
   } finally {
     clearTimeout(timer);
@@ -331,245 +611,744 @@ async function api<T>(url: string, init: RequestInit = {}, timeoutMs = 8000): Pr
 /** Per-route timeouts. 8s was the default for everything, including a 24 MB PUT. */
 const T_META = 5000;
 const T_SNAPSHOT = 120000;
+/**
+ * A pull reads the whole vault: ~27 MB on the wire at 184 MB, which a 2 Mbit
+ * line needs well over 120 s for. Timing out there meant a slow connection
+ * could never finish its first pull, so it never started saving either.
+ */
+const T_PULL = 10 * 60 * 1000;
+/**
+ * A PUT's timeout scales with its body, at a floor of 32 KB/s (256 kbit/s).
+ * A fixed 120 s needed ~1.8 Mbit/s of upstream for today's body; below that,
+ * not one save could ever succeed.
+ */
+const UPLOAD_FLOOR_BYTES_PER_S = 32_000;
+const putTimeout = (bytes: number) => Math.max(T_SNAPSHOT, Math.ceil(bytes / UPLOAD_FLOOR_BYTES_PER_S) * 1000);
+
+function isAuthError(e: unknown): boolean {
+  return e instanceof VaultHttpError && (e.status === 401 || e.status === 403) && e.code !== "non-json";
+}
+/** Only these mean "this origin has no vault"; everything else is a vault having a bad moment. */
+function noVaultHere(e: unknown): boolean {
+  return (
+    e instanceof VaultHttpError && (e.status === 404 || (e.code === "non-json" && e.status >= 200 && e.status < 300))
+  );
+}
+function retryAfterOf(e: unknown): number | undefined {
+  return e instanceof VaultHttpError ? e.retryAfterMs : undefined;
+}
+function backoffMs(n: number, retryAfterMs?: number, base = RETRY_BASE_MS, max = RETRY_MAX_MS): number {
+  return Math.max(Math.min(max, base * 2 ** Math.max(0, n - 1)), retryAfterMs ?? 0);
+}
+function describe(e: unknown): string {
+  if (e instanceof VaultHttpError) return e.code && e.code !== "non-json" ? `${e.status} ${e.code}` : `HTTP ${e.status}`;
+  return e instanceof Error && e.name === "AbortError" ? "timed out" : "unreachable";
+}
+
+// --- building the PUT body ----------------------------------------------------
 
 /**
- * gzip a JSON string in the browser. 6.9x on the real vault (23.9 MB → 3.5 MB),
- * which is the difference between a save that needs 24 Mbps of upstream and one
- * that finishes in a couple of seconds on a normal line.
+ * The snapshot as a Blob, one table at a time.
+ *
+ * It used to be one object graph of the whole database, then one string of
+ * it, then a Blob copy of the string, all alive at once. Appending each table
+ * to a growing Blob keeps at most one table's rows and one table's string in
+ * the JS heap, and never builds a single string near V8's ~512M-character
+ * limit — past which JSON.stringify throws and no save could ever succeed.
+ * The bytes are identical to JSON.stringify of the whole object.
+ */
+async function buildBody(): Promise<{ body: Blob; gzipped: boolean; counts: Record<string, number> }> {
+  const counts: Record<string, number> = {};
+  let raw = new Blob(["{"]);
+  let sep = "";
+  const append = (name: string, rows: readonly unknown[]) => {
+    raw = new Blob([raw, `${sep}${JSON.stringify(name)}:`, JSON.stringify(rows)]);
+    sep = ",";
+    counts[name] = rows.length;
+  };
+  for (const t of syncTables()) append(t.name, await t.toArray());
+  append(TOMBSTONES, await tombstonesForDump());
+  raw = new Blob([raw, "}"]);
+  const gz = await gzipBlob(raw);
+  return gz ? { body: gz, gzipped: true, counts } : { body: raw, gzipped: false, counts };
+}
+
+/**
+ * gzip in the browser. 6.9x on the real vault (23.9 MB → 3.5 MB), which is
+ * the difference between a save that needs 24 Mbps of upstream and one that
+ * finishes in a couple of seconds on a normal line.
  *
  * Blob, not a stream: streaming request bodies need `duplex: "half"`, which
  * Safari and Firefox do not support.
  */
-async function gzipBody(text: string): Promise<Blob | null> {
+async function gzipBlob(raw: Blob): Promise<Blob | null> {
   if (typeof CompressionStream === "undefined") return null;
   try {
-    const stream = new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"));
-    return await new Response(stream).blob();
+    return await new Response(raw.stream().pipeThrough(new CompressionStream("gzip"))).blob();
   } catch {
     return null;
   }
 }
 
-// --- dump / restore ---------------------------------------------------------
-
-async function dumpData(): Promise<Record<string, unknown[]>> {
-  const out: Record<string, unknown[]> = {};
-  for (const t of syncTables()) out[t.name] = await t.toArray();
-  return out;
+/**
+ * Every tombstone still worth carrying: this browser's own deletes and the
+ * ones it learned from others, younger than the TTL. A child whose parent is
+ * also tombstoned is left out — the parent's tombstone takes it along.
+ */
+async function tombstonesForDump(): Promise<Tombstone[]> {
+  const since = Date.now() - TOMBSTONE_TTL_MS;
+  const live = (await vaultLog().where("op").equals("delete").toArray()).filter((e) => e.pending === 1 || e.seq >= since);
+  const parents = new Set(live.filter((e) => PARENT_TABLES.has(e.table)).map((e) => e.id));
+  return live.filter((e) => !coveredByParent(e, parents)).map((e) => ({ t: e.table, k: e.key, at: e.seq }));
+}
+function coveredByParent(e: LogEntry, parents: Set<string>): boolean {
+  return !!e.parents?.some(([t, k]) => parents.has(idOf(t, k)));
 }
 
-async function restoreData(data: Record<string, unknown[]>): Promise<void> {
-  const tables = syncTables();
-  // markDirty deliberately omitted: these writes came FROM the folder, so
-  // pushing them back would be a pointless round-trip.
-  const release = suspendSync({ maxMs: 10 * 60 * 1000 });
+// --- pulling (every pull is a merge) ------------------------------------------
+
+/**
+ * The log's bookkeeping row: the newest vault version the IndexedDB this tab
+ * shares with its sibling tabs is known to hold (`seq`), and the newest one a
+ * merge has started applying (`claim`).
+ *
+ * In IndexedDB, not localStorage, because it is read inside the same
+ * transactions that write the rows. A tab that finishes downloading an OLDER
+ * snapshot than a sibling has since pushed must find that out before it writes
+ * a single row, or it would put the older rows back over the sibling's saved
+ * ones — rows no longer pending, so nothing else would protect them.
+ */
+const BASE_ID = "~base";
+function baseRow(seq: number, claim?: number): LogEntry {
+  return { id: BASE_ID, table: BASE_ID, key: BASE_ID, op: "put", seq, pending: 0, ...(claim ? { claim } : {}) };
+}
+async function sharedBase(): Promise<number> {
   try {
-    // ONE TRANSACTION PER TABLE, with a yield between them — not one
-    // transaction for the whole snapshot.
-    //
-    // Dexie serialises on a single connection, so a single 235,000-row
-    // transaction blocks every other read for its entire duration. The app's
-    // bootstrap does exactly such a read (viewState, then project) before it
-    // flips `ready`, so a whole-snapshot transaction left the UI on "Loading
-    // your workspace…" until the write finished — which at 81.8 MB is long
-    // enough to look like a hang, and got worse with every client added.
-    //
-    // Per-table transactions give those small reads a gap to land in, so the
-    // app paints while the rest of the data continues to arrive. Splitting is
-    // safe here precisely BECAUSE this is upsert-only (see the never-clear()
-    // note below): there is no window in which a partially-applied restore has
-    // removed anything. The worst case is a browser that briefly holds some
-    // tables at the new version and some at the old — which is what a poll
-    // arriving mid-write already produced.
-    for (const t of tables) {
-      const rows = data[t.name];
-      if (!Array.isArray(rows) || rows.length === 0) continue;
-
-      // Deliberately NEVER t.clear() here. This used to clear() before
-      // bulkPut()-ing the incoming snapshot — a straight replace. That meant
-      // any browser/dev-server instance that ever hydrated or saved with a
-      // smaller (or empty) local copy — a fresh tab, a brand-new worktree's
-      // vault file, anything — could push that smaller state to the shared
-      // file, and every OTHER browser polling it would then silently wipe its
-      // own larger, real dataset down to match on its very next poll (this is
-      // exactly what happened to a real vendor list once). bulkPut()-only is a
-      // pure upsert-by-primary-key: rows present in the incoming snapshot are
-      // added/updated, rows already here but absent from the snapshot are left
-      // alone. A smaller or stale snapshot can now only ever ADD data, never
-      // erase it. Trade-off: a genuine delete in one browser no longer
-      // propagates to others via this sync path — acceptable; silent,
-      // unrecoverable data loss is far worse than a stale row surviving in a
-      // browser that hasn't independently deleted it too.
-      await db.transaction("rw", t, async () => {
-        // Chunked inside the table too: one 119,000-row bulkPut is itself long
-        // enough to stall a frame badly.
-        const CHUNK = 5000;
-        for (let i = 0; i < rows.length; i += CHUNK) {
-          await t.bulkPut(rows.slice(i, i + CHUNK));
-        }
-      });
-
-      // Hand the event loop back so pending reads and a paint can run.
-      await new Promise((r) => setTimeout(r, 0));
-    }
-  } finally {
-    release();
+    return (await vaultLog().get(BASE_ID))?.seq ?? 0;
+  } catch {
+    return 0;
   }
 }
 
-// --- save / hydrate ---------------------------------------------------------
+/** The snapshot being merged is older than what this browser already holds. */
+class StaleSnapshot extends Error {
+  constructor(readonly base: number) {
+    super("vault: snapshot is older than this browser's copy");
+  }
+}
+
+/** Inside a transaction that includes the log: refuse a snapshot a sibling tab has moved past. */
+async function assertCurrent(snapMtime: number | undefined): Promise<void> {
+  if (snapMtime === undefined) return;
+  const b = await vaultLog().get(BASE_ID);
+  if (b && Math.max(b.seq, b.claim ?? 0) > snapMtime + 1) throw new StaleSnapshot(b.seq);
+}
+
+type DeadSet = Map<string, Set<IndexableType>>;
+function markDead(dead: DeadSet, table: string, key: IndexableType): void {
+  let s = dead.get(table);
+  if (!s) dead.set(table, (s = new Set()));
+  s.add(key);
+}
+function isDead(table: string, row: Record<string, unknown>, key: IndexableType, dead: DeadSet): boolean {
+  if (APPEND_ONLY.has(table)) return false;
+  if (dead.get(table)?.has(key)) return true;
+  for (const [pt, pk] of parentRefs(table, row)) if (dead.get(pt)?.has(pk)) return true;
+  return false;
+}
+
+function readTombstones(raw: unknown): Map<string, Tombstone> {
+  const out = new Map<string, Tombstone>();
+  if (!Array.isArray(raw)) return out;
+  for (const tb of raw) {
+    if (!isRecord(tb) || typeof tb.t !== "string" || tb.k == null || typeof tb.at !== "number") continue;
+    if (UNSYNCED_TABLES.has(tb.t)) continue; // per-browser tables are nobody else's to delete from
+    out.set(idOf(tb.t, tb.k as IndexableType), { t: tb.t, k: tb.k as IndexableType, at: tb.at });
+  }
+  return out;
+}
+
+/** GET the stored copy and merge it in. Throws on a failed download; a merge that stops midway leaves only whole chunks applied. */
+async function pullAndMerge(): Promise<void> {
+  setStatus("loading");
+  const r = await api<SnapResp>(`${BASE}/snapshot`, {}, T_PULL);
+  const data = r.ok && isRecord(r.data) ? r.data : null;
+  if (!data) throw new VaultHttpError(502, "bad-snapshot");
+  const known = knownTableNames();
+  const unknown = Object.keys(data).filter((k) => k !== TOMBSTONES && !known.has(k));
+  if (unknown.length) {
+    markOutdated(
+      `The stored copy has data this version of RankLens does not know about (${unknown.join(", ")}) — ` +
+        "a newer version has been deployed. Reload this tab; your unsaved changes are kept and will save after the reload.",
+    );
+  }
+  const snapMtime = typeof r.mtimeMs === "number" ? r.mtimeMs : undefined;
+  try {
+    await mergeSnapshot(data, snapMtime);
+  } catch (e) {
+    if (!(e instanceof StaleSnapshot)) throw e;
+    // A sibling tab brought this database past the version just downloaded
+    // while it was downloading; applying it now would only put older rows back.
+    lastMtime = Math.max(lastMtime, e.base);
+    pullFailures = 0;
+    nextPullAt = 0;
+    return;
+  }
+  if (snapMtime !== undefined) {
+    lastMtime = snapMtime;
+    writeSeenMtime(snapMtime); // so the next load can skip this entirely
+  }
+  pullFailures = 0;
+  nextPullAt = 0;
+}
+
+/**
+ * Apply a stored snapshot without letting it take anything this browser has
+ * not saved.
+ *
+ * Short transactions, one per chunk of one table, with a yield between them —
+ * never one for the whole snapshot. Dexie serialises on a single connection,
+ * so a single 235,000-row transaction blocks every other read for its entire
+ * duration, which left the UI on "Loading your workspace…"; and since every
+ * local write now goes through the log as well, a long one would also hold up
+ * every edit in the app until it ended.
+ */
+async function mergeSnapshot(data: Record<string, unknown>, snapMtime: number | undefined): Promise<void> {
+  // Claim the version first. A sibling that starts on an older snapshot after
+  // this stops before its first chunk; one that started earlier stops at its
+  // next one.
+  if (snapMtime !== undefined) {
+    await db.transaction("rw", vaultLog(), async () => {
+      await assertCurrent(snapMtime);
+      await vaultLog().put(baseRow((await vaultLog().get(BASE_ID))?.seq ?? 0, snapMtime));
+    });
+  }
+
+  const incoming = readTombstones(data[TOMBSTONES]);
+  const local = new Map(
+    (await vaultLog().where("op").equals("delete").toArray()).map((e): [string, LogEntry] => [e.id, e]),
+  );
+
+  // A delete this browser knows about that another device has since undone:
+  // the row is back in the stored copy, and the stored copy no longer carries
+  // the tombstone. Only a CONFIRMED tombstone can be overturned — a pending one
+  // is this browser's own unsaved delete, and it wins.
+  const overturnable: DeadSet = new Map();
+  for (const e of local.values()) if (e.pending === 0 && !incoming.has(e.id)) markDead(overturnable, e.table, e.key);
+  const revived: string[] = [];
+  for (const [table, keys] of overturnable) {
+    const rows = data[table];
+    const keyPath = tableNamed(table)?.schema.primKey.keyPath;
+    if (!Array.isArray(rows) || typeof keyPath !== "string") continue;
+    for (const row of rows) {
+      const k = isRecord(row) ? (row[keyPath] as IndexableType | undefined) : undefined;
+      if (k != null && keys.has(k)) revived.push(idOf(table, k));
+    }
+  }
+  // Forget those tombstones BEFORE writing the rows: a crash in between then
+  // leaves the row absent and untombstoned, which the next pull repairs,
+  // rather than present and tombstoned, which the next PUT would spread.
+  if (revived.length) {
+    await db.transaction("rw", vaultLog(), async () => {
+      await assertCurrent(snapMtime);
+      await vaultLog().bulkDelete(revived);
+    });
+  }
+  const revivedSet = new Set(revived);
+
+  const dead: DeadSet = new Map();
+  for (const tb of incoming.values()) markDead(dead, tb.t, tb.k);
+  for (const e of local.values()) if (!revivedSet.has(e.id)) markDead(dead, e.table, e.key);
+
+  for (const t of syncTables()) {
+    const rows = data[t.name];
+    if (!Array.isArray(rows) || rows.length === 0) continue;
+    await applyRows(t, rows, dead, snapMtime);
+  }
+
+  await applyTombstones(
+    [...incoming.values()].filter((tb) => !local.has(idOf(tb.t, tb.k))),
+    snapMtime,
+  );
+
+  // Done: the shared database now holds this version.
+  if (snapMtime !== undefined) {
+    await db.transaction("rw", vaultLog(), async () => {
+      const b = await vaultLog().get(BASE_ID);
+      if (b && b.seq > snapMtime + 1) return; // a sibling pushed past it meanwhile
+      const claim = b?.claim && b.claim > snapMtime + 1 ? b.claim : undefined;
+      await vaultLog().put(baseRow(Math.max(b?.seq ?? 0, snapMtime), claim));
+    });
+  }
+}
+
+/**
+ * Upsert one table's stored rows, skipping any row this browser has a pending
+ * change for and any row a tombstone (its own or a parent's) says is gone.
+ *
+ * Pending state is read INSIDE the transaction that writes the chunk: a write
+ * another tab makes to the same rows either committed first — its log entry
+ * with it, since both commit in one transaction — or waits for this one and
+ * lands on top. Either way it survives.
+ */
+async function applyRows(t: Table, rows: unknown[], dead: DeadSet, snapMtime: number | undefined): Promise<void> {
+  const name = t.name;
+  const keyPath = t.schema.primKey.keyPath;
+  if (typeof keyPath !== "string") return;
+  let repaired = false;
+  for (let i = 0; i < rows.length; i += CHUNK) {
+    const candidates: Record<string, unknown>[] = [];
+    for (const r of rows.slice(i, i + CHUNK)) {
+      // A malformed row is skipped rather than allowed to abort the whole
+      // table — which failed every pull, forever, on every device.
+      if (!isRecord(r)) continue;
+      const k = r[keyPath] as IndexableType | undefined;
+      if (k == null || isDead(name, r, k, dead)) continue;
+      candidates.push(r);
+    }
+    if (candidates.length) {
+      await db.transaction("rw", [t, vaultLog()], async (tx) => {
+        tagRestore(tx);
+        await assertCurrent(snapMtime);
+        const keys = candidates.map((r) => r[keyPath] as IndexableType);
+        const entries = await vaultLog().bulkGet(keys.map((k) => idOf(name, k)));
+        const pending = new Set<IndexableType>();
+        entries.forEach((e, j) => {
+          if (e?.pending === 1) pending.add(keys[j]);
+        });
+        // An unsaved local change wins. linkVendor's pending rows still go to
+        // its guard, which folds newer paid lookups into them.
+        const chunk = name === "linkVendor" ? candidates : candidates.filter((_, j) => !pending.has(keys[j]));
+        const out = await guardPaid(t, chunk, pending, () => (repaired = true));
+        if (out.length) await t.bulkPut(out);
+      });
+    }
+    // Hand the event loop back so pending reads, edits and a paint can run.
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  if (repaired) noteLocalWrite();
+}
+
+/** linkVendor fields bought from a provider, grouped under the timestamp of the lookup that produced them. */
+const VENDOR_PAID: readonly (readonly [string, readonly string[]])[] = [
+  [
+    "lastLinkDetectiveCheckAt",
+    [
+      "minPrice",
+      "avgPrice",
+      "medianPrice",
+      "sellersCount",
+      "topTrafficCountry",
+      "refDomains",
+      "backlinksCount",
+      "keywordsCount",
+      "dnsError",
+      "googleNews",
+      "importDomainRating",
+      "importTraffic",
+    ],
+  ],
+  ["liveDrCheckedAt", ["liveDomainRating"]],
+  ["liveTrafficCheckedAt", ["liveTraffic"]],
+  ["lastBacklinkScanAt", ["lastBacklinkScanFile"]],
+];
+
+/** `winner`, with every paid group `other` looked up more recently taken from `other`. Same object if nothing changed. */
+function withNewerPaid(winner: Record<string, unknown>, other: Record<string, unknown>): Record<string, unknown> {
+  let out = winner;
+  for (const [stamp, fields] of VENDOR_PAID) {
+    const theirs = other[stamp];
+    const ours = winner[stamp];
+    if (typeof theirs === "number" && (typeof ours !== "number" || theirs > ours)) {
+      if (out === winner) out = { ...winner };
+      out[stamp] = theirs;
+      for (const f of fields) out[f] = other[f];
+    }
+  }
+  return out;
+}
+
+function sameRow(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const k of keys) {
+    if (a[k] === b[k]) continue;
+    if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) return false;
+  }
+  return true;
+}
+
+/**
+ * The paid-data rules. Rows this browser ends up holding that differ from the
+ * stored copy — because what it had was newer or more complete — are logged
+ * as pending, so the next PUT puts them back where every device can see them.
+ */
+async function guardPaid(
+  t: Table,
+  chunk: Record<string, unknown>[],
+  pending: Set<IndexableType>,
+  onRepaired: () => void,
+): Promise<Record<string, unknown>[]> {
+  if (!chunk.length || (t.name !== "linkVendor" && !APPEND_ONLY.has(t.name))) return chunk;
+  const keyPath = t.schema.primKey.keyPath as string;
+  const keys = chunk.map((r) => r[keyPath] as IndexableType);
+  const locals = (await t.bulkGet(keys)) as (Record<string, unknown> | undefined)[];
+  const out: Record<string, unknown>[] = [];
+  const toLog: IndexableType[] = [];
+  chunk.forEach((incoming, i) => {
+    const local = locals[i];
+    if (APPEND_ONLY.has(t.name)) {
+      // A paid check is never replaced; the stored copy can only fill gaps.
+      if (!local) return void out.push(incoming);
+      const merged = { ...incoming, ...local };
+      if (!sameRow(merged, local)) out.push(merged);
+      if (!sameRow(merged, incoming) && !pending.has(keys[i])) toLog.push(keys[i]);
+      return;
+    }
+    if (pending.has(keys[i])) {
+      // This browser's unsaved edit wins the row; a lookup paid for elsewhere
+      // since is folded into it. It stays pending: its log entry is untouched.
+      if (!local) return;
+      const merged = withNewerPaid(local, incoming);
+      if (merged !== local) out.push(merged);
+      return;
+    }
+    if (!local) return void out.push(incoming);
+    const merged = withNewerPaid(incoming, local);
+    out.push(merged);
+    if (merged !== incoming) toLog.push(keys[i]);
+  });
+  if (toLog.length) {
+    const seq = Date.now();
+    await vaultLog().bulkPut(
+      toLog.map((key) => ({ id: idOf(t.name, key), table: t.name, key, op: "put" as const, seq, pending: 1 as const })),
+    );
+    onRepaired();
+  }
+  return out;
+}
+
+/**
+ * Deletes another device made that this browser has not seen yet. A pending
+ * local change to the same key wins (an edit after a delete brings the row
+ * back); a parent's tombstone takes every row that points at it.
+ */
+async function applyTombstones(fresh: Tombstone[], snapMtime: number | undefined): Promise<void> {
+  if (!fresh.length) return;
+  const byTable = new Map<string, Tombstone[]>();
+  for (const tb of fresh) {
+    const list = byTable.get(tb.t);
+    if (list) list.push(tb);
+    else byTable.set(tb.t, [tb]);
+  }
+  const record = (list: Tombstone[]) =>
+    vaultLog().bulkPut(
+      list.map((tb) => ({ id: idOf(tb.t, tb.k), table: tb.t, key: tb.k, op: "delete" as const, seq: tb.at, pending: 0 as const })),
+    );
+
+  for (const [name, list] of byTable) {
+    const t = tableNamed(name);
+    if (!t || APPEND_ONLY.has(name)) {
+      // A table this build does not have: carry the tombstone forward for the
+      // builds that do. An append-only one: keep the rows, carry it anyway.
+      await db.transaction("rw", vaultLog(), async () => {
+        await assertCurrent(snapMtime);
+        await record(list);
+      });
+      continue;
+    }
+    const children = childrenOf(name)
+      .map((c) => ({ ...c, t: tableNamed(c.table) }))
+      .filter((c): c is { table: string; via: string; t: Table } => !!c.t);
+    await db.transaction("rw", [t, vaultLog(), ...children.map((c) => c.t)], async (tx) => {
+      tagRestore(tx);
+      await assertCurrent(snapMtime);
+      const entries = await vaultLog().bulkGet(list.map((tb) => idOf(tb.t, tb.k)));
+      const apply = list.filter((_, j) => entries[j]?.pending !== 1);
+      if (!apply.length) return;
+      for (const c of children) {
+        for (const tb of apply) await c.t.where(c.via).equals(tb.k).delete();
+      }
+      await t.bulkDelete(apply.map((tb) => tb.k));
+      await record(apply);
+    });
+  }
+}
+
+// --- pushing --------------------------------------------------------------------
 
 /** Details of a refused write, for the banner to explain. */
 let lastBlock: unknown = null;
 export function getLastBlock(): unknown {
   return lastBlock;
 }
-/** Set once by the banner's override button; cleared after one use. */
+/** Set once by the banner's override button; cleared after one successful save. */
 let allowShrinkOnce = false;
 export function allowShrinkOnNextSave(): void {
   allowShrinkOnce = true;
   lastBlock = null;
+  blockedBy = null;
+  blockDetail = null;
   void saveNow();
 }
 
-/**
- * One PUT of the whole snapshot.
- *
- * Sends per-table counts in a header so the server never has to parse the
- * payload to know what it is receiving, and the base mtime it believes it is
- * writing on top of. On a 412 the server has newer data: hydrate it (which is
- * upsert-only, so it can only ADD rows) and retry once. That single exchange is
- * the entire multi-device conflict resolution — the client is the merge engine
- * precisely because restoreData() can never remove anything.
- */
-async function putSnapshot(isRetry = false): Promise<boolean> {
-  const data = await dumpData();
-  const counts: Record<string, number> = {};
-  for (const [k, v] of Object.entries(data)) counts[k] = v.length;
-
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  headers["X-Vault-Counts"] = JSON.stringify(counts);
-  if (lastMtime > 0) headers["X-Vault-Base-Mtime"] = String(lastMtime);
+/** One PUT of the whole snapshot. The body lives only inside this call, so a retry never holds two. */
+async function putOnce(): Promise<number | "stale"> {
+  const { body, gzipped, counts } = await buildBody();
+  // Per-table counts in a header, so the server never has to parse the
+  // payload to know what it is receiving, and the base it is written on.
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "X-Vault-Counts": JSON.stringify(counts),
+  };
+  if (gzipped) headers["Content-Encoding"] = "gzip";
+  // A sibling tab's push or pull counts: the body was dumped from the database
+  // the two share, so it is built on whatever version that database holds.
+  const base = Math.max(lastMtime, await sharedBase());
+  if (base > 0) headers["X-Vault-Base-Mtime"] = String(base);
   if (allowShrinkOnce) headers["X-Vault-Allow-Shrink"] = "1";
-
-  const text = JSON.stringify(data);
-  const gz = await gzipBody(text);
-  if (gz) headers["Content-Encoding"] = "gzip";
-
   try {
-    const r = await api<SnapResp>(
-      `${BASE}/snapshot`,
-      { method: "PUT", headers, body: gz ?? text },
-      T_SNAPSHOT,
-    );
-    if (typeof r.mtimeMs === "number") {
-      lastMtime = r.mtimeMs;
-      writeSeenMtime(r.mtimeMs);
-    }
-    allowShrinkOnce = false;
-    return true;
+    const r = await api<SnapResp>(`${BASE}/snapshot`, { method: "PUT", headers, body }, putTimeout(body.size));
+    return typeof r.mtimeMs === "number" ? r.mtimeMs : lastMtime;
   } catch (e) {
-    if (e instanceof VaultHttpError && (e.status === 412 || e.status === 428) && !isRetry) {
-      // Another device wrote since we last read. Pull theirs (additive), then
-      // publish the union exactly once. A second 412 means genuine contention
-      // and falls through to the normal retry loop rather than looping here.
-      const pulled = await hydrate();
-      if (!pulled) throw e;
-      return putSnapshot(true);
-    }
+    if (e instanceof VaultHttpError && (e.status === 412 || e.status === 428)) return "stale";
     throw e;
   }
 }
 
-async function saveNow(): Promise<boolean> {
-  if (!enabled) return false;
-  if (saving) {
-    // A save is already in flight (a large dataset can plausibly outlast the
-    // 400ms debounce window, or the retry timer can fire mid-save). Starting
-    // a second overlapping PUT here would race the first one's tmp-file
-    // write/rename server-side. Don't — just make sure this change still
-    // gets flushed once the in-flight save finishes.
-    dirty = true;
-    if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      saveTimer = null;
-      void saveNow();
-    }, SAVE_DEBOUNCE_MS);
-    return false;
-  }
-  saving = true;
-  setStatus("saving");
-  try {
-    const ok = await putSnapshot();
-    if (!ok) return false;
-    dirty = false;
-    consecutiveFailures = 0;
-    setStatus("synced");
-    return true;
-  } catch (e) {
-    // Classify before falling through to the generic retry. Two states cannot
-    // be fixed by retrying, so retrying them just burns the loop and hides the
-    // cause: a dead session needs a login, a refused shrink needs a decision.
-    if (e instanceof VaultHttpError) {
-      if (e.status === 401 || e.status === 403) {
-        setStatus("signed-out"); // dirty stays true — the change is NOT lost
-        return false;
+/**
+ * The entries the successful PUT carried stop being pending: a put's entry is
+ * done with, a delete's becomes a tombstone to carry forward. `cutoff` is when
+ * the dump started — anything logged at or after it may not be in the body,
+ * so it stays pending for the next save.
+ */
+async function confirmSaved(cutoff: number, mtime: number): Promise<void> {
+  const log = vaultLog();
+  await db.transaction("rw", log, async () => {
+    const carried = (await log.where("pending").equals(1).toArray()).filter((e) => e.seq < cutoff);
+    if (carried.length) {
+      const parents = new Set(
+        (await log.where("table").anyOf([...PARENT_TABLES]).toArray()).filter((e) => e.op === "delete").map((e) => e.id),
+      );
+      const drop: string[] = [];
+      const keep: LogEntry[] = [];
+      for (const e of carried) {
+        if (e.op === "put" || coveredByParent(e, parents)) drop.push(e.id);
+        else keep.push({ ...e, pending: 0 });
       }
-      if (e.status === 409 && e.code === "shrink-refused") {
-        lastBlock = e.detail;
-        setStatus("blocked");
-        return false;
-      }
+      if (drop.length) await log.bulkDelete(drop);
+      if (keep.length) await log.bulkPut(keep);
     }
-    // A failed save is a real, visible problem now — it used to report
-    // "synced" here regardless, which meant a genuinely unsaved change could
-    // sit unsaved indefinitely while the sidebar quietly claimed otherwise.
-    // Keep dirty=true and self-heal with a retry rather than waiting for the
-    // next edit or a tab-hide to try again.
-    consecutiveFailures += 1;
-    setStatus("error");
-    if (retryTimer) clearTimeout(retryTimer);
-    retryTimer = setTimeout(() => {
-      retryTimer = null;
-      if (dirty) void saveNow();
-    }, RETRY_DELAY_MS);
+    // In the same transaction as the confirm, so a sibling tab still merging
+    // an older snapshot stops before it can write over what was just saved.
+    const b = await log.get(BASE_ID);
+    if (mtime > 0 && (!b || mtime > b.seq)) await log.put(baseRow(mtime, b?.claim));
+  });
+}
+
+async function doSave(force = false): Promise<boolean> {
+  if (outdated || signedOut || (blockedBy === "shrink" && !allowShrinkOnce) || blockedBy === "schema") return false;
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+  if (!force && !seedPending && !allowShrinkOnce && (await countPending()) === 0) {
+    dirty = false;
+    refreshStatus();
+    return true;
+  }
+  try {
+    for (let round = 0; round < MERGE_ROUNDS; round++) {
+      setStatus("saving");
+      const cutoff = Date.now();
+      const out = await putOnce();
+      if (out === "stale") {
+        // Another writer landed since our base. Merge theirs under our pending
+        // changes and try again on the new base — the whole of multi-device
+        // conflict resolution, and it cannot touch an unsaved row.
+        await pullAndMerge();
+        if (outdated) return false;
+        continue;
+      }
+      if (out > 0) {
+        lastMtime = out;
+        writeSeenMtime(out);
+      }
+      allowShrinkOnce = false;
+      seedPending = false;
+      blockedBy = null;
+      blockDetail = null;
+      lastBlock = null;
+      consecutiveFailures = 0;
+      await confirmSaved(cutoff, out);
+      dirty = (await countPending()) > 0;
+      refreshStatus();
+      if (dirty) scheduleSave(); // written while that save was in flight
+      return true;
+    }
+    throw new VaultHttpError(412, "stale-base");
+  } catch (e) {
+    failed(e);
     return false;
-  } finally {
-    saving = false;
   }
 }
 
-async function hydrate(): Promise<boolean> {
-  if (hydrating) {
-    // A hydrate is already in flight (poll() tick landing while the initial
-    // boot hydrate — a potentially multi-MB GET — hasn't resolved yet).
-    // Letting a second one start would run two concurrent restoreData()
-    // transactions, each flipping `suspend` independently on completion.
-    return false;
+/**
+ * Classify a failed save. Only what a retry could fix is retried, and never
+ * faster than the server asked. Every branch keeps the changes pending.
+ */
+function failed(e: unknown): void {
+  if (e instanceof VaultHttpError) {
+    if (isAuthError(e)) {
+      signedOut = true; // the poll keeps probing, and resumes the save once signed in
+      setStatus("signed-out");
+      return;
+    }
+    if (e.status === 409 && e.code === "shrink-refused") {
+      blockedBy = "shrink";
+      lastBlock = e.detail;
+      blockDetail = describeShrink(e.detail);
+      setStatus("blocked", blockDetail);
+      return;
+    }
+    if (e.status === 409 && e.code === "tables-missing") {
+      const missing = isRecord(e.detail) && Array.isArray(e.detail.missing) ? e.detail.missing.map(String) : [];
+      const known = knownTableNames();
+      if (missing.length === 0 || missing.some((t) => !known.has(t))) {
+        markOutdated(
+          `The stored copy has data this version of RankLens does not know about${missing.length ? ` (${missing.join(", ")})` : ""} — ` +
+            "a newer version has been deployed. Reload this tab; your unsaved changes are kept and will save after the reload.",
+        );
+        return;
+      }
+      // Tables this build knows and keeps per-browser on purpose. Reloading
+      // cannot fix that; the server's rule has to.
+      blockedBy = "schema";
+      lastBlock = e.detail;
+      blockDetail = `The server refused this save because it lacks ${missing.join(", ")}, which this browser deliberately never uploads. Nothing was overwritten.`;
+      setStatus("blocked", blockDetail);
+      return;
+    }
+    if (e.status === 413) {
+      blockedBy = "too-large";
+      lastBlock = e.detail ?? { code: "too-large" };
+      blockDetail = "The server refused this save as too large. Nothing was overwritten; it will try again in a few minutes.";
+      setStatus("blocked", blockDetail);
+      scheduleRetry(RETRY_MAX_MS);
+      return;
+    }
+    if (e.status === 503 && e.code === "readonly") {
+      consecutiveFailures += 1;
+      setStatus("unavailable", "The server is read-only for maintenance. Your changes are kept here and will save when it is back.");
+      scheduleRetry(backoffMs(consecutiveFailures, e.retryAfterMs, 60 * 1000));
+      return;
+    }
   }
-  hydrating = true;
-  setStatus("loading");
-  try {
-    const r = await api<SnapResp>(`${BASE}/snapshot`, {}, T_SNAPSHOT);
-    if (r.ok && r.data) {
-      await restoreData(r.data);
-      if (typeof r.mtimeMs === "number") {
-        lastMtime = r.mtimeMs;
-        writeSeenMtime(r.mtimeMs); // so the next load can skip this entirely
+  consecutiveFailures += 1;
+  const wait = backoffMs(consecutiveFailures, retryAfterOf(e));
+  setStatus("error", `Last attempt: ${describe(e)}. Trying again in ${Math.round(wait / 1000)} s.`);
+  scheduleRetry(wait);
+}
+
+function describeShrink(detail: unknown): string {
+  if (!isRecord(detail)) return "The backup refused this save because it would remove a large number of rows.";
+  const prev = Number(detail.prevTotal);
+  const next = Number(detail.nextTotal);
+  const wiped = Array.isArray(detail.wiped) && detail.wiped.length ? ` and empty ${detail.wiped.join(", ")}` : "";
+  const lost = Number.isFinite(prev) && Number.isFinite(next) ? `${(prev - next).toLocaleString()} of ${prev.toLocaleString()} rows` : "a large number of rows";
+  return `The backup refused this save because it would remove ${lost}${wiped}. Nothing was overwritten.`;
+}
+
+function markOutdated(reason: string): void {
+  outdated = true;
+  outdatedReason = reason;
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  setStatus("outdated", reason);
+}
+
+/** The resting status once nothing is in flight. */
+function refreshStatus(): void {
+  if (!enabled) return;
+  if (outdated) setStatus("outdated", outdatedReason);
+  else if (signedOut) setStatus("signed-out");
+  else if (blockedBy) setStatus("blocked", blockDetail);
+  else setStatus("synced");
+}
+
+function scheduleRetry(ms: number): void {
+  if (retryTimer) clearTimeout(retryTimer);
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    void saveNow();
+  }, ms);
+}
+
+function scheduleSave(): void {
+  // A pending retry already carries every new change, at the pace the last
+  // failure allows; an edit must not turn a backoff back into a hammering.
+  if (!enabled || !ready || outdated || signedOut || blockedBy || retryTimer || syncSuspended()) return;
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    void saveNow();
+  }, SAVE_DEBOUNCE_MS);
+}
+
+// --- one operation at a time ------------------------------------------------------
+
+let chain: Promise<unknown> = Promise.resolve();
+let inFlight = 0;
+/**
+ * Run one save or pull at a time: in this tab through a promise chain, and
+ * across tabs through the Web Locks API where the browser has it. Two
+ * overlapping PUTs from one browser only ever earn each other a 412.
+ */
+function exclusive<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== "undefined" && "locks" in navigator ? navigator.locks : undefined;
+  const run = (): Promise<T> => (locks ? (locks.request(LOCK_NAME, fn) as Promise<T>) : fn());
+  inFlight += 1;
+  const p = chain.then(run, run).finally(() => {
+    inFlight -= 1;
+  });
+  chain = p.catch(() => {});
+  return p;
+}
+
+let queuedSave: Promise<boolean> | null = null;
+function saveNow(force = false): Promise<boolean> {
+  if (!enabled || !ready) return Promise.resolve(false);
+  if (queuedSave && !force) return queuedSave;
+  const p = exclusive(() => {
+    queuedSave = null; // changes made from here on need another save
+    return doSave(force);
+  });
+  queuedSave = p;
+  return p;
+}
+
+let queuedPull: Promise<void> | null = null;
+function pullNow(): Promise<void> {
+  if (queuedPull) return queuedPull;
+  const p = exclusive(async () => {
+    queuedPull = null;
+    try {
+      await pullAndMerge();
+      refreshStatus();
+    } catch (e) {
+      pullFailures += 1;
+      nextPullAt = Date.now() + backoffMs(pullFailures, retryAfterOf(e));
+      if (isAuthError(e)) {
+        signedOut = true;
+        setStatus("signed-out");
+      } else {
+        setStatus("error", `Couldn't read the stored copy (${describe(e)}). Your data here is untouched; trying again.`);
       }
     }
-    setStatus("synced");
-    return true;
-  } catch {
-    // Didn't manage to pull the shared file this round — local data is
-    // untouched (restoreData never ran), so this is a transient annoyance,
-    // not data loss. Surface it anyway rather than falsely claiming synced;
-    // the next poll tick or a future edit will retry on its own.
-    setStatus("error");
-    return false;
-  } finally {
-    hydrating = false;
-  }
+  });
+  queuedPull = p;
+  return p;
 }
 
 /** List available on-disk backup snapshots, newest first. Empty array if the vault is off or has none yet. */
@@ -584,10 +1363,9 @@ export async function listBackups(): Promise<BackupInfo[]> {
 }
 
 /**
- * Roll the shared file back to an older snapshot, then pull it in locally.
- * Safe by construction: restoreData() is upsert-only, so this can only ever
- * ADD rows the backup has that are currently missing — it can't delete
- * anything the live database already has, even if the backup is smaller.
+ * Roll the shared file back to an older snapshot, then pull it in locally. A
+ * pull is a merge: rows this browser has not saved are kept, rows the backup
+ * holds are brought back to the backup's version, nothing else is removed.
  */
 export async function restoreBackup(name: string): Promise<void> {
   if (!enabled) throw new Error("Vault sync is off — nothing to restore from.");
@@ -596,139 +1374,204 @@ export async function restoreBackup(name: string): Promise<void> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name }),
   });
-  await hydrate();
+  await pullNow();
 }
 
-function scheduleSave(): void {
-  if (!enabled || syncSuspended()) return;
-  dirty = true;
-  if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    saveTimer = null;
-    void saveNow();
-  }, SAVE_DEBOUNCE_MS);
-}
+// --- poll -----------------------------------------------------------------------
 
-function registerHooks(): void {
-  for (const t of syncTables()) {
-    t.hook("creating", () => scheduleSave());
-    t.hook("updating", () => scheduleSave());
-    t.hook("deleting", () => scheduleSave());
-  }
-}
-
-// Gating poll() on the suspension is not decoration — it closes a live
-// data-loss path. restoreData() bulkPuts WHOLE records, so if a second browser
-// saves mid-import, an unguarded poll would hydrate its pre-import snapshot and
-// overwrite the tags/prices this run just wrote onto thousands of existing rows.
 async function poll(): Promise<void> {
-  if (!enabled || syncSuspended() || saving || dirty || hydrating) return; // don't clobber unsaved local edits
+  if (!enabled || !ready || syncSuspended() || inFlight > 0) return;
+  // A save is about to go out anyway; if the vault moved it will merge first.
+  if (dirty && saveTimer) return;
+  let m: MetaResp;
   try {
-    const m = await api<MetaResp>(`${BASE}/meta`);
-    // +1ms guard against float mtime jitter equal to our own last write.
-    if (m.ok && m.exists && typeof m.mtimeMs === "number" && m.mtimeMs > lastMtime + 1) {
-      await hydrate();
+    m = await api<MetaResp>(`${BASE}/meta`, {}, T_META);
+  } catch (e) {
+    if (isAuthError(e) && !signedOut) {
+      signedOut = true;
+      setStatus("signed-out");
     }
-  } catch {
-    // transient — ignore, try again next tick.
+    return;
   }
+  if (signedOut) {
+    // Signed in again (another tab, or this one after a login): resume.
+    signedOut = false;
+    refreshStatus();
+    if (dirty) void saveNow();
+  }
+  if (m.ok !== true || !m.exists || typeof m.mtimeMs !== "number") return;
+  // +1ms guard against float mtime jitter equal to our own last write.
+  if (m.mtimeMs <= lastMtime + 1) return;
+  // A download that just failed backs off; the /meta probe above does not,
+  // so a sign-in elsewhere is still noticed within a poll.
+  if (Date.now() < nextPullAt) return;
+  // A sibling tab of this browser already pushed or pulled exactly this
+  // version into the IndexedDB the two share — nothing to download.
+  if (Math.abs(m.mtimeMs - (await sharedBase())) <= 1) {
+    lastMtime = m.mtimeMs;
+    return;
+  }
+  void pullNow();
+}
+
+/** Garbage-collect tombstones past their TTL. Pending entries never expire: they are unsaved changes. */
+async function pruneTombstones(): Promise<void> {
+  try {
+    const cutoff = Date.now() - TOMBSTONE_TTL_MS;
+    await vaultLog()
+      .where("seq")
+      .below(cutoff)
+      .filter((e) => e.op === "delete" && e.pending === 0)
+      .delete();
+  } catch {
+    /* housekeeping only */
+  }
+}
+
+// --- boot -------------------------------------------------------------------------
+
+let wake: (() => void) | null = null;
+/** Wait, but let a return to the tab cut it short — someone may have just signed in. */
+function nap(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const t = setTimeout(done, ms);
+    function done() {
+      clearTimeout(t);
+      if (wake === done) wake = null;
+      resolve();
+    }
+    wake = done;
+  });
+}
+
+function watchVisibility(): void {
+  if (typeof document === "undefined") return;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      // Flush when the tab is hidden or closed. Covers a sibling tab's
+      // leftovers too: its log entries are this tab's to push if it is gone.
+      if (enabled && ready) void countPending().then((n) => n > 0 && saveNow());
+    } else {
+      wake?.();
+      if (signedOut) void poll();
+    }
+  });
 }
 
 /**
- * Probe the vault; if present, hydrate (or seed) and start the save/poll loop.
- * Never throws — on any failure sync simply stays off and the app runs as
- * pure-IndexedDB. Safe to await before first render.
- *
- * Note: if the vault IS present but the initial hydrate/seed keeps failing
- * (server flaky, timeout, …), this retries indefinitely and does not resolve
- * until it succeeds — intentionally, since the hooks that push local writes
- * back to the shared file must not arm before we know IndexedDB genuinely
- * reflects it. Nothing currently awaits this call (see main.tsx), so an
- * unresolved promise here doesn't block anything; the app runs fine on local
- * IndexedDB in the meantime and the sidebar shows the retry via "error".
+ * Another tab has opened a newer schema — a deploy this tab has not reloaded
+ * into. Dexie keeps this tab working against the upgraded database, which is
+ * exactly the danger: its saves would leave out every table it doesn't know.
  */
-export async function initVault(): Promise<void> {
-  let meta: MetaResp;
-  try {
-    meta = await api<MetaResp>(`${BASE}/meta`, {}, T_META);
-  } catch (e) {
-    // 401 means there IS a vault, we are just not signed in — that must not
-    // look like "this build has no vault", which renders nothing at all.
-    if (e instanceof VaultHttpError && (e.status === 401 || e.status === 403)) {
-      enabled = false;
-      setStatus("signed-out");
-      settleVault();
-      return;
+function watchForNewerBuild(): void {
+  db.on("versionchange", (ev: IDBVersionChangeEvent) => {
+    if (ev.newVersion !== null && ev.newVersion > ev.oldVersion) {
+      markOutdated("Another tab is running a newer version of RankLens. Reload this tab; your unsaved changes are kept and will save after the reload.");
     }
-    if (e instanceof VaultHttpError && e.status >= 500) {
-      enabled = false;
-      setStatus("unavailable");
-      settleVault();
-      return;
-    }
-    enabled = false;
-    setStatus("off");
-    settleVault();
-    return;
-  }
-  if (meta.ok !== true) {
-    // The server answered but says it is not usable — e.g. the file is gone and
-    // the virgin sentinel is absent, meaning the DISK lost it. Seeding here
-    // would publish an empty snapshot over everything.
-    enabled = false;
-    setStatus("unavailable");
-    settleVault();
-    return;
-  }
-
-  enabled = true;
-  const hadExisting = meta.exists === true;
-
-  // Skip the hydrate when this browser is already at the server's version.
-  //
-  // Guarded on hasLocalRows() as well as the mtime: a matching mtime with an
-  // EMPTY database means a fresh browser (or cleared site data) that has never
-  // actually pulled, and skipping there would leave the app blank while claiming
-  // to be synced.
-  if (hadExisting && typeof meta.mtimeMs === "number" && meta.mtimeMs === readSeenMtime() && (await hasLocalRows())) {
-    lastMtime = meta.mtimeMs;
-    registerHooks();
-    setStatus("synced");
-    settleVault();
-    setInterval(() => void poll(), POLL_MS);
-    registerHiddenFlush();
-    return;
-  }
-
-  // Keep retrying the initial sync step until it actually succeeds, and only
-  // THEN register the save hooks / start polling. Registering hooks first and
-  // just hoping hydrate() worked is exactly the bug this durability pass
-  // exists to kill: a transient failure on the very first hydrate would leave
-  // IndexedDB empty while save-on-write was already armed, and the app's own
-  // bootstrap (creating a default project when it sees none) would then fire
-  // a save that overwrites the real on-disk file with near-empty data. Until
-  // this resolves, local reads/writes still work fine (pure IndexedDB); they
-  // just aren't mirrored to the folder yet, and the sidebar's "error" status
-  // says so instead of falsely claiming synced.
-  for (;;) {
-    const ok = hadExisting ? await hydrate() : await saveNow(); // hydrate: folder is the shared source of truth; else: first run → seed from local (may be empty)
-    if (ok) break;
-    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
-  }
-  if (hadExisting && typeof meta.mtimeMs === "number") lastMtime = meta.mtimeMs;
-
-  registerHooks();
-  setStatus("synced");
-  settleVault();
-  setInterval(() => void poll(), POLL_MS);
-
-  registerHiddenFlush();
+  });
 }
 
-/** Flush pending changes when the tab is hidden/closed. Both init paths need it. */
-function registerHiddenFlush(): void {
-  if (typeof window === "undefined") return;
-  window.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden" && dirty) void saveNow();
-  });
+/**
+ * Probe the vault; if present, pull (or seed), then push anything left
+ * pending, and start the save/poll loop. Never throws. Safe to call once, in
+ * the background: the app runs on local IndexedDB meanwhile, and every write
+ * it makes is logged and saved once the first sync step has completed.
+ */
+export async function initVault(): Promise<void> {
+  if (started) return;
+  started = true;
+  watchVisibility();
+  watchForNewerBuild();
+  dirty = (await countPending()) > 0;
+
+  // 1. Find the vault. Only a definite "there is none here" gives up; a
+  //    timeout, a 429, a proxy's 502 during a restart or an expired session
+  //    are a vault having a bad moment, and are probed until they pass.
+  let meta: MetaResp | null = null;
+  for (let attempt = 1; !meta; attempt++) {
+    try {
+      const m = await api<MetaResp>(`${BASE}/meta`, {}, T_META);
+      if (m.ok === true) {
+        meta = m;
+        break;
+      }
+      // The server answered but says it is not usable — e.g. the file is gone
+      // and the virgin sentinel is absent, meaning the DISK lost it. Seeding
+      // here would publish an empty snapshot over everything.
+      setStatus("unavailable", "The backup service answered but its stored file is missing. Nothing has been overwritten.");
+      settle("unavailable");
+      await nap(PROBE_MAX_MS);
+    } catch (e) {
+      if (noVaultHere(e)) {
+        setStatus("off");
+        settle("off");
+        return;
+      }
+      if (isAuthError(e)) {
+        signedOut = true;
+        setStatus("signed-out");
+        settle("signed-out");
+      } else if (e instanceof VaultHttpError && e.code === "vault-missing") {
+        setStatus("unavailable", "The backup service answered but its stored file is missing. Nothing has been overwritten.");
+        settle("unavailable");
+      } else {
+        setStatus("unavailable", `The backup could not be reached (${describe(e)}). Retrying.`);
+        settle("unavailable");
+      }
+      await nap(backoffMs(attempt, retryAfterOf(e), PROBE_BASE_MS, isAuthError(e) ? 30 * 1000 : PROBE_MAX_MS));
+    }
+  }
+  signedOut = false;
+  enabled = true;
+  setInterval(() => void poll(), POLL_MS);
+
+  // 2. The first sync step. Until it succeeds nothing is pushed — local writes
+  //    still work and are logged, they just wait.
+  if (meta.exists !== true) {
+    // First run against an empty vault: seed it from whatever is local
+    // (possibly nothing). No base mtime is sent, so this can only ever create
+    // a vault, never overwrite one. The seed is an ordinary save from here on:
+    // it reports its own status and retries (or resumes after a sign-in) on
+    // the same terms as any other.
+    ready = true;
+    seedPending = true;
+    dirty = true;
+    settle("seeded");
+    await saveNow(true);
+  } else {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        if (
+          typeof meta.mtimeMs === "number" &&
+          (meta.mtimeMs === readSeenMtime() || Math.abs(meta.mtimeMs - (await sharedBase())) <= 1) &&
+          (await hasLocalRows())
+        ) {
+          // Already at the server's version. Guarded on hasLocalRows(): a
+          // matching mtime with an EMPTY database means cleared site data.
+          lastMtime = meta.mtimeMs;
+        } else {
+          await exclusive(() => pullAndMerge());
+        }
+        break;
+      } catch (e) {
+        if (isAuthError(e)) {
+          signedOut = true;
+          setStatus("signed-out");
+        } else {
+          setStatus("error", `Couldn't read the stored copy (${describe(e)}). Your data here is untouched; retrying.`);
+        }
+        await nap(backoffMs(attempt, retryAfterOf(e)));
+      }
+    }
+    signedOut = false;
+    ready = true;
+    settle("hydrated");
+    refreshStatus();
+  }
+  void pruneTombstones();
+  // Whatever an earlier session left unsaved — a reload after a 401, a tab
+  // closed inside the debounce — and whatever was written while this booted.
+  // Not on top of a retry the seed has already scheduled.
+  if (!dirty) dirty = (await countPending()) > 0;
+  if (dirty && !retryTimer) void saveNow();
 }

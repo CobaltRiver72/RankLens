@@ -4,6 +4,11 @@ import { db } from "@/lib/db";
  * Permanently delete a project and EVERYTHING associated with it, leaving nothing
  * orphaned in IndexedDB: snapshots, query/page/date/query×page rows, game-plan
  * items, tags, and annotations. (Source code / files are not touched.)
+ *
+ * The vault's change log records every row this removes, and a save carries
+ * the lot as ONE tombstone for the project, which each other device applies
+ * as this same cascade (see vault.ts). A table added below should also be
+ * project-scoped by a `projectId` index, or the other devices won't clear it.
  */
 export async function deleteProjectData(projectId: string): Promise<void> {
   await db.transaction(

@@ -26,12 +26,17 @@ export function RenameProjectDialog({
   const [name, setName] = React.useState("");
   const [client, setClient] = React.useState("");
 
+  // Seeded when the dialog opens (or is pointed at another project) — not on
+  // every new copy of the row. A pull from the vault rewrites the project
+  // table, and with `project` itself as the dependency that wiped whatever was
+  // being typed.
   React.useEffect(() => {
     if (open && project) {
       setName(project.name);
       setClient(project.client ?? "");
     }
-  }, [open, project]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, project?.id]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -84,19 +89,34 @@ export function DeleteProjectDialog({
   const { removeProject } = useAppState();
   const [confirm, setConfirm] = React.useState("");
   const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState("");
 
   React.useEffect(() => {
-    if (open) setConfirm("");
+    if (open) {
+      setConfirm("");
+      setError("");
+    }
   }, [open]);
 
   const matches = !!project && confirm.trim() === project.name;
 
   async function doDelete() {
-    if (!project || !matches) return;
+    // `busy` too: Enter in the field used to start a second delete while the
+    // first was still running, and deleting the last project twice created two
+    // "My First Project"s.
+    if (!project || !matches || busy) return;
     setBusy(true);
-    await removeProject(project.id);
-    setBusy(false);
-    onOpenChange(false);
+    setError("");
+    try {
+      await removeProject(project.id);
+      onOpenChange(false);
+    } catch (e) {
+      // The delete is one transaction, so a failure removed nothing. Say so,
+      // instead of leaving the button on "Deleting…" forever.
+      setError(`Nothing was deleted: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -109,8 +129,9 @@ export function DeleteProjectDialog({
           </div>
           <DialogDescription>
             This permanently deletes <span className="font-medium text-foreground">{project?.name}</span> and{" "}
-            <span className="font-medium text-foreground">all of its local data</span> — every snapshot, keyword,
-            page, trend, game-plan item, tag, and note. This cannot be undone.
+            <span className="font-medium text-foreground">all of its data</span> — every snapshot, keyword, page,
+            trend, game-plan item, tag, and note — here and, once it syncs, on every device that shares this
+            workspace. This cannot be undone.
           </DialogDescription>
         </DialogHeader>
         <div className="mt-4 space-y-2">
@@ -122,8 +143,9 @@ export function DeleteProjectDialog({
             value={confirm}
             onChange={(e) => setConfirm(e.target.value)}
             placeholder={project?.name}
-            onKeyDown={(e) => e.key === "Enter" && matches && doDelete()}
+            onKeyDown={(e) => e.key === "Enter" && matches && !busy && void doDelete()}
           />
+          {error && <p className="text-sm text-destructive">{error}</p>}
         </div>
         <DialogFooter className="mt-6">
           <Button variant="ghost" onClick={() => onOpenChange(false)}>

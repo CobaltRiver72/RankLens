@@ -25,7 +25,13 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db } from "@/lib/db";
 import type { Project } from "@/lib/db";
 import { gscHealth, HEALTH_DOT, HEALTH_LABEL, snapshotCounts } from "@/lib/gsc/projectHealth";
-import { subscribeSync, type SyncStatus as SyncStatusValue } from "@/lib/vault";
+import {
+  allowShrinkOnNextSave,
+  getLastBlock,
+  getSyncDetail,
+  subscribeSync,
+  type SyncStatus as SyncStatusValue,
+} from "@/lib/vault";
 import { useAppState, type ViewKey } from "@/store/appState";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -55,47 +61,82 @@ const GLOBAL_NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[
   { key: "marketplace", label: "Link Marketplace", icon: Store },
 ];
 
-/** Tiny folder-sync indicator. Hidden entirely when sync is off (prod build /
- *  no dev-server vault) so nothing changes for pure-IndexedDB use. */
-function SyncStatus() {
+/** The vault's status, for the indicator and the footer alike. */
+function useSyncStatus(): SyncStatusValue {
   const [status, setStatus] = React.useState<SyncStatusValue>("off");
   React.useEffect(() => subscribeSync((s) => setStatus(s)), []);
+  return status;
+}
+
+/**
+ * A refused shrink is a decision, not an error: the save would remove a large
+ * share of the stored rows, which is what a wiped browser looks like — and
+ * also what deleting a big client looks like. Nothing is saved until someone
+ * says which.
+ */
+function confirmShrink(): void {
+  const detail = getSyncDetail() ?? "The backup refused this save because it would remove a large number of rows.";
+  const ok = window.confirm(
+    `${detail}\n\nIf you deleted a client or other data on purpose, press OK to save it anyway.\n\n` +
+      "Cancel keeps it on hold: nothing has been overwritten, and your changes stay in this browser.",
+  );
+  if (ok) allowShrinkOnNextSave();
+}
+
+/** Tiny sync indicator. Hidden entirely when this build has no vault at all
+ *  (a dev build without the plugin), so nothing changes for pure-IndexedDB use. */
+function SyncStatus({ status }: { status: SyncStatusValue }) {
   if (status === "off") return null;
   const cfg: Record<Exclude<SyncStatusValue, "off">, { label: string; dot: string }> = {
-    synced: { label: "Synced to folder", dot: "bg-emerald-500" },
+    synced: { label: "Synced", dot: "bg-emerald-500" },
     saving: { label: "Saving…", dot: "bg-amber-500 animate-pulse" },
     loading: { label: "Syncing…", dot: "bg-primary animate-pulse" },
     // Deliberately loud, not silently swallowed — a save/pull failure used
-    // to still report "Synced to folder" here, which meant a real problem
-    // (disk full, folder unreachable, …) could hide behind a green dot
-    // indefinitely. This is the one status that keeps retrying on its own.
+    // to still report "Synced" here, which meant a real problem could hide
+    // behind a green dot indefinitely.
     error: { label: "Backup failed — retrying…", dot: "bg-red-500 animate-pulse" },
-    // These three cannot be fixed by retrying, so they must not look like the
+    // These cannot be fixed by retrying, so they must not look like the
     // retrying state, and above all must not look like "off" (which renders
     // nothing at all — an invisible failure is the whole thing we're avoiding).
-    "signed-out": { label: "Signed out — changes not saved", dot: "bg-red-600" },
+    "signed-out": { label: "Signed out — changes kept here", dot: "bg-red-600" },
     blocked: { label: "Save refused — needs review", dot: "bg-red-600" },
-    unavailable: { label: "Backup unavailable", dot: "bg-red-600" },
+    unavailable: { label: "Backup unavailable — retrying", dot: "bg-red-600" },
+    outdated: { label: "New version — reload this tab", dot: "bg-amber-500" },
   };
   const { label, dot } = cfg[status];
   const TITLES: Record<Exclude<SyncStatusValue, "off">, string> = {
-    synced: "Your data is mirrored to a local folder and shared across every browser that opens this app.",
-    saving: "Writing the current state to the backup.",
+    synced: "Your data is backed up to the RankLens vault and shared with every browser that opens this app.",
+    saving: "Writing your changes to the backup.",
     loading: "Reading the shared copy.",
     error:
-      "The local folder backup couldn't save or load just now — retrying automatically. Your data in this browser is safe; it just isn't mirrored to disk yet.",
+      "The backup couldn't save or load just now — retrying automatically, less often each time. Your data in this browser is safe, and every change is kept until it saves.",
     "signed-out":
-      "Your session expired, so nothing is being backed up. Your changes are still here in this browser — sign in again and they will save. Do not clear site data.",
-    blocked:
-      "The backup refused this save because it would have removed a large number of rows. Nothing was overwritten. Reload to pull the stored copy, or confirm the deletion was intended.",
+      "Your session expired, so nothing is being backed up right now. Your changes are kept in this browser — sign in again (reload the page) and they will save. Do not clear site data.",
+    blocked: "The backup refused this save. Nothing was overwritten, and your changes are kept in this browser.",
     unavailable:
-      "The backup service answered but is not usable — most likely its stored file is missing. Nothing has been overwritten. Your data in this browser is untouched; export a copy before reloading.",
+      "The backup service can't be used right now. Nothing has been overwritten; your changes are kept in this browser and will save when it is back.",
+    outdated:
+      "A newer version of RankLens has been deployed. This tab has stopped saving so that it cannot drop data it doesn't know about. Reload it — your unsaved changes are kept and will save after the reload.",
   };
-  const title = TITLES[status];
+  const detail = getSyncDetail();
+  const title = detail ? `${TITLES[status]}\n\n${detail}` : TITLES[status];
+  const block = status === "blocked" ? getLastBlock() : null;
+  const reviewable = typeof block === "object" && block !== null && (block as { code?: unknown }).code === "shrink-refused";
+  const action = "shrink-0 rounded px-1.5 py-0.5 font-medium text-foreground hover:bg-accent";
   return (
     <div className="mt-3 flex items-center gap-1.5 px-1 text-[11px] text-muted-foreground" title={title}>
       <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />
-      {label}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {status === "outdated" && (
+        <button type="button" className={action} onClick={() => window.location.reload()}>
+          Reload
+        </button>
+      )}
+      {reviewable && (
+        <button type="button" className={action} onClick={confirmShrink}>
+          Review
+        </button>
+      )}
     </div>
   );
 }
@@ -124,6 +165,7 @@ function GscDot({ project, snapshotCount }: { project: Project; snapshotCount: n
 export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
   const { projectId, view, setProjectId, setView } = useAppState();
   const projects = useLiveQuery(() => db.project.toArray(), []) ?? [];
+  const sync = useSyncStatus();
 
   const [projectQuery, setProjectQuery] = React.useState("");
   const [menuOpen, setMenuOpen] = React.useState(false);
@@ -241,7 +283,10 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
                       e.stopPropagation();
                       if (shownProjects.length > 0) {
                         setProjectId(shownProjects[0].id);
+                        // Closing it ourselves bypasses onOpenChange, which is
+                        // what clears the filter — so clear it here too.
                         setMenuOpen(false);
+                        setProjectQuery("");
                       }
                     } else if (e.key === "Escape" && projectQuery) {
                       // Clear the filter first; a second Escape closes the menu.
@@ -305,7 +350,13 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
                     <Tags className="h-4 w-4" /> Enrichment rules
                   </DropdownMenu.Item>
                   <DropdownMenu.Item
-                    onSelect={() => active && downloadProjectJson(active.id, active.name)}
+                    onSelect={() => {
+                      if (!active) return;
+                      // Fire-and-forget used to swallow a failure whole: no file, no word.
+                      void downloadProjectJson(active.id, active.name).catch((e: unknown) =>
+                        window.alert(`The export failed: ${e instanceof Error ? e.message : String(e)}`),
+                      );
+                    }}
                     className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent"
                   >
                     <Download className="h-4 w-4" /> Export for MCP (JSON)
@@ -366,9 +417,11 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
         <Button variant="outline" size="sm" className="w-full" onClick={onNewProject}>
           <Plus className="h-4 w-4" /> New project
         </Button>
-        <SyncStatus />
+        <SyncStatus status={sync} />
         <p className="mt-1.5 px-1 text-[11px] leading-tight text-muted-foreground">
-          100% local &amp; private. Your data never leaves this device.
+          {sync === "off"
+            ? "100% local & private. Your data never leaves this device."
+            : "Stored in this browser and synced to your private RankLens vault."}
         </p>
       </div>
 

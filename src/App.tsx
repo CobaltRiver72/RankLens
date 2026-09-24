@@ -2,7 +2,8 @@ import * as React from "react";
 import { ViewErrorBoundary } from "@/components/ViewErrorBoundary";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db";
-import { useAppState } from "@/store/appState";
+import { useAppState, type ViewKey } from "@/store/appState";
+import { useDetail } from "@/store/detail";
 import { silentlyRefreshGsc, sweepAllProjectsOncePerDay } from "@/lib/gsc/silentRefresh";
 import { pushClientRegistry } from "@/lib/backlinks/companionSync";
 import { Sidebar } from "@/components/layout/Sidebar";
@@ -31,6 +32,25 @@ const CommandBar = React.lazy(() => import("@/components/CommandBar").then((m) =
 
 function ViewFallback() {
   return <div className="flex h-full items-center justify-center text-sm text-muted-foreground">Loading…</div>;
+}
+
+/** Views that belong to no one client, and so outlive a switch between them. */
+const ALL_CLIENT_VIEWS = new Set<ViewKey>(["campaigns", "marketplace"]);
+
+/**
+ * The drawer outlives views, so it gets a boundary of its own; a crash in it
+ * used to take the whole app down, sidebar included. Reset when it is pointed
+ * at something else, and "Close" closes the drawer itself.
+ */
+function GuardedDrawer() {
+  const { target, close } = useDetail();
+  return (
+    <ViewErrorBoundary compact resetKey={target ? `${target.kind}:${target.value}` : null} onReset={close}>
+      <React.Suspense fallback={null}>
+        <DetailDrawer />
+      </React.Suspense>
+    </ViewErrorBoundary>
+  );
 }
 
 export default function App() {
@@ -100,7 +120,11 @@ export default function App() {
         <Topbar onOpenCommand={() => setCommandOpen(true)} />
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <React.Suspense fallback={<ViewFallback />}>
-            <ViewErrorBoundary key={view}>
+            {/* Keyed on the client as well as the view: switching client
+                remounts the view, so nothing held in one client's view —
+                the Client form's unsaved draft above all — can be shown,
+                or saved, under another. */}
+            <ViewErrorBoundary key={ALL_CLIENT_VIEWS.has(view) ? view : `${view}:${projectId ?? ""}`}>
               {view === "today" && <TodaysFocus />}
               {view === "keywords" && <Keywords />}
               {view === "pages" && <Pages />}
@@ -121,10 +145,14 @@ export default function App() {
         </main>
       </div>
       <NewProjectDialog open={newProjectOpen} onOpenChange={setNewProjectOpen} />
-      <React.Suspense fallback={null}>
-        <DetailDrawer />
-        {commandOpen && <CommandBar open={commandOpen} onOpenChange={setCommandOpen} />}
-      </React.Suspense>
+      <GuardedDrawer />
+      {commandOpen && (
+        <ViewErrorBoundary compact onReset={() => setCommandOpen(false)}>
+          <React.Suspense fallback={null}>
+            <CommandBar open={commandOpen} onOpenChange={setCommandOpen} />
+          </React.Suspense>
+        </ViewErrorBoundary>
+      )}
     </div>
   );
 }

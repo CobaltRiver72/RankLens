@@ -7,7 +7,7 @@ export async function exportProjectData(projectId: string): Promise<object> {
     snapshots, queryRows, pageRows, dateRows, queryPageRows, deviceRows, countryRows, gamePlan, tags, annotations,
     backlinkImports, backlinkRows, verificationResults, linkActions,
     workItems, trackedKeywords, playbooks, linkVerdicts, profileEntries, servicePages, sitePages,
-    intakeAnswers,
+    intakeAnswers, serpChecks, domainPrimaries,
   ] = await Promise.all([
     db.snapshot.where("projectId").equals(projectId).toArray(),
     db.queryRow.where("projectId").equals(projectId).toArray(),
@@ -31,6 +31,8 @@ export async function exportProjectData(projectId: string): Promise<object> {
     db.servicePage.where("projectId").equals(projectId).toArray(),
     db.sitePage.where("projectId").equals(projectId).toArray(),
     db.intakeAnswer.where("projectId").equals(projectId).toArray(),
+    db.serpCheck.where("projectId").equals(projectId).toArray(),
+    db.domainPrimary.where("projectId").equals(projectId).toArray(),
   ]);
 
   return {
@@ -54,7 +56,13 @@ export async function exportProjectData(projectId: string): Promise<object> {
     // build from anything else, and no crawl can hand them back.
     // intakeAnswer is the clearest case this list has: a client's own words
     // about their own business, which no crawl, API or re-run can reproduce.
-    version: 7,
+    //
+    // v8 adds serpCheck and domainPrimary, irreplaceable by this list's own
+    // rule and missing from it until now. A SERP check is paid for, and is a
+    // picture of a day that has passed — no provider hands yesterday's results
+    // page back. A pinned primary link is somebody's judgement about which page
+    // on a domain is the one worth opening.
+    version: 8,
     project,
     snapshots,
     queryRows,
@@ -80,6 +88,8 @@ export async function exportProjectData(projectId: string): Promise<object> {
     servicePages,
     sitePages,
     intakeAnswers,
+    serpChecks,
+    domainPrimaries,
   };
 }
 

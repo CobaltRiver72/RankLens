@@ -47,6 +47,9 @@ export function DateRangePicker() {
   }, [active?.rangeStart, active?.rangeEnd]);
 
   const siteUrl = project?.gscProperty;
+  // The client on screen now, readable once Search Console answers.
+  const currentProject = React.useRef(projectId);
+  currentProject.current = projectId;
 
   async function apply(startDate: string, endDate: string): Promise<void> {
     if (!project || !siteUrl) return;
@@ -55,6 +58,9 @@ export function DateRangePicker() {
     setMsg("Loading GSC data…");
     try {
       const id = await ensureRangeSnapshot(project, siteUrl, startDate, endDate, (_p, m) => setMsg(m));
+      // Switched client while the range loaded: the snapshot is saved for the
+      // client it was fetched for, but must not become the one on screen now.
+      if (currentProject.current !== project.id) return;
       setActiveSnapshotId(id);
       setOpen(false);
     } catch (e) {
@@ -66,7 +72,10 @@ export function DateRangePicker() {
   }
 
   const label = active?.rangeStart && active?.rangeEnd ? `${active.rangeStart} → ${active.rangeEnd}` : "Pick a date range";
-  const activeDays = active?.rangeStart && active?.rangeEnd ? daysBetween(active.rangeStart, active.rangeEnd) : null;
+  // Counted inclusively, as rangeForDays() builds them: a 7-day preset runs
+  // from 6 days ago through today. Counting the gap instead left every preset
+  // of 14 days or fewer (tolerance 0) permanently unticked.
+  const activeDays = active?.rangeStart && active?.rangeEnd ? daysBetween(active.rangeStart, active.rangeEnd) + 1 : null;
 
   return (
     <DropdownMenu.Root open={open} onOpenChange={(v) => !busy && setOpen(v)}>

@@ -19,6 +19,25 @@ function mount(): void {
   );
 }
 
+// A deploy replaces the built files, so a tab opened before it asks for code
+// chunks that no longer exist: its first ⌘K, or any view it had not opened
+// yet, failed to load — the command bar took the whole app down with it.
+// Vite reports that failure here; reload to pick up the new build. The guard
+// keeps a chunk missing from the NEW build as well from reloading forever: a
+// second failure within a minute is left to the error boundary, which says
+// what happened and offers the reload by hand.
+const CHUNK_RELOAD_KEY = "ranklens:chunk-reload-at";
+window.addEventListener("vite:preloadError", (event) => {
+  try {
+    if (Date.now() - (Number(sessionStorage.getItem(CHUNK_RELOAD_KEY)) || 0) < 60_000) return;
+    sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+  } catch {
+    return; // no way to tell a first failure from a loop; leave it to the boundary
+  }
+  event.preventDefault();
+  window.location.reload();
+});
+
 // Mount immediately, then hydrate from the on-disk vault in the BACKGROUND.
 // Blocking first render on the hydrate meant a blank screen while a large
 // snapshot (MBs) downloaded + wrote into IndexedDB. Rendering first shows the

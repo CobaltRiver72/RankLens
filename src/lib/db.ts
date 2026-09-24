@@ -539,6 +539,30 @@ export class RankLensDB extends Dexie {
     this.version(21).stores({
       intakeAnswer: "id, projectId, [projectId+section]",
     });
+
+    // v22 — the vault's change log. LOCAL-ONLY: never dumped into a snapshot,
+    // never restored from one (vault.ts lists it with viewState and rankFact).
+    //
+    // One row per primary key a local write touched since the last save that
+    // carried it, written in the SAME IndexedDB transaction as the write
+    // itself, plus the deletes this browser knows about. It is what lets a pull
+    // or a merge after a 412 leave unsaved edits alone, what lets a delete
+    // reach the other devices at all, and what survives a reload — none of
+    // which an in-memory "dirty" flag could do. See the header of vault.ts.
+    //
+    // Additive like every version above: one new store, nothing else named.
+    this.version(22).stores({
+      vaultLog: "id, table, pending, op, seq",
+    });
+
+    // v23 — one compound index, nothing else. Opening a link's detail drawer
+    // read every raw backlink row the project has (every tool, every old
+    // snapshot — hundreds of thousands on a big client) and filtered them in
+    // JavaScript for one sourceUrlKey. With the pair indexed it is a keyed read.
+    // Additive: IndexedDB builds the index from the rows already there.
+    this.version(23).stores({
+      backlinkRow: "id, importId, projectId, sourceDomainKey, [projectId+sourceUrlKey]",
+    });
   }
 }
 

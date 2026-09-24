@@ -1,7 +1,22 @@
 import * as React from "react";
 import { Command } from "cmdk";
 import { useLiveQuery } from "dexie-react-hooks";
-import { LayoutDashboard, Search, FileText, ListChecks, Link2, Upload, Store, Radar, Braces } from "lucide-react";
+import {
+  LayoutDashboard,
+  Search,
+  FileText,
+  ListChecks,
+  Link2,
+  Upload,
+  Store,
+  Radar,
+  Braces,
+  Building2,
+  MapPin,
+  LineChart,
+  ClipboardList,
+  Megaphone,
+} from "lucide-react";
 import { db } from "@/lib/db";
 import { rankStrings } from "@/lib/engine/search";
 import { pageSearchText } from "@/lib/utils";
@@ -9,15 +24,23 @@ import { useAppState, type ViewKey } from "@/store/appState";
 import { useDetail } from "@/store/detail";
 import { PositionBadge } from "@/components/PositionBadge";
 
+// Every view the sidebar has, in its order — five of them (Client, Local, Rank
+// Tracker, Work Plan, Campaigns) used to be missing, so "jump to a view"
+// silently could not reach them.
 const VIEWS: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "today", label: "Today's Focus", icon: LayoutDashboard },
+  { key: "client", label: "Client", icon: Building2 },
   { key: "schema", label: "Schema", icon: Braces },
   { key: "keywords", label: "Keywords", icon: Search },
   { key: "pages", label: "Pages", icon: FileText },
+  { key: "local", label: "Local", icon: MapPin },
   { key: "backlinks", label: "Backlinks", icon: Link2 },
   { key: "serp", label: "SERP Tracker", icon: Radar },
+  { key: "ranktracker", label: "Rank Tracker", icon: LineChart },
+  { key: "workplan", label: "Work Plan", icon: ClipboardList },
   { key: "gameplan", label: "Game Plan", icon: ListChecks },
   { key: "imports", label: "Imports", icon: Upload },
+  { key: "campaigns", label: "Campaigns", icon: Megaphone },
   { key: "marketplace", label: "Link Marketplace", icon: Store },
 ];
 

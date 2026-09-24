@@ -1,4 +1,5 @@
 import * as React from "react";
+import { liveQuery } from "dexie";
 import { db, uid, type Project } from "@/lib/db";
 import { vaultSettled } from "@/lib/vault";
 import { deleteProjectData } from "@/lib/projects";
@@ -71,6 +72,12 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [focusedPage, setFocusedPage] = React.useState<string | null>(null);
   const navRef = React.useRef<NavPayload | null>(null);
   const [navSeq, forceNav] = React.useState(0);
+  // The active project, readable from async continuations: an answer that
+  // arrives after the operator switched client has to be able to tell.
+  const projectIdRef = React.useRef<string | null>(null);
+  // Bumped by every change of active snapshot, so a lookup that started
+  // earlier and lands later is dropped instead of overwriting the newer one.
+  const snapSeq = React.useRef(0);
 
   // Bootstrap: load persisted view state, or create a first project.
   React.useEffect(() => {
@@ -97,11 +104,17 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       // beside the real ones. So: render immediately, and only pause on the one
       // branch that would write something wrong.
       if (!pid) {
-        await vaultSettled();
+        const verdict = await vaultSettled();
         if (cancelled) return;
         projects = await db.project.toArray();
         pid = projects[0]?.id ?? null;
-        if (!pid) {
+        // Only a vault that has delivered — or that does not exist — may
+        // conclude there are no clients. After "timeout", "signed-out" or
+        // "unavailable" the stored copy simply has not arrived: creating a
+        // project then is the phantom "My First Project" that every device
+        // then received. Render with none; the effect below picks one the
+        // moment the pull lands.
+        if (!pid && (verdict === "off" || verdict === "seeded" || verdict === "hydrated")) {
           const now = Date.now();
           const project: Project = {
             id: uid(),
@@ -125,6 +138,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (cancelled) return;
+      projectIdRef.current = pid;
       setProjectIdState(pid);
       setViewState((saved?.lastView as ViewKey) ?? "today");
       setActiveSnapshotIdState(snapId);
@@ -169,18 +183,77 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const setProjectId = React.useCallback((id: string) => {
-    // Switching client leaves the view as surely as clicking the sidebar does.
-    if (navGuardRef.current && navGuardRef.current() === false) return;
+  /** Make `id` the active project. Every switch goes through here; none of them asks. */
+  const switchProject = React.useCallback((id: string, pickLatestSnapshot: boolean) => {
+    projectIdRef.current = id;
+    const seq = ++snapSeq.current;
     setProjectIdState(id);
     setActiveSnapshotIdState(null);
     setCompareSnapshotIdState(null);
-    // Pick most-recent snapshot of the newly selected project.
-    void (async () => {
-      const snaps = await db.snapshot.where("projectId").equals(id).toArray();
-      snaps.sort((a, b) => b.importedAt - a.importedAt);
-      setActiveSnapshotIdState(snaps[0]?.id ?? null);
-    })();
+    if (!pickLatestSnapshot) return;
+    // Most-recent snapshot of the newly selected project — unless the operator
+    // switched again, or chose a snapshot, before this answered.
+    void db.snapshot
+      .where("projectId")
+      .equals(id)
+      .toArray()
+      .then((snaps) => {
+        if (seq !== snapSeq.current) return;
+        snaps.sort((a, b) => b.importedAt - a.importedAt);
+        setActiveSnapshotIdState(snaps[0]?.id ?? null);
+      })
+      .catch(() => {});
+  }, []);
+
+  const setProjectId = React.useCallback(
+    (id: string) => {
+      // Switching client leaves the view as surely as clicking the sidebar does.
+      if (navGuardRef.current && navGuardRef.current() === false) return;
+      switchProject(id, true);
+    },
+    [switchProject],
+  );
+
+  // No project because the stored copy was still on its way at bootstrap:
+  // pick one the moment it lands, rather than leaving the app empty until a
+  // reload.
+  React.useEffect(() => {
+    if (!ready || projectId) return;
+    const sub = liveQuery(() => db.project.orderBy("updatedAt").last()).subscribe({
+      next: (p) => {
+        if (p && !projectIdRef.current) switchProject(p.id, true);
+      },
+      error: () => {},
+    });
+    return () => sub.unsubscribe();
+  }, [ready, projectId, switchProject]);
+
+  /**
+   * The backstop for every caller: a snapshot of another client never becomes
+   * the active one. Views load rows by snapshotId alone, so a late answer from
+   * a sync started for client A, landing after a switch to client B, used to
+   * show A's keywords under B's name.
+   */
+  const setActiveSnapshotId = React.useCallback((id: string | null) => {
+    const seq = ++snapSeq.current;
+    if (id === null) {
+      setActiveSnapshotIdState(null);
+      return;
+    }
+    void db.snapshot
+      .get(id)
+      .then((s) => {
+        if (seq !== snapSeq.current) return; // a newer choice was made meanwhile
+        if (!s || s.projectId !== projectIdRef.current) {
+          console.warn(
+            `[ranklens] refused to activate snapshot ${id}: it belongs to ${s ? s.projectId : "no project"}, ` +
+              `not the active ${projectIdRef.current ?? "(none)"}`,
+          );
+          return;
+        }
+        setActiveSnapshotIdState(id);
+      })
+      .catch(() => {});
   }, []);
 
   const setView = React.useCallback((next: ViewKey, payload?: NavPayload) => {
@@ -191,6 +264,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const openPageKeywords = React.useCallback((page: string) => {
+    // A change of view like any other: a dirty form gets its say first.
+    if (navGuardRef.current && navGuardRef.current() === false) return;
     setFocusedPage(page);
     setViewState("pagekeywords");
   }, []);
@@ -201,37 +276,45 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     return p;
   }, []);
 
-  const createProject = React.useCallback(async (name: string, client?: string) => {
-    const now = Date.now();
-    const project: Project = { id: uid(), name, client, createdAt: now, updatedAt: now };
-    await db.project.add(project);
-    // A brand-new project has no snapshots, so set state directly rather than
-    // running setProjectId's async "pick most-recent snapshot" (which would race
-    // a follow-up import that sets the active snapshot explicitly).
-    setProjectIdState(project.id);
-    setActiveSnapshotIdState(null);
-    setCompareSnapshotIdState(null);
-    return project.id;
-  }, []);
+  const createProject = React.useCallback(
+    async (name: string, client?: string) => {
+      // Switching to the new project leaves the current view, so a dirty form
+      // there gets its say — it used to be skipped, and the Client form's draft
+      // then showed (and saved) under the new project. "Stay" still creates the
+      // project; it just doesn't switch to it.
+      const switchTo = !navGuardRef.current || navGuardRef.current() !== false;
+      const now = Date.now();
+      const project: Project = { id: uid(), name, client, createdAt: now, updatedAt: now };
+      await db.project.add(project);
+      // A brand-new project has no snapshots, so there is nothing to pick — and
+      // picking would race a follow-up import that sets the active snapshot.
+      if (switchTo) switchProject(project.id, false);
+      return project.id;
+    },
+    [switchProject],
+  );
 
   const removeProject = React.useCallback(
     async (id: string) => {
       await deleteProjectData(id);
+      // Deleting some other project leaves the selection alone.
+      if (projectIdRef.current !== null && projectIdRef.current !== id) return;
+      // The project is gone, so there is nothing of it left to protect: switch
+      // without asking. Asking let "Cancel" leave the app pointed at a client
+      // that no longer existed.
       const remaining = await db.project.toArray();
       if (remaining.length > 0) {
         remaining.sort((a, b) => b.updatedAt - a.updatedAt);
-        setProjectId(remaining[0].id); // also picks that project's latest snapshot
+        switchProject(remaining[0].id, true);
       } else {
         // Nothing left — recreate a fresh empty project so the app is never broken.
         const now = Date.now();
         const project: Project = { id: uid(), name: "My First Project", createdAt: now, updatedAt: now };
         await db.project.add(project);
-        setProjectIdState(project.id);
-        setActiveSnapshotIdState(null);
-        setCompareSnapshotIdState(null);
+        switchProject(project.id, false);
       }
     },
-    [setProjectId],
+    [switchProject],
   );
 
   // Memoized: a fresh object every render forced EVERY useAppState() consumer
@@ -248,7 +331,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setProjectId,
       setView,
       registerNavGuard,
-      setActiveSnapshotId: setActiveSnapshotIdState,
+      setActiveSnapshotId,
       setCompareSnapshotId: setCompareSnapshotIdState,
       consumeNavPayload,
       createProject,
@@ -270,6 +353,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       navSeq,
       setProjectId,
       setView,
+      setActiveSnapshotId,
       consumeNavPayload,
       createProject,
       removeProject,
