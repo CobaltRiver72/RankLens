@@ -18,7 +18,7 @@ import { allowShrinkOnNextSave, subscribeSync, suspendSync, type SyncStatus } fr
 // answers — every other table — are counted before and after, and the save is
 // refused if any of those counts moved.
 //
-// Deleting ~1.4M rows is far below the server's "this looks like an accident"
+// Deleting ~1.4M rows is far past the server's "this looks like an accident"
 // threshold, so the save is sent with the explicit shrink override, and the
 // server snapshots the previous file as a pre-shrink backup before replacing it.
 // ---------------------------------------------------------------------------
@@ -34,6 +34,9 @@ export const GSC_TABLES = [
   "countryRow",
   "rankFact", // the Rank Tracker's per-day positions: GSC [date, query], local-only
 ] as const;
+
+/** Tables whose rows belong to one snapshot (everything but rankFact). */
+const SNAPSHOT_SCOPED = new Set(["queryRow", "pageRow", "dateRow", "queryPageRow", "deviceRow", "countryRow"]);
 
 /** Per-browser UI state, which may legitimately change while this runs. */
 const VOLATILE = new Set(["viewState", "marketplaceImportRun"]);
@@ -61,6 +64,20 @@ export async function gscHoldings(): Promise<GscHoldings[]> {
     out.push({ projectId: p.id, name: p.name, snapshots, rows });
   }
   return out.sort((a, b) => b.rows - a.rows);
+}
+
+/**
+ * The one snapshot worth keeping for a client: its latest "last 28 days"
+ * window — Google's default range and what the app opens on — or, if it has
+ * none, its most recent snapshot of any length.
+ */
+export async function latestRollingSnapshotId(projectId: string): Promise<string | null> {
+  const snaps = await db.snapshot.where("projectId").equals(projectId).toArray();
+  const days = (a?: string, b?: string) => (a && b ? Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000) + 1 : 0);
+  const byRecency = (x: (typeof snaps)[number], y: (typeof snaps)[number]) =>
+    (y.rangeEnd ?? "").localeCompare(x.rangeEnd ?? "") || y.importedAt - x.importedAt;
+  const rolling = snaps.filter((s) => days(s.rangeStart, s.rangeEnd) === 28).sort(byRecency);
+  return (rolling[0] ?? [...snaps].sort(byRecency)[0])?.id ?? null;
 }
 
 export interface PruneReport {
@@ -108,13 +125,27 @@ function settledStatus(ms: number): Promise<SyncStatus> {
 
 /**
  * Keep GSC data for `keepProjectIds` only; delete it for every other client.
+ * With `oneSnapshotEach`, a kept client also keeps only its latest 28-day
+ * snapshot (its Rank Tracker history is not a snapshot and stays whole).
  * All GSC tables change in ONE transaction, so an interruption leaves the data
  * exactly as it was.
  */
-export async function keepGscOnlyFor(keepProjectIds: string[]): Promise<PruneReport> {
+export async function keepGscOnlyFor(keepProjectIds: string[], opts: { oneSnapshotEach?: boolean } = {}): Promise<PruneReport> {
   const projects = await db.project.toArray();
   const byId = new Map(projects.map((p) => [p.id, p]));
   for (const id of keepProjectIds) if (!byId.has(id)) throw new Error(`No project with id ${id}`);
+
+  let keepSnapshots: Set<string> | null = null;
+  if (opts.oneSnapshotEach) {
+    keepSnapshots = new Set();
+    for (const id of keepProjectIds) {
+      const snap = await latestRollingSnapshotId(id);
+      if (snap) keepSnapshots.add(snap);
+    }
+  }
+  const keepRow = (t: Table, r: { id?: string; snapshotId?: string }) =>
+    !keepSnapshots ||
+    (t.name === "snapshot" ? keepSnapshots.has(r.id ?? "") : !SNAPSHOT_SCOPED.has(t.name) || keepSnapshots.has(r.snapshotId ?? ""));
 
   const gscNames = new Set<string>(GSC_TABLES);
   const others = db.tables.filter((t) => !gscNames.has(t.name) && !VOLATILE.has(t.name));
@@ -125,7 +156,9 @@ export async function keepGscOnlyFor(keepProjectIds: string[]): Promise<PruneRep
   try {
     await db.transaction("rw", gscTables(), async () => {
       for (const t of gscTables()) {
-        const kept = keepProjectIds.length ? await t.where("projectId").anyOf(keepProjectIds).toArray() : [];
+        const kept = keepProjectIds.length
+          ? (await t.where("projectId").anyOf(keepProjectIds).toArray()).filter((r) => keepRow(t, r))
+          : [];
         await t.clear();
         if (kept.length) await t.bulkAdd(kept);
       }

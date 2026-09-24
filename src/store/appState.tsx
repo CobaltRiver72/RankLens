@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useLiveQuery } from "dexie-react-hooks";
 import { db, uid, type Project } from "@/lib/db";
 import { vaultSettled } from "@/lib/vault";
 import { deleteProjectData } from "@/lib/projects";
@@ -154,6 +155,23 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     }, 400);
     return () => clearTimeout(timer);
   }, [ready, projectId, view, activeSnapshotId, compareSnapshotId, filters]);
+
+  // A snapshot can disappear while it is on screen: a newer copy of the same
+  // window supersedes it (see writeParsedSnapshot), or it is deleted. Follow
+  // to the newest one instead of leaving every view empty until a reload.
+  const projectSnapshots = useLiveQuery(
+    () => (projectId ? db.snapshot.where("projectId").equals(projectId).toArray() : []),
+    [projectId],
+  );
+  React.useEffect(() => {
+    if (!ready || !projectSnapshots) return;
+    const ids = new Set(projectSnapshots.map((s) => s.id));
+    if (activeSnapshotId && !ids.has(activeSnapshotId)) {
+      const newest = [...projectSnapshots].sort((a, b) => b.importedAt - a.importedAt)[0];
+      setActiveSnapshotIdState(newest?.id ?? null);
+    }
+    if (compareSnapshotId && !ids.has(compareSnapshotId)) setCompareSnapshotIdState(null);
+  }, [ready, projectSnapshots, activeSnapshotId, compareSnapshotId]);
 
   const setFilter = React.useCallback((key: string, value: unknown) => {
     setFilters((prev) => ({ ...prev, [key]: value }));

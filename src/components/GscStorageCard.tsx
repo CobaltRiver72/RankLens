@@ -21,6 +21,7 @@ export function GscStorageCard() {
   const [typed, setTyped] = React.useState("");
   const [report, setReport] = React.useState<PruneReport | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const [oneEach, setOneEach] = React.useState(false);
 
   async function load() {
     setPhase("loading");
@@ -32,13 +33,15 @@ export function GscStorageCard() {
 
   const withData = (rows ?? []).filter((r) => r.rows > 0 || r.snapshots > 0);
   const removing = withData.filter((r) => !keep.has(r.projectId));
+  // Something to do: another client to clear, or kept clients with extra snapshots.
+  const trimming = oneEach && withData.some((r) => keep.has(r.projectId) && r.snapshots > 1);
   const removingRows = removing.reduce((a, r) => a + r.rows, 0);
 
   async function run() {
     setPhase("running");
     setError(null);
     try {
-      const r = await keepGscOnlyFor([...keep]);
+      const r = await keepGscOnlyFor([...keep], { oneSnapshotEach: oneEach });
       setReport(r);
       setPhase(r.saveStatus === "synced" || r.saveStatus === "off" ? "done" : "error");
       if (r.saveStatus !== "synced" && r.saveStatus !== "off") {
@@ -117,10 +120,24 @@ export function GscStorageCard() {
             </table>
           </div>
 
-          {removing.length > 0 && phase !== "running" && phase !== "confirm" && (
+          <label className="mt-3 flex cursor-pointer items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              aria-label="Kept clients keep only one snapshot each"
+              className="h-4 w-4 accent-primary"
+              checked={oneEach}
+              disabled={phase === "running"}
+              onChange={(e) => setOneEach(e.target.checked)}
+            />
+            Kept clients keep only one snapshot each: their latest 28-day window
+          </label>
+
+          {(removing.length > 0 || trimming) && phase !== "running" && phase !== "confirm" && (
             <div className="mt-3 flex items-center justify-between gap-3">
               <p className="text-xs text-muted-foreground">
-                Keeping {keep.size} · deleting GSC data for {removing.length} client(s), {fmtInt(removingRows)} rows.
+                Keeping {keep.size}
+                {oneEach ? " (one snapshot each)" : ""} · deleting GSC data for {removing.length} client(s),{" "}
+                {fmtInt(removingRows)} rows.
               </p>
               <Button variant="destructive" size="sm" onClick={() => setPhase("confirm")}>
                 Delete for unchecked clients
@@ -132,8 +149,8 @@ export function GscStorageCard() {
             <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
               <p>
                 Delete Search Console data for <b>{removing.length}</b> client(s) ({fmtInt(removingRows)} rows), keeping{" "}
-                <b>{withData.filter((r) => keep.has(r.projectId)).map((r) => r.name).join(", ") || "none"}</b>? Type{" "}
-                <b>DELETE</b> to confirm.
+                <b>{withData.filter((r) => keep.has(r.projectId)).map((r) => r.name).join(", ") || "none"}</b>
+                {oneEach ? " — each trimmed to its latest 28-day snapshot" : ""}? Type <b>DELETE</b> to confirm.
               </p>
               <div className="mt-2 flex items-center gap-2">
                 <Input
