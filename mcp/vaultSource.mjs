@@ -163,13 +163,15 @@ export async function loadFromVault() {
 }
 
 /**
- * GET the snapshot, signing in only when there is no session or it was refused,
- * and waiting out one 429 for as long as the server's Retry-After asks.
+ * A signed-in request to the hosted site: signs in only when there is no
+ * session or it was refused, and waits out one 429 for as long as the server's
+ * Retry-After asks. Shared by the vault read and the per-client GSC API.
+ * @param {string} pathAndQuery e.g. "/api/gsc/summary?client=acme"
  */
-async function getSnapshot() {
+export async function authedFetch(pathAndQuery, init = {}) {
   const get = async () => {
     jar ??= await signIn();
-    return fetch(`${base()}/__vault/snapshot`, { headers: { Cookie: jar, "accept-encoding": "gzip" } });
+    return fetch(`${base()}${pathAndQuery}`, { ...init, headers: { ...init.headers, Cookie: jar } });
   };
   let res = await get();
   if (res.status === 401) {
@@ -179,12 +181,14 @@ async function getSnapshot() {
   }
   if (res.status === 429) {
     const waitMs = Math.min(MAX_RETRY_WAIT_MS, 1000 * (Number(res.headers.get("retry-after")) || 30));
-    console.error(`[ranklens] hosted vault rate-limited; retrying in ${Math.round(waitMs / 1000)}s`);
+    console.error(`[ranklens] hosted site rate-limited; retrying in ${Math.round(waitMs / 1000)}s`);
     await new Promise((r) => setTimeout(r, waitMs));
     res = await get();
   }
   return res;
 }
+
+const getSnapshot = () => authedFetch("/__vault/snapshot", { headers: { "accept-encoding": "gzip" } });
 
 async function fetchVault() {
   const res = await getSnapshot();

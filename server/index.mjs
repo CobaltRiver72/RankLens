@@ -30,6 +30,8 @@
 //                            which cannot be forged. Set it ONLY to a number
 //                            you have verified; see server/clientIp.mjs.
 //   RANKLENS_MAX_PUT_BYTES   default 67108864
+//   RANKLENS_GSC_INGEST      default 1 — 0 stops the server fetching Search
+//                            Console into the lifetime store (reads still work)
 //   PORT                     default 3000 (Hostinger injects this)
 // ---------------------------------------------------------------------------
 
@@ -43,6 +45,9 @@ import { createVaultRoutes } from "./vaultCore.mjs";
 import { clientIp as ipOf } from "./clientIp.mjs";
 import { createStatic } from "./static.mjs";
 import { createCompanionMount } from "./companionMount.mjs";
+import { openGscStore } from "./gscStore.mjs";
+import { createGscIngest } from "./gscIngest.mjs";
+import { createGscApi } from "./gscApi.mjs";
 import {
   clearCookie,
   clearLoginFailures,
@@ -108,6 +113,12 @@ const vault = createVaultRoutes({
 });
 const statics = createStatic(DIST);
 const companion = createCompanionMount({ token: COMPANION_TOKEN, stateDir: STATE_DIR, sendJson: json });
+
+// The lifetime Search Console store. Opened in main() because opening is
+// async; until then (and on a runtime without node:sqlite) /api/gsc answers
+// 503 and nothing else is affected.
+const GSC_DIR = path.join(STATE_DIR, "gsc");
+let gscApi = null;
 
 // --- rate limiting --------------------------------------------------------
 // Fixed windows, in-process. One process per app means this is a real ceiling,
@@ -341,6 +352,12 @@ const server = http.createServer(async (req, res) => {
       return json(res, 404, { ok: false, code: "not-found" });
     }
 
+    if (pathname.startsWith("/api/gsc/")) {
+      if (req.method === "POST" && overLimit(`${ip}:gscrefresh`, 10, 60 * 1000)) return rateLimited(res, 60);
+      if (gscApi && (await gscApi.handle(req, res, url))) return;
+      return json(res, 503, { ok: false, code: "gsc-store-starting" });
+    }
+
     // What today's provider spend looks like against the ceilings.
     if (pathname === "/api/spend") return json(res, 200, await companion.spend.status());
 
@@ -397,6 +414,8 @@ async function main() {
     24 * 60 * 60 * 1000,
   ).unref();
 
+  await openGsc();
+
   server.listen(PORT, () => {
     console.log(`[ranklens] listening on :${PORT}`);
     console.log(`[ranklens] vault dir  ${VAULT_DIR}`);
@@ -407,6 +426,51 @@ async function main() {
     // — it only means the companion is ready before anyone asks it anything.
     companion.warm();
   });
+}
+
+/**
+ * Open the lifetime GSC store, serve it at /api/gsc, and start the fetcher.
+ *
+ * The companion modules are imported here, not at the top, for the reason
+ * companionMount gives: they read RANKLENS_DATA_DIR when they load, and it is
+ * only set once this file's body has run.
+ */
+async function openGsc() {
+  const opened = await openGscStore(path.join(GSC_DIR, "gsc.sqlite"));
+  const getClients = async () => (await import("../companion/registry.mjs")).getClients();
+  if (!opened.ok) {
+    console.warn(`[ranklens] GSC store unavailable: ${opened.reason}`);
+    gscApi = createGscApi({ store: null, unavailableReason: opened.reason, ingest: null, getClients, sendJson: json });
+    return;
+  }
+  const store = opened.store;
+  const ingest = createGscIngest({
+    store,
+    query: async (siteUrl, body) => (await import("../companion/gsc.mjs")).searchAnalyticsQuery(siteUrl, body),
+    listSites: async () => (await getClients()).map((c) => c.gscProperty),
+  });
+  gscApi = createGscApi({ store, ingest, getClients, sendJson: json });
+  console.log(`[ranklens] GSC store  ${store.file} (${Math.round(store.sizeBytes() / 1e6)} MB)`);
+
+  if (process.env.RANKLENS_GSC_INGEST !== "0") ingest.start();
+
+  // A daily copy, seven kept. This store keeps days Google itself has deleted,
+  // so the file on this disk is the only copy of them anywhere.
+  setInterval(
+    () => {
+      try {
+        const dir = path.join(GSC_DIR, "backups");
+        store.backupTo(path.join(dir, `gsc-${new Date().toISOString().slice(0, 10)}.sqlite`));
+        void fs
+          .readdir(dir)
+          .then((names) => names.filter((n) => /^gsc-\d{4}-\d{2}-\d{2}\.sqlite$/.test(n)).sort().slice(0, -7))
+          .then((old) => Promise.all(old.map((n) => fs.unlink(path.join(dir, n)).catch(() => {}))));
+      } catch (e) {
+        console.warn("[ranklens] GSC backup failed:", e?.message || e);
+      }
+    },
+    24 * 60 * 60 * 1000,
+  ).unref();
 }
 
 void main();

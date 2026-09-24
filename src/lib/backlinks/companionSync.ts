@@ -15,6 +15,7 @@
 import { db, type Project, type LinkEntity } from "@/lib/db";
 import { companionPost } from "@/lib/backlinks/companionClient";
 import { ensureApiClientId } from "@/lib/apiClientId";
+import { rulesFor } from "@/lib/rules";
 import { metricsHost } from "@/lib/metricsCache";
 
 /** Strip scheme/trailing-slash/sc-domain: prefix so a URL-ish value reads as a bare domain. */
@@ -48,6 +49,13 @@ export async function pushClientRegistry(projects: Project[]): Promise<void> {
         name: p.name,
         domain: domainFor(p),
         gscProperty: p.gscProperty,
+        // What the server's GSC store and the MCP need to classify keywords
+        // (branded, city, service) and hide excluded URLs, without the vault.
+        rules: {
+          ...rulesFor(p),
+          excludedPages: p.excludedPages ?? [],
+          excludedPatterns: p.excludedPatterns ?? [],
+        },
       })),
     );
     await companionPost("/v1/clients/sync", { clients });

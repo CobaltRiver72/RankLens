@@ -1,0 +1,375 @@
+// ---------------------------------------------------------------------------
+// The lifetime Search Console store: every day of every property, kept once.
+//
+// WHY THIS EXISTS. The app used to keep GSC data as "snapshots": one full copy
+// of a property's keywords and keyword×page rows per date range. The rolling
+// "last 28 days" window moves every day, so every day added another full copy.
+// By 2026-09-24 one browser held 362 snapshots and 1.45M rows (432 MB), most of
+// it the same days repeated up to 28 times, and the whole-database sync could
+// no longer upload it. And none of it went back further than Google's 16 months.
+//
+// THE MODEL. One row per property per DAY per dimension value. A date range is
+// never stored; it is summed from its days when someone asks. Measured against
+// the live API on 2026-09-24 for two properties, summing the [date, query] rows
+// over 28 days reproduced the [query] rows for the same 28 days EXACTLY —
+// clicks, impressions, and impression-weighted position for the top 20 —
+// so nothing is lost by storing days instead of windows.
+//
+// "Update, not copy": a day is written by deleting that property's rows for
+// that day and inserting what Google returned, in one transaction. Re-fetching
+// the last few (still-changing) days therefore replaces them in place, and a
+// day already stored as final is never fetched again. History accumulates past
+// Google's 16-month horizon for as long as this file is kept.
+//
+// Position is stored as Google reports it for that day and averaged back up
+// weighted by impressions — SUM(position × impressions) / SUM(impressions) —
+// which is how GSC itself aggregates position across days.
+//
+// node:sqlite (built into Node 22.5+, unflagged from 22.13). Imported
+// dynamically so an older runtime reports "unavailable" instead of stopping
+// the app from booting — the vault and everything else must keep working.
+// ---------------------------------------------------------------------------
+
+import fs from "node:fs";
+import path from "node:path";
+
+const DAY_MS = 86_400_000;
+
+/** "2026-09-20" → days since 1970-01-01 (UTC). Compact and sortable. */
+export function toDay(iso) {
+  const t = Date.parse(`${iso}T00:00:00Z`);
+  if (!Number.isFinite(t)) throw new Error(`bad date: ${iso}`);
+  return Math.round(t / DAY_MS);
+}
+
+/** days since epoch → "2026-09-20" */
+export function fromDay(day) {
+  return new Date(day * DAY_MS).toISOString().slice(0, 10);
+}
+
+// Dimension tables. `key` is the per-row identity inside a day; `dict` names
+// the dictionary a column's text is stored in, so a query or URL string is
+// kept once no matter how many days it appears on.
+const TABLES = {
+  total: { table: "d_total", cols: [] },
+  query: { table: "d_query", cols: [{ name: "q", dict: "term" }] },
+  page: { table: "d_page", cols: [{ name: "p", dict: "url" }] },
+  queryPage: {
+    table: "d_qp",
+    cols: [
+      { name: "q", dict: "term" },
+      { name: "p", dict: "url" },
+    ],
+  },
+  device: { table: "d_device", cols: [{ name: "device" }] },
+  country: { table: "d_country", cols: [{ name: "country" }] },
+};
+
+const SCHEMA = `
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+CREATE TABLE IF NOT EXISTS site (id INTEGER PRIMARY KEY, url TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS term (id INTEGER PRIMARY KEY, text TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS url  (id INTEGER PRIMARY KEY, text TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS d_total   (site INTEGER NOT NULL, day INTEGER NOT NULL,
+  clicks INTEGER NOT NULL, impr INTEGER NOT NULL, pos REAL NOT NULL,
+  PRIMARY KEY (site, day)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS d_query   (site INTEGER NOT NULL, day INTEGER NOT NULL, q INTEGER NOT NULL,
+  clicks INTEGER NOT NULL, impr INTEGER NOT NULL, pos REAL NOT NULL,
+  PRIMARY KEY (site, day, q)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS d_page    (site INTEGER NOT NULL, day INTEGER NOT NULL, p INTEGER NOT NULL,
+  clicks INTEGER NOT NULL, impr INTEGER NOT NULL, pos REAL NOT NULL,
+  PRIMARY KEY (site, day, p)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS d_qp      (site INTEGER NOT NULL, day INTEGER NOT NULL, q INTEGER NOT NULL, p INTEGER NOT NULL,
+  clicks INTEGER NOT NULL, impr INTEGER NOT NULL, pos REAL NOT NULL,
+  PRIMARY KEY (site, day, q, p)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS d_device  (site INTEGER NOT NULL, day INTEGER NOT NULL, device TEXT NOT NULL,
+  clicks INTEGER NOT NULL, impr INTEGER NOT NULL, pos REAL NOT NULL,
+  PRIMARY KEY (site, day, device)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS d_country (site INTEGER NOT NULL, day INTEGER NOT NULL, country TEXT NOT NULL,
+  clicks INTEGER NOT NULL, impr INTEGER NOT NULL, pos REAL NOT NULL,
+  PRIMARY KEY (site, day, country)) WITHOUT ROWID;
+-- One row per property per day that has been fetched. final = 1 once the day
+-- is old enough that Google will not revise it, after which it is never
+-- fetched again. A day with no row here has never been fetched.
+CREATE TABLE IF NOT EXISTS fetched (site INTEGER NOT NULL, day INTEGER NOT NULL,
+  at INTEGER NOT NULL, final INTEGER NOT NULL, PRIMARY KEY (site, day)) WITHOUT ROWID;
+`;
+
+/**
+ * Open (creating if needed) the store at `file`.
+ * @returns {Promise<{ok:true, store:GscStore} | {ok:false, reason:string}>}
+ */
+export async function openGscStore(file) {
+  let DatabaseSync;
+  try {
+    ({ DatabaseSync } = await import("node:sqlite"));
+  } catch (e) {
+    return { ok: false, reason: `node:sqlite unavailable on Node ${process.version} (needs 22.13+): ${e?.message || e}` };
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec(SCHEMA);
+  return { ok: true, store: createStore(db, file) };
+}
+
+function createStore(db, file) {
+  const stmt = new Map();
+  const prep = (sql) => {
+    let s = stmt.get(sql);
+    if (!s) stmt.set(sql, (s = db.prepare(sql)));
+    return s;
+  };
+
+  // Dictionary ids. RETURNING hands back the id whether the row was inserted
+  // or already there, so one statement per string covers both. The Map only
+  // lives for one write, so a long-running process never accumulates every
+  // query ever seen in memory.
+  function dictId(dict, text, cache) {
+    const k = `${dict}\u0000${text}`;
+    let id = cache.get(k);
+    if (id === undefined) {
+      id = prep(`INSERT INTO ${dict}(text) VALUES (?) ON CONFLICT(text) DO UPDATE SET text = excluded.text RETURNING id`).get(text).id;
+      cache.set(k, id);
+    }
+    return id;
+  }
+
+  function siteId(url, create = false) {
+    const row = prep("SELECT id FROM site WHERE url = ?").get(url);
+    if (row) return row.id;
+    if (!create) return null;
+    return prep("INSERT INTO site(url) VALUES (?) RETURNING id").get(url).id;
+  }
+
+  /**
+   * Replace every stored row for `siteUrl` on days [fromDay, toDay] with
+   * `rows`, and record those days as fetched. One transaction: a reader never
+   * sees a day half-written, and a crash mid-write leaves the old day intact.
+   *
+   * @param {string} siteUrl
+   * @param {number} fromDay
+   * @param {number} toDay
+   * @param {Record<keyof TABLES, Array<{day:number, keys:string[], clicks:number, impressions:number, position:number}>>} rows
+   *   keys are the dimension values in TABLES[kind].cols order (none for total)
+   * @param {(day:number)=>boolean} isFinal
+   */
+  function replaceDays(siteUrl, fromDay, toDay, rows, isFinal) {
+    const site = siteId(siteUrl, true);
+    const cache = new Map();
+    const now = Date.now();
+    db.exec("BEGIN");
+    try {
+      for (const [kind, spec] of Object.entries(TABLES)) {
+        prep(`DELETE FROM ${spec.table} WHERE site = ? AND day BETWEEN ? AND ?`).run(site, fromDay, toDay);
+        const list = rows[kind] ?? [];
+        if (!list.length) continue;
+        const colNames = spec.cols.map((c) => c.name);
+        const ins = prep(
+          `INSERT INTO ${spec.table} (site, day${colNames.map((c) => `, ${c}`).join("")}, clicks, impr, pos) ` +
+            `VALUES (?, ?${colNames.map(() => ", ?").join("")}, ?, ?, ?) ` +
+            // A duplicate key inside one response (it should not happen) sums
+            // rather than failing the whole day.
+            `ON CONFLICT DO UPDATE SET clicks = clicks + excluded.clicks, impr = impr + excluded.impr, pos = excluded.pos`,
+        );
+        for (const r of list) {
+          const vals = spec.cols.map((c, i) => (c.dict ? dictId(c.dict, r.keys[i], cache) : r.keys[i]));
+          ins.run(site, r.day, ...vals, r.clicks, r.impressions, r.position);
+        }
+      }
+      const mark = prep(
+        "INSERT INTO fetched(site, day, at, final) VALUES (?, ?, ?, ?) ON CONFLICT(site, day) DO UPDATE SET at = excluded.at, final = excluded.final",
+      );
+      for (let d = fromDay; d <= toDay; d++) mark.run(site, d, now, isFinal(d) ? 1 : 0);
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+
+  /** Days in [fromDay, toDay] that still need fetching: never fetched, or not final. */
+  function daysToFetch(siteUrl, fromDay, toDay) {
+    const site = siteId(siteUrl);
+    const done = new Set();
+    if (site !== null) {
+      for (const r of prep("SELECT day FROM fetched WHERE site = ? AND final = 1 AND day BETWEEN ? AND ?").all(site, fromDay, toDay)) {
+        done.add(r.day);
+      }
+    }
+    const out = [];
+    for (let d = fromDay; d <= toDay; d++) if (!done.has(d)) out.push(d);
+    return out;
+  }
+
+  /** What is stored for a property: first/last day with any data, and how many days are held. */
+  function coverage(siteUrl) {
+    const site = siteId(siteUrl);
+    if (site === null) return { firstDay: null, lastDay: null, daysFetched: 0, daysWithData: 0, lastFetchAt: null };
+    const f = prep("SELECT COUNT(*) n, MAX(at) at FROM fetched WHERE site = ?").get(site);
+    const d = prep("SELECT MIN(day) lo, MAX(day) hi, COUNT(*) n FROM d_total WHERE site = ? AND impr > 0").get(site);
+    return {
+      firstDay: d.lo === null ? null : fromDay(d.lo),
+      lastDay: d.hi === null ? null : fromDay(d.hi),
+      daysFetched: f.n,
+      daysWithData: d.n,
+      lastFetchAt: f.at ?? null,
+    };
+  }
+
+  // --- reads: a range is summed from its days, never stored ------------------
+
+  const AGG = "SUM(x.clicks) AS clicks, SUM(x.impr) AS impressions, SUM(x.pos * x.impr) / NULLIF(SUM(x.impr), 0) AS position";
+
+  function shape(r) {
+    const clicks = r.clicks ?? 0;
+    const impressions = r.impressions ?? 0;
+    return { ...r, clicks, impressions, ctr: impressions ? clicks / impressions : 0, position: r.position ?? 0 };
+  }
+
+  function rangeArgs(siteUrl, start, end) {
+    const site = siteId(siteUrl);
+    return site === null ? null : [site, toDay(start), toDay(end)];
+  }
+
+  /** Site totals for a range, from the [date] rows (these include anonymized queries). */
+  function summary(siteUrl, start, end) {
+    const a = rangeArgs(siteUrl, start, end);
+    if (!a) return shape({});
+    return shape(prep(`SELECT ${AGG}, COUNT(*) AS days FROM d_total x WHERE x.site = ? AND x.day BETWEEN ? AND ?`).get(...a));
+  }
+
+  /**
+   * Keywords for a range, summed across its days.
+   * @param {{limit?:number, offset?:number, search?:string, order?:"clicks"|"impressions"}} o
+   */
+  function queries(siteUrl, start, end, o = {}) {
+    const a = rangeArgs(siteUrl, start, end);
+    if (!a) return { total: 0, rows: [] };
+    const where = o.search ? " AND t.text LIKE ?" : "";
+    const args = o.search ? [...a, `%${o.search}%`] : a;
+    const total = prep(
+      `SELECT COUNT(DISTINCT x.q) n FROM d_query x JOIN term t ON t.id = x.q WHERE x.site = ? AND x.day BETWEEN ? AND ?${where}`,
+    ).get(...args).n;
+    const order = o.order === "impressions" ? "impressions DESC, clicks DESC" : "clicks DESC, impressions DESC";
+    const rows = prep(
+      `SELECT t.text AS query, ${AGG} FROM d_query x JOIN term t ON t.id = x.q ` +
+        `WHERE x.site = ? AND x.day BETWEEN ? AND ?${where} GROUP BY x.q ORDER BY ${order} LIMIT ? OFFSET ?`,
+    )
+      .all(...args, o.limit ?? 1000, o.offset ?? 0)
+      .map(shape);
+    return { total, rows };
+  }
+
+  /** Pages for a range, from the [page] rows (GSC's page totals, not a sum of query×page). */
+  function pages(siteUrl, start, end, o = {}) {
+    const a = rangeArgs(siteUrl, start, end);
+    if (!a) return { total: 0, rows: [] };
+    const where = o.search ? " AND u.text LIKE ?" : "";
+    const args = o.search ? [...a, `%${o.search}%`] : a;
+    const total = prep(
+      `SELECT COUNT(DISTINCT x.p) n FROM d_page x JOIN url u ON u.id = x.p WHERE x.site = ? AND x.day BETWEEN ? AND ?${where}`,
+    ).get(...args).n;
+    const order = o.order === "impressions" ? "impressions DESC, clicks DESC" : "clicks DESC, impressions DESC";
+    const rows = prep(
+      `SELECT u.text AS page, ${AGG} FROM d_page x JOIN url u ON u.id = x.p ` +
+        `WHERE x.site = ? AND x.day BETWEEN ? AND ?${where} GROUP BY x.p ORDER BY ${order} LIMIT ? OFFSET ?`,
+    )
+      .all(...args, o.limit ?? 1000, o.offset ?? 0)
+      .map(shape);
+    return { total, rows };
+  }
+
+  /**
+   * Keyword × page pairs for a range. Filter to one exact query, or to pages
+   * whose URL contains `page`; with neither, every pair (bounded by limit).
+   */
+  function queryPages(siteUrl, start, end, o = {}) {
+    const a = rangeArgs(siteUrl, start, end);
+    if (!a) return [];
+    let where = "";
+    const args = [...a];
+    if (o.query !== undefined) {
+      where += " AND t.text = ?";
+      args.push(o.query);
+    }
+    if (o.page !== undefined) {
+      where += " AND u.text LIKE ?";
+      args.push(`%${o.page}%`);
+    }
+    return prep(
+      `SELECT t.text AS query, u.text AS page, ${AGG} FROM d_qp x JOIN term t ON t.id = x.q JOIN url u ON u.id = x.p ` +
+        `WHERE x.site = ? AND x.day BETWEEN ? AND ?${where} GROUP BY x.q, x.p ORDER BY clicks DESC, impressions DESC LIMIT ?`,
+    )
+      .all(...args, o.limit ?? 50000)
+      .map(shape);
+  }
+
+  /** Day-by-day series for the whole site, one exact query, or one exact page. */
+  function series(siteUrl, start, end, o = {}) {
+    const a = rangeArgs(siteUrl, start, end);
+    if (!a) return [];
+    let sql;
+    const args = [...a];
+    if (o.query !== undefined) {
+      sql = `SELECT x.day, ${AGG} FROM d_query x JOIN term t ON t.id = x.q WHERE x.site = ? AND x.day BETWEEN ? AND ? AND t.text = ? GROUP BY x.day ORDER BY x.day`;
+      args.push(o.query);
+    } else if (o.page !== undefined) {
+      sql = `SELECT x.day, ${AGG} FROM d_page x JOIN url u ON u.id = x.p WHERE x.site = ? AND x.day BETWEEN ? AND ? AND u.text = ? GROUP BY x.day ORDER BY x.day`;
+      args.push(o.page);
+    } else {
+      sql = `SELECT x.day, ${AGG} FROM d_total x WHERE x.site = ? AND x.day BETWEEN ? AND ? GROUP BY x.day ORDER BY x.day`;
+    }
+    return prep(sql)
+      .all(...args)
+      .map((r) => ({ date: fromDay(r.day), ...shape({ clicks: r.clicks, impressions: r.impressions, position: r.position }) }));
+  }
+
+  function breakdown(kind, siteUrl, start, end) {
+    const a = rangeArgs(siteUrl, start, end);
+    if (!a) return [];
+    const col = kind === "device" ? "device" : "country";
+    return prep(
+      `SELECT x.${col} AS ${col}, ${AGG} FROM ${TABLES[kind].table} x WHERE x.site = ? AND x.day BETWEEN ? AND ? GROUP BY x.${col} ORDER BY clicks DESC, impressions DESC`,
+    )
+      .all(...a)
+      .map(shape);
+  }
+
+  /**
+   * A consistent copy of the whole store to `dest`, taken while it stays live.
+   * This data outlives Google's own 16-month retention, so the copy on disk
+   * is the only copy there is — backups are not optional here.
+   */
+  function backupTo(dest) {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.rmSync(dest, { force: true });
+    db.exec(`VACUUM INTO '${dest.replaceAll("'", "''")}'`);
+  }
+
+  function sizeBytes() {
+    let n = 0;
+    for (const f of [file, `${file}-wal`]) n += fs.statSync(f, { throwIfNoEntry: false })?.size ?? 0;
+    return n;
+  }
+
+  return {
+    replaceDays,
+    daysToFetch,
+    coverage,
+    summary,
+    queries,
+    pages,
+    queryPages,
+    series,
+    devices: (s, a, b) => breakdown("device", s, a, b),
+    countries: (s, a, b) => breakdown("country", s, a, b),
+    backupTo,
+    sizeBytes,
+    close: () => db.close(),
+    file,
+  };
+}
+
+/** @typedef {ReturnType<typeof createStore>} GscStore */
+export const GSC_TABLE_KINDS = Object.keys(TABLES);

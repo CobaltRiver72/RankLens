@@ -1,0 +1,189 @@
+// ---------------------------------------------------------------------------
+// Keeps the lifetime GSC store current, from the server, with no browser open.
+//
+// Each run walks every property in the client registry and fetches only the
+// days that need it:
+//   - days never fetched (on the first run, all 16 months Google still has);
+//   - the last few days, which Google keeps revising — re-fetched every run
+//     and REPLACED in place, never added alongside;
+// and nothing else. A day older than FINAL_AFTER_DAYS is marked final once
+// stored and is never fetched again, so after the first backfill a run costs
+// a handful of small requests per property.
+//
+// Runs on a timer inside the one server process (Hostinger gives no cron), a
+// few minutes after boot and then every six hours. It is resumable by
+// construction: progress is the `fetched` table, so a restart mid-backfill
+// picks up at the first day not yet stored.
+//
+// `query` is injected so this can be driven by the companion's stored Google
+// refresh token in production and by a recorded or proxied source in tests.
+// ---------------------------------------------------------------------------
+
+import { toDay, fromDay } from "./gscStore.mjs";
+
+// One request per dimension set per chunk. `date` always leads so each row
+// can be filed under its own day.
+const DIMENSIONS = {
+  total: ["date"],
+  query: ["date", "query"],
+  page: ["date", "page"],
+  queryPage: ["date", "query", "page"],
+  device: ["date", "device"],
+  country: ["date", "country"],
+};
+
+const ROW_LIMIT = 25000; // the API's page size ceiling
+
+/** Google revises roughly the last three days; one more for timezone slack. */
+export const FINAL_AFTER_DAYS = 4;
+
+/** Days since epoch for "today" in UTC. */
+function todayDay(now = Date.now()) {
+  return Math.floor(now / 86_400_000);
+}
+
+/** The oldest day Google still serves: 16 calendar months back. */
+export function earliestAvailableDay(now = Date.now()) {
+  const d = new Date(now);
+  d.setUTCMonth(d.getUTCMonth() - 16);
+  return toDay(d.toISOString().slice(0, 10)) + 1;
+}
+
+/** Split sorted days into contiguous runs of at most `max`, newest run first. */
+export function chunkDays(days, max) {
+  const runs = [];
+  let cur = null;
+  for (const d of days) {
+    if (cur && d === cur.to + 1 && d - cur.from + 1 <= max) cur.to = d;
+    else runs.push((cur = { from: d, to: d }));
+  }
+  return runs.reverse();
+}
+
+/**
+ * @param {{
+ *   store: import("./gscStore.mjs").GscStore,
+ *   query: (siteUrl:string, body:object) => Promise<Array<{keys:string[], clicks:number, impressions:number, position:number}>>,
+ *   listSites: () => Promise<string[]>,
+ *   log?: Pick<Console, "log"|"warn">,
+ *   chunk?: number,
+ *   pauseMs?: number,
+ *   now?: () => number,
+ * }} opts
+ */
+export function createGscIngest({ store, query, listSites, log = console, chunk = 10, pauseMs = 150, now = Date.now }) {
+  const perSite = new Map(); // siteUrl -> {lastRunAt, lastError, daysWritten, running}
+  let running = null; // Promise while a run is in flight
+  const priority = []; // sites asked for explicitly, served before the full sweep continues
+
+  const pause = () => new Promise((r) => setTimeout(r, pauseMs));
+
+  async function fetchAll(siteUrl, dims, fromDay, toDayN) {
+    const out = [];
+    for (let startRow = 0; ; startRow += ROW_LIMIT) {
+      const rows = await query(siteUrl, {
+        startDate: fromDay,
+        endDate: toDayN,
+        dimensions: dims,
+        rowLimit: ROW_LIMIT,
+        startRow,
+      });
+      out.push(...rows);
+      if (rows.length < ROW_LIMIT) return out;
+      await pause();
+    }
+  }
+
+  /** Fetch days [from, to] for every dimension set, then write them in one transaction. */
+  async function fetchRun(siteUrl, from, to) {
+    const rows = {};
+    for (const [kind, dims] of Object.entries(DIMENSIONS)) {
+      const raw = await fetchAll(siteUrl, dims, fromDay(from), fromDay(to));
+      rows[kind] = raw.map((r) => ({
+        day: toDay(r.keys[0]),
+        keys: r.keys.slice(1),
+        clicks: r.clicks,
+        impressions: r.impressions,
+        position: r.position,
+      }));
+      await pause();
+    }
+    const today = todayDay(now());
+    store.replaceDays(siteUrl, from, to, rows, (d) => d <= today - FINAL_AFTER_DAYS);
+    return to - from + 1;
+  }
+
+  async function syncSite(siteUrl) {
+    const rec = perSite.get(siteUrl) ?? {};
+    perSite.set(siteUrl, { ...rec, running: true, lastError: null });
+    let written = 0;
+    try {
+      const today = todayDay(now());
+      const days = store.daysToFetch(siteUrl, earliestAvailableDay(now()), today - 1);
+      for (const run of chunkDays(days, chunk)) {
+        written += await fetchRun(siteUrl, run.from, run.to);
+      }
+      perSite.set(siteUrl, { lastRunAt: now(), lastError: null, daysWritten: written, running: false });
+    } catch (e) {
+      // Stop this property for this run and move on: a quota error or a
+      // revoked permission on one site must not starve the others. Whatever
+      // was written before the error is kept; the next run resumes after it.
+      const msg = String(e?.message || e);
+      log.warn(`[gsc] ${siteUrl}: ${msg} (after ${written} day(s) written this run)`);
+      perSite.set(siteUrl, { lastRunAt: now(), lastError: msg, daysWritten: written, running: false });
+    }
+    return written;
+  }
+
+  async function runAll() {
+    if (running) return running;
+    running = (async () => {
+      const started = now();
+      let sites = [];
+      try {
+        sites = [...new Set((await listSites()).filter(Boolean))];
+      } catch (e) {
+        log.warn(`[gsc] could not list properties: ${e?.message || e}`);
+        return;
+      }
+      let total = 0;
+      const queue = [...sites];
+      while (priority.length || queue.length) {
+        const site = priority.shift() ?? queue.shift();
+        const i = queue.indexOf(site);
+        if (i >= 0) queue.splice(i, 1);
+        total += await syncSite(site);
+      }
+      log.log(`[gsc] run finished: ${sites.length} properties, ${total} day(s) written, ${Math.round((now() - started) / 1000)}s`);
+    })().finally(() => {
+      running = null;
+    });
+    return running;
+  }
+
+  /** Put one property at the front. Starts a run if none is going. */
+  function refresh(siteUrl) {
+    if (!priority.includes(siteUrl)) priority.push(siteUrl);
+    if (running) return running;
+    running = (async () => {
+      while (priority.length) await syncSite(priority.shift());
+    })().finally(() => {
+      running = null;
+    });
+    return running;
+  }
+
+  function start({ firstAfterMs = 2 * 60_000, everyMs = 6 * 60 * 60_000 } = {}) {
+    setTimeout(() => void runAll(), firstAfterMs).unref?.();
+    setInterval(() => void runAll(), everyMs).unref?.();
+  }
+
+  function status() {
+    return {
+      running: !!running,
+      sites: Object.fromEntries(perSite),
+    };
+  }
+
+  return { runAll, refresh, syncSite, start, status };
+}

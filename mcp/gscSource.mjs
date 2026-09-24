@@ -1,0 +1,141 @@
+// ---------------------------------------------------------------------------
+// Search Console data for ONE client and ONE date range, from the hosted
+// server's lifetime store (/api/gsc/*, see server/gscApi.mjs).
+//
+// This replaces downloading the whole vault — 184 MB of every client — to
+// answer a question about one of them. Each tool call is now one small request
+// that names the client and the range; the server sums the stored days and
+// returns just that. It also reaches past Google's 16 months: the store keeps
+// every day it has ever fetched.
+//
+// Keyword classification (branded / intent / city) runs HERE, with the app's
+// own src/lib/engine/enrich.ts rather than a copy of it, using the rules the
+// browser pushes with each client. Node loads the .ts file directly (type
+// stripping, Node 22.18+); it has only type imports.
+// ---------------------------------------------------------------------------
+
+import { authedFetch, vaultConfigured } from "./vaultSource.mjs";
+
+const CLIENTS_TTL_MS = 5 * 60 * 1000;
+let clientsCache = null; // { at, clients }
+let availability = null; // { at, ok, reason }
+
+async function api(path, params = {}) {
+  const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== ""));
+  const res = await authedFetch(`/api/gsc/${path}${qs.size ? `?${qs}` : ""}`);
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    const msg = body?.message || body?.reason || body?.error || body?.code || `HTTP ${res.status}`;
+    const e = new Error(`RankLens GSC store: ${msg}`);
+    e.status = res.status;
+    e.body = body;
+    throw e;
+  }
+  return body;
+}
+
+/**
+ * Whether the hosted server has the lifetime store. Checked once a minute; an
+ * older deploy (or a runtime without node:sqlite) answers no, and the tools
+ * fall back to the vault snapshots they used before.
+ */
+export async function gscStoreAvailable() {
+  if (!vaultConfigured()) return false;
+  if (availability && Date.now() - availability.at < 60_000) return availability.ok;
+  try {
+    const s = await api("status");
+    availability = { at: Date.now(), ok: !!s.available, reason: s.reason };
+  } catch (e) {
+    availability = { at: Date.now(), ok: false, reason: String(e?.message || e) };
+  }
+  return availability.ok;
+}
+
+export async function gscClients() {
+  if (clientsCache && Date.now() - clientsCache.at < CLIENTS_TTL_MS) return clientsCache.clients;
+  const { clients } = await api("clients");
+  clientsCache = { at: Date.now(), clients };
+  return clients;
+}
+
+/** Same matching order as the server: id, exact name, name substring, domain. */
+export async function resolveGscClient(name) {
+  const clients = await gscClients();
+  if (!name) {
+    const withData = clients.filter((c) => c.stored?.daysWithData);
+    if (withData.length === 1) return withData[0];
+    throw new Error(`Multiple clients — pass project. Available: ${clients.map((c) => c.name).join(", ")}`);
+  }
+  const n = name.toLowerCase();
+  const hit =
+    clients.find((c) => c.clientId === name || c.projectId === name) ||
+    clients.find((c) => c.name.toLowerCase() === n) ||
+    clients.find((c) => c.name.toLowerCase().includes(n)) ||
+    clients.find((c) => (c.domain || "").toLowerCase().includes(n));
+  if (!hit) throw new Error(`Project "${name}" not found. Available: ${clients.map((c) => c.name).join(", ")}`);
+  if (!hit.gscProperty) throw new Error(`${hit.name} has no Search Console property set in RankLens.`);
+  return hit;
+}
+
+export const gsc = {
+  summary: (client, start, end) => api("summary", { client: client.clientId, start, end }),
+  queries: (client, start, end, o = {}) => api("queries", { client: client.clientId, start, end, ...o }),
+  pages: (client, start, end, o = {}) => api("pages", { client: client.clientId, start, end, ...o }),
+  queryPages: (client, start, end, o = {}) => api("query-pages", { client: client.clientId, start, end, ...o }),
+  series: (client, start, end, o = {}) => api("series", { client: client.clientId, start, end, ...o }),
+  devices: (client, start, end) => api("devices", { client: client.clientId, start, end }),
+  countries: (client, start, end) => api("countries", { client: client.clientId, start, end }),
+};
+
+// --- classification, with the app's own code --------------------------------
+
+let enrichMod = null;
+async function enrichModule() {
+  if (!enrichMod) enrichMod = import("../src/lib/engine/enrich.ts");
+  return enrichMod;
+}
+
+/**
+ * A function that adds { branded, intent, geo, modifier } to a keyword row,
+ * using the client's pushed rules (brand terms fall back to ones derived from
+ * the name, as the app's rulesFor() does).
+ */
+export async function makeEnricher(client) {
+  const { makeBrandMatcher, deriveBrandTerms, enrichQuery } = await enrichModule();
+  const rules = client.rules ?? {};
+  const brandTerms = rules.brandTerms?.length ? rules.brandTerms : deriveBrandTerms(client.name, client.domain);
+  const isBranded = makeBrandMatcher(brandTerms);
+  const opts = { cities: rules.cities ?? [], services: rules.services ?? [] };
+  return (row) => ({ ...row, ...enrichQuery(row.query, isBranded(row.query), opts) });
+}
+
+/** URL exclusions from the client's rules, matching engine.mjs makeExcluder. */
+export function excluderFor(client) {
+  const patterns = (client.rules?.excludedPatterns ?? []).map((p) => p.toLowerCase());
+  const pages = new Set((client.rules?.excludedPages ?? []).map((u) => u.toLowerCase()));
+  if (!patterns.length && !pages.size) return null;
+  return (url) => {
+    const u = String(url).toLowerCase();
+    return pages.has(u) || patterns.some((p) => p && u.includes(p));
+  };
+}
+
+/**
+ * Keywords whose every ranking page is excluded — hidden, as the app hides
+ * them. Only costs a request when the client actually has exclusions.
+ */
+export async function excludedQueriesFor(client, start, end) {
+  const ex = excluderFor(client);
+  if (!ex) return new Set();
+  const { rows } = await gsc.queryPages(client, start, end);
+  const byQ = new Map();
+  for (const r of rows) {
+    const e = byQ.get(r.query) ?? { total: 0, excl: 0 };
+    e.total++;
+    if (ex(r.page)) e.excl++;
+    byQ.set(r.query, e);
+  }
+  const out = new Set();
+  for (const [q, c] of byQ) if (c.total > 0 && c.excl === c.total) out.add(q);
+  return out;
+}
