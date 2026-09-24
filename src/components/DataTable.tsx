@@ -16,7 +16,7 @@ import { Search, Regex, SlidersHorizontal, Columns3, ArrowUp, ArrowDown, X, Chec
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { cn, fmtInt } from "@/lib/utils";
-import { rankStrings } from "@/lib/engine/search";
+import { rankStrings, regexSearch } from "@/lib/engine/search";
 import { downloadCsv, type CsvColumn } from "@/lib/export";
 import type { Column, Row } from "@tanstack/react-table";
 
@@ -143,6 +143,15 @@ export interface ColumnMetaRL {
    * doesn't claim to be data.
    */
   exportSkip?: boolean;
+  /**
+   * What the CSV gets for this column, instead of the raw accessor value.
+   *
+   * The accessor is shaped for sorting, and exported as-is it wrote CTR as
+   * 0.034782608695652174, opportunity as 22.500000000000004 and timestamps as
+   * epoch milliseconds. Receives the row's original object. Omitted = the
+   * accessor value, exactly as before.
+   */
+  exportValue?: (row: never) => unknown;
 }
 
 interface DataTableProps<T> {
@@ -183,6 +192,21 @@ interface DataTableProps<T> {
    * whose 41 `filterType` column declarations keep working exactly as before.
    */
   filterBar?: React.ReactNode;
+  /**
+   * The text regex mode tests, when it should differ from `searchText`.
+   *
+   * searchText is shaped for fuzzy ranking — Pages gives it the path twice
+   * over, once with its separators turned into spaces — and a regex written
+   * against a URL cannot match that: `\.pdf$` and `^https:` never did.
+   * Omitted = searchText.
+   */
+  regexText?: (row: T) => string;
+  /**
+   * Told the rows on screen — after search, column filters, sort and collapse —
+   * whenever that set changes (not on every render). For callers that act on
+   * "what I'm looking at", e.g. refreshing only the filtered rows.
+   */
+  onVisibleRowsChange?: (rows: T[]) => void;
 }
 
 export function DataTable<T>({
@@ -201,6 +225,8 @@ export function DataTable<T>({
   searchNormalize,
   collapse,
   filterBar,
+  regexText,
+  onVisibleRowsChange,
 }: DataTableProps<T>) {
   // An external filter bar owns filtering for this table; the in-header inputs
   // would be a second, competing filter state. See the prop's doc comment.
@@ -234,7 +260,8 @@ export function DataTable<T>({
   }, [columns]);
   const [columnVisibility, setColumnVisibility] = React.useState<VisibilityState>(initialVisibility);
 
-  // Regex validity (for the regex filter mode).
+  // Regex validity (for the regex filter mode). Compiling cannot hang; only
+  // running the pattern can, which is why that happens in a worker below.
   const regex = React.useMemo(() => {
     if (!regexMode || !search) return null;
     try {
@@ -244,18 +271,64 @@ export function DataTable<T>({
     }
   }, [regexMode, search]);
 
+  // The regex result, keyed to the data and pattern it was computed for, so a
+  // stale answer is never applied to a different row array.
+  const [regexRun, setRegexRun] = React.useState<{
+    data: T[];
+    pattern: string;
+    hits: number[] | null;
+    error: string;
+  } | null>(null);
+  // Read through a ref: callers often pass an inline function, and restarting
+  // the worker on every parent render would mean it never finishes.
+  const regexTextRef = React.useRef(regexText ?? searchText);
+  regexTextRef.current = regexText ?? searchText;
+  React.useEffect(() => {
+    if (!regexMode || !search || !regex?.re) return;
+    const pattern = search;
+    let cancel = () => {};
+    // A short pause first: each keystroke would otherwise start (and kill) a
+    // worker and copy every row's text to it.
+    const start = setTimeout(() => {
+      const texts = data.map((row) => regexTextRef.current(row));
+      cancel = regexSearch(pattern, texts, (o) =>
+        setRegexRun({ data, pattern, hits: "hits" in o ? o.hits : null, error: "error" in o ? o.error : "" }),
+      );
+    }, 150);
+    return () => {
+      clearTimeout(start);
+      cancel();
+    };
+  }, [regexMode, search, regex, data]);
+  const regexCurrent = !!regexRun && regexRun.data === data && regexRun.pattern === search;
+
+  // Fuzzy ranking walks every row (a quarter-second at 200k keywords), so it
+  // runs on a deferred copy of the query: the box echoes each keystroke first.
+  const deferredSearch = React.useDeferredValue(search);
+
   // Apply the "match + close" search (or regex) before the table sees the data,
-  // so search ranking is preserved when no column sort is active.
-  const workingData = React.useMemo(() => {
+  // so search ranking is preserved when no column sort is active. Two memos, so
+  // a keystroke in regex mode never re-ranks, and the fuzzy ranking keys only
+  // on the deferred query.
+  const regexData = React.useMemo(() => {
+    if (!regexMode) return null;
     if (!search) return data;
-    if (regexMode) {
-      if (!regex?.re) return [];
-      return data.filter((row) => regex.re!.test(searchText(row)));
+    if (!regex?.re) return [];
+    // Until this pattern's answer arrives, keep the last answer for the same
+    // rows (typing "ab" → "abc" shows "ab"'s matches), else everything.
+    if (regexRun && regexRun.data === data && (regexRun.hits || regexCurrent)) {
+      return regexRun.hits ? regexRun.hits.map((i) => data[i]) : [];
     }
+    return data;
+  }, [data, search, regexMode, regex, regexRun, regexCurrent]);
+  const fuzzyData = React.useMemo(() => {
+    if (regexMode) return null;
+    if (!deferredSearch) return data;
     const texts = data.map(searchText);
-    const ranked = rankStrings(searchNormalize ? searchNormalize(search) : search, texts);
+    const ranked = rankStrings(searchNormalize ? searchNormalize(deferredSearch) : deferredSearch, texts);
     return ranked.map((r) => data[r.index]);
-  }, [data, search, regexMode, regex, searchText, searchNormalize]);
+  }, [data, deferredSearch, regexMode, searchText, searchNormalize]);
+  const workingData = regexData ?? fuzzyData ?? data;
 
   const table = useReactTable({
     data: workingData,
@@ -287,6 +360,24 @@ export function DataTable<T>({
     }
     return modelRows.filter((r) => best.get(collapse.key(r.original as T)) === r);
   }, [modelRows, collapse]);
+
+  // onVisibleRowsChange: fires when the SET of rows on screen changes. `rows`
+  // is rebuilt on every render when a caller passes an inline `collapse`, so
+  // identity alone would fire constantly; compare element-wise with the last
+  // set sent instead. Nothing runs at all for tables that don't ask.
+  const visibleRowsCb = React.useRef(onVisibleRowsChange);
+  visibleRowsCb.current = onVisibleRowsChange;
+  const lastVisible = React.useRef<T[] | null>(null);
+  const wantsVisible = !!onVisibleRowsChange;
+  React.useEffect(() => {
+    if (!wantsVisible) return;
+    const next = rows.map((r) => r.original as T);
+    const prev = lastVisible.current;
+    if (prev && prev.length === next.length && prev.every((x, i) => x === next[i])) return;
+    lastVisible.current = next;
+    visibleRowsCb.current?.(next);
+  }, [rows, wantsVisible]);
+
   const visibleLeaf = table.getVisibleLeafColumns();
   const gridTemplate = visibleLeaf
     .map((c) => {
@@ -321,7 +412,12 @@ export function DataTable<T>({
       });
     const cols: CsvColumn<(typeof rows)[number]>[] = forExport.map((c) => {
       const meta = c.columnDef.meta as ColumnMetaRL | undefined;
-      return { key: c.id, label: meta?.label ?? c.id, value: (r) => r.getValue(c.id) };
+      const exportValue = meta?.exportValue;
+      return {
+        key: c.id,
+        label: meta?.label ?? c.id,
+        value: (r) => (exportValue ? exportValue(r.original as never) : r.getValue(c.id)),
+      };
     });
     downloadCsv(exportName ?? "ranklens-export", cols, rows);
   }
@@ -421,6 +517,10 @@ export function DataTable<T>({
         )}
         {search && !regexMode && <span>· ranked by closeness to “{search}”</span>}
         {regexMode && regex?.error && <span className="text-destructive">· {regex.error}</span>}
+        {regexMode && regex?.re && regexCurrent && regexRun?.error && (
+          <span className="text-destructive">· {regexRun.error}</span>
+        )}
+        {regexMode && regex?.re && !regexCurrent && <span>· matching…</span>}
         {sorting.length > 0 && (
           <button className="underline" onClick={() => setSorting([])}>
             clear sort

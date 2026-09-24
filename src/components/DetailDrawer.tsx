@@ -10,11 +10,18 @@ import {
   YAxis,
 } from "recharts";
 import { ListChecks, Check, Tag as TagIcon, X, Ban } from "lucide-react";
-import { db, uid, type QueryRow } from "@/lib/db";
+import { db, type QueryRow, type TagRecord } from "@/lib/db";
 import { computeOpp } from "@/lib/engine/opportunities";
 import { addToGamePlan } from "@/lib/gameplan";
 import { addExcludedPages } from "@/lib/exclude";
-import { useTrend, useRelatedPages, useRelatedKeywords, useExclusion } from "@/lib/useData";
+import {
+  useTrend,
+  useRelatedPages,
+  useRelatedKeywords,
+  useExclusion,
+  monthlyFactor,
+  useDraft,
+} from "@/lib/useData";
 import { useDetail } from "@/store/detail";
 import { useAppState } from "@/store/appState";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -42,28 +49,38 @@ export function DetailDrawer() {
   const value = target?.value ?? null;
   const isKeyword = kind === "keyword";
 
-  const trend = useTrend(projectId, kind, value);
+  // Anchored on the active snapshot: only period-over-period windows like it.
+  const trend = useTrend(projectId, kind, value, activeSnapshotId);
   const relatedPages = useRelatedPages(activeSnapshotId, isKeyword ? value : null);
   const relatedKeywords = useRelatedKeywords(activeSnapshotId, isKeyword ? null : value);
-  const { isExcluded } = useExclusion(projectId, activeSnapshotId);
+  // URL exclusions only. This component is mounted all the time, drawer open
+  // or not, and asking for keyword exclusions too kept the snapshot's join
+  // rows loaded here permanently.
+  const { isExcluded } = useExclusion(projectId, activeSnapshotId, false);
   const relationRaw = isKeyword ? relatedPages : relatedKeywords;
   const relation = isKeyword
     ? { ...relationRaw, items: relationRaw.items.filter((it) => !isExcluded(it.value)) }
     : relationRaw;
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
 
-  // Active-snapshot row (for enrichment + opportunity).
+  // Active-snapshot row (for enrichment + opportunity). Found through the
+  // query/page index: filtering the whole snapshot for one value walked up to
+  // every row of it on each open.
   const activeRow = useLiveQuery(async () => {
     if (!value || !activeSnapshotId) return null;
     if (isKeyword) {
       return (
-        (await db.queryRow.where("snapshotId").equals(activeSnapshotId).filter((r) => r.query === value).first()) ?? null
+        (await db.queryRow.where("query").equals(value).filter((r) => r.snapshotId === activeSnapshotId).first()) ?? null
       );
     }
     return (
-      (await db.pageRow.where("snapshotId").equals(activeSnapshotId).filter((r) => r.page === value).first()) ?? null
+      (await db.pageRow.where("page").equals(value).filter((r) => r.snapshotId === activeSnapshotId).first()) ?? null
     );
   }, [value, activeSnapshotId, isKeyword]);
+  const activeSnap = useLiveQuery(
+    () => (activeSnapshotId ? db.snapshot.get(activeSnapshotId) : undefined),
+    [activeSnapshotId],
+  );
 
   const tagRec = useLiveQuery(async () => {
     if (!projectId || !value) return null;
@@ -78,25 +95,42 @@ export function DetailDrawer() {
     );
   }, [projectId, kind, value]);
 
-  const opp = activeRow ? computeOpp(activeRow) : null;
+  // Per month, like every other "clicks/mo" (see monthlyFactor).
+  const opp = activeRow ? computeOpp(activeRow, monthlyFactor(activeSnap)) : null;
   const current = activeRow ?? trend[trend.length - 1] ?? null;
 
-  async function saveTags(tags: string[], note?: string) {
+  /**
+   * Merge a change into this value's tag record, creating it on first use.
+   *
+   * Read and written inside one transaction, from the record as it is NOW. The
+   * old version decided "no record yet, add one" from the live query's copy,
+   * so two quick keystrokes in the note before that copy caught up added two
+   * records — and .first() then showed either one at random. New records get
+   * a deterministic id as well, so even a racing create lands on one row.
+   */
+  async function saveTags(change: (cur: TagRecord | undefined) => Partial<Pick<TagRecord, "tags" | "note">>) {
     if (!projectId || !value) return;
-    const existing = tagRec;
-    if (existing) {
-      await db.tag.update(existing.id, { tags, note: note ?? existing.note });
-    } else {
-      await db.tag.add({ id: uid(), projectId, kind, value, tags, note });
-    }
+    const key: [string, string, string] = [projectId, kind, value];
+    await db.transaction("rw", db.tag, async () => {
+      const cur = await db.tag.where("[projectId+kind+value]").equals(key).first();
+      const patch = change(cur);
+      if (cur) await db.tag.update(cur.id, patch);
+      else await db.tag.put({ id: key.join("|"), projectId, kind, value, tags: patch.tags ?? [], note: patch.note });
+    });
   }
   function addTag() {
     const t = tagInput.trim();
     if (!t) return;
-    const next = Array.from(new Set([...(tagRec?.tags ?? []), t]));
-    void saveTags(next);
+    void saveTags((cur) => ({ tags: Array.from(new Set([...(cur?.tags ?? []), t])) }));
     setTagInput("");
   }
+  // The note keeps a draft while you type (see useDraft); keyed by the record,
+  // so switching to another keyword writes the pending text to the one left.
+  const note = useDraft(
+    tagRec?.note ?? "",
+    (next) => void saveTags(() => ({ note: next })),
+    `${projectId ?? ""}|${kind}|${value ?? ""}`,
+  );
 
   const chartData = trend.map((p) => ({ label: p.label, value: p[metric] }));
   const path = !isKeyword && value ? value.replace(/^https?:\/\/[^/]+/, "") || "/" : value;
@@ -255,7 +289,10 @@ export function DetailDrawer() {
               {!isKeyword && value && (
                 <div>
                   <h3 className="mb-2 text-sm font-semibold">All keywords for this page (GSC API)</h3>
-                  <PageKeywordsGsc page={value} siteUrl={project?.gscProperty} />
+                  {/* Keyed by page: its fetched rows are local state, and a
+                      page→page switch (⌘K with the drawer open) kept showing —
+                      and exporting — the previous page's keywords. */}
+                  <PageKeywordsGsc key={value} page={value} siteUrl={project?.gscProperty} />
                 </div>
               )}
 
@@ -269,7 +306,7 @@ export function DetailDrawer() {
                     <span key={t} className="flex items-center gap-1 rounded-full bg-secondary px-2 py-0.5 text-xs">
                       {t}
                       <button
-                        onClick={() => saveTags((tagRec?.tags ?? []).filter((x) => x !== t))}
+                        onClick={() => saveTags((cur) => ({ tags: (cur?.tags ?? []).filter((x) => x !== t) }))}
                         className="text-muted-foreground hover:text-destructive"
                       >
                         <X className="h-3 w-3" />
@@ -290,8 +327,10 @@ export function DetailDrawer() {
               <div>
                 <h3 className="mb-2 text-sm font-semibold">Note</h3>
                 <textarea
-                  value={tagRec?.note ?? ""}
-                  onChange={(e) => saveTags(tagRec?.tags ?? [], e.target.value)}
+                  value={note.value}
+                  onFocus={note.onFocus}
+                  onChange={(e) => note.onChange(e.target.value)}
+                  onBlur={note.onBlur}
                   placeholder="Jot a note — title idea, content gap, redirect…"
                   className="min-h-[80px] w-full rounded-md border border-input bg-background p-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 />

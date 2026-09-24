@@ -168,18 +168,51 @@ function pickCity(raw: string, known: Set<string>, notCity: Set<string>): string
   return last;
 }
 
-/** Best-effort location parse: "near me", "city, ST", "<city> ST", or a 5-digit zip. */
-export function parseLocation(query: string, extraCities: string[] = [], services: string[] = []): Location | undefined {
-  const q = query.toLowerCase();
-  if (NEAR_ME.test(q)) return { geo: "near me" };
+interface PlaceRules {
+  known: Set<string>;
+  notCity: Set<string>;
+  /** The project's own cities, for the no-state fallback, in the order given. */
+  curated: { city: string; re: RegExp }[];
+}
 
+const NO_WORDS: string[] = [];
+let lastRules: { cities: string[]; services: string[]; rules: PlaceRules } | null = null;
+
+/**
+ * The sets and patterns one project's rules produce, built once per rule set.
+ *
+ * They used to be rebuilt inside every parseLocation() call — two Sets and one
+ * RegExp per curated city, per query. Re-tagging 200,000 keywords against 40
+ * cities took 1.9 s of main thread for that alone (0.3 s without cities). The
+ * callers that loop (re-tag, sync, the Local matrix) pass the SAME arrays for
+ * every query, so a one-entry cache keyed on identity is all it takes.
+ */
+function placeRules(cities: string[], services: string[]): PlaceRules {
+  if (lastRules && lastRules.cities === cities && lastRules.services === services) return lastRules.rules;
   const known = new Set<string>(MULTIWORD_CITIES);
-  for (const c of extraCities) {
+  const curated: PlaceRules["curated"] = [];
+  for (const c of cities) {
     const cc = c.trim().toLowerCase();
     if (cc) known.add(cc);
+    if (cc.length >= 3) curated.push({ city: cc, re: new RegExp(`\\b${cc.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`) });
   }
   const notCity = new Set<string>(NOT_CITY_WORDS);
   for (const sv of services) for (const w of sv.toLowerCase().split(/\s+/)) if (w) notCity.add(w);
+  const rules = { known, notCity, curated };
+  lastRules = { cities, services, rules };
+  return rules;
+}
+
+/** Best-effort location parse: "near me", "city, ST", "<city> ST", or a 5-digit zip. */
+export function parseLocation(
+  query: string,
+  extraCities: string[] = NO_WORDS,
+  services: string[] = NO_WORDS,
+): Location | undefined {
+  const q = query.toLowerCase();
+  if (NEAR_ME.test(q)) return { geo: "near me" };
+
+  const { known, notCity, curated } = placeRules(extraCities, services);
 
   const comma = q.match(RE_COMMA);
   if (comma) {
@@ -203,11 +236,7 @@ export function parseLocation(query: string, extraCities: string[] = [], service
     return { geo: `${city}, ${state}`, city, state };
   }
   // User-supplied cities (no state needed), then a zip fallback.
-  for (const c of extraCities) {
-    const cc = c.trim().toLowerCase();
-    if (cc.length >= 3 && new RegExp(`\\b${cc.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(q))
-      return { geo: cc, city: cc };
-  }
+  for (const { city, re } of curated) if (re.test(q)) return { geo: city, city };
   const zip = q.match(RE_ZIP);
   if (zip) return { geo: zip[1] };
   return undefined;
@@ -226,14 +255,23 @@ const MODIFIERS: { key: string; pattern: RegExp }[] = [
   { key: "free", pattern: /\bfree\b/i },
 ];
 
-/** Build word-boundary brand matchers from a list of brand terms. */
+/**
+ * Build brand matchers from a list of brand terms.
+ *
+ * A brand has to START a word. The pattern used to be a bare substring, so the
+ * derived term "ace" (Ace Plumbing) branded "water heater replacement",
+ * "fireplace repair" and "crawl space leak" — the last two even as navigational
+ * intent. Only the left edge is anchored, on purpose: "acme" must still find
+ * "acmeplumbing", which is how people type a brand they half-remember. Letters
+ * and digits are Unicode-aware (the u flag), so "café" is a word boundary too.
+ */
 export function makeBrandMatcher(brandTerms: string[]): (q: string) => boolean {
   const cleaned = brandTerms
     .map((t) => t.trim().toLowerCase())
     .filter((t) => t.length >= 3);
   if (cleaned.length === 0) return () => false;
   const escaped = cleaned.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const re = new RegExp(`(${escaped.join("|")})`, "i");
+  const re = new RegExp(`(?:^|[^\\p{L}\\p{N}])(?:${escaped.join("|")})`, "iu");
   return (q: string) => re.test(q.toLowerCase());
 }
 
@@ -286,8 +324,11 @@ export function coreService(query: string, extraCities: string[] = []): string {
   const loc = parseLocation(query, extraCities);
   let s = ` ${query.toLowerCase()} `;
   if (loc?.city) {
-    // remove "<city>", optionally followed by ", " and/or a state abbr
-    s = s.replace(new RegExp(`\\b${ESC(loc.city)}\\b\\s*,?\\s*(?:${STATE_ALT})?`, "i"), " ");
+    // remove "<city>", optionally followed by ", " and/or a state abbr. The
+    // state has to be a whole word: without the \b, "keller window tint" lost
+    // "wi" (Wisconsin) and came out as the service "ndow tint", and "naples
+    // mobile detailing" as "bile detailing".
+    s = s.replace(new RegExp(`\\b${ESC(loc.city)}\\b(?:\\s*,?\\s*(?:${STATE_ALT})\\b)?`, "i"), " ");
   }
   if (loc && /^\d{5}$/.test(loc.geo)) s = s.replace(loc.geo, " ");
   s = s.replace(/\bnear\s?(?:me|by|my)\b|\bopen\s?now\b|\bclosest\b|\bin\s+my\s+area\b/g, " ");
@@ -304,6 +345,15 @@ const GENERIC_WORDS = new Set([
   "the", "and", "for", "inc", "llc", "co", "company", "group", "services", "service",
   "plumbing", "plumber", "hvac", "roofing", "dental", "law", "clinic", "seo", "marketing",
   "agency", "project", "client", "my", "first", "test", "demo",
+  // Descriptors that open a lot of shop names but are what people SEARCH for,
+  // not who they search for: "Best Auto Detailing" derived the brand "best",
+  // which branded every "best … near me" query in the account. The domain root
+  // still carries the real name ("bestautodetailing"), so nothing is lost.
+  "best", "top", "pro", "pros", "professional", "premier", "premium", "elite", "quality", "custom",
+  "precision", "express", "mobile", "auto", "autos", "car", "cars", "truck", "trucks", "detail",
+  "detailing", "detailers", "tint", "tinting", "window", "windows", "ceramic", "coating",
+  "coatings", "paint", "wash", "shop", "garage", "works", "solutions", "studio", "center",
+  "local", "city", "new",
 ]);
 
 export function deriveBrandTerms(name?: string, client?: string): string[] {

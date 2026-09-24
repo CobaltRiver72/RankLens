@@ -17,9 +17,13 @@ export function fmtPct(ratio: number | null | undefined, digits = 1): string {
   return `${(ratio * 100).toFixed(digits)}%`;
 }
 
-/** Format an average position (1-based). */
+/**
+ * Format an average position (1-based). Anything below 1 is "no position" —
+ * an import coerces an unreadable cell to 0, and Search Console never reports
+ * one below 1 — so it prints as a dash, not "0.0".
+ */
 export function fmtPos(pos: number | null | undefined): string {
-  if (pos == null || Number.isNaN(pos)) return "—";
+  if (pos == null || !Number.isFinite(pos) || pos < 1) return "—";
   return pos.toFixed(1);
 }
 
@@ -43,7 +47,8 @@ export function pageSearchQuery(input: string): string {
 
 /** Position color band: green <=3, blue 4-10, amber 11-20, red 20+. */
 export function positionBand(pos: number | null | undefined): "top" | "good" | "mid" | "low" {
-  if (pos == null || Number.isNaN(pos)) return "low";
+  // Below 1 is a missing position (see fmtPos), which used to band as "Top 3".
+  if (pos == null || !Number.isFinite(pos) || pos < 1) return "low";
   if (pos <= 3) return "top";
   if (pos <= 10) return "good";
   if (pos <= 20) return "mid";

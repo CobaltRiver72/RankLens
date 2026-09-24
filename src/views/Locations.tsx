@@ -3,6 +3,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { MapPin, Upload } from "lucide-react";
 import { db } from "@/lib/db";
 import { coreService } from "@/lib/engine/enrich";
+import { hasPosition } from "@/lib/engine/ctrCurve";
 import type { ScoredQuery } from "@/lib/engine/opportunities";
 import { useProjectSnapshots, resolveCompareId, useScoredQueries, useExclusion } from "@/lib/useData";
 import { useAppState } from "@/store/appState";
@@ -28,6 +29,20 @@ function cityTerm(geo: string): string {
   return geo.split(",")[0].trim();
 }
 
+/**
+ * The Keywords search for a drill-in, in quoted phrases, so the list holds
+ * exactly the queries that contain them (see quotedPhrases in search.ts).
+ * Unquoted, the typo-tolerant search let "keller" bring in "home seller tips"
+ * and a service × city cell bring in every other city's queries for that
+ * service. The city stays one phrase ("fort myers", "near me"); the service is
+ * quoted word by word, because coreService() removes words from the MIDDLE of
+ * a query ("ceramic coating cost keller" → "ceramic coating").
+ */
+function exactSearch(service: string | null, city: string): string {
+  const words = service && service !== "(other)" ? service.split(/\s+/).filter(Boolean) : [];
+  return [...words, city].map((w) => `"${w}"`).join(" ");
+}
+
 export function Locations() {
   const { projectId, activeSnapshotId, compareSnapshotId, setView } = useAppState();
   const snapshots = useProjectSnapshots(projectId);
@@ -50,9 +65,13 @@ export function Locations() {
       a.keywords += 1;
       a.clicks += q.clicks;
       a.impressions += q.impressions;
-      const w = q.impressions > 0 ? q.impressions : 1;
-      a.posW += q.position * w;
-      a.w += w;
+      // A row with no position has nothing to add to the average (it was
+      // counted as position 0, i.e. better than #1).
+      if (hasPosition(q.position)) {
+        const w = q.impressions > 0 ? q.impressions : 1;
+        a.posW += q.position * w;
+        a.w += w;
+      }
       a.opportunity += q.opportunityScore;
       m.set(key, a);
     }
@@ -71,7 +90,9 @@ export function Locations() {
       cityImpr.set(city, (cityImpr.get(city) ?? 0) + q.impressions);
       const key = `${svc}|||${city}`;
       const cur = cell.get(key);
-      if (!cur || q.position < cur.pos) cell.set(key, { pos: q.position, clicks: q.clicks, q });
+      // A missing position (0) is not the best one.
+      const better = !cur || (hasPosition(q.position) && (!hasPosition(cur.pos) || q.position < cur.pos));
+      if (better) cell.set(key, { pos: q.position, clicks: q.clicks, q });
     }
     const topServices = [...svcImpr.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map((e) => e[0]);
     const topCities = [...cityImpr.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map((e) => e[0]);
@@ -123,7 +144,7 @@ export function Locations() {
               {cities.map((c) => (
                 <button
                   key={c.geo}
-                  onClick={() => setView("keywords", { search: cityTerm(c.geo) })}
+                  onClick={() => setView("keywords", { search: exactSearch(null, cityTerm(c.geo)) })}
                   className="grid w-full grid-cols-[1.4fr_repeat(5,minmax(0,1fr))] items-center border-b px-4 py-2.5 text-sm transition-colors last:border-0 hover:bg-accent"
                 >
                   <span className="flex items-center gap-1.5 truncate font-medium capitalize">
@@ -167,7 +188,7 @@ export function Locations() {
                             <td key={city} className="px-3 py-2 text-center">
                               {c ? (
                                 <button
-                                  onClick={() => setView("keywords", { search: `${svc} ${cityTerm(city)}` })}
+                                  onClick={() => setView("keywords", { search: exactSearch(svc, cityTerm(city)) })}
                                   className="inline-flex"
                                   title={`${c.q.query} — ${fmtInt(c.clicks)} clicks, ${fmtPct(c.q.ctr)} CTR`}
                                 >

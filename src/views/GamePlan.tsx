@@ -6,6 +6,7 @@ import { updateGamePlanItem, removeGamePlanItem, PRIORITIES, STATUSES } from "@/
 import { downloadCsv } from "@/lib/export";
 import { useAppState } from "@/store/appState";
 import { useCitationActions, useSourceGap, useSourceLibrary } from "@/lib/useSources";
+import { useDraft } from "@/lib/useData";
 import { buildSourcePlan, planStatusOf, type SourcePlanItem } from "@/lib/backlinks/planItems";
 import { SourcePlanSection } from "@/views/work/SourcePlanSection";
 import { categoryLabel } from "@/views/backlinks/SourceGapRow";
@@ -42,6 +43,23 @@ const PRIORITY_VARIANT: Record<GamePlanPriority, "danger" | "warning" | "muted">
 function shortValue(item: GamePlanItem): string {
   if (item.kind === "page") return item.value.replace(/^https?:\/\/[^/]+/, "") || "/";
   return item.value;
+}
+
+/**
+ * An Input over one stored field, edited through a draft (see useDraft): bound
+ * straight to a write per keystroke, the caret jumped to the end of the notes
+ * after every character and fast typing lost letters.
+ */
+function DraftInput({
+  stored,
+  onCommit,
+  ...rest
+}: { stored: string; onCommit: (next: string) => void } & Omit<
+  React.ComponentProps<typeof Input>,
+  "value" | "onChange" | "onBlur" | "onFocus"
+>) {
+  const d = useDraft(stored, onCommit);
+  return <Input {...rest} value={d.value} onFocus={d.onFocus} onChange={(e) => d.onChange(e.target.value)} onBlur={d.onBlur} />;
 }
 
 export function GamePlan() {
@@ -248,31 +266,31 @@ export function GamePlan() {
                   </label>
                   <label className="space-y-1">
                     <span className="text-xs text-muted-foreground">Target position</span>
-                    <Input
+                    <DraftInput
                       type="number"
                       min={1}
-                      value={item.targetPosition ?? ""}
-                      onChange={(e) =>
+                      stored={item.targetPosition == null ? "" : String(item.targetPosition)}
+                      onCommit={(v) =>
                         updateGamePlanItem(item.id, {
-                          targetPosition: e.target.value ? Number(e.target.value) : undefined,
+                          targetPosition: v && Number.isFinite(Number(v)) ? Number(v) : undefined,
                         })
                       }
                     />
                   </label>
                   <label className="space-y-1 sm:col-span-2">
                     <span className="text-xs text-muted-foreground">Target page</span>
-                    <Input
-                      value={item.targetPage ?? ""}
+                    <DraftInput
+                      stored={item.targetPage ?? ""}
                       placeholder={item.kind === "page" ? item.value : "/which-page-should-rank"}
-                      onChange={(e) => updateGamePlanItem(item.id, { targetPage: e.target.value || undefined })}
+                      onCommit={(v) => updateGamePlanItem(item.id, { targetPage: v || undefined })}
                     />
                   </label>
                   <label className="space-y-1 sm:col-span-4">
                     <span className="text-xs text-muted-foreground">Notes</span>
-                    <Input
-                      value={item.notes ?? ""}
+                    <DraftInput
+                      stored={item.notes ?? ""}
                       placeholder="Title rewrite, internal links, content gap…"
-                      onChange={(e) => updateGamePlanItem(item.id, { notes: e.target.value || undefined })}
+                      onCommit={(v) => updateGamePlanItem(item.id, { notes: v || undefined })}
                     />
                   </label>
                 </div>

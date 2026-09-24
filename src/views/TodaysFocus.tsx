@@ -3,7 +3,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { LayoutDashboard, Upload, Target, TrendingDown, EyeOff } from "lucide-react";
 import { db } from "@/lib/db";
 import { PRESETS } from "@/lib/engine/opportunities";
-import { useProjectSnapshots, resolveCompareId, useScoredQueries, useSnapshotTotals } from "@/lib/useData";
+import { useProjectSnapshots, resolveCompareId, useScoredQueries, useSnapshotTotals, useExclusion } from "@/lib/useData";
 import { useAppState } from "@/store/appState";
 import { useDetail } from "@/store/detail";
 import { PageHeader } from "@/components/PageHeader";
@@ -24,7 +24,14 @@ export function TodaysFocus() {
 
   const snapshots = useProjectSnapshots(projectId);
   const compareId = resolveCompareId(snapshots, activeSnapshotId, compareSnapshotId);
-  const scored = useScoredQueries(activeSnapshotId, compareId);
+  // withLost: a keyword that fell out entirely is the worst decay there is.
+  // Quick wins and zero-click need impressions, so the lost rows never reach them.
+  const rawScored = useScoredQueries(activeSnapshotId, compareId, { withLost: true });
+  // Exclusions "hide from every view" — this shortlist included. Without it a
+  // keyword that ranks only through an excluded spam page led the Quick wins
+  // card while the Keywords list it links to had already hidden it.
+  const { isExcludedQuery } = useExclusion(projectId, activeSnapshotId);
+  const scored = React.useMemo(() => rawScored.filter((q) => !isExcludedQuery(q.query)), [rawScored, isExcludedQuery]);
   const totals = useSnapshotTotals(activeSnapshotId);
   const prevTotals = useSnapshotTotals(compareId);
 
@@ -51,12 +58,13 @@ export function TodaysFocus() {
     };
   }, [dates]);
 
+  // The full lists, not the top five: ActionCard renders five and counts
+  // `items`, so pre-slicing here made every card's badge read "5".
   const quickWins = React.useMemo<ActionItem[]>(
     () =>
       scored
         .filter(PRESETS.quickwins.predicate)
         .sort((a, b) => b.opportunityScore - a.opportunityScore)
-        .slice(0, 5)
         .map((r) => ({
           value: r.query,
           label: r.query,
@@ -71,7 +79,6 @@ export function TodaysFocus() {
       scored
         .filter((r) => (r.deltaClicks ?? 0) < 0)
         .sort((a, b) => (a.deltaClicks ?? 0) - (b.deltaClicks ?? 0))
-        .slice(0, 5)
         .map((r) => ({
           value: r.query,
           label: r.query,
@@ -86,7 +93,6 @@ export function TodaysFocus() {
       scored
         .filter(PRESETS.zeroclick.predicate)
         .sort((a, b) => b.impressions - a.impressions)
-        .slice(0, 5)
         .map((r) => ({
           value: r.query,
           label: r.query,

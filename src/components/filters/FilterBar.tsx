@@ -76,7 +76,12 @@ function FilterPopover<T>({
 }) {
   const [open, setOpen] = React.useState(false);
   const clause = ui.state.find((c) => c.fieldId === field.id);
-  const value = clause?.v ?? emptyValue(field.kind);
+  // An INERT value is still a choice: "Keep them" picked before any bound is
+  // typed filters nothing yet, so it is (rightly) not stored as a clause — but
+  // dropping it snapped the editor back to "Hide them", and the stance was lost
+  // the moment a bound was typed. Held here until the popover closes.
+  const [draft, setDraft] = React.useState<FilterValue | null>(null);
+  const value = clause?.v ?? draft ?? emptyValue(field.kind);
 
   // Facets are the one expensive thing here, so they are computed only while a
   // popover is actually open — never eagerly for every field, and never on a
@@ -87,7 +92,13 @@ function FilterPopover<T>({
   );
 
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Root
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (!o) setDraft(null);
+      }}
+    >
       <Popover.Trigger asChild>{children}</Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
@@ -107,6 +118,7 @@ function FilterPopover<T>({
                 type="button"
                 onClick={() => {
                   ui.setClause(field.id, null);
+                  setDraft(null);
                   setOpen(false);
                 }}
                 className="shrink-0 text-[11px] text-muted-foreground underline hover:text-destructive"
@@ -121,7 +133,11 @@ function FilterPopover<T>({
             rows={ui.rows}
             facets={facets}
             dateAnchor={ui.dateAnchor}
-            onChange={(v) => ui.setClause(field.id, isInert(v) ? null : v)}
+            onChange={(v) => {
+              const inert = isInert(v);
+              setDraft(inert ? v : null);
+              ui.setClause(field.id, inert ? null : v);
+            }}
           />
         </Popover.Content>
       </Popover.Portal>
@@ -276,6 +292,8 @@ function PinnedTrigger<T>({ ui, fieldId }: { ui: FilterUi<T>; fieldId: string })
 export function FilterControls<T>({ ui }: { ui: FilterUi<T> }) {
   const [addOpen, setAddOpen] = React.useState(false);
   const [pendingField, setPendingField] = React.useState<string | null>(null);
+  // The just-picked editor's inert choice, as in FilterPopover.
+  const [pendingDraft, setPendingDraft] = React.useState<FilterValue | null>(null);
 
   /**
    * Open the picked field's editor on the NEXT tick.
@@ -286,7 +304,10 @@ export function FilterControls<T>({ ui }: { ui: FilterUi<T> }) {
    * once lets the menu finish tearing down first.
    */
   const openEditorAfterMenu = React.useCallback((fieldId: string) => {
-    setTimeout(() => setPendingField(fieldId), 0);
+    setTimeout(() => {
+      setPendingDraft(null);
+      setPendingField(fieldId);
+    }, 0);
   }, []);
 
   // A sparse field is offered only when this dataset actually holds a value for
@@ -363,7 +384,14 @@ export function FilterControls<T>({ ui }: { ui: FilterUi<T> }) {
           Anchor and Trigger use asChild onto that one real element — anchoring to
           DropdownMenu.Root instead renders no DOM node, so Radix has nothing to
           measure and the menu itself stops opening. */}
-      <Popover.Root open={!!pendingField} onOpenChange={(o) => !o && setPendingField(null)}>
+      <Popover.Root
+        open={!!pendingField}
+        onOpenChange={(o) => {
+          if (o) return;
+          setPendingField(null);
+          setPendingDraft(null);
+        }}
+      >
       {/* The anchor gets its OWN plain span rather than sharing asChild with
           DropdownMenu.Trigger — two nested asChild slots both try to hand a ref
           to the same node and React warns that one of them cannot receive it. */}
@@ -460,13 +488,17 @@ export function FilterControls<T>({ ui }: { ui: FilterUi<T> }) {
               )}
               <EditorFor
                 field={pendingDef}
-                value={ui.state.find((c) => c.fieldId === pendingDef.id)?.v ?? emptyValue(pendingDef.kind)}
+                value={ui.state.find((c) => c.fieldId === pendingDef.id)?.v ?? pendingDraft ?? emptyValue(pendingDef.kind)}
                 rows={ui.rows}
                 facets={
                   pendingDef.kind === "enum" ? facetsFor(ui.reg, pendingDef.id, ui.rows, ui.masks) : undefined
                 }
                 dateAnchor={ui.dateAnchor}
-                onChange={(v) => ui.setClause(pendingDef.id, isInert(v) ? null : v)}
+                onChange={(v) => {
+                  const inert = isInert(v);
+                  setPendingDraft(inert ? v : null);
+                  ui.setClause(pendingDef.id, inert ? null : v);
+                }}
               />
             </Popover.Content>
           </Popover.Portal>

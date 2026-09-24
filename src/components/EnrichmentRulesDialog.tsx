@@ -80,25 +80,38 @@ export function EnrichmentRulesDialog({
   const [busy, setBusy] = React.useState(false);
   const [status, setStatus] = React.useState("");
 
+  // Loaded when the dialog opens (or the project behind it changes), not on
+  // every new copy of the record: the Sidebar's live query hands over a fresh
+  // object on ANY project write — a vault pull, another save — and each one
+  // used to throw away the rules being edited.
   React.useEffect(() => {
     if (open && project) {
-      setBrand(project.brandTerms?.length ? project.brandTerms : deriveBrandTerms(project.name, project.client));
+      // Same rule as rulesFor(): a saved empty list is a choice, not "unset".
+      setBrand(project.brandTerms !== undefined ? project.brandTerms : deriveBrandTerms(project.name, project.client));
       setServices(project.serviceTerms ?? []);
       setCities(project.cities ?? []);
       setStatus("");
     }
-  }, [open, project]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, project?.id]);
 
   async function save() {
     if (!project) return;
     setBusy(true);
-    setStatus("Saving rules…");
-    await setEnrichmentRules(project.id, { brandTerms: brand, serviceTerms: services, cities });
-    setStatus("Re-tagging keywords…");
-    const n = await reEnrichProject({ ...project, brandTerms: brand, serviceTerms: services, cities });
-    setBusy(false);
-    setStatus(`Re-tagged ${n.toLocaleString()} keywords.`);
-    onOpenChange(false);
+    try {
+      setStatus("Saving rules…");
+      await setEnrichmentRules(project.id, { brandTerms: brand, serviceTerms: services, cities });
+      setStatus("Re-tagging keywords…");
+      const n = await reEnrichProject({ ...project, brandTerms: brand, serviceTerms: services, cities });
+      setStatus(`Re-tagged ${n.toLocaleString()} keywords.`);
+      onOpenChange(false);
+    } catch (e) {
+      // The re-tag is one transaction, so a failure changed no keyword. Say so
+      // rather than sitting on "Working…" with Cancel disabled forever.
+      setStatus(`Re-tag failed — no keywords changed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (

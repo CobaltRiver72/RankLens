@@ -6,6 +6,14 @@ import { PositionBadge } from "@/components/PositionBadge";
 import { AddToPlanButton } from "@/components/AddToPlanButton";
 import { fmtInt, fmtPct, cn } from "@/lib/utils";
 import type { ColumnMetaRL } from "@/components/DataTable";
+import { hasPosition } from "@/lib/engine/ctrCurve";
+
+// CSV values (meta.exportValue). The accessors are shaped for sorting, and
+// exported raw they wrote 0.034782608695652174 and 22.500000000000004. Ratios
+// stay ratios — a spreadsheet formats them — just rounded; a missing position
+// is an empty cell, not 0.
+const round = (n: number, dp: number) => (Number.isFinite(n) ? +n.toFixed(dp) : undefined);
+const exportPos = (n: number | undefined) => (n != null && hasPosition(n) ? +n.toFixed(1) : undefined);
 
 const gte = (row: { getValue: (id: string) => unknown }, id: string, value: unknown) => {
   if (value === "" || value == null) return true;
@@ -84,7 +92,11 @@ const baseMetricColumns = [
     accessorKey: "ctr",
     header: "CTR",
     size: 80,
-    meta: { label: "CTR", align: "right" } satisfies ColumnMetaRL,
+    meta: {
+      label: "CTR",
+      align: "right",
+      exportValue: (r: { ctr: number }) => round(r.ctr, 4),
+    } satisfies ColumnMetaRL,
     cell: ({ getValue }: { getValue: () => unknown }) => fmtPct(getValue() as number),
   },
   {
@@ -92,7 +104,11 @@ const baseMetricColumns = [
     accessorKey: "position",
     header: "Position",
     size: 100,
-    meta: { label: "Position", align: "right" } satisfies ColumnMetaRL,
+    meta: {
+      label: "Position",
+      align: "right",
+      exportValue: (r: { position: number }) => exportPos(r.position),
+    } satisfies ColumnMetaRL,
     cell: ({ getValue }: { getValue: () => unknown }) => (
       <div className="flex justify-end">
         <PositionBadge position={getValue() as number} />
@@ -104,7 +120,11 @@ const baseMetricColumns = [
     accessorKey: "opportunityScore",
     header: "Opportunity",
     size: 130,
-    meta: { label: "Opportunity", align: "right" } satisfies ColumnMetaRL,
+    meta: {
+      label: "Opportunity",
+      align: "right",
+      exportValue: (r: { opportunityScore: number }) => round(r.opportunityScore, 0),
+    } satisfies ColumnMetaRL,
     cell: ({ getValue }: { getValue: () => unknown }) => <OpportunityCell value={getValue() as number} />,
   },
   {
@@ -112,7 +132,12 @@ const baseMetricColumns = [
     accessorKey: "ctrGap",
     header: "CTR gap",
     size: 100,
-    meta: { label: "CTR gap", align: "right", defaultHidden: true } satisfies ColumnMetaRL,
+    meta: {
+      label: "CTR gap",
+      align: "right",
+      defaultHidden: true,
+      exportValue: (r: { ctrGap: number }) => round(r.ctrGap, 4),
+    } satisfies ColumnMetaRL,
     cell: ({ getValue }: { getValue: () => unknown }) => {
       const g = getValue() as number;
       return <span className={cn(g > 0 ? "text-amber-600" : "text-muted-foreground")}>{fmtPct(g)}</span>;
@@ -131,7 +156,12 @@ const baseMetricColumns = [
     accessorKey: "deltaPosition",
     header: "Δ Pos",
     size: 90,
-    meta: { label: "Δ Position (vs compare)", align: "right", defaultHidden: true } satisfies ColumnMetaRL,
+    meta: {
+      label: "Δ Position (vs compare)",
+      align: "right",
+      defaultHidden: true,
+      exportValue: (r: { deltaPosition?: number }) => (r.deltaPosition == null ? undefined : round(r.deltaPosition, 1)),
+    } satisfies ColumnMetaRL,
     cell: ({ getValue }: { getValue: () => unknown }) => <DeltaPosition value={getValue() as number | undefined} />,
   },
   {
@@ -200,7 +230,8 @@ export const keywordColumns: ColumnDef<ScoredQuery, unknown>[] = [
     header: "",
     size: 96,
     enableSorting: false,
-    meta: { align: "right" } satisfies ColumnMetaRL,
+    // A button, not data: exported, it was a blank "plan" column on every file.
+    meta: { align: "right", exportSkip: true } satisfies ColumnMetaRL,
     cell: ({ row }) => (
       <div className="flex justify-end">
         <AddToPlanButton kind="keyword" value={row.original.query} targetPosition={row.original.targetPos} />
@@ -232,7 +263,8 @@ export const pageColumns: ColumnDef<ScoredPage, unknown>[] = [
     header: "",
     size: 96,
     enableSorting: false,
-    meta: { align: "right" } satisfies ColumnMetaRL,
+    // A button, not data: exported, it was a blank "plan" column on every file.
+    meta: { align: "right", exportSkip: true } satisfies ColumnMetaRL,
     cell: ({ row }) => (
       <div className="flex justify-end">
         <AddToPlanButton

@@ -45,7 +45,10 @@ export function PerformanceChart({ projectId, dates }: { projectId: string | nul
   const color = METRICS.find((m) => m.key === metric)!.color;
 
   async function submit() {
-    if (!projectId) return;
+    // Enter reaches here even while the Add button is disabled. addAnnotation
+    // quietly refuses a missing date, and the reset below then threw the typed
+    // label away and closed the form — so refuse here, keeping what was typed.
+    if (!projectId || !annDate || !annLabel.trim()) return;
     await addAnnotation(projectId, annDate, annLabel);
     setAnnLabel("");
     setAnnDate("");

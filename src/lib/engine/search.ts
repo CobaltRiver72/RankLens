@@ -55,6 +55,28 @@ function tokenCoverage(qTokens: string[], cTokens: string[]): number {
 }
 
 /**
+ * `"keller"` or `"ceramic coating" "keller"`: every quoted phrase must appear
+ * verbatim, and nothing else counts.
+ *
+ * Search is otherwise deliberately loose — one shared word, or a near-typo of
+ * one, is a match (ranked low). That is right for typing and wrong for a
+ * drill-in: the Local view's "keller" row opened a list that also held "home
+ * seller tips", and its "ceramic coating × keller" cell pulled in every other
+ * city's ceramic coating. Quoting is how a caller (or a user) asks for exact.
+ * Only a query made ENTIRELY of quoted phrases switches mode, so an ordinary
+ * search with a stray quote in it behaves as before.
+ */
+function quotedPhrases(q: string): string[] | null {
+  if (!/^(?:"[^"]+"\s*)+$/.test(q)) return null;
+  const out: string[] = [];
+  for (const m of q.matchAll(/"([^"]+)"/g)) {
+    const p = norm(m[1]);
+    if (p) out.push(p);
+  }
+  return out.length ? out : null;
+}
+
+/**
  * Score a candidate string against a query. Higher is closer; 0 means no match.
  * Tiers:
  *  1000  exact
@@ -62,12 +84,24 @@ function tokenCoverage(qTokens: string[], cTokens: string[]): number {
  *  ~800  substring (earlier = higher)
  *  ~500  per-token overlap (also catches reordered words)
  *  ~400  fuzzy (typo tolerance) on the whole string or any token
+ * A query of quoted phrases is exact-only — see quotedPhrases().
  */
 export function scoreMatch(query: string, candidate: string): number {
   const q = norm(query);
   if (!q) return 1; // empty query matches everything (no ranking)
   const c = norm(candidate);
   if (!c) return 0;
+
+  const phrases = quotedPhrases(q);
+  if (phrases) {
+    let first = -1;
+    for (const p of phrases) {
+      const i = c.indexOf(p);
+      if (i < 0) return 0;
+      if (first < 0) first = i;
+    }
+    return c === phrases.join(" ") ? 1000 : 800 - Math.min(100, first);
+  }
 
   if (c === q) return 1000;
   if (c.startsWith(q)) return 900 - Math.min(50, c.length - q.length);
@@ -106,4 +140,102 @@ export function rankStrings(query: string, candidates: string[]): RankedIndex[] 
   }
   out.sort((a, b) => b.score - a.score);
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Regex search, off the main thread
+// ---------------------------------------------------------------------------
+
+/**
+ * The worker's whole program. `self` is the worker's global scope; written
+ * against it (not a bare onmessage) so a test can run the same text.
+ */
+export const REGEX_WORKER_SRC = `self.onmessage = (e) => {
+  const re = new RegExp(e.data.pattern, "i");
+  const texts = e.data.texts;
+  const hits = [];
+  for (let i = 0; i < texts.length; i++) if (re.test(texts[i])) hits.push(i);
+  self.postMessage(hits);
+};`;
+
+/**
+ * A repeated group that itself repeats — (a+)+, (\w+\s?)* — the classic shape
+ * of exponential backtracking. Only consulted where no Worker can be started:
+ * it cannot catch everything, which is exactly why the Worker path exists.
+ */
+export function looksCatastrophic(pattern: string): boolean {
+  return /\((?:[^()\\]|\\.)*[*+}](?:[^()\\]|\\.)*\)[*+{]/.test(pattern);
+}
+
+export type RegexOutcome = { hits: number[] } | { error: string };
+
+let workerUrl: string | null = null;
+
+/**
+ * Run a user-typed regex over `texts` with a time budget; `done` is called at
+ * most once, with the matching indices or an error. Returns a cancel function.
+ *
+ * Once RegExp.test() starts on the main thread nothing can stop it, and
+ * backtracking goes exponential on patterns that look harmless:
+ * ^(\w+\s?)*$ ran for more than 15 s on ONE 55-character keyword ending in "?"
+ * — typing the final "$" hung the tab. A worker can be terminated, so a
+ * pattern that blows the budget costs a message instead of the tab. It is
+ * built from a Blob, so it needs no bundler entry (the server's CSP allows
+ * blob: workers).
+ */
+export function regexSearch(
+  pattern: string,
+  texts: string[],
+  done: (outcome: RegexOutcome) => void,
+  budgetMs = 2000,
+): () => void {
+  let settled = false;
+  const finish = (o: RegexOutcome) => {
+    if (settled) return;
+    settled = true;
+    done(o);
+  };
+  let worker: Worker | null = null;
+  try {
+    if (typeof Worker !== "undefined") {
+      workerUrl ??= URL.createObjectURL(new Blob([REGEX_WORKER_SRC], { type: "text/javascript" }));
+      worker = new Worker(workerUrl);
+    }
+  } catch {
+    worker = null; // a CSP or a sandbox that forbids workers: fall through
+  }
+
+  if (!worker) {
+    if (looksCatastrophic(pattern)) {
+      finish({ error: "Nested repeats like (a+)+ can hang the tab here — simplify the pattern." });
+    } else {
+      const re = new RegExp(pattern, "i");
+      const hits: number[] = [];
+      for (let i = 0; i < texts.length; i++) if (re.test(texts[i])) hits.push(i);
+      finish({ hits });
+    }
+    return () => {};
+  }
+
+  const w = worker;
+  const timer = setTimeout(() => {
+    w.terminate();
+    finish({ error: `Pattern too slow — stopped after ${budgetMs / 1000} s. Nested repeats like (a+)+ are the usual cause.` });
+  }, budgetMs);
+  w.onmessage = (e: MessageEvent<number[]>) => {
+    clearTimeout(timer);
+    w.terminate();
+    finish({ hits: e.data });
+  };
+  w.onerror = (e) => {
+    clearTimeout(timer);
+    w.terminate();
+    finish({ error: e.message || "Invalid regex" });
+  };
+  w.postMessage({ pattern, texts });
+  return () => {
+    settled = true;
+    clearTimeout(timer);
+    w.terminate();
+  };
 }

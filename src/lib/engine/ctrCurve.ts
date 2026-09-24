@@ -23,6 +23,18 @@ const CURVE: Record<number, number> = {
   20: 0.0075,
 };
 
+/**
+ * Whether a row actually has an average position.
+ *
+ * Search Console never reports one below 1, but an unparseable export cell is
+ * coerced to 0 on import, and read as a number that 0 is "better than #1": it
+ * got the top expected CTR, a four-figure opportunity and a "Top 3" badge for
+ * a row whose position nobody knows.
+ */
+export function hasPosition(position: number | null | undefined): position is number {
+  return typeof position === "number" && Number.isFinite(position) && position >= 1;
+}
+
 /** Expected CTR (0..1) for a (possibly fractional) average position. */
 export function expectedCtr(position: number): number {
   if (!Number.isFinite(position) || position <= 1) return CURVE[1];

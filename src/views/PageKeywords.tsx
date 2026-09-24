@@ -4,6 +4,8 @@ import { ArrowLeft, FileText } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { db } from "@/lib/db";
 import { computeOpp } from "@/lib/engine/opportunities";
+import { hasPosition } from "@/lib/engine/ctrCurve";
+import { monthlyFactor } from "@/lib/useData";
 import { useAppState } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
@@ -12,7 +14,7 @@ import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { PositionBadge } from "@/components/PositionBadge";
 import { AddToPlanButton } from "@/components/AddToPlanButton";
 import { FillView } from "@/components/ViewContainer";
-import { fmtInt, fmtPct } from "@/lib/utils";
+import { fmtInt, fmtPct, fmtPos } from "@/lib/utils";
 
 interface PageKw {
   id: string;
@@ -26,6 +28,10 @@ interface PageKw {
 
 const gte = (row: { getValue: (id: string) => unknown }, id: string, v: unknown) =>
   v === "" || v == null ? true : Number(row.getValue(id)) >= Number(v);
+
+// Module-level so DataTable's search memo keeps its identity (see Keywords).
+const queryText = (r: PageKw) => r.query;
+const rowId = (r: PageKw) => r.id;
 
 const columns: ColumnDef<PageKw, unknown>[] = [
   {
@@ -63,7 +69,7 @@ const columns: ColumnDef<PageKw, unknown>[] = [
     accessorKey: "ctr",
     header: "CTR",
     size: 80,
-    meta: { label: "CTR", align: "right" } satisfies ColumnMetaRL,
+    meta: { label: "CTR", align: "right", exportValue: (r: PageKw) => +r.ctr.toFixed(4) } satisfies ColumnMetaRL,
     cell: ({ getValue }) => fmtPct(getValue() as number),
   },
   {
@@ -71,7 +77,11 @@ const columns: ColumnDef<PageKw, unknown>[] = [
     accessorKey: "position",
     header: "Position",
     size: 100,
-    meta: { label: "Position", align: "right" } satisfies ColumnMetaRL,
+    meta: {
+      label: "Position",
+      align: "right",
+      exportValue: (r: PageKw) => (hasPosition(r.position) ? +r.position.toFixed(1) : undefined),
+    } satisfies ColumnMetaRL,
     cell: ({ getValue }) => (
       <div className="flex justify-end">
         <PositionBadge position={getValue() as number} />
@@ -83,7 +93,11 @@ const columns: ColumnDef<PageKw, unknown>[] = [
     accessorKey: "opportunityScore",
     header: "Opportunity",
     size: 110,
-    meta: { label: "Opportunity", align: "right" } satisfies ColumnMetaRL,
+    meta: {
+      label: "Opportunity",
+      align: "right",
+      exportValue: (r: PageKw) => Math.round(r.opportunityScore),
+    } satisfies ColumnMetaRL,
     cell: ({ getValue }) => {
       const v = Math.round(getValue() as number);
       return v > 0 ? <span className="font-medium text-primary">+{fmtInt(v)}</span> : <span className="text-muted-foreground">—</span>;
@@ -94,7 +108,8 @@ const columns: ColumnDef<PageKw, unknown>[] = [
     header: "",
     size: 96,
     enableSorting: false,
-    meta: { align: "right" } satisfies ColumnMetaRL,
+    // A button, not data — kept out of the CSV.
+    meta: { align: "right", exportSkip: true } satisfies ColumnMetaRL,
     cell: ({ row }) => (
       <div className="flex justify-end">
         <AddToPlanButton kind="keyword" value={row.original.query} />
@@ -106,10 +121,12 @@ const columns: ColumnDef<PageKw, unknown>[] = [
 export function PageKeywords() {
   const { activeSnapshotId, focusedPage, setView } = useAppState();
 
+  // Both through the `page` index: filtering the snapshot's whole table for one
+  // page walked every row of it (the join table runs to hundreds of thousands).
   const pageRow = useLiveQuery(
     async () =>
       activeSnapshotId && focusedPage
-        ? (await db.pageRow.where("snapshotId").equals(activeSnapshotId).filter((r) => r.page === focusedPage).first()) ??
+        ? (await db.pageRow.where("page").equals(focusedPage).filter((r) => r.snapshotId === activeSnapshotId).first()) ??
           null
         : null,
     [activeSnapshotId, focusedPage],
@@ -118,23 +135,36 @@ export function PageKeywords() {
   const qpRows = useLiveQuery(
     async () =>
       activeSnapshotId && focusedPage
-        ? await db.queryPageRow.where("snapshotId").equals(activeSnapshotId).filter((r) => r.page === focusedPage).toArray()
+        ? await db.queryPageRow
+            .where("page")
+            .equals(focusedPage)
+            .filter((r) => r.snapshotId === activeSnapshotId)
+            .toArray()
         : [],
     [activeSnapshotId, focusedPage],
   );
+  const snap = useLiveQuery(
+    () => (activeSnapshotId ? db.snapshot.get(activeSnapshotId) : undefined),
+    [activeSnapshotId],
+  );
+  const perMonth = monthlyFactor(snap);
 
   const rows = React.useMemo<PageKw[]>(
     () =>
-      (qpRows ?? []).map((r) => ({
-        id: r.query,
-        query: r.query,
-        clicks: r.clicks,
-        impressions: r.impressions,
-        ctr: r.ctr,
-        position: r.position,
-        opportunityScore: computeOpp(r).opportunityScore,
-      })),
-    [qpRows],
+      (qpRows ?? [])
+        .map((r) => ({
+          id: r.query,
+          query: r.query,
+          clicks: r.clicks,
+          impressions: r.impressions,
+          ctr: r.ctr,
+          position: r.position,
+          opportunityScore: computeOpp(r, perMonth).opportunityScore,
+        }))
+        // Most clicks first, as Search Console lists them; the join comes back in
+        // the order of its random UUIDs.
+        .sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions || (a.query < b.query ? -1 : 1)),
+    [qpRows, perMonth],
   );
 
   const path = focusedPage ? focusedPage.replace(/^https?:\/\/[^/]+/, "") || "/" : "";
@@ -154,7 +184,7 @@ export function PageKeywords() {
         title={path}
         subtitle={
           pageRow
-            ? `${fmtInt(pageRow.clicks)} clicks · ${fmtInt(pageRow.impressions)} impr · ${fmtPct(pageRow.ctr)} CTR · pos ${pageRow.position.toFixed(1)} · ${fmtInt(rows.length)} keywords`
+            ? `${fmtInt(pageRow.clicks)} clicks · ${fmtInt(pageRow.impressions)} impr · ${fmtPct(pageRow.ctr)} CTR · pos ${fmtPos(pageRow.position)} · ${fmtInt(rows.length)} keywords`
             : `${fmtInt(rows.length)} keywords`
         }
         actions={
@@ -174,8 +204,8 @@ export function PageKeywords() {
           <DataTable<PageKw>
             data={rows}
             columns={columns}
-            getRowId={(r) => r.id}
-            searchText={(r) => r.query}
+            getRowId={rowId}
+            searchText={queryText}
             searchPlaceholder="Search this page's keywords…"
             exportName={`ranklens-keywords-${path.replace(/[^a-z0-9]+/gi, "-")}`}
           />

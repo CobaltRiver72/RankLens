@@ -1,5 +1,5 @@
 import type { QueryRow, PageRow } from "@/lib/db";
-import { expectedCtr, targetPosition } from "./ctrCurve";
+import { expectedCtr, hasPosition, targetPosition } from "./ctrCurve";
 
 export interface Metric {
   clicks: number;
@@ -27,25 +27,43 @@ export interface MomentumFields {
   deltaPosition?: number; // current - previous (negative = improved)
   /** All-snapshots mode: how many snapshots this value appears in. */
   seenIn?: number;
+  /** In the compare snapshot and gone from this one entirely — see lostSince(). */
+  lost?: boolean;
 }
 
-export function computeOpp(m: Metric): OppFields {
+/** What a row with no usable position scores: nothing to model, so no upside. */
+const NO_POSITION: OppFields = { expectedCtr: 0, ctrGap: 0, targetPos: 3, opportunityScore: 0, striking: false };
+
+/**
+ * @param perMonth  scales the snapshot's totals to one month (see monthlyFactor
+ *                  in useData). The score is labelled "clicks/mo" everywhere it
+ *                  is shown, but impressions are whatever range the snapshot
+ *                  covers — a default three-month GSC export read three times
+ *                  too high, a sixteen-month pull sixteen times.
+ */
+export function computeOpp(m: Metric, perMonth = 1): OppFields {
+  if (!hasPosition(m.position)) return NO_POSITION;
   const exp = expectedCtr(m.position);
   const ctrGap = exp - m.ctr;
   const target = targetPosition(m.position);
   const upliftCtr = Math.max(0, expectedCtr(target) - m.ctr);
   // Extra clicks if we reach the target position, capped at the ceiling for that position.
   const ceiling = m.impressions * expectedCtr(target);
-  const opportunityScore = Math.min(ceiling, m.impressions * upliftCtr);
+  // Within half a position of the target there is no move left to make. A
+  // keyword sitting at 1.0 used to read "+425 clicks/mo if moved to position
+  // 1": a CTR shortfall, reported as a ranking upside. Half a position is also
+  // where striking distance starts (3.5), so the two agree about the 3–10 band.
+  const reachable = m.position - target >= 0.5;
+  const opportunityScore = reachable ? Math.min(ceiling, m.impressions * upliftCtr) * perMonth : 0;
   const striking = m.position >= 3.5 && m.position <= 15 && m.impressions >= 50;
   return { expectedCtr: exp, ctrGap, targetPos: target, opportunityScore, striking };
 }
 
-export function scoreQueries(rows: QueryRow[]): ScoredQuery[] {
-  return rows.map((r) => ({ ...r, ...computeOpp(r) }));
+export function scoreQueries(rows: QueryRow[], perMonth = 1): ScoredQuery[] {
+  return rows.map((r) => ({ ...r, ...computeOpp(r, perMonth) }));
 }
-export function scorePages(rows: PageRow[]): ScoredPage[] {
-  return rows.map((r) => ({ ...r, ...computeOpp(r) }));
+export function scorePages(rows: PageRow[], perMonth = 1): ScoredPage[] {
+  return rows.map((r) => ({ ...r, ...computeOpp(r, perMonth) }));
 }
 
 /** Attach momentum (deltas vs a previous snapshot) keyed by query/page value. */
@@ -65,9 +83,44 @@ export function attachMomentum<T extends Metric & MomentumFields, P extends Metr
       prevClicks: p.clicks,
       prevPosition: p.position,
       deltaClicks: r.clicks - p.clicks,
-      deltaPosition: r.position - p.position,
+      // A missing position on either side is not a move of N places.
+      deltaPosition: hasPosition(r.position) && hasPosition(p.position) ? r.position - p.position : undefined,
     };
   });
+}
+
+/**
+ * Rows the compare snapshot had clicks for and the active one has no row for
+ * at all — the heaviest decay there is, and the one attachMomentum() cannot
+ * see, because it only annotates rows that still exist. A keyword that went
+ * from 500 clicks to nothing simply vanished from "Decaying".
+ *
+ * Only meaningful when the active snapshot is COMPLETE: a GSC manual export
+ * stops at 1,000 rows, so a keyword missing from it may merely have slipped
+ * below the cut. The caller decides that; this just builds the rows.
+ */
+export function lostSince<P extends Metric>(
+  currentKeys: ReadonlySet<string>,
+  prev: P[],
+  prevKeyOf: (p: P) => string,
+): (P & OppFields & MomentumFields)[] {
+  const out: (P & OppFields & MomentumFields)[] = [];
+  for (const p of prev) {
+    if (p.clicks <= 0 || currentKeys.has(prevKeyOf(p))) continue;
+    out.push({
+      ...p,
+      clicks: 0,
+      impressions: 0,
+      ctr: 0,
+      position: 0,
+      ...NO_POSITION,
+      prevClicks: p.clicks,
+      prevPosition: p.position,
+      deltaClicks: -p.clicks,
+      lost: true,
+    });
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -147,17 +200,27 @@ export function totalsFrom(rows: Metric[]): Totals {
   let impressions = 0;
   let posWeighted = 0;
   let weight = 0;
+  // A day or query with no impressions has no position worth averaging — it
+  // used to be counted at weight 1 with position 0, which dragged the average
+  // toward "better". The plain mean survives only as the fallback for a file
+  // that carries positions but no impressions at all.
+  let plainSum = 0;
+  let plainCount = 0;
   for (const r of rows) {
     clicks += r.clicks;
     impressions += r.impressions;
-    const w = r.impressions > 0 ? r.impressions : 1;
-    posWeighted += r.position * w;
-    weight += w;
+    if (!hasPosition(r.position)) continue;
+    plainSum += r.position;
+    plainCount += 1;
+    if (r.impressions > 0) {
+      posWeighted += r.position * r.impressions;
+      weight += r.impressions;
+    }
   }
   return {
     clicks,
     impressions,
     ctr: impressions > 0 ? clicks / impressions : 0,
-    position: weight > 0 ? posWeighted / weight : 0,
+    position: weight > 0 ? posWeighted / weight : plainCount > 0 ? plainSum / plainCount : 0,
   };
 }

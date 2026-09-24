@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { resolveCompareId } from "@/lib/useData";
 import { DateRangePicker } from "@/components/layout/DateRangePicker";
 
 function snapLabel(label: string, start?: string, end?: string) {
@@ -32,6 +33,16 @@ export function Topbar({ onOpenCommand }: { onOpenCommand: () => void }) {
 
   const active = snapshots.find((s) => s.id === activeSnapshotId);
   const compare = snapshots.find((s) => s.id === compareSnapshotId);
+  // Label the comparison the views ACTUALLY make. An explicit pick that shares
+  // days with the active snapshot is refused (see resolveCompareId) and the
+  // automatic one used instead — and the button still said "vs <the refused
+  // one>", so every delta on screen was against something else than it named.
+  const usedCompareId = resolveCompareId(snapshots, activeSnapshotId, compareSnapshotId);
+  const usedCompare = snapshots.find((s) => s.id === usedCompareId);
+  const compareRefused = !!compareSnapshotId && usedCompareId !== compareSnapshotId;
+  const compareLabel = usedCompare
+    ? `vs ${usedCompare.label}${compareSnapshotId && !compareRefused ? "" : " (auto)"}`
+    : "vs (nothing comparable)";
 
   // GSC-connected projects get a live date-range picker (any window → API query);
   // file-import projects keep the snapshot dropdown (fixed per-import ranges).
@@ -109,8 +120,15 @@ export function Topbar({ onOpenCommand }: { onOpenCommand: () => void }) {
           <DropdownMenu.Trigger asChild>
             <button className="flex h-9 items-center gap-2 rounded-lg border bg-card px-3 text-sm shadow-sm transition-colors hover:bg-accent">
               <GitCompareArrows className="h-4 w-4 text-muted-foreground" />
-              <span className="max-w-[12rem] truncate">
-                {compare ? `vs ${compare.label}` : "vs (auto previous)"}
+              <span
+                className="max-w-[12rem] truncate"
+                title={
+                  compareRefused
+                    ? `${compare?.label ?? "That snapshot"} shares days with the active one, so the automatic comparison is used instead.`
+                    : undefined
+                }
+              >
+                {compareLabel}
               </span>
             </button>
           </DropdownMenu.Trigger>

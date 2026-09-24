@@ -84,5 +84,14 @@ assert(enrichQuery("ceramic coating keller tx", false, { services: SERVICES }).i
 }
 
 console.log("\ncoreService unaffected:", coreService("auto detailing hope mills nc"));
+
+console.log("coreService keeps the word after a leading city whole");
+// The optional state after the city had no \b, so it ate a two-letter state
+// code off the next word: "keller window tint" became the service "ndow tint".
+assert(coreService("keller window tint", ["keller"]) === "window tint", "'wi' is not Wisconsin");
+assert(coreService("naples mobile detailing", ["naples"]) === "mobile detailing", "'mo' is not Missouri");
+assert(coreService("keller detailing", ["keller"]) === "detailing", "'de' is not Delaware");
+assert(coreService("ceramic coating keller, tx", ["keller"]) === "ceramic coating", "a real comma + state is still stripped");
+
 console.log(failures === 0 ? "\nAll location checks passed." : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

@@ -2,7 +2,14 @@ import * as React from "react";
 import { FileText, Upload, Ban } from "lucide-react";
 import type { ScoredPage } from "@/lib/engine/opportunities";
 import { PRESETS, PAGE_PRESET_KEYS } from "@/lib/engine/opportunities";
-import { useProjectSnapshots, resolveCompareId, useScoredPages, useAllProjectPages, useExclusion } from "@/lib/useData";
+import {
+  useProjectSnapshots,
+  resolveCompareId,
+  useScoredPages,
+  useAllProjectPages,
+  useExclusion,
+  unionSnapshots,
+} from "@/lib/useData";
 import { useAppState } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
@@ -16,34 +23,69 @@ import { pageSearchText, pageSearchQuery, fmtInt } from "@/lib/utils";
 import { pageColumns } from "./columns";
 import { useDetail } from "@/store/detail";
 
+// Module-level so they keep their identity: DataTable's search memo keys on them.
+const pageText = (r: ScoredPage) => pageSearchText(r.page);
+// A regex is written against the URL, not the fuzzy-search text (see regexText).
+const pageUrl = (r: ScoredPage) => r.page;
+const rowId = (r: ScoredPage) => r.id;
+
+/** Opportunity first, then a total order — see the same comparator in Keywords. */
+function byOpportunity(a: ScoredPage, b: ScoredPage): number {
+  return (
+    b.opportunityScore - a.opportunityScore ||
+    b.clicks - a.clicks ||
+    b.impressions - a.impressions ||
+    (a.page < b.page ? -1 : a.page > b.page ? 1 : 0)
+  );
+}
+
+/** The stored cursor, trusted field by field: a non-string search would crash ranking on every load. */
+function readCursor(raw: unknown): { preset: string | null; search: string; scope: Scope } {
+  const v = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  return {
+    preset: typeof v.preset === "string" && PAGE_PRESET_KEYS.includes(v.preset) ? v.preset : null,
+    search: typeof v.search === "string" ? v.search : "",
+    scope: v.scope === "all" ? "all" : "active",
+  };
+}
+
 export function Pages() {
   const { projectId, activeSnapshotId, compareSnapshotId, setView, consumeNavPayload, filters, setFilter } =
     useAppState();
   const { open } = useDetail();
-  const saved = (filters.pages as { preset?: string | null; search?: string; scope?: Scope } | undefined) ?? {};
-  const [search, setSearch] = React.useState(saved.search ?? "");
-  const [preset, setPreset] = React.useState<string | null>(saved.preset ?? null);
-  const [scope, setScope] = React.useState<Scope>(saved.scope ?? "active");
+  const [saved] = React.useState(() => readCursor(filters.pages));
+  const [search, setSearch] = React.useState(saved.search);
+  const [preset, setPreset] = React.useState<string | null>(saved.preset);
+  const [scopePref, setScope] = React.useState<Scope>(saved.scope);
   const [excludeOpen, setExcludeOpen] = React.useState(false);
 
   React.useEffect(() => {
-    setFilter("pages", { preset, search, scope });
-  }, [preset, search, scope, setFilter]);
+    setFilter("pages", { preset, search, scope: scopePref });
+  }, [preset, search, scopePref, setFilter]);
 
   const snapshots = useProjectSnapshots(projectId);
+  // A saved "all" does not apply below two snapshots, where the toggle is disabled (see Keywords).
+  const scope: Scope = snapshots.length < 2 ? "active" : scopePref;
   const compareId = resolveCompareId(snapshots, activeSnapshotId, compareSnapshotId);
-  const activeScored = useScoredPages(activeSnapshotId, compareId);
-  const allScored = useAllProjectPages(scope === "all" ? projectId : null);
+  const activeScored = useScoredPages(activeSnapshotId, compareId, { withLost: preset === "decaying" });
+  const allScored = useAllProjectPages(scope === "all" ? projectId : null, activeSnapshotId);
   const rawScored = scope === "all" ? allScored : activeScored;
-  const { isExcluded } = useExclusion(projectId, activeSnapshotId);
+  // URL exclusions only: this view never asks which keywords they hide.
+  const { isExcluded } = useExclusion(projectId, activeSnapshotId, false);
   const scored = React.useMemo(() => rawScored.filter((p) => !isExcluded(p.page)), [rawScored, isExcluded]);
   const hidden = rawScored.length - scored.length;
+  const inSnapshot = React.useMemo(() => scored.reduce((n, r) => (r.lost ? n : n + 1), 0), [scored]);
+  const merged = React.useMemo(() => unionSnapshots(snapshots, activeSnapshotId).length, [snapshots, activeSnapshotId]);
+  // Built once per row set, not on every render: the dialog scans it per keystroke.
+  const allPageUrls = React.useMemo(() => rawScored.filter((p) => !p.lost).map((p) => p.page), [rawScored]);
 
   React.useEffect(() => {
     const p = consumeNavPayload();
     if (!p) return;
-    if (p.search) setSearch(p.search);
-    if (p.preset) setPreset(p.preset);
+    // A deep link says exactly what to show — see Keywords.
+    setSearch(p.search ?? "");
+    setPreset(p.preset ?? null);
+    setScope("active");
     if (p.focusValue) {
       const row = scored.find((r) => r.page === p.focusValue);
       if (row) open({ kind: "page", value: row.page });
@@ -52,7 +94,7 @@ export function Pages() {
   }, [consumeNavPayload]);
 
   const data = React.useMemo(() => {
-    if (!preset || !PRESETS[preset]) return scored;
+    if (!preset || !PRESETS[preset]) return [...scored].sort(byOpportunity);
     const p = PRESETS[preset];
     return scored.filter(p.predicate).sort((a, b) => p.sortBy(a) - p.sortBy(b));
   }, [scored, preset]);
@@ -81,8 +123,8 @@ export function Pages() {
         title="Pages"
         subtitle={
           (scope === "all"
-            ? `${scored.length.toLocaleString()} unique pages across all ${snapshots.length} snapshot${snapshots.length === 1 ? "" : "s"}.`
-            : `${scored.length.toLocaleString()} pages in this snapshot.`) +
+            ? `${scored.length.toLocaleString()} unique pages across ${merged} snapshot${merged === 1 ? "" : "s"}${merged < snapshots.length ? " of this one's length" : ""}.`
+            : `${inSnapshot.toLocaleString()} pages in this snapshot.`) +
           (hidden > 0 ? ` ${fmtInt(hidden)} hidden by exclusions.` : " Click a row for detail.")
         }
         actions={
@@ -98,8 +140,9 @@ export function Pages() {
         <DataTable<ScoredPage>
           data={data}
           columns={pageColumns}
-          getRowId={(r) => r.id}
-          searchText={(r) => pageSearchText(r.page)}
+          getRowId={rowId}
+          searchText={pageText}
+          regexText={pageUrl}
           searchNormalize={pageSearchQuery}
           search={search}
           onSearchChange={setSearch}
@@ -114,7 +157,7 @@ export function Pages() {
         projectId={projectId}
         open={excludeOpen}
         onOpenChange={setExcludeOpen}
-        allPageUrls={rawScored.map((p) => p.page)}
+        allPageUrls={allPageUrls}
         initialPattern={search}
       />
     </FillView>

@@ -37,12 +37,29 @@ export function ExclusionManager({
   const patterns = project?.excludedPatterns ?? [];
   const pages = project?.excludedPages ?? [];
 
+  // Lowercased once per page list, not once per pattern per keystroke.
+  const lowerUrls = React.useMemo(() => allPageUrls.map((u) => u.toLowerCase()), [allPageUrls]);
+  const countFor = React.useCallback((pat: string) => lowerUrls.filter((u) => u.includes(pat)).length, [lowerUrls]);
   const p = pattern.trim().toLowerCase();
-  const matchCount = p ? allPageUrls.filter((u) => u.toLowerCase().includes(p)).length : 0;
-  const countFor = (pat: string) => allPageUrls.filter((u) => u.toLowerCase().includes(pat)).length;
+  const matchCount = React.useMemo(() => (p ? countFor(p) : 0), [p, countFor]);
+  const patternCounts = React.useMemo(() => new Map(patterns.map((pat) => [pat, countFor(pat)])), [patterns, countFor]);
 
   async function add() {
     if (!projectId || !p) return;
+    // A substring pattern can hide the whole site — "/", "https", the domain —
+    // and this box is pre-filled from the Pages search, one Enter from saving.
+    // Everything would vanish from every view (keywords too). Ask first.
+    const total = lowerUrls.length;
+    if (
+      total > 0 &&
+      matchCount >= total / 2 &&
+      !window.confirm(
+        `"${p}" matches ${fmtInt(matchCount)} of ${fmtInt(total)} pages${matchCount === total ? " — every page" : ""}. ` +
+          "They, and the keywords that only rank through them, will be hidden from every view. Exclude anyway?",
+      )
+    ) {
+      return;
+    }
     await addExcludedPattern(projectId, p);
     setPattern("");
   }
@@ -99,7 +116,7 @@ export function ExclusionManager({
                   <div key={pat} className="flex items-center justify-between rounded-md border px-2.5 py-1.5 text-sm">
                     <span className="truncate font-mono text-xs">{pat}</span>
                     <span className="flex items-center gap-2">
-                      <span className="text-xs text-muted-foreground">{fmtInt(countFor(pat))} pages</span>
+                      <span className="text-xs text-muted-foreground">{fmtInt(patternCounts.get(pat) ?? 0)} pages</span>
                       <button
                         className="flex items-center gap-1 text-xs text-primary hover:underline"
                         onClick={() => projectId && removeExcludedPattern(projectId, pat)}
