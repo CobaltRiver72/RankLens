@@ -14,6 +14,9 @@
 // ---------------------------------------------------------------------------
 
 import crypto from "node:crypto";
+import { promisify } from "node:util";
+
+const scryptAsync = promisify(crypto.scrypt);
 
 const COOKIE = "rl_session";
 const SESSION_MAX_AGE_S = 30 * 24 * 60 * 60; // 30 days
@@ -36,7 +39,13 @@ export function hashPassword(password, N = 16384) {
   return `scrypt.${N}.${salt.toString("base64url")}.${hash.toString("base64url")}`;
 }
 
-export function verifyPassword(password, stored) {
+/**
+ * ASYNC, not scryptSync. The sync form ran on the event loop, so every login
+ * attempt stalled every other request on the one process — the vault, the
+ * companion polls, the SPA — for the length of a hash. An unauthenticated
+ * caller could buy that stall as often as the throttle let it.
+ */
+export async function verifyPassword(password, stored) {
   try {
     // Accept either separator so a hash generated before this change keeps
     // working, and accept both base64 and base64url since Buffer decodes both.
@@ -44,10 +53,19 @@ export function verifyPassword(password, stored) {
     const parts = raw.includes("$") ? raw.split("$") : raw.split(".");
     const [scheme, nStr, saltB64, hashB64] = parts;
     if (scheme !== "scrypt" || !nStr || !saltB64 || !hashB64) return false;
+    const N = Number(nStr);
+    if (!Number.isInteger(N) || N < 2 || N > 2 ** 20) return false;
     const salt = Buffer.from(saltB64, "base64url");
     const expected = Buffer.from(hashB64, "base64url");
     if (!salt.length || !expected.length) return false;
-    const actual = crypto.scryptSync(password, salt, expected.length, { N: Number(nStr), r: 8, p: 1 });
+    // maxmem sized to the cost parameter: scrypt needs 128·N·r bytes, and the
+    // default 32 MB ceiling silently rejected every password for N ≥ 32768.
+    const actual = await scryptAsync(String(password), salt, expected.length, {
+      N,
+      r: 8,
+      p: 1,
+      maxmem: 128 * N * 8 + 16 * 1024 * 1024,
+    });
     // timingSafeEqual, not ===: a length-or-content early exit leaks how much of
     // a guess was right, one byte at a time.
     return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
@@ -77,6 +95,41 @@ export function clearCookie() {
   return `${COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`;
 }
 
+// --- known devices ----------------------------------------------------------
+//
+// Behind a proxy with RANKLENS_TRUSTED_PROXIES=0, every login attempt shares
+// one throttle key — which stops brute force dead, and also lets ANYONE lock
+// the operator out indefinitely with five wrong passwords every fifteen
+// minutes. A browser that has signed in before carries a signed device id,
+// and its attempts are throttled under that id instead. A stranger cannot
+// forge one, so the stranger's attempts stay in the shared bucket, still five
+// per window — and the operator's own browsers keep a door the stranger cannot
+// jam. It grants nothing else: a device cookie is not a session.
+
+const DEVICE_COOKIE = "rl_device";
+const DEVICE_MAX_AGE_S = 400 * 24 * 60 * 60; // browsers cap cookie lifetime near 400 days
+
+/** A Set-Cookie value marking this browser as one that has signed in. */
+export function issueDeviceCookie(secret, existingId) {
+  const id = existingId || crypto.randomUUID();
+  const payload = `d.${id}`;
+  return `${DEVICE_COOKIE}=${payload}.${sign(payload, secret)}; HttpOnly; Secure; SameSite=Lax; Path=/auth; Max-Age=${DEVICE_MAX_AGE_S}`;
+}
+
+/** The device id when the request carries a validly signed device cookie, else null. */
+export function knownDevice(req, secret) {
+  const token = readCookie(req, DEVICE_COOKIE);
+  if (!token) return null;
+  const dot = token.lastIndexOf(".");
+  if (dot < 0) return null;
+  const payload = token.slice(0, dot);
+  const mac = Buffer.from(token.slice(dot + 1));
+  const expect = Buffer.from(sign(payload, secret));
+  if (mac.length !== expect.length || !crypto.timingSafeEqual(mac, expect)) return null;
+  const m = /^d\.([0-9a-f-]{36})$/.exec(payload);
+  return m ? m[1] : null;
+}
+
 function readCookie(req, name) {
   const raw = req.headers.cookie || "";
   for (const part of raw.split(";")) {
@@ -94,9 +147,12 @@ export function isAuthed(req, secret, epoch) {
   const dot = token.lastIndexOf(".");
   if (dot < 0) return false;
   const payload = token.slice(0, dot);
-  const mac = token.slice(dot + 1);
-  const expect = sign(payload, secret);
-  if (mac.length !== expect.length || !crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(expect))) return false;
+  // Compared as BYTES. Comparing string lengths let a cookie of 43 multi-byte
+  // characters through the length check, and timingSafeEqual then threw on the
+  // unequal buffers — a 500 from every route for anyone who sent one.
+  const mac = Buffer.from(token.slice(dot + 1));
+  const expect = Buffer.from(sign(payload, secret));
+  if (mac.length !== expect.length || !crypto.timingSafeEqual(mac, expect)) return false;
   try {
     const { issuedAt, epoch: e } = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
     if (String(e) !== String(epoch)) return false; // revoked by an epoch bump
@@ -113,6 +169,7 @@ export function isAuthed(req, secret, epoch) {
 
 const attempts = new Map(); // ip → {count, first}
 
+/** Read-only: is this key out of attempts right now? A cheap early refusal. */
 export function loginThrottled(ip) {
   const now = Date.now();
   const rec = attempts.get(ip);
@@ -120,15 +177,62 @@ export function loginThrottled(ip) {
   return rec.count >= LOGIN_MAX_ATTEMPTS;
 }
 
-export function noteLoginFailure(ip) {
+/**
+ * Spend one attempt BEFORE the password is checked. Returns false when there
+ * are none left.
+ *
+ * Counting failures AFTER the check was a race. The check awaits (the form
+ * body, the hash), so a thousand logins fired at once all passed the throttle
+ * before the first of them had failed and been counted — five attempts per
+ * window became as many as an attacker could open sockets. Check-and-count is
+ * now one synchronous step, which a single-threaded process cannot interleave.
+ * A success refunds everything via clearLoginFailures.
+ */
+export function reserveLoginAttempt(ip) {
   const now = Date.now();
+  if (attempts.size > 10_000) {
+    for (const [k, r] of attempts) if (now - r.first > LOGIN_WINDOW_MS) attempts.delete(k);
+  }
   const rec = attempts.get(ip);
-  if (!rec || now - rec.first > LOGIN_WINDOW_MS) attempts.set(ip, { count: 1, first: now });
-  else rec.count += 1;
+  if (!rec || now - rec.first > LOGIN_WINDOW_MS) {
+    attempts.set(ip, { count: 1, first: now });
+    return true;
+  }
+  if (rec.count >= LOGIN_MAX_ATTEMPTS) return false;
+  rec.count += 1;
+  return true;
 }
 
 export function clearLoginFailures(ip) {
   attempts.delete(ip);
+}
+
+/**
+ * Where to send the browser after sign-in: a path on THIS site, or "/".
+ *
+ * startsWith("/") && !startsWith("//") was not enough. Browsers read "\" as
+ * "/" and silently drop tab, CR and LF inside a URL, so "/\evil.com" and
+ * "/<TAB>/evil.com" both arrive as "//evil.com" — protocol-relative, i.e. a
+ * different site, reached straight from a real sign-in. That is the classic
+ * phishing hop: a link to our own login page that lands the operator on a
+ * copy of it asking for the password again.
+ */
+export function safeNext(next) {
+  if (typeof next !== "string" || !next || next.length > 2048) return "/";
+  if (!/^\/(?![/\\])/.test(next)) return "/";
+  if (/[\u0000-\u001f\u007f\\]/.test(next)) return "/";
+  try {
+    const probe = "https://ranklens.invalid";
+    const u = new URL(next, probe);
+    if (u.origin !== probe) return "/";
+    return u.pathname + u.search + u.hash;
+  } catch {
+    return "/";
+  }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 
 /**
@@ -145,7 +249,7 @@ export function sameSiteWrite(req, publicBaseUrl) {
 }
 
 export function loginPage({ error, next } = {}) {
-  const safeNext = next && next.startsWith("/") && !next.startsWith("//") ? next : "/";
+  const nextPath = safeNext(next);
   return `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -171,11 +275,11 @@ export function loginPage({ error, next } = {}) {
 <form method="POST" action="/auth/login">
   <h1>RankLens</h1>
   <p>This workspace is private.</p>
-  <input type="hidden" name="next" value="${safeNext.replace(/"/g, "&quot;")}">
+  <input type="hidden" name="next" value="${escapeHtml(nextPath)}">
   <label for="p">Password</label>
   <input id="p" name="password" type="password" autocomplete="current-password" autofocus required>
   <button type="submit">Sign in</button>
-  ${error ? `<p class="err">${error}</p>` : ""}
+  ${error ? `<p class="err">${escapeHtml(error)}</p>` : ""}
 </form>
 </body></html>`;
 }

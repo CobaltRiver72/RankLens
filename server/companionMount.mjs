@@ -24,17 +24,36 @@ const PREFIX = "/api/companion";
  * request with 25,000 domains is 250,000 units of the agency's own balance. The
  * existing MAX_DOMAINS_PER_CALL refusal in the companion is the model for this.
  */
+/**
+ * A ceiling from the environment. A value that is not a non-negative number
+ * falls back to the default, loudly — `Number("50k")` is NaN, and `x > NaN` is
+ * false for every x, so a typo in hPanel used to switch the ceiling OFF.
+ */
+function envCeiling(name, dflt) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return dflt;
+  const n = Number(raw);
+  if (Number.isFinite(n) && n >= 0) return n;
+  console.warn(`[ranklens] ${name}=${JSON.stringify(raw)} is not a number — using the default ${dflt}`);
+  return dflt;
+}
+
+const num = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
+
 export function createSpendGuard(stateDir) {
   const dir = path.join(stateDir, "spend");
-  const maxUnits = Number(process.env.MAX_AHREFS_UNITS_PER_DAY || 50000);
-  const maxUsd = Number(process.env.MAX_DATAFORSEO_USD_PER_DAY || 25);
+  const maxUnits = envCeiling("MAX_AHREFS_UNITS_PER_DAY", 50000);
+  const maxUsd = envCeiling("MAX_DATAFORSEO_USD_PER_DAY", 25);
 
   const today = () => new Date().toISOString().slice(0, 10);
   const file = () => path.join(dir, `${today()}.json`);
 
   async function read() {
     try {
-      return JSON.parse(await fs.readFile(file(), "utf8"));
+      const rec = JSON.parse(await fs.readFile(file(), "utf8"));
+      // Coerced: a record missing a field read as undefined + n = NaN, and a
+      // NaN total never exceeds anything.
+      return { ahrefsUnits: num(rec?.ahrefsUnits), dataforseoUsd: num(rec?.dataforseoUsd) };
     } catch {
       return { ahrefsUnits: 0, dataforseoUsd: 0 };
     }
@@ -42,34 +61,61 @@ export function createSpendGuard(stateDir) {
 
   async function write(rec) {
     await fs.mkdir(dir, { recursive: true });
-    const tmp = `${file()}.tmp`;
+    const tmp = `${file()}.${process.pid}.${Date.now()}.tmp`;
     await fs.writeFile(tmp, JSON.stringify(rec), "utf8");
     await fs.rename(tmp, file());
+  }
+
+  // Check and record are ONE step. As two separate awaits, ten jobs posted
+  // together each read the same "0 used", each passed, and each was recorded
+  // afterwards — ten times the ceiling, spent in one second.
+  let chain = Promise.resolve();
+  const serial = (fn) => {
+    const run = chain.then(fn, fn);
+    chain = run.catch(() => {});
+    return run;
+  };
+
+  function verdictFor(rec, ahrefsUnits, dataforseoUsd) {
+    if (rec.ahrefsUnits + ahrefsUnits > maxUnits) {
+      return {
+        ok: false,
+        reason: `daily Ahrefs ceiling reached (${rec.ahrefsUnits}/${maxUnits} units used; this request needs ${ahrefsUnits})`,
+      };
+    }
+    if (rec.dataforseoUsd + dataforseoUsd > maxUsd) {
+      return {
+        ok: false,
+        reason: `daily DataForSEO ceiling reached ($${rec.dataforseoUsd.toFixed(2)}/$${maxUsd} used; this request needs $${dataforseoUsd.toFixed(2)})`,
+      };
+    }
+    return { ok: true };
   }
 
   return {
     /** @returns {Promise<{ok:true}|{ok:false,reason:string}>} */
     async check({ ahrefsUnits = 0, dataforseoUsd = 0 }) {
-      const rec = await read();
-      if (rec.ahrefsUnits + ahrefsUnits > maxUnits) {
-        return {
-          ok: false,
-          reason: `daily Ahrefs ceiling reached (${rec.ahrefsUnits}/${maxUnits} units used; this request needs ${ahrefsUnits})`,
-        };
-      }
-      if (rec.dataforseoUsd + dataforseoUsd > maxUsd) {
-        return {
-          ok: false,
-          reason: `daily DataForSEO ceiling reached ($${rec.dataforseoUsd.toFixed(2)}/$${maxUsd} used; this request needs $${dataforseoUsd.toFixed(2)})`,
-        };
-      }
-      return { ok: true };
+      return serial(async () => verdictFor(await read(), num(ahrefsUnits), num(dataforseoUsd)));
     },
     async record({ ahrefsUnits = 0, dataforseoUsd = 0 }) {
-      const rec = await read();
-      rec.ahrefsUnits += ahrefsUnits;
-      rec.dataforseoUsd += dataforseoUsd;
-      await write(rec).catch(() => {});
+      return serial(async () => {
+        const rec = await read();
+        rec.ahrefsUnits += num(ahrefsUnits);
+        rec.dataforseoUsd += num(dataforseoUsd);
+        await write(rec).catch(() => {});
+      });
+    },
+    /** Check and, when allowed, record — atomically. What the mount uses. */
+    async reserve({ ahrefsUnits = 0, dataforseoUsd = 0 }) {
+      return serial(async () => {
+        const rec = await read();
+        const verdict = verdictFor(rec, num(ahrefsUnits), num(dataforseoUsd));
+        if (!verdict.ok) return verdict;
+        rec.ahrefsUnits += num(ahrefsUnits);
+        rec.dataforseoUsd += num(dataforseoUsd);
+        await write(rec).catch(() => {});
+        return verdict;
+      });
     },
     async status() {
       const rec = await read();
@@ -84,7 +130,10 @@ export function estimateCost(body) {
   const n = Array.isArray(body?.items) ? body.items.length : 0;
   if (kind === "domain-traffic") return { ahrefsUnits: n * 10 }; // providers/ahrefs.mjs: 10 units per domain
   if (kind === "domain-dr-free") return { ahrefsUnits: 0 }; // the free endpoint
-  if (kind === "index-check" || kind === "serp-check") {
+  // Only DataForSEO is DataForSEO spend. Serper index checks were being booked
+  // against the DataForSEO ceiling, so a big Serper run could lock DataForSEO
+  // out for the rest of the day without a cent spent there.
+  if ((kind === "index-check" || kind === "serp-check") && body?.provider?.name === "dataforseo") {
     const live = body?.provider?.mode === "live";
     return { dataforseoUsd: n * (live ? 0.002 : 0.0006) };
   }
@@ -134,18 +183,27 @@ export function createCompanionMount({ token, stateDir, sendJson }) {
 
     // Spend ceiling, before the request reaches anything that costs money.
     if (req.method === "POST" && rewritten.startsWith("/v1/jobs")) {
-      const raw = await readJson(req).catch(() => null);
-      if (raw) {
-        const cost = estimateCost(raw);
-        const verdict = await spend.check(cost);
-        if (!verdict.ok) {
-          sendJson(res, 429, { error: verdict.reason, code: "spend-ceiling" });
-          return true;
-        }
-        await spend.record(cost);
-        // The body was consumed to inspect it, so replay it for the companion.
-        replayBody(req, JSON.stringify(raw));
+      let raw;
+      try {
+        raw = await readJson(req);
+      } catch (e) {
+        // Answered here. Passing it on meant the companion read a body this
+        // function had already consumed, waited for an 'end' that had already
+        // fired, and held the socket open until the 5-minute request timeout.
+        sendJson(res, e?.message === "body too large" ? 413 : 400, { error: String(e?.message || e), code: "bad-body" });
+        return true;
       }
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        sendJson(res, 400, { error: "body must be a JSON object", code: "bad-body" });
+        return true;
+      }
+      const verdict = await spend.reserve(estimateCost(raw));
+      if (!verdict.ok) {
+        sendJson(res, 429, { error: verdict.reason, code: "spend-ceiling" });
+        return true;
+      }
+      // The body was consumed to inspect it, so replay it for the companion.
+      replayBody(req, JSON.stringify(raw));
     }
 
     req.url = rewritten;

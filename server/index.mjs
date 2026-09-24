@@ -29,7 +29,11 @@
 //                            process. 0 keys the throttle on the socket peer,
 //                            which cannot be forged. Set it ONLY to a number
 //                            you have verified; see server/clientIp.mjs.
-//   RANKLENS_MAX_PUT_BYTES   default 67108864
+//   RANKLENS_MAX_PUT_BYTES   default 67108864 — bytes received per vault save
+//   RANKLENS_MAX_INFLATED_BYTES default 1073741824 — what a gzipped save may
+//                            inflate to (the cap above bounds only the wire)
+//   RANKLENS_ALLOW_PRIVATE_FETCH 1 lets page checks fetch private/loopback
+//                            addresses — off by default; see companion/net.mjs
 //   PORT                     default 3000 (Hostinger injects this)
 // ---------------------------------------------------------------------------
 
@@ -48,9 +52,12 @@ import {
   clearLoginFailures,
   isAuthed,
   issueCookie,
+  issueDeviceCookie,
+  knownDevice,
   loginPage,
   loginThrottled,
-  noteLoginFailure,
+  reserveLoginAttempt,
+  safeNext,
   sameSiteWrite,
   verifyPassword,
 } from "./auth.mjs";
@@ -70,7 +77,17 @@ const SESSION_EPOCH = process.env.RANKLENS_SESSION_EPOCH || "1";
 // deploy — the single most expensive mistake available here.
 const STATE_DIR = process.env.RANKLENS_STATE_DIR || path.join(os.homedir(), "ranklens-data");
 const VAULT_DIR = process.env.RANKLENS_VAULT_DIR || path.join(STATE_DIR, "vault");
-const MAX_PUT_BYTES = Number(process.env.RANKLENS_MAX_PUT_BYTES || 64 * 1024 * 1024);
+/** A positive number from the environment, or the default — never NaN, never a silent "no limit". */
+function envBytes(name, dflt) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return dflt;
+  const n = Number(raw);
+  if (Number.isFinite(n) && n > 0) return n;
+  console.warn(`[ranklens] ${name}=${JSON.stringify(raw)} is not a positive number — using ${dflt}`);
+  return dflt;
+}
+const MAX_PUT_BYTES = envBytes("RANKLENS_MAX_PUT_BYTES", 64 * 1024 * 1024);
+const MAX_INFLATED_BYTES = envBytes("RANKLENS_MAX_INFLATED_BYTES", 1024 * 1024 * 1024);
 
 // Injected into every proxied companion call after the cookie check, so the
 // browser never holds it. Random when unset, which means a restart invalidates
@@ -105,6 +122,7 @@ const vault = createVaultRoutes({
   sentinelGate: true,
   readOnly: () => process.env.RANKLENS_VAULT_READONLY === "1",
   maxPutBytes: MAX_PUT_BYTES,
+  maxInflatedBytes: MAX_INFLATED_BYTES,
 });
 const statics = createStatic(DIST);
 const companion = createCompanionMount({ token: COMPANION_TOKEN, stateDir: STATE_DIR, sendJson: json });
@@ -128,9 +146,19 @@ function overLimit(key, max, windowMs) {
   return b.n > max ? Math.max(1, Math.ceil((b.start + windowMs - now) / 1000)) : 0;
 }
 
+// The body carries `error` and `retryAfterMs` as well: the browser's companion
+// client reads exactly those two (the companion's own errors use them), so a
+// body with only `code`/`retryAfterS` classified as "not retryable" and a bulk
+// run marked every batch past the tenth in a minute as permanently failed.
 function rateLimited(res, retryS) {
   res.setHeader("Retry-After", String(retryS));
-  return json(res, 429, { ok: false, code: "rate-limited", retryAfterS: retryS });
+  return json(res, 429, {
+    ok: false,
+    code: "rate-limited",
+    error: `Too many requests — retry in ${retryS}s`,
+    retryAfterS: retryS,
+    retryAfterMs: retryS * 1000,
+  });
 }
 setInterval(() => {
   const now = Date.now();
@@ -161,6 +189,10 @@ function securityHeaders(res) {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "same-origin");
   res.setHeader("X-Frame-Options", "DENY");
+  // No other site gets a window handle on this one, and nothing here needs the
+  // camera, the microphone or location.
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
   res.setHeader(
     "Content-Security-Policy",
     [
@@ -175,6 +207,7 @@ function securityHeaders(res) {
       "frame-ancestors 'none'",
       "base-uri 'self'",
       "form-action 'self'",
+      "object-src 'none'",
     ].join("; "),
   );
 }
@@ -247,24 +280,41 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === "/auth/login" && req.method === "POST") {
       if (!sameSiteWrite(req, PUBLIC_BASE_URL)) return json(res, 403, { ok: false, code: "cross-site" });
-      if (loginThrottled(ip)) {
+      // A browser that has signed in before is throttled on its own signed
+      // device id, so a stranger burning the shared bucket cannot lock it out.
+      const device = knownDevice(req, SESSION_SECRET);
+      const throttleKey = device ? `device:${device}` : ip;
+      const throttledPage = () => {
         res.statusCode = 429;
         res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.setHeader("Cache-Control", "no-store");
         return res.end(loginPage({ error: "Too many attempts. Try again in 15 minutes." }));
+      };
+      // Early refusal saves reading a body we would throw away. It is NOT the
+      // gate — see reserveLoginAttempt, taken after the body is in hand.
+      if (loginThrottled(throttleKey)) return throttledPage();
+      let form;
+      try {
+        form = await readForm(req);
+      } catch {
+        return json(res, 413, { ok: false, code: "too-large" });
       }
-      const form = await readForm(req);
       const password = form.get("password") || "";
-      const next = form.get("next") || "/";
-      if (!verifyPassword(password, PASSWORD_HASH)) {
-        noteLoginFailure(ip);
+      const next = safeNext(form.get("next") || "/");
+      // The gate: count the attempt synchronously, before anything awaits, so
+      // concurrent requests cannot all slip past a check that has not yet seen
+      // the failures of the others.
+      if (!reserveLoginAttempt(throttleKey)) return throttledPage();
+      if (!(await verifyPassword(password, PASSWORD_HASH))) {
         res.statusCode = 401;
         res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.setHeader("Cache-Control", "no-store");
         return res.end(loginPage({ error: "Wrong password.", next }));
       }
-      clearLoginFailures(ip);
+      clearLoginFailures(throttleKey);
       res.statusCode = 302;
-      res.setHeader("Set-Cookie", issueCookie(SESSION_SECRET, SESSION_EPOCH));
-      res.setHeader("Location", next.startsWith("/") && !next.startsWith("//") ? next : "/");
+      res.setHeader("Set-Cookie", [issueCookie(SESSION_SECRET, SESSION_EPOCH), issueDeviceCookie(SESSION_SECRET, device)]);
+      res.setHeader("Location", next);
       return res.end();
     }
 
@@ -333,9 +383,16 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname.startsWith("/api/companion/")) {
       const isJob = req.method === "POST" && pathname.includes("/v1/jobs");
-      const isLookup = req.method === "POST" && /linkdetective|ahrefs/.test(pathname);
+      // LinkDetective has its own bucket. It shared one with the Ahrefs usage
+      // probe at 10/min, and a bulk pricing run is ~250 lookups of 100 domains
+      // each — so every run spent most of its life waiting out 429s the
+      // browser could not even read as retryable.
+      const isLinkDetective = req.method === "POST" && pathname.includes("/linkdetective");
+      const isAhrefsProbe = req.method === "POST" && pathname.includes("/ahrefs");
       const retryS =
-        (isJob && overLimit(`${ip}:jobs`, 10, 60 * 1000)) || (isLookup && overLimit(`${ip}:lookup`, 10, 60 * 1000));
+        (isJob && overLimit(`${ip}:jobs`, 10, 60 * 1000)) ||
+        (isLinkDetective && overLimit(`${ip}:linkdetective`, 30, 60 * 1000)) ||
+        (isAhrefsProbe && overLimit(`${ip}:ahrefs`, 10, 60 * 1000));
       if (retryS) return rateLimited(res, retryS);
       if (await companion.handle(req, res, pathname, url.search)) return;
       return json(res, 404, { ok: false, code: "not-found" });
@@ -349,7 +406,10 @@ const server = http.createServer(async (req, res) => {
     return json(res, 404, { ok: false, code: "not-found" });
   } catch (e) {
     console.error("[ranklens] unhandled:", e);
-    if (!res.headersSent) json(res, 500, { ok: false, error: String(e?.message || e) });
+    // The detail goes to the log, not the response: an exception message
+    // carries file paths and internals, and this handler also serves callers
+    // who have not signed in.
+    if (!res.headersSent) json(res, 500, { ok: false, code: "internal" });
     else res.end();
   }
 });
@@ -376,26 +436,21 @@ async function main() {
   }
 
   // One guaranteed snapshot a day, so a quiet day still leaves a checkpoint.
-  setInterval(
-    () => {
-      void (async () => {
-        try {
-          const file = path.join(VAULT_DIR, "ranklens-vault.json");
-          const buf = await fs.readFile(file);
-          const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-          const zlib = await import("node:zlib");
-          const { promisify } = await import("node:util");
-          const out = path.join(VAULT_DIR, "backups", `ranklens-vault.${stamp}.json.gz`);
-          await fs.mkdir(path.dirname(out), { recursive: true });
-          await fs.writeFile(out, await promisify(zlib.gzip)(buf));
-          console.log(`[ranklens] daily snapshot → ${path.basename(out)}`);
-        } catch (e) {
-          console.warn("[ranklens] daily snapshot failed:", e?.message || e);
-        }
-      })();
-    },
-    24 * 60 * 60 * 1000,
-  ).unref();
+  //
+  // Checked hourly rather than fired every 24 h: the platform restarts this
+  // process on its own schedule, and a 24-hour timer that is reset by every
+  // restart may simply never fire. The old version also read the whole vault
+  // into memory to gzip it; vault.checkpoint() streams it from disk, takes the
+  // write lock, and is a no-op when nothing has changed since the last backup.
+  const daily = async () => {
+    try {
+      if (await vault.checkpoint()) console.log("[ranklens] daily checkpoint written");
+    } catch (e) {
+      console.warn("[ranklens] daily checkpoint failed:", e?.message || e);
+    }
+  };
+  setTimeout(daily, 5 * 60 * 1000).unref();
+  setInterval(daily, 60 * 60 * 1000).unref();
 
   server.listen(PORT, () => {
     console.log(`[ranklens] listening on :${PORT}`);

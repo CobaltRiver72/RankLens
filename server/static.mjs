@@ -60,10 +60,29 @@ export function createStatic(distDir) {
     if (req.method !== "GET" && req.method !== "HEAD") return false;
 
     // Resolve inside distDir only. `..` in a URL must never escape the root —
-    // path.normalize collapses it before the prefix check.
-    const rel = decodeURIComponent(pathname).replace(/^\/+/, "");
+    // path.normalize collapses it before the containment check.
+    let rel;
+    try {
+      rel = decodeURIComponent(pathname).replace(/^\/+/, "");
+    } catch {
+      // A malformed escape (/%E0%A4%A) threw here and surfaced as a 500.
+      res.statusCode = 400;
+      res.setHeader("Content-Type", "text/plain");
+      res.end("bad request");
+      return true;
+    }
+    if (rel.includes("\0")) {
+      res.statusCode = 400;
+      res.setHeader("Content-Type", "text/plain");
+      res.end("bad request");
+      return true;
+    }
     const resolved = path.normalize(path.join(distDir, rel));
-    if (!resolved.startsWith(distDir)) {
+    // Containment is "is the root, or under the root plus a separator". A bare
+    // startsWith(distDir) also admitted a SIBLING whose name merely begins the
+    // same way: "/..%2Fdist-old/x" decodes past the URL parser's own dot-segment
+    // handling and resolves to <root>/dist-old/x, which starts with <root>/dist.
+    if (resolved !== distDir && !resolved.startsWith(distDir + path.sep)) {
       res.statusCode = 403;
       res.end("forbidden");
       return true;
