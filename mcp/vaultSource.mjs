@@ -147,11 +147,35 @@ export async function loadFromVault() {
   const res = await fetch(`${base()}/__vault/snapshot`, {
     headers: { Cookie: jar, "accept-encoding": "gzip" },
   });
+  // 404 is the vault saying "nothing has ever been saved here", which is a
+  // different thing from a broken request and deserves different words.
+  if (res.status === 404) {
+    throw new Error(
+      "The hosted vault is empty — nothing has been saved to it yet. Open RankLens in a browser and let it sync, then try again.",
+    );
+  }
   if (!res.ok) throw new Error(`Vault snapshot failed: HTTP ${res.status}`);
 
-  const snapshot = await res.json();
+  const body = await res.json();
+  // THE TABLES ARE NESTED UNDER `data`. The endpoint answers
+  // {ok, mtimeMs, data:{project:[…], …}} — vaultCore.mjs builds that envelope
+  // literally, as the string `{"ok":true,"mtimeMs":…,"data":` wrapped around
+  // the stored object, so it can stream megabytes without a parse round trip.
+  //
+  // This read took `project` off the top level and so had never once worked
+  // against the real server. Nobody noticed because RANKLENS_PASSWORD was
+  // still the placeholder shipped in the setup notes: every call failed at
+  // sign-in, and the 401 hid the second bug standing behind it. The first
+  // thing that happened when the password was filled in was this.
+  //
+  // The unwrap is tolerant of a flat body too — the local dev vault file is
+  // stored unwrapped, and a reader that works on both is one less thing to
+  // get wrong when someone points this at a file instead of a host.
+  const snapshot = body && typeof body === "object" && body.data && typeof body.data === "object" ? body.data : body;
   if (!snapshot || typeof snapshot !== "object" || !Array.isArray(snapshot.project)) {
-    throw new Error("Vault snapshot was not the expected shape (no project table).");
+    throw new Error(
+      "Vault snapshot was not the expected shape (no project table). The site answered, so this is a payload problem rather than a sign-in one.",
+    );
   }
   const projects = splitByProject(snapshot);
   cache = { at: Date.now(), projects };
