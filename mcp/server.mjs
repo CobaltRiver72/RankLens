@@ -8,6 +8,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { computeOpp, scoreMatch, makeExcluder, reconcileBacklinks, BUCKET_LABEL } from "./engine.mjs";
 import { loadFromVault, vaultConfigured, invalidateVaultCache, vaultCacheAge } from "./vaultSource.mjs";
+import { gscStoreAvailable, gscClients, resolveGscClient, gsc, makeEnricher, excluderFor, excludedQueriesFor } from "./gscSource.mjs";
 
 const DATA_DIR = process.argv[2] || process.env.RANKLENS_DATA_DIR;
 if (!DATA_DIR && !vaultConfigured()) {
@@ -82,12 +83,50 @@ function latestSnapshotId(p) {
 const rowsFor = (rows, snapId) => rows.filter((r) => r.snapshotId === snapId);
 const json = (obj) => ({ content: [{ type: "text", text: JSON.stringify(obj, null, 2) }] });
 
-const server = new McpServer({ name: "ranklens", version: "0.1.0" });
+const server = new McpServer({ name: "ranklens", version: "0.2.0" });
+
+// --- lifetime GSC store ------------------------------------------------------
+// When the hosted server has it, every Search Console tool asks for ONE client
+// and ONE date range and gets back only that (see gscSource.mjs), instead of
+// downloading the whole vault. Any range works, back to the first day stored —
+// which keeps growing past Google's 16 months. When it is absent (an older
+// deploy, or a file-based setup), the tools read the latest snapshot as before.
+const RANGE = {
+  start: z.string().optional().describe("YYYY-MM-DD. Default: 28 days before end."),
+  end: z.string().optional().describe("YYYY-MM-DD. Default: the last day with data."),
+};
+
+/** The client to ask the store about, or null to use the snapshot path. */
+async function liveClient(project) {
+  return (await gscStoreAvailable()) ? resolveGscClient(project) : null;
+}
+
+/** Every keyword for the range, classified, with excluded-only keywords removed. */
+async function liveQueries(client, start, end) {
+  const [res, enrich, excluded] = await Promise.all([
+    gsc.queries(client, start, end, { limit: 50000 }),
+    makeEnricher(client),
+    excludedQueriesFor(client, start, end),
+  ]);
+  return { res, rows: res.rows.filter((r) => !excluded.has(r.query)).map(enrich) };
+}
+
+const rangeOf = (r) => ({ range: `${r.range.start} → ${r.range.end}`, storedHistory: r.stored.firstDay ? `${r.stored.firstDay} → ${r.stored.lastDay}` : "nothing fetched yet" });
 
 server.registerTool(
   "list_projects",
   { title: "List projects", description: "List RankLens projects available in the data folder." },
   async () => {
+    if (await gscStoreAvailable()) {
+      return json(
+        (await gscClients()).map((c) => ({
+          name: c.name,
+          domain: c.domain,
+          gscProperty: c.gscProperty,
+          gscHistory: c.stored?.firstDay ? `${c.stored.firstDay} → ${c.stored.lastDay} (${c.stored.daysWithData} days)` : null,
+        })),
+      );
+    }
     const projects = await loadProjects();
     return json(
       projects.map((p) => ({
@@ -104,8 +143,22 @@ server.registerTool(
 
 server.registerTool(
   "list_snapshots",
-  { title: "List snapshots", description: "Snapshots (date ranges) for a project.", inputSchema: { project: z.string().optional() } },
+  {
+    title: "List snapshots / stored history",
+    description:
+      "What Search Console data is stored for a project. With the lifetime store: the first and last day held (any range inside it can be asked for). Otherwise: the imported snapshots.",
+    inputSchema: { project: z.string().optional() },
+  },
   async ({ project }) => {
+    const c = await liveClient(project);
+    if (c) {
+      return json({
+        project: c.name,
+        gscProperty: c.gscProperty,
+        stored: c.stored,
+        note: "Stored day by day and summed on request, so every tool accepts any start/end inside this history. It grows by a day every day and is kept past Google's 16-month limit.",
+      });
+    }
     const p = await resolveProject(project);
     const snaps = [...p.snapshots].sort((a, b) => sortKey(b) - sortKey(a));
     return json(
@@ -127,9 +180,20 @@ server.registerTool(
   {
     title: "Search keywords",
     description: "Find keywords matching a query in the latest snapshot, ranked by closeness (typo-tolerant).",
-    inputSchema: { query: z.string(), project: z.string().optional(), limit: z.number().int().min(1).max(5000).optional() },
+    inputSchema: { query: z.string(), project: z.string().optional(), limit: z.number().int().min(1).max(5000).optional(), ...RANGE },
   },
-  async ({ query, project, limit = 25 }) => {
+  async ({ query, project, limit = 25, start, end }) => {
+    const c = await liveClient(project);
+    if (c) {
+      const { res, rows } = await liveQueries(c, start, end);
+      const results = rows
+        .map((r) => ({ r, score: scoreMatch(query, r.query) }))
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit)
+        .map(({ r }) => fmtQuery(r));
+      return json({ project: c.name, ...rangeOf(res), query, results });
+    }
     const p = await resolveProject(project);
     const ex = makeExcluder(p.project);
     const snapId = latestSnapshotId(p);
@@ -155,16 +219,27 @@ server.registerTool(
       project: z.string().optional(),
       preset: z.enum(["quickwins", "lowctr", "zeroclick", "branded", "local", "all"]).optional(),
       limit: z.number().int().min(1).max(5000).optional(),
+      ...RANGE,
     },
   },
-  async ({ project, preset = "quickwins", limit = 25 }) => {
-    const p = await resolveProject(project);
-    const ex = makeExcluder(p.project);
-    const snapId = latestSnapshotId(p);
-    const excludedQ = excludedQueries(p, snapId, ex);
-    const scored = rowsFor(p.queryRows, snapId)
-      .filter((r) => !excludedQ.has(r.query))
-      .map((r) => ({ ...r, ...computeOpp(r) }));
+  async ({ project, preset = "quickwins", limit = 25, start, end }) => {
+    const c = await liveClient(project);
+    let scored, name, rangeInfo = {};
+    if (c) {
+      const { res, rows } = await liveQueries(c, start, end);
+      scored = rows.map((r) => ({ ...r, ...computeOpp(r) }));
+      name = c.name;
+      rangeInfo = rangeOf(res);
+    } else {
+      const p = await resolveProject(project);
+      const ex = makeExcluder(p.project);
+      const snapId = latestSnapshotId(p);
+      const excludedQ = excludedQueries(p, snapId, ex);
+      scored = rowsFor(p.queryRows, snapId)
+        .filter((r) => !excludedQ.has(r.query))
+        .map((r) => ({ ...r, ...computeOpp(r) }));
+      name = p.project.name;
+    }
     const pred = {
       quickwins: (r) => r.striking && r.opportunityScore >= 5,
       lowctr: (r) => r.position <= 10 && r.impressions >= 100 && r.ctr < r.expectedCtr * 0.6,
@@ -178,7 +253,7 @@ server.registerTool(
       .sort((a, b) => b.opportunityScore - a.opportunityScore)
       .slice(0, limit)
       .map(fmtQuery);
-    return json({ project: p.project.name, preset, count: result.length, results: result });
+    return json({ project: name, ...rangeInfo, preset, count: result.length, results: result });
   },
 );
 
@@ -187,9 +262,18 @@ server.registerTool(
   {
     title: "Pages for a keyword",
     description: "Pages a keyword ranks on (real query×page data from a GSC API sync).",
-    inputSchema: { query: z.string(), project: z.string().optional() },
+    inputSchema: { query: z.string(), project: z.string().optional(), ...RANGE },
   },
-  async ({ query, project }) => {
+  async ({ query, project, start, end }) => {
+    const c = await liveClient(project);
+    if (c) {
+      const res = await gsc.queryPages(c, start, end, { query: query.toLowerCase() });
+      const ex = excluderFor(c);
+      const pages = res.rows
+        .filter((r) => !ex || !ex(r.page))
+        .map((r) => ({ page: r.page, clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position }));
+      return json({ project: c.name, ...rangeOf(res), query, hasJoinData: true, pages });
+    }
     const p = await resolveProject(project);
     const ex = makeExcluder(p.project);
     const snapId = latestSnapshotId(p);
@@ -207,9 +291,15 @@ server.registerTool(
   {
     title: "Keywords for a page",
     description: "All keywords a page ranks for (real query×page data from a GSC API sync).",
-    inputSchema: { page: z.string(), project: z.string().optional(), limit: z.number().int().min(1).max(5000).optional() },
+    inputSchema: { page: z.string(), project: z.string().optional(), limit: z.number().int().min(1).max(5000).optional(), ...RANGE },
   },
-  async ({ page, project, limit = 100 }) => {
+  async ({ page, project, limit = 100, start, end }) => {
+    const c = await liveClient(project);
+    if (c) {
+      const res = await gsc.queryPages(c, start, end, { page, limit });
+      const keywords = res.rows.map((r) => ({ query: r.query, page: r.page, clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position }));
+      return json({ project: c.name, ...rangeOf(res), page, keywords });
+    }
     const p = await resolveProject(project);
     const snapId = latestSnapshotId(p);
     const needle = page.toLowerCase();
@@ -227,18 +317,28 @@ server.registerTool(
   {
     title: "Keywords by city",
     description: "Local keywords grouped by detected city (geo). Pass city to filter to one.",
-    inputSchema: { project: z.string().optional(), city: z.string().optional() },
+    inputSchema: { project: z.string().optional(), city: z.string().optional(), ...RANGE },
   },
-  async ({ project, city }) => {
-    const p = await resolveProject(project);
-    const ex = makeExcluder(p.project);
-    const snapId = latestSnapshotId(p);
-    const excludedQ = excludedQueries(p, snapId, ex);
-    const rows = rowsFor(p.queryRows, snapId).filter((r) => r.geo && !excludedQ.has(r.query));
+  async ({ project, city, start, end }) => {
+    const c = await liveClient(project);
+    let rows, name, rangeInfo = {};
+    if (c) {
+      const live = await liveQueries(c, start, end);
+      rows = live.rows.filter((r) => r.geo);
+      name = c.name;
+      rangeInfo = rangeOf(live.res);
+    } else {
+      const p = await resolveProject(project);
+      const ex = makeExcluder(p.project);
+      const snapId = latestSnapshotId(p);
+      const excludedQ = excludedQueries(p, snapId, ex);
+      rows = rowsFor(p.queryRows, snapId).filter((r) => r.geo && !excludedQ.has(r.query));
+      name = p.project.name;
+    }
     if (city) {
       const c = city.toLowerCase();
       const kws = rows.filter((r) => r.geo.toLowerCase().includes(c)).map(fmtQuery);
-      return json({ project: p.project.name, city, keywords: kws });
+      return json({ project: name, ...rangeInfo, city, keywords: kws });
     }
     const byCity = {};
     for (const r of rows) {
@@ -247,7 +347,7 @@ server.registerTool(
       g.clicks += r.clicks;
       g.impressions += r.impressions;
     }
-    return json({ project: p.project.name, cities: Object.values(byCity).sort((a, b) => b.clicks - a.clicks) });
+    return json({ project: name, ...rangeInfo, cities: Object.values(byCity).sort((a, b) => b.clicks - a.clicks) });
   },
 );
 
@@ -272,8 +372,30 @@ server.registerTool(
 
 server.registerTool(
   "summary",
-  { title: "Project summary", description: "KPI totals for the latest snapshot.", inputSchema: { project: z.string().optional() } },
-  async ({ project }) => {
+  {
+    title: "Project summary",
+    description: "KPI totals (clicks, impressions, CTR, average position) for a date range — by default the last 28 days with data.",
+    inputSchema: { project: z.string().optional(), ...RANGE },
+  },
+  async ({ project, start, end }) => {
+    const c = await liveClient(project);
+    if (c) {
+      const [s, q, pg] = await Promise.all([
+        gsc.summary(c, start, end),
+        gsc.queries(c, start, end, { limit: 1 }),
+        gsc.pages(c, start, end, { limit: 1 }),
+      ]);
+      return json({
+        project: c.name,
+        ...rangeOf(s),
+        clicks: s.summary.clicks,
+        impressions: s.summary.impressions,
+        ctr: +s.summary.ctr.toFixed(4),
+        avgPosition: +s.summary.position.toFixed(1),
+        keywords: q.total,
+        pages: pg.total,
+      });
+    }
     const p = await resolveProject(project);
     const snapId = latestSnapshotId(p);
     const snap = p.snapshots.find((s) => s.id === snapId);
@@ -609,6 +731,39 @@ server.registerTool(
       outstandingPerStep: outstanding,
       rows,
     });
+  },
+);
+
+server.registerTool(
+  "gsc_history",
+  {
+    title: "Search Console history",
+    description:
+      "Day-by-day clicks, impressions, CTR and position for a whole site, one exact keyword, or one exact page URL, over any range in the stored history (which reaches past Google's 16 months). Needs the lifetime store on the hosted server.",
+    inputSchema: { project: z.string().optional(), query: z.string().optional(), page: z.string().optional(), ...RANGE },
+  },
+  async ({ project, query, page, start, end }) => {
+    const c = await liveClient(project);
+    if (!c) return json({ error: "The lifetime GSC store is not available on this RankLens server yet." });
+    const res = await gsc.series(c, start, end, { query: query?.toLowerCase(), page });
+    return json({ project: c.name, ...rangeOf(res), subject: query ? { query } : page ? { page } : "whole site", days: res.rows });
+  },
+);
+
+server.registerTool(
+  "top_pages",
+  {
+    title: "Top pages",
+    description: "Pages by clicks (or impressions) for a date range, with excluded URLs hidden. Needs the lifetime store on the hosted server.",
+    inputSchema: { project: z.string().optional(), limit: z.number().int().min(1).max(5000).optional(), order: z.enum(["clicks", "impressions"]).optional(), search: z.string().optional(), ...RANGE },
+  },
+  async ({ project, limit = 50, order = "clicks", search, start, end }) => {
+    const c = await liveClient(project);
+    if (!c) return json({ error: "The lifetime GSC store is not available on this RankLens server yet." });
+    const ex = excluderFor(c);
+    const res = await gsc.pages(c, start, end, { limit: ex ? 50000 : limit, order, search });
+    const rows = (ex ? res.rows.filter((r) => !ex(r.page)) : res.rows).slice(0, limit);
+    return json({ project: c.name, ...rangeOf(res), total: res.total, pages: rows.map((r) => ({ page: r.page, clicks: r.clicks, impressions: r.impressions, ctr: +r.ctr.toFixed(4), position: +r.position.toFixed(1) })) });
   },
 );
 

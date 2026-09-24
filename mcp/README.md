@@ -87,6 +87,24 @@ RankLens stores everything in the browser's IndexedDB, which a separate process 
 
 The data folder can also come from the `RANKLENS_DATA_DIR` env var instead of the argument.
 
+## Lifetime Search Console store (hosted)
+
+When the hosted server has it (`GET /api/gsc/status` → `available: true`), the
+Search Console tools stop reading snapshots out of the vault and instead ask
+the server for **one client and one date range**. The server keeps every day of
+every property once, in SQLite under `RANKLENS_STATE_DIR/gsc/`, fetches missing
+and still-changing days from Google every six hours, and sums a range from its
+days on request. So:
+
+- every GSC tool takes optional `start` / `end` (YYYY-MM-DD), anywhere inside
+  the stored history, which grows past Google's 16 months;
+- a call moves a few KB, not the 184 MB vault;
+- keywords are classified with the app's own `src/lib/engine/enrich.ts`
+  (Node 22.18+ loads it directly) using the rules the browser pushes per client.
+
+Backlink, work and campaign tools still read the vault. If the store is not
+available, the GSC tools fall back to the latest snapshot as before.
+
 ## Tools
 
 | Tool | What it returns |
@@ -103,6 +121,8 @@ The data folder can also come from the `RANKLENS_DATA_DIR` env var instead of th
 | `list_backlinks` | Reconciled backlinks (GSC × Ahrefs × Semrush); filter by `bucket` / `tool` / `rel` |
 | `backlink_gaps` | Force-index candidates: `crawler-not-indexed` + dofollow `crawler-unverified` links |
 | `refdomain_summary` | Per referring-domain rollup: presence per tool, best DR/AScore, best bucket |
+| `gsc_history` | Day-by-day clicks/impressions/CTR/position for the site, one keyword, or one page, over any stored range (lifetime store only) |
+| `top_pages` | Pages by clicks or impressions for a range, exclusions applied (lifetime store only) |
 
 Most tools take an optional `project` (name or substring). If the folder has only one project, it's used automatically.
 

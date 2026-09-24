@@ -626,6 +626,26 @@ function normalizeKeywordItems(raw) {
   return out;
 }
 
+/**
+ * A client's keyword rules, as pushed by the browser: what counts as branded,
+ * which cities and services it serves, and which URLs are excluded. The
+ * server-side GSC store and the MCP classify keywords with these, so they need
+ * them without ever reading the vault. Strings only, bounded, never trusted
+ * further than that.
+ */
+function cleanRules(r) {
+  if (!r || typeof r !== "object") return undefined;
+  const list = (v) =>
+    Array.isArray(v) ? v.filter((x) => typeof x === "string" && x.length <= 500).slice(0, 2000) : undefined;
+  return {
+    brandTerms: list(r.brandTerms),
+    cities: list(r.cities),
+    services: list(r.services),
+    excludedPages: list(r.excludedPages),
+    excludedPatterns: list(r.excludedPatterns),
+  };
+}
+
 async function handle(req, res) {
   const origin = req.headers.origin;
   const url = new URL(req.url || "/", "http://localhost");
@@ -1009,6 +1029,7 @@ async function handle(req, res) {
         name: c.name,
         domain: typeof c.domain === "string" ? c.domain : undefined,
         gscProperty: typeof c.gscProperty === "string" ? c.gscProperty : undefined,
+        rules: cleanRules(c.rules),
       }));
     registry.saveClients(clients);
     return send(res, 200, { saved: clients.length, skipped: raw.length - clients.length });

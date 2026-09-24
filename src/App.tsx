@@ -98,7 +98,11 @@ export default function App() {
   // open at all. Reactive to the whole table, not just the active project.
   const allProjects = useLiveQuery(() => db.project.toArray(), []);
   const projectFingerprint = allProjects
-    ?.map((p) => `${p.id}:${p.name}:${p.client ?? ""}:${p.gscProperty ?? ""}:${p.apiClientId ?? ""}`)
+    ?.map(
+      (p) =>
+        `${p.id}:${p.name}:${p.client ?? ""}:${p.gscProperty ?? ""}:${p.apiClientId ?? ""}:` +
+        JSON.stringify([p.brandTerms, p.cities, p.serviceTerms, p.excludedPages, p.excludedPatterns]),
+    )
     .join("|");
   React.useEffect(() => {
     if (allProjects) void pushClientRegistry(allProjects);

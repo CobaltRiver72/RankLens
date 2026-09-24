@@ -16,6 +16,7 @@ import { db, type Project, type LinkEntity } from "@/lib/db";
 import { companionPost } from "@/lib/backlinks/companionClient";
 import { getCompanionToken, getVerifyConfig, isProxiedCompanion } from "@/lib/backlinks/verifyConfig";
 import { ensureApiClientId } from "@/lib/apiClientId";
+import { rulesFor } from "@/lib/rules";
 import { canonicalHost, hostAliases, metricsHost } from "@/lib/metricsCache";
 
 /** Strip scheme/trailing-slash/sc-domain: prefix so a URL-ish value reads as a bare domain. */
@@ -46,7 +47,14 @@ export function domainFor(p: Project): string | undefined {
  * doing nothing but hitting whatever else happened to be listening on 7878.
  */
 function companionConfigured(): boolean {
-  return !!getCompanionToken() || isProxiedCompanion(getVerifyConfig().companionUrl);
+  try {
+    return !!getCompanionToken() || isProxiedCompanion(getVerifyConfig().companionUrl);
+  } catch {
+    // No usable storage (a locked-down iframe, a test runner): the token cannot
+    // be read, so there is no companion to push to — and this runs outside the
+    // callers' try blocks, so it must never throw.
+    return false;
+  }
 }
 
 /** Push the full client roster. Called whenever the project list changes (see App.tsx). */
@@ -59,11 +67,31 @@ export async function pushClientRegistry(projects: Project[]): Promise<void> {
     // since an assigned id is never regenerated.
     const ordered = [...projects].sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
     let known = projects;
-    const clients: { clientId: string; projectId: string; name: string; domain?: string; gscProperty?: string }[] = [];
+    const clients: {
+      clientId: string;
+      projectId: string;
+      name: string;
+      domain?: string;
+      gscProperty?: string;
+      rules: ReturnType<typeof rulesFor> & { excludedPages: string[]; excludedPatterns: string[] };
+    }[] = [];
     for (const p of ordered) {
       const clientId = await ensureApiClientId(known.find((x) => x.id === p.id) ?? p, known);
       known = known.map((x) => (x.id === p.id ? { ...x, apiClientId: clientId } : x));
-      clients.push({ clientId, projectId: p.id, name: p.name, domain: domainFor(p), gscProperty: p.gscProperty });
+      clients.push({
+        clientId,
+        projectId: p.id,
+        name: p.name,
+        domain: domainFor(p),
+        gscProperty: p.gscProperty,
+        // What the server's GSC store and the MCP need to classify keywords
+        // (branded, city, service) and hide excluded URLs, without the vault.
+        rules: {
+          ...rulesFor(p),
+          excludedPages: p.excludedPages ?? [],
+          excludedPatterns: p.excludedPatterns ?? [],
+        },
+      });
     }
     await companionPost("/v1/clients/sync", { clients });
   } catch (e) {

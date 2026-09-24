@@ -180,24 +180,35 @@ export async function writeParsedSnapshot(opts: WriteSnapshotOptions, parsed: Pa
     [db.snapshot, db.queryRow, db.pageRow, db.dateRow, db.queryPageRow, db.deviceRow, db.countryRow],
     async () => {
       // Re-sync of the same property+range replaces the prior snapshot instead
-      // of piling up — INSIDE this transaction. It used to delete first, in
-      // transactions of its own, so a write that then failed (quota, a closed
-      // tab) left neither the old snapshot nor the new one. Here a failed write
-      // rolls the deletion back with it, and two syncs finishing together are
-      // serialized by IndexedDB rather than each missing the other's copy.
+      // of piling up — and so does a NEWER copy of the same window. The rolling
+      // "last 28 days" moves every day and the Sync button extends a range to
+      // today, so an exact-range match alone let each day add a full copy that
+      // overlapped yesterday's almost completely: 287 of them across the fleet
+      // by 2026-09-24. Same length, or same start, ending earlier, is superseded.
+      //
+      // INSIDE this transaction. It used to delete first, in transactions of its
+      // own, so a write that then failed (quota, a closed tab) left neither the
+      // old snapshot nor the new one. Here a failed write rolls the deletion
+      // back with it, and two syncs finishing together are serialized by
+      // IndexedDB rather than each missing the other's copy.
       if (opts.replaceExisting) {
-        const dupes = await db.snapshot
+        const span = (a?: string, b?: string) => (a && b ? Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000) : NaN);
+        const newSpan = span(opts.rangeStart, opts.rangeEnd);
+        const superseded = await db.snapshot
           .where("projectId")
           .equals(opts.projectId)
           .filter(
             (s) =>
               s.sourceType === opts.sourceType &&
-              s.rangeStart === opts.rangeStart &&
-              s.rangeEnd === opts.rangeEnd &&
-              (s.gscProperty ?? "") === (opts.gscProperty ?? ""),
+              (s.gscProperty ?? "") === (opts.gscProperty ?? "") &&
+              ((s.rangeStart === opts.rangeStart && s.rangeEnd === opts.rangeEnd) ||
+                (!!s.rangeEnd &&
+                  !!opts.rangeEnd &&
+                  s.rangeEnd < opts.rangeEnd &&
+                  (s.rangeStart === opts.rangeStart || span(s.rangeStart, s.rangeEnd) === newSpan))),
           )
           .toArray();
-        for (const d of dupes) await deleteSnapshot(d.id);
+        for (const d of superseded) await deleteSnapshot(d.id);
       }
       await db.snapshot.add(snapshot);
       await bulkInsert(db.queryRow, queryRows);

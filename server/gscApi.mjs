@@ -1,0 +1,230 @@
+// ---------------------------------------------------------------------------
+// /api/gsc/* — ask the lifetime store about ONE client and ONE date range.
+//
+// The point is the size of the answer. Before this, anything that wanted a
+// client's keywords (the MCP, a second device) had to download the whole
+// database — 184 MB of every client — and pick one out. Here the caller names
+// the client and the range and gets back just that, summed from stored days:
+// a few KB for a summary, a few hundred KB for a full keyword list.
+//
+//   GET  /api/gsc/status                          store + fetcher state per property
+//   GET  /api/gsc/clients                         clients, their property, what is stored
+//   GET  /api/gsc/summary?client=&start=&end=     site totals
+//   GET  /api/gsc/queries?client=&start=&end=&limit=&offset=&search=&order=
+//   GET  /api/gsc/pages?client=&start=&end=&limit=&offset=&search=&order=
+//   GET  /api/gsc/query-pages?client=&start=&end=&query=|&page=
+//   GET  /api/gsc/series?client=&start=&end=[&query=|&page=]   day by day
+//   GET  /api/gsc/devices?client=&start=&end=
+//   GET  /api/gsc/countries?client=&start=&end=
+//   POST /api/gsc/refresh?client=                 start syncing this client and fetch now
+//   POST /api/gsc/track?client=&on=0|1            keep this client synced, or stop (data kept)
+//   DELETE /api/gsc/data?client=&confirm=<clientId>  delete this client's stored days
+//
+// Syncing is opt-in per client: the fetcher only keeps TRACKED properties
+// current, so a client's data is fetched because someone asked for it.
+//
+// `client` accepts the client id, the project id, or the project name (exact,
+// then substring). start/end default to the last 28 days that have data.
+// Every range answer echoes the range it actually used and what is stored, so
+// a caller can tell "no data for these dates" from "nothing fetched yet".
+// ---------------------------------------------------------------------------
+
+import { toDay, fromDay } from "./gscStore.mjs";
+
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+const isDate = (s) => ISO.test(s) && Number.isFinite(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
+
+/**
+ * @param {{
+ *   store: import("./gscStore.mjs").GscStore | null,
+ *   unavailableReason?: string,
+ *   ingest: ReturnType<typeof import("./gscIngest.mjs").createGscIngest> | null,
+ *   getClients: () => Promise<Array<{clientId:string, projectId:string, name:string, domain?:string, gscProperty?:string, rules?:object}>>,
+ *   sendJson: (res:any, code:number, obj:any) => void,
+ * }} deps
+ */
+export function createGscApi({ store, unavailableReason, ingest, getClients, sendJson }) {
+  function resolve(clients, needle) {
+    if (!needle) return null;
+    const n = needle.toLowerCase();
+    return (
+      clients.find((c) => c.clientId === needle || c.projectId === needle) ||
+      clients.find((c) => c.name.toLowerCase() === n) ||
+      clients.find((c) => c.name.toLowerCase().includes(n)) ||
+      clients.find((c) => (c.domain || "").toLowerCase().includes(n)) ||
+      null
+    );
+  }
+
+  function describe(c) {
+    return {
+      clientId: c.clientId,
+      projectId: c.projectId,
+      name: c.name,
+      domain: c.domain ?? null,
+      gscProperty: c.gscProperty ?? null,
+      rules: c.rules ?? null,
+      stored: c.gscProperty && store ? store.coverage(c.gscProperty) : null,
+      tracked: !!(c.gscProperty && store && store.trackedSites().includes(c.gscProperty)),
+    };
+  }
+
+  /** The range to answer for: explicit, else the last 28 days that have data. */
+  function rangeFor(url, coverage) {
+    let start = url.searchParams.get("start");
+    let end = url.searchParams.get("end");
+    if (start && !isDate(start)) throw httpError(400, "start must be a real date, YYYY-MM-DD");
+    if (end && !isDate(end)) throw httpError(400, "end must be a real date, YYYY-MM-DD");
+    if (!end) end = coverage.lastDay ?? fromDay(Math.floor(Date.now() / 86_400_000) - 1);
+    if (!start) start = fromDay(toDay(end) - 27);
+    if (start > end) throw httpError(400, "start is after end");
+    return { start, end };
+  }
+
+  // Absent means the default. Number(null) is 0, and a missing ?limit= read as
+  // LIMIT 0 answered every unbounded query-pages call with nothing — which also
+  // made the MCP's URL exclusions silently match no keywords at all.
+  function int(url, name, dflt, max) {
+    const raw = url.searchParams.get(name);
+    if (raw === null || raw === "") return dflt;
+    const v = Number(raw);
+    return Number.isFinite(v) && v >= 0 ? Math.min(Math.floor(v), max) : dflt;
+  }
+
+  /** @returns {Promise<boolean>} true when handled */
+  async function handle(req, res, url) {
+    const p = url.pathname;
+    if (!p.startsWith("/api/gsc/")) return false;
+    try {
+      if (p === "/api/gsc/status") {
+        if (!store) return sendJson(res, 200, { available: false, reason: unavailableReason ?? "not configured" }), true;
+        const clients = await getClients();
+        const bySite = {};
+        const tracked = new Set(store.trackedSites());
+        for (const c of clients) {
+          if (!c.gscProperty) continue;
+          (bySite[c.gscProperty] ??= { clients: [], tracked: tracked.has(c.gscProperty), stored: store.coverage(c.gscProperty) }).clients.push(c.name);
+        }
+        // Anything stored for a property no client points at any more still
+        // takes space and still holds history — list it rather than hide it.
+        for (const url of store.storedSites()) {
+          bySite[url] ??= { clients: [], tracked: tracked.has(url), stored: store.coverage(url) };
+        }
+        return sendJson(res, 200, { available: true, sizeBytes: store.sizeBytes(), fetcher: ingest?.status() ?? null, properties: bySite }), true;
+      }
+
+      if (!store) return sendJson(res, 503, { ok: false, code: "gsc-store-unavailable", reason: unavailableReason }), true;
+      const clients = await getClients();
+
+      if (p === "/api/gsc/clients") {
+        return sendJson(res, 200, { clients: clients.map(describe) }), true;
+      }
+
+      const needle = url.searchParams.get("client");
+      const client = resolve(clients, needle);
+      if (!client) {
+        return (
+          sendJson(res, needle ? 404 : 400, {
+            ok: false,
+            code: needle ? "unknown-client" : "client-required",
+            message: needle ? `No client matches "${needle}".` : "Pass ?client= (name, client id, or project id).",
+            available: clients.map((c) => c.name),
+          }),
+          true
+        );
+      }
+      if (!client.gscProperty) {
+        return sendJson(res, 409, { ok: false, code: "no-gsc-property", message: `${client.name} has no Search Console property set.` }), true;
+      }
+      const site = client.gscProperty;
+
+      if (p === "/api/gsc/refresh" && req.method === "POST") {
+        if (!ingest) return sendJson(res, 503, { ok: false, code: "fetcher-unavailable" }), true;
+        // Asking for a fetch is asking for this client to be synced.
+        store.setTracked(site, true);
+        void ingest.refresh(site);
+        return sendJson(res, 202, { ok: true, client: client.name, property: site, tracked: true, queued: true }), true;
+      }
+
+      if (p === "/api/gsc/track" && req.method === "POST") {
+        const on = url.searchParams.get("on") !== "0";
+        store.setTracked(site, on);
+        if (on && ingest) void ingest.refresh(site);
+        return sendJson(res, 200, { ok: true, client: client.name, property: site, tracked: on }), true;
+      }
+
+      if (p === "/api/gsc/data" && req.method === "DELETE") {
+        // The confirm value must repeat the resolved client id, so a fuzzy
+        // name match can never delete a different client than the one meant.
+        if (url.searchParams.get("confirm") !== client.clientId) {
+          return (
+            sendJson(res, 400, {
+              ok: false,
+              code: "confirm-required",
+              message: `Deleting ${client.name}'s stored Search Console days needs &confirm=${client.clientId}.`,
+            }),
+            true
+          );
+        }
+        // Several clients can share one property; deleting it removes their history too.
+        const sharing = clients.filter((c) => c.gscProperty === site && c.clientId !== client.clientId).map((c) => c.name);
+        const days = store.deleteSite(site);
+        return sendJson(res, 200, { ok: true, client: client.name, property: site, deletedDays: days, sharedWith: sharing }), true;
+      }
+
+      const coverage = store.coverage(site);
+      const range = rangeFor(url, coverage);
+      const head = { client: client.name, clientId: client.clientId, property: site, range, stored: coverage };
+      const { start, end } = range;
+
+      switch (p) {
+        case "/api/gsc/summary":
+          return sendJson(res, 200, { ...head, summary: store.summary(site, start, end) }), true;
+        case "/api/gsc/queries": {
+          const r = store.queries(site, start, end, {
+            limit: int(url, "limit", 1000, 50000),
+            offset: int(url, "offset", 0, 1e9),
+            search: url.searchParams.get("search") || undefined,
+            order: url.searchParams.get("order") === "impressions" ? "impressions" : "clicks",
+          });
+          return sendJson(res, 200, { ...head, total: r.total, rows: r.rows }), true;
+        }
+        case "/api/gsc/pages": {
+          const r = store.pages(site, start, end, {
+            limit: int(url, "limit", 1000, 50000),
+            offset: int(url, "offset", 0, 1e9),
+            search: url.searchParams.get("search") || undefined,
+            order: url.searchParams.get("order") === "impressions" ? "impressions" : "clicks",
+          });
+          return sendJson(res, 200, { ...head, total: r.total, rows: r.rows }), true;
+        }
+        case "/api/gsc/query-pages": {
+          const query = url.searchParams.get("query") ?? undefined;
+          const page = url.searchParams.get("page") ?? undefined;
+          const rows = store.queryPages(site, start, end, { query, page, limit: int(url, "limit", 50000, 200000) });
+          return sendJson(res, 200, { ...head, rows }), true;
+        }
+        case "/api/gsc/series": {
+          const query = url.searchParams.get("query") ?? undefined;
+          const page = url.searchParams.get("page") ?? undefined;
+          return sendJson(res, 200, { ...head, rows: store.series(site, start, end, { query, page }) }), true;
+        }
+        case "/api/gsc/devices":
+          return sendJson(res, 200, { ...head, rows: store.devices(site, start, end) }), true;
+        case "/api/gsc/countries":
+          return sendJson(res, 200, { ...head, rows: store.countries(site, start, end) }), true;
+      }
+      return sendJson(res, 404, { ok: false, code: "not-found" }), true;
+    } catch (e) {
+      const code = e?.status ?? 500;
+      if (code === 500) console.error("[gsc] api error:", e);
+      return sendJson(res, code, { ok: false, error: String(e?.message || e) }), true;
+    }
+  }
+
+  return { handle };
+}
+
+function httpError(status, message) {
+  return Object.assign(new Error(message), { status });
+}
