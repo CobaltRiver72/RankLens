@@ -24,7 +24,15 @@ import { VENDOR_STATUS_LABEL, vendorInResearchQueue, vendorIsRejected, vendorIsU
 import { importVendorCsv } from "@/lib/marketplace/importCsv";
 import { importAhrefsFiles } from "@/lib/marketplace/importAhrefsFiles";
 import { getObservedQuota, type ObservedQuota } from "@/lib/marketplace/linkDetective";
-import { parseRefDomainsCsv, classifyImport, type ImportPlan, type ParsedRefDomains } from "@/lib/marketplace/ahrefsRefDomains";
+import {
+  parseRefDomainsCsv,
+  classifyImport,
+  isVendorDomain,
+  normalizeVendorDomain,
+  readCsvFile,
+  type ImportPlan,
+  type ParsedRefDomains,
+} from "@/lib/marketplace/ahrefsRefDomains";
 import {
   startImport,
   startVendorRefresh,
@@ -33,11 +41,14 @@ import {
   findResumableRun,
   discardRun,
   requestCancel,
+  isPricingRunActiveHere,
   PRICING_CHUNK_SIZE,
   type RunProgress,
   type ResumableRun,
   type PricingPhaseResult,
 } from "@/lib/marketplace/importRun";
+import { useVendorRows } from "@/lib/marketplace/useVendorRows";
+import { vendorRowsByHost } from "@/lib/metricsCache";
 import { matchesAnyTag, tagCounts } from "@/lib/marketplace/tags";
 import { downloadCsv, copyToClipboard } from "@/lib/export";
 import { fmtInt } from "@/lib/utils";
@@ -106,38 +117,123 @@ const TABS: Array<{ key: MarketplaceTab; label: string; title: string }> = [
   { key: "rejected", label: VENDOR_STATUS_LABEL.rejected, title: "Ruled out. The row star goes inert here so a stray click can't knock it back to Shortlisted." },
 ];
 
+/**
+ * Everything about a running operation that has to outlive this view.
+ *
+ * App.tsx unmounts the Marketplace the moment the user opens another view, but
+ * the run itself is a promise chain that carries on — and it used to report
+ * into component state that no longer existed. Coming back showed no progress
+ * and no Stop button, a banner insisting the run belonged to "another tab", and
+ * an idle busy flag that let a second run start alongside the first and buy the
+ * domains they shared twice. Held here, at module scope, a remount picks up
+ * exactly where the last mount left off — progress, Stop, the busy gate, and the
+ * result message the run eventually writes.
+ */
+interface ResultState {
+  msg: string;
+  notFound: string[];
+  notFoundLabel?: string;
+  matched?: string[];
+  matchedLabel?: string;
+}
+
+interface OpState {
+  importing: boolean;
+  activeImport: "csv" | "ahrefsFiles" | "refDomains" | null;
+  progress: RunProgress | null;
+  stopping: boolean;
+  result: ResultState | null;
+  lastPricing: PricingPhaseResult | null;
+  resumable: ResumableRun | null;
+  quota: ObservedQuota | null;
+}
+
+let opState: OpState = {
+  importing: false,
+  activeImport: null,
+  progress: null,
+  stopping: false,
+  result: null,
+  lastPricing: null,
+  resumable: null,
+  quota: getObservedQuota(),
+};
+const opListeners = new Set<() => void>();
+
+/**
+ * A run in flight is minutes of spent quota that hasn't finished being
+ * recorded, so closing the tab gets the browser's own confirmation prompt.
+ * (Everything already committed survives regardless — this is about not losing
+ * the REMAINDER by accident.) Tied to the store, not to the component, so it
+ * stays armed while the user is on another view and the run is still going.
+ */
+function onBeforeUnload(e: BeforeUnloadEvent): void {
+  e.preventDefault();
+  e.returnValue = "";
+}
+
+function setOp(patch: Partial<OpState>): void {
+  const was = opState.importing;
+  opState = { ...opState, ...patch };
+  if (opState.importing !== was && typeof window !== "undefined") {
+    if (opState.importing) window.addEventListener("beforeunload", onBeforeUnload);
+    else window.removeEventListener("beforeunload", onBeforeUnload);
+  }
+  for (const l of opListeners) l();
+}
+
+function subscribeOp(listener: () => void): () => void {
+  opListeners.add(listener);
+  return () => {
+    opListeners.delete(listener);
+  };
+}
+
+function useOpState(): OpState {
+  return React.useSyncExternalStore(subscribeOp, () => opState);
+}
+
 function AddVendorDialog({ open, onOpenChange, onAdded }: { open: boolean; onOpenChange: (v: boolean) => void; onAdded: (id: string) => void }) {
   const [domain, setDomain] = React.useState("");
   const [error, setError] = React.useState("");
+  // Enter and a click on Add in quick succession used to run two check-then-add
+  // passes side by side, and both found no row — two vendors for one domain.
+  const adding = React.useRef(false);
 
   async function onAdd() {
-    const clean = domain.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "");
-    if (!clean) {
-      setError("Enter a domain.");
+    if (adding.current) return;
+    // The marketplace's one domain fold, and its one "is this a domain" test.
+    const clean = normalizeVendorDomain(domain);
+    if (!isVendorDomain(clean)) {
+      setError(domain.trim() ? "That doesn't look like a domain — try something like example.com." : "Enter a domain.");
       return;
     }
-    const existing = await db.linkVendor.where("domain").equals(clean).first();
-    if (existing) {
-      onOpenChange(false);
-      onAdded(existing.id);
+    adding.current = true;
+    try {
+      // Check and add in ONE transaction, reading both spellings of an IDN.
+      const id = await db.transaction("rw", db.linkVendor, async () => {
+        const existing = (await vendorRowsByHost([clean])).get(clean)?.[0];
+        if (existing) return existing.id;
+        const now = Date.now();
+        const vendor: LinkVendor = {
+          id: uid(),
+          domain: clean,
+          contacts: [],
+          status: "available",
+          source: "manual",
+          createdAt: now,
+          updatedAt: now,
+        };
+        await db.linkVendor.add(vendor);
+        return vendor.id;
+      });
       setDomain("");
-      return;
+      setError("");
+      onOpenChange(false);
+      onAdded(id);
+    } finally {
+      adding.current = false;
     }
-    const now = Date.now();
-    const vendor: LinkVendor = {
-      id: uid(),
-      domain: clean,
-      contacts: [],
-      status: "available",
-      source: "manual",
-      createdAt: now,
-      updatedAt: now,
-    };
-    await db.linkVendor.add(vendor);
-    setDomain("");
-    setError("");
-    onOpenChange(false);
-    onAdded(vendor.id);
   }
 
   return (
@@ -346,8 +442,9 @@ function LookupDomainsDialog({
           <DialogTitle>Look up domains on LinkDetective</DialogTitle>
           <DialogDescription>
             One domain per line (or comma-separated). New domains are added to the marketplace; ones already
-            here are skipped to save quota unless "Force re-check" is on below. You'll see the exact quota cost and
-            confirm it before anything is sent.
+            priced, or already answered by LinkDetective, are skipped to save quota unless "Force re-check" is on
+            below. Rejected vendors are never re-priced. You'll see the exact quota cost and confirm it before
+            anything is sent.
           </DialogDescription>
         </DialogHeader>
         <textarea
@@ -364,7 +461,7 @@ function LookupDomainsDialog({
             onChange={(e) => onForceChange(e.target.checked)}
             className="h-3.5 w-3.5 rounded border-input"
           />
-          Force re-check — also spend quota on domains already in the marketplace
+          Force re-check — also spend quota on domains already priced or already answered
         </label>
         {error && <p className="text-xs text-destructive">{error}</p>}
         <DialogFooter>
@@ -397,7 +494,15 @@ function describePricing(p: PricingPhaseResult): string {
     )} priced, ${fmtInt(p.noPricing)} with no pricing`,
   ];
   if (p.failed.length) parts.push(`${p.failed.length} batch(es) failed (see below)`);
+  if (p.skippedAlreadyAnswered) {
+    parts.push(
+      `${fmtInt(p.skippedAlreadyAnswered)} domain(s) weren't sent — another run answered them (or they were rejected) after this one started, so they cost nothing`,
+    );
+  }
   if (p.cancelled) parts.push("stopped on request — everything already priced is saved, and the run can be resumed");
+  if (p.pausedReason) {
+    parts.push(`paused: ${p.pausedReason}. Nothing was charged for the refused batch — resume the run once that wait has passed`);
+  }
   if (p.abortReason) parts.push(`run aborted: ${p.abortReason}`);
   if (p.quotaRemaining != null) parts.push(`${fmtInt(p.quotaRemaining)} quota remaining`);
   // The no-pricing domains are persisted as prospect rows rather than listed
@@ -451,12 +556,15 @@ interface DirectQueue {
   domains: string[];
   /** Shown in the dialog and stored as the run's `sourceFile`. */
   label: string;
-  /** Already-known domains deliberately NOT sent (unforced refresh/lookup), so the dialog can say so. */
+  /** Domains deliberately NOT sent — already priced, already answered, or rejected — so the dialog can say so. */
   skipped: number;
+  /** A retry carries its source run's DR/Traffic precedence and tags rather than silently switching to another rule. */
+  incomingMetricsWin?: boolean;
+  tags?: string[];
 }
 
 export function LinkMarketplace() {
-  const { filters, setFilter } = useAppState();
+  const { filters, setFilter, registerNavGuard } = useAppState();
   const saved =
     (filters.marketplace as { search?: string; tab?: string; tags?: string[]; untagged?: boolean } | undefined) ?? {};
   const [search, setSearch] = React.useState(saved.search ?? "");
@@ -468,31 +576,28 @@ export function LinkMarketplace() {
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const [addOpen, setAddOpen] = React.useState(false);
-  // One atomic object, not two separate setState calls — a message and its
-  // not-found list must never be settable independently (that's exactly how
-  // one operation's result clobbered another's list in review: message from
+  // Run state lives in the module-level store (see OpState) so it survives this
+  // view unmounting mid-run. The setters keep their old names and shapes, so
+  // every handler below reads exactly as it did.
+  //
+  // `result` is one atomic object, not two separate setState calls — a message
+  // and its not-found list must never be settable independently (that's exactly
+  // how one operation's result clobbered another's list in review: message from
   // op A landing over a stale list from op B). Every write below sets both
-  // fields together, always.
-  // `notFoundLabel`/`matched`/`matchedLabel` ride along on the same atomic
-  // object so the one shared pair of banners below can show the right copy
-  // for whichever operation produced this result — `notFoundLabel` defaults
-  // to the LinkDetective-lookup wording so that call site is untouched;
-  // `matched` is undefined for ops that don't have a positive list to show.
-  const [result, setResult] = React.useState<{
-    msg: string;
-    notFound: string[];
-    notFoundLabel?: string;
-    matched?: string[];
-    matchedLabel?: string;
-  } | null>(null);
-  const [importing, setImporting] = React.useState(false);
-  // Which import is behind the shared `importing` busy flag, purely for
-  // button LABEL text — CSV import and Ahrefs import both gate on
-  // `importing` (see busy below) so the OTHER button also disables during
+  // fields together, always. `notFoundLabel`/`matched`/`matchedLabel` ride along
+  // so the one shared pair of banners below shows the right copy for whichever
+  // operation produced it.
+  //
+  // `activeImport` says which import is behind the shared `importing` busy
+  // flag, purely for button LABEL text — CSV import and Ahrefs import both gate
+  // on `importing` (see busy below) so the OTHER button also disables during
   // either, but reusing that one boolean for both labels made them read
-  // "Importing…" simultaneously with no way to tell which is actually
-  // running. This tracks that without adding a second busy flag.
-  const [activeImport, setActiveImport] = React.useState<"csv" | "ahrefsFiles" | "refDomains" | null>(null);
+  // "Importing…" simultaneously with no way to tell which is actually running.
+  const op = useOpState();
+  const { result, importing, activeImport, progress, stopping, resumable, lastPricing, quota } = op;
+  const setResult = (r: ResultState | null) => setOp({ result: r });
+  const setImporting = (v: boolean) => setOp({ importing: v });
+  const setActiveImport = (v: OpState["activeImport"]) => setOp({ activeImport: v });
   // --- unified ref-domains import ------------------------------------------
   // A dropped file sits here, parsed but UNWRITTEN, until the confirm dialog is
   // accepted. Cancel just clears it; nothing was ever touched.
@@ -506,11 +611,11 @@ export function LinkMarketplace() {
   // that didn't come from a file. Kept separate from `pending` so the dialog can
   // tell them apart.
   const [directQueue, setDirectQueue] = React.useState<DirectQueue | null>(null);
-  const [progress, setProgress] = React.useState<RunProgress | null>(null);
-  const [stopping, setStopping] = React.useState(false);
-  const [resumable, setResumable] = React.useState<ResumableRun | null>(null);
-  const [lastPricing, setLastPricing] = React.useState<PricingPhaseResult | null>(null);
-  const [quota, setQuota] = React.useState<ObservedQuota | null>(() => getObservedQuota());
+  const setProgress = (p: RunProgress | null) => setOp({ progress: p });
+  const setStopping = (v: boolean) => setOp({ stopping: v });
+  const setResumable = (r: ResumableRun | null) => setOp({ resumable: r });
+  const setLastPricing = (p: PricingPhaseResult | null) => setOp({ lastPricing: p });
+  const setQuota = (q: ObservedQuota | null) => setOp({ quota: q });
   const [lookupOpen, setLookupOpen] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
@@ -518,6 +623,9 @@ export function LinkMarketplace() {
   // — off by default so neither one automatically re-spends quota on a
   // domain already in the database, whatever its source.
   const [forceRecheck, setForceRecheck] = React.useState(false);
+  // The rows actually on screen, after the table's own search and column
+  // filters — what "Refresh filtered" means. Null until the table first reports.
+  const [visibleRows, setVisibleRows] = React.useState<LinkVendor[] | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const ahrefsFilesInputRef = React.useRef<HTMLInputElement>(null);
   const refDomainsInputRef = React.useRef<HTMLInputElement>(null);
@@ -525,25 +633,20 @@ export function LinkMarketplace() {
   /**
    * The vendor rows, frozen for the duration of a bulk run.
    *
-   * `useLiveQuery(() => db.linkVendor.toArray())` re-runs on every commit, and a
-   * 25k import commits ~275 times while the table grows 14,643 → ~39,600 rows.
-   * Each re-run is a full ~14MB structured-clone read followed by five O(n)
-   * passes (tag matching, tag counts, untagged count, tab counts, the row set)
-   * and a re-render — minutes of cumulative main-thread work inside a run whose
-   * progress panel is the only thing the user is watching.
+   * A whole-table live query re-runs on every commit, and a 25k import commits
+   * ~275 times while the table grows 14,643 → ~39,600 rows. Each re-run is a full
+   * ~14MB structured-clone read followed by five O(n) passes (tag matching, tag
+   * counts, untagged count, tab counts, the row set) and a re-render — minutes of
+   * cumulative main-thread work inside a run whose progress panel is the only
+   * thing the user is watching. Outside a run it was the same full read for
+   * every single star or reject click; useVendorRows patches just the rows a
+   * write touched instead.
    *
-   * Returning the last snapshot from the querier means Dexie observes NO tables
-   * and therefore re-runs nothing: the cost is skipped, not merely hidden behind
-   * a memo. The table showing pre-run contents for the duration is the honest
-   * reading anyway — the panel above it is what's live — and flipping `importing`
-   * back off re-runs the query and picks everything up.
+   * The table showing pre-run contents during a run is the honest reading — the
+   * panel above it is what's live — and unfreezing picks everything up.
    */
-  const frozenRows = React.useRef<LinkVendor[]>([]);
-  const liveRows = useLiveQuery(() => (importing ? frozenRows.current : db.linkVendor.toArray()), [importing]);
-  const all = liveRows ?? [];
-  React.useEffect(() => {
-    if (!importing && liveRows) frozenRows.current = liveRows;
-  }, [importing, liveRows]);
+  const liveRows = useVendorRows(importing);
+  const all = React.useMemo(() => liveRows ?? [], [liveRows]);
 
   /**
    * Identity of whatever the confirm dialog is currently describing. Stable
@@ -556,9 +659,21 @@ export function LinkMarketplace() {
       ? `${directQueue.kind}:${directQueue.label}:${directQueue.domains.length}`
       : "none";
 
-  // Resolve the sidebar's vendor LIVE — a stale snapshot captured at click
-  // time would freeze it while a live DR/traffic check writes fresh data.
-  const selected = React.useMemo(() => (selectedId ? (all.find((v) => v.id === selectedId) ?? null) : null), [all, selectedId]);
+  // Resolve the sidebar's vendor LIVE, and straight from the database rather
+  // than from `all` — which is frozen for the whole of a run. Resolved from the
+  // frozen set, every sheet edit made mid-run started from the snapshot: add a
+  // tag, add another, and the first was gone; add a contact to a vendor the run
+  // had just priced, and LinkDetective's paid seller contacts were wiped.
+  // `null` means "no such row"; undefined only means the read hasn't landed.
+  const liveSelected = useLiveQuery(
+    async () => (selectedId ? ((await db.linkVendor.get(selectedId)) ?? null) : null),
+    [selectedId],
+  );
+  const selected = React.useMemo(
+    () =>
+      liveSelected !== undefined ? liveSelected : selectedId ? (all.find((v) => v.id === selectedId) ?? null) : null,
+    [liveSelected, all, selectedId],
+  );
 
   React.useEffect(() => {
     // The tag filter persists alongside search/tab. `filters` lives in
@@ -724,9 +839,9 @@ export function LinkMarketplace() {
         bucketUnpricedNeverAsked: [],
         bucketUnpricedAlreadyAsked: [],
         bucketNew: [],
-        // Direct queues (Refresh / Look up domains) are built from vendors the
-        // caller already filtered, and rejected rows aren't in any tab those
-        // paths draw from — so there's nothing to bucket here.
+        // Direct queues come from planVendorRefresh (or a previous run's
+        // failures), which already left rejected vendors out — so there's
+        // nothing to bucket here.
         bucketRejected: [],
         pricingQueue: directQueue.domains,
         metricsDomains: [],
@@ -737,20 +852,23 @@ export function LinkMarketplace() {
         upstreamCalls: Math.ceil(directQueue.domains.length / PRICING_CHUNK_SIZE),
       };
     }
-    if (!pending) return null;
+    // No plan until the vendor rows have actually loaded: classified against
+    // the empty list a first render holds, every row of the file reads as NEW —
+    // priced and rejected vendors included — and Run would price the lot.
+    if (!pending || liveRows === undefined) return null;
     return classifyImport(pending.parsed.rows, all, confirmValues, {
       unusableRows: pending.parsed.unusableRows,
       duplicateRows: pending.parsed.duplicateRows,
       totalRows: pending.parsed.totalRows,
     });
-  }, [pending, directQueue, all, confirmValues]);
+  }, [pending, directQueue, all, liveRows, confirmValues]);
 
   /** On drop: parse and classify only. Nothing is written until the dialog is accepted. */
   async function onRefDomainsFile(file: File) {
     setResult(null);
     setLastPricing(null);
     try {
-      const parsed = parseRefDomainsCsv(await file.text(), file.name);
+      const parsed = parseRefDomainsCsv(await readCsvFile(file), file.name);
       if (parsed.rows.length === 0) {
         setResult({
           msg: `"${file.name}" had no usable domain rows (${parsed.totalRows} row(s) read, ${parsed.unusableRows} unusable). Nothing imported.`,
@@ -778,6 +896,7 @@ export function LinkMarketplace() {
     const filename = pending?.file.name ?? queue?.label ?? "linkdetective";
     const rows = pending?.parsed.rows ?? [];
     const targetDomain = pending?.parsed.targetDomain;
+    const scannedAt = pending?.parsed.scannedAt;
     const tags = confirmValues.tags;
 
     setPending(null);
@@ -790,23 +909,33 @@ export function LinkMarketplace() {
       queue ? { phase: "pricing", chunksDone: 0, chunksTotal: plan.upstreamCalls } : { phase: "metrics", metricsWritten: 0, metricsTotal: rows.length },
     );
     try {
-      // Refresh / Look up have no file and no metrics phase, so they go straight
-      // to the pricing runner — same chunking, same checkpoints, same resume.
-      // A retry still goes through startImport, because a retry of a FILE import
-      // is a continuation of it and must keep its DR/Traffic precedence.
-      if (queue && queue.kind !== "retry") {
-        const pricing = await startVendorRefresh({ label: queue.label, queue: queue.domains, onProgress: setProgress });
+      // Refresh / Look up / a retry have no file and no metrics phase, so they go
+      // straight to the pricing runner — same chunking, same checkpoints, same
+      // resume. A retry carries its source run's DR/Traffic precedence and tags:
+      // it used to go through startImport without them, so retrying a Refresh's
+      // failures quietly switched precedence halfway through the same queue.
+      if (queue) {
+        const pricing = await startVendorRefresh({
+          label: queue.label,
+          queue: queue.domains,
+          onProgress: setProgress,
+          incomingMetricsWin: queue.incomingMetricsWin,
+          tags: queue.tags,
+        });
         setLastPricing(pricing);
         setResult({
           msg:
             describePricing(pricing) +
-            (queue.skipped ? ` ${fmtInt(queue.skipped)} already-known domain(s) were skipped and cost nothing.` : ""),
+            (queue.skipped
+              ? ` ${fmtInt(queue.skipped)} domain(s) already priced, already answered or rejected were left out and cost nothing.`
+              : ""),
           notFound: [],
         });
       } else {
         const res = await startImport({
           filename,
           targetDomain,
+          scannedAt,
           rows,
           plan,
           tags,
@@ -880,9 +1009,13 @@ export function LinkMarketplace() {
    * harmless.
    */
   React.useEffect(() => {
+    // A run this tab is still executing (the view was left and re-entered)
+    // reports its own resting state when it ends; reading it now would find its
+    // live record and call it "active in another tab".
+    if (opState.importing || isPricingRunActiveHere()) return;
     let alive = true;
     void findResumableRun().then((r) => {
-      if (alive) setResumable(r);
+      if (alive) setOp({ resumable: r });
     });
     return () => {
       alive = false;
@@ -890,20 +1023,18 @@ export function LinkMarketplace() {
   }, []);
 
   /**
-   * A run in flight is minutes of spent quota that hasn't finished being
-   * recorded, so closing the tab gets the browser's own confirmation prompt.
-   * (Everything already committed survives regardless — this is about not
-   * losing the REMAINDER by accident.)
+   * Switching views mid-run is safe now — the run carries on and this page picks
+   * it back up (see OpState) — but it is still worth one question, because the
+   * progress panel and its Stop button go out of sight with the page.
    */
   React.useEffect(() => {
     if (!importing) return;
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = "";
-    };
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [importing]);
+    return registerNavGuard(() =>
+      window.confirm(
+        "An import is still running. It keeps going if you leave this page, and its progress (and Stop button) are here when you come back. Leave anyway?",
+      ),
+    );
+  }, [importing, registerNavGuard]);
 
   /**
    * Price-sheet import. Takes File[] rather than the input event so the
@@ -1004,20 +1135,30 @@ export function LinkMarketplace() {
     setResult(null);
     setLastPricing(null);
     try {
-      const { queue, skipped, requested } = await planVendorRefresh(domains, { force: forceRecheck });
+      const { queue, skipped, requested, rejected, notDomains } = await planVendorRefresh(domains, {
+        force: forceRecheck,
+      });
+      // What was pasted but isn't a domain is said out loud, not silently
+      // dropped — and never sent (each one used to be billed and saved as a row).
+      const junk = notDomains.length
+        ? { notFound: notDomains, notFoundLabel: "weren't domain-shaped and were left out — nothing was sent for them" }
+        : { notFound: [] };
       if (requested === 0) {
-        setResult({ msg: "No domain-shaped values in that list — nothing to look up.", notFound: [] });
+        setResult({ msg: "No domain-shaped values in that list — nothing to look up.", ...junk });
         return;
       }
       if (queue.length === 0) {
         // Says so rather than opening a dialog that costs nothing: an unforced
-        // run over entirely already-known domains genuinely has nothing to do.
+        // run over entirely already-answered domains genuinely has nothing to do.
         setResult({
-          msg: `Nothing to check — all ${fmtInt(skipped)} domain(s) are already in the marketplace. Tick "Force re-check" to ask LinkDetective about them again.`,
-          notFound: [],
+          msg:
+            `Nothing to check — all ${fmtInt(skipped)} domain(s) are already priced, already answered by LinkDetective, or rejected.` +
+            (skipped > rejected ? ` Tick "Force re-check" to ask LinkDetective about the priced and answered ones again.` : ""),
+          ...junk,
         });
         return;
       }
+      if (notDomains.length) setResult({ msg: "", ...junk });
       setPending(null);
       setConfirmValues({ tags: [], skipPricing: false, includeAlreadyAsked: false });
       setDirectQueue({ kind, domains: queue, label, skipped });
@@ -1027,20 +1168,23 @@ export function LinkMarketplace() {
   }
 
   /**
-   * Refreshes whatever the status filter currently shows — filtering to
-   * "Available" first, say, lets the agency control how much LinkDetective
-   * quota one refresh spends. Without forceRecheck, this only actually
-   * calls the API for domains never checked before at all (everything else
-   * shown is already-known and gets skipped).
+   * Refreshes exactly what the table currently shows — tab, tag filter, search
+   * box and column filters all applied — so narrowing the view first is how
+   * the agency controls how much LinkDetective quota one refresh spends. It
+   * used to send the whole tab whatever the search box said, while its label
+   * promised "filtered". Without forceRecheck it only calls the API for vendors
+   * LinkDetective has never been asked about; priced, already-answered and
+   * rejected ones are skipped.
    */
   async function onRefreshFromLinkDetective() {
-    if (data.length === 0) return;
+    const shown = visibleRows ?? data;
+    if (shown.length === 0) return;
     setRefreshing(true);
     try {
       await openLiveLookupConfirm(
         "refresh",
-        data.map((v) => v.domain),
-        `Refresh from LinkDetective${tab !== "all" ? ` (${tab})` : ""}`,
+        shown.map((v) => v.domain),
+        `Refresh from LinkDetective${tab !== "all" ? ` (${tab})` : ""}${shown.length < data.length ? " — filtered" : ""}`,
       );
     } finally {
       setRefreshing(false);
@@ -1145,15 +1289,17 @@ export function LinkMarketplace() {
           <Button
             variant="outline"
             onClick={() => void onRefreshFromLinkDetective()}
-            disabled={busy || data.length === 0}
+            disabled={busy || (visibleRows ?? data).length === 0}
             title={
               forceRecheck
-                ? "Re-check every vendor shown below against LinkDetective, spending quota even on ones already known"
-                : "Check only vendors shown below never looked up before — already-known ones are skipped to save quota"
+                ? "Re-check every vendor shown below against LinkDetective (search and filters applied), spending quota even on ones already priced or answered. Rejected vendors are never re-priced."
+                : "Check the vendors shown below (search and filters applied) that LinkDetective has never been asked about — priced, already-answered and rejected ones are skipped to save quota"
             }
           >
             {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-            {refreshing ? "Refreshing…" : `Refresh${tab !== "all" ? " filtered" : ""} from LinkDetective`}
+            {refreshing
+              ? "Refreshing…"
+              : `Refresh${tab !== "all" || (visibleRows != null && visibleRows.length < data.length) ? " filtered" : ""} from LinkDetective`}
           </Button>
           <Button onClick={() => setAddOpen(true)}>
             <Plus className="h-4 w-4" /> Add vendor
@@ -1168,7 +1314,7 @@ export function LinkMarketplace() {
           onChange={(e) => setForceRecheck(e.target.checked)}
           className="h-3.5 w-3.5 rounded border-input"
         />
-        Force re-check — also spend quota on domains already in the marketplace
+        Force re-check — also spend quota on domains already priced or already answered
       </label>
 
       {/* Progress, resume offer, and failure report all live in the existing
@@ -1223,6 +1369,8 @@ export function LinkMarketplace() {
                     domains: lastPricing.failedDomains,
                     label: `retry-${new Date().toISOString().slice(0, 10)}`,
                     skipped: 0,
+                    incomingMetricsWin: lastPricing.incomingMetricsWin,
+                    tags: lastPricing.tags,
                   });
                 }
               : undefined
@@ -1295,6 +1443,7 @@ export function LinkMarketplace() {
             setSelectedId(v.id);
             setSheetOpen(true);
           }}
+          onVisibleRowsChange={setVisibleRows}
         />
       </div>
 

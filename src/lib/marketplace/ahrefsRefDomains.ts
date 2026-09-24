@@ -26,26 +26,76 @@ import Papa from "papaparse";
 import type { LinkVendor } from "@/lib/marketplace/types";
 import { vendorIsRejected, vendorNeedsData, vendorPriceCheckedBefore } from "@/lib/marketplace/types";
 import { extractDomainFromFilename, extractScanTimestampFromFilename } from "@/lib/marketplace/backlinkScanLog";
+import { metricsHost } from "@/lib/metricsCache";
 
 /**
- * The canonical bare-domain fold for the marketplace: lowercase, no scheme, no
- * `www.`, no path. Every writer of `vendor.domain` has always applied some
- * version of this (0 of 14,643 live rows carry a `www.` prefix); this is the
- * one copy the import path uses, so a domain from a CSV, a filename, and a
- * LinkDetective response all reduce to the same key.
+ * The canonical bare-domain fold for the marketplace — and it is, literally, the
+ * metrics cache key: lowercase, no scheme, no `www.`, no path, and also no port,
+ * userinfo, query or trailing dot, returning "" for anything that isn't
+ * host-shaped at all.
+ *
+ * It used to be its own shorter fold, which kept "example.com:443",
+ * "example.com?ref=1" and "example.com." as three different vendor keys that
+ * the cache (metricsHost) all read as example.com. A vendor, a queued lookup
+ * and a paid Ahrefs check could then disagree about which domain they were
+ * about. One function cannot disagree with itself.
  */
 export function normalizeVendorDomain(raw: string | undefined): string {
-  if (!raw) return "";
-  return raw
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\//, "")
-    .replace(/^www\./, "")
-    .replace(/\/.*$/, "");
+  return metricsHost(raw);
 }
 
-/** Cheap shape check — enough to reject a row whose "domain" is a note, a URL fragment, or an Ahrefs total. */
-const DOMAIN_SHAPE_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+/**
+ * Whether a folded value can be a vendor domain at all: host-shaped (the fold
+ * already returns "" otherwise) AND ending in a label that contains a letter.
+ * Every real TLD does, punycode and Unicode ones included; "1.2", "45.5" and IP
+ * addresses don't, and those are exactly what a pasted spreadsheet column is
+ * full of. Unicode letters on purpose — the ASCII-only check this replaces
+ * dropped the directory's IDN vendors (амикс.рф, bañonysanchez.com) out of every
+ * import as "unusable".
+ */
+export function isVendorDomain(d: string): boolean {
+  return d !== "" && /\p{L}/u.test(d.slice(d.lastIndexOf(".") + 1));
+}
+
+/**
+ * The ASCII (punycode) form of a host, for the wire. vendor.domain keeps IDNs in
+ * Unicode, but a provider is only guaranteed to understand the ASCII form — and
+ * one it rejects fails the whole 100-domain batch it sits in. Hosts that are
+ * already ASCII come back unchanged.
+ */
+export function toAsciiHost(d: string): string {
+  try {
+    return new URL(`http://${d}`).hostname || d;
+  } catch {
+    return d;
+  }
+}
+
+/**
+ * Decode an exported file's bytes by what they ARE, not by assuming UTF-8.
+ *
+ * File.text() always decodes UTF-8, and Ahrefs' "UTF-16 (for Excel)" export is
+ * UTF-16LE with a byte-order mark and tab-separated — so every such file read as
+ * NUL-riddled garbage and was rejected with "no Domain column", which is a lie
+ * about a perfectly good export. The BOM says which encoding it is; a BOM-less
+ * UTF-16 file shows itself as a NUL after every ASCII character. Papa detects
+ * the tab delimiter on its own once the text is right.
+ */
+export function decodeCsvBytes(bytes: Uint8Array): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
+  const n = Math.min(bytes.length, 200);
+  let oddNuls = 0;
+  for (let i = 1; i < n; i += 2) if (bytes[i] === 0) oddNuls += 1;
+  if (n >= 8 && oddNuls >= (n / 2) * 0.8) return new TextDecoder("utf-16le").decode(bytes);
+  // TextDecoder strips a UTF-8 BOM itself, exactly as File.text() did.
+  return new TextDecoder("utf-8").decode(bytes);
+}
+
+/** A dropped/picked export as text, whichever of UTF-8 or UTF-16 it was saved in. */
+export async function readCsvFile(file: Blob): Promise<string> {
+  return decodeCsvBytes(new Uint8Array(await file.arrayBuffer()));
+}
 
 export interface RefDomainRow {
   domain: string;
@@ -124,7 +174,7 @@ export function parseRefDomainsCsv(csvText: string, filename: string): ParsedRef
 
   for (const raw of parsed.data) {
     const domain = normalizeVendorDomain(raw[domainCol]);
-    if (!domain || !DOMAIN_SHAPE_RE.test(domain)) {
+    if (!isVendorDomain(domain)) {
       unusableRows += 1;
       continue;
     }

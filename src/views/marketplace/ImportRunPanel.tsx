@@ -205,7 +205,14 @@ export function ResumeRunBanner({
   busy: boolean;
 }) {
   const { run, remaining, liveElsewhere } = resumable;
-  const done = run.cursor;
+  // What LinkDetective actually answered — not the cursor, which also moves past
+  // batches that failed without ever reaching the API (a rate-limited stretch
+  // could put thousands of never-sent domains behind it).
+  const answered = run.deliveredCount ?? run.pricedCount + run.noPricingCount;
+  // A batch that was on the wire when the tab closed: resuming won't re-send it
+  // (it may already have been charged), so it isn't part of the spend offered.
+  const lost = run.inFlight && run.inFlight.from === run.cursor ? run.inFlight : undefined;
+  const toSpend = Math.max(0, remaining - (lost ? lost.to - lost.from : 0));
   const [confirmingDiscard, setConfirmingDiscard] = React.useState(false);
 
   // A fresh banner (different run) starts un-armed.
@@ -222,10 +229,18 @@ export function ResumeRunBanner({
             <span className="tabular-nums">{fmtInt(run.pricingQueue.length)}</span> domains left.
           </div>
           <div className="mt-0.5">
-            {fmtInt(done)} already sent — <span className="tabular-nums">{fmtInt(run.pricedCount)}</span> priced,{" "}
-            <span className="tabular-nums">{fmtInt(run.noPricingCount)}</span> with no pricing, all saved.
+            {fmtInt(answered)} answered by LinkDetective — <span className="tabular-nums">{fmtInt(run.pricedCount)}</span>{" "}
+            priced, <span className="tabular-nums">{fmtInt(run.noPricingCount)}</span> with no pricing, all saved.
+            {run.failed.length > 0 && <> {fmtInt(run.failed.length)} batch(es) failed and can be retried after.</>}
             {run.tags.length > 0 && <> Tags: {run.tags.join(", ")}.</>}
           </div>
+          {lost && (
+            <div className="mt-1">
+              The batch of {fmtInt(lost.domains.length)} domain(s) being sent when the tab closed may already have been
+              answered and charged, so resuming won't re-send it — it will be listed as a failed batch you can retry
+              deliberately.
+            </div>
+          )}
           {liveElsewhere ? (
             <div className="mt-1 font-medium">
               This run looks ACTIVE in another tab (it checked in seconds ago). Resuming here would send every remaining
@@ -234,8 +249,9 @@ export function ResumeRunBanner({
             </div>
           ) : (
             <div className="mt-1">
-              Resuming spends <span className="font-medium tabular-nums">{fmtInt(remaining)}</span> quota and re-sends
-              nothing already sent. Discarding keeps every row already written and just forgets the queue.
+              Resuming spends at most <span className="font-medium tabular-nums">{fmtInt(toSpend)}</span> quota and
+              re-sends nothing already sent — domains another run has answered since are skipped for free. Discarding
+              keeps every row already written and just forgets the queue.
             </div>
           )}
           <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -246,7 +262,7 @@ export function ResumeRunBanner({
               disabled={busy || liveElsewhere}
               onClick={onResume}
             >
-              <Play className="h-3.5 w-3.5" /> Resume — spend {fmtInt(remaining)} quota
+              <Play className="h-3.5 w-3.5" /> Resume — spend up to {fmtInt(toSpend)} quota
             </Button>
             {/* Two-step, and disabled alongside Resume in the liveElsewhere
                 state. The queue is the ONLY record of which domains remain — the

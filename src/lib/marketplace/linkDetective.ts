@@ -77,8 +77,30 @@ export function requireLinkDetectiveKey(): string {
   return key;
 }
 
-function sameContact(a: VendorContact, b: VendorContact): boolean {
-  return (!!a.email && a.email === b.email) || (!!a.url && a.url === b.url);
+const foldKey = (s: string | null | undefined): string => (s ?? "").trim().toLowerCase();
+const foldUrl = (u: string | null | undefined): string =>
+  foldKey(u).replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/+$/, "");
+
+/**
+ * Whether two contacts are the same seller.
+ *
+ * Email and website are compared FOLDED — "John@Seller.com" and
+ * "john@seller.com" are one inbox — and when either side has neither, the name
+ * is all the identity there is. LinkDetective does return sellers with no email
+ * and no website, and matching on those two fields alone meant every refresh,
+ * retry or re-import appended the same name-only seller again: three lookups of
+ * two sellers left five contacts on the row. Exported so the price-sheet
+ * importer judges duplicates by the same rule.
+ */
+export function sameContact(a: VendorContact, b: VendorContact): boolean {
+  const ae = foldKey(a.email);
+  const be = foldKey(b.email);
+  if (ae && ae === be) return true;
+  const au = foldUrl(a.url);
+  const bu = foldUrl(b.url);
+  if (au && au === bu) return true;
+  if ((!ae && !au) || (!be && !bu)) return foldKey(a.label) !== "" && foldKey(a.label) === foldKey(b.label);
+  return false;
 }
 
 function contactFromSeller(seller: LinkDetectiveSeller): VendorContact {
@@ -95,9 +117,10 @@ function contactFromSeller(seller: LinkDetectiveSeller): VendorContact {
 
 /**
  * Merge LinkDetective's sellers into a vendor's existing contact list —
- * refreshes badge/label/email on a match (by email or url), appends anything
- * new, and never drops a manually-added contact LinkDetective doesn't know
- * about (e.g. a direct relationship the agency has outside the marketplace).
+ * refreshes badge/label/email on a match (see sameContact for what matches),
+ * appends anything new, and never drops a manually-added contact LinkDetective
+ * doesn't know about (e.g. a direct relationship the agency has outside the
+ * marketplace).
  */
 export function mergeSellerContacts(
   existing: VendorContact[],
@@ -109,7 +132,23 @@ export function mergeSellerContacts(
     const incoming = contactFromSeller(raw);
     const i = merged.findIndex((c) => sameContact(c, incoming));
     if (i === -1) merged.push(incoming);
-    else merged[i] = { ...incoming, id: merged[i].id };
+    else {
+      const cur = merged[i];
+      merged[i] = {
+        ...cur,
+        // Identity only ever GAINS a value. Now that a name-only seller matches
+        // the contact on file, a response that withholds the email must not
+        // erase the one already recorded for them.
+        label: incoming.label ?? cur.label,
+        email: incoming.email ?? cur.email,
+        url: incoming.url ?? cur.url,
+        // LinkDetective's own signals are taken as sent: a badge it has stopped
+        // giving is news, not a gap to fill from the old answer.
+        badge: incoming.badge,
+        badgeReason: incoming.badgeReason,
+        priceUpdatedAt: incoming.priceUpdatedAt,
+      };
+    }
   }
   return merged;
 }

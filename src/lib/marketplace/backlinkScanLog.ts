@@ -14,6 +14,7 @@
 // ---------------------------------------------------------------------------
 
 import { db } from "@/lib/db";
+import { canonicalHost } from "@/lib/metricsCache";
 
 const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,24}$/;
 
@@ -80,7 +81,9 @@ export interface AhrefsScanLogResult {
 
 export async function logBacklinkScansFromFilenames(filenames: string[]): Promise<AhrefsScanLogResult> {
   const rows = await db.linkVendor.toArray();
-  const byDomain = new Map(rows.map((v) => [v.domain, v] as const));
+  // Canonical keys: a filename names a domain in ASCII, and the IDN vendors
+  // stored before hosts were punycoded carry the Unicode spelling.
+  const byDomain = new Map(rows.map((v) => [canonicalHost(v.domain), v] as const));
 
   let updated = 0;
   const matchedDomains: string[] = [];

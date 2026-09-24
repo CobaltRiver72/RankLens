@@ -35,7 +35,13 @@
 
 import { db } from "@/lib/db";
 import { companionPost } from "@/lib/backlinks/companionClient";
-import { requireApiKey, pollDomainJob, PartialJobError, type ProgressFn } from "@/lib/backlinks/domainMetrics";
+import {
+  requireApiKey,
+  pollDomainJob,
+  PartialJobError,
+  reconcilePendingDomainJobs,
+  type ProgressFn,
+} from "@/lib/backlinks/domainMetrics";
 import type { DomainJobResult } from "@/lib/backlinks/domainMetrics";
 import { domainKeys } from "@/lib/backlinks/canonical";
 import {
@@ -129,6 +135,17 @@ export async function vendorMetricFreshness(vendor: Pick<LinkVendor, "id" | "dom
   return { host, dr: read(dr), traffic: read(traffic) };
 }
 
+/**
+ * Checks in flight in this tab, by exact host and kind.
+ *
+ * The sheet's busy flag lives in a component that unmounts when the sheet
+ * closes, so closing and reopening it mid-check showed an enabled "Check (10
+ * units)" — no result was written yet — and a second click bought the same
+ * number again. A second request for a host already being checked now joins the
+ * one call instead of making another.
+ */
+const inFlight = new Map<string, Promise<VendorMetricCheck>>();
+
 async function runVendorCheck(
   vendor: LinkVendor,
   kind: MetricKind,
@@ -137,6 +154,38 @@ async function runVendorCheck(
 ): Promise<VendorMetricCheck> {
   const host = metricsHost(vendor.domain);
   if (!host) throw new Error(`"${vendor.domain}" doesn't reduce to a usable host — nothing to check.`);
+  const key = cacheKey(host, kind);
+  const running = inFlight.get(key);
+  if (running) {
+    const res = await running;
+    // Joined, not bought: the call already on its way answers this click too.
+    return res.outcome === "live" ? { ...res, outcome: "cache", unitsSaved: res.unitsSpent, unitsSpent: 0 } : res;
+  }
+  const once = checkOnce(vendor, host, kind, onProgress, force);
+  inFlight.set(key, once);
+  try {
+    return await once;
+  } finally {
+    inFlight.delete(key);
+  }
+}
+
+async function checkOnce(
+  vendor: LinkVendor,
+  host: string,
+  kind: MetricKind,
+  onProgress: ProgressFn | undefined,
+  force: boolean,
+): Promise<VendorMetricCheck> {
+  // A Backlinks sweep that is buying this host right now (or was interrupted
+  // with its answer still on the companion) is checked first: whatever it paid
+  // for gets banked, and a host it is still buying is not bought twice.
+  const pending = await reconcilePendingDomainJobs(kind);
+  if (pending.inFlight.has(host)) {
+    throw new Error(
+      "A running Backlinks check is buying this domain's number right now — it will appear here when that lands. Nothing was spent.",
+    );
+  }
 
   // --- the gate: never spend for something already bought -------------------
   if (!force) {

@@ -14,6 +14,8 @@ import {
   isLiveFresh,
   liveVendorMetricPatch,
   metricsHost,
+  canonicalHost,
+  hostAliases,
   planImportAppends,
   type MetricWrite,
 } from "@/lib/metricsCache";
@@ -275,24 +277,37 @@ if (!fs.existsSync(vaultPath)) {
     ...entities.map((e) => String(e.displayHost ?? e.domainKey ?? "")),
     ...vendors.map((v) => String(v.domain ?? "")),
   ];
-  const mismatches = inputs.filter((s) => metricsHost(s) !== "" && metricsHost(s) !== domainKeys(s).displayHost);
-  eq(mismatches.length, 0, `metricsHost() === domainKeys().displayHost across all ${inputs.length} real hosts (454 entities + 25,688 vendors)`);
+  // Keys are punycode (ASCII) on both sides now; displayHost keeps the text as
+  // given, so an IDN is compared through canonicalHost.
+  const mismatches = inputs.filter(
+    (s) => metricsHost(s) !== "" && metricsHost(s) !== canonicalHost(domainKeys(s).displayHost),
+  );
+  eq(mismatches.length, 0, `metricsHost() === canonicalHost(displayHost) across all ${inputs.length} real hosts`);
 
   // applyLiveMetricToVendors matches vendors with an EQUALITY read on the
-  // indexed `domain` field. That is only an exact-host match if every stored
-  // domain is already in metricsHost form — including the six Unicode IDNs.
-  const notNormalized = vendors.filter((v) => metricsHost(String(v.domain ?? "")) !== String(v.domain ?? ""));
+  // indexed `domain` field, asking for every stored spelling of the key. So a
+  // stored domain is reachable when it is the key itself or one of its aliases
+  // — the six Unicode IDNs are stored in Unicode and must stay reachable
+  // without being rewritten.
+  const unreachable = vendors.filter((v) => {
+    const d = String(v.domain ?? "");
+    const k = metricsHost(d);
+    return !k || !hostAliases(k).includes(d);
+  });
   eq(
-    notNormalized.map((v) => v.domain),
+    unreachable.map((v) => v.domain),
     ["domain"],
-    "every stored vendor.domain is already exact metricsHost form, except the one junk row literally called \"domain\" (correctly refused a cache key)",
+    "every stored vendor.domain is reachable by its key, except the one junk row literally called \"domain\" (correctly refused a cache key)",
   );
   const idns = vendors.filter((v) => /[^\x20-\x7e]/.test(String(v.domain ?? "")));
   eq(idns.length, 6, "the directory holds 6 Unicode IDN vendors");
   eq(
-    idns.filter((v) => metricsHost(String(v.domain)) === String(v.domain)).length,
+    idns.filter((v) => {
+      const k = metricsHost(String(v.domain));
+      return /^[\x21-\x7e]+$/.test(k) && hostAliases(k).includes(String(v.domain));
+    }).length,
     6,
-    "…and all 6 get a working cache key (an ASCII-only host test silently dropped them)",
+    "…and all 6 get an ASCII cache key whose aliases include their stored Unicode spelling",
   );
 
   // The overlap the shared cache actually buys, by the new exact-host key.

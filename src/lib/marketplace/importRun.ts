@@ -47,6 +47,7 @@ import type {
   MarketplaceImportRun,
   MarketplaceImportRunFailure,
 } from "@/lib/marketplace/types";
+import { vendorIsRejected, vendorNeedsData, vendorPriceCheckedBefore } from "@/lib/marketplace/types";
 import { suspendSync, flushSync } from "@/lib/vault";
 import { mergeTags, normalizeTags } from "@/lib/marketplace/tags";
 import {
@@ -64,6 +65,7 @@ import {
 import {
   PRICING_CHUNK_SIZE,
   CHUNK_PACING_MS,
+  RATE_LIMITED_CHUNK_SPACING_MS,
   sleep,
   sendChunkWithRetry,
   isCancelRequested,
@@ -74,13 +76,16 @@ import { logBacklinkScansFromFilenames } from "@/lib/marketplace/backlinkScanLog
 import { domainKeys } from "@/lib/backlinks/canonical";
 import {
   appendMetricResults,
+  canonicalHost,
+  forBacklinkHosts,
   indexMetricRows,
   metricsHost,
   planImportAppends,
+  vendorRowsByHost,
   type MetricWrite,
 } from "@/lib/metricsCache";
 import type { ImportPlan, RefDomainRow } from "@/lib/marketplace/ahrefsRefDomains";
-import { normalizeVendorDomain } from "@/lib/marketplace/ahrefsRefDomains";
+import { isVendorDomain, normalizeVendorDomain, toAsciiHost } from "@/lib/marketplace/ahrefsRefDomains";
 
 export { PRICING_CHUNK_SIZE, requestCancel, clearCancel, isCancelRequested };
 
@@ -184,6 +189,17 @@ export interface PricingPhaseResult {
   cancelled: boolean;
   /** Set when a fatal condition (bad token, no API plan) ended the run early — every remaining chunk would have failed identically. */
   abortReason?: string;
+  /**
+   * Set when the run stopped itself to wait out a rate limit or a Retry-After
+   * longer than any backoff may sleep. Nothing was charged for the refused
+   * batch and the cursor was not advanced: resuming later picks up exactly there.
+   */
+  pausedReason?: string;
+  /** Domains dropped unsent because another run answered them (or they were rejected) after this one was approved. Cost nothing. */
+  skippedAlreadyAnswered: number;
+  /** The run's DR/Traffic precedence and tags, so a retry of its failures can carry them rather than silently switching. */
+  incomingMetricsWin: boolean;
+  tags: string[];
   quotaRemaining?: number;
   chunkMsSamples: number[];
 }
@@ -208,6 +224,8 @@ async function runMetricsPhase(
   rows: readonly RefDomainRow[],
   tags: readonly string[],
   sourceFile: string,
+  /** When the export was RUN (its filename's date), falling back to now — the date its numbers are true as of. */
+  observedAt: number,
   onProgress?: ProgressFn,
 ): Promise<{ rowsCreated: number; rowsUpdated: number; metricRowsLogged: number }> {
   const cleanTags = normalizeTags(tags);
@@ -223,13 +241,9 @@ async function runMetricsPhase(
     // Read + write inside ONE transaction, so nothing can insert a row for one
     // of these domains between the read and the write and leave two.
     await db.transaction("rw", db.linkVendor, async () => {
-      const existing = await db.linkVendor.where("domain").anyOf(domains).toArray();
-      const byDomain = new Map<string, LinkVendor[]>();
-      for (const v of existing) {
-        const list = byDomain.get(v.domain);
-        if (list) list.push(v);
-        else byDomain.set(v.domain, [v]);
-      }
+      // Both spellings of an IDN, filed canonically — or a punycode row in the
+      // file would miss its Unicode-stored vendor and get a twin beside it.
+      const byDomain = await vendorRowsByHost(domains);
 
       const toPut: LinkVendor[] = [];
       for (const r of batch) {
@@ -238,14 +252,18 @@ async function runMetricsPhase(
           // anyOf returns ALL rows for a domain, so even a pre-existing
           // duplicate pair (0 today) gets merged rather than joined by a third.
           for (const v of matches) {
+            // This CSV is the user's own DATED Ahrefs export, so it wins over
+            // whatever was on file — but only if it is at least as new as the
+            // numbers it would replace. Winning unconditionally meant dropping a
+            // January export after a September one rolled every shared vendor
+            // back to January. An older file still fills a gap.
+            const newer = v.importMetricsAt == null || observedAt >= v.importMetricsAt;
+            const supplies = r.dr !== undefined || r.organicTraffic !== undefined;
             toPut.push({
               ...v,
-              // This CSV is the user's own dated Ahrefs export, so it WINS over
-              // whatever was on file — the opposite precedence to the
-              // LinkDetective refresh path, deliberately, because there the
-              // incoming DR is of unknown recency and here it isn't.
-              importDomainRating: r.dr ?? v.importDomainRating,
-              importTraffic: r.organicTraffic ?? v.importTraffic,
+              importDomainRating: newer ? (r.dr ?? v.importDomainRating) : (v.importDomainRating ?? r.dr),
+              importTraffic: newer ? (r.organicTraffic ?? v.importTraffic) : (v.importTraffic ?? r.organicTraffic),
+              importMetricsAt: newer && supplies ? observedAt : v.importMetricsAt,
               tags: mergeTags(v.tags, cleanTags),
               updatedAt: now,
             });
@@ -257,6 +275,7 @@ async function runMetricsPhase(
             domain: r.domain,
             importDomainRating: r.dr,
             importTraffic: r.organicTraffic,
+            importMetricsAt: r.dr !== undefined || r.organicTraffic !== undefined ? observedAt : undefined,
             tags: cleanTags.length ? cleanTags : undefined,
             contacts: [],
             status: "available",
@@ -279,8 +298,10 @@ async function runMetricsPhase(
     // throw: the vendor rows are the load-bearing write and a cache mirror must
     // never be able to roll them back or abort the import before phase 2. A
     // failure here costs an out-of-date mirror; a failure inside the transaction
-    // would cost the batch.
-    metricRowsLogged += await mirrorImportedMetrics(batch, sourceFile, now);
+    // would cost the batch. Dated as of the export, not as of today: the cache
+    // is newest-wins, and a months-old file stamped "now" outranked a live
+    // Ahrefs check from last week.
+    metricRowsLogged += await mirrorImportedMetrics(batch, sourceFile, observedAt);
 
     onProgress?.({
       phase: "metrics",
@@ -338,9 +359,13 @@ async function mirrorImportedMetrics(
   }
   if (writes.length === 0) return 0;
   try {
-    const hosts = [...new Set(writes.map((w) => w.host))];
+    // Only hosts the Backlinks module can actually show — see forBacklinkHosts
+    // for the 50,000-rows-per-import this used to cost.
+    const wanted = await forBacklinkHosts(writes);
+    if (wanted.length === 0) return 0;
+    const hosts = [...new Set(wanted.map((w) => w.host))];
     const existing = indexMetricRows(await db.domainMetricsResult.where("host").anyOf(hosts).toArray());
-    return await appendMetricResults(planImportAppends(writes, existing));
+    return await appendMetricResults(planImportAppends(wanted, existing));
   } catch (e) {
     console.warn("[importRun] metrics-cache mirror skipped for this batch:", e instanceof Error ? e.message : e);
     return 0;
@@ -376,6 +401,10 @@ function applyResult(
     // toolbar Refresh is a request for LinkDetective's current answer.
     importDomainRating: incomingMetricsWin ? (r.dr ?? v.importDomainRating) : (v.importDomainRating ?? r.dr),
     importTraffic: incomingMetricsWin ? (r.organicTraffic ?? v.importTraffic) : (v.importTraffic ?? r.organicTraffic),
+    // A refresh's answer is as of now, so a file dated before it can't later
+    // roll it back. A gap-fill leaves the stamp to the file that set the rest.
+    importMetricsAt:
+      incomingMetricsWin && (r.dr != null || r.organicTraffic != null) ? now : v.importMetricsAt,
     contacts,
     lastLinkDetectiveCheckAt: now,
     updatedAt: now,
@@ -388,13 +417,18 @@ async function runPricingPhase(run: MarketplaceImportRun, onProgress?: ProgressF
   const chunksTotal = Math.ceil(queue.length / PRICING_CHUNK_SIZE);
   let lastVaultFlush = Date.now();
   let abortReason: string | undefined;
+  let pausedReason: string | undefined;
   let cancelled = false;
+  // 0 until something refuses us for rate limiting; then chunk STARTS are
+  // spaced to fit under the limit — see RATE_LIMITED_CHUNK_SPACING_MS.
+  let spacingMs = 0;
 
   // Local mirror of the persisted counters, so the loop doesn't re-read the run.
   let cursor = run.cursor;
   let priced = run.pricedCount;
   let noPricing = run.noPricingCount;
   let delivered = run.deliveredCount ?? 0;
+  let skipped = run.skippedCount ?? 0;
   const failed = run.failed.slice();
   const samples = run.chunkMsSamples.slice();
   let quotaLatest = run.quotaLatest ?? null;
@@ -414,26 +448,36 @@ async function runPricingPhase(run: MarketplaceImportRun, onProgress?: ProgressF
       noPricing,
       failedChunks: failed.length,
       elapsedMs: Date.now() - startedAt,
-      etaMs: p50 != null ? remainingChunks * (p50 + CHUNK_PACING_MS) : undefined,
+      etaMs: p50 != null ? remainingChunks * Math.max(p50 + CHUNK_PACING_MS, spacingMs) : undefined,
       p50ChunkMs: p50,
       p95ChunkMs: percentile(samples, 95),
       retrying,
     });
   };
 
-  /** The persisted checkpoint, from whatever the locals currently say. One shape, four call sites. */
-  const checkpoint = (at: number): MarketplaceImportRun => ({
+  /**
+   * The persisted checkpoint, from whatever the locals currently say. One shape,
+   * every call site. `inFlight` is passed ONLY while a request is on the wire, so
+   * every other checkpoint — the commit above all — clears it.
+   */
+  const checkpoint = (at: number, inFlight?: MarketplaceImportRun["inFlight"]): MarketplaceImportRun => ({
     ...run,
     cursor,
     pricedCount: priced,
     noPricingCount: noPricing,
     deliveredCount: delivered,
+    skippedCount: skipped,
     failed,
     chunkMsSamples: samples,
     quotaLatest,
     heartbeatAt: at,
     updatedAt: at,
+    inFlight,
   });
+
+  /** Pause between chunks: the fixed politeness gap, or whatever keeps chunk starts `spacingMs` apart. */
+  const pace = (chunkStartedAt: number) =>
+    sleep(Math.max(CHUNK_PACING_MS, spacingMs - (Date.now() - chunkStartedAt)));
 
   emit();
 
@@ -457,10 +501,37 @@ async function runPricingPhase(run: MarketplaceImportRun, onProgress?: ProgressF
     }
     const from = cursor;
     const to = Math.min(cursor + PRICING_CHUNK_SIZE, queue.length);
-    const chunk = queue.slice(from, to);
+    // Canonical form, so a queue stored before hosts were punycoded (a resumed
+    // run) matches the rows and answers the same way a new one does.
+    const chunk = queue.slice(from, to).map(canonicalHost);
     const chunkIndex = Math.floor(from / PRICING_CHUNK_SIZE) + 1;
+    const chunkStartedAt = Date.now();
 
-    const outcome = await sendChunkWithRetry(chunk, async (info) => {
+    // Drop what no longer needs asking before paying to ask it: domains another
+    // run answered after this one was approved (a second tab, a second file
+    // with overlapping domains) and vendors rejected since. The queue itself is
+    // still never recomputed — this can only ever SHRINK what is sent, so the
+    // spend stays at or below the figure the user approved.
+    const skip = await answeredSince(chunk, run.createdAt);
+    const wire = skip.size ? chunk.filter((d) => !skip.has(d)) : chunk;
+    if (wire.length < chunk.length) skipped += chunk.length - wire.length;
+    if (wire.length === 0) {
+      cursor = to;
+      await db.marketplaceImportRun.put(checkpoint(Date.now()));
+      emit();
+      continue;
+    }
+
+    // Recorded BEFORE the request goes out. If this tab dies with the call on
+    // the wire, the record says so, and resumePricingRun reports that batch as
+    // "may already have been charged" instead of quietly buying it again.
+    const inFlight = { from, to, domains: wire, sentAt: Date.now() };
+    await db.marketplaceImportRun.put(checkpoint(Date.now(), inFlight));
+
+    // Sent in ASCII (punycode) form: vendor.domain keeps IDNs in Unicode, but a
+    // provider that rejects one would fail the whole batch it sits in.
+    const outcome = await sendChunkWithRetry(wire.map(toAsciiHost), async (info) => {
+      if (info.rateLimited) spacingMs = RATE_LIMITED_CHUNK_SPACING_MS;
       emit({ chunkIndex, attempt: info.attempt, maxAttempts: info.maxAttempts, waitMs: info.waitMs, reason: info.reason });
       // Heartbeat DURING the retry cycle, not just at chunk boundaries.
       //
@@ -475,17 +546,32 @@ async function runPricingPhase(run: MarketplaceImportRun, onProgress?: ProgressF
       // during a backoff, and it's a full put() from the same checkpoint() the
       // loop uses — never a read-modify-write that could revert a committed
       // cursor. Awaited so it can't land after the next chunk's checkpoint.
-      await db.marketplaceImportRun.put(checkpoint(Date.now()));
+      await db.marketplaceImportRun.put(checkpoint(Date.now(), inFlight));
     });
 
     if (outcome.kind === "fatal") {
       abortReason = outcome.reason;
       break;
     }
+    if (outcome.kind === "paused") {
+      // Cursor NOT advanced: the refused batch cost nothing and is first in line
+      // on resume.
+      pausedReason = outcome.reason;
+      break;
+    }
 
     const now = Date.now();
     if (outcome.kind === "failed") {
-      failed.push({ from, to, reason: outcome.reason, attempts: outcome.attempts, mayHaveCharged: outcome.mayHaveCharged });
+      failed.push({
+        from,
+        to,
+        reason: outcome.reason,
+        attempts: outcome.attempts,
+        mayHaveCharged: outcome.mayHaveCharged,
+        // Only what was actually sent is unanswered — the skipped ones were
+        // answered elsewhere, and a retry must not buy them.
+        ...(wire.length < chunk.length ? { missingDomains: wire } : {}),
+      });
       // Advance past the failed range in the same checkpoint. A failed chunk
       // must never kill the run — it's recorded, reported at the end with its
       // domains, and offered as a one-click retry that goes back through the
@@ -493,7 +579,7 @@ async function runPricingPhase(run: MarketplaceImportRun, onProgress?: ProgressF
       cursor = to;
       await db.marketplaceImportRun.put(checkpoint(now));
       emit();
-      await sleep(CHUNK_PACING_MS);
+      await pace(chunkStartedAt);
       continue;
     }
 
@@ -507,21 +593,24 @@ async function runPricingPhase(run: MarketplaceImportRun, onProgress?: ProgressF
     let chunkPriced = 0;
     let chunkNoPricing = 0;
     const answered = new Set<string>();
-    const requested = new Set(chunk);
+    const requested = new Set(wire);
+    // The wire carried ASCII; an answer may come back in either form, and must
+    // land on the row it was asked for rather than minting a punycode twin.
+    const byAscii = new Map(wire.map((d) => [toAsciiHost(d), d] as const));
+    const resultDomain = (raw: string | undefined): string => {
+      const d = normalizeResultDomain(raw);
+      return !d || requested.has(d) ? d : (byAscii.get(toAsciiHost(d)) ?? d);
+    };
 
     // Network is DONE before the transaction opens — a Dexie transaction is
     // never held across I/O, which would block every other write in the app
     // (and can be killed outright by Dexie's own inactivity handling).
     await db.transaction("rw", [db.linkVendor, db.marketplaceImportRun], async () => {
       const byDomain = new Map<string, LinkVendor[]>();
-      const index = (rows: LinkVendor[]) => {
-        for (const v of rows) {
-          const list = byDomain.get(v.domain);
-          if (list) list.push(v);
-          else byDomain.set(v.domain, [v]);
-        }
+      const index = (found: Map<string, LinkVendor[]>) => {
+        for (const [d, rows] of found) byDomain.set(d, [...(byDomain.get(d) ?? []), ...rows]);
       };
-      index(await db.linkVendor.where("domain").anyOf(chunk).toArray());
+      index(await vendorRowsByHost(wire));
 
       // LinkDetective can echo a domain we didn't ask about in this chunk (it
       // folds hosts differently, or answers for a redirect target). Read those
@@ -531,19 +620,19 @@ async function runPricingPhase(run: MarketplaceImportRun, onProgress?: ProgressF
       // uid(), and the directory quietly grows duplicates.
       const echoed = new Set<string>();
       for (const r of resp.results) {
-        const d = normalizeResultDomain(r.domain);
+        const d = resultDomain(r.domain);
         if (d && !requested.has(d) && !byDomain.has(d)) echoed.add(d);
       }
       for (const raw of resp.notFound) {
-        const d = normalizeResultDomain(raw);
+        const d = resultDomain(raw);
         if (d && !requested.has(d) && !byDomain.has(d)) echoed.add(d);
       }
-      if (echoed.size) index(await db.linkVendor.where("domain").anyOf([...echoed]).toArray());
+      if (echoed.size) index(await vendorRowsByHost([...echoed]));
 
       const toPut: LinkVendor[] = [];
 
       for (const r of resp.results) {
-        const domain = normalizeResultDomain(r.domain);
+        const domain = resultDomain(r.domain);
         if (!domain) continue;
         const matches = byDomain.get(domain);
         if (matches?.length) {
@@ -566,7 +655,7 @@ async function runPricingPhase(run: MarketplaceImportRun, onProgress?: ProgressF
       }
 
       for (const raw of resp.notFound) {
-        const domain = normalizeResultDomain(raw);
+        const domain = resultDomain(raw);
         if (!domain) continue;
         const matches = byDomain.get(domain);
         if (matches?.length) {
@@ -632,14 +721,14 @@ async function runPricingPhase(run: MarketplaceImportRun, onProgress?: ProgressF
     // the gap is visible and retryable. `missingDomains` — not the whole range —
     // is what a retry is seeded with, so the answers already committed (and
     // already paid for) are never bought twice.
-    const missingDomains = chunk.filter((d) => !answered.has(d));
+    const missingDomains = wire.filter((d) => !answered.has(d));
     if (missingDomains.length) {
       failed.push({
         from,
         to,
         reason: resp.truncated
-          ? `LinkDetective marked this batch truncated — ${missingDomains.length} of ${chunk.length} domain(s) unanswered`
-          : `LinkDetective returned no answer for ${missingDomains.length} of ${chunk.length} domain(s) in this batch`,
+          ? `LinkDetective marked this batch truncated — ${missingDomains.length} of ${wire.length} domain(s) unanswered`
+          : `LinkDetective returned no answer for ${missingDomains.length} of ${wire.length} domain(s) in this batch`,
         attempts: outcome.attempts,
         mayHaveCharged: true,
         missingDomains,
@@ -654,7 +743,7 @@ async function runPricingPhase(run: MarketplaceImportRun, onProgress?: ProgressF
       void flushSync(); // not awaited: a 15MB mirror push must not stall the next chunk
     }
 
-    await sleep(CHUNK_PACING_MS);
+    await pace(chunkStartedAt);
   }
   } finally {
     // "paused" is the honest resting state for anything short of a completed
@@ -692,9 +781,29 @@ async function runPricingPhase(run: MarketplaceImportRun, onProgress?: ProgressF
     failedDomains,
     cancelled,
     abortReason,
+    pausedReason,
+    skippedAlreadyAnswered: skipped,
+    incomingMetricsWin: !!run.incomingMetricsWin,
+    tags: run.tags,
     quotaRemaining: quotaLatest?.remaining,
     chunkMsSamples: samples,
   };
+}
+
+/**
+ * The domains in a chunk that no longer need asking, read fresh just before it
+ * is sent: answered by LinkDetective since `since` (another run got there
+ * first — this run's own answers are all behind its cursor), or rejected since.
+ */
+async function answeredSince(chunk: string[], since: number): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const [domain, rows] of await vendorRowsByHost(chunk)) {
+    const done = rows.some(
+      (v) => (v.lastLinkDetectiveCheckAt != null && v.lastLinkDetectiveCheckAt >= since) || vendorIsRejected(v),
+    );
+    if (done) out.add(domain);
+  }
+  return out;
 }
 
 function percentile(samples: readonly number[], p: number): number | undefined {
@@ -749,12 +858,63 @@ function newRowFromResult(domain: string, r: LinkDetectiveDomainResult, run: Mar
 export interface StartImportArgs {
   filename: string;
   targetDomain?: string;
+  /** When the export was run (ParsedRefDomains.scannedAt, from its filename) — the date its DR/Traffic are true as of. */
+  scannedAt?: number;
   rows: readonly RefDomainRow[];
   plan: ImportPlan;
   tags: string[];
   onProgress?: ProgressFn;
   /** See MarketplaceImportRun.incomingMetricsWin — true only for the toolbar's live-refresh paths. */
   incomingMetricsWin?: boolean;
+}
+
+// --- one pricing run at a time ----------------------------------------------
+
+/**
+ * Pricing runs are exclusive per BROWSER, not just per tab.
+ *
+ * Two runs whose queues overlap both buy the overlap: a second tab, or a second
+ * file dropped in another tab while the first 40-minute run is going, plans
+ * against the rows the first run hasn't reached yet — and two competitor exports
+ * in one niche share hundreds of domains. The view's `busy` flag only ever
+ * covered its own tab. A Web Lock is released the instant its tab dies, so a
+ * crashed tab never blocks the next run; where Web Locks don't exist, a
+ * "running" record with a fresh heartbeat is the same signal the resume guard
+ * already trusts.
+ */
+const RUN_LOCK = "ranklens:linkdetective-pricing-run";
+let runningInThisTab = false;
+
+const ALREADY_RUNNING_ELSEWHERE =
+  "A LinkDetective pricing run is already going in another tab. Two runs at once would buy the domains they share twice — let it finish or stop it there first.";
+
+async function exclusiveRun<T>(fn: () => Promise<T>): Promise<T> {
+  if (runningInThisTab) {
+    throw new Error("A LinkDetective pricing run is already going in this tab — stop it or let it finish first.");
+  }
+  // Claimed BEFORE the first await: two starts in the same tick (a double
+  // click, two handlers) must not both get past the check above while the
+  // lock or the heartbeat read is still pending.
+  runningInThisTab = true;
+  try {
+    const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+    if (locks?.request) {
+      return await locks.request(RUN_LOCK, { ifAvailable: true }, async (lock) => {
+        if (!lock) throw new Error(ALREADY_RUNNING_ELSEWHERE);
+        return fn();
+      });
+    }
+    const live = await db.marketplaceImportRun.where("status").equals("running").toArray();
+    if (live.some((r) => Date.now() - r.heartbeatAt < RUN_STALE_MS)) throw new Error(ALREADY_RUNNING_ELSEWHERE);
+    return await fn();
+  } finally {
+    runningInThisTab = false;
+  }
+}
+
+/** True while this tab is executing a pricing run — how a remounted view knows the run it lost track of is still going. */
+export function isPricingRunActiveHere(): boolean {
+  return runningInThisTab;
 }
 
 /** The persisted run a confirmed queue becomes. One constructor, so every path starts identically. */
@@ -783,6 +943,7 @@ function newRunRecord(args: {
     pricedCount: 0,
     noPricingCount: 0,
     deliveredCount: 0,
+    skippedCount: 0,
     failed: [],
     // The figure the confirm dialog showed, frozen at the moment of consent —
     // documented as the "what you approved against" record and, until now, never
@@ -801,20 +962,58 @@ function newRunRecord(args: {
  * confirmed at all: the array this returns is the array the runner iterates, so
  * the number approved is arithmetically the number spent — the same one-array,
  * one-number, one-gate rule classifyImport() gives the file path.
+ *
+ * Unforced, it sends exactly what the file importer would price: domains not in
+ * the marketplace, and vendors with no price that LinkDetective has never been
+ * asked about. It used to skip every domain that merely HAD a row — and Refresh
+ * only ever passes rows, so an unforced Refresh was a guaranteed no-op and the
+ * only way to price a never-asked vendor was Force, which re-bought the priced
+ * and already-answered ones too (11,267 of them on the Needs-data tab).
+ *
+ * Rejected vendors are left out even when forced: the verdict's promise is that
+ * nothing spends LinkDetective quota on them again, from any path.
+ *
+ * Values that aren't a domain at all never reach the queue. A pasted sheet
+ * column brings its header ("Domain"), "N/A", emails and numbers with it, and
+ * each one used to be sent, billed, and saved as a vendor row.
  */
 export async function planVendorRefresh(
   domains: readonly string[],
   opts: { force?: boolean } = {},
-): Promise<{ queue: string[]; skipped: number; requested: number }> {
-  const requested = [...new Set(domains.map(normalizeVendorDomain).filter(Boolean))];
-  if (requested.length === 0) return { queue: [], skipped: 0, requested: 0 };
-  if (opts.force) return { queue: requested, skipped: 0, requested: requested.length };
-  // Index KEYS only — never db.linkVendor.toArray(). The old path read all
-  // 14,643 full rows into memory just to answer "is this domain known?", then
-  // held that snapshot stale for the whole run and merged onto it at the end.
-  const known = new Set((await db.linkVendor.where("domain").anyOf(requested).keys()) as string[]);
-  const queue = requested.filter((d) => !known.has(d));
-  return { queue, skipped: requested.length - queue.length, requested: requested.length };
+): Promise<{ queue: string[]; skipped: number; requested: number; rejected: number; notDomains: string[] }> {
+  const requested: string[] = [];
+  const notDomains = new Set<string>();
+  const seen = new Set<string>();
+  for (const raw of domains) {
+    const text = raw.trim();
+    if (!text) continue;
+    // An email is not a domain, although the host fold would read "john@" as
+    // userinfo and hand back the seller's domain.
+    const d = text.includes("@") && !text.includes("://") ? "" : normalizeVendorDomain(text);
+    if (!isVendorDomain(d)) {
+      notDomains.add(text);
+      continue;
+    }
+    if (!seen.has(d)) {
+      seen.add(d);
+      requested.push(d);
+    }
+  }
+  if (requested.length === 0) return { queue: [], skipped: 0, requested: 0, rejected: 0, notDomains: [...notDomains] };
+  // Only the requested rows, by index — never the whole directory.
+  const byDomain = await vendorRowsByHost(requested);
+  let rejected = 0;
+  const queue = requested.filter((d) => {
+    const rows = byDomain.get(d);
+    if (!rows?.length) return true;
+    if (rows.some(vendorIsRejected)) {
+      rejected += 1;
+      return false;
+    }
+    if (opts.force) return true;
+    return rows.every((v) => vendorNeedsData(v) && !vendorPriceCheckedBefore(v));
+  });
+  return { queue, skipped: requested.length - queue.length, requested: requested.length, rejected, notDomains: [...notDomains] };
 }
 
 /**
@@ -833,29 +1032,40 @@ export async function planVendorRefresh(
  * There is no metrics phase here (there is no file), so this is phase 2 alone.
  * `queue` must be exactly what planVendorRefresh() returned and the user
  * approved.
+ *
+ * Also the retry path for a previous run's failed domains, which is why the
+ * precedence and tags can be passed in: a retry of a FILE import must keep that
+ * import's gap-fill precedence, and it used to go through startImport without
+ * it — so a retry of a Refresh silently switched to the file rule halfway
+ * through the same queue.
  */
 export async function startVendorRefresh(args: {
   label: string;
   queue: readonly string[];
   onProgress?: ProgressFn;
+  /** Defaults to true — a toolbar Refresh / Look up asks for LinkDetective's current answer. A retry passes its source run's. */
+  incomingMetricsWin?: boolean;
+  tags?: string[];
 }): Promise<PricingPhaseResult> {
   requireLinkDetectiveKey();
-  clearCancel();
-  const run = newRunRecord({
-    sourceFile: args.label,
-    tags: [],
-    pricingQueue: args.queue,
-    incomingMetricsWin: true,
-  });
-  await db.marketplaceImportRun.put(run);
+  return exclusiveRun(async () => {
+    clearCancel();
+    const run = newRunRecord({
+      sourceFile: args.label,
+      tags: args.tags ?? [],
+      pricingQueue: args.queue,
+      incomingMetricsWin: args.incomingMetricsWin ?? true,
+    });
+    await db.marketplaceImportRun.put(run);
 
-  const release = suspendSync({ maxMs: RUN_SUSPEND_MAX_MS, markDirty: true });
-  try {
-    return await runPricingPhase(run, args.onProgress);
-  } finally {
-    release();
-    await flushSync();
-  }
+    const release = suspendSync({ maxMs: RUN_SUSPEND_MAX_MS, markDirty: true });
+    try {
+      return await runPricingPhase(run, args.onProgress);
+    } finally {
+      release();
+      await flushSync();
+    }
+  });
 }
 
 /**
@@ -870,75 +1080,116 @@ export async function startImport(args: StartImportArgs): Promise<ImportRunResul
   // half-done import behind an error dialog.
   if (wantsPricing) requireLinkDetectiveKey();
 
-  clearCancel();
-  // markDirty: this run genuinely changes data, so the guard must remember to
-  // flush when it ends (and if the deadline expires first, flush then).
-  const release = suspendSync({ maxMs: RUN_SUSPEND_MAX_MS, markDirty: true });
-  try {
-    // The file's own TARGET domain gets its backlink-scan date logged — still
-    // match-only (it never creates a row for the target), and independent of
-    // everything the file's CONTENTS do.
-    let scanLoggedDomain: string | undefined;
-    const scanLog = await logBacklinkScansFromFilenames([args.filename]);
-    if (scanLog.matchedDomains.length) scanLoggedDomain = scanLog.matchedDomains[0];
+  const body = async (): Promise<ImportRunResult> => {
+    clearCancel();
+    // markDirty: this run genuinely changes data, so the guard must remember to
+    // flush when it ends (and if the deadline expires first, flush then).
+    const release = suspendSync({ maxMs: RUN_SUSPEND_MAX_MS, markDirty: true });
+    try {
+      // The file's own TARGET domain gets its backlink-scan date logged — still
+      // match-only (it never creates a row for the target), and independent of
+      // everything the file's CONTENTS do.
+      let scanLoggedDomain: string | undefined;
+      const scanLog = await logBacklinkScansFromFilenames([args.filename]);
+      if (scanLog.matchedDomains.length) scanLoggedDomain = scanLog.matchedDomains[0];
 
-    const metrics = await runMetricsPhase(args.rows, tags, args.filename, args.onProgress);
+      const metrics = await runMetricsPhase(args.rows, tags, args.filename, args.scannedAt ?? Date.now(), args.onProgress);
 
-    if (!wantsPricing) {
-      return { metrics: { ...metrics, scanLoggedDomain } };
+      if (!wantsPricing) {
+        return { metrics: { ...metrics, scanLoggedDomain } };
+      }
+
+      const run = newRunRecord({
+        sourceFile: args.filename,
+        targetDomain: args.targetDomain,
+        tags,
+        pricingQueue: args.plan.pricingQueue,
+        incomingMetricsWin: args.incomingMetricsWin,
+      });
+      await db.marketplaceImportRun.put(run);
+
+      const pricing = await runPricingPhase(run, args.onProgress);
+      return { metrics: { ...metrics, scanLoggedDomain }, pricing };
+    } finally {
+      release();
+      await flushSync();
     }
-
-    const run = newRunRecord({
-      sourceFile: args.filename,
-      targetDomain: args.targetDomain,
-      tags,
-      pricingQueue: args.plan.pricingQueue,
-      incomingMetricsWin: args.incomingMetricsWin,
-    });
-    await db.marketplaceImportRun.put(run);
-
-    const pricing = await runPricingPhase(run, args.onProgress);
-    return { metrics: { ...metrics, scanLoggedDomain }, pricing };
-  } finally {
-    release();
-    await flushSync();
-  }
+  };
+  // A pricing import holds the run lock from BEFORE phase 1, so no other tab
+  // can start pricing the same domains in between. A free, skip-pricing import
+  // spends nothing and needs no lock.
+  return wantsPricing ? exclusiveRun(body) : body();
 }
 
 /** Resume an interrupted run from its cursor. Never called automatically — the user chooses Resume or Discard. */
 export async function resumePricingRun(runId: string, onProgress?: ProgressFn): Promise<PricingPhaseResult> {
-  const run = await db.marketplaceImportRun.get(runId);
-  if (!run) throw new Error("That import run no longer exists.");
   // Checked BEFORE the record is flipped to "running", so a missing token leaves
   // the run exactly as it was found rather than briefly claiming to be live.
   requireLinkDetectiveKey();
 
-  // The two-tab guard, re-evaluated HERE rather than trusted from the banner.
-  // findResumableRun() computes `liveElsewhere` once, at mount, and the banner
-  // holds that answer for as long as the tab is open — so after a crash, two
-  // reopened tabs both mount with the same stale heartbeat, both show Resume
-  // enabled, and clicking in each sends every remaining chunk twice. On a 25k
-  // run stopped at 5k that is 20,000 quota spent to buy the same answers a
-  // second time. The heartbeat is written on every checkpoint, so re-reading it
-  // at the instant of the click is the only reading that can be trusted.
-  if (run.status === "running" && Date.now() - run.heartbeatAt < RUN_STALE_MS) {
-    throw new Error(
-      "This run is already active in another tab (it checked in seconds ago). Resuming here would send every remaining batch a second time and spend the quota twice — finish or stop it in that tab instead.",
-    );
-  }
+  // Read, check and flip INSIDE the run lock, so two tabs clicking Resume at
+  // once can't both pass the heartbeat check below before either has written.
+  return exclusiveRun(async () => {
+    const run = await db.marketplaceImportRun.get(runId);
+    if (!run) throw new Error("That import run no longer exists.");
 
-  clearCancel();
-  const now = Date.now();
-  const revived: MarketplaceImportRun = { ...run, status: "running", heartbeatAt: now, updatedAt: now };
-  await db.marketplaceImportRun.put(revived);
+    // The two-tab guard, re-evaluated HERE rather than trusted from the banner.
+    // findResumableRun() computes `liveElsewhere` once, at mount, and the banner
+    // holds that answer for as long as the tab is open — so after a crash, two
+    // reopened tabs both mount with the same stale heartbeat, both show Resume
+    // enabled, and clicking in each sends every remaining chunk twice. On a 25k
+    // run stopped at 5k that is 20,000 quota spent to buy the same answers a
+    // second time. The heartbeat is written on every checkpoint, so re-reading it
+    // at the instant of the click is the only reading that can be trusted.
+    if (run.status === "running" && Date.now() - run.heartbeatAt < RUN_STALE_MS) {
+      throw new Error(
+        "This run is already active in another tab (it checked in seconds ago). Resuming here would send every remaining batch a second time and spend the quota twice — finish or stop it in that tab instead.",
+      );
+    }
 
-  const release = suspendSync({ maxMs: RUN_SUSPEND_MAX_MS, markDirty: true });
-  try {
-    return await runPricingPhase(revived, onProgress);
-  } finally {
-    release();
-    await flushSync();
-  }
+    // A batch still marked in flight was on the wire when its tab died:
+    // LinkDetective may have answered and billed it with nobody left to take
+    // the answer. Re-sending it automatically is the silent double charge the
+    // client-timeout rule already refuses, so it is recorded as a failed,
+    // may-have-charged batch instead — visible, and retryable on purpose.
+    let { cursor, failed } = run;
+    const lost = run.inFlight;
+    if (lost && lost.from === run.cursor) {
+      failed = [
+        ...failed,
+        {
+          from: lost.from,
+          to: lost.to,
+          reason: "the tab closed while this batch was being sent — LinkDetective may already have answered and charged for it",
+          attempts: 1,
+          mayHaveCharged: true,
+          missingDomains: lost.domains,
+        },
+      ];
+      cursor = lost.to;
+    }
+
+    clearCancel();
+    const now = Date.now();
+    const revived: MarketplaceImportRun = {
+      ...run,
+      cursor,
+      failed,
+      inFlight: undefined,
+      status: "running",
+      heartbeatAt: now,
+      updatedAt: now,
+    };
+    await db.marketplaceImportRun.put(revived);
+
+    const release = suspendSync({ maxMs: RUN_SUSPEND_MAX_MS, markDirty: true });
+    try {
+      return await runPricingPhase(revived, onProgress);
+    } finally {
+      release();
+      await flushSync();
+    }
+  });
 }
 
 export interface ResumableRun {

@@ -18,15 +18,16 @@
 import Papa from "papaparse";
 import { db } from "@/lib/db";
 import type { LinkVendor } from "@/lib/marketplace/types";
-import { bareDomain } from "@/lib/backlinks/companionSync";
 import { domainKeys } from "@/lib/backlinks/canonical";
 import {
   appendMetricResults,
+  forBacklinkHosts,
   indexMetricRows,
   metricsHost,
   planImportAppends,
   type MetricWrite,
 } from "@/lib/metricsCache";
+import { normalizeVendorDomain } from "@/lib/marketplace/ahrefsRefDomains";
 
 /** Rows per bulkPut. Matches the bulk importer's batch size for the same reason: bounded transaction size, one save-schedule per batch. */
 const WRITE_BATCH_SIZE = 1000;
@@ -57,7 +58,8 @@ export interface AhrefsMetricsImportResult {
    * Lower than `updated` on a re-drop of the same file, and that is the point:
    * an import row is only appended when it says something the newest row for
    * that host doesn't already say. Nothing is ever rewritten or deleted to
-   * achieve that (see planImportAppends).
+   * achieve that (see planImportAppends). Only hosts that are also a Backlinks
+   * domain are mirrored at all — the mirror's only reader (see forBacklinkHosts).
    */
   metricRowsLogged: number;
 }
@@ -94,23 +96,14 @@ function parseMetric(raw: string | undefined): number | undefined {
 }
 
 /**
- * Same bare-domain normalizer companionSync.ts uses elsewhere in the app,
- * applied to both the sheet's domains and the vendors' — plus a lowercase
- * fold, since vendor.domain is stored bare-lowercase but a pasted sheet cell
- * isn't guaranteed to be. `bareDomain` only strips scheme/`sc-domain:`/
- * trailing-slash, so a `www.` prefix is stripped here too — every other
- * writer of vendor.domain (importCsv.ts, linkDetective.ts, the manual "Add
- * vendor" handler) strips it before ever storing a domain, so a sheet value
- * like "www.example.com" (plausible on per-backlink exports, which this
- * module explicitly supports via the "referring domain" header alias) must
- * fold down to the same bare form or a real match gets reported as
- * not-in-marketplace instead of refreshing its DR/Traffic.
+ * The marketplace's one domain fold (normalizeVendorDomain — the metrics cache
+ * key), applied to both the sheet's domains and the vendors'. This module used
+ * to carry a third fold of its own that left ports and trailing dots on, so a
+ * sheet cell and the vendor it named could miss each other and a real match was
+ * reported as not-in-marketplace.
  */
 function normalizeDomain(raw: string | undefined): string | undefined {
-  const bare = bareDomain(raw?.trim());
-  if (!bare) return undefined;
-  const lower = bare.toLowerCase().replace(/^www\./, "");
-  return lower || undefined;
+  return normalizeVendorDomain(raw) || undefined;
 }
 
 /**
@@ -158,7 +151,9 @@ async function mirrorImportedMetrics(
     // bulkAdd a 27,000-row array, in a single unbounded transaction.
     let logged = 0;
     for (let i = 0; i < writes.length; i += WRITE_BATCH_SIZE) {
-      const slice = writes.slice(i, i + WRITE_BATCH_SIZE);
+      // Only hosts the Backlinks module can actually show — see forBacklinkHosts.
+      const slice = await forBacklinkHosts(writes.slice(i, i + WRITE_BATCH_SIZE));
+      if (slice.length === 0) continue;
       const hosts = [...new Set(slice.map((w) => w.host))];
       const existing = indexMetricRows(await db.domainMetricsResult.where("host").anyOf(hosts).toArray());
       logged += await appendMetricResults(planImportAppends(slice, existing));
@@ -170,7 +165,16 @@ async function mirrorImportedMetrics(
   }
 }
 
-export async function importAhrefsMetricsCsv(csvText: string): Promise<AhrefsMetricsImportResult> {
+export async function importAhrefsMetricsCsv(
+  csvText: string,
+  /**
+   * When the export was run, if known (an Ahrefs filename carries it). The
+   * numbers are true as of then — and a file only replaces a vendor's numbers
+   * when it is at least as new as whatever put them there.
+   */
+  opts: { observedAt?: number } = {},
+): Promise<AhrefsMetricsImportResult> {
+  const observedAt = opts.observedAt ?? Date.now();
   const parsed = Papa.parse<Record<string, string>>(csvText, { header: true, skipEmptyLines: "greedy" });
   const fields = parsed.meta.fields ?? [];
 
@@ -202,7 +206,9 @@ export async function importAhrefsMetricsCsv(csvText: string): Promise<AhrefsMet
   const notInMarketplace = new Set<string>();
   // Keyed by vendor id, so a report that lists the same domain twice collapses
   // to ONE write carrying the merged result rather than two racing writes.
-  const pending = new Map<string, LinkVendor>();
+  // Holds only what the FILE said — never a number already on the row — so the
+  // cache mirror below can't restate an old value as if this file supplied it.
+  const pending = new Map<string, { vendor: LinkVendor; dr?: number; traffic?: number }>();
 
   for (const row of parsed.data) {
     const normalized = normalizeDomain(row[domainCol]);
@@ -222,15 +228,12 @@ export async function importAhrefsMetricsCsv(csvText: string): Promise<AhrefsMet
     const traffic = parseMetric(trafficCol ? row[trafficCol] : undefined);
     if (dr === undefined && traffic === undefined) continue; // matched, but nothing new to write this row
 
-    const mergedDr = dr ?? existing.importDomainRating;
-    const mergedTraffic = traffic ?? existing.importTraffic;
-    // Mutating the cached `existing` object (shared via byDomain across every
-    // row of this run) is what keeps a repeated domain correct: a second row's
-    // blank-DR/blank-Traffic fallback must read the value the first row set,
-    // not the stale pre-import snapshot.
-    existing.importDomainRating = mergedDr;
-    existing.importTraffic = mergedTraffic;
-    pending.set(existing.id, existing);
+    // A repeated domain: a later row's value wins where it has one, and a blank
+    // cell keeps what an earlier row of this same file said.
+    const acc = pending.get(existing.id) ?? { vendor: existing };
+    if (dr !== undefined) acc.dr = dr;
+    if (traffic !== undefined) acc.traffic = traffic;
+    pending.set(existing.id, acc);
   }
 
   // Batched bulkPut rather than one transaction per matched row. Every Dexie
@@ -247,22 +250,29 @@ export async function importAhrefsMetricsCsv(csvText: string): Promise<AhrefsMet
   // applyLiveMetricsToVendors(), denormalizing a Backlinks sweep. A paid live DR
   // landing mid-import would have been silently undone by a stale full-row put.
   // Two fields in, two fields out; everything else comes from disk.
+  //
+  // And the file only REPLACES those two when it is at least as new as the
+  // numbers on the row (importMetricsAt); an older file still fills a gap.
+  // Replacing unconditionally let a months-old export roll newer ones back.
   const updated = pending.size;
   if (updated > 0) {
-    const changes = [...pending.values()].map((v) => ({
-      id: v.id,
-      importDomainRating: v.importDomainRating,
-      importTraffic: v.importTraffic,
-    }));
+    const changes = [...pending.values()];
     for (let i = 0; i < changes.length; i += WRITE_BATCH_SIZE) {
       const slice = changes.slice(i, i + WRITE_BATCH_SIZE);
       await db.transaction("rw", db.linkVendor, async () => {
-        const current = await db.linkVendor.bulkGet(slice.map((c) => c.id));
+        const current = await db.linkVendor.bulkGet(slice.map((c) => c.vendor.id));
         const toPut: LinkVendor[] = [];
         for (let j = 0; j < slice.length; j++) {
           const row = current[j];
           if (!row) continue; // deleted since the read — never resurrect it
-          toPut.push({ ...row, importDomainRating: slice[j].importDomainRating, importTraffic: slice[j].importTraffic });
+          const { dr, traffic } = slice[j];
+          const newer = row.importMetricsAt == null || observedAt >= row.importMetricsAt;
+          toPut.push({
+            ...row,
+            importDomainRating: newer ? (dr ?? row.importDomainRating) : (row.importDomainRating ?? dr),
+            importTraffic: newer ? (traffic ?? row.importTraffic) : (row.importTraffic ?? traffic),
+            importMetricsAt: newer ? observedAt : row.importMetricsAt,
+          });
         }
         if (toPut.length) await db.linkVendor.bulkPut(toPut);
       });
@@ -270,17 +280,17 @@ export async function importAhrefsMetricsCsv(csvText: string): Promise<AhrefsMet
   }
 
   // The vendor rows are committed at this point; the cache mirror can't take
-  // them down with it. `checkedAt` is now, which is honest for an import: it is
-  // when we LEARNED the number, and the row's `source: "import"` is what stops
+  // them down with it. Dated as of the export when the filename says, else now —
+  // when we LEARNED the number — and the row's `source: "import"` is what stops
   // that timestamp ever being read as evidence of a check.
   const metricRowsLogged = await mirrorImportedMetrics(
-    [...pending.values()].map((v) => ({
-      host: metricsHost(v.domain),
-      dr: v.importDomainRating,
-      traffic: v.importTraffic,
+    [...pending.values()].map((p) => ({
+      host: metricsHost(p.vendor.domain),
+      dr: p.dr,
+      traffic: p.traffic,
     })),
     "import:ahrefs-metrics-csv",
-    Date.now(),
+    observedAt,
   );
 
   return {

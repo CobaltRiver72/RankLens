@@ -14,8 +14,9 @@
 
 import { db, type Project, type LinkEntity } from "@/lib/db";
 import { companionPost } from "@/lib/backlinks/companionClient";
+import { getCompanionToken, getVerifyConfig, isProxiedCompanion } from "@/lib/backlinks/verifyConfig";
 import { ensureApiClientId } from "@/lib/apiClientId";
-import { metricsHost } from "@/lib/metricsCache";
+import { canonicalHost, hostAliases, metricsHost } from "@/lib/metricsCache";
 
 /** Strip scheme/trailing-slash/sc-domain: prefix so a URL-ish value reads as a bare domain. */
 export function bareDomain(value: string | undefined): string | undefined {
@@ -38,18 +39,32 @@ export function domainFor(p: Project): string | undefined {
   return bareDomain(p.client) ?? bareDomain(p.gscProperty);
 }
 
+/**
+ * Whether there is a companion to push to at all: a pasted token, or the
+ * hosted proxy (which injects its own). Without either, every push was a 401 —
+ * one per project-list change and per recompute — logged as an error and
+ * doing nothing but hitting whatever else happened to be listening on 7878.
+ */
+function companionConfigured(): boolean {
+  return !!getCompanionToken() || isProxiedCompanion(getVerifyConfig().companionUrl);
+}
+
 /** Push the full client roster. Called whenever the project list changes (see App.tsx). */
 export async function pushClientRegistry(projects: Project[]): Promise<void> {
+  if (!companionConfigured()) return;
   try {
-    const clients = await Promise.all(
-      projects.map(async (p) => ({
-        clientId: await ensureApiClientId(p, projects),
-        projectId: p.id,
-        name: p.name,
-        domain: domainFor(p),
-        gscProperty: p.gscProperty,
-      })),
-    );
+    // One project at a time, oldest first, each checked against the ids handed
+    // out so far. In parallel every call deduped against the same stale list,
+    // so two clients with the same name were both given the same id — for good,
+    // since an assigned id is never regenerated.
+    const ordered = [...projects].sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
+    let known = projects;
+    const clients: { clientId: string; projectId: string; name: string; domain?: string; gscProperty?: string }[] = [];
+    for (const p of ordered) {
+      const clientId = await ensureApiClientId(known.find((x) => x.id === p.id) ?? p, known);
+      known = known.map((x) => (x.id === p.id ? { ...x, apiClientId: clientId } : x));
+      clients.push({ clientId, projectId: p.id, name: p.name, domain: domainFor(p), gscProperty: p.gscProperty });
+    }
     await companionPost("/v1/clients/sync", { clients });
   } catch (e) {
     console.warn("[companionSync] client registry push skipped:", e instanceof Error ? e.message : e);
@@ -104,15 +119,18 @@ function relLabel(nofollow: boolean, ugc: boolean, sponsored: boolean): string {
  * project's apiClientId right here rather than assuming it already exists.
  */
 export async function pushBacklinksSnapshot(projectId: string): Promise<void> {
+  if (!companionConfigured()) return;
   try {
     const [project, allProjects] = await Promise.all([db.project.get(projectId), db.project.toArray()]);
     if (!project) return;
-    const apiClientId = await ensureApiClientId(project, allProjects);
     // Order-independent even if App.tsx's own registry-push effect hasn't
     // fired yet (e.g. the very first import right after app boot) — the
     // companion's /v1/backlinks/sync refuses rows for a client it hasn't
     // seen, so make sure it has seen this one before posting rows for it.
+    // First, too, because the registry push is what hands out missing ids in
+    // one ordered pass; this project's id is read back from it afterwards.
     await pushClientRegistry(allProjects);
+    const apiClientId = await ensureApiClientId((await db.project.get(projectId)) ?? project, await db.project.toArray());
 
     const [rawRows, entities, domainEntities, ownMetrics] = await Promise.all([
       db.backlinkRow.where("projectId").equals(projectId).toArray(),
@@ -143,7 +161,10 @@ export async function pushBacklinksSnapshot(projectId: string): Promise<void> {
       const h = metricsHost(d.displayHost || d.domainKey);
       if (h) hostByDomainKey.set(d.domainKey, h);
     }
-    const wantedHosts = [...new Set(hostByDomainKey.values())];
+    // Every stored spelling of each host: a metric bought before hosts were
+    // punycoded sits under the Unicode form, and asking only for the canonical
+    // one made those paid-for DRs vanish from this API.
+    const wantedHosts = [...new Set([...hostByDomainKey.values()].flatMap(hostAliases))];
     const sharedMetrics = wantedHosts.length
       ? await db.domainMetricsResult.where("host").anyOf(wantedHosts).toArray()
       : [];
@@ -164,7 +185,7 @@ export async function pushBacklinksSnapshot(projectId: string): Promise<void> {
       // several DRs under a name that promised the latest.
       if (!prev || m.checkedAt > prev.checkedAt) map.set(key, { dr: m.domainRating, checkedAt: m.checkedAt });
     };
-    for (const m of sharedMetrics) if (m.host) consider(liveDrByHost, m.host, m);
+    for (const m of sharedMetrics) if (m.host) consider(liveDrByHost, canonicalHost(m.host), m);
     for (const m of ownMetrics) if (!m.host) consider(liveDrByDomainKey, m.domainKey, m);
 
     function liveDrFor(domainKey: string): number | null {

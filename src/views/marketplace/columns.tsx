@@ -10,6 +10,7 @@ import { ExternalLink, Star, ThumbsDown } from "lucide-react";
 import type { LinkVendor } from "@/lib/marketplace/types";
 import { VENDOR_STATUS_LABEL, vendorIsRejected, vendorIsStarred, vendorNeedsData } from "@/lib/marketplace/types";
 import type { ColumnMetaRL } from "@/components/DataTable";
+import { unicodeHost } from "@/lib/metricsCache";
 import { VendorStarButton } from "@/views/marketplace/VendorStar";
 import { VendorRejectButton } from "@/views/marketplace/VendorReject";
 import { Badge } from "@/components/ui/badge";
@@ -128,7 +129,8 @@ export const vendorColumns: ColumnDef<LinkVendor, unknown>[] = [
             className="inline-flex min-w-0 items-center gap-1 text-primary hover:underline"
           >
             <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{v.domain}</span>
+            {/* An IDN reads as its name; the link and every key keep the punycode form. */}
+            <span className="truncate">{unicodeHost(v.domain)}</span>
           </a>
           {vendorNeedsData(v) && (
             <span

@@ -20,6 +20,7 @@ import {
   type VendorMetricCheck,
 } from "@/lib/marketplace/vendorMetrics";
 import { normalizeTags } from "@/lib/marketplace/tags";
+import { unicodeHost } from "@/lib/metricsCache";
 import { VendorStarButton } from "@/views/marketplace/VendorStar";
 import { VendorRejectButton } from "@/views/marketplace/VendorReject";
 import { VendorPricingEditor } from "@/views/marketplace/VendorPricingEditor";
@@ -313,8 +314,22 @@ function TagsSection({ vendor, suggestions }: { vendor: LinkVendor; suggestions:
 
   async function save(next: string[]) {
     setError("");
+    // Applied as a CHANGE (these added, those removed) to the row as stored,
+    // inside one transaction — not as a whole list computed from the prop. The
+    // prop can lag the database (an import run merging its tags into this very
+    // row), and writing the prop's list back erased whatever it hadn't seen yet.
+    const key = (t: string) => t.trim().toLowerCase();
+    const was = new Set(tags.map(key));
+    const now = new Set(next.map(key));
+    const added = next.filter((t) => !was.has(key(t)));
+    const removed = new Set(tags.filter((t) => !now.has(key(t))).map(key));
     try {
-      await db.linkVendor.update(vendor.id, { tags: normalizeTags(next), updatedAt: Date.now() });
+      await db.transaction("rw", db.linkVendor, async () => {
+        const cur = await db.linkVendor.get(vendor.id);
+        if (!cur) return;
+        const kept = (cur.tags ?? []).filter((t) => !removed.has(key(t)));
+        await db.linkVendor.update(vendor.id, { tags: normalizeTags([...kept, ...added]), updatedAt: Date.now() });
+      });
     } catch (e) {
       // Dexie can genuinely reject here (a version upgrade in another tab, a
       // full origin). Silently losing a tag edit is the class of quiet loss
@@ -335,20 +350,29 @@ function ContactsSection({ vendor }: { vendor: LinkVendor }) {
   const [label, setLabel] = React.useState("");
   const [value, setValue] = React.useState("");
 
+  // Both edits read the contact list as STORED, inside the transaction that
+  // writes it. Writing `[...vendor.contacts, contact]` from the prop replaced
+  // whatever the prop hadn't caught up with — LinkDetective's seller contacts
+  // merged in by a run moments earlier, which cost quota to learn.
   async function addContact() {
     const v = value.trim();
     if (!v) return;
     const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
     const contact = { id: uid(), label: label.trim() || undefined, email: isEmail ? v : undefined, url: isEmail ? undefined : v };
-    await db.linkVendor.update(vendor.id, { contacts: [...vendor.contacts, contact], updatedAt: Date.now() });
+    await db.transaction("rw", db.linkVendor, async () => {
+      const cur = await db.linkVendor.get(vendor.id);
+      if (!cur) return;
+      await db.linkVendor.update(vendor.id, { contacts: [...cur.contacts, contact], updatedAt: Date.now() });
+    });
     setLabel("");
     setValue("");
   }
 
   async function removeContact(id: string) {
-    await db.linkVendor.update(vendor.id, {
-      contacts: vendor.contacts.filter((c) => c.id !== id),
-      updatedAt: Date.now(),
+    await db.transaction("rw", db.linkVendor, async () => {
+      const cur = await db.linkVendor.get(vendor.id);
+      if (!cur) return;
+      await db.linkVendor.update(vendor.id, { contacts: cur.contacts.filter((c) => c.id !== id), updatedAt: Date.now() });
     });
   }
 
@@ -450,7 +474,27 @@ export function VendorDetailSheet({
   tagSuggestions?: string[];
 }) {
   const [notes, setNotes] = React.useState(vendor?.notes ?? "");
-  React.useEffect(() => setNotes(vendor?.notes ?? ""), [vendor?.id, vendor?.notes]);
+  // Notes saved only on blur, and closing with Escape (or opening another
+  // vendor) never blurs the box — the typed text was dropped. The draft is
+  // tracked against the vendor it belongs to, and flushed whenever the sheet
+  // closes or moves to another vendor, as well as on blur.
+  const draft = React.useRef<{ id: string; text: string; saved: string } | null>(null);
+  React.useEffect(() => {
+    setNotes(vendor?.notes ?? "");
+    draft.current = vendor ? { id: vendor.id, text: vendor.notes ?? "", saved: vendor.notes ?? "" } : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vendor?.id, vendor?.notes]);
+  // Cleanup-only: runs before the effect above re-seeds the draft for the next
+  // vendor, so it flushes the one being left.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  React.useEffect(() => () => void flushNotes(), [vendor?.id]);
+
+  async function flushNotes() {
+    const d = draft.current;
+    if (!d || d.text === d.saved) return;
+    d.saved = d.text;
+    await db.linkVendor.update(d.id, { notes: d.text, updatedAt: Date.now() });
+  }
 
   if (!vendor) return null;
 
@@ -460,12 +504,17 @@ export function VendorDetailSheet({
   }
 
   async function saveNotes() {
-    if (!vendor) return;
-    await db.linkVendor.update(vendor.id, { notes, updatedAt: Date.now() });
+    await flushNotes();
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet
+      open={open}
+      onOpenChange={(v) => {
+        if (!v) void flushNotes();
+        onOpenChange(v);
+      }}
+    >
       <SheetContent width="max-w-lg">
         <div className="border-b px-6 py-4 pr-12">
           {/* Same star as the table's leading column, same component — the two
@@ -475,7 +524,8 @@ export function VendorDetailSheet({
             {/* Same keep/kill pair as the table row, so the two surfaces offer
                 the same two decisions in the same order. */}
             <VendorRejectButton vendor={vendor} className="shrink-0" />
-            <h3 className="truncate text-base font-semibold">{vendor.domain}</h3>
+            {/* An IDN reads as its name, not its punycode wire form. */}
+            <h3 className="truncate text-base font-semibold">{unicodeHost(vendor.domain)}</h3>
           </div>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
             Added {new Date(vendor.createdAt).toLocaleDateString()} · {vendor.source}
@@ -504,7 +554,11 @@ export function VendorDetailSheet({
 
           <TagsSection vendor={vendor} suggestions={tagSuggestions} />
 
-          <LiveMetricsSection vendor={vendor} />
+          {/* Keyed by vendor: its busy spinner and its "10 units spent" note
+              belong to the vendor they were for, not to whichever one is open
+              next. (A check still in flight joins, never repeats — see
+              vendorMetrics' in-flight map.) */}
+          <LiveMetricsSection key={vendor.id} vendor={vendor} />
 
           <Section title="Pricing">
             {/* Editable, not read-only: LinkDetective has no price for ~11k of
@@ -566,8 +620,11 @@ export function VendorDetailSheet({
           <Section title="Notes">
             <textarea
               value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              onBlur={saveNotes}
+              onChange={(e) => {
+                setNotes(e.target.value);
+                if (draft.current?.id === vendor.id) draft.current.text = e.target.value;
+              }}
+              onBlur={() => void saveNotes()}
               rows={4}
               placeholder="Anything worth remembering about this vendor…"
               className="w-full resize-none rounded-md border border-input bg-card px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"

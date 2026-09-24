@@ -27,7 +27,14 @@
 // ---------------------------------------------------------------------------
 
 import { getVerifyConfig } from "@/lib/backlinks/verifyConfig";
-import { companionGet, companionPost, CompanionHttpError } from "@/lib/backlinks/companionClient";
+import {
+  authHeaders,
+  companionBase,
+  companionGet,
+  companionPost,
+  CompanionHttpError,
+  timedFetch,
+} from "@/lib/backlinks/companionClient";
 import { domainKeys } from "@/lib/backlinks/canonical";
 import type { DomainEntity, DomainMetricsResult } from "@/lib/backlinks/types";
 import {
@@ -44,6 +51,7 @@ import {
   rowsForHost,
   unitsFor,
   unstampedRowsForDomain,
+  withoutLoggedObservations,
   type IncomingMetric,
   type MetricKind,
   type MetricWrite,
@@ -113,6 +121,10 @@ export interface DomainMetricsRunResult {
   unitsSaved: number;
   /** linkVendor rows the fresh numbers were denormalized onto. */
   vendorsSynced: number;
+  /** Hosts left out because an earlier, still-running job is buying them right now. */
+  inFlight?: number;
+  /** Plain-language reports about earlier interrupted jobs — e.g. one the companion no longer has. */
+  notices?: string[];
 }
 
 export function requireApiKey(): string {
@@ -144,6 +156,13 @@ export class PartialJobError<T = DomainJobResult> extends Error {
     message: string,
     readonly results: readonly T[],
     readonly total: number,
+    /**
+     * True when this poll gave up on a job that may still be RUNNING on the
+     * companion (it stopped answering; it did not say the job was gone). The job
+     * can still be billing and producing results, so whoever holds its record
+     * must keep it for a later re-attach instead of forgetting it.
+     */
+    readonly jobMayStillRun = false,
   ) {
     super(message);
     this.name = "PartialJobError";
@@ -152,6 +171,35 @@ export class PartialJobError<T = DomainJobResult> extends Error {
 
 /** Transient failures tolerated before a poll gives up, ~2s apart plus backoff. */
 const POLL_MAX_TRANSIENT = 8;
+
+export interface PollOptions<T> {
+  /**
+   * Called with every good snapshot, and awaited before the next poll — how a
+   * caller banks results as they arrive instead of only once the job ends.
+   */
+  onSnapshot?: (status: JobStatus<T>) => void | Promise<void>;
+  /** Checked after each snapshot. True tells the companion to stop the job and ends the poll with what was already returned. */
+  shouldStop?: () => boolean;
+}
+
+/**
+ * Tell the companion to stop a job — DELETE /v1/jobs/:id aborts a running job,
+ * so no further upstream call is made. companionClient has no DELETE helper, so
+ * this uses the same base URL, auth and timeout it does. True when the companion
+ * confirmed, or already had no such job.
+ */
+async function stopJobOnCompanion(jobId: string): Promise<boolean> {
+  try {
+    const resp = await timedFetch(
+      `${companionBase()}/v1/jobs/${encodeURIComponent(jobId)}`,
+      { method: "DELETE", headers: authHeaders() },
+      15_000,
+    );
+    return resp.ok || resp.status === 404;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Poll a companion job to completion. Exported so other Ahrefs-domain-check
@@ -176,6 +224,7 @@ export async function pollDomainJob<T = DomainJobResult>(
   jobId: string,
   onProgress?: ProgressFn,
   label = "Checking",
+  opts: PollOptions<T> = {},
 ): Promise<JobStatus<T>> {
   let last: JobStatus<T> | undefined;
   let transient = 0;
@@ -195,6 +244,8 @@ export async function pollDomainJob<T = DomainJobResult>(
           `${e instanceof Error ? e.message : String(e)}${kept ? ` — keeping the ${kept} result(s) already paid for.` : ""}`,
           last?.results ?? [],
           last?.total ?? 0,
+          // Unreachable is not gone: the job may be running, and billing, still.
+          !gone,
         );
       }
       onProgress?.(
@@ -211,13 +262,185 @@ export async function pollDomainJob<T = DomainJobResult>(
       const pct = Math.min(99, Math.round((status.done / status.total) * 100));
       onProgress?.(pct, `${label} ${status.done}/${status.total}…`);
     }
+    await opts.onSnapshot?.(status);
     // An errored job still returns the results it completed before failing.
     if (status.status === "error") {
       throw new PartialJobError(status.error || "Companion job failed.", status.results ?? [], status.total);
     }
     if (status.status === "done") return status;
+    if (opts.shouldStop?.()) {
+      // Stopped right after a snapshot, so everything the job had returned is
+      // already in hand; only an item mid-call at this instant can be lost.
+      const stopped = await stopJobOnCompanion(jobId);
+      const kept = status.results?.length ?? 0;
+      throw new PartialJobError(
+        stopped
+          ? `Stopped on request — the companion was told to stop, and the ${kept} result(s) it had returned are kept.`
+          : `Stop requested, but the companion could not be reached to stop the job — it may still be running; its results will be picked up the next time a check runs.`,
+        status.results ?? [],
+        status.total,
+        !stopped,
+      );
+    }
     await new Promise((r) => setTimeout(r, 2000));
   }
+}
+
+// --- paid jobs that outlive the tab that started them ------------------------
+
+/**
+ * A domain-metrics job this browser POSTed and has not finished banking.
+ *
+ * The bug this exists for: results were banked only when a job ENDED, and the
+ * jobId lived in one local variable — so closing or reloading the tab at 90% of
+ * a 464-domain traffic sweep let the companion finish and bill all 4,640 units
+ * while the browser kept none of it, and the re-run bought every domain again.
+ * The companion keeps a finished job for 30 minutes; this record is what lets a
+ * later check come back for it instead of paying twice.
+ *
+ * localStorage rather than Dexie: it's a per-browser note of work in flight on a
+ * companion only this browser was talking to — and a Dexie table would need a
+ * schema bump.
+ */
+interface PendingDomainJob {
+  jobId: string;
+  kind: MetricKind;
+  projectId: string;
+  startedAt: number;
+  items: MetricCandidate[];
+}
+
+const PENDING_JOBS_KEY = "ranklens:ahrefs-pending-jobs";
+/** Longer than any sweep plus the companion's 30-minute retention — past this a record can only be stale. */
+const PENDING_JOB_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+
+function readPendingJobs(): PendingDomainJob[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(PENDING_JOBS_KEY) ?? "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (j): j is PendingDomainJob =>
+        !!j && typeof j.jobId === "string" && typeof j.startedAt === "number" && Array.isArray(j.items),
+    );
+  } catch {
+    return [];
+  }
+}
+
+function writePendingJobs(jobs: readonly PendingDomainJob[]): void {
+  try {
+    if (jobs.length) localStorage.setItem(PENDING_JOBS_KEY, JSON.stringify(jobs));
+    else localStorage.removeItem(PENDING_JOBS_KEY);
+  } catch {
+    // A full or blocked localStorage costs the re-attach, never the check itself.
+  }
+}
+
+function addPendingJob(job: PendingDomainJob): void {
+  writePendingJobs([...readPendingJobs().filter((j) => j.jobId !== job.jobId), job]);
+}
+
+function removePendingJob(jobId: string): void {
+  writePendingJobs(readPendingJobs().filter((j) => j.jobId !== jobId));
+}
+
+/** Jobs this tab is polling right now — their own poll banks them, so a reconcile must only hold their hosts back. */
+const pollingHere = new Set<string>();
+
+function lostJobNotice(job: PendingDomainJob): string {
+  const what = job.kind === "traffic" ? "traffic" : "Domain Rating";
+  return `An earlier ${what} check of ${job.items.length} domain(s), started ${new Date(job.startedAt).toLocaleString()}, was interrupted, and the companion no longer has it (it restarted, or the job finished more than 30 minutes ago). Whatever it had not handed back is lost — nothing was re-bought.`;
+}
+
+export interface PendingJobsReport {
+  /** Hosts a still-running job is buying right now — a new run must not buy them too. */
+  inFlight: Set<string>;
+  /** Results newly written to the log from earlier, interrupted jobs. */
+  banked: number;
+  notices: string[];
+}
+
+/**
+ * Bank whatever earlier, interrupted jobs already paid for, and report what is
+ * still being bought — one GET per recorded job, never a new purchase.
+ *
+ * A job the companion no longer has (404: it restarted, or the job finished
+ * more than 30 minutes ago) is dropped with a plain notice; its unreturned
+ * results are gone and nothing is ever re-bought automatically. A companion
+ * that can't be reached keeps the record for next time without holding its
+ * hosts back, because a new run couldn't reach the companion either.
+ */
+export async function reconcilePendingDomainJobs(kind?: MetricKind): Promise<PendingJobsReport> {
+  const report: PendingJobsReport = { inFlight: new Set(), banked: 0, notices: [] };
+  for (const job of readPendingJobs()) {
+    if (kind && job.kind !== kind) continue;
+    if (pollingHere.has(job.jobId)) {
+      for (const c of job.items) report.inFlight.add(c.host);
+      continue;
+    }
+    if (Date.now() - job.startedAt > PENDING_JOB_MAX_AGE_MS) {
+      removePendingJob(job.jobId);
+      report.notices.push(lostJobNotice(job));
+      continue;
+    }
+    let status: DomainJobStatus;
+    try {
+      status = await companionGet<DomainJobStatus>(`/v1/jobs/${encodeURIComponent(job.jobId)}`);
+    } catch (e) {
+      if (e instanceof CompanionHttpError && e.status === 404) {
+        removePendingJob(job.jobId);
+        report.notices.push(lostJobNotice(job));
+      }
+      continue;
+    }
+    const results = status.results ?? [];
+    const written = await writeResults(job.projectId, job.kind, results, new Map(job.items.map((c) => [c.id, c])));
+    report.banked += written.checked;
+    if (status.status === "running") {
+      const done = new Set(results.map((r) => r.id));
+      for (const c of job.items) if (!done.has(c.id)) report.inFlight.add(c.host);
+    } else {
+      removePendingJob(job.jobId);
+    }
+  }
+  for (const n of report.notices) console.warn("[domainMetrics]", n);
+  return report;
+}
+
+// --- stop, and the close-tab guard -------------------------------------------
+
+let stopRequested = false;
+
+/**
+ * Stop every paid domain-metrics job this tab is polling, after its next
+ * snapshot: the companion is told to abort (no further Ahrefs calls), and
+ * everything already returned is kept. For a Stop button on a sweep.
+ */
+export function stopDomainMetricsJobs(): void {
+  stopRequested = true;
+}
+
+let unloadHolds = 0;
+function onBeforeUnload(e: BeforeUnloadEvent): void {
+  e.preventDefault();
+  e.returnValue = "";
+}
+
+/**
+ * While a PAID job is being polled, closing the tab asks first. What was banked
+ * survives anyway, and a later check re-attaches to the rest — but only within
+ * the companion's 30-minute window, so an accidental close is still worth one
+ * prompt. The free DR check doesn't take it.
+ */
+function holdUnloadGuard(): () => void {
+  if (typeof window === "undefined") return () => {};
+  if (unloadHolds++ === 0) window.addEventListener("beforeunload", onBeforeUnload);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    if (--unloadHolds === 0) window.removeEventListener("beforeunload", onBeforeUnload);
+  };
 }
 
 /**
@@ -258,7 +481,7 @@ async function candidates(
   kind: MetricKind,
   force: boolean,
   skipImported = false,
-): Promise<{ items: MetricCandidate[]; reused: number; importOnly: number }> {
+): Promise<{ items: MetricCandidate[]; reused: number; importOnly: number; inFlight: number; notices: string[] }> {
   const wanted = new Map<string, MetricCandidate>();
   // host → does this host already carry an IMPORTED figure for this metric?
   // Tracked apart from the live cache because the two are different claims: a
@@ -275,8 +498,15 @@ async function candidates(
     if (!wanted.has(host)) wanted.set(host, { id: host, domain: host, domainKey: d.domainKey, host });
     if (kind === "traffic" ? d.domainTraffic != null : d.bestDomainRating != null) imported.set(host, true);
   }
-  const all = [...wanted.values()];
-  if (force) return { items: all, reused: 0, importOnly: 0 };
+
+  // Bank what an earlier, interrupted job already paid for BEFORE deciding what
+  // is left to buy — and never buy a host a still-running job is buying right
+  // now, forced or not: force means "ignore the 30-day window", not "pay for it
+  // twice this minute".
+  const pending = await reconcilePendingDomainJobs(kind);
+  const all = [...wanted.values()].filter((c) => !pending.inFlight.has(c.host));
+  const inFlight = wanted.size - all.length;
+  if (force) return { items: all, reused: 0, importOnly: 0, inFlight, notices: pending.notices };
 
   // GLOBAL read — no projectId filter. This is the whole point: a check is a
   // fact about a host, not about a client.
@@ -289,7 +519,7 @@ async function candidates(
   // the set the caller may additionally choose to skip.
   const importOnly = notLive.filter((c) => imported.get(c.host)).length;
   const items = skipImported ? notLive.filter((c) => !imported.get(c.host)) : notLive;
-  return { items, reused, importOnly };
+  return { items, reused, importOnly, inFlight, notices: pending.notices };
 }
 
 async function writeResults(
@@ -346,15 +576,19 @@ async function writeResults(
     }
   }
 
-  await appendMetricResults(writes);
+  // The same paid call can now arrive twice — banked while the job ran, then
+  // again by a re-attach after a reload — so an observation already in the log
+  // is not appended a second time.
+  const fresh = await withoutLoggedObservations(writes);
+  await appendMetricResults(fresh);
   // Two-way sync: a Backlinks check lands on the matching marketplace vendor
   // too, so the Marketplace never re-buys a number this project just paid for.
   // applyLiveMetricsToVendors() re-reads each row inside its own transaction and
   // refuses any write that would replace a newer value with an older one.
   const vendorsSynced = await applyLiveMetricsToVendors(vendorSync);
 
-  const errors = writes.filter((w) => w.error).length;
-  return { checked: writes.length, errors, firstError: writes.find((w) => w.error)?.error, vendorsSynced };
+  const errors = fresh.filter((w) => w.error).length;
+  return { checked: fresh.length, errors, firstError: fresh.find((w) => w.error)?.error, vendorsSynced };
 }
 
 /** FREE — run immediately, no estimate/confirm needed (mirrors "Collect paid results"). */
@@ -365,16 +599,18 @@ export async function checkDomainRatingFree(
   opts: { force?: boolean; skipImported?: boolean } = {},
 ): Promise<DomainMetricsRunResult> {
   const apiKey = requireApiKey();
-  const { items, reused } = await candidates(domains, "dr-free", !!opts.force, !!opts.skipImported);
+  const { items, reused, inFlight, notices } = await candidates(domains, "dr-free", !!opts.force, !!opts.skipImported);
   const unitsSaved = reused * unitsFor("dr-free");
-  if (items.length === 0) return { checked: 0, errors: 0, reused, unitsSaved, vendorsSynced: 0 };
+  if (items.length === 0) return { checked: 0, errors: 0, reused, unitsSaved, vendorsSynced: 0, inFlight, notices };
 
+  stopRequested = false;
   onProgress?.(1, `Checking Domain Rating for ${items.length} domain(s)…`);
   const { jobId } = await companionPost<{ jobId: string }>("/v1/jobs", {
     kind: "domain-dr-free",
     items: items.map(({ id, domain }): DomainJobItem => ({ id, domain })),
     provider: { name: "ahrefs", apiKey },
   });
+  addPendingJob({ jobId, kind: "dr-free", projectId, startedAt: Date.now(), items });
   // DR is free, but the same rule applies: a result already fetched should not
   // be fetched twice, and a partial run is still a run.
   const written = await pollAndBank(
@@ -385,7 +621,7 @@ export async function checkDomainRatingFree(
     onProgress,
     "Checking DR",
   );
-  return { ...written, reused, unitsSaved };
+  return { ...written, reused, unitsSaved, inFlight, notices };
 }
 
 export interface TrafficEstimate {
@@ -403,6 +639,10 @@ export interface TrafficEstimate {
    * and its recency is unknown.
    */
   importOnly: number;
+  /** Left out because an earlier job is still buying them — never counted twice. */
+  inFlight?: number;
+  /** Plain-language reports about earlier interrupted jobs. */
+  notices?: string[];
 }
 
 /** PAID — estimate before running (10 units/domain, drawn from the shared monthly pool). */
@@ -413,7 +653,12 @@ export async function estimateDomainTraffic(
 ): Promise<TrafficEstimate> {
   void projectId; // kept for call-site symmetry; freshness is global, not per-project
   requireApiKey();
-  const { items, reused, importOnly } = await candidates(domains, "traffic", !!opts.force, !!opts.skipImported);
+  const { items, reused, importOnly, inFlight, notices } = await candidates(
+    domains,
+    "traffic",
+    !!opts.force,
+    !!opts.skipImported,
+  );
   return {
     uniqueDomains: domains.length,
     toCheck: items.length,
@@ -421,6 +666,8 @@ export async function estimateDomainTraffic(
     importOnly,
     estUnits: items.length * UNITS_PER_TRAFFIC_CALL,
     unitsSaved: reused * UNITS_PER_TRAFFIC_CALL,
+    inFlight,
+    notices,
   };
 }
 
@@ -432,6 +679,13 @@ export async function estimateDomainTraffic(
  * makes the retry pay only for the remainder instead of the whole list again.
  * The failure is still raised — the operator needs to know it did not finish —
  * but never before the receipts are safely written.
+ *
+ * Banked on EVERY poll, not once at the end: the companion hands back the full
+ * result list each time, and whatever is new is written straight away. A reload
+ * mid-sweep then loses at most the last two seconds, and the job's pending
+ * record (addPendingJob) lets the next check collect the rest. The record is
+ * dropped only once the job is finished or known to be gone — never while it
+ * may still be running.
  */
 async function pollAndBank(
   jobId: string,
@@ -441,19 +695,51 @@ async function pollAndBank(
   onProgress: ProgressFn | undefined,
   label: string,
 ): Promise<{ checked: number; errors: number; firstError?: string; vendorsSynced: number }> {
+  const totals: { checked: number; errors: number; firstError?: string; vendorsSynced: number } = {
+    checked: 0,
+    errors: 0,
+    vendorsSynced: 0,
+  };
+  let banked = 0;
+  const bank = async (results: readonly DomainJobResult[]) => {
+    if (results.length <= banked) return;
+    const w = await writeResults(projectId, kind, results.slice(banked), byId);
+    banked = results.length; // only once the write has landed
+    totals.checked += w.checked;
+    totals.errors += w.errors;
+    totals.firstError ??= w.firstError;
+    totals.vendorsSynced += w.vendorsSynced;
+  };
+
+  pollingHere.add(jobId);
+  const releaseGuard = kind === "traffic" ? holdUnloadGuard() : () => {};
+  let finished = false;
   try {
-    const status = await pollDomainJob(jobId, onProgress, label);
-    return await writeResults(projectId, kind, status.results, byId);
+    const status = await pollDomainJob<DomainJobResult>(jobId, onProgress, label, {
+      onSnapshot: (s) => bank(s.results ?? []),
+      shouldStop: () => stopRequested,
+    });
+    await bank(status.results ?? []);
+    finished = true;
+    return totals;
   } catch (e) {
-    if (e instanceof PartialJobError && e.results.length > 0) {
-      const saved = await writeResults(projectId, kind, e.results, byId);
+    if (e instanceof PartialJobError) {
+      await bank(e.results as readonly DomainJobResult[]);
+      finished = !e.jobMayStillRun;
       throw new PartialJobError(
-        `${e.message} Saved ${saved.checked} result(s) — re-running will only charge for the rest.`,
+        `${e.message} Saved ${totals.checked} result(s) — re-running will only charge for the rest.`,
         e.results,
         e.total,
+        e.jobMayStillRun,
       );
     }
+    // Anything else (a failed write, most likely) leaves the record in place,
+    // so the next check can still collect what this job paid for.
     throw e;
+  } finally {
+    pollingHere.delete(jobId);
+    releaseGuard();
+    if (finished) removePendingJob(jobId);
   }
 }
 
@@ -465,16 +751,20 @@ export async function runDomainTraffic(
   opts: { force?: boolean; skipImported?: boolean } = {},
 ): Promise<DomainMetricsRunResult> {
   const apiKey = requireApiKey();
-  const { items, reused } = await candidates(domains, "traffic", !!opts.force, !!opts.skipImported);
+  const { items, reused, inFlight, notices } = await candidates(domains, "traffic", !!opts.force, !!opts.skipImported);
   const unitsSaved = reused * unitsFor("traffic");
-  if (items.length === 0) return { checked: 0, errors: 0, reused, unitsSaved, vendorsSynced: 0 };
+  if (items.length === 0) return { checked: 0, errors: 0, reused, unitsSaved, vendorsSynced: 0, inFlight, notices };
 
+  stopRequested = false;
   onProgress?.(1, `Checking traffic for ${items.length} domain(s)…`);
   const { jobId } = await companionPost<{ jobId: string }>("/v1/jobs", {
     kind: "domain-traffic",
     items: items.map(({ id, domain }): DomainJobItem => ({ id, domain })),
     provider: { name: "ahrefs", apiKey },
   });
+  // Recorded the moment the companion has the job: from here on it is billing,
+  // and this record is the only way back to its results if this tab goes away.
+  addPendingJob({ jobId, kind: "traffic", projectId, startedAt: Date.now(), items });
   const written = await pollAndBank(
     jobId,
     projectId,
@@ -483,7 +773,7 @@ export async function runDomainTraffic(
     onProgress,
     "Checking traffic",
   );
-  return { ...written, reused, unitsSaved };
+  return { ...written, reused, unitsSaved, inFlight, notices };
 }
 
 /**

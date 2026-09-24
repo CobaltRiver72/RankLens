@@ -20,7 +20,8 @@
 // ---------------------------------------------------------------------------
 
 import { importAhrefsMetricsCsv } from "@/lib/marketplace/importAhrefsMetrics";
-import { logBacklinkScansFromFilenames } from "@/lib/marketplace/backlinkScanLog";
+import { logBacklinkScansFromFilenames, extractScanTimestampFromFilename } from "@/lib/marketplace/backlinkScanLog";
+import { readCsvFile } from "@/lib/marketplace/ahrefsRefDomains";
 
 export interface AhrefsFilesImportResult {
   totalFiles: number;
@@ -63,8 +64,10 @@ export async function importAhrefsFiles(files: File[]): Promise<AhrefsFilesImpor
 
   for (const file of files) {
     try {
-      const text = await file.text();
-      const res = await importAhrefsMetricsCsv(text);
+      // UTF-16 exports decoded as what they are (see decodeCsvBytes), and dated
+      // as of the export itself so an old file can't roll newer numbers back.
+      const text = await readCsvFile(file);
+      const res = await importAhrefsMetricsCsv(text, { observedAt: extractScanTimestampFromFilename(file.name) });
       metricsFilesRecognized += 1;
       metricsUpdated += res.updated;
       metricRowsLogged += res.metricRowsLogged;

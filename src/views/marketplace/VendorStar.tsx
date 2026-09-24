@@ -122,9 +122,18 @@ export function VendorStarButton({ vendor, className }: { vendor: LinkVendor; cl
     e.stopPropagation();
     keepVisible(vendor.id);
     try {
-      const updated = await db.linkVendor.update(vendor.id, {
-        status: starred ? "available" : "shortlisted",
-        updatedAt: Date.now(),
+      // Toggled from the status AS STORED, read in the same transaction. The row
+      // prop is a snapshot — frozen for the whole of an import run — and
+      // toggling from it wrote "shortlisted" on every click, so a star could
+      // never be taken back. A row that has moved past triage since isn't touched.
+      const updated = await db.transaction("rw", db.linkVendor, async () => {
+        const cur = await db.linkVendor.get(vendor.id);
+        if (!cur) return 0;
+        if (starLocked(cur)) return 1;
+        return db.linkVendor.update(vendor.id, {
+          status: vendorIsStarred(cur) ? "available" : "shortlisted",
+          updatedAt: Date.now(),
+        });
       });
       if (updated === 0) {
         // 0 rows matched: the vendor is no longer in the database. Silently

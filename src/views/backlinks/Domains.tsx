@@ -28,6 +28,7 @@ import {
   checkDomainRatingFree,
   estimateDomainTraffic,
   runDomainTraffic,
+  stopDomainMetricsJobs,
   type DomainMetricsRunResult,
   type TrafficEstimate,
 } from "@/lib/backlinks/domainMetrics";
@@ -49,6 +50,29 @@ function reuseNote(reused: number, unitsSaved: number): string {
 type TrafficPhase = "idle" | "estimating" | "confirm" | "running" | "done" | "error";
 
 /**
+ * What the paid-check library wants said out loud: hosts left out because an
+ * earlier, interrupted job is still buying them (never bought twice), and what
+ * became of such jobs — e.g. one the companion no longer has, whose results
+ * could not be collected. Silently shorter runs read as "something didn't happen".
+ */
+function JobNotices({ inFlight, notices }: { inFlight?: number; notices?: string[] }) {
+  if (!inFlight && !notices?.length) return null;
+  return (
+    <div className="space-y-0.5 text-xs text-amber-700">
+      {!!inFlight && (
+        <p>
+          {inFlight} domain{inFlight === 1 ? " is" : "s are"} left out — an earlier check is still buying{" "}
+          {inFlight === 1 ? "it" : "them"}, so {inFlight === 1 ? "it isn't" : "they aren't"} paid for twice.
+        </p>
+      )}
+      {notices?.map((n) => (
+        <p key={n}>{n}</p>
+      ))}
+    </div>
+  );
+}
+
+/**
  * Live Ahrefs domain metrics bar. Two independent actions:
  *   • DR check — free (0 units), runs immediately on click.
  *   • Traffic check — 10 units/domain from the account's shared monthly pool,
@@ -66,6 +90,7 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
   const [msg, setMsg] = React.useState("");
   const [trafficResult, setTrafficResult] = React.useState<DomainMetricsRunResult | null>(null);
   const [trafficError, setTrafficError] = React.useState("");
+  const [stopping, setStopping] = React.useState(false);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
 
   /**
@@ -126,6 +151,7 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
 
   async function onRunTraffic() {
     setTrafficPhase("running");
+    setStopping(false);
     setPct(0);
     setMsg("");
     try {
@@ -185,6 +211,7 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
             ` ${drResult.vendorsSynced} marketplace vendor${drResult.vendorsSynced === 1 ? "" : "s"} updated from the same check.`}
         </p>
       )}
+      {drResult && <JobNotices inFlight={drResult.inFlight} notices={drResult.notices} />}
 
       {trafficPhase === "confirm" && estimate && (
         <div className="space-y-2 rounded-md border bg-muted/30 px-3 py-2">
@@ -234,14 +261,31 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
               </Button>
             </div>
           </div>
+          <JobNotices inFlight={estimate.inFlight} notices={estimate.notices} />
         </div>
       )}
 
       {trafficPhase === "running" && (
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>{msg || "Checking…"}</span>
-            <span>{pct}%</span>
+          <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+            <span className="min-w-0 truncate">{stopping ? "Stopping — keeping what was already checked…" : msg || "Checking…"}</span>
+            <div className="flex shrink-0 items-center gap-2">
+              <span>{pct}%</span>
+              {/* Stops the paid calls themselves (the companion aborts the job
+                  before its next Ahrefs request); everything already returned
+                  is saved. */}
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={stopping}
+                onClick={() => {
+                  setStopping(true);
+                  stopDomainMetricsJobs();
+                }}
+              >
+                Stop
+              </Button>
+            </div>
           </div>
           <Progress value={pct} />
         </div>
@@ -255,11 +299,15 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
               : `Checked traffic for ${trafficResult.checked} domain${trafficResult.checked === 1 ? "" : "s"}${trafficResult.errors ? ` · ${trafficResult.errors} error${trafficResult.errors === 1 ? "" : "s"}` : ""}${trafficResult.reused ? ` · ${reuseNote(trafficResult.reused, trafficResult.unitsSaved)}` : ""}.`}
             {trafficResult.vendorsSynced > 0 &&
               ` ${trafficResult.vendorsSynced} marketplace vendor${trafficResult.vendorsSynced === 1 ? "" : "s"} updated from the same check.`}
+            {stopping && " Stopped early — the rest were not bought."}
           </span>
           <Button variant="ghost" size="sm" onClick={() => setTrafficPhase("idle")}>
             Done
           </Button>
         </div>
+      )}
+      {trafficPhase === "done" && trafficResult && (
+        <JobNotices inFlight={trafficResult.inFlight} notices={trafficResult.notices} />
       )}
 
       {trafficPhase === "error" && (

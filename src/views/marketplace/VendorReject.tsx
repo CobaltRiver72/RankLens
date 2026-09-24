@@ -68,13 +68,20 @@ export function VendorRejectButton({ vendor, className }: { vendor: LinkVendor; 
     // land on a vendor the user never looked at. Same foot-gun the star had.
     keepVisible(vendor.id);
     try {
-      const updated = await db.linkVendor.update(vendor.id, {
-        // Un-rejecting returns to "available" rather than to whatever it was
-        // before: the previous status isn't recorded anywhere, and inventing a
-        // plausible one would be a guess about the user's pipeline. Available
-        // is the honest neutral, and the star is right there to shortlist it.
-        status: rejected ? "available" : "rejected",
-        updatedAt: Date.now(),
+      // Toggled from the status AS STORED, in one transaction — the row prop is
+      // a snapshot (frozen during an import run), and toggling from it could
+      // only ever write the same verdict again.
+      const updated = await db.transaction("rw", db.linkVendor, async () => {
+        const cur = await db.linkVendor.get(vendor.id);
+        if (!cur) return 0;
+        return db.linkVendor.update(vendor.id, {
+          // Un-rejecting returns to "available" rather than to whatever it was
+          // before: the previous status isn't recorded anywhere, and inventing a
+          // plausible one would be a guess about the user's pipeline. Available
+          // is the honest neutral, and the star is right there to shortlist it.
+          status: vendorIsRejected(cur) ? "available" : "rejected",
+          updatedAt: Date.now(),
+        });
       });
       if (updated === 0) {
         setSaveError("that vendor is no longer in the database");

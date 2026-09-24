@@ -51,6 +51,15 @@ export interface LinkVendor {
   // Import-derived metrics (whatever the CSV said at import time):
   importDomainRating?: number;
   importTraffic?: number;
+  /**
+   * When importDomainRating/importTraffic were observed — the export's own date
+   * (from its Ahrefs filename) when it has one, else the moment it was imported.
+   * A file only replaces those two numbers when it is at least this new, so
+   * dropping a January export after a September one no longer rolls a vendor
+   * back to January's figures. Absent on rows that predate it; the first file
+   * to touch such a row sets it.
+   */
+  importMetricsAt?: number;
   // Live-checked metrics (via the same Ahrefs companion routes domainMetrics.ts
   // uses) — kept separate from the imported values on purpose, same rule as
   // DomainMetricsResult: a live check must never silently overwrite, or get
@@ -318,6 +327,21 @@ export interface MarketplaceImportRun {
    * counts batches that never reached the API. This is the number to show.
    */
   deliveredCount?: number;
+  /**
+   * Domains dropped from a chunk just before it was sent, because another run
+   * answered them after this one was approved (or they were rejected since).
+   * Never sent, never charged: the only direction a run's spend may move from
+   * the figure the user approved is down, and this counts that.
+   */
+  skippedCount?: number;
+  /**
+   * The chunk on the wire — written just before it is sent, cleared by the
+   * checkpoint that commits its answers. Still set on a record that stopped
+   * means the tab died mid-request: LinkDetective may have served and billed
+   * those domains with nobody left to receive the answer. Resuming therefore
+   * never re-sends them silently — see resumePricingRun.
+   */
+  inFlight?: { from: number; to: number; domains: string[]; sentAt: number };
   failed: MarketplaceImportRunFailure[];
   quotaAtStart?: LinkDetectiveQuotaSnapshot | null;
   quotaLatest?: LinkDetectiveQuotaSnapshot | null;

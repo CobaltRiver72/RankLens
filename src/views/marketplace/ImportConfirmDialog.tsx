@@ -187,9 +187,9 @@ export function ImportConfirmDialog({
             {directKind === "retry"
               ? "These domains had no answer in a previous run. Retrying sends them to LinkDetective again."
               : directKind === "refresh"
-                ? "Every vendor currently shown in the table below, minus any already answered for."
+                ? "The vendors shown in the table below — search and filters applied — that still need an answer."
                 : directKind === "lookup"
-                  ? "The domains you pasted, minus any already in the marketplace."
+                  ? "The domains you pasted that still need an answer."
                   : filename}
             {targetDomain && !directMode && (
               <>
@@ -265,8 +265,9 @@ export function ImportConfirmDialog({
           {directMode && skippedAlreadyKnown > 0 && (
             <div className="rounded-lg border bg-card px-3 py-2 text-xs text-muted-foreground">
               <span className="font-medium tabular-nums text-foreground">{fmtInt(skippedAlreadyKnown)}</span> domain
-              {skippedAlreadyKnown === 1 ? " was" : "s were"} left out because LinkDetective has already answered for
-              them. They cost nothing. Tick "Force re-check" in the toolbar to include them.
+              {skippedAlreadyKnown === 1 ? " was" : "s were"} left out — already priced, already answered by
+              LinkDetective, or rejected. They cost nothing. "Force re-check" in the toolbar includes the priced and
+              answered ones; rejected vendors are never re-priced.
             </div>
           )}
 
@@ -339,8 +340,8 @@ export function ImportConfirmDialog({
               <span>
                 <span className="font-medium">Skip pricing lookups — import metrics and tags only</span>
                 <span className="block text-xs text-muted-foreground">
-                  Costs nothing. Every domain still gets its DR/Traffic and tags; price selected ones later from the
-                  table.
+                  Costs nothing. Every domain still gets its DR/Traffic and tags; price them later with "Refresh from
+                  LinkDetective" on the Needs data tab, which asks only about vendors never looked up.
                 </span>
               </span>
             </label>
