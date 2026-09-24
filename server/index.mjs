@@ -25,6 +25,10 @@
 //   RANKLENS_STATE_DIR       default ~/ranklens-data  — MUST live outside the
 //                            deploy tree, or every deploy wipes the vault
 //   RANKLENS_VAULT_READONLY  1 to refuse all writes (migration shield)
+//   RANKLENS_TRUSTED_PROXIES default 0 — how many proxies sit in front of this
+//                            process. 0 keys the throttle on the socket peer,
+//                            which cannot be forged. Set it ONLY to a number
+//                            you have verified; see server/clientIp.mjs.
 //   RANKLENS_MAX_PUT_BYTES   default 67108864
 //   PORT                     default 3000 (Hostinger injects this)
 // ---------------------------------------------------------------------------
@@ -36,6 +40,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createVaultRoutes } from "./vaultCore.mjs";
+import { clientIp as ipOf } from "./clientIp.mjs";
 import { createStatic } from "./static.mjs";
 import { createCompanionMount } from "./companionMount.mjs";
 import {
@@ -132,11 +137,16 @@ setInterval(() => {
   for (const [k, b] of buckets) if (now - b.start > 10 * 60 * 1000) buckets.delete(k);
 }, 5 * 60 * 1000).unref();
 
-function clientIp(req) {
-  const xff = req.headers["x-forwarded-for"];
-  if (typeof xff === "string" && xff.length) return xff.split(",")[0].trim();
-  return req.socket.remoteAddress || "unknown";
-}
+/**
+ * How many proxies sit between the internet and this process.
+ *
+ * ZERO BY DEFAULT, and that default is the security property — see
+ * server/clientIp.mjs for why a wrong number here is worse than none. Set it
+ * only once the hosting topology is actually known.
+ */
+const TRUSTED_PROXIES = Math.max(0, Number(process.env.RANKLENS_TRUSTED_PROXIES ?? 0) || 0);
+
+const clientIp = (req) => ipOf(req, TRUSTED_PROXIES);
 
 function json(res, code, obj) {
   const body = JSON.stringify(obj);
