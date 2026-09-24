@@ -119,6 +119,19 @@ assert.equal(store.coverage(SITE).daysFetched, 0, "nothing written after it was 
 // 7. Unknown property answers empty, not an error.
 assert.deepEqual(store.queries("https://nope.example/", "2026-01-01", "2026-01-02"), { total: 0, rows: [] });
 
+// 8. Deleting a large property leaves the file sparse; compaction gives it back.
+const big = "https://big.example/";
+const rows = { query: [] };
+for (let d = 0; d < 200; d++) for (let q = 0; q < 300; q++) rows.query.push({ day: toDay("2026-01-01") + d, keys: [`big kw ${q} ${"x".repeat(40)}`], clicks: 1, impressions: 5, position: 3 });
+store.replaceDays(big, toDay("2026-01-01"), toDay("2026-01-01") + 199, rows, () => true);
+const grown = store.sizeBytes(); // file + write-ahead log
+store.deleteSite(big);
+assert.equal(store.compactIfSparse({ minBytes: 0 }), true, "a mostly-empty file is compacted");
+const shrunk = store.sizeBytes();
+assert.ok(shrunk < grown / 2, `file shrank (${grown} -> ${shrunk})`);
+assert.equal(store.compactIfSparse({ minBytes: 0 }), false, "and not again when it is already tight");
+assert.equal(store.queries(other, "2026-01-01", "2026-01-01").total, 1, "other data survives compaction");
+
 store.close();
 fs.rmSync(dir, { recursive: true, force: true });
 console.log("gsc store: ok");

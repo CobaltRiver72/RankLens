@@ -185,6 +185,7 @@ export function createGscApi({ store, unavailableReason, ingest, getClients, sen
         // Several clients can share one property; deleting it removes their history too.
         const sharing = clients.filter((c) => c.gscProperty === site && c.clientId !== client.clientId).map((c) => c.name);
         const days = store.deleteSite(site);
+        store.compactIfSparse();
         return sendJson(res, 200, { ok: true, client: client.name, property: site, deletedDays: days, sharedWith: sharing }), true;
       }
 

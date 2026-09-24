@@ -113,7 +113,9 @@ export async function openGscStore(file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   db.exec(SCHEMA);
-  return { ok: true, store: createStore(db, file) };
+  const store = createStore(db, file);
+  store.compactIfSparse();
+  return { ok: true, store };
 }
 
 function createStore(db, file) {
@@ -378,6 +380,25 @@ function createStore(db, file) {
     return days;
   }
 
+  /**
+   * Give freed space back to the disk when more than a quarter of the file is
+   * empty pages — after a property is deleted, SQLite keeps its pages for reuse
+   * and the file does not shrink on its own. VACUUM rewrites the file, a second
+   * or two at this size, so it only runs when it is worth it.
+   * @returns {boolean} whether it compacted
+   */
+  function compactIfSparse({ minBytes = 8 * 1024 * 1024 } = {}) {
+    const pages = prep("PRAGMA page_count").get().page_count;
+    const free = prep("PRAGMA freelist_count").get().freelist_count;
+    const pageSize = prep("PRAGMA page_size").get().page_size;
+    if (pages * pageSize < minBytes || free / pages < 0.25) return false;
+    db.exec("VACUUM");
+    // In WAL mode the rewritten file sits in the log until a checkpoint; TRUNCATE
+    // writes it back and empties the log, which is what actually frees the disk.
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    return true;
+  }
+
   /** Every property with anything stored, tracked or not. */
   function storedSites() {
     return prep("SELECT url FROM site ORDER BY url").all().map((r) => r.url);
@@ -413,6 +434,7 @@ function createStore(db, file) {
     setTracked,
     deleteSite,
     storedSites,
+    compactIfSparse,
     devices: (s, a, b) => breakdown("device", s, a, b),
     countries: (s, a, b) => breakdown("country", s, a, b),
     backupTo,
