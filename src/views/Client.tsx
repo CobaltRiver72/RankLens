@@ -44,6 +44,7 @@ import {
 import { importClientRecords, parseClientImport } from "@/lib/client/import";
 import { Services } from "@/views/client/Services";
 import { Intake } from "@/views/client/Intake";
+import { FillFromIntake } from "@/views/client/FillFromIntake";
 import {
   importIntake,
   attachIntakeClient,
@@ -157,7 +158,22 @@ export function Client() {
       <PageHeader
         title="Client"
         subtitle="Who this business is, who runs it, and which profiles they hold — the record every other view refers to."
-        actions={<ImportButton />}
+        actions={
+          <span className="flex flex-wrap items-center justify-end gap-2">
+            {/* Only worth offering once there is something to read. The button
+                is the answer to "the answers imported and nothing happened". */}
+            {project && intakeCount > 0 && (
+              <FillFromIntake
+                projectId={project.id}
+                // The form edits a draft and replaces the whole business and
+                // owner objects on Save, so a fill made mid-edit would be
+                // overwritten by it. Same reason the per-answer carry waits.
+                disabled={dirty}
+              />
+            )}
+            <ImportButton />
+          </span>
+        }
       />
 
       {empty && (
