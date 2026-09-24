@@ -1,8 +1,8 @@
 // ---------------------------------------------------------------------------
 // Keeps the lifetime GSC store current, from the server, with no browser open.
 //
-// Each run walks every property in the client registry and fetches only the
-// days that need it:
+// Each run walks every TRACKED property (syncing is opt-in per client; see the
+// `tracked` table) and fetches only the days that need it:
 //   - days never fetched (on the first run, all 16 months Google still has);
 //   - the last few days, which Google keeps revising — re-fetched every run
 //     and REPLACED in place, never added alongside;
@@ -69,9 +69,10 @@ export function chunkDays(days, max) {
  *   chunk?: number,
  *   pauseMs?: number,
  *   now?: () => number,
+ *   stillWanted?: (siteUrl:string) => boolean,
  * }} opts
  */
-export function createGscIngest({ store, query, listSites, log = console, chunk = 10, pauseMs = 150, now = Date.now }) {
+export function createGscIngest({ store, query, listSites, log = console, chunk = 10, pauseMs = 150, now = Date.now, stillWanted = () => true }) {
   const perSite = new Map(); // siteUrl -> {lastRunAt, lastError, daysWritten, running}
   let running = null; // Promise while a run is in flight
   const priority = []; // sites asked for explicitly, served before the full sweep continues
@@ -108,6 +109,7 @@ export function createGscIngest({ store, query, listSites, log = console, chunk 
       }));
       await pause();
     }
+    if (!stillWanted(siteUrl)) return 0;
     const today = todayDay(now());
     store.replaceDays(siteUrl, from, to, rows, (d) => d <= today - FINAL_AFTER_DAYS);
     return to - from + 1;
@@ -121,6 +123,8 @@ export function createGscIngest({ store, query, listSites, log = console, chunk 
       const today = todayDay(now());
       const days = store.daysToFetch(siteUrl, earliestAvailableDay(now()), today - 1);
       for (const run of chunkDays(days, chunk)) {
+        // Untracked or deleted mid-backfill: stop before writing its days back.
+        if (!stillWanted(siteUrl)) break;
         written += await fetchRun(siteUrl, run.from, run.to);
       }
       perSite.set(siteUrl, { lastRunAt: now(), lastError: null, daysWritten: written, running: false });

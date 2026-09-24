@@ -16,7 +16,12 @@
 //   GET  /api/gsc/series?client=&start=&end=[&query=|&page=]   day by day
 //   GET  /api/gsc/devices?client=&start=&end=
 //   GET  /api/gsc/countries?client=&start=&end=
-//   POST /api/gsc/refresh?client=                 fetch this client's missing days now
+//   POST /api/gsc/refresh?client=                 start syncing this client and fetch now
+//   POST /api/gsc/track?client=&on=0|1            keep this client synced, or stop (data kept)
+//   DELETE /api/gsc/data?client=&confirm=<clientId>  delete this client's stored days
+//
+// Syncing is opt-in per client: the fetcher only keeps TRACKED properties
+// current, so a client's data is fetched because someone asked for it.
 //
 // `client` accepts the client id, the project id, or the project name (exact,
 // then substring). start/end default to the last 28 days that have data.
@@ -60,6 +65,7 @@ export function createGscApi({ store, unavailableReason, ingest, getClients, sen
       gscProperty: c.gscProperty ?? null,
       rules: c.rules ?? null,
       stored: c.gscProperty && store ? store.coverage(c.gscProperty) : null,
+      tracked: !!(c.gscProperty && store && store.trackedSites().includes(c.gscProperty)),
     };
   }
 
@@ -94,9 +100,15 @@ export function createGscApi({ store, unavailableReason, ingest, getClients, sen
         if (!store) return sendJson(res, 200, { available: false, reason: unavailableReason ?? "not configured" }), true;
         const clients = await getClients();
         const bySite = {};
+        const tracked = new Set(store.trackedSites());
         for (const c of clients) {
           if (!c.gscProperty) continue;
-          (bySite[c.gscProperty] ??= { clients: [], stored: store.coverage(c.gscProperty) }).clients.push(c.name);
+          (bySite[c.gscProperty] ??= { clients: [], tracked: tracked.has(c.gscProperty), stored: store.coverage(c.gscProperty) }).clients.push(c.name);
+        }
+        // Anything stored for a property no client points at any more still
+        // takes space and still holds history — list it rather than hide it.
+        for (const url of store.storedSites()) {
+          bySite[url] ??= { clients: [], tracked: tracked.has(url), stored: store.coverage(url) };
         }
         return sendJson(res, 200, { available: true, sizeBytes: store.sizeBytes(), fetcher: ingest?.status() ?? null, properties: bySite }), true;
       }
@@ -128,8 +140,36 @@ export function createGscApi({ store, unavailableReason, ingest, getClients, sen
 
       if (p === "/api/gsc/refresh" && req.method === "POST") {
         if (!ingest) return sendJson(res, 503, { ok: false, code: "fetcher-unavailable" }), true;
+        // Asking for a fetch is asking for this client to be synced.
+        store.setTracked(site, true);
         void ingest.refresh(site);
-        return sendJson(res, 202, { ok: true, client: client.name, property: site, queued: true }), true;
+        return sendJson(res, 202, { ok: true, client: client.name, property: site, tracked: true, queued: true }), true;
+      }
+
+      if (p === "/api/gsc/track" && req.method === "POST") {
+        const on = url.searchParams.get("on") !== "0";
+        store.setTracked(site, on);
+        if (on && ingest) void ingest.refresh(site);
+        return sendJson(res, 200, { ok: true, client: client.name, property: site, tracked: on }), true;
+      }
+
+      if (p === "/api/gsc/data" && req.method === "DELETE") {
+        // The confirm value must repeat the resolved client id, so a fuzzy
+        // name match can never delete a different client than the one meant.
+        if (url.searchParams.get("confirm") !== client.clientId) {
+          return (
+            sendJson(res, 400, {
+              ok: false,
+              code: "confirm-required",
+              message: `Deleting ${client.name}'s stored Search Console days needs &confirm=${client.clientId}.`,
+            }),
+            true
+          );
+        }
+        // Several clients can share one property; deleting it removes their history too.
+        const sharing = clients.filter((c) => c.gscProperty === site && c.clientId !== client.clientId).map((c) => c.name);
+        const days = store.deleteSite(site);
+        return sendJson(res, 200, { ok: true, client: client.name, property: site, deletedDays: days, sharedWith: sharing }), true;
       }
 
       const coverage = store.coverage(site);

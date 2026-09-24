@@ -94,7 +94,28 @@ const k = store.queries("https://w.example/", "2026-01-01", "2026-01-02").rows[0
 assert.equal(k.position, (2 * 90 + 12 * 10) / 100);
 assert.equal(k.impressions, 100);
 
-// 5. Unknown property answers empty, not an error.
+// 5. Tracking is opt-in, and deleting a property removes all of it.
+assert.deepEqual(store.trackedSites(), []);
+store.setTracked(SITE, true);
+store.setTracked(SITE, true);
+assert.deepEqual(store.trackedSites(), [SITE]);
+const other = "https://keep.example/";
+store.replaceDays(other, toDay("2026-01-01"), toDay("2026-01-01"), { query: [{ day: toDay("2026-01-01"), keys: ["k"], clicks: 1, impressions: 1, position: 1 }] }, () => true);
+const heldBefore = store.coverage(SITE).daysFetched;
+assert.equal(store.deleteSite(SITE), heldBefore);
+assert.deepEqual(store.trackedSites(), []);
+assert.equal(store.coverage(SITE).daysFetched, 0);
+assert.equal(store.queries(SITE, "2025-01-01", "2026-12-31").total, 0);
+assert.equal(store.queries(other, "2026-01-01", "2026-01-01").total, 1, "another property is untouched");
+assert.ok(!store.storedSites().includes(SITE));
+
+// 6. A property untracked mid-backfill stops before writing.
+let wanted = true;
+const stopper = createGscIngest({ store, query: async (s, b) => { wanted = false; return fakeQuery(s, b); }, listSites: async () => [SITE], pauseMs: 0, now: () => NOW, log: { log() {}, warn() {} }, stillWanted: () => wanted });
+await stopper.syncSite(SITE);
+assert.equal(store.coverage(SITE).daysFetched, 0, "nothing written after it was untracked");
+
+// 7. Unknown property answers empty, not an error.
 assert.deepEqual(store.queries("https://nope.example/", "2026-01-01", "2026-01-02"), { total: 0, rows: [] });
 
 store.close();

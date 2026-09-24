@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { ScrollView } from "@/components/ViewContainer";
 import { GscConnect } from "@/components/GscConnect";
+import { GscStorageCard } from "@/components/GscStorageCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
@@ -321,6 +322,8 @@ export function Imports() {
           </div>
         )}
       </div>
+
+      <GscStorageCard />
     </ScrollView>
   );
 }

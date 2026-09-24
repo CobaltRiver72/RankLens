@@ -94,6 +94,9 @@ CREATE TABLE IF NOT EXISTS d_country (site INTEGER NOT NULL, day INTEGER NOT NUL
 -- fetched again. A day with no row here has never been fetched.
 CREATE TABLE IF NOT EXISTS fetched (site INTEGER NOT NULL, day INTEGER NOT NULL,
   at INTEGER NOT NULL, final INTEGER NOT NULL, PRIMARY KEY (site, day)) WITHOUT ROWID;
+-- The properties the fetcher keeps current. Opt-in: a client is synced
+-- because someone asked for it, not because it exists in the registry.
+CREATE TABLE IF NOT EXISTS tracked (url TEXT PRIMARY KEY, since INTEGER NOT NULL) WITHOUT ROWID;
 `;
 
 /**
@@ -336,6 +339,46 @@ function createStore(db, file) {
       .map(shape);
   }
 
+  // --- which properties are kept current -----------------------------------
+
+  function trackedSites() {
+    return prep("SELECT url FROM tracked ORDER BY since").all().map((r) => r.url);
+  }
+
+  function setTracked(siteUrl, on) {
+    if (on) prep("INSERT INTO tracked(url, since) VALUES (?, ?) ON CONFLICT(url) DO NOTHING").run(siteUrl, Date.now());
+    else prep("DELETE FROM tracked WHERE url = ?").run(siteUrl);
+  }
+
+  /**
+   * Remove every stored day for one property, and stop tracking it. The only
+   * delete path in the store, and it takes a whole property: days are never
+   * removed piecemeal, because a gap inside the history would read as a real
+   * zero-traffic stretch. Returns how many days were held.
+   */
+  function deleteSite(siteUrl) {
+    setTracked(siteUrl, false);
+    const site = siteId(siteUrl);
+    if (site === null) return 0;
+    const days = prep("SELECT COUNT(*) n FROM fetched WHERE site = ?").get(site).n;
+    db.exec("BEGIN");
+    try {
+      for (const spec of Object.values(TABLES)) prep(`DELETE FROM ${spec.table} WHERE site = ?`).run(site);
+      prep("DELETE FROM fetched WHERE site = ?").run(site);
+      prep("DELETE FROM site WHERE id = ?").run(site);
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+    return days;
+  }
+
+  /** Every property with anything stored, tracked or not. */
+  function storedSites() {
+    return prep("SELECT url FROM site ORDER BY url").all().map((r) => r.url);
+  }
+
   /**
    * A consistent copy of the whole store to `dest`, taken while it stays live.
    * This data outlives Google's own 16-month retention, so the copy on disk
@@ -362,6 +405,10 @@ function createStore(db, file) {
     pages,
     queryPages,
     series,
+    trackedSites,
+    setTracked,
+    deleteSite,
+    storedSites,
     devices: (s, a, b) => breakdown("device", s, a, b),
     countries: (s, a, b) => breakdown("country", s, a, b),
     backupTo,

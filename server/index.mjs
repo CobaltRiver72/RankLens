@@ -447,7 +447,12 @@ async function openGsc() {
   const ingest = createGscIngest({
     store,
     query: async (siteUrl, body) => (await import("../companion/gsc.mjs")).searchAnalyticsQuery(siteUrl, body),
-    listSites: async () => (await getClients()).map((c) => c.gscProperty),
+    // Only tracked properties that a client still points at.
+    listSites: async () => {
+      const registered = new Set((await getClients()).map((c) => c.gscProperty).filter(Boolean));
+      return store.trackedSites().filter((u) => registered.has(u));
+    },
+    stillWanted: (u) => store.trackedSites().includes(u),
   });
   gscApi = createGscApi({ store, ingest, getClients, sendJson: json });
   console.log(`[ranklens] GSC store  ${store.file} (${Math.round(store.sizeBytes() / 1e6)} MB)`);
