@@ -3,6 +3,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db, uid, type Project } from "@/lib/db";
 import { vaultSettled } from "@/lib/vault";
 import { deleteProjectData } from "@/lib/projects";
+import { isRangeId, resolveRange } from "@/lib/gsc/live";
 
 export type ViewKey =
   | "today"
@@ -119,7 +120,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       let snapId = saved?.activeSnapshotId ?? null;
       if (pid) {
         const snaps = await db.snapshot.where("projectId").equals(pid).toArray();
-        if (!snapId || !snaps.some((s) => s.id === snapId)) {
+        // A saved live range for this project is kept as is — it is a question
+        // for the server, not a row that has to exist here.
+        const liveForProject = isRangeId(snapId) && resolveRange(snapId)?.projectId === pid;
+        if (!liveForProject && (!snapId || !snaps.some((s) => s.id === snapId))) {
           snaps.sort((a, b) => b.importedAt - a.importedAt);
           snapId = snaps[0]?.id ?? null;
         }
@@ -166,12 +170,20 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     if (!ready || !projectSnapshots) return;
     const ids = new Set(projectSnapshots.map((s) => s.id));
-    if (activeSnapshotId && !ids.has(activeSnapshotId)) {
+    // Live range ids are never stored snapshots; only real ones can vanish.
+    if (activeSnapshotId && !isRangeId(activeSnapshotId) && !ids.has(activeSnapshotId)) {
       const newest = [...projectSnapshots].sort((a, b) => b.importedAt - a.importedAt)[0];
       setActiveSnapshotIdState(newest?.id ?? null);
     }
-    if (compareSnapshotId && !ids.has(compareSnapshotId)) setCompareSnapshotIdState(null);
+    if (compareSnapshotId && !isRangeId(compareSnapshotId) && !ids.has(compareSnapshotId)) setCompareSnapshotIdState(null);
   }, [ready, projectSnapshots, activeSnapshotId, compareSnapshotId]);
+
+  // A comparison chosen for one live range (e.g. "same period last year") is
+  // meaningless for the next, so picking a new range resets it to the default.
+  const setActiveSnapshotId = React.useCallback((id: string | null) => {
+    setActiveSnapshotIdState(id);
+    if (isRangeId(id)) setCompareSnapshotIdState(null);
+  }, []);
 
   const setFilter = React.useCallback((key: string, value: unknown) => {
     setFilters((prev) => ({ ...prev, [key]: value }));
@@ -266,7 +278,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setProjectId,
       setView,
       registerNavGuard,
-      setActiveSnapshotId: setActiveSnapshotIdState,
+      setActiveSnapshotId,
       setCompareSnapshotId: setCompareSnapshotIdState,
       consumeNavPayload,
       createProject,

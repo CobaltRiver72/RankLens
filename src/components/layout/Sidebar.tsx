@@ -25,6 +25,7 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db } from "@/lib/db";
 import type { Project } from "@/lib/db";
 import { gscHealth, HEALTH_DOT, HEALTH_LABEL, snapshotCounts } from "@/lib/gsc/projectHealth";
+import { useLiveStatusAll } from "@/lib/gsc/live";
 import { subscribeSync, type SyncStatus as SyncStatusValue } from "@/lib/vault";
 import { useAppState, type ViewKey } from "@/store/appState";
 import { cn } from "@/lib/utils";
@@ -160,7 +161,14 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
   // table is cheaper than a per-project count query and it live-updates, so the
   // dot turns green the moment a first sync lands.
   const snapshots = useLiveQuery(() => db.snapshot.toArray(), []) ?? [];
-  const counts = React.useMemo(() => snapshotCounts(snapshots), [snapshots]);
+  // Days held in the server's lifetime store count as synced too: a client
+  // synced there has no snapshots here at all, and must not look unsynced.
+  const live = useLiveStatusAll();
+  const counts = React.useMemo(() => {
+    const c = snapshotCounts(snapshots);
+    if (live?.available) for (const [pid, lc] of live.byProject) if (lc.stored?.daysWithData) c.set(pid, (c.get(pid) ?? 0) + 1);
+    return c;
+  }, [snapshots, live]);
   const [renameOpen, setRenameOpen] = React.useState(false);
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [rulesOpen, setRulesOpen] = React.useState(false);

@@ -9,6 +9,10 @@
 //
 // ensureRangeSnapshot() no-ops on a cache hit (same project + property + exact
 // range already synced), so pressing this twice in a minute is free.
+//
+// With the server's lifetime store this creates nothing at all: it asks the
+// server to fetch the days it is missing and re-fetch the few Google is still
+// revising, which REPLACES those days in place. The range on screen stays.
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
@@ -19,6 +23,7 @@ import { db, type Project } from "@/lib/db";
 import { useLiveQuery } from "dexie-react-hooks";
 import { checkGscCompanion, getGscStatus } from "@/lib/gsc/auth";
 import { ensureRangeSnapshot, rangeForDays } from "@/lib/gsc/range";
+import { isRangeId, rangeId, syncClient, useLiveGsc } from "@/lib/gsc/live";
 
 const WINDOW_DAYS = 28;
 
@@ -29,6 +34,7 @@ export function SyncGscButton() {
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
   const [phase, setPhase] = React.useState<Phase>("idle");
   const [msg, setMsg] = React.useState("");
+  const { mode } = useLiveGsc(projectId);
 
   // A client with no property cannot sync, and offering a button that always
   // fails is worse than sending them where the fix is. This mirrors the red dot
@@ -45,6 +51,14 @@ export function SyncGscButton() {
     setPhase("syncing");
     setMsg("");
     try {
+      if (mode === "live") {
+        const stored = await syncClient(p.id, (m) => setMsg(m));
+        if (!isRangeId(activeSnapshotId)) setActiveSnapshotId(rangeId(p.id, { kind: "last", days: WINDOW_DAYS }));
+        setPhase("done");
+        setMsg(stored?.lastDay ? `Up to date through ${stored.lastDay}` : "Up to date");
+        setTimeout(() => setPhase("idle"), 4000);
+        return;
+      }
       const companion = await checkGscCompanion();
       if (!companion.available || companion.tokenValid === false) {
         throw new Error("The Search Console connection isn't reachable — open Imports to check it.");
@@ -89,7 +103,11 @@ export function SyncGscButton() {
         size="sm"
         disabled={!project || phase === "syncing"}
         onClick={() => project && void run(project)}
-        title={`Pull the last ${WINDOW_DAYS} days from Search Console for this client`}
+        title={
+          mode === "live"
+            ? "Fetch any new days from Search Console. Days already stored are updated in place, never copied."
+            : `Pull the last ${WINDOW_DAYS} days from Search Console for this client`
+        }
       >
         <RefreshCw className={`h-4 w-4${phase === "syncing" ? " animate-spin" : ""}`} />
         {phase === "syncing" ? "Syncing…" : "Sync GSC"}

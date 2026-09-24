@@ -14,7 +14,8 @@ import { db, uid, type QueryRow } from "@/lib/db";
 import { computeOpp } from "@/lib/engine/opportunities";
 import { addToGamePlan } from "@/lib/gameplan";
 import { addExcludedPages } from "@/lib/exclude";
-import { useTrend, useRelatedPages, useRelatedKeywords, useExclusion } from "@/lib/useData";
+import { isRangeId } from "@/lib/gsc/live";
+import { useTrend, useRelatedPages, useRelatedKeywords, useExclusion, useQueryRows, usePageRows } from "@/lib/useData";
 import { useDetail } from "@/store/detail";
 import { useAppState } from "@/store/appState";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -53,17 +54,13 @@ export function DetailDrawer() {
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
 
   // Active-snapshot row (for enrichment + opportunity).
-  const activeRow = useLiveQuery(async () => {
+  const activeQueries = useQueryRows(value && isKeyword ? activeSnapshotId : null);
+  const activePages = usePageRows(value && !isKeyword ? activeSnapshotId : null);
+  const activeRow = React.useMemo(() => {
     if (!value || !activeSnapshotId) return null;
-    if (isKeyword) {
-      return (
-        (await db.queryRow.where("snapshotId").equals(activeSnapshotId).filter((r) => r.query === value).first()) ?? null
-      );
-    }
-    return (
-      (await db.pageRow.where("snapshotId").equals(activeSnapshotId).filter((r) => r.page === value).first()) ?? null
-    );
-  }, [value, activeSnapshotId, isKeyword]);
+    if (isKeyword) return activeQueries === undefined ? undefined : (activeQueries.find((r) => r.query === value) ?? null);
+    return activePages === undefined ? undefined : (activePages.find((r) => r.page === value) ?? null);
+  }, [value, activeSnapshotId, isKeyword, activeQueries, activePages]);
 
   const tagRec = useLiveQuery(async () => {
     if (!projectId || !value) return null;
@@ -154,7 +151,7 @@ export function DetailDrawer() {
               {/* Trend chart */}
               <div>
                 <div className="mb-2 flex items-center justify-between">
-                  <h3 className="text-sm font-semibold">Trend across snapshots</h3>
+                  <h3 className="text-sm font-semibold">{isRangeId(activeSnapshotId) ? "Weekly trend, all stored history" : "Trend across snapshots"}</h3>
                   <div className="flex gap-1">
                     {METRICS.map((m) => (
                       <button

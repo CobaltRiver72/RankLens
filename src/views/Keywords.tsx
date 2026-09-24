@@ -4,6 +4,7 @@ import type { ScoredQuery } from "@/lib/engine/opportunities";
 import { PRESETS, KEYWORD_PRESET_KEYS } from "@/lib/engine/opportunities";
 import { useProjectSnapshots, resolveCompareId, useScoredQueries, useAllProjectQueries, useExclusion } from "@/lib/useData";
 import { useAppState } from "@/store/appState";
+import { isRangeId } from "@/lib/gsc/live";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -79,7 +80,7 @@ export function Keywords() {
         subtitle={
           scope === "all"
             ? `${scored.length.toLocaleString()} unique keywords across all ${snapshots.length} snapshot${snapshots.length === 1 ? "" : "s"} — newest metrics shown.`
-            : `${scored.length.toLocaleString()} keywords in this snapshot. Ranked by opportunity — presets, search, regex, filters. Click a row for detail.`
+            : `${scored.length.toLocaleString()} keywords in this ${isRangeId(activeSnapshotId) ? "date range" : "snapshot"}. Ranked by opportunity — presets, search, regex, filters. Click a row for detail.`
         }
         actions={<ScopeToggle value={scope} onChange={setScope} disabled={snapshots.length < 2} />}
       />

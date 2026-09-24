@@ -1,8 +1,7 @@
 import * as React from "react";
-import { useLiveQuery } from "dexie-react-hooks";
 import { ArrowLeft, FileText } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { db } from "@/lib/db";
+import { usePageRows, useQueryPageRows } from "@/lib/useData";
 import { computeOpp } from "@/lib/engine/opportunities";
 import { useAppState } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
@@ -106,22 +105,13 @@ const columns: ColumnDef<PageKw, unknown>[] = [
 export function PageKeywords() {
   const { activeSnapshotId, focusedPage, setView } = useAppState();
 
-  const pageRow = useLiveQuery(
-    async () =>
-      activeSnapshotId && focusedPage
-        ? (await db.pageRow.where("snapshotId").equals(activeSnapshotId).filter((r) => r.page === focusedPage).first()) ??
-          null
-        : null,
-    [activeSnapshotId, focusedPage],
+  const pages = usePageRows(focusedPage ? activeSnapshotId : null);
+  const pageRow = React.useMemo(
+    () => (pages === undefined ? undefined : (pages.find((r) => r.page === focusedPage) ?? null)),
+    [pages, focusedPage],
   );
 
-  const qpRows = useLiveQuery(
-    async () =>
-      activeSnapshotId && focusedPage
-        ? await db.queryPageRow.where("snapshotId").equals(activeSnapshotId).filter((r) => r.page === focusedPage).toArray()
-        : [],
-    [activeSnapshotId, focusedPage],
-  );
+  const qpRows = useQueryPageRows(focusedPage ? activeSnapshotId : null, { pageExact: focusedPage ?? undefined });
 
   const rows = React.useMemo<PageKw[]>(
     () =>

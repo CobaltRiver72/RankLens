@@ -12,6 +12,7 @@ import {
 } from "@/lib/gsc/auth";
 import { listSites as fetchSites, type SiteEntry } from "@/lib/gsc/api";
 import { syncGsc, type Coverage } from "@/lib/gsc/sync";
+import { rangeId, syncClient, useLiveGsc } from "@/lib/gsc/live";
 import { setGscProperty } from "@/lib/projects";
 import { useAppState } from "@/store/appState";
 import { Button } from "@/components/ui/button";
@@ -40,6 +41,8 @@ type SyncPhase = "idle" | "syncing" | "done" | "error";
 export function GscConnect() {
   const { projectId, setActiveSnapshotId } = useAppState();
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  const { mode } = useLiveGsc(projectId);
+  const live = mode === "live";
 
   const [companion, setCompanion] = React.useState<CompanionStatus | null>(null);
   const [gsc, setGsc] = React.useState<GscStatus | null>(null);
@@ -205,6 +208,19 @@ export function GscConnect() {
     setPct(0);
     try {
       await setGscProperty(project.id, site);
+      if (live) {
+        // The lifetime store: the first sync fetches all 16 months once;
+        // every sync after fetches only new days and updates the last few.
+        const stored = await syncClient(project.id, (m) => setMsg(m));
+        setActiveSnapshotId(rangeId(project.id, { kind: "last", days: 28 }));
+        setResult(
+          stored?.firstDay
+            ? `${fmtInt(stored.daysWithData)} days stored · ${stored.firstDay} → ${stored.lastDay}`
+            : "Synced — no data returned yet for this property.",
+        );
+        setSyncPhase("done");
+        return;
+      }
       const res = await syncGsc({
         project: { ...project, gscProperty: site },
         siteUrl: site,
@@ -378,6 +394,7 @@ export function GscConnect() {
                 </span>
               )}
             </label>
+            {!live && (<>
             <label className="space-y-1">
               <span className="text-xs text-muted-foreground">Start date</span>
               <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
@@ -397,14 +414,15 @@ export function GscConnect() {
                 <option value="queries">All keywords only (faster)</option>
               </select>
             </label>
+            </>)}
           </div>
           <Button className="mt-3" onClick={doSync} disabled={!site || syncPhase === "syncing"}>
             <RefreshCw className={`h-4 w-4 ${syncPhase === "syncing" ? "animate-spin" : ""}`} /> Sync now
           </Button>
           <p className="mt-2 text-[11px] text-muted-foreground">
-            GSC data covers the last 16 months and lags 2–3 days behind real-time (a Google limit, not this app).
-            RankLens also refreshes the trailing 28 days silently whenever you open a project — no button needed for
-            that.
+            {live
+              ? "The first sync stores all 16 months Google has, once. After that the server adds each new day and updates the last few days Google is still revising — on its own every six hours, or when you press Sync. Nothing is ever stored twice, and history keeps growing past 16 months."
+              : "GSC data covers the last 16 months and lags 2–3 days behind real-time (a Google limit, not this app). RankLens also refreshes the trailing 28 days silently whenever you open a project — no button needed for that."}
           </p>
         </>
       )}

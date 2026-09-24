@@ -4,6 +4,7 @@ import type { ScoredPage } from "@/lib/engine/opportunities";
 import { PRESETS, PAGE_PRESET_KEYS } from "@/lib/engine/opportunities";
 import { useProjectSnapshots, resolveCompareId, useScoredPages, useAllProjectPages, useExclusion } from "@/lib/useData";
 import { useAppState } from "@/store/appState";
+import { isRangeId } from "@/lib/gsc/live";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -82,7 +83,7 @@ export function Pages() {
         subtitle={
           (scope === "all"
             ? `${scored.length.toLocaleString()} unique pages across all ${snapshots.length} snapshot${snapshots.length === 1 ? "" : "s"}.`
-            : `${scored.length.toLocaleString()} pages in this snapshot.`) +
+            : `${scored.length.toLocaleString()} pages in this ${isRangeId(activeSnapshotId) ? "date range" : "snapshot"}.`) +
           (hidden > 0 ? ` ${fmtInt(hidden)} hidden by exclusions.` : " Click a row for detail.")
         }
         actions={

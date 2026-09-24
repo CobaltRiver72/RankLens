@@ -120,8 +120,11 @@ export function createGscIngest({ store, query, listSites, log = console, chunk 
     perSite.set(siteUrl, { ...rec, running: true, lastError: null });
     let written = 0;
     try {
+      // Up to TODAY: dataState "all" serves the day in progress, and the app's
+      // date presets end today. Today is never final, so it is re-fetched (and
+      // replaced) every run until it is.
       const today = todayDay(now());
-      const days = store.daysToFetch(siteUrl, earliestAvailableDay(now()), today - 1);
+      const days = store.daysToFetch(siteUrl, earliestAvailableDay(now()), today);
       for (const run of chunkDays(days, chunk)) {
         // Untracked or deleted mid-backfill: stop before writing its days back.
         if (!stillWanted(siteUrl)) break;

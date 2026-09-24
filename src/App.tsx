@@ -4,6 +4,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
 import { silentlyRefreshGsc, sweepAllProjectsOncePerDay } from "@/lib/gsc/silentRefresh";
+import { isRangeId, liveStatus, rangeId, resolveRange, syncClient, useLiveGsc } from "@/lib/gsc/live";
 import { pushClientRegistry } from "@/lib/backlinks/companionSync";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
@@ -34,7 +35,7 @@ function ViewFallback() {
 }
 
 export default function App() {
-  const { ready, view, projectId } = useAppState();
+  const { ready, view, projectId, activeSnapshotId, setActiveSnapshotId } = useAppState();
   const [newProjectOpen, setNewProjectOpen] = React.useState(false);
   const [commandOpen, setCommandOpen] = React.useState(false);
 
@@ -53,14 +54,34 @@ export default function App() {
   // asked for; no button, no popup. See silentRefresh.ts for why this is safe
   // to call on every project switch (it no-ops once today's data is fresh).
   const activeProject = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  const live = useLiveGsc(projectId);
   React.useEffect(() => {
-    if (activeProject) void silentlyRefreshGsc(activeProject);
+    if (!activeProject || live.mode === "loading") return;
+    if (live.mode === "live") {
+      // The server keeps synced clients current on its own; opening one only
+      // nudges it when it has not checked in the last hour. Never opts a
+      // client in — that stays a deliberate Sync — and never stores anything.
+      const c = live.client;
+      if (c?.tracked && Date.now() - (c.stored?.lastFetchAt ?? 0) > 60 * 60_000) {
+        void syncClient(activeProject.id).catch((e) => console.warn("[gsc] background refresh skipped:", e?.message ?? e));
+      }
+      return;
+    }
+    void silentlyRefreshGsc(activeProject);
     // Only re-run when the project or its selected property actually changes —
     // useLiveQuery hands back a new object reference on every unrelated field
     // update too (e.g. updatedAt from other writes), which would otherwise
     // re-fire this on every keystroke elsewhere in the app.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeProject?.id, activeProject?.gscProperty]);
+  }, [activeProject?.id, activeProject?.gscProperty, live.mode]);
+
+  // A live client always shows a date range, never an old stored snapshot:
+  // open on the last 28 days unless a range for this client is already chosen.
+  React.useEffect(() => {
+    if (live.mode !== "live" || !projectId) return;
+    const r = isRangeId(activeSnapshotId) ? resolveRange(activeSnapshotId) : null;
+    if (r?.projectId !== projectId) setActiveSnapshotId(rangeId(projectId, { kind: "last", days: 28 }));
+  }, [live.mode, projectId, activeSnapshotId, setActiveSnapshotId]);
 
   // …and once a day, sweep EVERY client, not just the open one. Without this,
   // keeping thirteen clients current means visiting all thirteen. Deferred well
@@ -68,7 +89,10 @@ export default function App() {
   // compete with the initial render or the vault hydrate.
   React.useEffect(() => {
     if (!ready) return;
-    const t = setTimeout(() => void sweepAllProjectsOncePerDay(), 8000);
+    // Only without the server's lifetime store: the sweep turns each client's
+    // last 28 days into a stored snapshot, which is the copying the store
+    // replaced. With the store, the server does this job itself.
+    const t = setTimeout(() => void liveStatus().then((s) => (s.available ? null : sweepAllProjectsOncePerDay())), 8000);
     return () => clearTimeout(t);
   }, [ready]);
 

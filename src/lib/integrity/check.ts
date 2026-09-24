@@ -29,6 +29,8 @@
 // ---------------------------------------------------------------------------
 
 import { db } from "@/lib/db";
+// A snapshot id or a live range id; rowsFor reads either.
+import { rowsFor } from "@/lib/gsc/live";
 import { keysForUrl } from "@/lib/backlinks/canonical";
 import { placesForProject } from "@/lib/schema/places";
 import { classifyQuery, tokens } from "@/lib/integrity/classify";
@@ -256,10 +258,7 @@ export interface SpamGate {
  * makes the dashboard slow is a detector that gets removed.
  */
 export async function scanQueriesForSpam(projectId: string, snapshotId: string): Promise<SpamGate> {
-  const [queries, vocab] = await Promise.all([
-    db.queryRow.where("snapshotId").equals(snapshotId).toArray(),
-    knownVocabulary(projectId),
-  ]);
+  const [queries, vocab] = await Promise.all([rowsFor("queries", snapshotId), knownVocabulary(projectId)]);
   const hits: IntegrityEvidence[] = [];
   let impressions = 0;
   let foreignQueries = 0;
@@ -310,9 +309,9 @@ export async function checkSiteIntegrity(
   snapshotId: string,
 ): Promise<IntegrityReport> {
   const [qp, queries, pageRows, inventory, vocab] = await Promise.all([
-    db.queryPageRow.where("snapshotId").equals(snapshotId).toArray(),
-    db.queryRow.where("snapshotId").equals(snapshotId).toArray(),
-    db.pageRow.where("snapshotId").equals(snapshotId).toArray(),
+    rowsFor("queryPages", snapshotId),
+    rowsFor("queries", snapshotId),
+    rowsFor("pages", snapshotId),
     db.sitePage.where("projectId").equals(projectId).toArray(),
     knownVocabulary(projectId),
   ]);
