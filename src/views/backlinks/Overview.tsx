@@ -9,7 +9,9 @@ import { Info } from "lucide-react";
 import type { LinkBucket } from "@/lib/backlinks/types";
 import { useBacklinkImports, useBacklinkStats } from "@/lib/useBacklinks";
 import { latestImportDiff, type ImportDiff } from "@/lib/backlinks/diff";
+import { currentImportIds, deleteBacklinkImport } from "@/lib/backlinks/importer";
 import { ScrollView } from "@/components/ViewContainer";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ClassificationBadge } from "./badges";
 import { ToolOverlap } from "./Overlap";
@@ -60,19 +62,46 @@ function diffTitle(d: ImportDiff): string {
   return `${TOOL_SHORT[d.tool]} ${report}`;
 }
 
-/** Compact +new / −lost pair for one axis (links or domains). */
-function ChangeRow({ label, added, removed, isGsc }: { label: string; added: number; removed: number; isGsc: boolean }) {
-  const removedLabel = isGsc ? `${fmtInt(removed)} dropped out of export` : `−${fmtInt(removed)} lost`;
+/**
+ * Compact +new / not-in-newer-export pair for one axis (links or domains).
+ *
+ * Absence from the newer export is never called "lost", for any tool — that
+ * number used to read "−N lost" for Ahrefs/Semrush, which is inferring a loss
+ * from absence. `reportedLost` is the only loss shown: the tool's own flag.
+ */
+function ChangeRow({
+  label,
+  added,
+  removed,
+  isGsc,
+  reportedLost = 0,
+}: {
+  label: string;
+  added: number;
+  removed: number;
+  isGsc: boolean;
+  reportedLost?: number;
+}) {
+  const removedLabel = isGsc ? `${fmtInt(removed)} dropped out of export` : `${fmtInt(removed)} not in newer export`;
   return (
     <div className="flex items-center gap-2 text-sm">
       <span className="w-16 text-muted-foreground">{label}</span>
       <span className="font-medium tabular-nums text-emerald-600">+{fmtInt(added)} new</span>
       <span
-        className="font-medium tabular-nums text-red-600"
-        title={isGsc ? "GSC samples its link exports; churn between exports is expected — not a lost link." : undefined}
+        className="font-medium tabular-nums text-muted-foreground"
+        title={
+          isGsc
+            ? "GSC samples its link exports; churn between exports is expected — not a lost link."
+            : "In the previous export but not this one. Not proof the link is gone: exports differ by mode, filters and row limits."
+        }
       >
         {removedLabel}
       </span>
+      {reportedLost > 0 && (
+        <span className="font-medium tabular-nums text-red-600" title="Rows in the newer export that the tool itself flags as lost.">
+          {fmtInt(reportedLost)} reported lost
+        </span>
+      )}
     </div>
   );
 }
@@ -83,6 +112,76 @@ function StatTile({ label, value, hint }: { label: string; value: string; hint?:
       <div className="text-sm font-medium text-muted-foreground">{label}</div>
       <div className="mt-1 text-2xl font-semibold tabular-nums">{value}</div>
       {hint && <div className="mt-0.5 text-xs text-muted-foreground">{hint}</div>}
+    </Card>
+  );
+}
+
+/**
+ * Every stored import, with a way to delete one.
+ *
+ * There was none: deleteBacklinkImport existed and nothing called it, so a file
+ * imported into the wrong project — which the importer only WARNS about, then
+ * imports anyway — or a bad mapping stayed in the reconciled set for good. The
+ * confirm names the import, because deleting one removes its rows for real.
+ * "Not in use" marks history that a newer import of the same report superseded.
+ */
+function ImportsCard({ projectId }: { projectId: string }) {
+  const imports = useBacklinkImports(projectId);
+  const current = React.useMemo(() => currentImportIds(imports), [imports]);
+  const [confirmId, setConfirmId] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState("");
+
+  async function remove(id: string) {
+    setBusy(true);
+    setError("");
+    try {
+      await deleteBacklinkImport(id);
+      setConfirmId(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (imports.length === 0) return null;
+  return (
+    <Card className="p-5">
+      <h3 className="mb-3 font-semibold tracking-tight">Imports</h3>
+      <ul className="divide-y">
+        {imports.map((imp) => (
+          <li key={imp.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+            <div className="min-w-0">
+              <div className="truncate font-medium" title={imp.label}>
+                {imp.label}
+              </div>
+              <div className="truncate text-xs text-muted-foreground" title={imp.fileName}>
+                {imp.fileName ?? "—"} · {fmtInt(imp.rowCount)} rows
+                {!current.has(imp.id) && " · not in use — a newer import of this report replaced it"}
+              </div>
+            </div>
+            {confirmId === imp.id ? (
+              <div className="flex shrink-0 items-center gap-2">
+                <span className="text-xs text-muted-foreground">
+                  Delete “{imp.label}” and its {fmtInt(imp.rowCount)} rows?
+                </span>
+                <Button variant="destructive" size="sm" disabled={busy} onClick={() => void remove(imp.id)}>
+                  Delete
+                </Button>
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmId(null)}>
+                  Cancel
+                </Button>
+              </div>
+            ) : (
+              <Button variant="ghost" size="sm" className="shrink-0" onClick={() => setConfirmId(imp.id)}>
+                Delete…
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {error && <p className="mt-2 text-xs text-destructive">{error}</p>}
     </Card>
   );
 }
@@ -188,7 +287,7 @@ export function Overview({ projectId }: { projectId: string }) {
           <p className="text-sm text-muted-foreground">Loading…</p>
         ) : diff === null ? (
           <p className="text-sm text-muted-foreground">
-            Import the same tool twice to see new / lost links over time.
+            Import the same tool twice to see what changed between exports.
           </p>
         ) : (
           <>
@@ -201,6 +300,7 @@ export function Overview({ projectId }: { projectId: string }) {
                 added={diff.links.added.length}
                 removed={diff.links.removed.length}
                 isGsc={diff.isGsc}
+                reportedLost={diff.lostReported}
               />
               <ChangeRow
                 label="Domains"
@@ -212,6 +312,8 @@ export function Overview({ projectId }: { projectId: string }) {
           </>
         )}
       </Card>
+
+      <ImportsCard projectId={projectId} />
 
       <p className="flex items-start gap-2 text-xs text-muted-foreground">
         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />

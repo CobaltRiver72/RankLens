@@ -276,6 +276,13 @@ export interface LinkEntity {
   linkIdentity: string; // linkKey when target known, else sourceUrlKey
   sourceUrlKey: string;
   targetUrlKey?: string;
+  /**
+   * The target as a tool exported it (scheme, www and all). targetUrlKey is a
+   * matching key with those stripped, so it is not the URL a redirect trace
+   * should start from — "https://" + key skips the very http/www hops it exists
+   * to find.
+   */
+  targetDisplayUrl?: string;
   sourceDomainKey: string;
   displayUrl: string; // best raw source URL for display
   // merged attributes (ahrefs > semrush for metrics; rel flags OR-union):
@@ -468,6 +475,12 @@ export interface LinkAction {
   kind: LinkActionKind;
   subjectKind: "link" | "domain";
   subjectKey: string; // link: sourceUrlKey; domain: domainKey
+  /**
+   * link: the full linking-page URL at queue time. subjectKey is scheme-less and
+   * www-stripped, which Google's disavow format cannot use, so once the link
+   * leaves the current import set this is the only full URL left to write.
+   */
+  subjectUrl?: string;
   targetUrlKey?: string;
   bucketAtQueueTime?: LinkBucket;
   status: LinkActionStatus;

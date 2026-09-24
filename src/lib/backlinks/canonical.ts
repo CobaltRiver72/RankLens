@@ -86,12 +86,23 @@ function unwrap(raw: string): string {
 }
 
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
+/** A leading "scheme:" — but not "host:8080", where the colon starts a port. */
+const ANY_SCHEME_RE = /^([a-z][a-z0-9+.-]*):(?!\d)/i;
 
 /** Parse a raw string into a URL, prepending https:// when scheme-less. Null on failure or non-http(s). */
 function parseUrl(raw: string): URL | null {
-  let s = unwrap(raw);
+  // Tabs and newlines first: the URL parser ignores them, so "java\tscript:"
+  // is javascript: to it and to a browser alike.
+  let s = unwrap(raw).replace(/[\t\n\r]/g, "");
   if (!s) return null;
-  if (!SCHEME_RE.test(s)) s = "https://" + s;
+  // A scheme written WITHOUT "//" used to be taken for a bare host: https:// went
+  // in front, "javascript:/**/alert(1)" parsed as host "javascript" plus an empty
+  // port, the row was kept, and its raw value became a link someone could click.
+  // "mailto:a@b.com" came out as "b.com/" the same way. Anything with a scheme
+  // other than http(s) is refused; "https:/x.com" still parses, as it always did.
+  const scheme = ANY_SCHEME_RE.exec(s);
+  if (scheme && !/^https?$/i.test(scheme[1])) return null;
+  if (!scheme && !SCHEME_RE.test(s)) s = "https://" + s;
   let u: URL;
   try {
     u = new URL(s);
@@ -174,9 +185,28 @@ function extractHost(input: string): string {
     }
   }
   // Bare host (maybe with path / port): keep the authority, drop path + port.
-  let host = s.split("/")[0].split("?")[0].split("#")[0];
+  // Leading slashes too, or a protocol-relative "//site.com/x" had no host at all.
+  let host = s.replace(/^\/+/, "").split("/")[0].split("?")[0].split("#")[0];
   host = host.replace(/:\d+$/, "");
   return host.toLowerCase().replace(/\.$/, "").replace(/^www\./, "");
+}
+
+/**
+ * The host in the ASCII form the URL parser gives it, for KEYS only.
+ *
+ * A full URL of münchen.de keys as "xn--mnchen-3ya.de", so the bare "münchen.de"
+ * that GSC's Top linking sites (or a refdomains export) writes must key that way
+ * too — otherwise one referring domain splits in two and its links never match
+ * GSC. displayHost keeps the text as given: metricsCache's key is defined as
+ * equal to it, and Marketplace vendor domains are stored in Unicode. Text the
+ * parser rejects is returned unchanged.
+ */
+function asciiHost(host: string): string {
+  try {
+    return new URL("https://" + host).hostname.replace(/\.$/, "").replace(/^www\./, "");
+  } catch {
+    return host;
+  }
 }
 
 /** Longest EXTRA_PRIVATE_SUFFIXES entry that the host sits under, or null. */
@@ -196,8 +226,9 @@ function matchExtraSuffix(host: string): string | null {
  * UI grouping; `displayHost` is the host for display. Never throws.
  */
 export function domainKeys(input: string): { domainKey: string; regDomain: string; displayHost: string } {
-  const host = extractHost(input);
-  if (!host) return { domainKey: "", regDomain: "", displayHost: "" };
+  const displayHost = extractHost(input);
+  if (!displayHost) return { domainKey: "", regDomain: "", displayHost: "" };
+  const host = asciiHost(displayHost);
 
   let domainKey: string;
   const extra = matchExtraSuffix(host);
@@ -214,7 +245,7 @@ export function domainKeys(input: string): { domainKey: string; regDomain: strin
   }
 
   const regDomain = getDomain(host, { allowPrivateDomains: false }) ?? host;
-  return { domainKey, regDomain, displayHost: host };
+  return { domainKey, regDomain, displayHost };
 }
 
 /** Compose every key for a source/target URL. Null when the URL is unparseable. */
@@ -224,7 +255,10 @@ export function keysForUrl(
   const urlKey = canonicalUrlKey(raw);
   if (urlKey === null) return null;
   const lenient = lenientUrlKey(raw)!;
-  const { domainKey, regDomain, displayHost } = domainKeys(raw);
+  // The domain comes from the SAME parse as urlKey. Re-reading the raw text took
+  // a different road for scheme-less or odd input ("https:/x.com", "münchen.de/x")
+  // and produced a domainKey that disagreed with the row's own URL key.
+  const { domainKey, regDomain, displayHost } = domainKeys(hostForKey(parseUrl(raw)!));
   return { urlKey, lenient, domainKey, regDomain, displayHost };
 }
 

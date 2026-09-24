@@ -42,40 +42,50 @@ export interface SourceGapStats {
   byCategory: Record<string, { present: number; total: number }>;
 }
 
-/** Derived counts for the gap (memoized over the live-queried rows). */
-export function useSourceGapStats(projectId: string | null): SourceGapStats {
-  const rows = useSourceGap(projectId);
-  return React.useMemo(() => {
-    let present = 0;
-    let missingCore = 0;
-    const byCategory: Record<string, { present: number; total: number }> = {};
+/** Derived counts for gap rows the caller already has. */
+export function sourceGapStats(rows: readonly SourceGapRow[]): SourceGapStats {
+  let present = 0;
+  let missingCore = 0;
+  const byCategory: Record<string, { present: number; total: number }> = {};
 
-    for (const r of rows) {
-      if (r.present) present++;
-      if (!r.present && isCriticalPriority(r.entry.priority)) missingCore++;
+  for (const r of rows) {
+    if (r.present) present++;
+    if (!r.present && isCriticalPriority(r.entry.priority)) missingCore++;
 
-      const cat = r.entry.category;
-      const bucket = byCategory[cat] ?? (byCategory[cat] = { present: 0, total: 0 });
-      bucket.total++;
-      if (r.present) bucket.present++;
-    }
+    const cat = r.entry.category;
+    const bucket = byCategory[cat] ?? (byCategory[cat] = { present: 0, total: 0 });
+    bucket.total++;
+    if (r.present) bucket.present++;
+  }
 
-    const total = rows.length;
-    const missing = total - present;
-    return {
-      total,
-      present,
-      missing,
-      coveragePct: total > 0 ? Math.round((present / total) * 100) : 0,
-      missingCore,
-      byCategory,
-    };
-  }, [rows]);
+  const total = rows.length;
+  const missing = total - present;
+  return {
+    total,
+    present,
+    missing,
+    coveragePct: total > 0 ? Math.round((present / total) * 100) : 0,
+    missingCore,
+    byCategory,
+  };
 }
 
-/** Portfolio-wide referring domains worth adding to the library. */
-export function usePortfolioSuggestions(): PortfolioSuggestion[] {
-  return useLiveQuery(() => portfolioSuggestions(), []) ?? [];
+/**
+ * Derived counts for the gap (memoized over the live-queried rows). A view that
+ * also renders the rows should call sourceGapStats(rows) instead: this runs its
+ * own computeGap, a second read of every link and domain in the project.
+ */
+export function useSourceGapStats(projectId: string | null): SourceGapStats {
+  const rows = useSourceGap(projectId);
+  return React.useMemo(() => sourceGapStats(rows), [rows]);
+}
+
+/**
+ * Portfolio-wide referring domains worth adding to the library. `enabled` false
+ * skips the read entirely — it touches every project's domains.
+ */
+export function usePortfolioSuggestions(enabled = true): PortfolioSuggestion[] {
+  return useLiveQuery(() => (enabled ? portfolioSuggestions() : Promise.resolve([])), [enabled]) ?? [];
 }
 
 /** The project's industry tags (empty until set). */

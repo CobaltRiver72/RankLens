@@ -20,7 +20,7 @@ function decoderLabel(encoding: string): string {
  *
  * Detection order: BOM sniff (FF FE → utf-16le, FE FF → utf-16be, EF BB BF →
  * utf-8-bom) → BOM-less UTF-16 (NUL bytes > 30% of the first 2KB; big-endian
- * when byte[0] is NUL) → UTF-8 fallback.
+ * when byte[0] is NUL) → strict UTF-8 → Windows-1252 when that fails.
  */
 export function decodeSmart(buf: ArrayBuffer): { text: string; encoding: string } {
   const bytes = new Uint8Array(buf);
@@ -40,6 +40,18 @@ export function decodeSmart(buf: ArrayBuffer): { text: string; encoding: string 
     }
     if (window > 0 && nul / window > NUL_RATIO) {
       encoding = bytes[0] === 0x00 ? "utf-16be" : "utf-16le";
+    }
+  }
+
+  // BOM-less, NUL-less bytes are usually UTF-8 — but a CSV saved from Excel on
+  // Windows is Windows-1252, and decoding that as UTF-8 turned every "é" in an
+  // anchor or title into U+FFFD for good. Strict UTF-8 first; bytes that are not
+  // valid UTF-8 are read as Windows-1252 instead.
+  if (encoding === "utf-8") {
+    try {
+      return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes), encoding };
+    } catch {
+      return { text: new TextDecoder("windows-1252").decode(bytes), encoding: "windows-1252" };
     }
   }
 

@@ -12,12 +12,13 @@ import * as React from "react";
 
 /** A project's backlink imports, newest first. */
 export function useBacklinkImports(projectId: string | null): BacklinkImport[] {
-  const imports =
-    useLiveQuery(
-      () => (projectId ? db.backlinkImport.where("projectId").equals(projectId).toArray() : []),
-      [projectId],
-    ) ?? [];
-  return [...imports].sort((a, b) => b.importedAt - a.importedAt);
+  const imports = useLiveQuery(
+    () => (projectId ? db.backlinkImport.where("projectId").equals(projectId).toArray() : []),
+    [projectId],
+  );
+  // Memoized: a freshly sorted array on every render made every memo keyed on
+  // it — useBacklinkStats' loop over every link among them — run every render.
+  return React.useMemo(() => [...(imports ?? [])].sort((a, b) => b.importedAt - a.importedAt), [imports]);
 }
 
 /** Every reconciled link entity for a project. */

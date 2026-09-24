@@ -28,12 +28,21 @@ import {
   type RedirectIssue,
 } from "@/lib/backlinks/redirectIssues";
 import { downloadCsv } from "@/lib/export";
+import { safeHref } from "@/lib/safeHref";
 import { buildLinkFlow } from "@/lib/backlinks/linkFlow";
 import { cn, fmtInt } from "@/lib/utils";
 
 /** A target page, with how many backlinks point at it and where it now goes. */
 interface TargetRow {
   urlKey: string;
+  /**
+   * The target as exported — where a trace must START. "https://" + urlKey is a
+   * matching key with the scheme and www stripped, so tracing it skipped the
+   * very http→https and www hops this view reports, and showed http-only or
+   * www-only hosts as unreachable. Falls back to that only for entities
+   * reconciled before the raw target was kept.
+   */
+  startUrl: string;
   host: string;
   links: number;
   trace?: RedirectResult;
@@ -58,15 +67,18 @@ export function Redirects() {
    */
   const rows = React.useMemo<TargetRow[]>(() => {
     const byTarget = new Map<string, number>();
+    const rawByTarget = new Map<string, string>();
     for (const l of links) {
       if (!l.targetUrlKey) continue;
       byTarget.set(l.targetUrlKey, (byTarget.get(l.targetUrlKey) ?? 0) + 1);
+      if (l.targetDisplayUrl && !rawByTarget.has(l.targetUrlKey)) rawByTarget.set(l.targetUrlKey, l.targetDisplayUrl);
     }
     return [...byTarget.entries()]
       .map(([urlKey, count]) => {
         const host = urlKey.split("/")[0] ?? urlKey;
         const trace = traceByKey.get(urlKey);
-        return { urlKey, host, links: count, trace, issues: issuesFor(trace, host) };
+        const startUrl = safeHref(rawByTarget.get(urlKey)) ?? "https://" + urlKey;
+        return { urlKey, startUrl, host, links: count, trace, issues: issuesFor(trace, host) };
       })
       .sort((a, b) => b.links - a.links || a.urlKey.localeCompare(b.urlKey));
   }, [links, traceByKey]);
@@ -180,7 +192,7 @@ export function Redirects() {
           <Button
             size="sm"
             disabled={busy || untraced === 0}
-            onClick={() => void run(rows.filter((r) => !r.trace).map((r) => "https://" + r.urlKey), "Traced")}
+            onClick={() => void run(rows.filter((r) => !r.trace).map((r) => r.startUrl), "Traced")}
           >
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Route className="h-4 w-4" />}
             Trace {fmtInt(untraced)} new (free)
@@ -189,7 +201,7 @@ export function Redirects() {
             variant="outline"
             size="sm"
             disabled={busy || rows.length === 0}
-            onClick={() => void run(rows.map((r) => "https://" + r.urlKey), "Re-traced")}
+            onClick={() => void run(rows.map((r) => r.startUrl), "Re-traced")}
           >
             Re-trace all
           </Button>
@@ -446,12 +458,12 @@ function TargetLine({
         </td>
         <td className="max-w-0 px-3 py-2">
           <a
-            href={"https://" + row.urlKey}
+            href={row.startUrl}
             target="_blank"
             rel="noopener noreferrer"
             onClick={(e) => e.stopPropagation()}
             className="block truncate text-primary hover:underline"
-            title={row.urlKey}
+            title={row.startUrl}
           >
             {row.urlKey}
           </a>
@@ -466,8 +478,10 @@ function TargetLine({
             </span>
           ) : (
             <span className="flex min-w-0 items-center gap-1.5">
+              {/* The companion only follows http(s), but this is still a URL a
+                  third-party server named — through safeHref like any other. */}
               <a
-                href={t.finalUrl}
+                href={safeHref(t.finalUrl)}
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
@@ -531,7 +545,7 @@ function TargetLine({
                           {h.status}
                         </span>
                         <a
-                          href={h.url}
+                          href={safeHref(h.url)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="min-w-0 break-all text-primary hover:underline"

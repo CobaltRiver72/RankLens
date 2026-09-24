@@ -40,6 +40,7 @@ interface EntityAcc {
   sourceUrlKey: string;
   sourceUrlLenient: string;
   targetUrlKey?: string;
+  targetDisplayUrl?: string;
   sourceDomainKey: string;
   displayUrl: string;
   displayFromAhrefs: boolean;
@@ -263,6 +264,7 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
         acc.displayUrl = row.sourceUrlRaw;
         acc.displayFromAhrefs = tool === "ahrefs";
       }
+      if (row.targetUrlRaw && !acc.targetDisplayUrl) acc.targetDisplayUrl = row.targetUrlRaw;
 
       acc.firstSeen = minDate(acc.firstSeen, row.firstSeen);
       acc.lastSeen = maxDate(acc.lastSeen, row.lastSeen);
@@ -309,6 +311,7 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
           sourceUrlKey: row.sourceUrlKey,
           sourceUrlLenient: row.sourceUrlLenient ?? "",
           targetUrlKey: row.targetUrlKey,
+          targetDisplayUrl: row.targetUrlRaw,
           sourceDomainKey: row.sourceDomainKey ?? "",
           displayUrl: row.sourceUrlRaw ?? row.sourceUrlKey,
           displayFromAhrefs: false,
@@ -455,12 +458,15 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
    * stays tier 4, the weakest, because "GSC saw this platform" is genuinely
    * weaker evidence than "GSC saw this page".
    */
+  /** GSC platform keys ("webflow.io") whose presence was handed to their sites. */
+  const absorbedByReg = new Set<string>();
   for (const acc of byIdentity.values()) {
     if (acc.gsc !== "none" || !acc.sourceDomainKey) continue;
     const reg = regDomainByKey.get(acc.sourceDomainKey);
     if (gscDomains.has(acc.sourceDomainKey) || (reg && gscDomains.has(reg))) {
       acc.gsc = "domain";
       setTier(acc, 4);
+      if (!gscDomains.has(acc.sourceDomainKey) && reg) absorbedByReg.add(reg);
     }
   }
 
@@ -503,6 +509,7 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
       linkIdentity: acc.linkIdentity,
       sourceUrlKey: acc.sourceUrlKey,
       targetUrlKey: acc.targetUrlKey,
+      targetDisplayUrl: acc.targetDisplayUrl,
       sourceDomainKey: acc.sourceDomainKey,
       displayUrl: acc.displayUrl,
       anchor: acc.anchor,
@@ -561,6 +568,12 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
     if (!dk) continue;
     const ents = entitiesByDomain.get(dk) ?? [];
     const m = domainMeta.get(dk);
+    // The other half of tier 4. Once the platform's GSC presence has gone to the
+    // sites that actually link (acme.webflow.io, other.webflow.io), a bare
+    // "webflow.io" row beside them is the same relationship counted a second
+    // time — an extra referring domain, and a "GSC only" one that no crawler or
+    // GSC URL backs. Kept when a refdomains export named the platform itself.
+    if (ents.length === 0 && absorbedByReg.has(dk) && !m?.inAhrefsRef && !m?.inSemrushRef) continue;
 
     const inGsc = gscDomains.has(dk) || ents.some((e) => e.gsc !== "none");
     const inAhrefs = (m?.inAhrefsRef ?? false) || ents.some((e) => e.inAhrefs);

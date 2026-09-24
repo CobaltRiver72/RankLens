@@ -541,18 +541,22 @@ export function AllLinks({ projectId }: { projectId: string }) {
    * automatically — silently relaxing a filter the user set is worse than an
    * empty table, because then the number on screen answers a question they
    * didn't ask.
+   *
+   * Counted over cleanLinks — the rows the table filters — not `all`: counting
+   * quarantined links, and links without their merged verdict, promised rows
+   * that removing the clause would never actually show.
    */
   const relaxation = React.useMemo(() => {
     if (data.length > 0 || tf.state.length === 0) return null;
     let best: { fieldId: string; label: string; rows: number } | null = null;
     for (const c of tf.state) {
       const without = tf.state.filter((x) => x.fieldId !== c.fieldId);
-      const n = applyFilters(LINK_FILTERS, without, all).length;
+      const n = applyFilters(LINK_FILTERS, without, cleanLinks).length;
       const f = LINK_FILTERS.fields.find((x) => x.id === c.fieldId);
       if (n > 0 && f && (!best || n > best.rows)) best = { fieldId: c.fieldId, label: chipLabel(f, c.v), rows: n };
     }
     return best;
-  }, [data.length, tf.state, all]);
+  }, [data.length, tf.state, cleanLinks]);
 
   // DEV-only console handle so the filter model can be asserted against the real
   // row set — including assertViewParity(), which is the only thing that proves

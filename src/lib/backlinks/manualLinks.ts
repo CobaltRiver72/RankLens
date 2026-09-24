@@ -41,7 +41,11 @@ async function getOrCreateManualImport(projectId: string): Promise<BacklinkImpor
   );
   if (existing) return existing;
   const rec: BacklinkImport = {
-    id: uid(),
+    // A FIXED id, not uid(). Two adds racing here — two tabs, the drawer and the
+    // import dialog, two browsers syncing through the vault — both found nothing
+    // and each created an import; one of them then hid the other's links. With
+    // one possible id the second add fails and is handed the first's record.
+    id: `manual_${projectId}`,
     projectId,
     tool: "manual",
     reportType: "manual_links",
@@ -55,8 +59,14 @@ async function getOrCreateManualImport(projectId: string): Promise<BacklinkImpor
     targetScope: MANUAL_SCOPE,
     notes: "Links entered manually — from Search Console, or built too recently for any tool to know about.",
   };
-  await db.backlinkImport.add(rec);
-  return rec;
+  try {
+    await db.backlinkImport.add(rec);
+    return rec;
+  } catch (err) {
+    const won = await db.backlinkImport.get(rec.id);
+    if (won) return won;
+    throw err;
+  }
 }
 
 /** One pasted line → the canonical keys a reconciled row needs. */
@@ -196,7 +206,9 @@ export async function addManualLinkPairs(
     await db.transaction("rw", [db.backlinkImport, db.backlinkRow], async () => {
       await db.backlinkRow.bulkAdd(rows);
       await db.backlinkImport.update(imp.id, {
-        rowCount: existing.length + rows.length,
+        // Counted inside the transaction: `existing` was read before it, and a
+        // concurrent add would make that arithmetic wrong.
+        rowCount: await db.backlinkRow.where("importId").equals(imp.id).count(),
         importedAt: Date.now(),
         asOf: today(),
       });
@@ -249,7 +261,9 @@ export async function addManualLinks(
     await db.transaction("rw", [db.backlinkImport, db.backlinkRow], async () => {
       await db.backlinkRow.bulkAdd(rows);
       await db.backlinkImport.update(imp.id, {
-        rowCount: existing.length + rows.length,
+        // Counted inside the transaction: `existing` was read before it, and a
+        // concurrent add would make that arithmetic wrong.
+        rowCount: await db.backlinkRow.where("importId").equals(imp.id).count(),
         importedAt: Date.now(),
         asOf: today(),
       });

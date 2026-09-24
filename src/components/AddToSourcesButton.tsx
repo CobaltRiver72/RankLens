@@ -7,6 +7,7 @@ import * as React from "react";
 import {
   addSourceFromDomain,
   customCategories,
+  libraryEntryFor,
   normalizeCategoryName,
   QUICK_CATEGORIES,
   toggleSourceCategory,
@@ -38,14 +39,16 @@ export function AddToSourcesButton({
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
 
   // Matched against aliases too, so yp.com does not get added beside
-  // yellowpages.com as if they were different sources.
-  const entry = useLiveQuery(async () => {
-    const key = domainKey.toLowerCase();
-    const rows = await db.sourceLibrary.toArray();
-    return rows.find(
-      (e) => e.domainKey.toLowerCase() === key || (e.aliases ?? []).some((a) => a.toLowerCase() === key),
-    );
-  }, [domainKey]);
+  // yellowpages.com as if they were different sources — and under the platform
+  // key a site was ADDED as (acme.blogspot.com → blogspot.com), or this button
+  // never saw the entry it had just created.
+  const entry = useLiveQuery(
+    async () => libraryEntryFor(await db.sourceLibrary.toArray(), domainKey),
+    [domainKey],
+  );
+  // Removing is global, so it takes a second click — as it does on the Sources
+  // tab's own row menu. Reset whenever the menu closes.
+  const [confirmRemove, setConfirmRemove] = React.useState(false);
 
   // Custom categories live nowhere but the library, so this menu has to ask for
   // them the way the Sources picker does. A hardcoded list here is what made
@@ -81,7 +84,7 @@ export function AddToSourcesButton({
   const Icon = Library;
 
   return (
-    <DropdownMenu.Root>
+    <DropdownMenu.Root onOpenChange={(o) => !o && setConfirmRemove(false)}>
       <DropdownMenu.Trigger asChild>
         <button
           onClick={(e) => e.stopPropagation()}
@@ -145,10 +148,17 @@ export function AddToSourcesButton({
                 {entry.active ? "Archive (keep the record)" : "Restore to the checklist"}
               </DropdownMenu.Item>
               <DropdownMenu.Item
-                onSelect={() => void deleteSource(entry.id)}
+                onSelect={(e) => {
+                  if (!confirmRemove) {
+                    e.preventDefault(); // keep the menu open for the second click
+                    setConfirmRemove(true);
+                    return;
+                  }
+                  void deleteSource(entry.id);
+                }}
                 className="cursor-pointer rounded-md px-2 py-1.5 text-sm text-destructive outline-none hover:bg-destructive/10"
               >
-                Remove from library — all clients
+                {confirmRemove ? `Click again to remove ${entry.name} for every client` : "Remove from library — all clients"}
               </DropdownMenu.Item>
               <DropdownMenu.Separator className="my-1 h-px bg-border" />
               <div className="px-2 py-1 text-[11px] text-muted-foreground">Also list it under</div>

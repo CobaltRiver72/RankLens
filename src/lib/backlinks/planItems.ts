@@ -20,6 +20,7 @@
 // ---------------------------------------------------------------------------
 
 import type { LinkAction, LinkActionStatus, SourceGapRow, SourceLibraryEntry } from "@/lib/backlinks/types";
+import { safeHref } from "@/lib/safeHref";
 
 export interface SourcePlanItem {
   /** The citation action's id — NOT a gamePlanItem id. Views must not confuse them. */
@@ -43,12 +44,14 @@ export interface SourcePlanItem {
  * one, else where to submit, else the homepage, else the bare domain.
  */
 export function sourcePlanUrl(entry: SourceLibraryEntry | undefined, matchedUrl?: string): string {
-  const listing = matchedUrl
-    ? /^https?:\/\//i.test(matchedUrl)
-      ? matchedUrl
-      : `https://${matchedUrl}`
-    : undefined;
-  return listing || entry?.submitUrl || entry?.homepageUrl || `https://${entry?.domainKey ?? ""}`;
+  // Every candidate through safeHref: the listing URL comes from an import and
+  // submit/homepage are free text, and this value is rendered as an href.
+  return (
+    safeHref(matchedUrl) ??
+    safeHref(entry?.submitUrl) ??
+    safeHref(entry?.homepageUrl) ??
+    `https://${entry?.domainKey ?? ""}`
+  );
 }
 
 export function buildSourcePlan(

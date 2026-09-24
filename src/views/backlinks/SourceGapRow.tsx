@@ -28,6 +28,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { ToolChips } from "@/views/backlinks/badges";
 import { cn } from "@/lib/utils";
+import { safeHref } from "@/lib/safeHref";
 
 // --- Labels (local; Source Library wording is not backlink-link copy) --------
 
@@ -164,13 +165,13 @@ export function SourceGapRow({
 
   // Present + link-level import → link to the client's actual listing page from
   // the imported data. Otherwise (missing, or domain-only import) fall back to
-  // the source's submit/homepage so the link still goes somewhere useful.
-  const listingUrl = row.matchedUrl
-    ? /^https?:\/\//i.test(row.matchedUrl)
-      ? row.matchedUrl
-      : `https://${row.matchedUrl}`
-    : undefined;
-  const href = listingUrl || entry.submitUrl || entry.homepageUrl || `https://${entry.domainKey}`;
+  // the source's submit/homepage so the link still goes somewhere useful. Each
+  // candidate through safeHref: the listing comes from an import and submit /
+  // homepage are free text (synced to every teammate), and a "javascript:" one
+  // would run on click — a refused candidate is skipped like a missing one.
+  const listingUrl = safeHref(row.matchedUrl);
+  const href =
+    listingUrl ?? safeHref(entry.submitUrl) ?? safeHref(entry.homepageUrl) ?? safeHref(entry.domainKey);
   // Subtitle: show the real listing URL when we have one, else the source domain.
   const subtitle = listingUrl ? listingUrl.replace(/^https?:\/\//i, "") : entry.domainKey;
 
@@ -178,15 +179,19 @@ export function SourceGapRow({
     <div className="flex items-center gap-3 px-4 py-2.5 text-sm">
       {/* Name + link */}
       <div className="min-w-0 flex-1">
-        <a
-          href={href}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 font-medium text-foreground hover:text-primary hover:underline"
-        >
-          <span className="truncate">{entry.name}</span>
-          <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
-        </a>
+        {href ? (
+          <a
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 font-medium text-foreground hover:text-primary hover:underline"
+          >
+            <span className="truncate">{entry.name}</span>
+            <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
+          </a>
+        ) : (
+          <span className="block truncate font-medium">{entry.name}</span>
+        )}
         <div className="truncate text-xs text-muted-foreground" title={subtitle}>{subtitle}</div>
       </div>
 

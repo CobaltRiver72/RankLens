@@ -20,6 +20,7 @@ import {
 } from "@/lib/backlinks/sourceFromDomain";
 import { Plus } from "lucide-react";
 import { downloadCsv } from "@/lib/export";
+import { safeHref } from "@/lib/safeHref";
 import { db } from "@/lib/db";
 import type { SourceLibraryEntry } from "@/lib/backlinks/types";
 import { ExternalLink, Landmark, Settings2, X, Download, Search } from "lucide-react";
@@ -29,10 +30,10 @@ import type {
   SourceGapRow as GapRow,
 } from "@/lib/backlinks/types";
 import {
+  sourceGapStats,
   useCitationActions,
   useProjectIndustry,
   useSourceGap,
-  useSourceGapStats,
   useSourceLibrary,
 } from "@/lib/useSources";
 import { useDomainEntities } from "@/lib/useBacklinks";
@@ -92,12 +93,12 @@ const PRIORITY_LABEL: Record<string, string> = {
  * identical so the CSV and the screen never disagree about where a source lives.
  */
 function planLink(r: GapRow): string {
-  const listing = r.matchedUrl
-    ? /^https?:\/\//i.test(r.matchedUrl)
-      ? r.matchedUrl
-      : `https://${r.matchedUrl}`
-    : undefined;
-  return listing || r.entry.submitUrl || r.entry.homepageUrl || `https://${r.entry.domainKey}`;
+  return (
+    safeHref(r.matchedUrl) ??
+    safeHref(r.entry.submitUrl) ??
+    safeHref(r.entry.homepageUrl) ??
+    `https://${r.entry.domainKey}`
+  );
 }
 
 /** A pill-style filter chip. */
@@ -235,6 +236,9 @@ export function Sources({ projectId }: { projectId: string }) {
         `${res.added} added, ${res.updated} already in the library and updated — ${categoryLabel(bulkCategory)}.`,
       );
       setBulkText("");
+    } catch (e) {
+      // Said on the panel: a failed bulk add used to end silently, list intact.
+      setBulkResult(`Could not add them: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setBulkBusy(false);
     }
@@ -307,8 +311,10 @@ export function Sources({ projectId }: { projectId: string }) {
   const [status, setStatus] = React.useState<StatusFilter>("all");
   const [applies, setApplies] = React.useState<AppliesFilter>("all");
 
-  const stats = useSourceGapStats(projectId);
+  // Stats FROM the rows: useSourceGapStats runs its own computeGap, which was a
+  // second full read of this project's links and domains on every change.
   const rows = useSourceGap(projectId);
+  const stats = React.useMemo(() => sourceGapStats(rows), [rows]);
   const citationActions = useCitationActions(projectId);
   const domains = useDomainEntities(projectId);
 

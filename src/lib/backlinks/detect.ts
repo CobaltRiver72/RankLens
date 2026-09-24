@@ -111,7 +111,10 @@ const CLASSIFY_ORDER: ClassifyRule[] = [
   { field: "sponsored", contains: ["sponsored"] },
   // "Lost status" (reason) via substring; bare "Lost" (date) via exact;
   // Mangools "Flag: Deleted" via "deleted" (value is boolean — handled in buildRow).
-  { field: "lostStatus", contains: ["lost status", "deleted"], exact: ["lost"] },
+  // Semrush's boolean "Lost link" is exact-only: as a substring it would also
+  // claim Ahrefs refdomains' "Lost links", which is a COUNT. Unmapped, every link
+  // Semrush reported lost read as live.
+  { field: "lostStatus", contains: ["lost status", "deleted"], exact: ["lost", "lost link"] },
   // exact "type" (Ahrefs link Type); avoids "Page type"/"Page category".
   { field: "linkType", exact: ["type"] },
   // two-letter codes exact-only so "Drop reason" (dr) / "…url…" (ur) never match.

@@ -50,6 +50,31 @@ export async function sourceKeySet(): Promise<Set<string>> {
   return out;
 }
 
+/** The key a referring domain is stored under in the library — its ICANN registrable domain. */
+export function libraryKeyFor(domainKey: string): string {
+  return (keysForDomain(domainKey).regDomain || domainKey).toLowerCase();
+}
+
+/**
+ * The library entry a referring domain belongs to, matched the way it was ADDED.
+ *
+ * addSourceFromDomain files a platform site under the platform
+ * ("acme.blogspot.com" → "blogspot.com"), but the row buttons looked the entry
+ * up by the site's own key, never found it, and kept offering "Add" — each click
+ * quietly appending another category, with archive and remove out of reach.
+ * An entry typed in under the exact site key still matches first.
+ */
+export function libraryEntryFor(rows: readonly SourceLibraryEntry[], domainKey: string): SourceLibraryEntry | undefined {
+  const keys = [...new Set([domainKey.toLowerCase(), libraryKeyFor(domainKey)])];
+  for (const key of keys) {
+    const hit = rows.find(
+      (e) => e.domainKey.toLowerCase() === key || (e.aliases ?? []).some((a) => a.toLowerCase() === key),
+    );
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
 export interface AddFromDomainInput {
   domainKey: string;
   /** Display host, used as the source name when there is nothing better. */
@@ -73,7 +98,7 @@ export interface AddFromDomainInput {
 export async function addSourceFromDomain(input: AddFromDomainInput): Promise<string> {
   // Same reduction as the paste path, so a domain added from a table row and one
   // pasted in a list land on the same library entry rather than two.
-  const key = (keysForDomain(input.domainKey).regDomain || input.domainKey).toLowerCase();
+  const key = libraryKeyFor(input.domainKey);
   const existing = (await db.sourceLibrary.toArray()).find((e) => e.domainKey.toLowerCase() === key);
 
   /**
@@ -102,7 +127,9 @@ export async function addSourceFromDomain(input: AddFromDomainInput): Promise<st
     industryTags: existing?.industryTags ?? ["universal"],
     priority: existing?.priority ?? "recommended",
     submitUrl: existing?.submitUrl,
-    homepageUrl: existing?.homepageUrl ?? `https://${input.host}`,
+    // The platform's, not the host of whichever client added it first: the entry
+    // is global, and "https://acme.blogspot.com" is one client's blog.
+    homepageUrl: existing?.homepageUrl ?? `https://${key}`,
     // Keep the first proven example; only fill it when there isn't one.
     exampleUrl: existing?.exampleUrl ?? input.exampleUrl,
     exampleFrom: existing?.exampleUrl ? existing.exampleFrom : input.exampleFrom,
@@ -230,8 +257,7 @@ export function hasCategory(e: { category: string; alsoCategories?: string[] }, 
  * it — explicit, and hard to do by accident.
  */
 export async function toggleSourceCategory(domainKey: string, category: string): Promise<"added" | "removed" | "primary"> {
-  const key = domainKey.toLowerCase();
-  const entry = (await db.sourceLibrary.toArray()).find((e) => e.domainKey.toLowerCase() === key);
+  const entry = libraryEntryFor(await db.sourceLibrary.toArray(), domainKey);
   if (!entry) return "primary";
   if (entry.category === category) return "primary";
 

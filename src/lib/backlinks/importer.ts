@@ -21,7 +21,9 @@ import type {
   BacklinkRow,
   BacklinkWorkerRequest,
   BacklinkWorkerResponse,
+  ParsedBacklinkFile,
   ParsedBacklinkImport,
+  ParsedBacklinkRow,
   ReconcileInput,
   ReconcileInputImport,
   ReconcileOutput,
@@ -100,6 +102,69 @@ async function sha256Hex(text: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+const HASH_CHUNK = 10_000;
+
+/**
+ * contentHash over the parsed rows.
+ *
+ * One JSON string of every row was fine until the rows were many: an Ahrefs row
+ * with its context columns serialises to ~1.6 KB, so from ~340k rows the string
+ * passes V8's maximum length and JSON.stringify throws "Invalid string length" —
+ * the whole import failed after parsing had finished. Big files are hashed chunk
+ * by chunk and the digests hashed together. A file of one chunk or less still
+ * hashes exactly as before, so imports stored earlier keep matching as duplicates.
+ */
+async function rowsHash(rows: ParsedBacklinkRow[]): Promise<string> {
+  if (rows.length <= HASH_CHUNK) return sha256Hex(JSON.stringify(rows));
+  const parts: string[] = [];
+  for (let i = 0; i < rows.length; i += HASH_CHUNK) {
+    parts.push(await sha256Hex(JSON.stringify(rows.slice(i, i + HASH_CHUNK))));
+  }
+  return sha256Hex(parts.join(""));
+}
+
+/**
+ * Fold together the files of ONE batch that are parts of the same export.
+ *
+ * Replace-in-place keys on tool + report + scope + as-of, and as-of is the
+ * newest "Last seen" — which the parts of one export share. An export split to
+ * stay under a plan's row cap, or by DR range, used to be written part by part,
+ * each part deleting the one before it inside its own transaction: two files in,
+ * one file's links kept, and nothing on screen said so. A batch is one snapshot,
+ * so same-key files become one import. (Duplicate rows across parts are left for
+ * reconcile, which already merges rows sharing a link identity.)
+ */
+function mergeBatchParts(files: ParsedBacklinkFile[]): { file: ParsedBacklinkFile; scope: string }[] {
+  const out: { file: ParsedBacklinkFile; scope: string }[] = [];
+  const byKey = new Map<string, ParsedBacklinkFile>();
+  const rank: Record<string, number> = { exact: 0, fuzzy: 1, manual: 2 };
+  for (const f of files) {
+    const scope = scopeFromName(f.fileName);
+    if (f.tool === null || f.reportType === null) {
+      out.push({ file: f, scope });
+      continue;
+    }
+    const key = `${f.tool}|${f.reportType}|${scope}|${f.asOf ?? ""}`;
+    const cur = byKey.get(key);
+    if (!cur) {
+      const copy = { ...f };
+      byKey.set(key, copy);
+      out.push({ file: copy, scope });
+      continue;
+    }
+    cur.fileName = `${cur.fileName} + ${f.fileName}`;
+    cur.rows = cur.rows.concat(f.rows); // not push(...): a spread of 100k+ rows overflows the stack
+    cur.rowCount += f.rowCount;
+    cur.truncated = cur.truncated || f.truncated;
+    cur.duplicatesMerged += f.duplicatesMerged;
+    cur.skippedRows += f.skippedRows;
+    cur.columnsDetected = [...new Set([...cur.columnsDetected, ...f.columnsDetected])];
+    cur.unmappedHeaders = [...new Set([...cur.unmappedHeaders, ...f.unmappedHeaders])];
+    if (rank[f.formatConfidence] > rank[cur.formatConfidence]) cur.formatConfidence = f.formatConfidence;
+  }
+  return out;
+}
+
 /** Extract the project's registrable domain from its GSC property (best-effort). */
 function projectDomainKey(gscProperty?: string): string {
   if (!gscProperty) return "";
@@ -136,7 +201,7 @@ export async function commitParsedBacklinks(
 
   onProgress?.(2, "Saving to local database…");
 
-  for (const file of parsed.files) {
+  for (const { file, scope: targetScope } of mergeBatchParts(parsed.files)) {
     skippedRows += file.skippedRows;
 
     // Unrecognized files are surfaced but never written.
@@ -157,9 +222,8 @@ export async function commitParsedBacklinks(
 
     const tool = file.tool;
     const reportType = file.reportType;
-    const targetScope = scopeFromName(file.fileName);
     const asOf = file.asOf ?? new Date().toISOString().slice(0, 10);
-    const contentHash = await sha256Hex(JSON.stringify(file.rows));
+    const contentHash = await rowsHash(file.rows);
 
     // Duplicate-file guard: identical content already imported → skip.
     const dupe = await db.backlinkImport.where("[projectId+contentHash]").equals([projectId, contentHash]).first();
@@ -188,6 +252,14 @@ export async function commitParsedBacklinks(
       .filter((imp) => imp.targetScope === targetScope && imp.asOf === asOf)
       .toArray();
     const replaced = priors.length > 0;
+    // Said out loud: a replace deletes the earlier import's rows, and a second
+    // part of an export dropped in a LATER batch lands here too.
+    if (replaced) {
+      const what = priors.map((p) => `${p.fileName ?? p.label} (${p.rowCount} rows)`).join(", ");
+      warnings.push(
+        `${file.fileName} replaced ${what} — same tool, report, scope and date. If they were parts of one export, import them together.`,
+      );
+    }
 
     // Wrong-project guard (advisory only — still imports).
     if (projHost) {
@@ -276,12 +348,25 @@ export async function commitParsedBacklinks(
 /** Latest import per (tool + reportType + targetScope), ordered by asOf then importedAt. */
 function currentSet(imports: BacklinkImport[]): BacklinkImport[] {
   const best = new Map<string, BacklinkImport>();
+  const manual: BacklinkImport[] = [];
   for (const imp of imports) {
+    // Hand-entered links are one growing list, not snapshots that supersede each
+    // other. A second manual import — two tabs or two synced browsers each
+    // creating one, or a restore — used to hide every link in the first.
+    if (imp.tool === "manual") {
+      manual.push(imp);
+      continue;
+    }
     const key = `${imp.tool}|${imp.reportType}|${imp.targetScope}`;
     const cur = best.get(key);
     if (!cur || isNewer(imp, cur)) best.set(key, imp);
   }
-  return [...best.values()];
+  return [...best.values(), ...manual];
+}
+
+/** Ids of the imports reconcile actually reads — the rest are superseded history. */
+export function currentImportIds(imports: BacklinkImport[]): Set<string> {
+  return new Set(currentSet(imports).map((i) => i.id));
 }
 function isNewer(a: BacklinkImport, b: BacklinkImport): boolean {
   const da = Date.parse(a.asOf);

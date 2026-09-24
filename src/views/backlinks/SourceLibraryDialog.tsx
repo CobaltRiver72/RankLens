@@ -130,7 +130,9 @@ export function SourceLibraryDialog({
   onOpenChange: (v: boolean) => void;
 }) {
   const library = useSourceLibrary();
-  const suggestions = usePortfolioSuggestions();
+  // Only while open: this dialog is mounted (closed) on every Sources visit, and
+  // the suggestions read every project's referring domains.
+  const suggestions = usePortfolioSuggestions(open);
 
   const [showForm, setShowForm] = React.useState(false);
   const [editingId, setEditingId] = React.useState<string | null>(null);
@@ -188,7 +190,11 @@ export function SourceLibraryDialog({
         notes: form.notes.trim() || undefined,
       };
       if (editingId) {
-        await updateSource(editingId, base);
+        // An edited seed entry stops being a seed entry. "Load starter library"
+        // refreshes every entry still marked origin "seed", so without this it
+        // silently put back the name, priority, submit URL and notes typed here.
+        const was = library.find((e) => e.id === editingId);
+        await updateSource(editingId, was?.origin === "seed" ? { ...base, origin: "manual" } : base);
       } else {
         await addSource({ ...base, origin: "manual", active: true });
       }

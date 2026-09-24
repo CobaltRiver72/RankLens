@@ -320,19 +320,11 @@ export async function computeGap(projectId: string): Promise<SourceGapRow[]> {
 export async function portfolioSuggestions(minProjects?: number): Promise<PortfolioSuggestion[]> {
   const min = minProjects ?? 2;
 
-  const [allDomains, allSources, allLinks] = await Promise.all([
-    db.domainEntity.toArray(),
-    db.sourceLibrary.toArray(),
-    db.linkEntity.toArray(),
-  ]);
+  const [allDomains, allSources] = await Promise.all([db.domainEntity.toArray(), db.sourceLibrary.toArray()]);
 
   // Domains already covered by the library (any domainKey/alias).
   const covered = new Set<string>();
   for (const e of allSources) for (const k of matchKeys(e)) covered.add(k);
-
-  // Domains flagged spam by any link entity in any project.
-  const spamDomains = new Set<string>();
-  for (const le of allLinks) if (le.isSpam) spamDomains.add(le.sourceDomainKey);
 
   interface Agg {
     projects: Set<string>;
@@ -355,6 +347,20 @@ export async function portfolioSuggestions(minProjects?: number): Promise<Portfo
           : Math.max(a.bestDomainRating, de.bestDomainRating);
     }
     if (!a.displayHost) a.displayHost = de.displayHost || de.domainKey;
+  }
+
+  // Spam flags are read for the SUGGESTED domains only, by index. Reading every
+  // link entity of every project to learn a handful of booleans was the whole
+  // link table on each run.
+  const candidates = [...agg].filter(([, a]) => a.projects.size >= min).map(([k]) => k);
+  const spamDomains = new Set<string>();
+  if (candidates.length > 0) {
+    await db.linkEntity
+      .where("sourceDomainKey")
+      .anyOf(candidates)
+      .each((le) => {
+        if (le.isSpam) spamDomains.add(le.sourceDomainKey);
+      });
   }
 
   const out: PortfolioSuggestion[] = [];

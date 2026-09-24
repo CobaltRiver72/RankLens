@@ -19,6 +19,7 @@
 // ---------------------------------------------------------------------------
 
 import type { LinkEntity } from "@/lib/backlinks/types";
+import { domainKeys } from "@/lib/backlinks/canonical";
 
 export interface FlowCount {
   links: number;
@@ -87,24 +88,44 @@ export function buildLinkFlow(links: readonly LinkEntity[]): LinkFlow {
   /** third-party domain -> which of the client's properties it links to. */
   const reach = new Map<string, Set<string>>();
 
+  // Hosts and registrable domains were being compared with each other: the
+  // source side is a registrable domain ("client.com") and the target side a
+  // host ("shop.client.com"), so a client whose site lives on a subdomain had
+  // its own internal links counted as a third party linking in. Compare the
+  // source HOST with the owned hosts, and registrable domains with each other.
+  const regCache = new Map<string, string>();
+  const regOf = (host: string): string => {
+    let r = regCache.get(host);
+    if (r === undefined) {
+      r = domainKeys(host).domainKey || host;
+      regCache.set(host, r);
+    }
+    return r;
+  };
+  /** registrable domain → the first owned host on it, for "From {host}" columns. */
+  const ownedByReg = new Map<string, string>();
+  for (const h of owned) if (!ownedByReg.has(regOf(h))) ownedByReg.set(regOf(h), h);
+
   for (const l of links) {
     if (!l.targetUrlKey) continue;
     const target = hostOfKey(l.targetUrlKey);
-    const source = l.sourceDomainKey;
+    const sourceHost = hostOfKey(l.sourceUrlKey);
+    const ownedSource = owned.has(sourceHost) ? sourceHost : ownedByReg.get(l.sourceDomainKey);
     const a = get(target);
 
-    if (source === target) {
-      a.sameHost.add(source);
+    if (sourceHost === target || l.sourceDomainKey === regOf(target)) {
+      a.sameHost.add(l.sourceDomainKey);
       a.sameHostLinks += 1;
-    } else if (owned.has(source)) {
-      let f = a.fromOwned.get(source);
+    } else if (ownedSource) {
+      let f = a.fromOwned.get(ownedSource);
       if (!f) {
         f = { domains: new Set(), links: 0 };
-        a.fromOwned.set(source, f);
+        a.fromOwned.set(ownedSource, f);
       }
-      f.domains.add(source);
+      f.domains.add(ownedSource);
       f.links += 1;
     } else {
+      const source = l.sourceDomainKey;
       a.thirdParty.add(source);
       a.thirdPartyLinks += 1;
       let r = reach.get(source);

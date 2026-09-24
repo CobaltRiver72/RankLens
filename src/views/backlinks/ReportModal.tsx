@@ -15,7 +15,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { FileDown, Printer } from "lucide-react";
 import { db } from "@/lib/db";
 import type { LinkEntity, LinkBucket } from "@/lib/backlinks/types";
-import { useLinkEntities, useBacklinkStats } from "@/lib/useBacklinks";
+import { useBacklinkStats } from "@/lib/useBacklinks";
 import { BUCKET_LABEL, SAMPLING_FOOTNOTE, TOOL_SHORT } from "@/lib/backlinks/copy";
 import { downloadCsv, type CsvColumn } from "@/lib/export";
 import {
@@ -71,7 +71,11 @@ const CSV_COLUMNS: CsvColumn<LinkEntity>[] = [
   { key: "target", label: "target", value: (r) => r.targetUrlKey ?? "" },
   { key: "anchor", label: "anchor", value: (r) => r.anchor ?? "" },
   { key: "rel", label: "rel", value: (r) => relOf(r) },
-  { key: "in_gsc", label: "in_gsc", value: (r) => (r.gsc !== "none" ? "TRUE" : "FALSE") },
+  // TRUE only for the URL itself. A domain-level match (the site is in GSC's Top
+  // linking sites, this page is not in any GSC export) read TRUE here too, which
+  // told a client Google had reported links it had not; gsc_match keeps the detail.
+  { key: "in_gsc", label: "in_gsc", value: (r) => (r.gsc === "url" ? "TRUE" : "FALSE") },
+  { key: "gsc_match", label: "gsc_match", value: (r) => r.gsc },
   { key: "in_ahrefs", label: "in_ahrefs", value: (r) => (r.inAhrefs ? "TRUE" : "FALSE") },
   { key: "in_semrush", label: "in_semrush", value: (r) => (r.inSemrush ? "TRUE" : "FALSE") },
   { key: "in_mangools", label: "in_mangools", value: (r) => (r.inMangools ? "TRUE" : "FALSE") },
@@ -84,6 +88,8 @@ const CSV_COLUMNS: CsvColumn<LinkEntity>[] = [
   { key: "verification", label: "verification", value: (r) => verificationOf(r) },
   { key: "note", label: "note", value: (r) => r.reasons.join("; ") },
 ];
+
+const NO_LINKS: LinkEntity[] = [];
 
 /** Order the classification breakdown is presented in. */
 const BUCKET_ORDER: LinkBucket[] = [
@@ -113,7 +119,12 @@ export function ReportModal({
   projectId: string;
 }) {
   const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
-  const links = useLinkEntities(projectId);
+  // Read directly rather than through useLinkEntities so "still loading" stays
+  // distinguishable from "no links": this modal is mounted only while open (see
+  // Backlinks.tsx), so its first render IS the load, and on a big project the
+  // "nothing to report yet" line would otherwise show for a second or two.
+  const linksLive = useLiveQuery(() => db.linkEntity.where("projectId").equals(projectId).toArray(), [projectId]);
+  const links = linksLive ?? NO_LINKS;
   const stats = useBacklinkStats(projectId);
 
   const projectName = project?.name ?? "Project";
@@ -126,8 +137,20 @@ export function ReportModal({
   }
 
   function onPrintable() {
-    const w = window.open("", "_blank", "noopener,noreferrer");
-    if (!w) return; // popup blocked — nothing we can do silently
+    // NOT "noopener": with it window.open returns null by spec, so this button
+    // returned here on every click and the report never opened. The opener is
+    // cut by hand instead, which isolates the tab just the same and keeps a
+    // handle to write into.
+    const w = window.open("", "_blank");
+    if (!w) {
+      window.alert("Your browser blocked the report tab — allow pop-ups for this site and try again.");
+      return;
+    }
+    try {
+      w.opener = null;
+    } catch {
+      /* already detached */
+    }
 
     const date = today();
     const coverage =
@@ -135,7 +158,8 @@ export function ReportModal({
     const confirmed = stats.bucketCounts["confirmed"] ?? 0;
 
     const kpiRows = [
-      [`${TOOL_SHORT.gsc} links (in export)`, fmtInt(stats.toolCounts.gsc)],
+      // URL-level only, for the same reason as the CSV's in_gsc.
+      [`${TOOL_SHORT.gsc} links (in export)`, fmtInt(links.filter((l) => l.gsc === "url").length)],
       [`${TOOL_SHORT.ahrefs} links`, fmtInt(stats.toolCounts.ahrefs)],
       [`${TOOL_SHORT.semrush} links`, fmtInt(stats.toolCounts.semrush)],
       ...(stats.hasMangools ? [[`${TOOL_SHORT.mangools} links`, fmtInt(stats.toolCounts.mangools)]] : []),
@@ -323,7 +347,7 @@ export function ReportModal({
           </button>
         </div>
 
-        {!hasLinks && (
+        {!hasLinks && linksLive !== undefined && (
           <p className="text-sm text-muted-foreground">
             Import backlink exports first — there's nothing to report on yet.
           </p>

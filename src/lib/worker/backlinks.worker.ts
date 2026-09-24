@@ -541,7 +541,15 @@ async function runParse(
   // all (empty, unreadable archive, corrupt workbook) still gets a stub row so
   // the review list accounts for everything the user handed us.
   for (const file of files) {
-    const extracted = await extractTables(file);
+    // One corrupt archive or workbook used to throw out of the whole batch and
+    // take the good files with it; it is reported as its own unreadable row.
+    let extracted: RawTable[];
+    try {
+      extracted = await extractTables(file);
+    } catch (err) {
+      out.push(unreadableStub(file.name, err instanceof Error ? err.message : String(err)));
+      continue;
+    }
     if (extracted.length === 0) out.push(unreadableStub(file.name, "no readable table found in this file"));
     tables.push(...extracted);
   }

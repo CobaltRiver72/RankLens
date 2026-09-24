@@ -39,6 +39,8 @@ export async function queueLink(
     kind: kind ?? "force-index",
     subjectKind: "link",
     subjectKey: entity.sourceUrlKey,
+    // The full URL, kept for disavow.txt: the key alone is not a valid line.
+    subjectUrl: entity.displayUrl,
     targetUrlKey: entity.targetUrlKey,
     bucketAtQueueTime: entity.bucket,
     status: "todo",

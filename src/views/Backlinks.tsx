@@ -68,11 +68,15 @@ export function Backlinks() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filters.backlinks]);
 
+  // A failure here used to be an unhandled rejection: the spinner stopped and
+  // nothing said why (the recompute error is stored, but no screen reads it).
   async function onLoadSample() {
     if (!projectId) return;
     setLoadingSample(true);
     try {
       await loadSampleBacklinks(projectId);
+    } catch (e) {
+      window.alert(`Could not load the sample backlinks: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setLoadingSample(false);
     }
@@ -84,6 +88,8 @@ export function Backlinks() {
     setRebuilding(true);
     try {
       await recomputeBacklinks(projectId);
+    } catch (e) {
+      window.alert(`Rebuild failed: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setRebuilding(false);
     }
@@ -200,7 +206,10 @@ export function Backlinks() {
 
       <VerifySettings open={verifyOpen} onOpenChange={setVerifyOpen} />
 
-      {projectId && (
+      {/* Mounted only while open: its hooks load every link and domain entity
+          (twice over, with the stats), and a closed modal was doing that on
+          every render of this shell. */}
+      {projectId && reportOpen && (
         <ReportModal open={reportOpen} onOpenChange={setReportOpen} projectId={projectId} />
       )}
     </FillView>

@@ -7,9 +7,12 @@
 // `latestImportDiff` picks the group with >=2 imports (preferring a crawler
 // tool's backlinks report) and diffs its two most-recent snapshots.
 //
-// SEO COPY CAVEAT (enforced in the UI, not here): for GSC report types a row
-// that disappears between exports has "dropped out of export" — GSC samples
-// churn — it is NOT a "lost link". `ImportDiff.isGsc` carries that signal.
+// SEO COPY CAVEAT (enforced in the UI, not here): a row that disappears between
+// exports has "dropped out of the export" — it is NOT a "lost link", for ANY
+// tool. GSC samples churn; a crawler export differs by mode, filters and row
+// caps, and one part of a split export is missing everything in the other. A
+// loss is only what the tool itself reports: `ImportDiff.lostReported` counts
+// the newer export's own lost flags. `ImportDiff.isGsc` picks the wording.
 // ---------------------------------------------------------------------------
 
 import { db } from "@/lib/db";
@@ -60,6 +63,8 @@ export interface ImportDiff {
   curAsOf: string;
   links: KeyDiff;
   domains: KeyDiff;
+  /** Links the NEWER export itself flags lost — the only "lost" this diff may claim. */
+  lostReported: number;
   isGsc: boolean;
 }
 
@@ -123,6 +128,10 @@ export async function latestImportDiff(projectId: string): Promise<ImportDiff | 
     curAsOf: cur.asOf,
     links: diffRowsByLink(prevRows, curRows),
     domains: diffRowsByDomain(prevRows, curRows),
+    lostReported: keySet(
+      curRows.filter((r) => r.lost === true),
+      linkKeyOf,
+    ).size,
     isGsc: cur.tool === "gsc",
   };
 }

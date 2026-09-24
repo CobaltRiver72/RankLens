@@ -30,6 +30,7 @@ import {
 import { clearPrimaryLink, primaryLinkId, setPrimaryLink } from "@/lib/backlinks/primaryLink";
 import { addManualLinks } from "@/lib/backlinks/manualLinks";
 import { useAppState } from "@/store/appState";
+import { safeHref } from "@/lib/safeHref";
 import { AddDomainWorkButton } from "@/components/AddDomainWorkButton";
 import { AddToSourcesButton } from "@/components/AddToSourcesButton";
 import { VerdictButton } from "@/components/VerdictButton";
@@ -72,11 +73,6 @@ function text(v: string | undefined): React.ReactNode {
   return v ? <span className="break-words">{v}</span> : <span className="text-muted-foreground">—</span>;
 }
 
-/** Ensure a URL/canonical key is clickable (prefix https:// when scheme is missing). */
-function hrefOf(url: string): string {
-  return /^https?:\/\//i.test(url) ? url : `https://${url}`;
-}
-
 /**
  * Raw exported rows behind a link entity (same projectId + sourceUrlKey). Lets
  * the drawer surface every column the tools provided — including ones the
@@ -86,12 +82,10 @@ function useRawRowsForLink(projectId: string | null, sourceUrlKey: string): Back
   return (
     useLiveQuery(
       () =>
-        projectId
-          ? db.backlinkRow
-              .where("projectId")
-              .equals(projectId)
-              .filter((r) => r.sourceUrlKey === sourceUrlKey)
-              .toArray()
+        // A keyed read on the [projectId+sourceUrlKey] index (db v23), not a
+        // scan of every raw row the project has.
+        projectId && sourceUrlKey
+          ? db.backlinkRow.where("[projectId+sourceUrlKey]").equals([projectId, sourceUrlKey]).toArray()
           : [],
       [projectId, sourceUrlKey],
     ) ?? []
@@ -201,11 +195,17 @@ function LinkVerifyControl({ link }: { link: LinkEntity }) {
   );
 }
 
-/** A clickable full URL row with an external-link icon. */
+/**
+ * A clickable full URL row with an external-link icon — or plain text when the
+ * value is not an http(s) URL (safeHref adds https:// to a scheme-less key and
+ * refuses javascript: and the like, which an export can carry).
+ */
 function UrlLink({ url }: { url: string }) {
+  const href = safeHref(url);
+  if (!href) return <span className="break-all text-sm">{url}</span>;
   return (
     <a
-      href={hrefOf(url)}
+      href={href}
       target="_blank"
       rel="noopener noreferrer"
       className="flex items-start gap-1 break-all text-sm text-primary hover:underline"
@@ -718,15 +718,24 @@ function DomainDetail({ domain, links }: { domain: DomainEntity; links: LinkEnti
                 {/* An anchor, not text: a URL you have to select and copy is the
                     reason checking a link took four steps. */}
                 <div className="flex min-w-0 items-center gap-1">
-                  <a
-                    href={l.displayUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="min-w-0 flex-1 truncate text-sm text-primary hover:underline"
-                    title={`Open ${l.displayUrl}`}
-                  >
-                    {l.displayUrl}
-                  </a>
+                  {/* Through safeHref: displayUrl is the RAW exported value, and
+                      rendered as-is a "javascript:" one ran on click. A value that
+                      is not an http(s) URL shows as text. */}
+                  {safeHref(l.displayUrl) ? (
+                    <a
+                      href={safeHref(l.displayUrl)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-w-0 flex-1 truncate text-sm text-primary hover:underline"
+                      title={`Open ${l.displayUrl}`}
+                    >
+                      {l.displayUrl}
+                    </a>
+                  ) : (
+                    <span className="min-w-0 flex-1 truncate text-sm" title={l.displayUrl}>
+                      {l.displayUrl}
+                    </span>
+                  )}
                   {/* Pin the one the DOMAIN ROW should open. The table derives a
                       pick — followed first, then shortest — which on a directory
                       with thirteen city pages is arbitrary. Clicking the pin

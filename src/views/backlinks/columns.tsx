@@ -20,16 +20,16 @@ import { SpamToggleButton } from "@/components/SpamToggleButton";
 import { AddToSourcesButton } from "@/components/AddToSourcesButton";
 import { Badge } from "@/components/ui/badge";
 import { fmtInt } from "@/lib/utils";
+import { safeHref } from "@/lib/safeHref";
 
 const gte = (row: { getValue: (id: string) => unknown }, id: string, value: unknown) => {
   if (value === "" || value == null) return true;
   return Number(row.getValue(id)) >= Number(value);
 };
 
-/** Ensure a URL/host is clickable (prefix https:// when the scheme is missing). */
-function hrefOf(url: string): string {
-  return /^https?:\/\//i.test(url) ? url : `https://${url}`;
-}
+// Every href in these cells goes through safeHref (@/lib/safeHref): it adds
+// https:// to a scheme-less host or key, and refuses javascript:/data: values
+// an export can carry — the cell then shows the text without a link.
 
 /** Reduce a URL (or canonical key without a scheme) to its path. */
 function urlPath(url: string): string {
@@ -64,6 +64,7 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
     meta: { label: "Referring page", filterType: "text" } satisfies ColumnMetaRL,
     cell: ({ row }) => {
       const url = row.original.displayUrl;
+      const href = safeHref(url);
       const count = pageLinkCount.get(row.original.sourceUrlKey) ?? 1;
       return (
         // DataTable's cell wrapper is a fixed-width block (not a flex container),
@@ -72,17 +73,23 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
         // level, fills the wrapper) + `flex-1 min-w-0` on the link is what actually
         // makes the URL shrink and leaves the badge visible.
         <span className="flex min-w-0 items-center gap-1.5">
-          <a
-            href={hrefOf(url)}
-            target="_blank"
-            rel="noopener noreferrer"
-            title={url}
-            onClick={(e) => e.stopPropagation()}
-            className="flex min-w-0 flex-1 items-center gap-1 text-primary hover:underline"
-          >
-            <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{url}</span>
-          </a>
+          {href ? (
+            <a
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={url}
+              onClick={(e) => e.stopPropagation()}
+              className="flex min-w-0 flex-1 items-center gap-1 text-primary hover:underline"
+            >
+              <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{url}</span>
+            </a>
+          ) : (
+            <span className="min-w-0 flex-1 truncate" title={url}>
+              {url}
+            </span>
+          )}
           {count > 1 && (
             <span
               className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground"
@@ -489,13 +496,16 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
       // root remains the fallback when no link URL is known, where it is still
       // the only sensible destination. Text stays the host: the column is
       // filtered and scanned by domain, and a full URL per row would wreck both.
-      const target = e.bestLinkUrl ?? e.domainKey;
+      // A link URL safeHref refuses falls back to the domain root, as a missing one does.
+      const linkHref = safeHref(e.bestLinkUrl);
+      const href = linkHref ?? safeHref(e.domainKey);
+      if (!href) return <span className="truncate font-medium">{host}</span>;
       return (
         <a
-          href={hrefOf(target)}
+          href={href}
           target="_blank"
           rel="noopener noreferrer"
-          title={e.bestLinkUrl ? `Opens ${e.bestLinkUrl}` : `No link URL on file — opens ${host}`}
+          title={linkHref ? `Opens ${e.bestLinkUrl}` : `No link URL on file — opens ${host}`}
           onClick={(ev) => ev.stopPropagation()}
           className="inline-flex min-w-0 items-center gap-1 font-medium text-primary hover:underline"
         >
@@ -534,9 +544,17 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
     cell: ({ getValue }) => {
       const url = getValue() as string;
       if (!url) return <span className="text-muted-foreground">—</span>;
+      const href = safeHref(url);
+      if (!href) {
+        return (
+          <span className="block truncate" title={url}>
+            {url}
+          </span>
+        );
+      }
       return (
         <a
-          href={hrefOf(url)}
+          href={href}
           target="_blank"
           rel="noopener noreferrer"
           title={url}

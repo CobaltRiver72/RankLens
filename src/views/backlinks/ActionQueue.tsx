@@ -38,7 +38,8 @@ import {
   bulkSetKind,
 } from "@/lib/backlinks/actions";
 import { BUCKET_LABEL, BUCKET_VARIANT } from "@/lib/backlinks/copy";
-import { buildDisavowText, downloadDisavow } from "@/lib/backlinks/disavow";
+import { downloadDisavow, planDisavow, renderDisavow } from "@/lib/backlinks/disavow";
+import { safeHref } from "@/lib/safeHref";
 import { useAppState } from "@/store/appState";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -93,6 +94,12 @@ function fmtDate(ms?: number): string {
 
 function slugify(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "project";
+}
+
+/** "a, b, c and 4 more" — a refusal list that fits a sentence. */
+function listSome(items: string[], max = 3): string {
+  const shown = items.slice(0, max).join(", ");
+  return items.length > max ? `${shown} and ${items.length - max} more` : shown;
 }
 
 // --- Small styled Radix primitives ------------------------------------------
@@ -245,10 +252,11 @@ function QueueRow({
   onSelectedChange: (v: boolean) => void;
 }) {
   const { action, entity } = item;
-  const displayUrl = entity?.displayUrl ?? action.subjectKey;
-  // subjectKey is a scheme-less canonical key — without https:// the anchor
-  // resolves RELATIVE to the app and opens a blank SPA route.
-  const href = /^https?:\/\//i.test(displayUrl) ? displayUrl : `https://${displayUrl}`;
+  const displayUrl = entity?.displayUrl ?? action.subjectUrl ?? action.subjectKey;
+  // subjectKey is a scheme-less canonical key — safeHref adds https:// so the
+  // anchor does not resolve RELATIVE to the app, and refuses a javascript: URL
+  // an export slipped in (then the URL is shown as text, not a link).
+  const href = safeHref(displayUrl);
   const target = action.targetUrlKey ?? entity?.targetUrlKey;
 
   // The payoff: queued as unconfirmed, now confirmed live.
@@ -266,16 +274,22 @@ function QueueRow({
       />
 
       <div className="min-w-0 flex-1">
-        <a
-          href={href}
-          target="_blank"
-          rel="noreferrer"
-          className="flex items-center gap-1 text-sm text-primary hover:underline"
-          title={displayUrl}
-        >
-          <span className="truncate">{displayUrl}</span>
-          <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-        </a>
+        {href ? (
+          <a
+            href={href}
+            target="_blank"
+            rel="noreferrer"
+            className="flex items-center gap-1 text-sm text-primary hover:underline"
+            title={displayUrl}
+          >
+            <span className="truncate">{displayUrl}</span>
+            <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+          </a>
+        ) : (
+          <span className="block truncate text-sm" title={displayUrl}>
+            {displayUrl}
+          </span>
+        )}
         {target && (
           <div className="mt-0.5 flex items-center gap-1 truncate text-xs text-muted-foreground" title={target}>
             <ArrowRight className="h-3 w-3 shrink-0" />
@@ -472,25 +486,41 @@ export function ActionQueue({ projectId: projectIdProp }: { projectId?: string }
     [queuedActions],
   );
 
-  function exportDisavow() {
-    // ONLY explicit disavow-review actions. The old fallback ("everything
-    // queued") produced a disavow.txt of force-index links — the links the user
-    // WANTS Google to count — one upload away from disavowing their own profile.
-    const source = disavowActions;
-    if (source.length === 0) return;
+  /**
+   * The client's own sites, which are never disavowed: the GSC property, the
+   * client domain, and every host its backlinks point AT (by definition of what
+   * was imported, those are the client's pages — see linkFlow.ts).
+   */
+  const ownDomains = React.useMemo(() => {
+    const s = new Set<string>();
+    for (const v of [project?.gscProperty, project?.client]) if (v) s.add(v);
+    for (const e of entities) if (e.targetUrlKey) s.add(e.targetUrlKey.split("/")[0]);
+    return [...s];
+  }, [project?.gscProperty, project?.client, entities]);
+
+  // ONLY explicit disavow-review actions. The old fallback ("everything queued")
+  // produced a disavow.txt of force-index links — the links the user WANTS Google
+  // to count — one upload away from disavowing their own profile. Planned here,
+  // not at click time, so the confirm can say what is being held back.
+  const disavowPlan = React.useMemo(() => {
     const domains: string[] = [];
     const urls: string[] = [];
-    for (const a of source) {
-      if (a.subjectKind === "domain") {
-        domains.push(a.subjectKey);
-      } else {
-        const entity = entityByKey.get(a.subjectKey);
-        urls.push(entity?.displayUrl ?? a.subjectKey);
-      }
+    for (const a of disavowActions) {
+      if (a.subjectKind === "domain") domains.push(a.subjectKey);
+      // The live entity's URL, else the one stored at queue time. A bare key is
+      // passed through only so the plan can list it as not exportable.
+      else urls.push(entityByKey.get(a.subjectKey)?.displayUrl ?? a.subjectUrl ?? a.subjectKey);
     }
+    return planDisavow({ domains, urls, ownDomains });
+  }, [disavowActions, entityByKey, ownDomains]);
+  const disavowLines = disavowPlan.domains.length + disavowPlan.urls.length;
+  const refusedOwn = disavowPlan.refused.filter((r) => r.reason === "own-domain").map((r) => r.entry);
+  const refusedInvalid = disavowPlan.refused.filter((r) => r.reason === "invalid").map((r) => r.entry);
+
+  function exportDisavow() {
+    if (disavowLines === 0) return;
     const name = project?.name ?? "project";
-    const text = buildDisavowText({ domains, urls, project: name });
-    downloadDisavow(text, slugify(name));
+    downloadDisavow(renderDisavow(disavowPlan, name), slugify(name));
     setConfirmDisavow(false);
   }
 
@@ -545,10 +575,18 @@ export function ActionQueue({ projectId: projectIdProp }: { projectId?: string }
                 <>
                   {" "}
                   Exporting{" "}
-                  <span className="font-medium text-foreground">
-                    {disavowActions.length}
-                  </span>{" "}
-                  link(s) marked for disavow review.
+                  <span className="font-medium text-foreground">{disavowLines}</span>{" "}
+                  line(s) from {disavowActions.length} link(s) marked for disavow review.
+                  {refusedOwn.length > 0 && (
+                    <span className="mt-1 block text-foreground">
+                      Left out — on this client's own domains, never disavowed: {listSome(refusedOwn)}
+                    </span>
+                  )}
+                  {refusedInvalid.length > 0 && (
+                    <span className="mt-1 block text-foreground">
+                      Left out — not a usable full URL (Google needs one per line): {listSome(refusedInvalid)}
+                    </span>
+                  )}
                 </>
               ) : (
                 <>
@@ -564,7 +602,7 @@ export function ActionQueue({ projectId: projectIdProp }: { projectId?: string }
             <Button variant="ghost" size="sm" onClick={() => setConfirmDisavow(false)}>
               Cancel
             </Button>
-            <Button variant="destructive" size="sm" onClick={exportDisavow}>
+            <Button variant="destructive" size="sm" onClick={exportDisavow} disabled={disavowLines === 0}>
               <ShieldAlert className="h-4 w-4" /> Download disavow.txt
             </Button>
           </div>
