@@ -55,9 +55,22 @@ for (const f of ["ppfTurnaround", "coatTurnaround", "tintTurnaround"]) {
 }
 assert(shown("ppfTurnaround", "3 to 6 Days ") === "3 to 6 Days", "reading trims, and the stored answer is untouched");
 
-console.log("most field ids map to nothing, on purpose");
-for (const f of ["coatTiers", "ppfPackages", "tintWarranty", "coatPricing", "chameleonColors", "aboutNotes", "dob", "photo", "education", "pressCompany"]) {
-  assert(targetFor(f) === undefined, `${f} has no automatic target`);
+console.log("the private notes — recorded, published by nothing");
+assert(shown("dob", "1984-02-11") === "1984-02-11", "a date of birth is recorded when it is a date");
+assert(plan("dob", "early eighties")?.ok === false, "and refused when it is not");
+assert(shown("education", "Associates in Business") === "Associates in Business", "education is recorded verbatim");
+
+console.log("a photo answer that is a filename is refused, with somewhere to go");
+assert(shown("photo", "https://example.test/ada.jpg") === "https://example.test/ada.jpg", "a real URL carries");
+{
+  const p = plan("photo", "riverton-photo.jpg");
+  assert(p?.ok === false, "a bare filename does not");
+  assert((p && !p.ok ? p.because : "").includes("Photo URL"), "and it says where to paste the hosted address");
+}
+
+console.log("the answers that genuinely map to nothing, on purpose");
+for (const f of ["coatTiers", "ppfPackages", "tintWarranty", "coatPricing", "chameleonColors", "aboutNotes", "pressCompany"]) {
+  assert(targetFor(f) === undefined, `${f} has no single-field target — it belongs to a service`);
 }
 
 console.log(failures === 0 ? "\nAll carry checks passed." : `\n${failures} FAILURE(S)`);

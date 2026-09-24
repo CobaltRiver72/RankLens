@@ -33,6 +33,7 @@ import { saysNothing, type IntakeAnswer } from "@/lib/client/intakeRules";
 import { targetFor } from "@/lib/client/carry";
 import {
   mergeTiers,
+  parseLabelledPackages,
   parseNamedPrices,
   parseNamedWarranties,
   parseProductLines,
@@ -153,6 +154,9 @@ export async function planFill(projectId: string): Promise<FillPlan> {
       (t.path === "business.foundingDate" && business.foundingDate) ||
       (t.path === "business.numberOfEmployees" && business.employeesMin !== undefined) ||
       (t.path === "owner.gender" && owner.gender) ||
+      (t.path === "owner.birthDate" && owner.birthDate) ||
+      (t.path === "owner.education" && owner.education) ||
+      (t.path === "owner.imageUrl" && owner.imageUrl) ||
       (t.path === "owner.name" && (owner.firstName || owner.displayName));
     if (already) { plan.alreadySet.push({ label: t.label, fieldId: a.fieldId }); continue; }
 
@@ -281,22 +285,46 @@ export async function planFill(projectId: string): Promise<FillPlan> {
         });
     }
 
-    // Tiers — the part with real money in it, and the only part that parses.
+    // Tiers — the part with real money in it.
     const pricing = pick("pricing");
+    const addons = pick("addonpricing");
     const packages = pick("packages") ?? pick("tiers");
     const warranty = pick("warranty") ?? pick("warrantyconfirm");
-    const prices = pricing ? parseNamedPrices(pricing.answer) : undefined;
-    const tierNames = packages ? parseTierNames(packages.answer) : undefined;
+
+    // Add-ons are priced rows of the same shape as tiers, so they join the
+    // same list rather than being discarded — "Headlight Pair — $200" is a
+    // real offer this shop makes. When no price was shared they are still
+    // named rows, which is the documented "we do this, ask us" shape.
+    const addonTiers = addons
+      ? parseNamedPrices(addons.answer) ?? parseTierNames(addons.answer)?.map((name) => ({ name }))
+      : undefined;
+    const prices = [...(pricing ? parseNamedPrices(pricing.answer) ?? [] : []), ...(addonTiers ?? [])];
+    // Packages are usually written out in prose, one labelled paragraph each.
+    // That shape carries a description as well as a name, so it is tried
+    // before the plain comma-list reading.
+    const described = packages ? parseLabelledPackages(packages.answer) : undefined;
+    const tierNames = packages && !described ? parseTierNames(packages.answer) : undefined;
     const warranties = warranty ? parseNamedWarranties(warranty.answer) : undefined;
     const flat = warranty && !warranties && warranty.answer.trim().length <= 60 ? warranty.answer.trim() : undefined;
-    const merged = mergeTiers({ prices, names: tierNames, warranties, flatWarranty: flat });
+    const merged = mergeTiers({
+      prices: prices.length ? prices : undefined,
+      described,
+      names: tierNames,
+      warranties,
+      flatWarranty: flat,
+    });
 
     if (merged.tiers.length > 0) {
       if ((existing?.tiers ?? []).length > 0) {
         plan.alreadySet.push({ label: label("Tiers & pricing"), fieldId: (pricing ?? packages ?? warranty)!.fieldId });
       } else {
-        const rows: ServiceTier[] = merged.tiers.map((t) => ({ name: t.name, price: t.price, warranty: t.warranty }));
-        const sources = [pricing, packages, warranty].filter(Boolean) as IntakeAnswer[];
+        const rows: ServiceTier[] = merged.tiers.map((t) => ({
+          name: t.name,
+          price: t.price,
+          warranty: t.warranty,
+          notes: t.notes,
+        }));
+        const sources = [pricing, addons, packages, warranty].filter(Boolean) as IntakeAnswer[];
         plan.writes.push({
           id: `tiers:${key}`,
           label: label("Tiers & pricing"),
@@ -316,7 +344,9 @@ export async function planFill(projectId: string): Promise<FillPlan> {
         ...brandAnswers.map((a) => a.fieldId),
         turn?.fieldId,
         note?.fieldId,
-        ...(merged.tiers.length > 0 ? [pricing?.fieldId, packages?.fieldId, warranty?.fieldId] : []),
+        ...(merged.tiers.length > 0
+          ? [pricing?.fieldId, addons?.fieldId, packages?.fieldId, warranty?.fieldId]
+          : []),
       ].filter(Boolean) as string[],
     );
     for (const a of group) {
@@ -355,11 +385,19 @@ export async function planFill(projectId: string): Promise<FillPlan> {
   return plan;
 }
 
+const CHOICE_NON_ANSWERS = /^(more than one|several|some of these|all of these|it depends|varies|both of these)\b/i;
+
 function whyNot(role: string, answer: string): string {
+  // A multiple-choice answer that resolved nothing is not a parsing problem —
+  // the client has not actually answered, and the fix is to ask again.
+  if (CHOICE_NON_ANSWERS.test(answer.trim()))
+    return "the client picked an option that names nothing — worth asking them again";
   if (role === "pricing" || role === "addonpricing")
-    return "several prices in one sentence, and no way to tell which tier each belongs to";
-  if (role === "packages" || role === "tiers") return "reads as prose rather than a list of tier names";
-  if (role === "warranty" || role === "warrantyconfirm") return "does not say which tier it covers";
+    return "no price here carries a currency symbol, so nothing says which number is money";
+  if (role === "packages" || role === "tiers")
+    return "neither a list of names nor labelled paragraphs — type the tiers in by hand";
+  if (role === "warranty" || role === "warrantyconfirm")
+    return "no tier to attach it to — fill the tiers in first and run this again";
   if (answer.length > 120) return "too long to be a field value — it is a paragraph";
   return "no rule reads this shape safely";
 }

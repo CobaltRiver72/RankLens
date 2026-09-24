@@ -800,6 +800,24 @@ function OwnerForm({ o, onPatch }: { o: OwnerIdentity; onPatch: (p: Partial<Owne
         <TextField label="Phone" value={o.telephone} onCommit={(v) => onPatch({ telephone: v || undefined })} hint="Only emitted if different from the business line." />
         <TextField label="Email" value={o.email} onCommit={(v) => onPatch({ email: v || undefined })} />
         <TextField label="Gender" value={o.gender} onCommit={(v) => onPatch({ gender: v || undefined })} hint="Stored for your reference only." />
+        {/* Both of these are recorded and published by nothing — see
+            OwnerIdentity. They are here so an intake answer has somewhere to
+            land and somewhere to be read from when writing an about page, not
+            because any markup wants them. A date of birth in public JSON-LD is
+            an identity-theft ingredient and improves no search result. */}
+        <TextField
+          label="Date of birth"
+          value={o.birthDate}
+          onCommit={(v) => onPatch({ birthDate: v || undefined })}
+          hint="Stored for your reference only — never published."
+        />
+        <TextField
+          label="Education"
+          value={o.education}
+          onCommit={(v) => onPatch({ education: v || undefined })}
+          placeholder="Associates in Business"
+          hint="Stored for your reference only — never published."
+        />
         <TextField
           label="Occupation"
           value={o.occupation}

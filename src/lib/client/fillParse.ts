@@ -22,6 +22,8 @@ export interface ParsedTier {
   name: string;
   price?: string;
   warranty?: string;
+  /** What the client said this package covers, when they wrote it out. */
+  notes?: string;
 }
 
 /** Strip the connectives a list picks up: "and Premium" → "Premium". */
@@ -37,32 +39,91 @@ const NOISE = new Set([
   "more than one of these", "both of these", "all of these",
 ]);
 
-function meaningful(s: string): boolean {
+/**
+ * NEVER pass this straight to Array.filter. `filter` supplies the index as the
+ * second argument, which lands in `max` — so element 0 gets a cap of zero and
+ * every list comes back empty. That is the second time an optional second
+ * parameter has been quietly filled in by a callback's index in this codebase;
+ * the first put a city in the wrong state.
+ *
+ * `max` differs by caller on purpose. A name pulled out from beside a price is
+ * structurally anchored, so it can afford to be long — one real add-on is
+ * "Wear and Tear Package (Door edge guards, Door cups, Door sills)", which a
+ * 60-character cap silently dropped. A name pulled out of a comma list has no
+ * such anchor, so length is the main thing separating a tier name from prose.
+ */
+function meaningful(s: string, max = 60): boolean {
   const t = s.trim().toLowerCase();
-  return t.length > 1 && t.length <= 60 && !NOISE.has(t) && /[a-z]/i.test(t);
+  return t.length > 1 && t.length <= max && !NOISE.has(t) && /[a-z]/i.test(t);
 }
 
 /**
- * "Preferred - $600 and Premium - $900" → two named prices.
+ * "Standard - $600 and Deluxe - $900" → named prices.
  *
- * Requires a separator between a name and a number for EVERY pair found, and
- * at least one pair. A sentence that merely contains a number does not match,
- * which is what keeps a coating answer of the shape "N year from <price>, M
- * year from <price>" out — there the "name" would be the warranty term, which
- * is exactly the mistake that published a three-dollar coating.
+ * ANCHORED ON THE CURRENCY SYMBOL, and each name is whatever text sits
+ * between the previous price and this one. That is the opposite of matching
+ * "<name><separator><price>" with a character class for the name, which was
+ * the first attempt: a class tight enough to avoid swallowing the previous
+ * price also excluded brackets and commas, so a real add-on line reading
+ * "Wear and Tear Package (Door edge guards, Door cups): $290" had its name
+ * truncated to the last fragment that happened to fit.
+ *
+ * Requiring the symbol is what keeps a coating answer of the shape "N year
+ * from <number>, M year from <number>" out — there the "name" would be the
+ * warranty term, and that is the mistake that published a three-dollar
+ * coating. A price nobody marked as money is not a price this will publish.
  */
 export function parseNamedPrices(text: string): ParsedTier[] | undefined {
+  const re = /[$£€]\s?[\d,]+(?:\.\d{2})?/g;
+  const hits = [...text.matchAll(re)];
+  if (hits.length === 0) return undefined;
+
   const out: ParsedTier[] = [];
-  const re = /([A-Za-z][A-Za-z0-9 &'/+-]{1,40}?)\s*[-–—:]\s*(\$\s?[\d,]+(?:\.\d{2})?)/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text))) {
-    const name = tidy(m[1]);
-    if (!meaningful(name)) continue;
-    out.push({ name, price: m[2].replace(/\s+/g, "") });
+  let from = 0;
+  for (const h of hits) {
+    const at = h.index ?? 0;
+    // The name is the run of text since the last price ended. Trailing
+    // separators and leading connectives come off; everything else — brackets,
+    // commas, ampersands — is part of what the client called it.
+    const name = tidy(text.slice(from, at).replace(/[\s:.\-–—]+$/, ""));
+    from = at + h[0].length;
+    if (!meaningful(name, 90)) continue;
+    out.push({ name, price: h[0].replace(/\s+/g, "") });
   }
   if (out.length === 0) return undefined;
-  // A repeated name means the shape was misread, not that a tier is listed
-  // twice.
+  const names = new Set(out.map((t) => t.name.toLowerCase()));
+  if (names.size !== out.length) return undefined;
+  return out;
+}
+
+/**
+ * "Premium Package: … Preferred Package: … Full Body Package: …" → named
+ * tiers, each keeping its own description.
+ *
+ * The one prose shape worth reading, because it is how every one of these
+ * shops writes out what their packages cover. The label has to END in a word
+ * that means "this is a package" — Package, Tier, Plan, Level, Option — which
+ * is what separates it from ordinary prose containing a colon. Two labels
+ * minimum: one is a sentence, not a list.
+ *
+ * The description goes to the tier's notes rather than being thrown away or
+ * mistaken for a price.
+ */
+export function parseLabelledPackages(text: string): ParsedTier[] | undefined {
+  const re = /([A-Z][A-Za-z0-9 &'/+-]{0,40}?\b(?:Package|Tier|Plan|Level|Option)s?)\s*:\s*/g;
+  const hits = [...text.matchAll(re)];
+  if (hits.length < 2) return undefined;
+
+  const out: ParsedTier[] = [];
+  hits.forEach((h, i) => {
+    const start = (h.index ?? 0) + h[0].length;
+    const end = i + 1 < hits.length ? hits[i + 1].index ?? text.length : text.length;
+    const name = tidy(h[1]);
+    const body = text.slice(start, end).trim().replace(/\s+/g, " ");
+    if (!meaningful(name, 90)) return;
+    out.push({ name, notes: body || undefined });
+  });
+  if (out.length < 2) return undefined;
   const names = new Set(out.map((t) => t.name.toLowerCase()));
   if (names.size !== out.length) return undefined;
   return out;
@@ -109,7 +170,7 @@ export function parseTierNames(text: string): string[] | undefined {
     .split(/\s*,\s*|\s+and\s+|\s*\/\s*/i)
     .map(tidy)
     .filter((p) => p.length > 0);
-  const names = parts.filter(meaningful);
+  const names = parts.filter((x) => meaningful(x));
   if (names.length < 2) return undefined;
   const seen = new Set(names.map((n) => n.toLowerCase()));
   if (seen.size !== names.length) return undefined;
@@ -128,7 +189,7 @@ export function parseProductLines(text: string): string[] | undefined {
   const t = text.trim();
   if (!t || t.length > 300) return undefined;
   const stripped = t.replace(/\([^)]*\)/g, "");
-  const parts = stripped.split(/\s*,\s*|\s+and\s+/i).map(tidy).filter(meaningful);
+  const parts = stripped.split(/\s*,\s*|\s+and\s+/i).map(tidy).filter((x) => meaningful(x));
   if (parts.length === 0) return undefined;
   const seen = new Set(parts.map((p) => p.toLowerCase()));
   if (seen.size !== parts.length) return undefined;
@@ -146,6 +207,8 @@ export function parseProductLines(text: string): string[] | undefined {
  */
 export function mergeTiers(sources: {
   prices?: ParsedTier[];
+  /** Tiers that came with their own description. */
+  described?: ParsedTier[];
   names?: string[];
   warranties?: ParsedTier[];
   /** One warranty covering the whole service, when no tier was named. */
@@ -155,6 +218,11 @@ export function mergeTiers(sources: {
   const key = (n: string) => n.trim().toLowerCase();
 
   for (const t of sources.prices ?? []) byKey.set(key(t.name), { ...t });
+  for (const t of sources.described ?? []) {
+    const hit = byKey.get(key(t.name));
+    if (hit) hit.notes = hit.notes ?? t.notes;
+    else byKey.set(key(t.name), { ...t });
+  }
   for (const n of sources.names ?? []) if (!byKey.has(key(n))) byKey.set(key(n), { name: n });
 
   const unmatched: ParsedTier[] = [];

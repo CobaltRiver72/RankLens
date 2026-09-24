@@ -167,6 +167,66 @@ const OWNER_NAME: CarryTarget = {
   },
 };
 
+const BIRTH_DATE: CarryTarget = {
+  path: "owner.birthDate",
+  label: "Owner ▸ Date of birth (private note)",
+  plan(a) {
+    const d = readIsoDate(a);
+    return d ? { ok: true, shown: d } : { ok: false, because: "needs a date like 1984-02-11" };
+  },
+  async apply(projectId, a) {
+    const d = readIsoDate(a);
+    if (!d) return false;
+    await patchOwner(projectId, { birthDate: d });
+    return true;
+  },
+};
+
+const EDUCATION: CarryTarget = {
+  path: "owner.education",
+  label: "Owner ▸ Education (private note)",
+  plan(a) {
+    const t = a.trim();
+    return t && !saysNothing(t) && t.length <= 160
+      ? { ok: true, shown: t }
+      : { ok: false, because: "nothing to record" };
+  },
+  async apply(projectId, a) {
+    if (!a.trim()) return false;
+    await patchOwner(projectId, { education: a.trim() });
+    return true;
+  },
+};
+
+/**
+ * The owner's photo — but only when the answer is actually a web address.
+ *
+ * The intake form collects a FILE and the answer that reaches here is the
+ * filename it was saved under. A filename is not a URL and there is no way to
+ * turn one into the other without knowing where it ended up, so this refuses
+ * and says where to paste the real address. It exists so the answer stops
+ * being reported as "no field in the record holds this", which was simply
+ * untrue — the field is right there on the Owner tab.
+ */
+const PHOTO: CarryTarget = {
+  path: "owner.imageUrl",
+  label: "Owner ▸ Photo URL",
+  plan(a) {
+    const t = a.trim();
+    if (/^https?:\/\/\S+$/i.test(t)) return { ok: true, shown: t };
+    return {
+      ok: false,
+      because: "a filename, not a web address — upload it and paste the https:// link into Owner ▸ Photo URL",
+    };
+  },
+  async apply(projectId, a) {
+    const t = a.trim();
+    if (!/^https?:\/\/\S+$/i.test(t)) return false;
+    await patchOwner(projectId, { imageUrl: t });
+    return true;
+  },
+};
+
 const TURNAROUND: CarryTarget = {
   path: "service.turnaround",
   label: "Services ▸ Turnaround",
@@ -214,6 +274,9 @@ export function targetFor(fieldId: string): CarryTarget | undefined {
   if (f === "founded" || f === "foundingdate" || f === "foundeddate") return FOUNDED;
   if (f === "employees" || f === "numberofemployees" || f === "staff" || f === "headcount") return EMPLOYEES;
   if (f === "gender") return GENDER;
+  if (f === "dob" || f === "dateofbirth" || f === "birthdate") return BIRTH_DATE;
+  if (f === "education") return EDUCATION;
+  if (f === "photo" || f === "headshot" || f === "ownerphoto") return PHOTO;
   if (f === "fullname" || f === "ownername") return OWNER_NAME;
   if (f.endsWith("turnaround")) return TURNAROUND;
   return undefined;

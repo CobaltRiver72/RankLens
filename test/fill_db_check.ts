@@ -109,13 +109,34 @@ async function main(): Promise<void> {
   assert((ppf.brands ?? []).join() === "XPEL", "a catalogue brand attached without being re-added");
   assert(ppf.notes?.startsWith("Every job"), "service notes landed");
 
-  console.log("\nwhat it refuses to guess at comes back as a list");
+  console.log("\nthe answers that used to be left behind now land");
+  assert(proj.owner?.birthDate === "1984-02-11", "date of birth recorded (never published)");
+  assert(proj.owner?.education?.startsWith("Associates"), "education recorded (never published)");
+  assert(
+    ppf.tiers?.some((t) => t.name === "Premium Package" && (t.notes ?? "").includes("hood")),
+    `PPF packages written as prose became tiers with their descriptions (got ${JSON.stringify(ppf.tiers?.map((t) => t.name))})`,
+  );
+  assert(ppf.tiers?.every((t) => t.warranty === "10 Year Warranty"), "and the single PPF warranty attached to each");
+  assert(
+    ppf.tiers?.some((t) => t.name === "Headlight Pair" && t.price === "$200"),
+    "priced add-ons became rows of their own",
+  );
+  assert(
+    ppf.tiers?.some((t) => t.name.startsWith("Rocker Panels") && t.price === "$600"),
+    "including the second add-on",
+  );
+
+  console.log("\nwhat it still refuses to guess at comes back with a usable reason");
   const why = new Map(plan.leftForYou.map((l) => [l.fieldId, l.why]));
-  for (const f of ["ppfPackages", "ppfAddonPricing", "dob", "education", "photo"]) {
-    assert(why.has(f), `${f} is handed back rather than forced into a field`);
-  }
-  assert(!why.has("coatPricing"), "but a pricing answer it CAN read is not in the list");
-  assert(plan.emptyAnswers >= 3, `answers that say nothing are counted, not listed (got ${plan.emptyAnswers})`);
+  assert(why.has("photo"), "the photo answer is handed back");
+  assert((why.get("photo") ?? "").includes("Photo URL"), "and says where to paste the real address");
+  assert(why.has("tintFilmLine"), "an unresolved multiple-choice answer is handed back");
+  assert((why.get("tintFilmLine") ?? "").includes("asking them again"), "and says the client never actually answered");
+  assert(!why.has("coatPricing"), "a pricing answer it CAN read is not in the list");
+  assert(!why.has("ppfPackages"), "nor are the prose packages any more");
+  assert(!why.has("ppfAddonPricing"), "nor the priced add-ons");
+  assert(!why.has("dob") && !why.has("education"), "nor the two that now have fields");
+  assert(plan.emptyAnswers >= 2, `answers that say nothing are counted, not listed (got ${plan.emptyAnswers})`);
 
   console.log("\nre-running changes nothing, and it never overwrites");
   const before = JSON.stringify(await db.servicePage.where("projectId").equals("p1").toArray());

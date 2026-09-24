@@ -5,7 +5,7 @@
 // every case below is either a shape that must parse exactly or a shape that
 // must be REFUSED. Refusing is the safe answer and there is no middle tier
 // where it tries its best. The strings are invented but keep the real shapes.
-import { parseNamedPrices, parseNamedWarranties, parseTierNames, parseProductLines, mergeTiers } from "@/lib/client/fillParse";
+import { parseNamedPrices, parseNamedWarranties, parseTierNames, parseProductLines, parseLabelledPackages, mergeTiers } from "@/lib/client/fillParse";
 
 let failures = 0;
 function assert(cond: boolean, msg: string): void {
@@ -34,6 +34,29 @@ for (const s of [
 ]) {
   assert(parseNamedPrices(s) === undefined, `'${s}' yields no tiers`);
 }
+assert(parseNamedPrices("Standard - 600 and Deluxe - 900") === undefined, "numbers nobody marked as money are not prices");
+
+console.log("an add-on line keeps the whole name, brackets and all");
+{
+  const r = parseNamedPrices("Headlight Pair: $200 Rocker Panels: $600 Wear and Tear Package (Door edge guards, Door cups, Door sills): $290");
+  assert(names(r) === "Headlight Pair|Rocker Panels|Wear and Tear Package (Door edge guards, Door cups, Door sills)",
+    `three add-ons with their full names (got ${names(r)})`);
+  assert(r?.[2].price === "$290", "and the last price");
+}
+{
+  const r = parseNamedPrices("Two Front Windows — $120, Full Vehicle — $350");
+  assert(names(r) === "Two Front Windows|Full Vehicle", "em-dash separator");
+}
+
+console.log("packages written out as prose");
+{
+  const r = parseLabelledPackages("Premium Package: This package includes a full front covering the hood, fenders and bumper. Preferred Package: This package offers a partial front only. Full Body Package: This package covers all painted surfaces.");
+  assert(names(r) === "Premium Package|Preferred Package|Full Body Package", `three packages named (got ${names(r)})`);
+  assert((r?.[0].notes ?? "").startsWith("This package includes"), "each keeps its own description");
+  assert((r?.[2].notes ?? "").includes("all painted surfaces"), "including the last one");
+}
+assert(parseLabelledPackages("Premium Package: covers the hood.") === undefined, "one label is a sentence, not a list");
+assert(parseLabelledPackages("We offer a few things: tint, ppf and coating.") === undefined, "an ordinary colon is not a package label");
 
 console.log("named warranties");
 {
@@ -74,6 +97,16 @@ console.log("merging what several answers say");
   assert(m.tiers.length === 2, "two tiers, not four — the same tier from two answers is one row");
   assert(m.tiers[0].price === "$600" && m.tiers[0].warranty?.startsWith("4"), "price and warranty land on the same tier");
   assert(m.unmatchedWarranties.length === 0, "nothing left over");
+}
+{
+  // The real PPF shape: packages described in prose, one warranty for all.
+  const m = mergeTiers({
+    described: parseLabelledPackages("Premium Package: full front. Preferred Package: partial front. Full Body Package: everything."),
+    flatWarranty: "10 Year Warranty",
+  });
+  assert(m.tiers.length === 3, "three packages became three tiers");
+  assert(m.tiers.every((t) => t.warranty === "10 Year Warranty"), "and the single warranty covers each");
+  assert((m.tiers[0].notes ?? "").length > 0, "descriptions survive the merge");
 }
 {
   const m = mergeTiers({ names: ["Full Vehicle", "Two Doors"], flatWarranty: "Lifetime warranty" });

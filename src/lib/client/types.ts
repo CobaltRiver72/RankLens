@@ -176,4 +176,19 @@ export interface OwnerIdentity {
    * a third party.
    */
   gender?: string;
+  /**
+   * Date of birth, as the intake form collected it. RECORDED, NEVER PUBLISHED,
+   * for the same reason as gender and more so: a named person's date of birth
+   * in public JSON-LD is an identity-theft ingredient, and no search result is
+   * improved by it. It lives here so the answer has somewhere to be rather
+   * than being the one thing an import cannot file.
+   */
+  birthDate?: string;
+  /**
+   * "Associates in Business" — what the intake form asked for.
+   * Recorded, and published by nothing: schema.org's credential types want an
+   * awarding institution, and the answer names a qualification rather than a
+   * school. Useful when writing an about page, which is what it is for.
+   */
+  education?: string;
 }
