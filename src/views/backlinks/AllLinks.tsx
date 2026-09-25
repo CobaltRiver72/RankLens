@@ -93,6 +93,17 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
   const [error, setError] = React.useState("");
   const [settingsOpen, setSettingsOpen] = React.useState(false);
 
+  // Pages in the list now that the estimate on screen never looked at: an
+  // import finished while the confirm panel was open. The run checks only what
+  // was estimated, so these wait for a re-estimate — said, not silently left.
+  const arrivedSinceEstimate = React.useMemo(() => {
+    if (!estimate) return 0;
+    const seen = new Set(estimate.consideredKeys);
+    let n = 0;
+    for (const k of new Set(entities.map((e) => e.sourceUrlKey))) if (k && !seen.has(k)) n += 1;
+    return n;
+  }, [estimate, entities]);
+
   const busy = phase === "checking" || phase === "running";
 
   // Nothing to verify and nothing to report — render nothing.
@@ -181,7 +192,9 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
           setPct(p);
           setMsg(m);
         },
-        { force },
+        // Exactly the pages the confirmed estimate counted, never the list as
+        // it is now — which an import may have grown since.
+        { force, only: estimate ? new Set(estimate.pageKeys) : undefined },
       );
       setResult(res);
       setPhase("done");
@@ -239,7 +252,7 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
               <Button variant="ghost" size="sm" onClick={() => setPhase("idle")}>
                 Cancel
               </Button>
-              <Button size="sm" onClick={onRun} disabled={estimate.toCheck === 0}>
+              <Button size="sm" onClick={onRun} disabled={estimate.toCheck === 0 || !!estimate.running}>
                 <ShieldCheck className="h-4 w-4" /> Run check
               </Button>
             </div>
@@ -253,6 +266,21 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
             />
             Re-check pages that were already verified (paid again — results are otherwise cached for 30 days)
           </label>
+          {estimate.running && (
+            <p className="text-xs text-amber-700">
+              An indexation check is already running for this client (here or in another tab). It keeps going in the
+              background and its results appear when it finishes — running another now would pay for the same pages twice.
+            </p>
+          )}
+          {arrivedSinceEstimate > 0 && (
+            <p className="text-xs text-amber-700">
+              {arrivedSinceEstimate} page{arrivedSinceEstimate === 1 ? "" : "s"} arrived after this estimate (an import
+              finished) and {arrivedSinceEstimate === 1 ? "isn't" : "aren't"} included — Run checks only what is shown above.{" "}
+              <button className="font-medium underline underline-offset-2" onClick={() => void onToggleForce(force)}>
+                Re-estimate
+              </button>
+            </p>
+          )}
         </div>
       )}
 

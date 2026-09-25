@@ -25,10 +25,14 @@ import { buildDomainColumns } from "./columns";
 import { DetailSheet } from "./DetailSheet";
 import { VerifySettings } from "./VerifySettings";
 import {
+  activeTrafficRuns,
   checkDomainRatingFree,
   estimateDomainTraffic,
+  hostOfDomain,
   runDomainTraffic,
   stopDomainMetricsJobs,
+  subscribeTrafficRuns,
+  trafficRunsVersion,
   type DomainMetricsRunResult,
   type TrafficEstimate,
 } from "@/lib/backlinks/domainMetrics";
@@ -110,7 +114,24 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
     [],
   );
 
-  if (domains.length === 0) return null;
+  // A paid check this bar did not start — one begun before another Backlinks
+  // tab was opened — keeps its progress line and its Stop button here. Read
+  // fresh each render; the subscription is what triggers the render.
+  React.useSyncExternalStore(subscribeTrafficRuns, trafficRunsVersion);
+  const background = activeTrafficRuns(projectId)[0] ?? null;
+
+  // Domains in the list now that the estimate on screen never looked at: an
+  // import finished while the confirm panel was open. The run only buys what
+  // was estimated, so these wait for a re-estimate — said, not silently left.
+  const arrivedSinceEstimate = React.useMemo(() => {
+    if (!estimate) return 0;
+    const seen = new Set(estimate.consideredHosts);
+    let n = 0;
+    for (const h of new Set(domains.map(hostOfDomain))) if (h && !seen.has(h)) n += 1;
+    return n;
+  }, [estimate, domains]);
+
+  if (domains.length === 0 && !background) return null;
 
   async function onCheckDr() {
     setDrBusy(true);
@@ -162,7 +183,9 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
           setPct(p);
           setMsg(m);
         },
-        optsFor(mode),
+        // Exactly the domains the confirmed estimate counted, never the list
+        // as it is now — which an import may have grown since.
+        { ...optsFor(mode), only: estimate ? new Set(estimate.hosts) : undefined },
       );
       setTrafficResult(res);
       setTrafficPhase("done");
@@ -185,7 +208,7 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
             {drBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Gauge className="h-4 w-4" />}
             {drBusy ? "Checking DR…" : "Check DR (free)"}
           </Button>
-          {(trafficPhase === "idle" || trafficPhase === "estimating") && (
+          {(trafficPhase === "idle" || trafficPhase === "estimating") && !background && (
             <Button variant="outline" size="sm" onClick={() => void onStartTraffic()} disabled={trafficBusy}>
               {trafficPhase === "estimating" ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -261,7 +284,35 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
               </Button>
             </div>
           </div>
+          {arrivedSinceEstimate > 0 && (
+            <p className="text-xs text-amber-700">
+              {arrivedSinceEstimate} domain{arrivedSinceEstimate === 1 ? "" : "s"} arrived after this estimate (an import
+              finished) and {arrivedSinceEstimate === 1 ? "isn't" : "aren't"} included — Run checks only what is shown above.{" "}
+              <button className="font-medium underline underline-offset-2" onClick={() => void reEstimate(mode)}>
+                Re-estimate
+              </button>
+            </p>
+          )}
           <JobNotices inFlight={estimate.inFlight} notices={estimate.notices} />
+        </div>
+      )}
+
+      {/* A check started before this tab was left and re-opened: still
+          running, still billing, and still stoppable from here. */}
+      {background && trafficPhase !== "running" && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+            <span className="min-w-0 truncate">
+              {background.stopping ? "Stopping — keeping what was already checked…" : background.msg || "Checking traffic…"}
+            </span>
+            <div className="flex shrink-0 items-center gap-2">
+              <span>{background.pct}%</span>
+              <Button variant="ghost" size="sm" disabled={background.stopping} onClick={() => stopDomainMetricsJobs("traffic")}>
+                Stop
+              </Button>
+            </div>
+          </div>
+          <Progress value={background.pct} />
         </div>
       )}
 
@@ -280,7 +331,8 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
                 disabled={stopping}
                 onClick={() => {
                   setStopping(true);
-                  stopDomainMetricsJobs();
+                  // Traffic only: a free DR check running beside it carries on.
+                  stopDomainMetricsJobs("traffic");
                 }}
               >
                 Stop
@@ -300,6 +352,8 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
             {trafficResult.vendorsSynced > 0 &&
               ` ${trafficResult.vendorsSynced} marketplace vendor${trafficResult.vendorsSynced === 1 ? "" : "s"} updated from the same check.`}
             {stopping && " Stopped early — the rest were not bought."}
+            {!!trafficResult.notConfirmed &&
+              ` ${trafficResult.notConfirmed} domain${trafficResult.notConfirmed === 1 ? "" : "s"} arrived after the estimate and ${trafficResult.notConfirmed === 1 ? "was" : "were"} not bought — run the check again to add ${trafficResult.notConfirmed === 1 ? "it" : "them"}.`}
           </span>
           <Button variant="ghost" size="sm" onClick={() => setTrafficPhase("idle")}>
             Done

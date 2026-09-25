@@ -125,6 +125,12 @@ export interface DomainMetricsRunResult {
   inFlight?: number;
   /** Plain-language reports about earlier interrupted jobs — e.g. one the companion no longer has. */
   notices?: string[];
+  /**
+   * Hosts that needed a check but were not bought because they were not in the
+   * estimate the operator confirmed — they arrived after it (an import finished
+   * while the confirm panel was open). A run never spends past what was agreed.
+   */
+  notConfirmed?: number;
 }
 
 export function requireApiKey(): string {
@@ -409,15 +415,65 @@ export async function reconcilePendingDomainJobs(kind?: MetricKind): Promise<Pen
 
 // --- stop, and the close-tab guard -------------------------------------------
 
-let stopRequested = false;
+/**
+ * Stop is a generation per kind, not one boolean. A run stops when its kind's
+ * generation moves after the run began. The old flag was cleared by the NEXT
+ * run's start, so pressing Stop and then starting any check — the free DR one
+ * included — before the paid job's next poll (up to ~2 s) silently cancelled
+ * the Stop, and the traffic job went on billing.
+ */
+const stopGen: Record<MetricKind, number> = { "dr-free": 0, traffic: 0 };
 
 /**
- * Stop every paid domain-metrics job this tab is polling, after its next
- * snapshot: the companion is told to abort (no further Ahrefs calls), and
- * everything already returned is kept. For a Stop button on a sweep.
+ * Stop the domain-metrics jobs this tab is polling (of one kind, or all), after
+ * their next snapshot: the companion is told to abort (no further Ahrefs
+ * calls), and everything already returned is kept. For a Stop button on a
+ * sweep. A check started after the Stop is not affected.
  */
-export function stopDomainMetricsJobs(): void {
-  stopRequested = true;
+export function stopDomainMetricsJobs(kind?: MetricKind): void {
+  for (const k of Object.keys(stopGen) as MetricKind[]) if (!kind || k === kind) stopGen[k] += 1;
+  for (const run of activeTraffic.values()) if (!kind || kind === "traffic") run.stopping = true;
+  notifyTraffic();
+}
+
+// --- the traffic run a remounted view can re-attach to -----------------------
+
+/** A paid traffic check in progress in this tab. */
+export interface ActiveTrafficRun {
+  projectId: string;
+  pct: number;
+  msg: string;
+  stopping: boolean;
+}
+
+/**
+ * The Domains tab unmounts when another Backlinks tab is opened, and the check
+ * it started carries on without it — banking results, excluded from any new
+ * check — but its progress and its Stop button went with the component. Kept
+ * here, module-level, so the tab can show both again when it comes back.
+ */
+const activeTraffic = new Map<symbol, ActiveTrafficRun>();
+const trafficListeners = new Set<() => void>();
+let trafficVersion = 0;
+function notifyTraffic(): void {
+  trafficVersion += 1;
+  for (const l of trafficListeners) l();
+}
+
+/** The paid traffic checks running in this tab for a project, oldest first. */
+export function activeTrafficRuns(projectId: string): ActiveTrafficRun[] {
+  return [...activeTraffic.values()].filter((r) => r.projectId === projectId);
+}
+
+/** Subscribe to changes in activeTrafficRuns(); returns the unsubscribe. */
+export function subscribeTrafficRuns(listener: () => void): () => void {
+  trafficListeners.add(listener);
+  return () => void trafficListeners.delete(listener);
+}
+
+/** Changes whenever a run starts, progresses or ends — for useSyncExternalStore. */
+export function trafficRunsVersion(): number {
+  return trafficVersion;
 }
 
 let unloadHolds = 0;
@@ -476,6 +532,11 @@ interface MetricCandidate {
  * rows that resolve to the same host would otherwise be sent — and billed —
  * twice in a single sweep for one number.
  */
+/** The exact host a DomainEntity is checked, billed and cached under. */
+export function hostOfDomain(d: Pick<DomainEntity, "displayHost" | "domainKey">): string {
+  return metricsHost(d.displayHost || d.domainKey);
+}
+
 async function candidates(
   domains: readonly DomainEntity[],
   kind: MetricKind,
@@ -493,7 +554,7 @@ async function candidates(
     // displayHost is the exact host ("money.mymotherlode.com"); domainKey is the
     // registrable roll-up. The host is what Ahrefs was asked about and what the
     // answer is about, so it is what the cache is keyed on.
-    const host = metricsHost(d.displayHost || d.domainKey);
+    const host = hostOfDomain(d);
     if (!host) continue;
     if (!wanted.has(host)) wanted.set(host, { id: host, domain: host, domainKey: d.domainKey, host });
     if (kind === "traffic" ? d.domainTraffic != null : d.bestDomainRating != null) imported.set(host, true);
@@ -599,11 +660,12 @@ export async function checkDomainRatingFree(
   opts: { force?: boolean; skipImported?: boolean } = {},
 ): Promise<DomainMetricsRunResult> {
   const apiKey = requireApiKey();
+  const gen = stopGen["dr-free"];
   const { items, reused, inFlight, notices } = await candidates(domains, "dr-free", !!opts.force, !!opts.skipImported);
   const unitsSaved = reused * unitsFor("dr-free");
   if (items.length === 0) return { checked: 0, errors: 0, reused, unitsSaved, vendorsSynced: 0, inFlight, notices };
+  if (stopGen["dr-free"] !== gen) throw new PartialJobError("Stopped before anything was checked.", [], items.length);
 
-  stopRequested = false;
   onProgress?.(1, `Checking Domain Rating for ${items.length} domain(s)…`);
   const { jobId } = await companionPost<{ jobId: string }>("/v1/jobs", {
     kind: "domain-dr-free",
@@ -620,6 +682,7 @@ export async function checkDomainRatingFree(
     new Map(items.map((i) => [i.id, i])),
     onProgress,
     "Checking DR",
+    gen,
   );
   return { ...written, reused, unitsSaved, inFlight, notices };
 }
@@ -643,6 +706,14 @@ export interface TrafficEstimate {
   inFlight?: number;
   /** Plain-language reports about earlier interrupted jobs. */
   notices?: string[];
+  /**
+   * The exact hosts `toCheck` counted. Passed back to runDomainTraffic() as
+   * `only`, so the run buys these and nothing else — whatever the list has
+   * become by the time Run is pressed.
+   */
+  hosts: string[];
+  /** Every host this estimate looked at, bought or not — how a view tells what arrived after it. */
+  consideredHosts: string[];
 }
 
 /** PAID — estimate before running (10 units/domain, drawn from the shared monthly pool). */
@@ -668,6 +739,8 @@ export async function estimateDomainTraffic(
     unitsSaved: reused * UNITS_PER_TRAFFIC_CALL,
     inFlight,
     notices,
+    hosts: items.map((c) => c.host),
+    consideredHosts: [...new Set(domains.map(hostOfDomain).filter(Boolean))],
   };
 }
 
@@ -694,6 +767,8 @@ async function pollAndBank(
   byId: ReadonlyMap<string, MetricCandidate>,
   onProgress: ProgressFn | undefined,
   label: string,
+  /** stopGen[kind] when the run began: a Stop after that ends this job. */
+  gen: number,
 ): Promise<{ checked: number; errors: number; firstError?: string; vendorsSynced: number }> {
   const totals: { checked: number; errors: number; firstError?: string; vendorsSynced: number } = {
     checked: 0,
@@ -717,7 +792,7 @@ async function pollAndBank(
   try {
     const status = await pollDomainJob<DomainJobResult>(jobId, onProgress, label, {
       onSnapshot: (s) => bank(s.results ?? []),
-      shouldStop: () => stopRequested,
+      shouldStop: () => stopGen[kind] !== gen,
     });
     await bank(status.results ?? []);
     finished = true;
@@ -748,32 +823,66 @@ export async function runDomainTraffic(
   projectId: string,
   domains: DomainEntity[],
   onProgress?: ProgressFn,
-  opts: { force?: boolean; skipImported?: boolean } = {},
+  opts: {
+    force?: boolean;
+    skipImported?: boolean;
+    /**
+     * The hosts the operator confirmed (TrafficEstimate.hosts). Nothing outside
+     * them is bought. The list a view holds can grow between the estimate and
+     * the click — an import that finishes while the confirm panel is open adds
+     * its domains — and the run used to buy the grown list at the confirmed
+     * price's back: "10 domains · 100 units" approved, 200 domains billed.
+     */
+    only?: ReadonlySet<string>;
+  } = {},
 ): Promise<DomainMetricsRunResult> {
   const apiKey = requireApiKey();
-  const { items, reused, inFlight, notices } = await candidates(domains, "traffic", !!opts.force, !!opts.skipImported);
-  const unitsSaved = reused * unitsFor("traffic");
-  if (items.length === 0) return { checked: 0, errors: 0, reused, unitsSaved, vendorsSynced: 0, inFlight, notices };
+  const gen = stopGen.traffic;
+  const token = Symbol("traffic-run");
+  const run: ActiveTrafficRun = { projectId, pct: 0, msg: "Preparing…", stopping: false };
+  activeTraffic.set(token, run);
+  notifyTraffic();
+  const progress: ProgressFn = (pct, msg) => {
+    run.pct = pct;
+    run.msg = msg;
+    notifyTraffic();
+    onProgress?.(pct, msg);
+  };
+  try {
+    const found = await candidates(domains, "traffic", !!opts.force, !!opts.skipImported);
+    const { reused, inFlight, notices } = found;
+    const items = opts.only ? found.items.filter((c) => opts.only!.has(c.host)) : found.items;
+    const notConfirmed = found.items.length - items.length;
+    const unitsSaved = reused * unitsFor("traffic");
+    if (items.length === 0) {
+      return { checked: 0, errors: 0, reused, unitsSaved, vendorsSynced: 0, inFlight, notices, notConfirmed };
+    }
+    // Stopped while the candidates were being worked out: nothing is bought.
+    if (stopGen.traffic !== gen) throw new PartialJobError("Stopped before anything was bought.", [], items.length);
 
-  stopRequested = false;
-  onProgress?.(1, `Checking traffic for ${items.length} domain(s)…`);
-  const { jobId } = await companionPost<{ jobId: string }>("/v1/jobs", {
-    kind: "domain-traffic",
-    items: items.map(({ id, domain }): DomainJobItem => ({ id, domain })),
-    provider: { name: "ahrefs", apiKey },
-  });
-  // Recorded the moment the companion has the job: from here on it is billing,
-  // and this record is the only way back to its results if this tab goes away.
-  addPendingJob({ jobId, kind: "traffic", projectId, startedAt: Date.now(), items });
-  const written = await pollAndBank(
-    jobId,
-    projectId,
-    "traffic",
-    new Map(items.map((i) => [i.id, i])),
-    onProgress,
-    "Checking traffic",
-  );
-  return { ...written, reused, unitsSaved, inFlight, notices };
+    progress(1, `Checking traffic for ${items.length} domain(s)…`);
+    const { jobId } = await companionPost<{ jobId: string }>("/v1/jobs", {
+      kind: "domain-traffic",
+      items: items.map(({ id, domain }): DomainJobItem => ({ id, domain })),
+      provider: { name: "ahrefs", apiKey },
+    });
+    // Recorded the moment the companion has the job: from here on it is billing,
+    // and this record is the only way back to its results if this tab goes away.
+    addPendingJob({ jobId, kind: "traffic", projectId, startedAt: Date.now(), items });
+    const written = await pollAndBank(
+      jobId,
+      projectId,
+      "traffic",
+      new Map(items.map((i) => [i.id, i])),
+      progress,
+      "Checking traffic",
+      gen,
+    );
+    return { ...written, reused, unitsSaved, inFlight, notices, notConfirmed };
+  } finally {
+    activeTraffic.delete(token);
+    notifyTraffic();
+  }
 }
 
 /**

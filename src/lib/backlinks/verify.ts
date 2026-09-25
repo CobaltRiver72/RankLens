@@ -252,11 +252,75 @@ export interface VerifyEstimate {
   toCheck: number;
   cachedFresh: number;
   estUsd: number;
+  /**
+   * The exact pages `toCheck` counted. Passed back to verifyLinks() as `only`,
+   * so the run checks these and nothing else — whatever the list has become by
+   * the time Run is pressed.
+   */
+  pageKeys: string[];
+  /** Every page this estimate looked at, checked or not — how a view tells what arrived after it. */
+  consideredKeys: string[];
+  /** A paid index check is already running for this client (this tab or another): a second one would buy the same pages. */
+  running?: boolean;
 }
 
 export interface VerifyRunOptions {
   /** Re-check pages even if a successful check is still fresh (paid again). */
   force?: boolean;
+  /**
+   * The pages the operator confirmed (VerifyEstimate.pageKeys). Nothing outside
+   * them is checked. An import finishing while the confirm panel is open grows
+   * the list the view passes in, and the run used to bill the grown list
+   * against the smaller estimate that was approved.
+   */
+  only?: ReadonlySet<string>;
+}
+
+// --- one paid index check per client at a time --------------------------------
+
+/**
+ * Paid index checks are exclusive per client, per BROWSER.
+ *
+ * Their results are written when the job ends, so until then nothing marks the
+ * pages as checked: a second run — the same bar after leaving All Links and
+ * coming back mid-run (the view unmounts; the job carries on), the detail sheet,
+ * or another tab — found every one of them still unchecked and paid DataForSEO
+ * for all of them again. A Web Lock is released the instant its tab dies, so a
+ * crashed tab never blocks the next run.
+ */
+const indexRunsHere = new Set<string>();
+const indexLockName = (projectId: string) => `ranklens:verify-index:${projectId}`;
+const INDEX_RUNNING =
+  "An indexation check is already running for this client (in this tab or another). It keeps going in the background and its results appear when it finishes — starting another would pay for the same pages twice.";
+
+async function exclusiveIndexCheck<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
+  if (indexRunsHere.has(projectId)) throw new Error(INDEX_RUNNING);
+  // Claimed before the first await, so a double click cannot start two.
+  indexRunsHere.add(projectId);
+  try {
+    const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+    if (locks?.request) {
+      return await locks.request(indexLockName(projectId), { ifAvailable: true }, async (lock) => {
+        if (!lock) throw new Error(INDEX_RUNNING);
+        return fn();
+      });
+    }
+    return await fn();
+  } finally {
+    indexRunsHere.delete(projectId);
+  }
+}
+
+/** Is a paid index check running for this client — here, or in another tab of this browser? */
+export async function isIndexCheckRunning(projectId: string): Promise<boolean> {
+  if (indexRunsHere.has(projectId)) return true;
+  try {
+    const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+    const state = locks?.query ? await locks.query() : undefined;
+    return !!state?.held?.some((l) => l.name === indexLockName(projectId));
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -281,10 +345,24 @@ export async function estimateVerify(
     const at = latest.get(page.id);
     if (at !== undefined && now - at < ttl) cachedFresh += 1;
   }
-  const toCheck = opts.force ? pages.length : pages.length - cachedFresh;
+  const counted = opts.force
+    ? pages
+    : pages.filter((p) => {
+        const at = latest.get(p.id);
+        return at === undefined || now - at >= ttl;
+      });
+  const toCheck = counted.length;
   const estUsd = kind === "index" ? toCheck * indexQueryCost() : 0;
 
-  return { uniquePages: pages.length, toCheck, cachedFresh: opts.force ? 0 : cachedFresh, estUsd };
+  return {
+    uniquePages: pages.length,
+    toCheck,
+    cachedFresh: opts.force ? 0 : cachedFresh,
+    estUsd,
+    pageKeys: counted.map((p) => p.id),
+    consideredKeys: pages.map((p) => p.id),
+    running: kind === "index" ? await isIndexCheckRunning(projectId) : false,
+  };
 }
 
 // --- Verify -----------------------------------------------------------------
@@ -483,11 +561,26 @@ async function runJob(
   onProgress?: ProgressFn,
   opts: VerifyRunOptions = {},
 ): Promise<{ rows: VerificationResult[]; checked: number; errors: number; firstError?: string; interrupted?: string }> {
+  // Paid: exclusive, and the "still unchecked" filter runs INSIDE the lock — a
+  // run that read the list before the previous one wrote its results would
+  // otherwise re-buy them the moment the lock came free.
+  if (kind === "index") return exclusiveIndexCheck(projectId, () => runJobInner(projectId, entities, kind, onProgress, opts));
+  return runJobInner(projectId, entities, kind, onProgress, opts);
+}
+
+async function runJobInner(
+  projectId: string,
+  entities: LinkEntity[],
+  kind: "index" | "live",
+  onProgress?: ProgressFn,
+  opts: VerifyRunOptions = {},
+): Promise<{ rows: VerificationResult[]; checked: number; errors: number; firstError?: string; interrupted?: string }> {
   const { verKind, ttl } = kindMeta(kind);
   const latest = await latestCheckedAt(projectId, verKind);
   const now = Date.now();
 
   const pages = uniquePages(entities).filter((p) => {
+    if (opts.only && !opts.only.has(p.id)) return false; // not in the estimate that was confirmed
     if (opts.force) return true; // user explicitly asked to re-check
     const at = latest.get(p.id);
     return at === undefined || now - at >= ttl;
@@ -638,8 +731,15 @@ export async function collectPaidResults(
   // The provider echoes the page URL it was asked about; map it back to the
   // subjectKey the rest of the app uses. Pages were submitted as
   // `displayUrl || sourceUrlKey`, so index both.
+  //
+  // Against EVERY page of this client, not only the list the caller shows.
+  // Collected results leave DataForSEO's ready queue for good, and the bar's
+  // list is "crawler-only, not yet checked": a page an import has moved since
+  // (a GSC export now confirms it, say) was paid for, then dropped here as
+  // "another project's" and could never be collected again.
+  const allEntities = await db.linkEntity.where("projectId").equals(projectId).toArray();
   const bySubmitted = new Map<string, string>();
-  for (const p of uniquePages(entities)) {
+  for (const p of uniquePages([...entities, ...allEntities])) {
     bySubmitted.set(p.pageUrl, p.id);
     bySubmitted.set(p.id, p.id);
   }
