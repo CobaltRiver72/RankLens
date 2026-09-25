@@ -173,8 +173,19 @@ export function TrackedSerpPanel({ projectId, projectDomain, identity }: { proje
                 </td>
                 <td className="px-2 py-1.5 text-xs">{r.device}</td>
                 <td className="px-2 py-1.5 text-xs">{r.last ? new Date(r.last.checkedAt).toLocaleDateString() : <span className="font-medium text-amber-700">never checked</span>}</td>
-                <td className="px-2 py-1.5 text-right tabular-nums">{r.last ? (r.match?.organicPosition ?? "—") : ""}</td>
-                <td className="px-2 py-1.5 text-right tabular-nums">{r.last ? (r.match?.localPackPosition ?? "—") : ""}</td>
+                <td className="px-2 py-1.5 text-right tabular-nums" title={r.last && r.match?.organicPosition == null ? "Not in the organic results checked" : undefined}>
+                  {r.last ? (r.match?.organicPosition != null ? `#${r.match.organicPosition}` : "—") : ""}
+                </td>
+                <td className="px-2 py-1.5 text-right text-xs">
+                  {/* Same wording as the history table below, so one check never reads two ways. */}
+                  {r.last
+                    ? r.match?.localPackPosition != null
+                      ? `#${r.match.localPackPosition}`
+                      : r.last.items.some((it) => it.type === "local_pack")
+                        ? "Shown (not you)"
+                        : "No pack"
+                    : ""}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -183,7 +194,7 @@ export function TrackedSerpPanel({ projectId, projectDomain, identity }: { proje
       <div className="flex flex-wrap items-center gap-3">
         {!plan && !running && (
           <Button onClick={() => void estimate()} disabled={selected.size === 0}>
-            <Search className="h-4 w-4" /> Check {selected.size} selected
+            <Search className="h-4 w-4" /> {selected.size ? `Check ${selected.size} selected` : "Select keywords to check"}
           </Button>
         )}
         <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
