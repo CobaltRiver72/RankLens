@@ -1,5 +1,5 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { Upload, Calendar, ChevronsUpDown, Command as CommandIcon, GitCompareArrows, Menu } from "lucide-react";
+import { Upload, Calendar, ChevronsUpDown, Command as CommandIcon, GitCompareArrows, Menu, Bot } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
@@ -22,6 +22,7 @@ export function Topbar({ onOpenCommand, onOpenNav }: { onOpenCommand: () => void
     setActiveSnapshotId,
     setCompareSnapshotId,
     setView,
+    view,
   } = useAppState();
 
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
@@ -178,6 +179,21 @@ export function Topbar({ onOpenCommand, onOpenNav }: { onOpenCommand: () => void
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
       )}
+
+      {/* Claude activity: what Claude wrote through the MCP, and where it landed.
+          Icon only, in the header rather than the sidebar: it is something to
+          glance at from any screen, not a place the work is done. */}
+      <Button
+        variant="ghost"
+        size="icon"
+        onClick={() => setView(projectId ? "activity" : "fleetactivity")}
+        aria-label="Claude activity"
+        title="Claude activity: what Claude created or changed"
+        aria-pressed={view === "activity" || view === "fleetactivity"}
+        className={cn("h-8 w-8 shrink-0", (view === "activity" || view === "fleetactivity") && "bg-accent text-foreground")}
+      >
+        <Bot className="h-4 w-4" />
+      </Button>
 
       <Button size="sm" className="shrink-0" onClick={() => setView("imports")} aria-label="Import">
         <Upload className="h-4 w-4" /> <span className="hidden sm:inline">Import</span>

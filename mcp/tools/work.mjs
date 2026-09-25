@@ -279,6 +279,8 @@ export function registerWorkTools(server) {
             (g) => g.projectId === p.id && ((g.kind === a.kind && g.value === a.value) || (a.dedupeKey && g.dedupeKey === a.dedupeKey)),
           );
           const { now } = clock();
+          // Removed in the app (archived) and asked for again: bring the same row back.
+          if (prior?.archivedAt) return { ops: [{ op: "put", table: "gamePlanItem", row: { ...prior, archivedAt: undefined, updatedBy: CLAUDE, updatedAt: now } }] };
           const row = prior ?? {
             id: `gp|claude|${p.id}|${a.dedupeKey ?? `${a.kind}|${a.value}`}`.slice(0, 500),
             projectId: p.id,

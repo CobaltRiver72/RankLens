@@ -88,7 +88,7 @@ export function DetailDrawer() {
   const planItem = useLiveQuery(async () => {
     if (!projectId || !value) return null;
     return (
-      (await db.gamePlanItem.where("projectId").equals(projectId).filter((g) => g.kind === kind && g.value === value).first()) ??
+      (await db.gamePlanItem.where("projectId").equals(projectId).filter((g) => g.kind === kind && g.value === value && !g.archivedAt).first()) ??
       null
     );
   }, [projectId, kind, value]);

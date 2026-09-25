@@ -35,7 +35,9 @@ export function ScrollView({ children }: { children: React.ReactNode }) {
  * so the right-hand columns and buttons were cut off with no scrollbar to reach
  * them. Sized to the space, the table scrolls inside its own box instead.
  */
-export const fillViewClass = "mx-auto flex h-full w-full min-w-0 max-w-7xl flex-col gap-4 p-4 sm:p-6";
+// overflow-y-auto: when the header and cards above the table are taller than
+// the window, the page scrolls instead of squeezing the table to nothing.
+export const fillViewClass = "mx-auto flex h-full w-full min-w-0 max-w-7xl flex-col gap-4 overflow-y-auto p-4 scrollbar-thin sm:p-6";
 
 export function FillView({ children }: { children: React.ReactNode }) {
   return <div className={fillViewClass}>{children}</div>;

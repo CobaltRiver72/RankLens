@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { ListChecks, Trash2, Download, ExternalLink } from "lucide-react";
+import { ListChecks, Download, ExternalLink } from "lucide-react";
 import { db, type GamePlanItem, type GamePlanPriority, type GamePlanStatus } from "@/lib/db";
 import { updateGamePlanItem, removeGamePlanItem, PRIORITIES, STATUSES } from "@/lib/gameplan";
 import { downloadCsv } from "@/lib/export";
@@ -70,7 +70,7 @@ export function GamePlan() {
 
   const allItems =
     useLiveQuery(
-      () => (projectId ? db.gamePlanItem.where("projectId").equals(projectId).toArray() : []),
+      () => (projectId ? db.gamePlanItem.where("projectId").equals(projectId).filter((g) => !g.archivedAt).toArray() : []),
       [projectId],
     ) ?? [];
   const [by, setBy] = React.useState<ByFilter>("all");
@@ -253,11 +253,12 @@ export function GamePlan() {
                     </div>
                     <Button
                       variant="ghost"
-                      size="icon"
-                      className="text-muted-foreground hover:text-destructive"
+                      size="sm"
+                      className="text-muted-foreground"
+                      title="Remove from the plan (archived, not deleted)"
                       onClick={() => removeGamePlanItem(item.id)}
                     >
-                      <Trash2 className="h-4 w-4" />
+                      Remove
                     </Button>
                   </div>
                 </div>

@@ -5,7 +5,7 @@
 
 import type { ColumnDef } from "@tanstack/react-table";
 import type { SerpCheck, SerpLocationScope } from "@/lib/db";
-import type { DomainMatch } from "@/lib/serp/serpCheck";
+import { localPackLabel, organicLabel, type DomainMatch } from "@/lib/serp/serpCheck";
 import type { ColumnMetaRL } from "@/components/DataTable";
 import { Badge } from "@/components/ui/badge";
 
@@ -81,7 +81,7 @@ export const serpCheckColumns: ColumnDef<SerpCheckRow, unknown>[] = [
     accessorFn: (r) =>
       r.error ? undefined : r.domainMatch.featuredSnippet ? 0 : r.domainMatch.organicPosition,
     header: "Organic #",
-    size: 100,
+    size: 130,
     sortUndefined: "last",
     meta: { label: "Organic position", align: "right" } satisfies ColumnMetaRL,
     cell: ({ row }) => {
@@ -97,7 +97,9 @@ export const serpCheckColumns: ColumnDef<SerpCheckRow, unknown>[] = [
       return pos != null ? (
         <span className="tabular-nums font-medium text-emerald-700">#{pos}</span>
       ) : (
-        <span className="text-muted-foreground">—</span>
+        <span className="text-amber-700" title="The check ran and this site was not among the organic results it returned">
+          {organicLabel(row.original.items, undefined)}
+        </span>
       );
     },
   },
@@ -116,8 +118,8 @@ export const serpCheckColumns: ColumnDef<SerpCheckRow, unknown>[] = [
       const mine = row.original.domainMatch.localPackPosition;
       const present = row.original.itemTypes.includes("local_pack");
       if (mine != null) return <span className="tabular-nums font-medium text-emerald-700">#{mine} in pack</span>;
-      if (present) return <span className="text-muted-foreground">Shown (not you)</span>;
-      return <span className="text-muted-foreground">Not shown</span>;
+      if (present) return <span className="text-amber-700" title="Google showed a local pack; this client was not in it">{localPackLabel(row.original.items, undefined)}</span>;
+      return <span className="text-muted-foreground" title="Google showed no local pack for this search">No pack shown</span>;
     },
   },
   {

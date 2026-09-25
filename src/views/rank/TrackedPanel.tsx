@@ -40,13 +40,22 @@ function Flags({ s, target }: { s: TrackedSummary | null; target?: string }) {
   return (
     <div className="flex flex-wrap items-center gap-1 text-[11px]" title={top}>
       {s.cannibalization && (
-        <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-px font-medium text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+        <span
+          className={cn(
+            "inline-flex items-center gap-1 rounded px-1.5 py-px font-medium",
+            // Still a history worth seeing, but not today's problem: muted once the target ranks again.
+            s.targetRanksNow ? "bg-muted text-foreground" : "bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200",
+          )}
+          title={`A page other than the target was the top page on ${s.daysOffTarget} of the ${s.daysWithPages} days with data.`}
+        >
           <TriangleAlert className="h-3 w-3" />
-          {target && s.targetPosition == null ? "Target not ranking" : "Wrong page ranks"}
+          {target && s.targetPosition == null
+            ? "Target not ranking"
+            : `Wrong page ${s.daysOffTarget} of ${s.daysWithPages} days`}
         </span>
       )}
+      {s.cannibalization && s.targetRanksNow && <span className="rounded bg-emerald-100 px-1.5 py-px text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">target ranks now</span>}
       {s.urlSwaps.length > 0 && <span className="rounded bg-muted px-1.5 py-px">{s.urlSwaps.length} URL swap{s.urlSwaps.length === 1 ? "" : "s"}</span>}
-      {target && s.daysOffTarget > 0 && <span className="rounded bg-muted px-1.5 py-px">{s.daysOffTarget} day{s.daysOffTarget === 1 ? "" : "s"} off target</span>}
       {!s.cannibalization && !s.urlSwaps.length && <span className="text-muted-foreground">none</span>}
     </div>
   );
@@ -135,22 +144,22 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
   },
   {
     id: "ranking",
-    header: "Ranking URL",
+    header: "Ranking now (7 d)",
     size: 190,
-    accessorFn: (r) => r.s?.rankingUrl ?? "",
+    accessorFn: (r) => r.s?.recentRankingUrl ?? "",
     cell: ({ row }) => {
       const s = row.original.s;
-      const top = s?.byUrl[0];
+      const now = s?.recentRankingUrl ?? null;
+      const share = now ? s?.byUrl.find((u) => u.page === now) : undefined;
+      const offTarget = !!now && !!row.original.k.pageUrl && !s?.targetRanksNow;
       return (
-        <div className="min-w-0 text-xs">
-          <div className={cn("truncate", top && !top.isTarget && row.original.k.pageUrl && "text-amber-700")} title={s?.rankingUrl ?? ""}>
-            {pathOf(s?.rankingUrl)}
-          </div>
-          {top && <div className="text-muted-foreground">#{top.position.toFixed(1)}</div>}
+        <div className="min-w-0 text-xs" title={s?.rankingUrl && s.rankingUrl !== now ? `Over all 28 days: ${s.rankingUrl}` : now ?? ""}>
+          <div className={cn("truncate", offTarget && "text-amber-700")}>{pathOf(now)}</div>
+          {share && <div className="text-muted-foreground">#{share.position.toFixed(1)} over 28 d</div>}
         </div>
       );
     },
-    meta: { label: "Ranking URL", filterType: "text" } satisfies ColumnMetaRL,
+    meta: { label: "Ranking now (last 7 days)", filterType: "text" } satisfies ColumnMetaRL,
   },
   {
     id: "flags",

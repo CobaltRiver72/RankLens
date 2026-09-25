@@ -36,6 +36,14 @@ assert.equal(s.urlSwaps[0].date, "2026-09-02");
 assert.equal(s.daysOffTarget, 2);
 assert.equal(s.rankingUrl, "https://acme.com/blog/x", "most impressions over the range");
 assert.equal(s.cannibalization, true);
+assert.equal(s.daysWithPages, 3);
+assert.equal(s.recentRankingUrl, "https://acme.com/blog/x");
+assert.equal(s.targetRanksNow, false);
+// A target that won back the last days: still flagged as history, but "ranks now".
+const back = summarizeTracked(series, [...days, ...["2026-09-04", "2026-09-05", "2026-09-06", "2026-09-07", "2026-09-08", "2026-09-09", "2026-09-10"].map((date) => ({ date, pages: [{ page: "https://acme.com/target", clicks: 0, impressions: 100, position: 4 }] }))], "https://acme.com/target");
+assert.equal(back.targetRanksNow, true);
+assert.equal(back.daysOffTarget, 2);
+assert.equal(back.daysWithPages, 10);
 assert.ok(Math.abs(s.targetPosition - (5 * 100 + 9 * 20) / 120) < 1e-9, "target position is impression-weighted");
 assert.equal(summarizeTracked(series, days, null).cannibalization, false, "no target, no cannibalization");
 assert.equal(summarizeTracked([], [], "x").latestPosition, null);

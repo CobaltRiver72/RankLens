@@ -63,7 +63,7 @@ export function createActivityLog(dir) {
 
   /**
    * Newest first. `project` limits to one client; `before` pages backwards.
-   * @param {{ project?: string, limit?: number, before?: number, table?: string }} o
+   * @param {{ project?: string, limit?: number, before?: number, since?: number, table?: string }} o
    */
   async function read(o = {}) {
     const limit = Math.min(Math.max(1, o.limit ?? 200), 2000);
@@ -79,7 +79,10 @@ export function createActivityLog(dir) {
         } catch {
           continue;
         }
-        if (o.project && e.projectId !== o.project) continue;
+        // A record that belongs to no one client (a playbook) is part of every
+        // client's activity: it is what their campaign work is made from.
+        if (o.project && e.projectId && e.projectId !== o.project) continue;
+        if (o.since && e.at < o.since) continue;
         if (o.table && e.table !== o.table) continue;
         if (o.before && e.at >= o.before) continue;
         out.push(e);

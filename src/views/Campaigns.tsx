@@ -15,7 +15,7 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Megaphone, Plus, Trash2, Check, Loader2 } from "lucide-react";
+import { Megaphone, Plus, Trash2, Check, Loader2, Archive } from "lucide-react";
 import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
@@ -412,7 +412,7 @@ function StepEditor({ playbook }: { playbook: Playbook }) {
             // with it. The work items survive either way; the grid does not.
             if (
               window.confirm(
-                `Delete the playbook "${playbook.name}"?\n\nThe work already created from it stays in each client's Work Plan, but this grid — for every month — goes, and a new playbook would start its columns afresh.`,
+                `Archive the playbook "${playbook.name}"?\n\nIt leaves the list and its grid is hidden. Nothing is deleted: the work already created from it stays in each client's Work Plan.`,
               )
             ) {
               void deletePlaybook(playbook.id);
@@ -420,7 +420,7 @@ function StepEditor({ playbook }: { playbook: Playbook }) {
           }}
           className="text-destructive hover:bg-destructive/10"
         >
-          <Trash2 className="h-4 w-4" /> Delete playbook
+          <Archive className="h-4 w-4" /> Archive playbook
         </Button>
       </div>
 

@@ -24,7 +24,7 @@ export function AddToPlanButton({
         ? !!(await db.gamePlanItem
             .where("projectId")
             .equals(projectId)
-            .filter((g) => g.kind === kind && g.value === value)
+            .filter((g) => g.kind === kind && g.value === value && !g.archivedAt)
             .first())
         : false,
     [projectId, kind, value],

@@ -20,7 +20,11 @@ export async function addToGamePlan(
       .equals(projectId)
       .filter((g) => g.kind === kind && g.value === value)
       .first();
-    if (existing) return existing.id;
+    if (existing) {
+      // Added again after being removed: bring the same row back.
+      if (existing.archivedAt) await db.gamePlanItem.update(existing.id, { archivedAt: undefined, updatedAt: Date.now() });
+      return existing.id;
+    }
 
     const now = Date.now();
     const item: GamePlanItem = {
@@ -45,8 +49,12 @@ export async function updateGamePlanItem(id: string, patch: Partial<GamePlanItem
   await db.gamePlanItem.update(id, { ...patch, updatedAt: Date.now() });
 }
 
+/**
+ * Remove from the plan by archiving, never deleting: the vault restores by
+ * upsert, so a deleted row came back the next time another browser synced.
+ */
 export async function removeGamePlanItem(id: string) {
-  await db.gamePlanItem.delete(id);
+  await db.gamePlanItem.update(id, { archivedAt: Date.now(), updatedAt: Date.now() });
 }
 
 export const PRIORITIES: GamePlanPriority[] = ["high", "medium", "low"];
