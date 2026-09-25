@@ -5,7 +5,7 @@
 // stand-in, and the companion is a stub installed over fetch. Nothing leaves
 // this process and no provider is ever called; every client, keyword and
 // domain below is invented.
-// Needs: npm install --no-save fake-indexeddb
+// Needs fake-indexeddb, a devDependency (npm install / npm ci provides it).
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/work_fixes_check.ts
 import "fake-indexeddb/auto";
 import { createTable, getCoreRowModel, getSortedRowModel, type ColumnDef } from "@tanstack/table-core";

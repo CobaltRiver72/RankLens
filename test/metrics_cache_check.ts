@@ -260,7 +260,15 @@ eq(planImportAppends([w("a.com", 40), w("a.com", 40)], new Map()).length, 1, "a 
 eq(planImportAppends([{ ...w("", 40) }], new Map()).length, 0, "a row with no usable host is dropped, never stored keyless");
 
 // --- 8. against the REAL exported data (read-only) --------------------------
-console.log("\n[8] real data — 25,688 vendors / 454 metric rows / 454 domain entities");
+//
+// Invariants, not counts. This section used to assert the numbers of one copy
+// of the vault (25,688 vendors, 454 metric rows, "none backfilled yet"), which
+// stopped being true the moment the data grew and the backfill ran — and then
+// failed without proving anything. What must hold whatever the data is: the
+// cache key agrees with Backlinks' idea of a host, every stored vendor domain
+// that has a key is reachable by it, and every metric row is either keyed or
+// recoverable by its (projectId, domainKey).
+console.log("\n[8] real data — invariants that must hold however large it grows");
 const vaultPath = path.join(os.homedir(), ".ranklens", "vault", "ranklens-vault.json");
 if (!fs.existsSync(vaultPath)) {
   console.log("  (skipped — no vault snapshot on this machine)");
@@ -269,7 +277,7 @@ if (!fs.existsSync(vaultPath)) {
   const vendors = vault.linkVendor ?? [];
   const metrics = vault.domainMetricsResult ?? [];
   const entities = vault.domainEntity ?? [];
-  eq([vendors.length, metrics.length, entities.length], [25688, 454, 454], "row counts read back as expected");
+  console.log(`  (the vault holds ${vendors.length} vendors, ${metrics.length} metric rows, ${entities.length} domain entities)`);
 
   // The key derivation must agree with canonical.ts's displayHost, or two
   // modules would disagree about what "the same domain" means.
@@ -287,45 +295,42 @@ if (!fs.existsSync(vaultPath)) {
   // applyLiveMetricToVendors matches vendors with an EQUALITY read on the
   // indexed `domain` field, asking for every stored spelling of the key. So a
   // stored domain is reachable when it is the key itself or one of its aliases
-  // — the six Unicode IDNs are stored in Unicode and must stay reachable
-  // without being rewritten.
+  // — Unicode IDNs are stored in Unicode and must stay reachable without being
+  // rewritten. A value with no usable key at all (a junk "domain" cell) is
+  // correctly refused one, and is reported rather than failed.
   const unreachable = vendors.filter((v) => {
     const d = String(v.domain ?? "");
     const k = metricsHost(d);
-    return !k || !hostAliases(k).includes(d);
+    return !!k && !hostAliases(k).includes(d);
   });
-  eq(
-    unreachable.map((v) => v.domain),
-    ["domain"],
-    "every stored vendor.domain is reachable by its key, except the one junk row literally called \"domain\" (correctly refused a cache key)",
-  );
+  eq(unreachable.map((v) => v.domain), [], "every stored vendor.domain that has a cache key is reachable by it");
+  const keyless = vendors.filter((v) => !metricsHost(String(v.domain ?? "")));
+  console.log(`  (${keyless.length} vendor row(s) have no usable domain and are refused a key: ${JSON.stringify(keyless.slice(0, 3).map((v) => v.domain))})`);
   const idns = vendors.filter((v) => /[^\x20-\x7e]/.test(String(v.domain ?? "")));
-  eq(idns.length, 6, "the directory holds 6 Unicode IDN vendors");
   eq(
     idns.filter((v) => {
       const k = metricsHost(String(v.domain));
       return /^[\x21-\x7e]+$/.test(k) && hostAliases(k).includes(String(v.domain));
     }).length,
-    6,
-    "…and all 6 get an ASCII cache key whose aliases include their stored Unicode spelling",
+    idns.length,
+    `every Unicode IDN vendor (${idns.length}) gets an ASCII cache key whose aliases include its stored spelling`,
   );
 
-  // The overlap the shared cache actually buys, by the new exact-host key.
-  const hostByProjectDomain = new Map<string, string>();
-  for (const e of entities) hostByProjectDomain.set(`${e.projectId} ${e.domainKey}`, metricsHost(String(e.displayHost ?? e.domainKey)));
-  const metricHosts = new Set(metrics.map((m) => hostByProjectDomain.get(`${m.projectId} ${m.domainKey}`) ?? metricsHost(String(m.domainKey))));
-  const vendorHosts = new Set(vendors.map((v) => String(v.domain ?? "")));
-  const overlap = [...metricHosts].filter((h) => vendorHosts.has(h)).length;
-  eq(overlap, 74, "74 of the 25,688 vendors exact-host-match an existing Backlinks check (as measured before this change)");
+  // Every metric row can be found by the cache: it carries a canonical host, or
+  // it is a pre-v9 row a DomainEntity resolves (unstampedRowsForDomain).
+  const entityKeys = new Set(entities.map((e) => `${e.projectId} ${e.domainKey}`));
+  const lost = metrics.filter((m) => {
+    if (typeof m.host === "string" && m.host) return metricsHost(m.host) !== canonicalHost(m.host);
+    return !entityKeys.has(`${m.projectId} ${m.domainKey}`);
+  });
+  eq(lost.length, 0, "every metric row carries a canonical host, or is a pre-v9 row its DomainEntity still resolves");
+  const bad = metrics.filter((m) => m.source !== undefined && m.source !== "live" && m.source !== "import");
+  eq(bad.length, 0, 'every stamped row is source "live" or "import" — nothing else can reach the TTL gate');
 
-  // Every legacy row is stampable, so the backfill can bring all 454 into the cache.
-  const stampable = metrics.filter((m) => !!hostByProjectDomain.get(`${m.projectId} ${m.domainKey}`));
-  eq(stampable.length, 454, "all 454 legacy metric rows have a DomainEntity to derive their exact host from");
-  eq(
-    metrics.filter((m) => m.host !== undefined || m.source !== undefined).length,
-    0,
-    "none of them carry host/source yet — the backfill has genuinely not run",
-  );
+  // The overlap the shared cache actually buys, by the exact-host key (reported).
+  const metricHosts = new Set(metrics.map((m) => (typeof m.host === "string" ? m.host : "")).filter(Boolean));
+  const vendorHosts = new Set(vendors.map((v) => metricsHost(String(v.domain ?? ""))).filter(Boolean));
+  console.log(`  (${[...metricHosts].filter((h) => vendorHosts.has(h)).length} vendors exact-host-match a Backlinks check)`);
 }
 
 console.log(failures === 0 ? "\nAll metrics-cache checks passed." : `\n${failures} FAILURE(S)`);

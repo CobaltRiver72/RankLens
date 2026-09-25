@@ -6,7 +6,7 @@
 // any provider.
 //
 // SAFETY: fake-indexeddb and in-memory storage, gone when this process exits.
-// Needs: npm install --no-save fake-indexeddb
+// Needs fake-indexeddb, a devDependency (npm install / npm ci provides it).
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/gsc_fixes_check.ts
 import "fake-indexeddb/auto";
 import { readFileSync } from "node:fs";

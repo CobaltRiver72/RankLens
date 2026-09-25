@@ -8,7 +8,7 @@
 // businesses' testimony under one slug.
 //
 // SAFETY: fake-indexeddb, gone when this process exits. Every client invented.
-// Needs: npm install --no-save fake-indexeddb
+// Needs fake-indexeddb, a devDependency (npm install / npm ci provides it).
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/intake_db_check.ts
 import "fake-indexeddb/auto";
 import { db } from "@/lib/db";

@@ -13,8 +13,7 @@
 // (L3), the keyed metrics section (L8), the notes flush (L11) and Add vendor's
 // atomic insert (L12). Their data-layer halves are covered where they have one.
 //
-// Needs an IndexedDB shim, NOT a project dependency:
-//   npm install --no-save fake-indexeddb
+// Needs fake-indexeddb, a devDependency (npm install / npm ci provides it).
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/marketplace_fixes_check.ts
 import "fake-indexeddb/auto";
 import { domainToUnicode } from "node:url";

@@ -13,14 +13,14 @@
 // sent. The sections that prove a spend was AVOIDED run with no key at all, so
 // a leak to the spend path throws instead of passing silently.
 //
-// Needs an IndexedDB shim, NOT a project dependency:
-//   npm install --no-save fake-indexeddb
+// Needs fake-indexeddb, a devDependency (npm install / npm ci provides it).
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/metrics_fixes_check.ts
 import "fake-indexeddb/auto";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { legacyCounts, legacyVault } from "./lib/legacyVault";
 
 let failures = 0;
 function assert(cond: boolean, msg: string): void {
@@ -126,7 +126,11 @@ async function main(): Promise<void> {
     return;
   }
   const before = fingerprint(VAULT);
-  const vault = JSON.parse(fs.readFileSync(VAULT, "utf8")) as Record<string, Record<string, unknown>[]>;
+  // The vault as it was before the v9 backfill, rebuilt from today's (see
+  // lib/legacyVault.ts): [2] needs un-backfilled rows, and every count below
+  // comes from it rather than from a copy frozen in time.
+  const vault = legacyVault(JSON.parse(fs.readFileSync(VAULT, "utf8")));
+  const N = legacyCounts(vault);
 
   const { db } = await import("@/lib/db");
   await db.open();
@@ -142,7 +146,7 @@ async function main(): Promise<void> {
     domainEntity: await db.domainEntity.count(),
   });
   const countsBefore = await counts();
-  eq(countsBefore, { linkVendor: 25688, domainMetricsResult: 454, domainEntity: 454 }, "BEFORE row counts");
+  eq(countsBefore, N, `BEFORE row counts are the rebuilt vault's (${N.linkVendor} vendors, ${N.domainMetricsResult} metric rows, ${N.domainEntity} entities)`);
   const metricIdsBefore = new Set((await db.domainMetricsResult.toArray()).map((r) => r.id));
 
   const {
@@ -243,15 +247,28 @@ async function main(): Promise<void> {
   );
 
   // ==========================================================================
-  // 2. PRE-v9 ROWS STAY VISIBLE. All 454 of this user's existing checks carry
+  // 2. PRE-v9 ROWS STAY VISIBLE. Every one of this user's pre-v9 checks carries
   //    no `host`, so a host-keyed read cannot see them. They must still show in
   //    the sidebar — history that reads as deleted is the failure mode this
   //    database has already lived through once — while never counting as fresh,
   //    because an unsourced row is not proof anything was paid for.
   // ==========================================================================
   console.log("\n[2] pre-v9 rows are shown but never treated as fresh (no backfill run)");
-  const legacyRow = await db.domainMetricsResult.filter((r) => !r.host && !r.source).first();
-  assert(!!legacyRow, "the real database still has un-backfilled rows to test against");
+  // A Domain Rating row, and the NEWEST answered one for its domain: that is
+  // the row the sidebar shows (latestDomainMetrics prefers the newest check that
+  // carries an answer). The first unstamped row found can be a traffic check, or
+  // an older check of a domain that has been re-checked since.
+  const answeredDr = (r: { kind: string; error?: string; domainRating?: number }) =>
+    r.kind === "dr-free" && !r.error && r.domainRating != null;
+  const anyLegacy = await db.domainMetricsResult.filter((r) => !r.host && !r.source && answeredDr(r)).first();
+  const legacyRow = anyLegacy
+    ? (
+        await db.domainMetricsResult
+          .filter((r) => !r.host && r.projectId === anyLegacy.projectId && r.domainKey === anyLegacy.domainKey && answeredDr(r))
+          .toArray()
+      ).sort((a, b) => b.checkedAt - a.checkedAt)[0]
+    : undefined;
+  assert(!!legacyRow, "the rebuilt pre-v9 data has un-backfilled rows to test against");
   if (legacyRow) {
     const entity = await db.domainEntity
       .where("[projectId+computedAt]")
@@ -549,7 +566,7 @@ async function main(): Promise<void> {
   // that should remain, and no ORIGINAL row may have gone.
   const metricsAfter = await db.domainMetricsResult.toArray();
   const survivors = metricsAfter.filter((r) => metricIdsBefore.has(r.id));
-  eq(survivors.length, 454, "all 454 original domainMetricsResult rows are still present (nothing deletes from the log)");
+  eq(survivors.length, N.domainMetricsResult, `all ${N.domainMetricsResult} original domainMetricsResult rows are still present (nothing deletes from the log)`);
   const added = metricsAfter.filter((r) => !metricIdsBefore.has(r.id));
   eq(
     added.every((r) => r.method === "backfill:vendor-live-dr" || r.method === "backfill:vendor-live-traffic"),

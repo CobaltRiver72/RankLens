@@ -6,9 +6,7 @@
 // when it exits. It verifies the vault file's size + SHA-256 at start and end to
 // prove that. No Ahrefs call is made — no companion, no network, no API key.
 //
-// Needs an IndexedDB shim, which is NOT a project dependency (nothing shipped
-// requires it, and package.json is deliberately untouched):
-//   npm install --no-save fake-indexeddb
+// Needs fake-indexeddb, a devDependency (npm install / npm ci provides it).
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/metrics_migration_check.ts
 import "fake-indexeddb/auto";
 import crypto from "node:crypto";
@@ -16,6 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Dexie from "dexie";
+import { expectedBackfillHosts, legacyCounts, legacyVault } from "./lib/legacyVault";
 
 let failures = 0;
 function assert(cond: boolean, msg: string): void {
@@ -49,7 +48,11 @@ async function main(): Promise<void> {
     return;
   }
   const before = fingerprint(VAULT);
-  const vault = JSON.parse(fs.readFileSync(VAULT, "utf8")) as Record<string, Record<string, unknown>[]>;
+  // The vault as a v8 browser held it, rebuilt from today's (see lib/legacyVault.ts):
+  // every count below comes from it, not from a copy frozen in time.
+  const vault = legacyVault(JSON.parse(fs.readFileSync(VAULT, "utf8")));
+  const N = legacyCounts(vault);
+  console.log(`  (the vault now holds ${N.linkVendor} vendors, ${N.domainMetricsResult} metric rows, ${N.domainEntity} domain entities)`);
 
   // -------------------------------------------------------------------------
   // 1. Build the database exactly as the PREVIOUS release declared it (v1–v8,
@@ -88,16 +91,17 @@ async function main(): Promise<void> {
 
   const v8StoreNames = v8.tables.map((t) => t.name).sort();
   for (const [name, rows] of Object.entries(vault)) {
-    const table = v8.table(name);
-    if (!table || !Array.isArray(rows) || rows.length === 0) continue;
-    await table.bulkPut(rows);
+    // Tables added after v8 (trackedKeyword, workItem, issue, …) did not exist
+    // then; v8.table() throws on them, which is what failed this suite.
+    if (!v8.tables.some((t) => t.name === name) || rows.length === 0) continue;
+    await v8.table(name).bulkPut(rows);
   }
   const countsBefore = {
     linkVendor: await v8.table("linkVendor").count(),
     domainMetricsResult: await v8.table("domainMetricsResult").count(),
     domainEntity: await v8.table("domainEntity").count(),
   };
-  eq(countsBefore, { linkVendor: 25688, domainMetricsResult: 454, domainEntity: 454 }, "BEFORE row counts");
+  eq(countsBefore, N, "BEFORE row counts are the rebuilt vault's");
 
   // Byte-level snapshot of every row in the three protected tables, so "no row
   // was modified" is a comparison rather than an assurance.
@@ -117,8 +121,10 @@ async function main(): Promise<void> {
   const { db } = await import("@/lib/db");
   await db.open();
 
-  const v9StoreNames = db.tables.map((t) => t.name).sort();
-  eq(v9StoreNames, [...v8StoreNames].sort(), "NO store was dropped, added or renamed by the upgrade");
+  // Later versions add stores (workItem, issue, …); what the upgrade must never
+  // do is drop or rename one that holds this user's data.
+  const v9StoreNames = new Set(db.tables.map((t) => t.name));
+  eq(v8StoreNames.filter((n) => !v9StoreNames.has(n)), [], "NO v8 store was dropped or renamed by the upgrade");
 
   const countsAfter = {
     linkVendor: await db.linkVendor.count(),
@@ -129,13 +135,13 @@ async function main(): Promise<void> {
 
   const snap9 = async (t: "linkVendor" | "domainMetricsResult" | "domainEntity") =>
     JSON.stringify((await db.table(t).toArray()).sort((a, b) => String(a.id).localeCompare(String(b.id))));
-  eq(await snap9("linkVendor"), beforeRows.linkVendor, "every one of the 25,688 linkVendor rows is byte-identical after the upgrade");
+  eq(await snap9("linkVendor"), beforeRows.linkVendor, `every one of the ${N.linkVendor} linkVendor rows is byte-identical after the upgrade`);
   eq(
     await snap9("domainMetricsResult"),
     beforeRows.domainMetricsResult,
-    "every one of the 454 domainMetricsResult rows is byte-identical after the upgrade",
+    `every one of the ${N.domainMetricsResult} domainMetricsResult rows is byte-identical after the upgrade`,
   );
-  eq(await snap9("domainEntity"), beforeRows.domainEntity, "every one of the 454 domainEntity rows is byte-identical after the upgrade");
+  eq(await snap9("domainEntity"), beforeRows.domainEntity, `every one of the ${N.domainEntity} domainEntity rows is byte-identical after the upgrade`);
 
   // The new index exists and the old ones survived (a redeclared store DELETES
   // any index it omits, so this is the assertion that matters).
@@ -145,7 +151,7 @@ async function main(): Promise<void> {
     assert(idx.includes(kept), `the v5 index \`${kept}\` survived the redeclaration`);
   }
   eq(db.domainMetricsResult.schema.primKey.keyPath, "id", "the primary key is unchanged");
-  eq(await db.domainMetricsResult.where("host").notEqual("").count(), 0, "the 454 legacy rows have no `host` yet, so they are simply absent from the new index");
+  eq(await db.domainMetricsResult.where("host").notEqual("").count(), 0, `the ${N.domainMetricsResult} legacy rows have no \`host\` yet, so they are simply absent from the new index`);
 
   // -------------------------------------------------------------------------
   // 3. The backfill: additive, and idempotent.
@@ -155,13 +161,19 @@ async function main(): Promise<void> {
     await import("@/lib/metricsCache");
 
   const first = await backfillMetricsHosts();
-  eq(first.metricRowsStamped, 454, "first run stamps all 454 legacy rows");
+  // Every legacy row lacks `source`, so every one is stamped with at least that.
+  eq(first.metricRowsStamped, N.domainMetricsResult, `first run stamps all ${N.domainMetricsResult} legacy rows`);
   assert(first.vendorsSeeded > 0, `first run seeds cache rows from live-checked vendors (${first.vendorsSeeded})`);
 
   const stamped = await db.domainMetricsResult.toArray();
   const legacy = stamped.filter((r) => r.method !== "backfill:vendor-live-dr" && r.method !== "backfill:vendor-live-traffic");
-  eq(legacy.length, 454, "no legacy row was deleted or duplicated");
-  eq(legacy.filter((r) => !r.host).length, 0, "every legacy row now has a host");
+  eq(legacy.length, N.domainMetricsResult, "no legacy row was deleted or duplicated");
+  // The host each row should get, worked out from the entities independently of
+  // metricsCache.ts: the one entity's displayHost, or none when there is no
+  // entity or two disagree (the old copy happened to have exactly one for all).
+  const wantHost = expectedBackfillHosts(vault, metricsHost);
+  const hostMismatch = legacy.filter((r) => (r.host ?? null) !== (wantHost.get(r.id) ?? null));
+  eq(hostMismatch.length, 0, `every legacy row got exactly the host its DomainEntity names (${legacy.filter((r) => r.host).length} of ${legacy.length} have one)`);
   eq(legacy.filter((r) => r.source !== "live").length, 0, 'every legacy row is stamped source: "live" (they were all real API calls)');
 
   // Additivity, field by field: strip the two ADDED fields and the rows must be
@@ -179,8 +191,8 @@ async function main(): Promise<void> {
   const second = await backfillMetricsHosts();
   eq(second.metricRowsStamped, 0, "second run reports 0 newly stamped");
   eq(second.vendorsSeeded, 0, "second run seeds nothing");
-  eq(await db.domainMetricsResult.count(), 454 + first.vendorsSeeded, "second run added no rows at all");
-  eq(await db.linkVendor.count(), 25688, "the backfill never touched a vendor row count");
+  eq(await db.domainMetricsResult.count(), N.domainMetricsResult + first.vendorsSeeded, "second run added no rows at all");
+  eq(await db.linkVendor.count(), N.linkVendor, "the backfill never touched a vendor row count");
 
   // -------------------------------------------------------------------------
   // 4. Freshness + exact-host, through the real database.
@@ -273,7 +285,7 @@ async function main(): Promise<void> {
 
   await db.linkVendor.delete(tmpId);
   eq(await db.linkVendor.get(tmpId), undefined, "the temporary test vendor is deleted again");
-  eq(await db.linkVendor.count(), 25688, "linkVendor is back to exactly 25,688 rows");
+  eq(await db.linkVendor.count(), N.linkVendor, `linkVendor is back to exactly ${N.linkVendor} rows`);
 
   // -------------------------------------------------------------------------
   // 5b. The TTL gate on the Marketplace check — no network, no API key.
@@ -339,12 +351,12 @@ async function main(): Promise<void> {
   );
 
   await db.linkVendor.delete(gateId);
-  eq(await db.linkVendor.count(), 25688, "the TTL-gate test vendor is removed; linkVendor back to 25,688");
+  eq(await db.linkVendor.count(), N.linkVendor, `the TTL-gate test vendor is removed; linkVendor back to ${N.linkVendor}`);
 
   // -------------------------------------------------------------------------
   // 5c. Two-way sync on a REAL vendor row — mutated, then reverted, then proven.
   // -------------------------------------------------------------------------
-  console.log("\n[5c] two-way sync on one of the 74 real exact-host matches (mutated, then reverted)");
+  console.log("\n[5c] two-way sync on one of the real exact-host matches (mutated, then reverted)");
   const stampedHosts = new Set((await db.domainMetricsResult.toArray()).map((r) => r.host).filter(Boolean) as string[]);
   const realMatch = (await db.linkVendor.toArray()).find((v) => stampedHosts.has(metricsHost(v.domain)));
   if (!realMatch) {
@@ -382,6 +394,29 @@ async function main(): Promise<void> {
     createdAt: now,
     updatedAt: now,
   } as never);
+  // The mirror only keeps figures for hosts some Backlinks domain IS
+  // (forBacklinkHosts): it serves fillMetricGaps, and mirroring a whole
+  // 25,000-domain export put 50,000 permanent rows in a synced table. So this
+  // host gets a temporary DomainEntity, removed again below.
+  const impEntityId = crypto.randomUUID();
+  await db.domainEntity.add({
+    id: impEntityId,
+    projectId: "csv-mirror-test-project",
+    domainKey: impHost,
+    regDomain: impHost,
+    displayHost: impHost,
+    linkCount: 1,
+    computedAt: now,
+  } as never);
+
+  // A vendor that is NOT a Backlinks domain: its numbers update the vendor
+  // row, and nothing is mirrored.
+  const loneHost = "csv-mirror-lone-test.example";
+  const loneId = crypto.randomUUID();
+  await db.linkVendor.add({ id: loneId, domain: loneHost, contacts: [], status: "available", source: "test", createdAt: now, updatedAt: now } as never);
+  const lone = await importAhrefsMetricsCsv(`Domain,DR,Traffic\n${loneHost},33,100\n`);
+  eq({ updated: lone.updated, logged: lone.metricRowsLogged }, { updated: 1, logged: 0 }, "a vendor no Backlinks domain matches is updated, with nothing mirrored");
+  await db.linkVendor.delete(loneId);
 
   const csv = `Domain,DR,Traffic\n${impHost},71,54321\n`;
   const imp1 = await importAhrefsMetricsCsv(csv);
@@ -410,7 +445,8 @@ async function main(): Promise<void> {
   eq(imp3.metricRowsLogged, 1, "a CHANGED DR appends exactly one new row (a real history entry)");
 
   await db.linkVendor.delete(impId);
-  eq(await db.linkVendor.count(), 25688, "the CSV-mirror test vendor is removed; linkVendor back to 25,688");
+  await db.domainEntity.delete(impEntityId);
+  eq(await db.linkVendor.count(), N.linkVendor, `the CSV-mirror test vendor is removed; linkVendor back to ${N.linkVendor}`);
 
   // -------------------------------------------------------------------------
   // 6. Final counts + proof the real files were never written.
@@ -418,15 +454,15 @@ async function main(): Promise<void> {
   console.log("\n[6] final state");
   eq(
     { linkVendor: await db.linkVendor.count(), domainEntity: await db.domainEntity.count() },
-    { linkVendor: 25688, domainEntity: 454 },
+    { linkVendor: N.linkVendor, domainEntity: N.domainEntity },
     "AFTER-EVERYTHING counts for linkVendor / domainEntity",
   );
   eq(
     (await db.domainMetricsResult.toArray()).filter(
       (r) => r.method !== "backfill:vendor-live-dr" && r.method !== "backfill:vendor-live-traffic" && !String(r.host ?? "").endsWith(".example"),
     ).length,
-    454,
-    "the 454 original domainMetricsResult rows are all still present (append-only held; only test probes and backfill seeds were added)",
+    N.domainMetricsResult,
+    `the ${N.domainMetricsResult} original domainMetricsResult rows are all still present (append-only held; only test probes and backfill seeds were added)`,
   );
   eq(fingerprint(VAULT), before, "the real vault file on disk is byte-for-byte unchanged (size + SHA-256)");
 

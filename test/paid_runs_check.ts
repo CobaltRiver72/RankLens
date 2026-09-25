@@ -14,8 +14,7 @@
 // globalThis.fetch is an in-process fake companion that throws on any URL it
 // doesn't serve. The "credentials" are placeholder strings.
 //
-// Needs an IndexedDB shim, NOT a project dependency:
-//   npm install --no-save fake-indexeddb
+// Needs fake-indexeddb, a devDependency (npm install / npm ci provides it).
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/paid_runs_check.ts
 import "fake-indexeddb/auto";
 
