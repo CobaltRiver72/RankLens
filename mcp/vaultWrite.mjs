@@ -41,6 +41,7 @@ export const KEY_PATH = {
   issue: "id",
   linkPlanItem: "id",
   linkBudget: "id",
+  serpCheck: "id",
 };
 
 export const CLAUDE = "claude";
@@ -132,7 +133,9 @@ export async function writeTables(names, compute, { dryRun = false } = {}) {
 
     const res = await authedFetch("/__vault/patch", {
       method: "POST",
-      headers: { "content-type": "application/json", "x-vault-base-mtime": String(mtimeMs) },
+      // The actor header puts every change in the server's activity log, which
+      // the app's "Claude activity" screen reads.
+      headers: { "content-type": "application/json", "x-vault-base-mtime": String(mtimeMs), "x-vault-actor": CLAUDE },
       body: JSON.stringify({ ops: ops.map((o) => ({ op: o.op, table: o.table, keyPath: KEY_PATH[o.table], row: o.row })) }),
     });
     const body = await readJson(res);

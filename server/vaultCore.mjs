@@ -19,7 +19,11 @@
 //                                      a few tables' raw bytes, nothing parsed
 //   POST /__vault/patch             → body { ops } → upsert rows into a few
 //                                      tables → { ok, mtimeMs, results }
-//                                      (vaultPatch.mjs; for non-browser writers)
+//                                      (vaultPatch.mjs; for non-browser writers).
+//                                      With X-Vault-Actor, each change is logged.
+//   GET  /__vault/activity?project=&limit=&before=&table=
+//                                    → { ok, entries } — what patches changed,
+//                                      newest first (activityLog.mjs)
 //
 // Everything hosting needs beyond dev is an OPTION, defaulted OFF, so that
 // `npm run dev` behaves exactly as it did before the extraction.
@@ -33,6 +37,7 @@ import zlib from "node:zlib";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { applyPatch, isTableName, tablesBody, validateOps } from "./vaultPatch.mjs";
+import { actorOf, createActivityLog } from "./activityLog.mjs";
 
 const gzip = promisify(zlib.gzip);
 const gunzip = promisify(zlib.gunzip);
@@ -257,6 +262,7 @@ export function createVaultRoutes(opts) {
   const file = path.join(dataDir, "ranklens-vault.json");
   const backupsDir = path.join(dataDir, "backups");
   const countsSidecar = path.join(dataDir, "vault-counts.json");
+  const activity = createActivityLog(dataDir);
   const virginSentinel = path.join(dataDir, "vault-virgin");
 
   const gzipBackups = !!opts.gzipBackups;
@@ -839,6 +845,18 @@ export function createVaultRoutes(opts) {
       return patchRows(req, res);
     }
 
+    if (method === "GET" && url.startsWith("/__vault/activity")) {
+      const q = new URLSearchParams(url.includes("?") ? url.slice(url.indexOf("?") + 1) : "");
+      const num = (k) => (q.get(k) && Number.isFinite(Number(q.get(k))) ? Number(q.get(k)) : undefined);
+      const entries = await activity.read({
+        project: q.get("project") || undefined,
+        table: isTableName(q.get("table")) ? q.get("table") : undefined,
+        limit: num("limit"),
+        before: num("before"),
+      });
+      return sendJson(res, 200, { ok: true, entries });
+    }
+
     return sendJson(res, 404, { ok: false, error: "unknown vault route" });
   }
 
@@ -1093,6 +1111,8 @@ export function createVaultRoutes(opts) {
       const counts = countsOf(out.buf);
       if (!counts) return sendJson(res, 500, { ok: false, code: "patch-produced-unreadable-vault" });
       const m = await publish(out.buf, counts);
+      const actor = actorOf(req.headers["x-vault-actor"]);
+      if (actor) void activity.append(actor, out.results);
       const changed = out.results.filter((r) => r.status === "inserted" || r.status === "updated").length;
       return sendJson(res, 200, { ok: true, mtimeMs: m, changed, results: out.results });
     });

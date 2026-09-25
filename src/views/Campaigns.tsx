@@ -23,6 +23,9 @@ import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { FillView } from "@/components/ViewContainer";
 import { cn } from "@/lib/utils";
+import { Segmented } from "@/components/ui/segmented";
+import { ClaudeBadge, EvidenceLine } from "@/components/Provenance";
+import { useFocusRecord } from "@/lib/recordNav";
 import { AREA_LABEL, WORK_KINDS, WORK_KIND_BY_KEY, kindLabel, type WorkItem, type WorkStatus } from "@/lib/work/types";
 import { horizonMonths, monthKey, monthLabel, updateWork } from "@/lib/work/store";
 import {
@@ -69,6 +72,15 @@ export function Campaigns() {
   const [busy, setBusy] = React.useState(false);
   const [applied, setApplied] = React.useState<string | null>(null);
   const [editing, setEditing] = React.useState(false);
+  // Which clients the grid lists: only those this playbook was applied to for
+  // the month (the default), or every client, with the rest shown as not applied.
+  const [whoShown, setWhoShown] = React.useState<"applied" | "all">("applied");
+  // A deep link from a work item ("From the playbook: …") selects that playbook.
+  const { focusId, month: focusMonth } = useFocusRecord();
+  React.useEffect(() => {
+    if (focusId) setSelectedId(focusId);
+    if (focusMonth) setMonth(focusMonth);
+  }, [focusId, focusMonth]);
 
   const playbooks = useLiveQuery(() => listPlaybooks(), []) ?? [];
   const projects = useLiveQuery(() => db.project.orderBy("name").toArray(), []) ?? [];
@@ -84,8 +96,8 @@ export function Campaigns() {
   const months = React.useMemo(() => {
     // Past months stay reachable so last month's grid can still be corrected.
     const prev = monthKey(new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1));
-    return [prev, ...horizonMonths(3)];
-  }, []);
+    return [...new Set([prev, ...horizonMonths(3), month])].sort();
+  }, [month]);
 
   const seed = async () => {
     const p = await createPlaybook(
@@ -160,10 +172,17 @@ export function Campaigns() {
             {playbooks.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
+                {p.createdBy === "claude" ? " · by Claude" : ""}
               </option>
             ))}
           </select>
         </div>
+        {selected && (selected.createdBy === "claude" || selected.updatedBy === "claude") && (
+          <div className="flex h-9 flex-col justify-center">
+            <ClaudeBadge row={selected} />
+            <EvidenceLine evidence={selected.evidence} />
+          </div>
+        )}
         <div className="flex flex-col gap-1">
           <label htmlFor="cp-month" className="text-xs font-medium text-muted-foreground">
             Month
@@ -189,6 +208,32 @@ export function Campaigns() {
         </Button>
       </div>
 
+      {grid && grid.size > 0 && (
+        <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+          <Segmented
+            size="sm"
+            label="Clients shown"
+            value={whoShown}
+            onChange={setWhoShown}
+            options={[
+              { value: "applied", label: `Applied to (${grid.size})` },
+              { value: "all", label: `All clients (${projects.length})` },
+            ]}
+          />
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block h-3 w-5 rounded border border-dashed border-muted-foreground/50 bg-[repeating-linear-gradient(135deg,transparent,transparent_3px,hsl(var(--muted))_3px,hsl(var(--muted))_5px)]" /> not applied
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block h-3 w-5 rounded border bg-muted/50" /> planned
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block h-3 w-5 rounded bg-amber-200 dark:bg-amber-900/70" /> doing
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block h-3 w-5 rounded bg-emerald-500" /> done
+          </span>
+        </div>
+      )}
       {applied && <p className="text-xs text-muted-foreground">{applied}</p>}
       <p className="text-xs text-muted-foreground">
         Applying only creates what is missing — it never resets a step you have already finished, so it is safe to
@@ -225,7 +270,7 @@ export function Campaigns() {
             <tbody>
               {projects.map((proj) => {
                 const row = grid.get(proj.id);
-                if (!row) return null;
+                if (!row && whoShown === "applied") return null;
                 return (
                   <tr key={proj.id} className="hover:bg-accent/30">
                     <td className="sticky left-0 z-10 border-b border-r bg-card px-3 py-1.5">
@@ -241,11 +286,16 @@ export function Campaigns() {
                       </button>
                     </td>
                     {steps.map((s) => {
-                      const item = row.get(s.key);
+                      const item = row?.get(s.key);
                       if (!item)
                         return (
                           <td key={s.key} className="border-b border-r p-1">
-                            <span className="block h-6 rounded bg-card" title="Not applied" />
+                            <span
+                              className="flex h-6 items-center justify-center rounded border border-dashed border-muted-foreground/40 bg-[repeating-linear-gradient(135deg,transparent,transparent_3px,hsl(var(--muted))_3px,hsl(var(--muted))_5px)] text-[10px] text-muted-foreground"
+                              title={`Not applied: ${proj.name} has no "${s.title || kindLabel(s.kind)}" item for ${monthLabel(month)}. Press "Apply" to create it.`}
+                            >
+                              –
+                            </span>
                           </td>
                         );
                       const done = item.status === "done";

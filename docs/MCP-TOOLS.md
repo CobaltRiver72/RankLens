@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 66 tools: 47 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 67 tools: 48 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -273,6 +273,20 @@ Set the page a tracked keyword should rank with, then check which URL actually r
 | `targetPage` | string | yes |  |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
+### `run_serp_check`
+
+Check real Google results (DataForSEO) for a client's keywords — by default its tracked keywords, each at its saved location and device. Without confirm: true it only returns the plan and the estimated cost (it spends DataForSEO money). Keywords checked at the same location and device in the last 12 hours are skipped unless recheck. Results are saved as SERP checks, visible in SERP Tracker and serp_snapshot.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keywords` | `tracked` \| string[] |  | "tracked" (default) or a list of keywords. |
+| `location` | string |  | Override every keyword's location: "Naples, FL", "Florida", or DataForSEO's "Naples,Florida,United States". |
+| `device` | `desktop` \| `mobile` |  | Override every keyword's device. Default: the keyword's saved device, else desktop. |
+| `recheck` | boolean |  | Also re-buy keywords checked in the last 12 hours. |
+| `dryRun` | boolean |  | true: return the plan and estimated cost only. Same as leaving confirm off. |
+| `confirm` | boolean |  | Must be true to actually run: real checks cost money. |
+
 ### `update_vendor_status`
 
 Set a Link Marketplace vendor's status (available, shortlisted, contacted, purchased, rejected) with an optional note appended to its notes. Paid metrics on the row are never touched.
@@ -298,7 +312,7 @@ Plan a link for a client and month: target page, anchor type and text, vendor, p
 | `vendor` | string |  | Link Marketplace vendor id or domain. |
 | `price` | number |  | Default: the vendor's price on file. |
 | `currency` | string |  | Default USD. |
-| `status` | `planned` \| `ordered` \| `live` \| `verified` \| `lost` \| `cancelled` |  | Default planned. |
+| `status` | `planned` \| `ordered` \| `live` \| `verified` \| `wrong-target` \| `lost` \| `cancelled` |  | Default planned. |
 | `liveUrl` | string |  |  |
 | `workItemId` | string |  | Link to an existing work item. |
 | `createWorkItem` | boolean |  | Also create a Paid placement work item for the month and link it. |
@@ -314,7 +328,7 @@ Change a planned link's status (planned, ordered, live, verified, lost, cancelle
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `id` | string | yes |  |
-| `status` | `planned` \| `ordered` \| `live` \| `verified` \| `lost` \| `cancelled` |  |  |
+| `status` | `planned` \| `ordered` \| `live` \| `verified` \| `wrong-target` \| `lost` \| `cancelled` |  |  |
 | `liveUrl` | string |  |  |
 | `price` | number |  |  |
 | `anchorType` | `branded` \| `partial` \| `exact` \| `naked` \| `generic` |  |  |
@@ -339,7 +353,7 @@ Set a client's link budget for a month (replaces any budget already set for that
 
 ### `verify_link_placement`
 
-Fetch a live URL and confirm it links to the client: records HTTP status, whether the link was found, its rel (dofollow / nofollow / ugc / sponsored, including a page-level robots nofollow) and anchor. With planItemId (or a plan item whose liveUrl matches) the result is saved on it and its status set to verified — or lost when the link is gone or not dofollow.
+Fetch a live URL and check its link to the client: HTTP status, the link's rel (dofollow / nofollow / ugc / sponsored, including a page-level robots nofollow), where it lands after redirects, and its anchor compared with the planned one (anchorMatch). With planItemId (or a plan item whose liveUrl matches) the result is saved on it and the status set to verified (dofollow, reaches the planned target page), wrong-target (dofollow to the client, but another page) or lost (missing, or not dofollow). An unreachable page changes nothing.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

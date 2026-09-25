@@ -18,7 +18,7 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Search, ShieldCheck } from "lucide-react";
+import { ChevronDown, ChevronRight, Search, ShieldCheck } from "lucide-react";
 import { db } from "@/lib/db";
 import type { SerpDevice } from "@/lib/db";
 import { useAppState } from "@/store/appState";
@@ -41,7 +41,7 @@ import {
   type SerpRunOutcome,
 } from "@/lib/serp/serpCheck";
 import { US_STATES, DEFAULT_STATE_CODE } from "@/lib/serp/usStates";
-import { FillView } from "@/components/ViewContainer";
+import { FillView, ScrollView } from "@/components/ViewContainer";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { DataTable } from "@/components/DataTable";
@@ -51,7 +51,10 @@ import { Progress } from "@/components/ui/progress";
 import { VerifySettings } from "@/views/backlinks/VerifySettings";
 import { serpCheckColumns, type SerpCheckRow } from "@/views/serp/columns";
 import { SerpDetailSheet } from "@/views/serp/SerpDetailSheet";
+import { TrackedSerpPanel } from "@/views/serp/TrackedSerpPanel";
+import { toSerpLocation } from "@/lib/serp/location";
 import { Segmented } from "@/components/ui/segmented";
+import { cn } from "@/lib/utils";
 
 const selectClass =
   "h-9 w-full rounded-md border border-input bg-card px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -101,12 +104,40 @@ function addOutcome(a: SerpRunOutcome | null, b: SerpRunOutcome): SerpRunOutcome
   };
 }
 
-function RunPanel({ projectId, onRan }: { projectId: string; onRan: () => void }) {
+/** Where this client is, for the free-text panel's defaults: its business address, else a tracked keyword's saved location. */
+export interface PlaceDefaults {
+  /** As typed, e.g. "Naples, FL". */
+  local?: string;
+  stateCode?: number;
+}
+
+function RunPanel({
+  projectId,
+  onRan,
+  defaults,
+  collapsible,
+}: {
+  projectId: string;
+  onRan: () => void;
+  defaults: PlaceDefaults;
+  /** Start folded away: the tracked-keyword panel above is the main way in. */
+  collapsible: boolean;
+}) {
+  const [open, setOpen] = React.useState(!collapsible);
   const [keywordsText, setKeywordsText] = React.useState("");
   const [runLocal, setRunLocal] = React.useState(true);
   const [localName, setLocalName] = React.useState("");
-  const [runState, setRunState] = React.useState(true);
+  // State-level is opt-in: ticked by default it silently doubled every run's cost.
+  const [runState, setRunState] = React.useState(false);
   const [stateCode, setStateCode] = React.useState(DEFAULT_STATE_CODE);
+  // The client's own place, once it has loaded — never over something typed.
+  const touched = React.useRef(false);
+  React.useEffect(() => {
+    if (touched.current) return;
+    if (defaults.local) setLocalName(defaults.local);
+    if (defaults.stateCode) setStateCode(defaults.stateCode);
+  }, [defaults.local, defaults.stateCode]);
+  const resolvedLocal = localName.trim() ? toSerpLocation(localName) : null;
   const [device, setDevice] = React.useState<SerpDevice>("desktop");
   const [recheck, setRecheck] = React.useState(false);
 
@@ -166,8 +197,10 @@ function RunPanel({ projectId, onRan }: { projectId: string; onRan: () => void }
   function buildScopes(): ScopeChoice[] | string {
     const scopes: ScopeChoice[] = [];
     if (runLocal) {
-      if (!localName.trim()) return 'Enter a local place name (e.g. "Philadelphia,Pennsylvania,United States").';
-      scopes.push({ scope: "local", locationName: localName.trim() });
+      if (!localName.trim()) return 'Enter a place, e.g. "Naples, FL".';
+      // "Naples, FL" is sent as DataForSEO's "Naples,Florida,United States";
+      // anything it cannot read is sent as typed, as before.
+      scopes.push({ scope: "local", locationName: resolvedLocal?.locationName ?? localName.trim() });
     }
     if (runState) {
       const state = US_STATES.find((s) => s.code === stateCode);
@@ -303,14 +336,37 @@ function RunPanel({ projectId, onRan }: { projectId: string; onRan: () => void }
   const busy = phase === "running";
   const resumingJob = resuming ? pending[0] : undefined;
 
+  if (!open && !busy && !resumingJob) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="flex w-full items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-left shadow-soft hover:bg-accent/40"
+      >
+        <span>
+          <span className="flex items-center gap-1.5 text-sm font-semibold">
+            <ChevronRight className="h-4 w-4" /> Check other keywords
+          </span>
+          <span className="mt-0.5 block pl-5 text-xs text-muted-foreground">Any keyword list, at a place or a whole state.</span>
+        </span>
+      </button>
+    );
+  }
+
   return (
     <div className="space-y-3 rounded-xl border bg-card p-4 shadow-soft">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h3 className="font-semibold leading-tight">Run a check</h3>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            One keyword list, checked at up to two location granularities — a specific place, and/or a whole US
-            state. Powered by DataForSEO's Google Organic Advanced endpoint (local_pack is included automatically).
+          <button
+            type="button"
+            onClick={() => collapsible && setOpen(false)}
+            className={cn("flex items-center gap-1.5 text-sm font-semibold", collapsible && "hover:underline")}
+            disabled={!collapsible}
+          >
+            {collapsible && <ChevronDown className="h-4 w-4" />} Check other keywords
+          </button>
+          <p className={cn("mt-0.5 text-xs text-muted-foreground", collapsible && "pl-5")}>
+            One list, checked at a place and/or a whole US state. Organic rank and the local pack come back together.
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
@@ -321,7 +377,7 @@ function RunPanel({ projectId, onRan }: { projectId: string; onRan: () => void }
       <textarea
         value={keywordsText}
         onChange={(e) => setKeywordsText(e.target.value)}
-        placeholder={"window tinting philadelphia\nauto glass repair near me"}
+        placeholder={"One keyword per line, e.g.\nceramic coating near me"}
         rows={3}
         disabled={busy}
         className="w-full resize-y rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring disabled:opacity-60"
@@ -342,11 +398,19 @@ function RunPanel({ projectId, onRan }: { projectId: string; onRan: () => void }
           <p className="mt-1 text-xs text-muted-foreground">A specific place — city, neighborhood, or "near me" granularity.</p>
           <Input
             value={localName}
-            onChange={(e) => setLocalName(e.target.value)}
-            placeholder="Philadelphia,Pennsylvania,United States"
+            onChange={(e) => {
+              touched.current = true;
+              setLocalName(e.target.value);
+            }}
+            placeholder="City, ST — e.g. Naples, FL"
             disabled={busy || !runLocal}
             className="mt-2"
           />
+          {runLocal && localName.trim() && (
+            <p className={cn("mt-1 text-[11px]", resolvedLocal ? "text-muted-foreground" : "text-amber-700")}>
+              {resolvedLocal ? `Checked as ${resolvedLocal.locationName}` : "Not a place this can read — it will be sent to DataForSEO as typed."}
+            </p>
+          )}
         </div>
 
         <div className="rounded-lg border p-3">
@@ -366,7 +430,10 @@ function RunPanel({ projectId, onRan }: { projectId: string; onRan: () => void }
           </p>
           <select
             value={stateCode}
-            onChange={(e) => setStateCode(Number(e.target.value))}
+            onChange={(e) => {
+              touched.current = true;
+              setStateCode(Number(e.target.value));
+            }}
             disabled={busy || !runState}
             className={selectClass + " mt-2"}
           >
@@ -565,6 +632,24 @@ export function SerpTracker() {
     [rows, selected],
   );
 
+  // The client's own place, for the free-text panel.
+  const firstTrackedLocation = useLiveQuery(
+    async () => (projectId ? (await db.trackedKeyword.where("projectId").equals(projectId).toArray()).find((k) => k.status === "active" && k.location)?.location : undefined),
+    [projectId],
+  );
+  const hasTracked = useLiveQuery(
+    async () => (projectId ? (await db.trackedKeyword.where("projectId").equals(projectId).filter((k) => k.status === "active").count()) > 0 : false),
+    [projectId],
+  );
+  const defaults: PlaceDefaults = React.useMemo(() => {
+    const b = project?.business;
+    const typed = b?.addressLocality && b?.addressRegion ? `${b.addressLocality}, ${b.addressRegion}` : firstTrackedLocation;
+    const loc = toSerpLocation(typed);
+    const stateName = loc?.locationName.split(",")[loc.scope === "state" ? 0 : 1];
+    const st = US_STATES.find((x) => x.name === stateName);
+    return { local: loc?.scope === "local" ? typed : undefined, stateCode: st?.code };
+  }, [project?.business, firstTrackedLocation]);
+
   if (!projectId) {
     return (
       <FillView>
@@ -578,16 +663,32 @@ export function SerpTracker() {
     );
   }
 
+  // The history table scrolls itself inside a box sized to its rows (within
+  // limits). As the last flex child of a fixed-height page it was squeezed to
+  // a sliver under the two panels — "2 rows" and half of one visible.
+  const tableHeight = `clamp(16rem, ${130 + rows.length * 44}px, 70vh)`;
+
   return (
-    <FillView>
+    <ScrollView>
       <PageHeader
         title="SERP Tracker"
-        subtitle="Real keyword SERP snapshots — organic rank and local-pack presence, local or statewide — via DataForSEO."
+        subtitle="Real Google results for this client's keywords: organic rank and the local pack, at a place or statewide (DataForSEO)."
       />
 
-      <RunPanel projectId={projectId} onRan={() => {}} />
+      <TrackedSerpPanel projectId={projectId} projectDomain={projectDomain} identity={identity} />
 
-      <div className="min-h-0 flex-1">
+      {hasTracked !== undefined && (
+        <RunPanel key={projectId} projectId={projectId} onRan={() => {}} defaults={defaults} collapsible={!!hasTracked} />
+      )}
+
+      <section className="space-y-2">
+        <h2 className="text-sm font-semibold">Check history</h2>
+        {rows.length === 0 ? (
+          <p className="rounded-xl border bg-card p-4 text-sm text-muted-foreground shadow-soft">
+            No checks yet. Check the tracked keywords above, or any other list.
+          </p>
+        ) : (
+          <div style={{ height: tableHeight }}>
         <DataTable<SerpCheckRow>
           data={rows}
           columns={serpCheckColumns}
@@ -603,7 +704,9 @@ export function SerpTracker() {
             setSheetOpen(true);
           }}
         />
-      </div>
+          </div>
+        )}
+      </section>
 
       <SerpDetailSheet
         open={sheetOpen}
@@ -612,6 +715,6 @@ export function SerpTracker() {
         projectDomain={projectDomain}
         identity={identity}
       />
-    </FillView>
+    </ScrollView>
   );
 }

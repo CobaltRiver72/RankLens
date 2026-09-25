@@ -17,20 +17,43 @@ import { gsc, gscClientForProject } from "../gscSource.mjs";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DAY, DRY_RUN, EVIDENCE, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { annotationsInRange } from "./annotations.mjs";
+import { toSerpLocation } from "../../src/lib/serp/location.ts";
+import { authedFetch } from "../vaultSource.mjs";
+
+/** DataForSEO standard queue, per keyword (the app's own estimate, lib/serp/serpCheck.ts). */
+const SERP_COST_STANDARD = 0.0006;
+/** A check this recent for the same keyword, location and device is not bought again unless asked. */
+const SERP_FRESH_MS = 12 * 60 * 60 * 1000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Post one serp-check job to the hosted companion and wait for its results. The server adds the DataForSEO login. */
+async function runSerpJob(items) {
+  const post = await authedFetch("/api/companion/v1/jobs", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ kind: "serp-check", items, provider: { name: "dataforseo", mode: "standard" } }),
+  });
+  const started = await post.json().catch(() => null);
+  if (!post.ok || !started?.jobId) throw new Error(`The SERP check could not start: HTTP ${post.status}${started?.error ? ` — ${started.error}` : ""}`);
+  const deadline = Date.now() + 10 * 60 * 1000;
+  for (;;) {
+    await sleep(2000);
+    const r = await authedFetch(`/api/companion/v1/jobs/${encodeURIComponent(started.jobId)}`);
+    const body = await r.json().catch(() => null);
+    if (r.ok && (body?.status === "done" || body?.status === "error")) return { jobId: started.jobId, ...body };
+    if (r.status === 404) throw new Error("The companion lost the SERP job (it restarted); results already bought could not be collected.");
+    if (Date.now() > deadline) throw new Error(`The SERP job ${started.jobId} is still running after 10 minutes; open SERP Tracker in the app to collect it.`);
+  }
+}
 
 const DEVICE = z.enum(["desktop", "mobile"]);
 const PRIORITY = z.enum(["low", "medium", "high"]);
 
-/** host+path, lowercased host, no www, no trailing slash, no query/hash — enough to say "same page". */
-export function pageKey(url) {
-  if (!url) return "";
-  const m = /^(?:[a-z]+:\/\/)?([^/?#]+)([^?#]*)/i.exec(String(url).trim());
-  if (!m) return String(url).toLowerCase();
-  const host = normalizeDomain(m[1]) ?? m[1].toLowerCase();
-  const path = (m[2] || "/").replace(/\/+$/, "") || "/";
-  return host + path;
-}
+// One definition of "same page", shared with the Rank Tracker screen.
+export { pageKey } from "../../src/lib/rank/trackedPositions.ts";
+import { pageKey, summarizeTracked } from "../../src/lib/rank/trackedPositions.ts";
 
+const round1 = (n) => (n == null ? null : +n.toFixed(1));
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 const daysAgo = (end, n) => new Date(Date.parse(`${end}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
 
@@ -122,21 +145,17 @@ export function registerRankTools(server) {
 
       const points = [];
       let gscNote = null;
-      let swaps = [];
-      let offTargetDays = 0;
+      let summary = null;
       if (client) {
         const fetchedAt = client.stored?.lastFetchAt ? iso(client.stored.lastFetchAt) : null;
         const series = await gsc.series(client, range.start, range.end, keyword ? { query: keyword.toLowerCase() } : { page });
         const urls = keyword ? await gsc.queryUrls(client, range.start, range.end, keyword.toLowerCase()) : { days: [] };
         const urlByDay = new Map(urls.days.map((d) => [d.date, d.pages]));
-        let prevTop = null;
+        if (keyword) summary = summarizeTracked(series.rows, urls.days, tracked?.pageUrl);
         for (const r of series.rows) {
           const pages = urlByDay.get(r.date) ?? [];
           const top = pages[0]?.page ?? null;
-          if (keyword && top && prevTop && pageKey(top) !== pageKey(prevTop)) swaps.push({ date: r.date, from: prevTop, to: top });
-          if (top) prevTop = top;
           const offTarget = !!(target && top && pageKey(top) !== target);
-          if (offTarget) offTargetDays++;
           points.push({
             date: r.date,
             source: "gsc",
@@ -178,7 +197,15 @@ export function registerRankTools(server) {
         ...(keyword ? { keyword, tracked: !!tracked, targetPage: tracked?.pageUrl ?? null } : { page }),
         range,
         points,
-        ...(keyword ? { urlSwaps: swaps, ...(target ? { daysRankingUrlWasNotTarget: offTargetDays, cannibalization: offTargetDays > 0 } : {}) } : {}),
+        ...(keyword && summary
+          ? {
+              position: { latest7Days: round1(summary.latestPosition), previous7Days: round1(summary.previousPosition), wholeRange: round1(summary.avgPosition) },
+              rankingUrl: summary.rankingUrl,
+              byUrl: summary.byUrl.slice(0, 5).map((u) => ({ page: u.page, position: round1(u.position), impressions: u.impressions, clicks: u.clicks, isTarget: u.isTarget })),
+              urlSwaps: summary.urlSwaps,
+              ...(target ? { daysRankingUrlWasNotTarget: summary.daysOffTarget, targetPosition: round1(summary.targetPosition), cannibalization: summary.cannibalization } : {}),
+            }
+          : {}),
         annotations: await annotationsInRange(p.id, range.start, range.end),
         sources: {
           gsc: gscNote ?? "Search Console daily average position across all locations and devices.",
@@ -334,7 +361,7 @@ export function registerRankTools(server) {
         { dryRun },
       );
       const ch = out.changes[0];
-      return json({ project: projectRef(p), ...writeReport(ch.status === "exists" ? "Already tracked." : "Tracking.", out), keyword: showTracked(ch.after, false) });
+      return json({ project: projectRef(p), ...writeReport(ch.status === "exists" ? "Already tracked." : dryRun ? "Would start tracking it." : "Tracking.", out), keyword: showTracked(ch.after, false) });
     }),
   );
 
@@ -361,7 +388,7 @@ export function registerRankTools(server) {
     },
     guarded(async ({ project, keyword, status, dryRun, ...rest }) => {
       const { p, out, row } = await patchTracked(project, keyword, { ...trackedPatch(rest), ...(status ? { status } : {}) }, dryRun);
-      return json({ project: projectRef(p), ...writeReport(`Keyword is ${row.status}.`, out), keyword: showTracked(row, false) });
+      return json({ project: projectRef(p), ...writeReport(`${dryRun ? "Would set the keyword to" : "Keyword is now"} ${row.status}.`, out), keyword: showTracked(row, false) });
     }),
   );
 
@@ -389,7 +416,120 @@ export function registerRankTools(server) {
           targetRanks: pages.some((x) => pageKey(x.page) === pageKey(targetPage)),
         };
       }
-      return json({ project: projectRef(p), ...writeReport("Target page set.", out), keyword: showTracked(row, false), ranking: ranking ?? "No Search Console history in the store for this client." });
+      return json({ project: projectRef(p), ...writeReport(dryRun ? "Would set the target page." : "Target page set.", out), keyword: showTracked(row, false), ranking: ranking ?? "No Search Console history in the store for this client." });
+    }),
+  );
+
+  server.registerTool(
+    "run_serp_check",
+    {
+      title: "Run a SERP check",
+      description:
+        'Check real Google results (DataForSEO) for a client\'s keywords — by default its tracked keywords, each at its saved location and device. Without confirm: true it only returns the plan and the estimated cost (it spends DataForSEO money). Keywords checked at the same location and device in the last 12 hours are skipped unless recheck. Results are saved as SERP checks, visible in SERP Tracker and serp_snapshot.',
+      inputSchema: {
+        project: PROJECT,
+        keywords: z.union([z.literal("tracked"), z.array(z.string().min(1)).min(1).max(100)]).optional().describe('"tracked" (default) or a list of keywords.'),
+        location: z.string().optional().describe('Override every keyword\'s location: "Naples, FL", "Florida", or DataForSEO\'s "Naples,Florida,United States".'),
+        device: DEVICE.optional().describe("Override every keyword's device. Default: the keyword's saved device, else desktop."),
+        recheck: z.boolean().optional().describe("Also re-buy keywords checked in the last 12 hours."),
+        dryRun: DRY_RUN.describe("true: return the plan and estimated cost only. Same as leaving confirm off."),
+        confirm: z.boolean().optional().describe("Must be true to actually run: real checks cost money."),
+      },
+    },
+    guarded(async ({ project, keywords, location, device, recheck, dryRun, confirm }) => {
+      const p = await resolveProject(project);
+      const { tables } = await readTables(["trackedKeyword", "serpCheck"]);
+      const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active");
+      const wanted =
+        !keywords || keywords === "tracked"
+          ? roster.map((k) => ({ keyword: k.query, location: k.location, device: k.device }))
+          : keywords.map((kw) => {
+              const t = roster.find((k) => rosterKey(k.query) === rosterKey(kw));
+              return { keyword: kw.trim(), location: t?.location, device: t?.device };
+            });
+      if (!wanted.length) throw new Error(`${p.name} has no active tracked keywords. Add some with add_tracked_keyword, or pass keywords.`);
+      const override = location ? toSerpLocation(location) : null;
+      if (location && !override) throw new Error(`Cannot read the location "${location}". Use "City, ST", a state name, or "City,State,United States".`);
+
+      const since = Date.now() - SERP_FRESH_MS;
+      const groups = new Map();
+      const skipped = [];
+      for (const w of wanted) {
+        const loc = override ?? toSerpLocation(w.location);
+        if (!loc) {
+          skipped.push({ keyword: w.keyword, reason: w.location ? `cannot read the saved location "${w.location}"` : "no location saved — pass location" });
+          continue;
+        }
+        const dev = device ?? w.device ?? "desktop";
+        const fresh = !recheck && (tables.serpCheck || []).some(
+          (c) => c.projectId === p.id && !c.error && c.checkedAt >= since && c.device === dev && rosterKey(c.keyword) === rosterKey(w.keyword) && (loc.locationCode != null ? c.locationCode === loc.locationCode : (c.locationName || "").toLowerCase() === loc.locationName.toLowerCase()),
+        );
+        if (fresh) {
+          skipped.push({ keyword: w.keyword, reason: "checked here in the last 12 hours (pass recheck to buy again)" });
+          continue;
+        }
+        const key = `${loc.locationName}|${dev}`;
+        if (!groups.has(key)) groups.set(key, { ...loc, device: dev, keywords: [] });
+        groups.get(key).keywords.push(w.keyword);
+      }
+      const count = [...groups.values()].reduce((n, g) => n + g.keywords.length, 0);
+      const plan = {
+        checks: count,
+        estimatedCostUsd: +(count * SERP_COST_STANDARD).toFixed(4),
+        groups: [...groups.values()].map((g) => ({ location: g.locationName, scope: g.scope, device: g.device, keywords: g.keywords })),
+        skipped,
+      };
+      if (dryRun || !confirm || count === 0) {
+        return json({
+          project: projectRef(p),
+          summary: count === 0 ? "Nothing to check." : `Would run ${count} SERP check(s), about $${plan.estimatedCostUsd} on DataForSEO's standard queue. Nothing was run — pass confirm: true to run it.`,
+          dryRun: true,
+          wrote: false,
+          plan,
+        });
+      }
+
+      const domain = projectDomain(p);
+      const saved = [];
+      const errors = [];
+      for (const g of groups.values()) {
+        const items = g.keywords.map((keyword, i) => ({ id: String(i), keyword, ...(g.locationCode != null ? { locationCode: g.locationCode } : { locationName: g.locationName }), device: g.device }));
+        let job;
+        try {
+          job = await runSerpJob(items);
+        } catch (e) {
+          errors.push(`${g.locationName} (${g.device}): ${e?.message || e}`);
+          continue;
+        }
+        const rows = (job.results || []).map((r) => ({
+          id: `${job.jobId}|${r.id}`,
+          projectId: p.id,
+          keyword: r.keyword,
+          locationScope: g.scope,
+          locationCode: g.locationCode,
+          locationName: g.locationName,
+          device: g.device,
+          checkedAt: r.checkedAt || Date.now(),
+          items: r.items ?? [],
+          itemTypes: r.itemTypes ?? [],
+          ...(r.error ? { error: r.error } : {}),
+          createdBy: CLAUDE,
+        }));
+        if (rows.length) {
+          await writeTables(["serpCheck"], () => ({ ops: rows.map((row) => ({ op: "insert", table: "serpCheck", row })) }));
+          for (const row of rows) saved.push({ keyword: row.keyword, location: row.locationName, device: row.device, ...(row.error ? { error: row.error } : positionInSerp(row, domain)) });
+        }
+        if (job.status === "error") errors.push(`${g.locationName}: ${job.error || "the job failed"}`);
+      }
+      return json({
+        project: projectRef(p),
+        summary: `Ran ${saved.length} SERP check(s)${errors.length ? `; ${errors.length} problem(s)` : ""}. Saved to SERP Tracker.`,
+        dryRun: false,
+        wrote: saved.length > 0,
+        results: saved,
+        ...(errors.length ? { errors } : {}),
+        skipped,
+      });
     }),
   );
 }

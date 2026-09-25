@@ -2,7 +2,7 @@
 
 **Date:** 2026-09-25. **Session/branch:** `claude/ranklens-rate-limiting-1bffa8`.
 **Spec:** [`ROADMAP-2026-09-25-seo-suite.md`](ROADMAP-2026-09-25-seo-suite.md) §2 (the user's, in full).
-**Tool reference:** [`MCP-TOOLS.md`](MCP-TOOLS.md) — generated, 66 tools (47 new).
+**Tool reference:** [`MCP-TOOLS.md`](MCP-TOOLS.md) — generated, 67 tools (48 new). Round 2 fixes: §6.
 
 Read this before touching the vault routes, `db.ts`, the work/playbook stores,
 or `mcp/`. Other sessions: the invariants in §4 are what keeps Claude's writes
@@ -76,7 +76,7 @@ code so there is one meaning. 409 is `tables-missing` / `shrink-refused` /
    vault exists yet.
 2. **Only whitelisted tables are patchable** (`PATCHABLE_TABLES` in
    `vaultPatch.mjs`): project, workItem, playbook, gamePlanItem, annotation,
-   trackedKeyword, linkVendor, issue, linkPlanItem, linkBudget. GSC rows,
+   trackedKeyword, linkVendor, issue, linkPlanItem, linkBudget, serpCheck. GSC rows,
    backlink imports and paid Ahrefs results are written only by the app.
 3. **A new table must be in `db.ts` before anything writes it.** A browser
    that pulls a table it does not know marks itself outdated and stops saving
@@ -93,18 +93,45 @@ code so there is one meaning. 409 is `tables-missing` / `shrink-refused` /
 
 ## 5. Costs and known gaps
 
-- Each Claude write moves the vault version, so each open tab re-pulls the
-  whole snapshot once (and the snapshot bucket is 10/min per IP). Bulk tools
-  exist for that reason; a per-table sync would remove the cost (audit open
-  item 4).
+- Each Claude write moves the vault version; open tabs now wait for the
+  writes to settle and re-pull the snapshot once per burst (§6). Bulk tools
+  still help; a per-table sync would remove the cost (audit open item 4).
 - `rank_history` has no Ahrefs source (not stored per day) and does not read
   the browser's `rankFact` (never uploaded); Search Console from the lifetime
   store is the per-day source, SERP checks the located one.
 - Vendors have no dofollow or language field, so `list_vendors` cannot filter
   on them (it says so).
-- The link plan has no screen yet: it is visible through the MCP
-  (`link_plan`), and its work items appear in the Work Plan.
 - `backfill_project_domains` has not been run against the live vault; run it
   with `dryRun: true` first.
 - The MCP runs from the main checkout; after this lands, fast-forward
   `~/Claude/RankLens` and **run `npm install` in `mcp/`** before starting a new session.
+
+## 6. Round 2 (same day): what the SFSC write test found, and the fixes
+
+Claude ran every write tool against So Fresh So Clean. Everything reported
+success, but several things never reached a screen. Fixed:
+
+| Found | Fix | Where to see it |
+|---|---|---|
+| MCP-added tracked keywords invisible in Rank Tracker (it read only `rankFact`, the per-browser cache) | New **Tracked keywords** panel built from `trackedKeyword`; positions read from the lifetime store (`/api/gsc/series` + `/api/gsc/query-urls`), summarised by `src/lib/rank/trackedPositions.ts`, which the MCP's `rank_history` now also uses, so both report the same numbers. Shows target page, location/device/priority/tier/tags, Claude badge, "Wrong page ranks", URL swaps, days off target. "No data yet" instead of hidden. | Rank Tracker (top) |
+| SERP Tracker ignored the roster | **Tracked keywords** panel: each keyword at its saved location (`src/lib/serp/location.ts` turns "Naples, FL" into DataForSEO's "Naples,Florida,United States") and device, "never checked", select and check with the same estimate/12-hour guard. MCP `run_serp_check` (plan and cost without `confirm: true`). | SERP Tracker (top) |
+| `verify_link_placement` passed a homepage link for a /paint-protection-film/ placement | Each link is followed through its redirects and compared with the planned target: `verified` / `wrong-target` / `lost` (missing or not dofollow) / `unreachable` (status unchanged). Anchor compared separately (`anchorMatch`). HTML entities decoded. New plan status `wrong-target`. | Link Plan → Last check |
+| `anchor_plan_check` dropped verified links | planned, ordered, live and verified all count until a backlink import has the link (then counted once, from the import) | MCP |
+| Dry runs read as done | every summary says "Would …"; `writeReport` prefixes any that do not | MCP |
+| No Link Plan screen, no budget editing | **Link Plan** screen per client and month: budget (editable), committed vs left, rows with vendor, price, status (editable), live URL, last check | sidebar → Link Plan |
+| No way to see where Claude's writes landed | Server **activity log** (`server/activityLog.mjs`): every patch sent with `X-Vault-Actor: claude` is logged with before/after, `GET /__vault/activity`. **Claude activity** screen (per client and all clients) merges it with rows marked `createdBy/updatedBy: "claude"` from before the log existed; "Open" lands on the record, highlighted (`src/lib/recordNav.tsx`). | sidebar → Claude activity |
+| No "who made this" on lists | `ClaudeBadge`, `EvidenceLine`, and an All / By Claude / By you filter on Work Plan & Log, Issues, Game Plan, Rank Tracker, Link Plan; playbooks marked in Campaigns | every list |
+| Every Claude write re-downloaded the vault in every tab | `vault.ts` poll waits for a remote version to settle (unchanged for one poll, max 20 s) before pulling | — |
+| Generic titles on playbook / link-plan items | Work Plan rows say "From the playbook: …" / "From the link plan: …" and link there (with the month) | Work Plan |
+| Campaign grid: "not applied" looked like "planned" | hatched, dashed, "–" cells; legend; "Applied to / All clients" switch | Campaigns |
+| Issues: linked work not clickable, verification hidden | verifiedHow shown with the date; linked work items open in the Work Plan; "Recorded by" visible | Issues |
+| Sidebar overflowed short windows and scrolled the whole app (top bar included) | nav scrolls on its own | everywhere |
+
+Other: `serpCheck` is now patchable (append-only rows from `run_serp_check`);
+the acceptance test's test client moved to `test-detailer.invalid` so link
+checks never reach a real site; `test/rank_serp_check.mjs` covers the new pure
+pieces.
+
+**Not done:** Kalraj's own UI/UX list never arrived (the prompt had a
+placeholder). `backfill_project_domains` still has not been run on the live
+vault (it does cover clients resolved through `client`, like SFSC).

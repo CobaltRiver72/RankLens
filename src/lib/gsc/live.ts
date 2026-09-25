@@ -452,3 +452,31 @@ export async function syncClient(projectId: string, onProgress?: (msg: string) =
     if (Date.now() - started > 15 * 60_000) throw new Error("The sync is taking longer than expected; it continues on the server.");
   }
 }
+
+// --- one keyword's daily history, for the Rank Tracker ---------------------------
+
+export interface KeywordHistory {
+  series: { date: string; position: number; clicks: number; impressions: number }[];
+  days: { date: string; pages: { page: string; clicks: number; impressions: number; position: number }[] }[];
+}
+
+const historyCache = new Map<string, { at: number; promise: Promise<KeywordHistory> }>();
+
+/**
+ * A keyword's day-by-day position and the pages that ranked for it each day,
+ * from the lifetime store — the same two reads the MCP's rank_history makes,
+ * so the Rank Tracker and Claude always agree. Cached in memory for ten minutes.
+ */
+export function keywordHistory(client: LiveClient, query: string, start: string, end: string): Promise<KeywordHistory> {
+  const k = `${client.clientId}|${query}|${start}|${end}`;
+  const hit = historyCache.get(k);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
+  const q = (extra: Record<string, string>) => new URLSearchParams({ client: client.clientId, start, end, ...extra });
+  const promise = Promise.all([
+    getJson<{ rows: KeywordHistory["series"] }>(`/api/gsc/series?${q({ query })}`),
+    getJson<{ days: KeywordHistory["days"] }>(`/api/gsc/query-urls?${q({ query })}`).catch(() => ({ days: [] })),
+  ]).then(([s, u]) => ({ series: s.rows ?? [], days: u.days ?? [] }));
+  historyCache.set(k, { at: Date.now(), promise });
+  promise.catch(() => historyCache.delete(k));
+  return promise;
+}

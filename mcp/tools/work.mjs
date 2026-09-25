@@ -171,7 +171,7 @@ export function registerWorkTools(server) {
       { dryRun },
     );
     const after = out.changes[0]?.after ?? found;
-    return json({ ...writeReport(summary(after), out), item: showWork(after) });
+    return json({ ...writeReport(summary(after, dryRun), out), item: showWork(after) });
   }
 
   server.registerTool(
@@ -181,7 +181,7 @@ export function registerWorkTools(server) {
       description: "Change a work item's status, priority, month, subject, notes. Moving to done stamps doneOn; moving off done clears it. status dropped retires it.",
       inputSchema: UPDATE_FIELDS,
     },
-    guarded((args) => updateWorkItem(args, (w) => `Work item is now ${w.status}.`)),
+    guarded((args) => updateWorkItem(args, (w, dry) => `${dry ? "Would set the work item to" : "Work item is now"} ${w.status}.`)),
   );
 
   server.registerTool(
@@ -192,7 +192,7 @@ export function registerWorkTools(server) {
       inputSchema: { id: z.string(), doneOn: DAY.optional(), observed: z.string().max(4000).optional(), evidence: EVIDENCE, dryRun: DRY_RUN },
     },
     guarded(({ id, doneOn, observed, evidence, dryRun }) =>
-      updateWorkItem({ id, status: "done", doneOn, observed, evidence, dryRun }, (w) => `Done on ${w.doneOn}.`),
+      updateWorkItem({ id, status: "done", doneOn, observed, evidence, dryRun }, (w, dry) => `${dry ? "Would mark it done on" : "Done on"} ${w.doneOn}.`),
     ),
   );
 
@@ -301,7 +301,7 @@ export function registerWorkTools(server) {
         { dryRun },
       );
       const ch = out.changes[0];
-      return json({ project: projectRef(p), ...writeReport(ch.status === "exists" ? "Already in the Game Plan." : "Added to the Game Plan.", out), item: showGp(ch.after) });
+      return json({ project: projectRef(p), ...writeReport(ch.status === "exists" ? "Already in the Game Plan." : dryRun ? "Would add it to the Game Plan." : "Added to the Game Plan.", out), item: showGp(ch.after) });
     }),
   );
 
@@ -332,7 +332,7 @@ export function registerWorkTools(server) {
         },
         { dryRun },
       );
-      return json({ ...writeReport("Game Plan item updated.", out), item: showGp(out.changes[0].after) });
+      return json({ ...writeReport(dryRun ? "Would update the Game Plan item." : "Game Plan item updated.", out), item: showGp(out.changes[0].after) });
     }),
   );
 
@@ -392,7 +392,7 @@ export function registerWorkTools(server) {
         { dryRun },
       );
       const ch = out.changes[0];
-      return json({ ...writeReport(ch.status === "exists" ? "A playbook with that name already exists — returned as is." : "Playbook created.", out), playbook: showPlaybook(ch.after) });
+      return json({ ...writeReport(ch.status === "exists" ? "A playbook with that name already exists — returned as is." : dryRun ? "Would create the playbook." : "Playbook created.", out), playbook: showPlaybook(ch.after) });
     }),
   );
 
@@ -436,7 +436,7 @@ export function registerWorkTools(server) {
         },
         { dryRun },
       );
-      return json({ ...writeReport("Playbook updated.", out), playbook: showPlaybook(out.changes[0].after) });
+      return json({ ...writeReport(dryRun ? "Would update the playbook." : "Playbook updated.", out), playbook: showPlaybook(out.changes[0].after) });
     }),
   );
 

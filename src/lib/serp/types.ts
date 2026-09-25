@@ -47,6 +47,8 @@ export interface SerpResultItem {
 }
 
 export interface SerpCheck {
+  /** "claude" when run through the MCP (run_serp_check). */
+  createdBy?: string;
   id: string;
   projectId: string;
   keyword: string;

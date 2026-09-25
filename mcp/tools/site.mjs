@@ -170,7 +170,7 @@ export function registerSiteTools(server) {
         },
         { dryRun },
       );
-      return json({ project: projectRef({ ...p, domain: d }), ...writeReport(`Domain set to ${d}.`, out) });
+      return json({ project: projectRef({ ...p, domain: d }), ...writeReport(`${dryRun ? "Would set the domain to" : "Domain set to"} ${d}.`, out) });
     }),
   );
 

@@ -27,6 +27,8 @@ import { Button } from "@/components/ui/button";
 import { FillView } from "@/components/ViewContainer";
 import { cn } from "@/lib/utils";
 import { tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
+import { ByFilterSwitch, ClaudeBadge, EvidenceLine, matchesBy, type ByFilter } from "@/components/Provenance";
+import { FOCUS_RING, useFocusRecord, useOpenRecord } from "@/lib/recordNav";
 import {
   AREA_LABEL,
   AREA_ORDER,
@@ -69,6 +71,35 @@ const AREA_ACCENT: Record<WorkArea, string> = {
   reporting: "border-l-indigo-500",
 };
 
+/**
+ * What each row needs beyond the item itself: where it came from (a playbook
+ * or a planned link — their titles alone are generic, "Monthly SEO report",
+ * "Paid placement → …") and whether a deep link is pointing at it.
+ */
+interface RowContext {
+  origin: (item: WorkItem) => { label: string; open: () => void } | null;
+  isFocus: (id: string) => boolean;
+  focusRef: (id: string) => ((el: HTMLElement | null) => void) | undefined;
+}
+const RowCtx = React.createContext<RowContext>({ origin: () => null, isFocus: () => false, focusRef: () => undefined });
+
+/** Badge, evidence and origin under a row's title. */
+function RowMeta({ item }: { item: WorkItem }) {
+  const { origin } = React.useContext(RowCtx);
+  const o = origin(item);
+  if (!o && !item.evidence) return null;
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
+      {o && (
+        <button className="truncate text-[11px] text-primary hover:underline" onClick={o.open} title={o.label}>
+          {o.label}
+        </button>
+      )}
+      <EvidenceLine evidence={item.evidence} className="min-w-0" />
+    </div>
+  );
+}
+
 export function WorkPlan() {
   const { projectId } = useAppState();
   const [tab, setTab] = React.useState<"plan" | "log">("plan");
@@ -84,7 +115,45 @@ export function WorkPlan() {
   const [doneDate, setDoneDate] = React.useState(todayIso());
 
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
-  const items = useLiveQuery(() => (projectId ? listWork(projectId) : []), [projectId]) ?? [];
+  const allItems = useLiveQuery(() => (projectId ? listWork(projectId) : []), [projectId]) ?? [];
+  const [by, setBy] = React.useState<ByFilter>("all");
+  const items = React.useMemo(() => allItems.filter((i) => matchesBy(i, by)), [allItems, by]);
+  const { focusId, isFocus, focusRef } = useFocusRecord();
+  const openRecord = useOpenRecord();
+  const { setView } = useAppState();
+  const playbooks = useLiveQuery(() => db.playbook.toArray(), []);
+  const planLinks = useLiveQuery(() => (projectId ? db.linkPlanItem.where("projectId").equals(projectId).toArray() : []), [projectId]);
+  const rowCtx = React.useMemo<RowContext>(() => {
+    const pbName = new Map((playbooks ?? []).map((p) => [p.id, p.name]));
+    const byWork = new Map((planLinks ?? []).filter((l) => l.workItemId).map((l) => [l.workItemId!, l]));
+    return {
+      isFocus,
+      focusRef,
+      origin: (item) => {
+        const link = byWork.get(item.id);
+        if (link) {
+          return {
+            label: `From the link plan: ${link.anchorText ? `“${link.anchorText}” → ` : ""}${link.targetPage.replace(/^https?:\/\/[^/]+/i, "") || "/"} (${link.status})`,
+            open: () => openRecord({ table: "linkPlanItem", key: link.id, projectId: link.projectId }),
+          };
+        }
+        if (item.playbookId) {
+          return {
+            label: `From the playbook: ${pbName.get(item.playbookId) ?? "a playbook"}${item.plannedFor ? ` · ${monthLabel(item.plannedFor)}` : ""}`,
+            open: () => setView("campaigns", { focusValue: item.playbookId, month: item.plannedFor }),
+          };
+        }
+        return null;
+      },
+    };
+  }, [playbooks, planLinks, isFocus, focusRef, openRecord, setView]);
+
+  // A deep link to a finished item opens the Log, where finished items live.
+  React.useEffect(() => {
+    if (!focusId) return;
+    const hit = allItems.find((i) => i.id === focusId);
+    if (hit) setTab(hit.status === "done" ? "log" : "plan");
+  }, [focusId, allItems]);
 
   const months = React.useMemo(() => horizonMonths(3), []);
   const progress = React.useMemo(() => progressByArea(items, AREA_ORDER), [items]);
@@ -144,9 +213,12 @@ export function WorkPlan() {
             : "Plan the next three months, and keep a dated record of what you actually shipped"
         }
         actions={
-          <Button onClick={() => setAdding((v) => !v)}>
-            <Plus className="h-4 w-4" /> Add work
-          </Button>
+          <>
+            <ByFilterSwitch value={by} onChange={setBy} counts={{ claude: allItems.filter((i) => i.createdBy === "claude").length, total: allItems.length }} />
+            <Button onClick={() => setAdding((v) => !v)}>
+              <Plus className="h-4 w-4" /> Add work
+            </Button>
+          </>
         }
       />
 
@@ -294,6 +366,7 @@ export function WorkPlan() {
         ))}
       </div>
 
+      <RowCtx.Provider value={rowCtx}>
       <div className="min-h-0 flex-1 overflow-auto scrollbar-thin">
         {tab === "plan" ? (
           items.length === 0 && sourcePlan.length === 0 ? (
@@ -385,6 +458,7 @@ export function WorkPlan() {
           </div>
         )}
       </div>
+      </RowCtx.Provider>
     </FillView>
   );
 }
@@ -445,16 +519,22 @@ function PlanRow({
   // argument in the first place.
   const [picking, setPicking] = React.useState(false);
   const [when, setWhen] = React.useState(todayIso());
+  const { isFocus, focusRef } = React.useContext(RowCtx);
   return (
-    <li className={cn("flex items-center gap-3 rounded-lg border border-l-2 bg-card px-3 py-2", AREA_ACCENT[item.area])}>
+    <li
+      ref={focusRef(item.id)}
+      className={cn("flex items-center gap-3 rounded-lg border border-l-2 bg-card px-3 py-2", AREA_ACCENT[item.area], isFocus(item.id) && FOCUS_RING)}
+    >
       <div className="min-w-0 flex-1">
-        <div className="flex items-baseline gap-2">
+        <div className="flex items-center gap-2">
           <span className="truncate text-sm font-medium">{item.title}</span>
           {item.title !== kindLabel(item.kind) && (
             <span className="shrink-0 text-[11px] text-muted-foreground">{kindLabel(item.kind)}</span>
           )}
+          <ClaudeBadge row={item} />
         </div>
         {item.subjectValue && <div className="truncate text-xs text-muted-foreground">{item.subjectValue}</div>}
+        <RowMeta item={item} />
       </div>
       <div className="flex shrink-0 items-center gap-1">
         {picking && (
@@ -547,8 +627,9 @@ function LogRow({
 }) {
   const [observed, setObserved] = React.useState(item.observed ?? "");
   const dirty = observed !== (item.observed ?? "");
+  const { isFocus, focusRef } = React.useContext(RowCtx);
   return (
-    <div className={cn("rounded-lg border border-l-2 bg-card p-3", AREA_ACCENT[item.area])}>
+    <div ref={focusRef(item.id)} className={cn("rounded-lg border border-l-2 bg-card p-3", AREA_ACCENT[item.area], isFocus(item.id) && FOCUS_RING)}>
       <div className="flex flex-wrap items-baseline gap-2">
         <input
           type="date"
@@ -565,7 +646,9 @@ function LogRow({
           {item.title !== kindLabel(item.kind) && ` · ${kindLabel(item.kind)}`}
         </span>
         {item.subjectValue && <span className="truncate text-xs text-muted-foreground">{item.subjectValue}</span>}
+        <ClaudeBadge row={item} />
       </div>
+      <RowMeta item={item} />
       <div className="mt-2 flex items-end gap-2">
         <div className="flex flex-1 flex-col gap-1">
           <label htmlFor={`obs-${item.id}`} className="text-[11px] font-medium text-muted-foreground">

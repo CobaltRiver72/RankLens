@@ -379,7 +379,7 @@ const server = http.createServer(async (req, res) => {
       // so they get their own buckets rather than eating the snapshot's 10.
       const isPut = req.method === "PUT";
       const isMeta = req.method === "GET" && pathname === "/__vault/meta";
-      const isTables = req.method === "GET" && pathname === "/__vault/tables";
+      const isTables = req.method === "GET" && (pathname === "/__vault/tables" || pathname === "/__vault/activity");
       const isPatch = req.method === "POST" && pathname === "/__vault/patch";
       const [bucket, max] = isPut
         ? ["vput", 30]

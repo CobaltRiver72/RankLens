@@ -19,7 +19,7 @@ import {
   Radar,
   LineChart,
   ClipboardList,
-  Megaphone, Building2, Braces, ShieldAlert,} from "lucide-react";
+  Megaphone, Building2, Braces, ShieldAlert, Coins, Bot,} from "lucide-react";
 import { downloadProjectJson } from "@/lib/exportData";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db } from "@/lib/db";
@@ -51,7 +51,9 @@ const NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "ranktracker", label: "Rank Tracker", icon: LineChart },
   { key: "issues", label: "Issues", icon: ShieldAlert },
   { key: "workplan", label: "Work Plan", icon: ClipboardList },
+  { key: "linkplan", label: "Link Plan", icon: Coins },
   { key: "gameplan", label: "Game Plan", icon: ListChecks },
+  { key: "activity", label: "Claude activity", icon: Bot },
   { key: "imports", label: "Imports", icon: Upload },
 ];
 
@@ -61,6 +63,7 @@ const NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
 const GLOBAL_NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "campaigns", label: "Campaigns", icon: Megaphone },
   { key: "fleetissues", label: "Issues · all clients", icon: ShieldAlert },
+  { key: "fleetactivity", label: "Claude activity · all", icon: Bot },
   { key: "marketplace", label: "Link Marketplace", icon: Store },
 ];
 
@@ -385,7 +388,10 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
       </div>
 
       {/* Nav */}
-      <nav className="mt-4 flex-1 space-y-1 px-3">
+      {/* Scrolls on its own. Without min-h-0 + overflow the list pushed the
+          sidebar past the window, and focusing a lower item scrolled the WHOLE
+          app up, top bar included, with no way to scroll it back. */}
+      <nav className="mt-4 min-h-0 flex-1 space-y-1 overflow-y-auto px-3 pb-2 scrollbar-thin">
         {NAV.map(({ key, label, icon: Icon }) => (
           <button
             key={key}

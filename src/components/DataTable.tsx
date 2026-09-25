@@ -207,6 +207,11 @@ interface DataTableProps<T> {
    * "what I'm looking at", e.g. refreshing only the filtered rows.
    */
   onVisibleRowsChange?: (rows: T[]) => void;
+  /**
+   * A row to scroll to and highlight — a deep link ("open this record") landing
+   * on the table. Scrolled to once when it first appears in the rows.
+   */
+  highlightRowId?: string | null;
 }
 
 export function DataTable<T>({
@@ -227,6 +232,7 @@ export function DataTable<T>({
   filterBar,
   regexText,
   onVisibleRowsChange,
+  highlightRowId,
 }: DataTableProps<T>) {
   // An external filter bar owns filtering for this table; the in-header inputs
   // would be a second, competing filter state. See the prop's doc comment.
@@ -395,6 +401,16 @@ export function DataTable<T>({
   });
   const virtualRows = virtualizer.getVirtualItems();
   const totalSize = virtualizer.getTotalSize();
+
+  // Deep link: bring the requested row on screen once, whatever the scroll.
+  const scrolledTo = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!highlightRowId || scrolledTo.current === highlightRowId) return;
+    const i = rows.findIndex((r) => r.id === highlightRowId);
+    if (i < 0) return;
+    scrolledTo.current = highlightRowId;
+    virtualizer.scrollToIndex(i, { align: "center" });
+  }, [highlightRowId, rows, virtualizer]);
 
   const anyFilterable = columns.some((c) => (c.meta as ColumnMetaRL | undefined)?.filterType);
 
@@ -605,6 +621,7 @@ export function DataTable<T>({
                     // mid-table once the columns overflowed horizontally.
                     "absolute left-0 grid items-center border-b text-sm transition-colors hover:bg-accent/50",
                     onRowClick && "cursor-pointer",
+                    highlightRowId && row.id === highlightRowId && "bg-primary/10 outline outline-2 -outline-offset-2 outline-primary",
                   )}
                   style={{
                     gridTemplateColumns: gridTemplate,

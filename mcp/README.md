@@ -43,6 +43,10 @@ Each Claude write moves the vault version, so every open RankLens tab pulls
 the snapshot once afterwards. Prefer the bulk tools (`bulk_create_work_items`,
 `bulk_create_issues`, `apply_playbook`) over many single writes.
 
+Every write carries `X-Vault-Actor: claude`, so the server logs it with its
+before and after (`GET /__vault/activity`); the app's **Claude activity**
+screen shows that log and opens each record.
+
 Acceptance run (a real server on a throwaway vault, a real MCP client):
 `node test/mcp_write_check.mjs`.
 
