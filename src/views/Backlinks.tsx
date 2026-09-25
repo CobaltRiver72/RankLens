@@ -105,7 +105,7 @@ export function Backlinks() {
         subtitle="Reconcile GSC, Ahrefs & Semrush — every row from every tool, nothing hidden."
         actions={
           projectId && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 sm:justify-end">
               <Button
                 variant="outline"
                 size="icon"

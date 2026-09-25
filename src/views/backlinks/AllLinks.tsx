@@ -208,7 +208,7 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
     <div className="rounded-lg border bg-card px-3 py-2 text-sm shadow-soft">
       {/* Idle / checking — offer the action */}
       {(phase === "idle" || phase === "checking") && (
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <span className="min-w-0 truncate text-muted-foreground">
             {entities.length} crawler-only link{entities.length === 1 ? "" : "s"} not yet checked against Google
             {uniquePageCount !== entities.length
@@ -216,7 +216,7 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
               : ""}
             .
           </span>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="ghost"
               size="sm"

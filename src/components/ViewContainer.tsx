@@ -19,7 +19,7 @@ export function TabScrollView({ children }: { children: React.ReactNode }) {
 export function ScrollView({ children }: { children: React.ReactNode }) {
   return (
     <div className="h-full overflow-auto scrollbar-thin">
-      <div className="mx-auto max-w-7xl space-y-6 p-6">{children}</div>
+      <div className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">{children}</div>
     </div>
   );
 }
@@ -35,7 +35,7 @@ export function ScrollView({ children }: { children: React.ReactNode }) {
  * so the right-hand columns and buttons were cut off with no scrollbar to reach
  * them. Sized to the space, the table scrolls inside its own box instead.
  */
-export const fillViewClass = "mx-auto flex h-full w-full min-w-0 max-w-7xl flex-col gap-4 p-6";
+export const fillViewClass = "mx-auto flex h-full w-full min-w-0 max-w-7xl flex-col gap-4 p-4 sm:p-6";
 
 export function FillView({ children }: { children: React.ReactNode }) {
   return <div className={fillViewClass}>{children}</div>;

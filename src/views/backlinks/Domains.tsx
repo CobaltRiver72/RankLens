@@ -199,11 +199,11 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
 
   return (
     <div className="mb-3 space-y-2 rounded-lg border bg-card px-3 py-2 text-sm shadow-soft">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <span className="min-w-0 truncate text-muted-foreground">
           {domains.length} referring domain{domains.length === 1 ? "" : "s"} · live Ahrefs data
         </span>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button variant="ghost" size="sm" onClick={() => void onCheckDr()} disabled={drBusy}>
             {drBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Gauge className="h-4 w-4" />}
             {drBusy ? "Checking DR…" : "Check DR (free)"}

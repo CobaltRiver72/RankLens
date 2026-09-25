@@ -60,6 +60,15 @@ export default function App() {
   const { ready, view, projectId, activeSnapshotId, setActiveSnapshotId } = useAppState();
   const [newProjectOpen, setNewProjectOpen] = React.useState(false);
   const [commandOpen, setCommandOpen] = React.useState(false);
+  // Below the md breakpoint the sidebar is a drawer, opened from the top bar.
+  const [navOpen, setNavOpen] = React.useState(false);
+  React.useEffect(() => setNavOpen(false), [view, projectId]);
+  React.useEffect(() => {
+    if (!navOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setNavOpen(false);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [navOpen]);
 
   React.useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -145,9 +154,26 @@ export default function App() {
 
   return (
     <div className="flex h-full overflow-hidden">
-      <Sidebar onNewProject={() => setNewProjectOpen(true)} />
+      {/* A fixed column from md up. Below that it took 240 of a phone's 375px
+          and left every page 135px wide, so there it is a drawer instead. */}
+      <div className="hidden md:flex">
+        <Sidebar onNewProject={() => setNewProjectOpen(true)} />
+      </div>
+      {navOpen && (
+        <div className="fixed inset-0 z-40 md:hidden" role="dialog" aria-modal="true" aria-label="Navigation">
+          <div className="absolute inset-0 bg-black/40" onClick={() => setNavOpen(false)} />
+          <div className="absolute inset-y-0 left-0 flex bg-card shadow-xl">
+            <Sidebar
+              onNewProject={() => {
+                setNavOpen(false);
+                setNewProjectOpen(true);
+              }}
+            />
+          </div>
+        </div>
+      )}
       <div className="flex min-w-0 flex-1 flex-col">
-        <Topbar onOpenCommand={() => setCommandOpen(true)} />
+        <Topbar onOpenCommand={() => setCommandOpen(true)} onOpenNav={() => setNavOpen(true)} />
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <React.Suspense fallback={<ViewFallback />}>
             {/* Keyed on the client as well as the view: switching client
