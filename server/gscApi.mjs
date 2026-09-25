@@ -14,6 +14,8 @@
 //   GET  /api/gsc/pages?client=&start=&end=&limit=&offset=&search=&order=
 //   GET  /api/gsc/query-pages?client=&start=&end=&query=|&page=|&page_exact=
 //   GET  /api/gsc/series?client=&start=&end=[&query=|&page=]   day by day
+//   GET  /api/gsc/query-urls?client=&start=&end=&query=   which URL ranked, day by day
+//   GET  /api/gsc/fleet?start=&end=                       site totals for every client
 //   GET  /api/gsc/devices?client=&start=&end=
 //   GET  /api/gsc/countries?client=&start=&end=
 //   POST /api/gsc/refresh?client=                 start syncing this client and fetch now
@@ -151,6 +153,33 @@ export function createGscApi({ store, unavailableReason, ingest, getClients, sen
         return sendJson(res, 200, { clients: clients.map(describe) }), true;
       }
 
+      if (p === "/api/gsc/fleet") {
+        // Every client with a property, one summed query. Clients that share a
+        // property share its numbers.
+        let start = url.searchParams.get("start");
+        let end = url.searchParams.get("end");
+        if (!start || !end || !isDate(start) || !isDate(end) || start > end) {
+          return sendJson(res, 400, { ok: false, code: "range-required", message: "Pass start and end, YYYY-MM-DD." }), true;
+        }
+        const bySite = store.fleetSummary(start, end);
+        const tracked = new Set(store.trackedSites());
+        return (
+          sendJson(res, 200, {
+            range: { start, end },
+            clients: clients.map((c) => ({
+              clientId: c.clientId,
+              projectId: c.projectId,
+              name: c.name,
+              domain: c.domain ?? null,
+              gscProperty: c.gscProperty ?? null,
+              tracked: !!(c.gscProperty && tracked.has(c.gscProperty)),
+              summary: c.gscProperty ? (bySite[c.gscProperty] ?? null) : null,
+            })),
+          }),
+          true
+        );
+      }
+
       const needle = url.searchParams.get("client");
       const client = resolve(clients, needle);
       if (!client) {
@@ -248,6 +277,11 @@ export function createGscApi({ store, unavailableReason, ingest, getClients, sen
           const query = url.searchParams.get("query") ?? undefined;
           const page = url.searchParams.get("page") ?? undefined;
           return sendJson(res, 200, { ...head, rows: store.series(site, start, end, { query, page }) }), true;
+        }
+        case "/api/gsc/query-urls": {
+          const query = url.searchParams.get("query");
+          if (!query) return sendJson(res, 400, { ok: false, code: "query-required" }), true;
+          return sendJson(res, 200, { ...head, query, days: store.rankingUrls(site, start, end, query) }), true;
         }
         case "/api/gsc/devices":
           return sendJson(res, 200, { ...head, rows: store.devices(site, start, end) }), true;

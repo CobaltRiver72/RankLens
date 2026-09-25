@@ -354,6 +354,45 @@ function createStore(db, file) {
       .map((r) => ({ date: fromDay(r.day), ...shape({ clicks: r.clicks, impressions: r.impressions, position: r.position }) }));
   }
 
+  /**
+   * Which URL ranked for one exact query on each day: every page that had
+   * impressions for it that day, best (most impressions) first. A day where
+   * the top page differs from the day before is a URL swap — the thing a
+   * per-keyword position line hides.
+   */
+  function rankingUrls(siteUrl, start, end, query) {
+    const a = rangeArgs(siteUrl, start, end);
+    if (!a) return [];
+    const rows = prep(
+      `SELECT x.day, u.text AS page, x.clicks AS clicks, x.impr AS impressions, x.pos AS position ` +
+        `FROM d_qp x JOIN term t ON t.id = x.q JOIN url u ON u.id = x.p ` +
+        `WHERE x.site = ? AND x.day BETWEEN ? AND ? AND t.text = ? ORDER BY x.day, x.impr DESC, x.pos ASC`,
+    ).all(...a, query);
+    const out = [];
+    for (const r of rows) {
+      const date = fromDay(r.day);
+      let d = out[out.length - 1];
+      if (!d || d.date !== date) out.push((d = { date, pages: [] }));
+      d.pages.push({ page: r.page, clicks: r.clicks, impressions: r.impressions, position: r.position });
+    }
+    return out;
+  }
+
+  /**
+   * Site totals for a range, for every stored property at once — the fleet
+   * view's one query instead of one per client.
+   * @returns {Record<string, {clicks:number, impressions:number, ctr:number, position:number, days:number}>}
+   */
+  function fleetSummary(start, end) {
+    const rows = prep(
+      `SELECT s.url AS url, ${AGG}, COUNT(*) AS days FROM d_total x JOIN site s ON s.id = x.site ` +
+        `WHERE x.day BETWEEN ? AND ? GROUP BY x.site`,
+    ).all(toDay(start), toDay(end));
+    const out = {};
+    for (const r of rows) out[r.url] = shape({ clicks: r.clicks, impressions: r.impressions, position: r.position, days: r.days });
+    return out;
+  }
+
   function breakdown(kind, siteUrl, start, end) {
     const a = rangeArgs(siteUrl, start, end);
     if (!a) return [];
@@ -450,6 +489,8 @@ function createStore(db, file) {
     pages,
     queryPages,
     series,
+    rankingUrls,
+    fleetSummary,
     trackedSites,
     setTracked,
     deleteSite,

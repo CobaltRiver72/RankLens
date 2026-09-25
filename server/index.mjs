@@ -6,7 +6,7 @@
 // build artefact is dist/.
 //
 // ONE process, by platform constraint: Hostinger runs a single entry file per
-// app. So this serves the built SPA, answers the five /__vault routes, and (in
+// app. So this serves the built SPA, answers the /__vault routes, and (in
 // Ship 2) proxies the companion — all same-origin, which is also what removes
 // the mixed-content problem that made the hosted app unable to reach anything.
 //
@@ -373,9 +373,23 @@ const server = http.createServer(async (req, res) => {
       // the rest of the minute. /meta is a stat() and a tiny JSON body; it
       // gets room for several tabs. The snapshot is the whole database and
       // keeps the tight ceiling.
+      //
+      // /tables and /patch are the record-level routes a non-browser writer
+      // (the MCP) uses: a few small tables per call, never the whole vault,
+      // so they get their own buckets rather than eating the snapshot's 10.
       const isPut = req.method === "PUT";
       const isMeta = req.method === "GET" && pathname === "/__vault/meta";
-      const [bucket, max] = isPut ? ["vput", 30] : isMeta ? ["vmeta", 120] : ["vget", 10];
+      const isTables = req.method === "GET" && pathname === "/__vault/tables";
+      const isPatch = req.method === "POST" && pathname === "/__vault/patch";
+      const [bucket, max] = isPut
+        ? ["vput", 30]
+        : isMeta
+          ? ["vmeta", 120]
+          : isTables
+            ? ["vtables", 120]
+            : isPatch
+              ? ["vpatch", 60]
+              : ["vget", 10];
       const retryS = overLimit(`${ip}:${bucket}`, max, 60 * 1000);
       if (retryS) return rateLimited(res, retryS);
       return void (await vault.handle(req, res, pathname + url.search));

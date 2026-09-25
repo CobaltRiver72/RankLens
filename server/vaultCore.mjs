@@ -15,6 +15,11 @@
 //   GET  /__vault/backups           → { ok, backups: [{name, mtimeMs, bytes}] }
 //   POST /__vault/backups/restore   → body { name } → copies that backup over
 //                                      the live file → { ok, mtimeMs }
+//   GET  /__vault/tables?names=a,b  → { ok, mtimeMs, tables: { a: […], b: […] } }
+//                                      a few tables' raw bytes, nothing parsed
+//   POST /__vault/patch             → body { ops } → upsert rows into a few
+//                                      tables → { ok, mtimeMs, results }
+//                                      (vaultPatch.mjs; for non-browser writers)
 //
 // Everything hosting needs beyond dev is an OPTION, defaulted OFF, so that
 // `npm run dev` behaves exactly as it did before the extraction.
@@ -27,6 +32,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
+import { applyPatch, isTableName, tablesBody, validateOps } from "./vaultPatch.mjs";
 
 const gzip = promisify(zlib.gzip);
 const gunzip = promisify(zlib.gunzip);
@@ -622,15 +628,15 @@ export function createVaultRoutes(opts) {
     return { tmp, bytes };
   }
 
-  /** Small bodies only (restore's {name}) — never the snapshot. */
-  function readSmallBody(req) {
+  /** Small bodies only (restore's {name}, a patch's ops) — never the snapshot. */
+  function readSmallBody(req, cap = 1024 * 1024) {
     return new Promise((resolve, reject) => {
       const chunks = [];
       let n = 0;
       req.on("data", (c) => {
         n += c.length;
-        if (n > 1024 * 1024) {
-          reject(new Error("body too large"));
+        if (n > cap) {
+          reject(Object.assign(new Error("body too large"), { code: "too-large" }));
           req.destroy();
           return;
         }
@@ -825,6 +831,14 @@ export function createVaultRoutes(opts) {
       return restoreBackup(req, res);
     }
 
+    if (method === "GET" && url.startsWith("/__vault/tables")) {
+      return readTables(req, res, url);
+    }
+
+    if (method === "POST" && url.startsWith("/__vault/patch")) {
+      return patchRows(req, res);
+    }
+
     return sendJson(res, 404, { ok: false, error: "unknown vault route" });
   }
 
@@ -1001,6 +1015,87 @@ export function createVaultRoutes(opts) {
     } finally {
       if (stagedTmp) await fs.unlink(stagedTmp).catch(() => {});
     }
+  }
+
+  /**
+   * GET /__vault/tables?names=workItem,issue — a few tables, byte-sliced out
+   * of the file. For a writer that needs the current rows of what it is about
+   * to change (and the mtime to send back as its base) without downloading the
+   * whole database. Read from one open handle, so the mtime is the mtime of
+   * these exact bytes, as for /snapshot.
+   */
+  async function readTables(req, res, url) {
+    const q = new URLSearchParams(url.includes("?") ? url.slice(url.indexOf("?") + 1) : "");
+    const names = [...new Set((q.get("names") || "").split(",").map((s) => s.trim()).filter(Boolean))];
+    if (!names.length || names.length > 32 || !names.every(isTableName)) {
+      return sendJson(res, 400, { ok: false, code: "bad-names", error: "names must be 1–32 comma-separated table names" });
+    }
+    let fh;
+    try {
+      fh = await fs.open(file, "r");
+    } catch {
+      return sendJson(res, 404, { ok: false, exists: false });
+    }
+    try {
+      const st = await fh.stat();
+      const body = tablesBody(await fh.readFile(), names, st.mtimeMs);
+      if (!body) return sendJson(res, 500, { ok: false, code: "vault-unreadable" });
+      res.statusCode = 200;
+      res.setHeader("Content-Type", "application/json");
+      res.setHeader("Cache-Control", "no-store");
+      // The vendor directory alone is tens of MB of repetitive JSON.
+      if (body.length > 64 * 1024 && /\bgzip\b/.test(String(req.headers["accept-encoding"] || ""))) {
+        res.setHeader("Content-Encoding", "gzip");
+        return void res.end(await gzip(body));
+      }
+      return void res.end(body);
+    } finally {
+      await fh.close().catch(() => {});
+    }
+  }
+
+  /**
+   * POST /__vault/patch — upsert rows into a few tables, leaving every other
+   * byte of the vault as it was (see vaultPatch.mjs).
+   *
+   * The same gates as a PUT where they apply: read-only, and the
+   * X-Vault-Base-Mtime precondition checked again inside the write lock, so a
+   * patch computed from rows that have since changed is refused (412) and the
+   * caller re-reads. There is no shrink gate because a patch cannot remove a
+   * row; and it never creates a vault, because a vault seeded from a patch
+   * would hold a handful of tables and read as "every other table deleted" to
+   * the first browser that pulled it.
+   */
+  async function patchRows(req, res) {
+    if (isReadOnly()) return sendJson(res, 503, { ok: false, code: "readonly" });
+    const early = preconditionFailure(req, await mtime());
+    if (early) return sendJson(res, early.status, early.body);
+    let ops;
+    try {
+      ops = validateOps(JSON.parse(await readSmallBody(req, 8 * 1024 * 1024)));
+    } catch (e) {
+      if (e?.code === "too-large") return sendJson(res, 413, { ok: false, code: "too-large" });
+      return sendJson(res, 400, { ok: false, code: e?.code || "unparseable", error: String(e?.message || e) });
+    }
+    return withWriteLock(async () => {
+      const live = await mtime();
+      if (live === null) return sendJson(res, 409, { ok: false, code: "no-vault", error: "nothing has been saved to this vault yet" });
+      const late = preconditionFailure(req, live);
+      if (late) return sendJson(res, late.status, late.body);
+      const current = await fs.readFile(file);
+      let out;
+      try {
+        out = applyPatch(current, ops);
+      } catch (e) {
+        return sendJson(res, 500, { ok: false, code: e?.code || "patch-failed" });
+      }
+      if (!out.buf) return sendJson(res, 200, { ok: true, mtimeMs: live, changed: 0, results: out.results });
+      const counts = countsOf(out.buf);
+      if (!counts) return sendJson(res, 500, { ok: false, code: "patch-produced-unreadable-vault" });
+      const m = await publish(out.buf, counts);
+      const changed = out.results.filter((r) => r.status === "inserted" || r.status === "updated").length;
+      return sendJson(res, 200, { ok: true, mtimeMs: m, changed, results: out.results });
+    });
   }
 
   async function restoreBackup(req, res) {
