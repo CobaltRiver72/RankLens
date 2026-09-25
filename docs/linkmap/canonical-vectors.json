@@ -1,0 +1,61 @@
+{
+  "source": "src/lib/backlinks/canonical.ts canonicalUrlKey",
+  "vectors": [
+    {
+      "input": "https://www.example.com/",
+      "key": "example.com/"
+    },
+    {
+      "input": "http://example.com",
+      "key": "example.com/"
+    },
+    {
+      "input": "https://example.com/services/tint/",
+      "key": "example.com/services/tint"
+    },
+    {
+      "input": "https://example.com//a//b/",
+      "key": "example.com/a/b"
+    },
+    {
+      "input": "https://example.com/?utm_source=GBP&utm_medium=x",
+      "key": "example.com/"
+    },
+    {
+      "input": "https://example.com/p?b=2&a=1",
+      "key": "example.com/p?a=1&b=2"
+    },
+    {
+      "input": "https://EXAMPLE.com:443/Path%2fx/",
+      "key": "example.com/Path%2Fx"
+    },
+    {
+      "input": "https://example.com:8080/x",
+      "key": "example.com:8080/x"
+    },
+    {
+      "input": "https://example.com/p?a=&b=1",
+      "key": "example.com/p?b=1"
+    },
+    {
+      "input": "https://example.com/p?gclid=abc&x=1",
+      "key": "example.com/p?x=1"
+    },
+    {
+      "input": "https://www.sofreshsocleandetailers.com/ceramic-coatings-naples-fl/",
+      "key": "sofreshsocleandetailers.com/ceramic-coatings-naples-fl"
+    },
+    {
+      "input": "https://sofreshsocleandetailers.com/?utm_source=GBP&utm_medium=Click&utm_campaign=organic",
+      "key": "sofreshsocleandetailers.com/"
+    },
+    {
+      "input": "https://example.com/index.html",
+      "key": "example.com/index.html"
+    },
+    {
+      "input": "https://example.com/p#section",
+      "key": "example.com/p"
+    }
+  ]
+}
