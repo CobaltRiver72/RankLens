@@ -209,7 +209,8 @@ function ActivityView({ projectId, fleet }: { projectId: string | null; fleet?: 
                     {changes.slice(0, 12).map((c) => (
                       <React.Fragment key={c.field}>
                         <dt className="font-medium text-muted-foreground">{c.label}</dt>
-                        <dd className="min-w-0">
+                        {/* break-words: a value can be one long URL, and on a phone it ran out of the card. */}
+                        <dd className="min-w-0 break-words">
                           <span className="text-rose-700 line-through decoration-rose-300 dark:text-rose-300">{c.from}</span>
                           <span className="px-1.5 text-muted-foreground">→</span>
                           <span className="text-emerald-700 dark:text-emerald-300">{c.to}</span>

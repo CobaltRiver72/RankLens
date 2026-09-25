@@ -6,7 +6,7 @@
 // follows every recompute goes nowhere. The backlinks Web Worker runs in-process
 // through a tiny Worker shim (below).
 //
-// Needs: npm install --no-save fake-indexeddb
+// Needs fake-indexeddb, a devDependency (npm install / npm ci provides it).
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/backlinks_fixes_check.ts
 import "fake-indexeddb/auto";
 import { createHash } from "node:crypto";

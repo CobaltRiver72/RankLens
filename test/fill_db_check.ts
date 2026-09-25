@@ -9,7 +9,7 @@
 // being guessed at.
 //
 // SAFETY: fake-indexeddb, gone when this process exits.
-// Needs: npm install --no-save fake-indexeddb
+// Needs fake-indexeddb, a devDependency (npm install / npm ci provides it).
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/fill_db_check.ts
 import "fake-indexeddb/auto";
 import { db } from "@/lib/db";

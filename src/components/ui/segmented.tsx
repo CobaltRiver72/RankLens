@@ -59,9 +59,14 @@ export function Segmented<T extends string>({
     <div
       role="radiogroup"
       aria-label={label}
+      // Wraps, like the tab list, when it has more options than the space: a
+      // row that could not wrap was wider than a phone (Claude activity's
+      // record types), and the whole page scrolled sideways. The buttons have
+      // their own height (the box's, less its border and padding), so a switch
+      // that fits is exactly the h-8 / h-9 it always was.
       className={cn(
-        "inline-flex shrink-0 items-center gap-0.5 rounded-lg border bg-card p-0.5",
-        size === "sm" ? "h-8" : "h-9",
+        "inline-flex max-w-full shrink-0 flex-wrap items-center gap-0.5 rounded-lg border bg-card p-0.5",
+        size === "sm" ? "min-h-8" : "min-h-9",
         disabled && "opacity-50",
         className,
       )}
@@ -78,9 +83,9 @@ export function Segmented<T extends string>({
             disabled={disabled || o.disabled}
             onClick={() => onChange(o.value)}
             className={cn(
-              "inline-flex h-full items-center whitespace-nowrap rounded-md font-medium transition-colors",
+              "inline-flex items-center whitespace-nowrap rounded-md font-medium transition-colors",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed",
-              size === "sm" ? "px-2.5 text-xs" : "px-3 text-sm",
+              size === "sm" ? "h-[26px] px-2.5 text-xs" : "h-[30px] px-3 text-sm",
               on ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:bg-accent hover:text-foreground",
             )}
           >

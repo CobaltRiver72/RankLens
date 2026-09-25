@@ -166,7 +166,18 @@ function GscDot({ project, snapshotCount }: { project: Project; snapshotCount: n
   );
 }
 
-export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
+export function Sidebar({
+  onNewProject,
+  onNavigate,
+}: {
+  onNewProject: () => void;
+  /**
+   * A page or a client was picked. The phone drawer closes on it: it already
+   * closed when the view changed, but picking the page you were on changed
+   * nothing and left it open over the page.
+   */
+  onNavigate?: () => void;
+}) {
   const { projectId, view, setProjectId, setView } = useAppState();
   const projects = useLiveQuery(() => db.project.toArray(), []) ?? [];
   const sync = useSyncStatus();
@@ -298,6 +309,7 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
                         // what clears the filter — so clear it here too.
                         setMenuOpen(false);
                         setProjectQuery("");
+                        onNavigate?.();
                       }
                     } else if (e.key === "Escape" && projectQuery) {
                       // Clear the filter first; a second Escape closes the menu.
@@ -321,7 +333,10 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
               {shownProjects.map((p) => (
                 <DropdownMenu.Item
                   key={p.id}
-                  onSelect={() => setProjectId(p.id)}
+                  onSelect={() => {
+                    setProjectId(p.id);
+                    onNavigate?.();
+                  }}
                   className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent"
                 >
                   <span className="flex min-w-0 items-center gap-2">
@@ -393,7 +408,10 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
         {NAV.map(({ key, label, icon: Icon }) => (
           <button
             key={key}
-            onClick={() => setView(key)}
+            onClick={() => {
+              setView(key);
+              onNavigate?.();
+            }}
             className={cn(
               "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
               view === key
@@ -413,7 +431,10 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
         {GLOBAL_NAV.map(({ key, label, icon: Icon }) => (
           <button
             key={key}
-            onClick={() => setView(key)}
+            onClick={() => {
+              setView(key);
+              onNavigate?.();
+            }}
             className={cn(
               "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
               view === key

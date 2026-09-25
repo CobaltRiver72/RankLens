@@ -264,45 +264,63 @@ function createStore(db, file) {
     return shape(prep(`SELECT ${AGG}, COUNT(*) AS days FROM d_total x WHERE x.site = ? AND x.day BETWEEN ? AND ?`).get(...a));
   }
 
+  // Every read below runs on the event loop: while one is summing, the server
+  // answers nothing else — sign-in and vault saves included. So a range is
+  // grouped on the integer ids, sorted and cut to the page, and only THEN
+  // joined to its text. Joining first carried every day-row's keyword or URL
+  // string through the sort: for a large site on all of its history (4.3M
+  // keyword × page day-rows, measured 2026-09-25) that was 4.6 s for the pairs
+  // and 5.1 s for the keyword table, against 1.9 s and 1.6 s this way, the
+  // rows and their order the same. A text search has to join first to filter
+  // on the text, and keeps that form.
+
+  /**
+   * One dimension's rows for a range, summed across its days, with how many
+   * there are in all. The total comes out of the same pass (a window over the
+   * groups) — it was a second scan — except on a page past the end, which has
+   * no row to carry it.
+   */
+  function ranked(spec, siteUrl, start, end, o) {
+    const a = rangeArgs(siteUrl, start, end);
+    if (!a) return { total: 0, rows: [] };
+    const { table, col, dict, as } = spec;
+    const order = o.order === "impressions" ? "impressions DESC, clicks DESC" : "clicks DESC, impressions DESC";
+    const pageArgs = [o.limit ?? 1000, o.offset ?? 0];
+    if (o.search) {
+      const args = [...a, `%${o.search}%`];
+      const total = prep(
+        `SELECT COUNT(DISTINCT x.${col}) n FROM ${table} x JOIN ${dict} d ON d.id = x.${col} WHERE x.site = ? AND x.day BETWEEN ? AND ? AND d.text LIKE ?`,
+      ).get(...args).n;
+      const rows = prep(
+        `SELECT d.text AS ${as}, ${AGG} FROM ${table} x JOIN ${dict} d ON d.id = x.${col} ` +
+          `WHERE x.site = ? AND x.day BETWEEN ? AND ? AND d.text LIKE ? GROUP BY x.${col} ORDER BY ${order} LIMIT ? OFFSET ?`,
+      )
+        .all(...args, ...pageArgs)
+        .map(shape);
+      return { total, rows };
+    }
+    const rows = prep(
+      `SELECT d.text AS ${as}, g.clicks AS clicks, g.impressions AS impressions, g.position AS position, g.total AS total FROM ` +
+        `(SELECT x.${col} AS id, ${AGG}, COUNT(*) OVER () AS total FROM ${table} x WHERE x.site = ? AND x.day BETWEEN ? AND ? ` +
+        `GROUP BY x.${col} ORDER BY ${order} LIMIT ? OFFSET ?) g JOIN ${dict} d ON d.id = g.id ORDER BY ${order}`,
+    ).all(...a, ...pageArgs);
+    const total = rows.length
+      ? rows[0].total
+      : prep(`SELECT COUNT(DISTINCT x.${col}) n FROM ${table} x WHERE x.site = ? AND x.day BETWEEN ? AND ?`).get(...a).n;
+    return { total, rows: rows.map(({ total: _, ...r }) => shape(r)) };
+  }
+
   /**
    * Keywords for a range, summed across its days.
    * @param {{limit?:number, offset?:number, search?:string, order?:"clicks"|"impressions"}} o
    */
   function queries(siteUrl, start, end, o = {}) {
-    const a = rangeArgs(siteUrl, start, end);
-    if (!a) return { total: 0, rows: [] };
-    const where = o.search ? " AND t.text LIKE ?" : "";
-    const args = o.search ? [...a, `%${o.search}%`] : a;
-    const total = prep(
-      `SELECT COUNT(DISTINCT x.q) n FROM d_query x JOIN term t ON t.id = x.q WHERE x.site = ? AND x.day BETWEEN ? AND ?${where}`,
-    ).get(...args).n;
-    const order = o.order === "impressions" ? "impressions DESC, clicks DESC" : "clicks DESC, impressions DESC";
-    const rows = prep(
-      `SELECT t.text AS query, ${AGG} FROM d_query x JOIN term t ON t.id = x.q ` +
-        `WHERE x.site = ? AND x.day BETWEEN ? AND ?${where} GROUP BY x.q ORDER BY ${order} LIMIT ? OFFSET ?`,
-    )
-      .all(...args, o.limit ?? 1000, o.offset ?? 0)
-      .map(shape);
-    return { total, rows };
+    return ranked({ table: "d_query", col: "q", dict: "term", as: "query" }, siteUrl, start, end, o);
   }
 
   /** Pages for a range, from the [page] rows (GSC's page totals, not a sum of query×page). */
   function pages(siteUrl, start, end, o = {}) {
-    const a = rangeArgs(siteUrl, start, end);
-    if (!a) return { total: 0, rows: [] };
-    const where = o.search ? " AND u.text LIKE ?" : "";
-    const args = o.search ? [...a, `%${o.search}%`] : a;
-    const total = prep(
-      `SELECT COUNT(DISTINCT x.p) n FROM d_page x JOIN url u ON u.id = x.p WHERE x.site = ? AND x.day BETWEEN ? AND ?${where}`,
-    ).get(...args).n;
-    const order = o.order === "impressions" ? "impressions DESC, clicks DESC" : "clicks DESC, impressions DESC";
-    const rows = prep(
-      `SELECT u.text AS page, ${AGG} FROM d_page x JOIN url u ON u.id = x.p ` +
-        `WHERE x.site = ? AND x.day BETWEEN ? AND ?${where} GROUP BY x.p ORDER BY ${order} LIMIT ? OFFSET ?`,
-    )
-      .all(...args, o.limit ?? 1000, o.offset ?? 0)
-      .map(shape);
-    return { total, rows };
+    return ranked({ table: "d_page", col: "p", dict: "url", as: "page" }, siteUrl, start, end, o);
   }
 
   /**
@@ -325,6 +343,18 @@ function createStore(db, file) {
     if (o.pageExact !== undefined) {
       where += " AND u.text = ?";
       args.push(o.pageExact);
+    }
+    if (!where) {
+      // Every pair of the range — what exclusions and the integrity check ask
+      // for. Grouped on the ids first, as above.
+      return prep(
+        `SELECT t.text AS query, u.text AS page, g.clicks AS clicks, g.impressions AS impressions, g.position AS position FROM ` +
+          `(SELECT x.q AS q, x.p AS p, ${AGG} FROM d_qp x WHERE x.site = ? AND x.day BETWEEN ? AND ? ` +
+          `GROUP BY x.q, x.p ORDER BY clicks DESC, impressions DESC LIMIT ?) g ` +
+          `JOIN term t ON t.id = g.q JOIN url u ON u.id = g.p ORDER BY clicks DESC, impressions DESC`,
+      )
+        .all(...args, o.limit ?? 50000)
+        .map(shape);
     }
     return prep(
       `SELECT t.text AS query, u.text AS page, ${AGG} FROM d_qp x JOIN term t ON t.id = x.q JOIN url u ON u.id = x.p ` +

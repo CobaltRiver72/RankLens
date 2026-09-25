@@ -447,8 +447,8 @@ export function DataTable<T>({
             long for its row wraps them to the next line together — each used
             to wrap on its own, leaving a lone Export button on a line of its
             own under the rest. */}
-        <div className="flex min-w-[min(100%,30rem)] flex-1 items-center gap-2">
-          <div className="relative min-w-0 flex-1">
+        <div className="flex min-w-[min(100%,30rem)] flex-1 flex-wrap items-center gap-2">
+          <div className="relative min-w-[12rem] flex-1">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={search}
@@ -466,62 +466,68 @@ export function DataTable<T>({
             )}
           </div>
 
-          <Button
-            variant={regexMode ? "default" : "outline"}
-            size="icon"
-            title="Toggle regex search"
-            onClick={() => setRegexMode((v) => !v)}
-          >
-            <Regex className="h-4 w-4" />
-          </Button>
-
-          {anyFilterable && headerFilterUi && (
+          {/* The table's own buttons stay together: on a narrow screen they
+              wrap below the search as one row, and wrap among themselves only
+              when even that row is too narrow (a table in a padded card on a
+              phone, where they ran out of the card). */}
+          <div className="flex max-w-full flex-wrap items-center gap-2">
             <Button
-              variant={filtersOpen ? "default" : "outline"}
-              size="sm"
-              onClick={() => setFiltersOpen((v) => !v)}
+              variant={regexMode ? "default" : "outline"}
+              size="icon"
+              title="Toggle regex search"
+              onClick={() => setRegexMode((v) => !v)}
             >
-              <SlidersHorizontal className="h-4 w-4" /> Filters
+              <Regex className="h-4 w-4" />
             </Button>
-          )}
 
-          <DropdownMenu.Root>
-            <DropdownMenu.Trigger asChild>
-              <Button variant="outline" size="sm">
-                <Columns3 className="h-4 w-4" /> Columns
-              </Button>
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Portal>
-              <DropdownMenu.Content
-                align="end"
-                sideOffset={6}
-                className="z-50 max-h-80 w-52 overflow-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md scrollbar-thin"
+            {anyFilterable && headerFilterUi && (
+              <Button
+                variant={filtersOpen ? "default" : "outline"}
+                size="sm"
+                onClick={() => setFiltersOpen((v) => !v)}
               >
-                {table.getAllLeafColumns().map((col) => {
-                  const meta = col.columnDef.meta as ColumnMetaRL | undefined;
-                  if (!meta?.label) return null;
-                  return (
-                    <DropdownMenu.CheckboxItem
-                      key={col.id}
-                      checked={col.getIsVisible()}
-                      onCheckedChange={(v) => col.toggleVisibility(!!v)}
-                      onSelect={(e) => e.preventDefault()}
-                      className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent"
-                    >
-                      <span className="flex h-4 w-4 items-center justify-center">
-                        {col.getIsVisible() && <Check className="h-3.5 w-3.5 text-primary" />}
-                      </span>
-                      {meta.label}
-                    </DropdownMenu.CheckboxItem>
-                  );
-                })}
-              </DropdownMenu.Content>
-            </DropdownMenu.Portal>
-          </DropdownMenu.Root>
+                <SlidersHorizontal className="h-4 w-4" /> Filters
+              </Button>
+            )}
 
-          <Button variant="outline" size="sm" onClick={exportCsv} title="Export current rows to CSV">
-            <Download className="h-4 w-4" /> Export
-          </Button>
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <Button variant="outline" size="sm">
+                  <Columns3 className="h-4 w-4" /> Columns
+                </Button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content
+                  align="end"
+                  sideOffset={6}
+                  className="z-50 max-h-80 w-52 overflow-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md scrollbar-thin"
+                >
+                  {table.getAllLeafColumns().map((col) => {
+                    const meta = col.columnDef.meta as ColumnMetaRL | undefined;
+                    if (!meta?.label) return null;
+                    return (
+                      <DropdownMenu.CheckboxItem
+                        key={col.id}
+                        checked={col.getIsVisible()}
+                        onCheckedChange={(v) => col.toggleVisibility(!!v)}
+                        onSelect={(e) => e.preventDefault()}
+                        className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent"
+                      >
+                        <span className="flex h-4 w-4 items-center justify-center">
+                          {col.getIsVisible() && <Check className="h-3.5 w-3.5 text-primary" />}
+                        </span>
+                        {meta.label}
+                      </DropdownMenu.CheckboxItem>
+                    );
+                  })}
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
+
+            <Button variant="outline" size="sm" onClick={exportCsv} title="Export current rows to CSV">
+              <Download className="h-4 w-4" /> Export
+            </Button>
+          </div>
         </div>
       </div>
 

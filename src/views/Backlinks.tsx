@@ -105,7 +105,7 @@ export function Backlinks() {
         subtitle="Reconcile GSC, Ahrefs & Semrush — every row from every tool, nothing hidden."
         actions={
           projectId && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 sm:justify-end">
               <Button
                 variant="outline"
                 size="icon"
@@ -141,7 +141,7 @@ export function Backlinks() {
           title="Import backlink exports"
           description="Reconcile GSC, Ahrefs & Semrush exports into one deduplicated view — every row from every tool, nothing hidden."
           action={
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-center gap-2">
               <Button onClick={() => setDialogOpen(true)} disabled={!projectId}>
                 <Upload className="h-4 w-4" /> Import backlinks
               </Button>

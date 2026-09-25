@@ -14,9 +14,7 @@
 // SAFETY: writes go to fake-indexeddb, which lives in this process's heap and
 // is gone when it exits. No file, no vault, no network, no real client.
 //
-// Needs an IndexedDB shim, which is NOT a project dependency (nothing shipped
-// requires it, and package.json is deliberately untouched):
-//   npm install --no-save fake-indexeddb
+// Needs fake-indexeddb, a devDependency (npm install / npm ci provides it).
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/generate_check.ts
 import "fake-indexeddb/auto";
 import { db } from "@/lib/db";

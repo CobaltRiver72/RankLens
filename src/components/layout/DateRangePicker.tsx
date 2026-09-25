@@ -134,7 +134,7 @@ export function DateRangePicker() {
           ) : (
             <Calendar className="h-4 w-4 text-muted-foreground" />
           )}
-          <span className="max-w-[22rem] truncate">{busy ? msg || "Loading…" : label}</span>
+          <span className="max-w-[8rem] truncate sm:max-w-[22rem]">{busy ? msg || "Loading…" : label}</span>
           <ChevronsUpDown className="h-4 w-4 text-muted-foreground" />
         </button>
       </DropdownMenu.Trigger>

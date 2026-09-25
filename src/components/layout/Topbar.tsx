@@ -1,5 +1,5 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { Upload, Calendar, ChevronsUpDown, Command as CommandIcon, GitCompareArrows, Bot } from "lucide-react";
+import { Upload, Calendar, ChevronsUpDown, Command as CommandIcon, GitCompareArrows, Menu, Bot } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
@@ -14,7 +14,7 @@ function snapLabel(label: string, start?: string, end?: string) {
   return label;
 }
 
-export function Topbar({ onOpenCommand }: { onOpenCommand: () => void }) {
+export function Topbar({ onOpenCommand, onOpenNav }: { onOpenCommand: () => void; onOpenNav?: () => void }) {
   const {
     projectId,
     activeSnapshotId,
@@ -51,18 +51,25 @@ export function Topbar({ onOpenCommand }: { onOpenCommand: () => void }) {
   const isGsc = !!project?.gscProperty;
 
   return (
-    <header className="flex h-14 shrink-0 items-center gap-3 border-b bg-card/60 px-4">
+    <header className="flex h-14 shrink-0 items-center gap-2 border-b bg-card/60 px-3 sm:gap-3 sm:px-4">
+      {/* The sidebar is a drawer below md (see App.tsx). */}
+      {onOpenNav && (
+        <Button variant="ghost" size="icon" className="shrink-0 md:hidden" onClick={onOpenNav} aria-label="Open navigation">
+          <Menu className="h-5 w-5" />
+        </Button>
+      )}
       {/* Command / search trigger */}
       {/* A 28rem basis, not flex-1: sharing the free space equally with the
           spacer below left it ~375px wide on a 1,440px window, and the
           placeholder broke onto two lines inside a one-line control. */}
       <button
         onClick={onOpenCommand}
-        className="flex h-9 min-w-0 max-w-md shrink grow basis-[28rem] items-center gap-2 rounded-lg border bg-background px-3 text-sm text-muted-foreground shadow-sm transition-colors hover:bg-accent"
+        aria-label="Search keywords, pages, or jump to a view"
+        className="flex h-9 w-9 shrink-0 items-center justify-center gap-2 rounded-lg border bg-background text-sm text-muted-foreground shadow-sm transition-colors hover:bg-accent sm:w-auto sm:min-w-0 sm:max-w-md sm:shrink sm:grow sm:basis-[28rem] sm:justify-start sm:px-3"
       >
         <CommandIcon className="h-4 w-4 shrink-0" />
-        <span className="truncate">Search keywords, pages, or jump to a view…</span>
-        <kbd className="ml-auto shrink-0 rounded border bg-muted px-1.5 py-0.5 text-[10px] font-medium">⌘K</kbd>
+        <span className="hidden truncate sm:inline">Search keywords, pages, or jump to a view…</span>
+        <kbd className="ml-auto hidden shrink-0 rounded border bg-muted px-1.5 py-0.5 text-[10px] font-medium sm:inline">⌘K</kbd>
       </button>
 
       <div className="flex-1" />
@@ -75,12 +82,12 @@ export function Topbar({ onOpenCommand }: { onOpenCommand: () => void }) {
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>
           <button
-            className="flex h-9 items-center gap-2 rounded-lg border bg-card px-3 text-sm shadow-sm transition-colors hover:bg-accent"
+            className="flex h-9 min-w-0 items-center gap-2 rounded-lg border bg-card px-3 text-sm shadow-sm transition-colors hover:bg-accent"
             disabled={snapshots.length === 0}
           >
             <Calendar className="h-4 w-4 text-muted-foreground" />
             {/* Room for "April 2024 · 2024-04-01 → 2024-04-30" in full; 16rem cut it mid-date. */}
-            <span className="max-w-[22rem] truncate">
+            <span className="max-w-[8rem] truncate sm:max-w-[22rem]">
               {active ? snapLabel(active.label, active.rangeStart, active.rangeEnd) : "No snapshot"}
             </span>
             <ChevronsUpDown className="h-4 w-4 text-muted-foreground" />
@@ -130,7 +137,7 @@ export function Topbar({ onOpenCommand }: { onOpenCommand: () => void }) {
             <button className="flex h-9 items-center gap-2 rounded-lg border bg-card px-3 text-sm shadow-sm transition-colors hover:bg-accent">
               <GitCompareArrows className="h-4 w-4 text-muted-foreground" />
               <span
-                className="max-w-[12rem] truncate"
+                className="hidden max-w-[12rem] truncate sm:inline"
                 title={
                   compareRefused
                     ? `${compare?.label ?? "That snapshot"} shares days with the active one, so the automatic comparison is used instead.`
@@ -188,8 +195,8 @@ export function Topbar({ onOpenCommand }: { onOpenCommand: () => void }) {
         <Bot className="h-4 w-4" />
       </Button>
 
-      <Button size="sm" onClick={() => setView("imports")}>
-        <Upload className="h-4 w-4" /> Import
+      <Button size="sm" className="shrink-0" onClick={() => setView("imports")} aria-label="Import">
+        <Upload className="h-4 w-4" /> <span className="hidden sm:inline">Import</span>
       </Button>
     </header>
   );
@@ -219,7 +226,7 @@ function LiveCompare({
       <DropdownMenu.Trigger asChild>
         <button className="flex h-9 items-center gap-2 rounded-lg border bg-card px-3 text-sm shadow-sm transition-colors hover:bg-accent">
           <GitCompareArrows className="h-4 w-4 text-muted-foreground" />
-          <span className="max-w-[12rem] truncate">{isYear ? "vs last year" : "vs previous period"}</span>
+          <span className="hidden max-w-[12rem] truncate sm:inline">{isYear ? "vs last year" : "vs previous period"}</span>
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
