@@ -24,11 +24,12 @@ import { ReportModal } from "@/views/backlinks/ReportModal";
 import { Overview } from "@/views/backlinks/Overview";
 import { AllLinks } from "@/views/backlinks/AllLinks";
 import { Domains } from "@/views/backlinks/Domains";
+import { Anchors } from "@/views/backlinks/Anchors";
 import { Redirects } from "@/views/backlinks/Redirects";
 import { Sources } from "@/views/backlinks/Sources";
 import { ActionQueue } from "@/views/backlinks/ActionQueue";
 
-type BacklinkTab = "overview" | "all" | "domains" | "spam" | "redirects" | "sources" | "queue";
+type BacklinkTab = "overview" | "all" | "domains" | "spam" | "anchors" | "redirects" | "sources" | "queue";
 
 const TABS: { key: BacklinkTab; label: string }[] = [
   { key: "overview", label: "Overview" },
@@ -37,6 +38,8 @@ const TABS: { key: BacklinkTab; label: string }[] = [
   // Immediately after Domains: it is the other half of the same list, and the
   // pairing is the point — what you are looking at, and what has been set aside.
   { key: "spam", label: "Spam" },
+  // What the links say: the anchor profile, every anchor, and each page's mix.
+  { key: "anchors", label: "Anchors" },
   { key: "redirects", label: "Redirects" },
   { key: "sources", label: "Sources" },
   { key: "queue", label: "Action Queue" },
@@ -180,6 +183,9 @@ export function Backlinks() {
                 {/* Same component, other half of the split — so every filter,
                     column and paid check works here too, by construction. */}
                 <Domains projectId={projectId} mode="spam" />
+              </Tabs.Content>
+              <Tabs.Content value="anchors" className="min-h-0 flex-1 outline-none">
+                <Anchors projectId={projectId} />
               </Tabs.Content>
               <Tabs.Content value="redirects" className="min-h-0 flex-1 outline-none">
                 <Redirects />

@@ -479,6 +479,7 @@ function fmtLink(e) {
     gsc: e.gsc,
     inAhrefs: !!e.inAhrefs,
     inSemrush: !!e.inSemrush,
+    inMangools: !!e.inMangools,
     domainRating: e.domainRating ?? null,
     urlRating: e.urlRating ?? null,
     pageAscore: e.pageAscore ?? null,
@@ -561,6 +562,93 @@ server.registerTool(
       unverifiedDofollow: gaps.filter((e) => e.bucket === "crawler-unverified").length,
       links: gaps.slice(0, limit).map(fmtLink),
       note: GSC_SAMPLING_NOTE,
+    });
+  },
+);
+
+server.registerTool(
+  "anchor_report",
+  {
+    title: "Anchor text report",
+    description:
+      "What the backlinks pointing at a client say. Returns the anchor profile (share of links that are branded / naked URL / exact match / partial match / generic / empty-image / other), the top anchors with referring domains, links, dofollow share, best DR, target pages and which tools found them, and each target page's anchor mix with its exact-match share (for spotting over-optimised pages). Same classification as RankLens → Backlinks → Anchors: exact/partial use the client's non-branded Search Console keywords plus service terms. Optional: target (page URL substring), type (one anchor type), limit.",
+    inputSchema: {
+      project: z.string().optional(),
+      target: z.string().optional(),
+      type: z.enum(["branded", "naked", "exact", "partial", "generic", "empty", "other"]).optional(),
+      limit: z.number().int().min(1).max(5000).optional(),
+    },
+  },
+  async ({ project, target, type, limit = 50 }) => {
+    const p = await resolveProject(project);
+    const { links, hasData } = reconcileBacklinks(p);
+    // The app's own classifier and brand matcher, loaded directly (type-only imports).
+    const A = await import("../src/lib/backlinks/anchors.ts");
+    const { makeBrandMatcher, deriveBrandTerms } = await import("../src/lib/engine/enrich.ts");
+    const pr = p.project;
+    const brandTerms = pr.brandTerms?.length ? pr.brandTerms : deriveBrandTerms(pr.name, pr.client);
+    const isBranded = makeBrandMatcher(brandTerms);
+
+    // Keywords: every stored day from the lifetime store when it has this
+    // client, else the newest snapshot's keyword rows.
+    let queries = [];
+    let keywordFrom = "none";
+    const c = (await gscStoreAvailable()) ? await resolveGscClient(pr.name).catch(() => null) : null;
+    if (c?.stored?.firstDay) {
+      queries = (await gsc.queries(c, c.stored.firstDay, c.stored.lastDay, { limit: 50000 })).rows;
+      keywordFrom = `lifetime store ${c.stored.firstDay} → ${c.stored.lastDay}`;
+    } else if (p.snapshots?.length) {
+      const snapId = latestSnapshotId(p);
+      queries = rowsFor(p.queryRows, snapId);
+      keywordFrom = "newest snapshot";
+    }
+    const keywords = A.keywordsForAnchors(queries, isBranded, pr.serviceTerms ?? []);
+    const classify = A.makeAnchorClassifier({ isBranded, keywords });
+
+    const t = target?.toLowerCase();
+    const scoped = (t ? links.filter((l) => (l.targetUrlKey ?? "").toLowerCase().includes(t)) : links).map((l) => ({
+      ...l,
+      targetDisplayUrl: l.targetUrlKey,
+    }));
+    const profile = A.anchorProfile(scoped, classify);
+    const anchors = A.aggregateAnchors(scoped, classify).filter((r) => !type || r.type === type);
+    const targets = A.aggregateTargets(scoped, classify);
+    const pct = (n, d) => (d ? +((n / d) * 100).toFixed(1) : 0);
+    return json({
+      project: pr.name,
+      hasBacklinkData: hasData,
+      scope: t ? `links to pages containing "${target}"` : "all links",
+      totals: { links: profile.links, referringDomains: profile.domains, distinctAnchors: profile.anchors },
+      profile: Object.fromEntries(
+        A.ANCHOR_TYPES.map(({ type: ty, label }) => [
+          ty,
+          { label, sharePct: pct(profile.byType[ty].links, profile.links), links: profile.byType[ty].links, domains: profile.byType[ty].domains, anchors: profile.byType[ty].anchors },
+        ]),
+      ),
+      classification: { brandTerms, keywordSource: keywordFrom, keywords: keywords.length, serviceTerms: (pr.serviceTerms ?? []).length },
+      anchors: anchors.slice(0, limit).map((r) => ({
+        anchor: r.anchor || "(no text)",
+        type: r.type,
+        referringDomains: r.domains,
+        links: r.links,
+        dofollowPct: pct(r.dofollow, r.links),
+        bestDr: r.bestDr,
+        topTargets: r.targets.slice(0, 3),
+        tools: r.tools,
+        lost: r.lost,
+        firstSeen: r.firstSeen,
+        lastSeen: r.lastSeen,
+      })),
+      matchedAnchors: anchors.length,
+      targets: targets.slice(0, 25).map((r) => ({
+        page: r.url,
+        referringDomains: r.domains,
+        links: r.links,
+        distinctAnchors: r.anchors,
+        exactMatchPct: pct(r.exactShare, 1),
+        topAnchors: r.topAnchors.slice(0, 3),
+      })),
+      note: "Spam is NOT excluded here (the app's quarantine flags are not read by the MCP); the app's Anchors tab hides quarantined domains by default.",
     });
   },
 );

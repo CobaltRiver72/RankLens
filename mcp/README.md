@@ -121,6 +121,7 @@ available, the GSC tools fall back to the latest snapshot as before.
 | `list_backlinks` | Reconciled backlinks (GSC × Ahrefs × Semrush); filter by `bucket` / `tool` / `rel` |
 | `backlink_gaps` | Force-index candidates: `crawler-not-indexed` + dofollow `crawler-unverified` links |
 | `refdomain_summary` | Per referring-domain rollup: presence per tool, best DR/AScore, best bucket |
+| `anchor_report` | Anchor profile (branded / naked URL / exact / partial / generic / empty / other), top anchors with domains, dofollow share, DR, targets and tools, and each target page's anchor mix — same classifier as Backlinks → Anchors (`src/lib/backlinks/anchors.ts`) |
 | `gsc_history` | Day-by-day clicks/impressions/CTR/position for the site, one keyword, or one page, over any stored range (lifetime store only) |
 | `top_pages` | Pages by clicks or impressions for a range, exclusions applied (lifetime store only) |
 
