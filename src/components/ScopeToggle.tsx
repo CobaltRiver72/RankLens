@@ -1,7 +1,13 @@
-import { cn } from "@/lib/utils";
+import { Segmented } from "@/components/ui/segmented";
 
 export type Scope = "active" | "all";
 
+const OPTIONS = [
+  { value: "active" as const, label: "This snapshot" },
+  { value: "all" as const, label: "All snapshots" },
+];
+
+/** Beside a page title, so it takes a header control's height (see Segmented). */
 export function ScopeToggle({
   value,
   onChange,
@@ -11,25 +17,14 @@ export function ScopeToggle({
   onChange: (s: Scope) => void;
   disabled?: boolean;
 }) {
-  const opts: { key: Scope; label: string }[] = [
-    { key: "active", label: "This snapshot" },
-    { key: "all", label: "All snapshots" },
-  ];
   return (
-    <div className={cn("flex overflow-hidden rounded-md border", disabled && "opacity-50")}>
-      {opts.map((o) => (
-        <button
-          key={o.key}
-          disabled={disabled}
-          onClick={() => onChange(o.key)}
-          className={cn(
-            "px-3 py-1.5 text-xs font-medium transition-colors",
-            value === o.key ? "bg-primary text-primary-foreground" : "bg-card hover:bg-accent",
-          )}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
+    <Segmented
+      options={OPTIONS}
+      value={value}
+      onChange={onChange}
+      disabled={disabled}
+      size="default"
+      label="Which snapshots to show"
+    />
   );
 }

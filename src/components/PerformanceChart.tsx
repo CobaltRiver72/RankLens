@@ -17,6 +17,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { fmtInt, fmtPos } from "@/lib/utils";
+import { Segmented } from "@/components/ui/segmented";
 
 type Metric = "clicks" | "impressions" | "position";
 const METRICS: { key: Metric; label: string; color: string }[] = [
@@ -59,19 +60,14 @@ export function PerformanceChart({ projectId, dates }: { projectId: string | nul
     <Card className="p-5">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold">Performance over time</h3>
-        <div className="flex items-center gap-1">
-          {METRICS.map((m) => (
-            <button
-              key={m.key}
-              onClick={() => setMetric(m.key)}
-              className={`rounded-md px-2 py-1 text-xs font-medium ${
-                metric === m.key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"
-              }`}
-            >
-              {m.label}
-            </button>
-          ))}
-          <Button size="sm" variant="outline" className="ml-1" onClick={() => setAdding((v) => !v)}>
+        <div className="flex items-center gap-2">
+          <Segmented
+            options={METRICS.map((m) => ({ value: m.key, label: m.label }))}
+            value={metric}
+            onChange={setMetric}
+            label="Chart metric"
+          />
+          <Button size="sm" variant="outline" onClick={() => setAdding((v) => !v)}>
             <Flag className="h-3.5 w-3.5" /> Annotate
           </Button>
         </div>

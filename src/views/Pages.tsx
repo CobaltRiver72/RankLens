@@ -134,7 +134,7 @@ export function Pages() {
         }
         actions={
           <>
-            <Button variant="outline" size="sm" onClick={() => setExcludeOpen(true)}>
+            <Button variant="outline" onClick={() => setExcludeOpen(true)}>
               <Ban className="h-4 w-4" /> Exclude{hidden > 0 ? ` (${fmtInt(hidden)})` : ""}
             </Button>
             <ScopeToggle value={scope} onChange={setScope} disabled={snapshots.length < 2} />

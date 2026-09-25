@@ -1,5 +1,20 @@
 import * as React from "react";
 
+/**
+ * Scrollable content for a TAB of a page that is already padded and centred
+ * (Backlinks' Overview, Redirects and Sources sit inside its FillView). A
+ * ScrollView there padded the content a second time, so those tabs started
+ * 24px further in than the page title and tab bar above them, while the table
+ * tabs beside them lined up.
+ */
+export function TabScrollView({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="h-full overflow-auto scrollbar-thin">
+      <div className="space-y-6 pb-6">{children}</div>
+    </div>
+  );
+}
+
 /** Scrollable view: page-level scroll inside, centered max-width content. */
 export function ScrollView({ children }: { children: React.ReactNode }) {
   return (
@@ -20,6 +35,8 @@ export function ScrollView({ children }: { children: React.ReactNode }) {
  * so the right-hand columns and buttons were cut off with no scrollbar to reach
  * them. Sized to the space, the table scrolls inside its own box instead.
  */
+export const fillViewClass = "mx-auto flex h-full w-full min-w-0 max-w-7xl flex-col gap-4 p-6";
+
 export function FillView({ children }: { children: React.ReactNode }) {
-  return <div className="mx-auto flex h-full w-full min-w-0 max-w-7xl flex-col gap-4 p-6">{children}</div>;
+  return <div className={fillViewClass}>{children}</div>;
 }

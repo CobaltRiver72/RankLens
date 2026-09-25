@@ -52,13 +52,16 @@ export function Topbar({ onOpenCommand }: { onOpenCommand: () => void }) {
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 border-b bg-card/60 px-4">
       {/* Command / search trigger */}
+      {/* A 28rem basis, not flex-1: sharing the free space equally with the
+          spacer below left it ~375px wide on a 1,440px window, and the
+          placeholder broke onto two lines inside a one-line control. */}
       <button
         onClick={onOpenCommand}
-        className="flex h-9 max-w-md flex-1 items-center gap-2 rounded-lg border bg-background px-3 text-sm text-muted-foreground shadow-sm transition-colors hover:bg-accent"
+        className="flex h-9 min-w-0 max-w-md shrink grow basis-[28rem] items-center gap-2 rounded-lg border bg-background px-3 text-sm text-muted-foreground shadow-sm transition-colors hover:bg-accent"
       >
-        <CommandIcon className="h-4 w-4" />
-        <span>Search keywords, pages, or jump to a view…</span>
-        <kbd className="ml-auto rounded border bg-muted px-1.5 py-0.5 text-[10px] font-medium">⌘K</kbd>
+        <CommandIcon className="h-4 w-4 shrink-0" />
+        <span className="truncate">Search keywords, pages, or jump to a view…</span>
+        <kbd className="ml-auto shrink-0 rounded border bg-muted px-1.5 py-0.5 text-[10px] font-medium">⌘K</kbd>
       </button>
 
       <div className="flex-1" />
@@ -75,7 +78,8 @@ export function Topbar({ onOpenCommand }: { onOpenCommand: () => void }) {
             disabled={snapshots.length === 0}
           >
             <Calendar className="h-4 w-4 text-muted-foreground" />
-            <span className="max-w-[16rem] truncate">
+            {/* Room for "April 2024 · 2024-04-01 → 2024-04-30" in full; 16rem cut it mid-date. */}
+            <span className="max-w-[22rem] truncate">
               {active ? snapLabel(active.label, active.rangeStart, active.rangeEnd) : "No snapshot"}
             </span>
             <ChevronsUpDown className="h-4 w-4 text-muted-foreground" />

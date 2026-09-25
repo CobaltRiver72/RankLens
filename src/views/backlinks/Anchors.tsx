@@ -52,6 +52,7 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { cn, fmtInt } from "@/lib/utils";
 import { RelBadge, ToolChips } from "./badges";
+import { Segmented } from "@/components/ui/segmented";
 
 const TYPE_COLOR: Record<AnchorType, string> = {
   branded: "bg-emerald-500",
@@ -241,17 +242,16 @@ function Toolbar({
 }) {
   return (
     <div className="flex items-center gap-3">
-      <div className="flex rounded-lg border bg-card p-0.5 text-sm">
-        {(["anchors", "targets"] as const).map((v) => (
-          <button
-            key={v}
-            onClick={() => onView(v)}
-            className={cn("rounded-md px-2.5 py-1", view === v ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}
-          >
-            {v === "anchors" ? "By anchor" : "By target page"}
-          </button>
-        ))}
-      </div>
+      <Segmented
+        options={[
+          { value: "anchors", label: "By anchor" },
+          { value: "targets", label: "By target page" },
+        ]}
+        value={view}
+        onChange={onView}
+        size="default"
+        label="Group anchors"
+      />
       <label className="flex cursor-pointer items-center gap-1.5 text-sm text-muted-foreground">
         <input type="checkbox" className="h-4 w-4 accent-primary" checked={includeSpam} onChange={(e) => onSpam(e.target.checked)} />
         Include spam

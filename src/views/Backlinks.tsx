@@ -17,7 +17,6 @@ import { FillView } from "@/components/ViewContainer";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import { ImportBacklinksDialog } from "@/views/backlinks/ImportBacklinksDialog";
 import { VerifySettings } from "@/views/backlinks/VerifySettings";
 import { ReportModal } from "@/views/backlinks/ReportModal";
@@ -28,6 +27,7 @@ import { Anchors } from "@/views/backlinks/Anchors";
 import { Redirects } from "@/views/backlinks/Redirects";
 import { Sources } from "@/views/backlinks/Sources";
 import { ActionQueue } from "@/views/backlinks/ActionQueue";
+import { tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
 
 type BacklinkTab = "overview" | "all" | "domains" | "spam" | "anchors" | "redirects" | "sources" | "queue";
 
@@ -153,16 +153,9 @@ export function Backlinks() {
         />
       ) : (
         <Tabs.Root value={tab} onValueChange={onTabChange} className="flex min-h-0 flex-1 flex-col gap-4">
-          <Tabs.List className="inline-flex w-fit items-center gap-1 rounded-lg border bg-card p-1">
+          <Tabs.List className={tabsListClass}>
             {TABS.map((t) => (
-              <Tabs.Trigger
-                key={t.key}
-                value={t.key}
-                className={cn(
-                  "rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors",
-                  "hover:text-foreground data-[state=active]:bg-primary data-[state=active]:text-primary-foreground",
-                )}
-              >
+              <Tabs.Trigger key={t.key} value={t.key} className={tabsTriggerClass}>
                 {t.label}
               </Tabs.Trigger>
             ))}

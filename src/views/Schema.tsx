@@ -274,7 +274,7 @@ export function Schema() {
         subtitle="Every page the client's site publishes — the inventory the markup will be built on."
         actions={
           rows.length > 0 ? (
-            <Button variant="outline" size="sm" onClick={() => void clearAll()} disabled={busy}>
+            <Button variant="outline" onClick={() => void clearAll()} disabled={busy}>
               <Trash2 className="h-4 w-4" /> Clear
             </Button>
           ) : undefined

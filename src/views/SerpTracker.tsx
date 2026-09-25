@@ -51,6 +51,7 @@ import { Progress } from "@/components/ui/progress";
 import { VerifySettings } from "@/views/backlinks/VerifySettings";
 import { serpCheckColumns, type SerpCheckRow } from "@/views/serp/columns";
 import { SerpDetailSheet } from "@/views/serp/SerpDetailSheet";
+import { Segmented } from "@/components/ui/segmented";
 
 const selectClass =
   "h-9 w-full rounded-md border border-input bg-card px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -380,22 +381,16 @@ function RunPanel({ projectId, onRan }: { projectId: string; onRan: () => void }
 
       <div className="flex items-center gap-3">
         <span className="text-xs font-medium text-muted-foreground">Device</span>
-        <div className="inline-flex rounded-md border p-0.5">
-          {(["desktop", "mobile"] as const).map((d) => (
-            <button
-              key={d}
-              type="button"
-              onClick={() => setDevice(d)}
-              disabled={busy}
-              className={
-                "rounded px-3 py-1 text-xs font-medium capitalize transition-colors " +
-                (device === d ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent")
-              }
-            >
-              {d}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          options={[
+            { value: "desktop", label: "Desktop" },
+            { value: "mobile", label: "Mobile" },
+          ]}
+          value={device}
+          onChange={setDevice}
+          disabled={busy}
+          label="Device"
+        />
         <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <input
             type="checkbox"

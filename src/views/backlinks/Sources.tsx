@@ -38,7 +38,7 @@ import {
 } from "@/lib/useSources";
 import { useDomainEntities } from "@/lib/useBacklinks";
 import { loadStarterLibrary, setProjectIndustry } from "@/lib/backlinks/sources";
-import { ScrollView } from "@/components/ViewContainer";
+import { TabScrollView } from "@/components/ViewContainer";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -353,7 +353,7 @@ export function Sources({ projectId }: { projectId: string }) {
   // Empty global library → onboarding.
   if (library.length === 0) {
     return (
-      <ScrollView>
+      <TabScrollView>
         <EmptyState
           icon={Landmark}
           title="Build your Source Library"
@@ -370,7 +370,7 @@ export function Sources({ projectId }: { projectId: string }) {
           }
         />
         <SourceLibraryDialog open={dialogOpen} onOpenChange={setDialogOpen} />
-      </ScrollView>
+      </TabScrollView>
     );
   }
 
@@ -402,7 +402,7 @@ export function Sources({ projectId }: { projectId: string }) {
   })).filter((g) => g.rows.length > 0);
 
   return (
-    <ScrollView>
+    <TabScrollView>
       {/* Summary header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
@@ -646,6 +646,6 @@ export function Sources({ projectId }: { projectId: string }) {
       )}
 
       <SourceLibraryDialog open={dialogOpen} onOpenChange={setDialogOpen} />
-    </ScrollView>
+    </TabScrollView>
   );
 }

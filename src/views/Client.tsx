@@ -47,6 +47,7 @@ import { importClientRecords, parseClientImport } from "@/lib/client/import";
 import { Services } from "@/views/client/Services";
 import { Intake } from "@/views/client/Intake";
 import { FillFromIntake } from "@/views/client/FillFromIntake";
+import { tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
 import {
   importIntake,
   attachIntakeClient,
@@ -313,7 +314,7 @@ export function Client() {
           setTab(v as Tab);
         }}
       >
-          <Tabs.List className="mb-3 inline-flex gap-1 rounded-lg border bg-card p-1">
+          <Tabs.List className={cn(tabsListClass, "mb-3")}>
             {([
               ["business", "Business"],
               ["owner", "Owner"],
@@ -321,14 +322,7 @@ export function Client() {
               ["profiles", `Profiles (${profiles.length})`],
               ["intake", intakeCount > 0 ? `Intake (${intakeCount})` : "Intake"],
             ] as const).map(([k, label]) => (
-              <Tabs.Trigger
-                key={k}
-                value={k}
-                className={cn(
-                  "rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
-                  tab === k ? "bg-primary text-primary-foreground" : "hover:bg-accent",
-                )}
-              >
+              <Tabs.Trigger key={k} value={k} className={tabsTriggerClass}>
                 {label}
               </Tabs.Trigger>
             ))}

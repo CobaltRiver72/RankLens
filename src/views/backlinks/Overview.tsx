@@ -10,7 +10,7 @@ import type { LinkBucket } from "@/lib/backlinks/types";
 import { useBacklinkImports, useBacklinkStats } from "@/lib/useBacklinks";
 import { latestImportDiff, type ImportDiff } from "@/lib/backlinks/diff";
 import { currentImportIds, deleteBacklinkImport } from "@/lib/backlinks/importer";
-import { ScrollView } from "@/components/ViewContainer";
+import { TabScrollView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ClassificationBadge } from "./badges";
@@ -205,7 +205,7 @@ export function Overview({ projectId }: { projectId: string }) {
   );
 
   return (
-    <ScrollView>
+    <TabScrollView>
       {!stats.hasGsc && (
         <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           <Info className="mt-0.5 h-4 w-4 shrink-0" />
@@ -319,6 +319,6 @@ export function Overview({ projectId }: { projectId: string }) {
         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
         <span>{SAMPLING_FOOTNOTE}</span>
       </p>
-    </ScrollView>
+    </TabScrollView>
   );
 }

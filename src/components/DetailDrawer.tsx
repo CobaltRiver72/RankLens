@@ -34,6 +34,7 @@ import { Badge } from "@/components/ui/badge";
 import { PositionBadge } from "@/components/PositionBadge";
 import { PageKeywordsGsc } from "@/components/PageKeywordsGsc";
 import { fmtInt, fmtPct, fmtPos } from "@/lib/utils";
+import { Segmented } from "@/components/ui/segmented";
 
 type MetricKey = "clicks" | "impressions" | "position";
 const METRICS: { key: MetricKey; label: string; color: string }[] = [
@@ -186,19 +187,12 @@ export function DetailDrawer() {
               <div>
                 <div className="mb-2 flex items-center justify-between">
                   <h3 className="text-sm font-semibold">{isRangeId(activeSnapshotId) ? "Weekly trend, all stored history" : "Trend across snapshots"}</h3>
-                  <div className="flex gap-1">
-                    {METRICS.map((m) => (
-                      <button
-                        key={m.key}
-                        onClick={() => setMetric(m.key)}
-                        className={`rounded-md px-2 py-1 text-xs font-medium ${
-                          metric === m.key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"
-                        }`}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
-                  </div>
+                  <Segmented
+                    options={METRICS.map((m) => ({ value: m.key, label: m.label }))}
+                    value={metric}
+                    onChange={setMetric}
+                    label="Trend metric"
+                  />
                 </div>
                 {trend.length < 2 ? (
                   <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">

@@ -49,6 +49,13 @@
     @apply bg-background text-foreground antialiased;
     font-feature-settings: "cv11", "ss01";
   }
+  /* Every native checkbox and radio in the brand colour. Half of them set
+     accent-primary and the rest showed the browser's default blue, so the
+     same control changed colour from one screen to the next. */
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: hsl(var(--primary));
+  }
 }
 
 /* Command bar (cmdk) */

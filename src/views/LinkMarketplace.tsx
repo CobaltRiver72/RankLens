@@ -17,7 +17,8 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Upload, Plus, Store, Search, RefreshCw, Loader2, ShieldCheck, ChevronRight, ChevronDown, X, FileSpreadsheet, FileUp } from "lucide-react";
+import { Upload, Plus, Search, RefreshCw, Loader2, ShieldCheck, ChevronRight, ChevronDown, X, FileSpreadsheet, FileUp } from "lucide-react";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db, uid } from "@/lib/db";
 import type { LinkVendor, VendorStatus } from "@/lib/marketplace/types";
 import { VENDOR_STATUS_LABEL, vendorInResearchQueue, vendorIsRejected, vendorIsUntagged } from "@/lib/marketplace/types";
@@ -54,6 +55,8 @@ import { downloadCsv, copyToClipboard } from "@/lib/export";
 import { fmtInt } from "@/lib/utils";
 import { useAppState } from "@/store/appState";
 import { DataTable } from "@/components/DataTable";
+import { PageHeader } from "@/components/PageHeader";
+import { fillViewClass } from "@/components/ViewContainer";
 import { vendorColumns } from "@/views/marketplace/columns";
 import { KeepRowVisibleProvider } from "@/views/marketplace/VendorStar";
 import { ImportDropOverlay } from "@/views/marketplace/ImportDropZone";
@@ -561,6 +564,32 @@ interface DirectQueue {
   /** A retry carries its source run's DR/Traffic precedence and tags rather than silently switching to another rule. */
   incomingMetricsWin?: boolean;
   tags?: string[];
+}
+
+/** One entry of the header's Import menu: what it takes, and what it will do with it. */
+function ImportMenuItem({
+  icon: Icon,
+  label,
+  hint,
+  onSelect,
+}: {
+  icon: typeof Upload;
+  label: string;
+  hint: string;
+  onSelect: () => void;
+}) {
+  return (
+    <DropdownMenu.Item
+      onSelect={onSelect}
+      className="flex cursor-pointer gap-2.5 rounded-md px-2 py-2 text-sm outline-none data-[highlighted]:bg-accent"
+    >
+      <Icon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+      <span className="min-w-0">
+        <span className="block font-medium">{label}</span>
+        <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">{hint}</span>
+      </span>
+    </DropdownMenu.Item>
+  );
 }
 
 export function LinkMarketplace() {
@@ -1203,113 +1232,120 @@ export function LinkMarketplace() {
       onRejected={(msg) => setResult({ msg, notFound: [] })}
       busy={busy}
     />
-    <div className="flex h-full min-h-0 flex-col gap-3 p-6">
-      <div className="flex items-start justify-between gap-4">
-        <div className="shrink-0">
-          {/* Title only. The standing description and the drag-and-drop tip
-              both used to live here and cost ~9 lines above the fold — real
-              estate paid for on every visit by someone who works this table
-              all day and has long since read them. The drag hint moved into
-              the importer button's own tooltip, which is where a reminder
-              belongs: attached to the control it describes, free when you
-              don't need it. */}
-          <h1 className="flex items-center gap-2 text-xl font-semibold">
-            <Store className="h-5 w-5 text-primary" /> Link Marketplace
-          </h1>
-        </div>
-        {/* Wraps, right-aligned, when the window is narrower than the row. It
-            was shrink-0 and one line: ~1,170px of buttons ran off the right
-            edge of anything narrower than a very wide screen, where <main>
-            clips them with no way to scroll to them. */}
-        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
-          <Button variant="outline" size="icon" title="Verify settings" aria-label="Verify settings" onClick={() => setSettingsOpen(true)}>
-            <ShieldCheck className="h-4 w-4" />
-          </Button>
-          {/* The ref-domains importer's KEYBOARD path. It was drag-and-drop
-              only, which put the confirm dialog, the bucket plan, the tags, the
-              pricing run and the whole resume mechanism behind an OS drag
-              gesture — unreachable by keyboard, screen reader, or switch control
-              (WCAG 2.1.1 / 2.5.7). Worse, the visible "Import Ahrefs data"
-              button below accepts the SAME file and silently routes it to the
-              match-only importer, so the accessible path was also the wrong one.
-              The drop overlay is now the shortcut, not the only door. */}
-          <input
-            ref={refDomainsInputRef}
-            type="file"
-            accept=".csv"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              e.target.value = ""; // allow re-selecting the same file later
-              if (file) void onRefDomainsFile(file);
-            }}
-          />
-          <Button
-            onClick={() => refDomainsInputRef.current?.click()}
-            disabled={busy}
-            variant="outline"
-            // Carries the drag hint that used to be a paragraph above the fold.
-            title="Import an Ahrefs referring-domains CSV — or just drop one anywhere on this page. Either way you see exactly what it would add, update and spend before anything is written."
-          >
-            <FileUp className="h-4 w-4" /> {activeImport === "refDomains" ? "Importing…" : "Import referring domains"}
-          </Button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".csv"
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              const files = Array.from(e.target.files ?? []);
-              e.target.value = ""; // allow re-selecting the same file later
-              void onImportPriceSheets(files);
-            }}
-          />
-          <Button variant="outline" onClick={() => fileInputRef.current?.click()} disabled={busy}>
-            <Upload className="h-4 w-4" /> {activeImport === "csv" ? "Importing…" : "Import CSV"}
-          </Button>
-          <input
-            ref={ahrefsFilesInputRef}
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              const files = Array.from(e.target.files ?? []);
-              e.target.value = ""; // allow re-selecting the same files later
-              void onImportAhrefsFiles(files);
-            }}
-          />
-          <Button
-            variant="outline"
-            onClick={() => ahrefsFilesInputRef.current?.click()}
-            disabled={busy}
-            title="Select any Ahrefs export(s) for vendors here — a report's own DR/Traffic content and its filename's target domain (for backlink-scan logging) are both used, whichever apply. Never adds new vendors."
-          >
-            <FileSpreadsheet className="h-4 w-4" /> {activeImport === "ahrefsFiles" ? "Importing…" : "Import Ahrefs data"}
-          </Button>
-          <Button variant="outline" onClick={() => setLookupOpen(true)} disabled={busy}>
-            <Search className="h-4 w-4" /> Look up domains
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => void onRefreshFromLinkDetective()}
-            disabled={busy || (visibleRows ?? data).length === 0}
-            title={
-              forceRecheck
-                ? "Re-check every vendor shown below against LinkDetective (search and filters applied), spending quota even on ones already priced or answered. Rejected vendors are never re-priced."
-                : "Check the vendors shown below (search and filters applied) that LinkDetective has never been asked about — priced, already-answered and rejected ones are skipped to save quota"
-            }
-          >
-            {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-            {refreshing
-              ? "Refreshing…"
-              : `Refresh${tab !== "all" || (visibleRows != null && visibleRows.length < data.length) ? " filtered" : ""} from LinkDetective`}
-          </Button>
-          <Button onClick={() => setAddOpen(true)}>
-            <Plus className="h-4 w-4" /> Add vendor
-          </Button>
-        </div>
-      </div>
+    <div className={fillViewClass}>
+      {/* The standard page header, like every other page. The title stood alone
+          here once the standing description and the drag tip were cut (they cost
+          ~9 lines above the fold); one line of subtitle is what the other pages
+          carry, and the drag tip still lives on the importer itself. The three
+          importers are one menu: seven buttons in a row wrapped the header onto
+          three lines on anything but a very wide screen. */}
+      <PageHeader
+        title="Link Marketplace"
+        subtitle="Link vendors, prices and metrics, shared by every client."
+        actions={
+          <>
+            <Button variant="outline" size="icon" title="Verify settings" aria-label="Verify settings" onClick={() => setSettingsOpen(true)}>
+              <ShieldCheck className="h-4 w-4" />
+            </Button>
+            {/* The ref-domains importer's KEYBOARD path. It was drag-and-drop
+                only, which put the confirm dialog, the bucket plan, the tags, the
+                pricing run and the whole resume mechanism behind an OS drag
+                gesture — unreachable by keyboard, screen reader, or switch control
+                (WCAG 2.1.1 / 2.5.7). The drop overlay is the shortcut, not the only
+                door; the menu below opens these same inputs. */}
+              <input
+                ref={refDomainsInputRef}
+                type="file"
+                accept=".csv"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = ""; // allow re-selecting the same file later
+                  if (file) void onRefDomainsFile(file);
+                }}
+              />
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".csv"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? []);
+                  e.target.value = ""; // allow re-selecting the same file later
+                  void onImportPriceSheets(files);
+                }}
+              />
+              <input
+                ref={ahrefsFilesInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? []);
+                  e.target.value = ""; // allow re-selecting the same files later
+                  void onImportAhrefsFiles(files);
+                }}
+              />
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <Button variant="outline" disabled={busy}>
+                  {activeImport ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                  {activeImport ? "Importing…" : "Import"}
+                  <ChevronDown className="h-4 w-4 opacity-60" />
+                </Button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content
+                  align="end"
+                  sideOffset={6}
+                  className="z-50 w-80 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
+                >
+                  <ImportMenuItem
+                    icon={FileUp}
+                    label="Referring domains (Ahrefs CSV)"
+                    hint="Or drop one anywhere on this page. Either way you see exactly what it would add, update and spend before anything is written."
+                    onSelect={() => refDomainsInputRef.current?.click()}
+                  />
+                  <ImportMenuItem
+                    icon={Upload}
+                    label="Price sheets (CSV)"
+                    hint="A seller's list of domains, prices and contacts. Several files at once is fine."
+                    onSelect={() => fileInputRef.current?.click()}
+                  />
+                  <ImportMenuItem
+                    icon={FileSpreadsheet}
+                    label="Ahrefs data for your vendors"
+                    hint="Any Ahrefs export: its DR/Traffic and its filename's target domain (for backlink-scan logging) are used, whichever apply. Never adds new vendors."
+                    onSelect={() => ahrefsFilesInputRef.current?.click()}
+                  />
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
+            <Button variant="outline" onClick={() => setLookupOpen(true)} disabled={busy}>
+              <Search className="h-4 w-4" /> Look up domains
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => void onRefreshFromLinkDetective()}
+              disabled={busy || (visibleRows ?? data).length === 0}
+              title={
+                forceRecheck
+                  ? "Re-check every vendor shown below against LinkDetective (search and filters applied), spending quota even on ones already priced or answered. Rejected vendors are never re-priced."
+                  : "Check the vendors shown below (search and filters applied) that LinkDetective has never been asked about — priced, already-answered and rejected ones are skipped to save quota"
+              }
+            >
+              {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+              {refreshing
+                ? "Refreshing…"
+                : `Refresh${tab !== "all" || (visibleRows != null && visibleRows.length < data.length) ? " filtered" : ""} from LinkDetective`}
+            </Button>
+            <Button onClick={() => setAddOpen(true)}>
+              <Plus className="h-4 w-4" /> Add vendor
+            </Button>
+          </>
+        }
+      />
 
       <label className="flex w-fit items-center gap-2 text-xs text-muted-foreground" title="Applies to both 'Look up domains' and 'Refresh from LinkDetective'">
         <input
@@ -1421,16 +1457,18 @@ export function LinkMarketplace() {
         >
           Needs data ({fmtInt(tabCounts.needsData)})
         </button>
+        {/* On the status row rather than a row of its own beneath it: one
+            filter bar, the way every other table's filters sit together. */}
+        <span aria-hidden className="mx-1 h-5 w-px bg-border" />
+        <TagFilterBar
+          value={tagFilter}
+          onChange={setTagFilter}
+          options={tagOptions}
+          untaggedCount={untaggedCount}
+          matched={tagMatched.length}
+          total={all.length}
+        />
       </div>
-
-      <TagFilterBar
-        value={tagFilter}
-        onChange={setTagFilter}
-        options={tagOptions}
-        untaggedCount={untaggedCount}
-        matched={tagMatched.length}
-        total={all.length}
-      />
 
       <div className="min-h-0 flex-1">
         <DataTable<LinkVendor>

@@ -57,7 +57,7 @@ export function SyncGscButton() {
   // in the project switcher.
   if (project && !project.gscProperty) {
     return (
-      <Button variant="outline" size="sm" onClick={() => setView("imports")} title="This client has no Search Console property selected yet">
+      <Button variant="outline" onClick={() => setView("imports")} title="This client has no Search Console property selected yet">
         <AlertCircle className="h-4 w-4 text-red-500" /> Connect GSC
       </Button>
     );
@@ -143,7 +143,6 @@ export function SyncGscButton() {
       {phase === "syncing" && msg && <span className="max-w-[16rem] truncate text-xs text-muted-foreground">{msg}</span>}
       <Button
         variant="outline"
-        size="sm"
         disabled={!project || phase === "syncing"}
         onClick={() => project && void run(project)}
         title={

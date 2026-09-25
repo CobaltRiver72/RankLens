@@ -307,7 +307,7 @@ export function Imports() {
 
       {/* Snapshot list */}
       <div>
-        <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+        <h2 className="mb-3 text-sm font-semibold">
           Snapshots in this project
         </h2>
         {snapshots.length === 0 ? (

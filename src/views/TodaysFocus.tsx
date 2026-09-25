@@ -54,6 +54,7 @@ export function TodaysFocus() {
     return {
       clicks: sorted.map((d) => d.clicks),
       impressions: sorted.map((d) => d.impressions),
+      ctr: sorted.map((d) => (d.impressions ? d.clicks / d.impressions : 0)),
       position: sorted.map((d) => d.position),
     };
   }, [dates]);
@@ -145,7 +146,9 @@ export function TodaysFocus() {
       {projectId && <SiteIntegrityCard projectId={projectId} snapshotId={activeSnapshotId ?? undefined} />}
 
       {/* KPI cards */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {/* CTR is a KPI like the other three, with its own trend and change —
+          it used to be a line of loose text under the cards. */}
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard label="Clicks" value={totals.clicks} prev={prevTotals?.clicks} spark={series.clicks} format={fmtInt} />
         <KpiCard
           label="Impressions"
@@ -154,6 +157,7 @@ export function TodaysFocus() {
           spark={series.impressions}
           format={fmtInt}
         />
+        <KpiCard label="CTR" value={totals.ctr} prev={prevTotals?.ctr} spark={series.ctr} format={fmtPct} />
         <KpiCard
           label="Avg. position"
           value={totals.position}
@@ -162,10 +166,6 @@ export function TodaysFocus() {
           lowerIsBetter
           format={fmtPos}
         />
-      </div>
-
-      <div className="text-sm text-muted-foreground">
-        {isRangeId(activeSnapshotId) ? "CTR" : "CTR this snapshot"}: <span className="font-medium text-foreground">{fmtPct(totals.ctr)}</span>
       </div>
 
       {dates && dates.length > 1 && <PerformanceChart projectId={projectId} dates={dates} />}

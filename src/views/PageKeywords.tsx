@@ -168,7 +168,7 @@ export function PageKeywords() {
             : `${fmtInt(rows.length)} keywords`
         }
         actions={
-          <Button variant="outline" size="sm" onClick={() => setView("pages")}>
+          <Button variant="outline" onClick={() => setView("pages")}>
             <ArrowLeft className="h-4 w-4" /> Back to Pages
           </Button>
         }

@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { EmptyState } from "@/components/EmptyState";
-import { ScrollView } from "@/components/ViewContainer";
+import { TabScrollView } from "@/components/ViewContainer";
 import { traceUrls, hopCount, hostOf, landsWell, type RedirectResult } from "@/lib/backlinks/redirects";
 import {
   issuesFor,
@@ -179,7 +179,7 @@ export function Redirects() {
   if (!projectId) return null;
 
   return (
-    <ScrollView>
+    <TabScrollView>
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2 text-sm shadow-soft">
         <span className="min-w-0 text-muted-foreground">
           {fmtInt(rows.length)} target page{rows.length === 1 ? "" : "s"} across{" "}
@@ -317,7 +317,7 @@ export function Redirects() {
           </table>
         </div>
       )}
-    </ScrollView>
+    </TabScrollView>
   );
 }
 

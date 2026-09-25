@@ -151,7 +151,7 @@ export function Keywords() {
           searchText={queryText}
           search={search}
           onSearchChange={setSearch}
-          searchPlaceholder="Search keywords… (typo-tolerant)"
+          searchPlaceholder="Search keywords…"
           exportName="ranklens-keywords"
           totalCount={scored.length}
           toolbarLeft={<PresetChips keys={KEYWORD_PRESET_KEYS} active={preset} onChange={setPreset} />}
