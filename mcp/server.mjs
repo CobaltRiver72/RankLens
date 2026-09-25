@@ -22,6 +22,7 @@ import { registerIssueTools } from "./tools/issues.mjs";
 import { registerRankTools } from "./tools/rank.mjs";
 import { registerMarketplaceTools } from "./tools/marketplace.mjs";
 import { registerSiteTools } from "./tools/site.mjs";
+import { registerActivityTools } from "./tools/activity.mjs";
 
 const DATA_DIR = process.argv[2] || process.env.RANKLENS_DATA_DIR;
 if (!DATA_DIR && !vaultConfigured()) {
@@ -405,7 +406,7 @@ server.registerTool(
   async ({ project }) => {
     const p = await resolveProject(project);
     return json(
-      (p.gamePlan ?? []).map((g) => ({
+      (p.gamePlan ?? []).filter((g) => !g.archivedAt).map((g) => ({
         id: g.id,
         kind: g.kind,
         value: g.value,
@@ -962,6 +963,7 @@ registerAnnotationTools(server);
 registerRankTools(server);
 registerMarketplaceTools(server);
 registerSiteTools(server);
+registerActivityTools(server);
 
 export { server };
 

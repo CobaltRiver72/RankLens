@@ -415,6 +415,13 @@ async function main() {
   assert.ok(wiLog.some((e) => e.status === "inserted" && e.before === null && e.actor === "claude"), "the create is logged");
   assert.ok(wiLog.some((e) => e.status === "updated" && e.before?.status === "planned" && e.after?.status === "doing"), "an update carries before and after");
   assert.ok(!act.entries.some((e) => e.after?.name === "Test Detailer (renamed in browser)"), "browser saves are not in Claude's log");
+  const la = await call("list_activity", { project: P1.id, limit: 200 });
+  assert.ok(la.entries.some((e) => e.type === "playbook" && e.client === "all clients"), "playbooks are in every client's activity");
+  const changedIssue = la.entries.find((e) => e.type === "work item" && e.action === "changed" && Array.isArray(e.changes) && e.changes.some((c) => c.startsWith("Status: planned → doing")));
+  assert.ok(changedIssue, "changes read as words, e.g. Status: planned → doing");
+  assert.equal(changedIssue.screen, "Work Plan");
+  const laSince = await call("list_activity", { project: "all", since: "2999-01-01" });
+  assert.equal(laSince.total, 0, "since filters");
   log("\n10. Activity log");
   log(`  ok: ${act.entries.length} entries for Test Detailer, creates and updates with before/after; browser saves excluded`);
 

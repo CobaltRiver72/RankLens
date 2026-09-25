@@ -219,7 +219,7 @@ export function Sidebar({ onNewProject }: { onNewProject: () => void }) {
   const [rulesOpen, setRulesOpen] = React.useState(false);
 
   return (
-    <aside className="flex h-full w-60 flex-col border-r bg-card/60">
+    <aside className="flex h-full w-60 shrink-0 flex-col border-r bg-card/60">
       <div className="flex items-center gap-2 px-5 py-4">
         <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
           <Search className="h-4 w-4" />

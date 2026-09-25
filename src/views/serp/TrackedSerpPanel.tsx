@@ -14,7 +14,7 @@ import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Loader2, Search } from "lucide-react";
 import { db, type SerpCheck, type SerpDevice, type TrackedKeyword } from "@/lib/db";
-import { estimateSerpRun, freshSerpKeywords, matchDomainInItems, runSerpChecks, type ListingIdentity } from "@/lib/serp/serpCheck";
+import { estimateSerpRun, freshSerpKeywords, localPackLabel, matchDomainInItems, organicLabel, runSerpChecks, type ListingIdentity } from "@/lib/serp/serpCheck";
 import { toSerpLocation, type SerpLocation } from "@/lib/serp/location";
 import { rosterKey } from "@/lib/rank/types";
 import { ClaudeBadge } from "@/components/Provenance";
@@ -173,18 +173,13 @@ export function TrackedSerpPanel({ projectId, projectDomain, identity }: { proje
                 </td>
                 <td className="px-2 py-1.5 text-xs">{r.device}</td>
                 <td className="px-2 py-1.5 text-xs">{r.last ? new Date(r.last.checkedAt).toLocaleDateString() : <span className="font-medium text-amber-700">never checked</span>}</td>
-                <td className="px-2 py-1.5 text-right tabular-nums" title={r.last && r.match?.organicPosition == null ? "Not in the organic results checked" : undefined}>
-                  {r.last ? (r.match?.organicPosition != null ? `#${r.match.organicPosition}` : "—") : ""}
+                {/* The same words as the history table: "Not in top N" / "Not in pack" when the client was
+                    looked for and not found, so "not ranking" never reads as "no data". */}
+                <td className={cn("px-2 py-1.5 text-right text-xs tabular-nums", r.last && r.match?.organicPosition == null && "text-amber-700")}>
+                  {r.last ? organicLabel(r.last.items, r.match?.organicPosition) : ""}
                 </td>
-                <td className="px-2 py-1.5 text-right text-xs">
-                  {/* Same wording as the history table below, so one check never reads two ways. */}
-                  {r.last
-                    ? r.match?.localPackPosition != null
-                      ? `#${r.match.localPackPosition}`
-                      : r.last.items.some((it) => it.type === "local_pack")
-                        ? "Shown (not you)"
-                        : "No pack"
-                    : ""}
+                <td className={cn("px-2 py-1.5 text-right text-xs", r.last && r.match?.localPackPosition == null && r.last.items.some((it) => it.type === "local_pack") && "text-amber-700")}>
+                  {r.last ? localPackLabel(r.last.items, r.match?.localPackPosition) : ""}
                 </td>
               </tr>
             ))}

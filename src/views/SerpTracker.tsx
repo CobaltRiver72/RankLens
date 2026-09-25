@@ -40,7 +40,7 @@ import {
   type SerpEstimate,
   type SerpRunOutcome,
 } from "@/lib/serp/serpCheck";
-import { US_STATES, DEFAULT_STATE_CODE } from "@/lib/serp/usStates";
+import { US_STATES } from "@/lib/serp/usStates";
 import { FillView, ScrollView } from "@/components/ViewContainer";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
@@ -129,7 +129,9 @@ function RunPanel({
   const [localName, setLocalName] = React.useState("");
   // State-level is opt-in: ticked by default it silently doubled every run's cost.
   const [runState, setRunState] = React.useState(false);
-  const [stateCode, setStateCode] = React.useState(DEFAULT_STATE_CODE);
+  // No state until the client's is known or one is picked: a fixed default
+  // (it was Pennsylvania) is the wrong state for almost every client.
+  const [stateCode, setStateCode] = React.useState<number | undefined>(undefined);
   // The client's own place, once it has loaded — never over something typed.
   const touched = React.useRef(false);
   React.useEffect(() => {
@@ -429,14 +431,15 @@ function RunPanel({
             state, not true statewide coverage (see the tooltip on the Local pack column).
           </p>
           <select
-            value={stateCode}
+            value={stateCode ?? ""}
             onChange={(e) => {
               touched.current = true;
-              setStateCode(Number(e.target.value));
+              setStateCode(e.target.value ? Number(e.target.value) : undefined);
             }}
             disabled={busy || !runState}
             className={selectClass + " mt-2"}
           >
+            <option value="">Pick a state…</option>
             {US_STATES.map((s) => (
               <option key={s.code} value={s.code}>
                 {s.name}

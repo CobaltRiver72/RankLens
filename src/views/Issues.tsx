@@ -195,7 +195,7 @@ export function Issues() {
         }
       />
       <SeverityStrip summary={summary} />
-      <div className="min-h-0 flex-1">
+      <div className="min-h-[18rem] flex-1">
         {(all ?? []).length === 0 ? (
           <EmptyState
             icon={ShieldCheck}
@@ -396,7 +396,7 @@ export function FleetIssues() {
     <FillView>
       <PageHeader title="Issues · all clients" subtitle="Open issues per client, worst first. Open a client to see its register." />
       <SeverityStrip summary={fleet} />
-      <div className="min-h-0 flex-1">
+      <div className="min-h-[18rem] flex-1">
         {(issues ?? []).length === 0 ? (
           <EmptyState icon={AlertTriangle} title="No issues recorded for any client" description="Issues recorded through the RankLens MCP or the app appear here, counted per client." />
         ) : (

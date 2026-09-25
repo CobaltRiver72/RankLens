@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 67 tools: 48 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 68 tools: 49 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -626,6 +626,17 @@ Every client on one page: 28-day clicks / impressions / position vs the previous
 |---|---|---|---|
 | `end` | string |  | Last day of the 28-day window. Default: 2 days ago (Search Console lags). |
 | `sort` | `attention` \| `clicks` \| `change` \| `name` |  |  |
+
+### `list_activity`
+
+Every record Claude created or changed through this MCP: when, the record, what changed (readable before → after) and the screen in RankLens that shows it. One client or all; filter by since and type. Changes made before the server's change log existed (2026-09-25) are listed from the records themselves, without field-level changes.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string \| `all` |  | A client, or "all" (default). |
+| `since` | string |  | YYYY-MM-DD or an ISO date-time: only activity at or after it. |
+| `type` | `workItem` \| `issue` \| `gamePlanItem` \| `trackedKeyword` \| `serpCheck` \| `linkPlanItem` \| `linkBudget` \| `playbook` \| `annotation` \| `linkVendor` \| `project` |  | Only one kind of record. |
+| `limit` | integer |  | Default 100. |
 
 ## Read tools (existing, some extended)
 

@@ -21,7 +21,7 @@
 //                                      tables → { ok, mtimeMs, results }
 //                                      (vaultPatch.mjs; for non-browser writers).
 //                                      With X-Vault-Actor, each change is logged.
-//   GET  /__vault/activity?project=&limit=&before=&table=
+//   GET  /__vault/activity?project=&limit=&before=&since=&table=
 //                                    → { ok, entries } — what patches changed,
 //                                      newest first (activityLog.mjs)
 //
@@ -853,6 +853,7 @@ export function createVaultRoutes(opts) {
         table: isTableName(q.get("table")) ? q.get("table") : undefined,
         limit: num("limit"),
         before: num("before"),
+        since: num("since"),
       });
       return sendJson(res, 200, { ok: true, entries });
     }

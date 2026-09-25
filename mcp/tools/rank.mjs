@@ -84,10 +84,13 @@ function positionInSerp(check, domain) {
   const hit = organic.find(own);
   const pack = (check.items || []).filter((it) => it.type === "local_pack");
   const packHit = pack.findIndex(own);
+  const depth = Math.max(organic.length, ...organic.map((it) => it.rankGroup ?? 0), 0);
   return {
     position: hit?.rankGroup ?? null,
     url: hit?.url ?? null,
-    localPack: pack.length ? (packHit >= 0 ? packHit + 1 : "not in pack") : "no pack",
+    // Words, not a null, when looked for and not found — "not ranking" is a result, not missing data.
+    ...(hit ? {} : { organic: depth ? `not in top ${depth}` : "no organic results" }),
+    localPack: pack.length ? (packHit >= 0 ? packHit + 1 : "not in pack") : "no pack shown",
   };
 }
 
@@ -201,9 +204,18 @@ export function registerRankTools(server) {
           ? {
               position: { latest7Days: round1(summary.latestPosition), previous7Days: round1(summary.previousPosition), wholeRange: round1(summary.avgPosition) },
               rankingUrl: summary.rankingUrl,
+              rankingUrlLast7Days: summary.recentRankingUrl,
               byUrl: summary.byUrl.slice(0, 5).map((u) => ({ page: u.page, position: round1(u.position), impressions: u.impressions, clicks: u.clicks, isTarget: u.isTarget })),
               urlSwaps: summary.urlSwaps,
-              ...(target ? { daysRankingUrlWasNotTarget: summary.daysOffTarget, targetPosition: round1(summary.targetPosition), cannibalization: summary.cannibalization } : {}),
+              ...(target
+                ? {
+                    daysRankingUrlWasNotTarget: summary.daysOffTarget,
+                    daysWithRankingData: summary.daysWithPages,
+                    targetRanksNow: summary.targetRanksNow,
+                    targetPosition: round1(summary.targetPosition),
+                    cannibalization: summary.cannibalization,
+                  }
+                : {}),
             }
           : {}),
         annotations: await annotationsInRange(p.id, range.start, range.end),

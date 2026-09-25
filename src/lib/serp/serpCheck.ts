@@ -529,3 +529,32 @@ export function matchDomainInItems(
   }
   return out;
 }
+
+/**
+ * How deep a check looked: the number of organic results it returned (their
+ * highest rank_group). "Not in top N" says the client was looked for and not
+ * found in those N, which a bare dash could not — it read like "no data".
+ */
+export function organicDepth(items: SerpResultItem[]): number {
+  let n = 0;
+  let max = 0;
+  for (const it of items) {
+    if (it.type !== "organic") continue;
+    n++;
+    if ((it.rankGroup ?? 0) > max) max = it.rankGroup ?? 0;
+  }
+  return Math.max(n, max);
+}
+
+/** The organic cell's words: "#7", or "Not in top 100" when looked for and not found. */
+export function organicLabel(items: SerpResultItem[], pos: number | undefined): string {
+  if (pos != null) return `#${pos}`;
+  const depth = organicDepth(items);
+  return depth ? `Not in top ${depth}` : "No organic results";
+}
+
+/** The local-pack cell's words: "#2 in pack", "Not in pack" (a pack was shown), or "No pack shown". */
+export function localPackLabel(items: SerpResultItem[], pos: number | undefined): string {
+  if (pos != null) return `#${pos} in pack`;
+  return items.some((it) => it.type === "local_pack") ? "Not in pack" : "No pack shown";
+}

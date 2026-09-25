@@ -25,6 +25,7 @@ import { ScrollView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
+import { describeChanges, recordTitle } from "@/lib/activityFormat";
 
 type Row = Record<string, unknown>;
 
@@ -43,46 +44,13 @@ interface Entry {
 /** Tables Claude writes through the MCP. */
 const TABLES = ["workItem", "issue", "gamePlanItem", "trackedKeyword", "linkPlanItem", "linkBudget", "annotation", "playbook", "serpCheck"] as const;
 
-/** Fields that change on every write and say nothing. */
-const NOISE = new Set(["updatedAt", "updatedBy", "createdAt", "createdBy"]);
-
-function titleOf(r: Row | null, key: string): string {
-  if (!r) return key;
-  for (const f of ["title", "label", "query", "keyword", "value", "targetPage", "name", "domain"]) {
-    const v = r[f];
-    if (typeof v === "string" && v.trim()) return v;
-  }
-  if (typeof r.month === "string" && typeof r.amount === "number") return `${r.month} budget: ${r.amount} ${r.currency ?? ""}`;
-  return key;
-}
-
-const show = (v: unknown): string => {
-  if (v == null || v === "") return "—";
-  if (typeof v === "string") return v.length > 80 ? `${v.slice(0, 80)}…` : v;
-  if (typeof v === "number" || typeof v === "boolean") return String(v);
-  const s = JSON.stringify(v);
-  return s.length > 80 ? `${s.slice(0, 80)}…` : s;
-};
-
-function diff(before: Row | null, after: Row | null): { field: string; from: unknown; to: unknown }[] {
-  if (!before || !after) return [];
-  const out: { field: string; from: unknown; to: unknown }[] = [];
-  for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
-    if (NOISE.has(k)) continue;
-    if (JSON.stringify(before[k]) === JSON.stringify(after[k])) continue;
-    out.push({ field: k, from: before[k], to: after[k] });
-  }
-  return out;
-}
-
 /** Created/changed-by-Claude rows from this browser's database, as log-shaped entries. */
 async function derivedEntries(projectId: string | null): Promise<Entry[]> {
   const out: Entry[] = [];
   for (const t of TABLES) {
-    // Playbooks belong to every client, so they are listed on the all-clients page only.
-    if (projectId && t === "playbook") continue;
+    // Playbooks belong to no one client, so they are listed on every client's page.
     const table = db.table(t);
-    const rows = (projectId ? await table.where("projectId").equals(projectId).toArray() : await table.toArray()) as Row[];
+    const rows = (projectId && t !== "playbook" ? await table.where("projectId").equals(projectId).toArray() : await table.toArray()) as Row[];
     for (const r of rows) {
       const created = r.createdBy === "claude";
       if (!created && r.updatedBy !== "claude") continue;
@@ -203,7 +171,7 @@ function ActivityView({ projectId, fleet }: { projectId: string | null; fleet?: 
       ) : (
         <ul className="space-y-2">
           {entries.map((e, i) => {
-            const changes = diff(e.before, e.after);
+            const changes = describeChanges(e.before, e.after);
             const canOpen = !!VIEW_FOR_TABLE[e.table];
             return (
               <li key={`${e.table}|${e.key}|${e.at}|${i}`} className="rounded-lg border bg-card p-3 shadow-soft">
@@ -219,13 +187,14 @@ function ActivityView({ projectId, fleet }: { projectId: string | null; fleet?: 
                         {e.status === "inserted" ? "Created" : "Changed"}
                       </span>
                       <span className="text-xs text-muted-foreground">{TABLE_LABEL[e.table] ?? e.table}</span>
-                      <span className="min-w-0 truncate font-medium" title={titleOf(e.after ?? e.before, e.key)}>
-                        {titleOf(e.after ?? e.before, e.key)}
+                      <span className="min-w-0 truncate font-medium" title={recordTitle(e.after ?? e.before, e.key)}>
+                        {recordTitle(e.after ?? e.before, e.key)}
                       </span>
                     </div>
                     <div className="mt-0.5 text-[11px] text-muted-foreground">
                       {e.at ? new Date(e.at).toLocaleString() : "date unknown"}
                       {fleet && e.projectId ? ` · ${names.get(e.projectId) ?? e.projectId}` : ""}
+                      {!e.projectId ? " · all clients" : ""}
                       {typeof e.after?.evidence === "string" ? ` · evidence: ${e.after.evidence}` : ""}
                     </div>
                   </div>
@@ -236,21 +205,18 @@ function ActivityView({ projectId, fleet }: { projectId: string | null; fleet?: 
                   )}
                 </div>
                 {changes.length > 0 && (
-                  <table className="mt-2 w-full table-fixed text-xs">
-                    <tbody>
-                      {changes.slice(0, 12).map((c) => (
-                        <tr key={c.field} className="border-t">
-                          <td className="w-40 py-1 pr-2 font-mono text-muted-foreground">{c.field}</td>
-                          <td className="truncate py-1 pr-2 text-rose-700 line-through dark:text-rose-300" title={show(c.from)}>
-                            {show(c.from)}
-                          </td>
-                          <td className="truncate py-1 text-emerald-700 dark:text-emerald-300" title={show(c.to)}>
-                            {show(c.to)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                  <dl className="mt-2 grid grid-cols-[minmax(7rem,max-content)_1fr] gap-x-3 gap-y-1 border-t pt-2 text-xs">
+                    {changes.slice(0, 12).map((c) => (
+                      <React.Fragment key={c.field}>
+                        <dt className="font-medium text-muted-foreground">{c.label}</dt>
+                        <dd className="min-w-0">
+                          <span className="text-rose-700 line-through decoration-rose-300 dark:text-rose-300">{c.from}</span>
+                          <span className="px-1.5 text-muted-foreground">→</span>
+                          <span className="text-emerald-700 dark:text-emerald-300">{c.to}</span>
+                        </dd>
+                      </React.Fragment>
+                    ))}
+                  </dl>
                 )}
                 {e.derived && (
                   <p className="mt-1 text-[11px] text-muted-foreground">Recorded before the change log existed: its current state is shown, not what changed.</p>

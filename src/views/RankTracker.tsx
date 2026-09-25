@@ -37,6 +37,7 @@ import { trackKeyword, untrackKeyword } from "@/lib/rank/roster";
 import { rosterKey } from "@/lib/rank/types";
 import { rankColumns } from "./rank/columns";
 import { TrackedPanel } from "./rank/TrackedPanel";
+import { useLiveGsc } from "@/lib/gsc/live";
 import { fmtPos, cn } from "@/lib/utils";
 
 const WINDOW_CHOICES = [7, 14, 28, 90] as const;
@@ -74,6 +75,11 @@ export function RankTracker() {
   const { projectId } = useAppState();
 
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  // The tracked panel reads the server's Search Console store; the all-keyword
+  // comparison below reads this browser's own backfill. Said on screen, so a
+  // panel full of positions above "No rank history yet" is not a contradiction.
+  const { mode: liveMode } = useLiveGsc(projectId);
+  const liveStore = liveMode === "live";
   const coverage = useLiveQuery(() => (projectId ? coverageFor(projectId) : undefined), [projectId]);
   const tracked = useLiveQuery(
     () => (projectId ? db.trackedKeyword.where("projectId").equals(projectId).toArray() : []),
@@ -269,9 +275,11 @@ export function RankTracker() {
       <PageHeader
         title="Rank Tracker"
         subtitle={
-          hasData
-            ? `${coverage?.days} days stored · ${coverage?.keywords.toLocaleString()} keywords · ${coverage?.firstDate} → ${coverage?.lastDate}`
-            : "No history stored yet — backfill it from Search Console below"
+          liveStore
+            ? "Tracked keywords come straight from the Search Console store. The comparison below covers every keyword, from this browser's own backfill."
+            : hasData
+              ? `${coverage?.days} days stored · ${coverage?.keywords.toLocaleString()} keywords · ${coverage?.firstDate} → ${coverage?.lastDate}`
+              : "No history stored yet — backfill it from Search Console below"
         }
       />
 
@@ -280,6 +288,16 @@ export function RankTracker() {
 
       {/* ---- Backfill ---- */}
       <div className="rounded-lg border bg-card p-4">
+        <div className="mb-3">
+          <h2 className="text-sm font-semibold">Every keyword, before and after a date</h2>
+          <p className="text-xs text-muted-foreground">
+            {hasData
+              ? `This browser's history: ${coverage?.days} days · ${coverage?.keywords.toLocaleString()} keywords · ${coverage?.firstDate} → ${coverage?.lastDate}.`
+              : liveStore
+                ? "Uses this browser's own copy of the history, which is empty so far. The tracked keywords above already have live data; backfill once to compare every keyword."
+                : "Uses this browser's own copy of the history. Backfill it once from Search Console."}
+          </p>
+        </div>
         <div className="flex flex-wrap items-end gap-3">
           <div className="flex flex-col gap-1">
             <label htmlFor="rt-window" className="text-xs font-medium text-muted-foreground">
@@ -340,8 +358,12 @@ export function RankTracker() {
       {!hasData ? (
         <EmptyState
           icon={Download}
-          title="No rank history yet"
-          description="Backfill from Search Console above. This is free, and it reaches back as far as Google still holds data for this property."
+          title={liveStore ? "No comparison history in this browser yet" : "No rank history yet"}
+          description={
+            liveStore
+              ? "The tracked keywords above are live. To compare every keyword either side of a date, backfill once from Search Console above. It is free and reaches back as far as Google still holds data."
+              : "Backfill from Search Console above. This is free, and it reaches back as far as Google still holds data for this property."
+          }
         />
       ) : (
         <>

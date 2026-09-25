@@ -135,3 +135,17 @@ pieces.
 **Not done:** Kalraj's own UI/UX list never arrived (the prompt had a
 placeholder). `backfill_project_domains` still has not been run on the live
 vault (it does cover clients resolved through `client`, like SFSC).
+
+## 7. Round 3 (same day)
+
+| Found | Fix | Where |
+|---|---|---|
+| Issues screen collapsed: title "Is", one word per line, table invisible, sidebar squeezed | `PageHeader` wraps its actions onto their own line instead of squeezing the title; the sidebar is `shrink-0`; `FillView` scrolls when its content is taller than the window; the Issues table has a minimum height | Issues (any narrow window) |
+| SERP "Check other keywords" on Philadelphia | already fixed in round 2 (the report came from a tab on the old build); the state now starts blank rather than Pennsylvania when the client's is unknown | SERP Tracker |
+| A check where the client was not found showed "—" | "Not in top N" (N = organic results returned) and "Not in pack" / "No pack shown", same words in both SERP tables and the MCP | SERP Tracker |
+| Rank Tracker: panel full of positions above "No rank history yet" | the comparison is labelled as this browser's own backfill; with the store live, the text says the tracked keywords above already have live data | Rank Tracker |
+| "Wrong page ranks" read as current | "Wrong page 8 of 28 days", muted with "target ranks now" when the last 7 days' top page is the target; the column shows the page ranking now (7 d). `rank_history` gains `rankingUrlLast7Days`, `daysWithRankingData`, `targetRanksNow` | Rank Tracker |
+| Playbooks missing from activity | client-less records (playbooks) are part of every client's activity, in the server log's project filter and on the screen | Claude activity |
+| Changed fields as raw JSON | `src/lib/activityFormat.ts`: "Status: verified → wrong-target", "Last check: dofollow link to /?utm…, anchor "Visit website", wrong target"; shared by the screen and `list_activity` | Claude activity |
+| No way to ask "where did it land" | MCP `list_activity` (project or all, since, type): time, record, readable changes, the screen that shows it | MCP |
+| Trash icons | Work Plan: "Drop" (it always soft-dropped; the icon said delete). Game Plan: "Remove" now archives (`archivedAt`) instead of hard-deleting; adding the same keyword again revives the row. Campaigns: "Archive playbook" (it always archived) | Work Plan, Game Plan, Campaigns |

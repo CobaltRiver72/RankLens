@@ -15,7 +15,7 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { ClipboardList, Plus, Trash2, CalendarCheck, ListTodo } from "lucide-react";
+import { ClipboardList, Plus, CalendarCheck, ListTodo } from "lucide-react";
 import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
 import { useCitationActions, useSourceGap, useSourceLibrary } from "@/lib/useSources";
@@ -578,7 +578,7 @@ function PlanRow({
                 </option>
               ))}
             </select>
-            {STATUS_ORDER.map((s) =>
+            {STATUS_ORDER.filter((s) => s !== "dropped").map((s) =>
               s === "done" ? (
                 <button
                   key={s}
@@ -603,13 +603,16 @@ function PlanRow({
                 </button>
               ),
             )}
+            {/* "Drop", not a trash can: nothing is deleted (a deleted row would
+                come back from another browser's copy). The item moves to the
+                Dropped list below and can be restored. */}
             <button
               onClick={() => void onDelete(item.id)}
               aria-label={`Drop ${item.title}`}
-              title="Drop this item (kept, not deleted)"
-              className="rounded-md border px-2 py-1 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+              title="Drop: moves it to the Dropped list (kept, can be restored)"
+              className="rounded-md border px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
-              <Trash2 className="h-3.5 w-3.5" />
+              Drop
             </button>
           </>
         )}

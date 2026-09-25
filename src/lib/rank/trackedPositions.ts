@@ -58,8 +58,14 @@ export interface TrackedSummary {
   byUrl: UrlShare[];
   /** Days on which the top page differs from the previous day's. */
   urlSwaps: { date: string; from: string; to: string }[];
-  /** Days on which a page other than the target was the top page. */
+  /** Days on which a page other than the target was the top page… */
   daysOffTarget: number;
+  /** …out of this many days with any page ranking. */
+  daysWithPages: number;
+  /** The top page over the last 7 days with pages: what ranks NOW, as opposed to over the whole range. */
+  recentRankingUrl: string | null;
+  /** A target is set and it is the page ranking now (the history may still say otherwise). */
+  targetRanksNow: boolean;
   targetPosition: number | null;
   /** A target is set and something else is winning it (on some days, or overall). */
   cannibalization: boolean;
@@ -86,7 +92,8 @@ export function summarizeTracked(series: readonly DayPoint[], days: readonly Day
   const swaps: TrackedSummary["urlSwaps"] = [];
   let offTarget = 0;
   let prevTop: string | null = null;
-  for (const d of [...days].sort((a, b) => a.date.localeCompare(b.date))) {
+  const sortedDays = [...days].sort((a, b) => a.date.localeCompare(b.date));
+  for (const d of sortedDays) {
     for (const p of d.pages) {
       const k = pageKey(p.page);
       const u = urls.get(k) ?? { page: p.page, impressions: 0, clicks: 0, posW: 0 };
@@ -104,6 +111,16 @@ export function summarizeTracked(series: readonly DayPoint[], days: readonly Day
     .map(([k, u]) => ({ page: u.page, impressions: u.impressions, clicks: u.clicks, position: u.impressions ? u.posW / u.impressions : 0, isTarget: !!target && k === target }))
     .sort((a, b) => b.impressions - a.impressions);
   const rankingUrl = byUrl[0]?.page ?? null;
+  const withPages = sortedDays.filter((d) => d.pages.length);
+  const recent = new Map<string, { page: string; impressions: number }>();
+  for (const d of withPages.slice(-7))
+    for (const p of d.pages) {
+      const k = pageKey(p.page);
+      const r = recent.get(k) ?? { page: p.page, impressions: 0 };
+      r.impressions += p.impressions;
+      recent.set(k, r);
+    }
+  const recentRankingUrl = [...recent.values()].sort((a, b) => b.impressions - a.impressions)[0]?.page ?? null;
   const targetRow = byUrl.find((u) => u.isTarget);
   return {
     days: withData.length,
@@ -116,6 +133,9 @@ export function summarizeTracked(series: readonly DayPoint[], days: readonly Day
     byUrl,
     urlSwaps: swaps,
     daysOffTarget: offTarget,
+    daysWithPages: withPages.length,
+    recentRankingUrl,
+    targetRanksNow: !!target && !!recentRankingUrl && pageKey(recentRankingUrl) === target,
     targetPosition: targetRow ? targetRow.position : null,
     cannibalization: !!target && !!rankingUrl && (offTarget > 0 || pageKey(rankingUrl) !== target),
   };

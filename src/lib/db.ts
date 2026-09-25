@@ -193,6 +193,8 @@ export interface QueryPageRow {
 
 export interface GamePlanItem extends Provenance {
   id: string;
+  /** Set instead of deleting (a deleted row comes back from another browser's copy). Hidden from the plan. */
+  archivedAt?: number;
   projectId: string;
   kind: GamePlanKind;
   value: string; // the query or page url
