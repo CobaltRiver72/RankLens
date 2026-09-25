@@ -12,6 +12,8 @@ _Last updated: 2026-06-18._
 >
 > **2026-09-24 — security & bug audit.** ~190 fixes across the server, vault sync, companion and every view, with new contracts (vault tombstones, job abort, 429 shape, db v22/v23). Read [`AUDIT-2026-09-24.md`](AUDIT-2026-09-24.md) before touching sync, the companion or the server.
 
+> **2026-09-25 — roadmap.** What to build next for 60 sites a month, in order, starting with MCP read + write: [`ROADMAP-2026-09-25-seo-suite.md`](ROADMAP-2026-09-25-seo-suite.md). The LinkMap integration plan is on hold: [`PLAN-2026-09-25-linkmap-integration.md`](PLAN-2026-09-25-linkmap-integration.md).
+
 ## What it is
 
 A **local-first** desktop-style web app that turns Google Search Console data into a prioritized SEO workspace for a solo / local SEO. 100% local: no backend, all data in **IndexedDB (Dexie)**, heavy work in a **Web Worker**, no network calls with user data except the optional GSC API sync (the user's own Google account).

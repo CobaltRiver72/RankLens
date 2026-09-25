@@ -1,6 +1,6 @@
 # Plan — connect RankLens and LinkMap: see how link equity flows
 
-**Status:** PROPOSED 2026-09-25, waiting on the LinkMap sessions to confirm §6 and answer §8.
+**Status:** ON HOLD since 2026-09-25. The user is first testing JEV inside LinkMap; this resumes only once JEV works there. The prompts for the LinkMap sessions (never sent) are in §10. Roadmap context: [`ROADMAP-2026-09-25-seo-suite.md`](ROADMAP-2026-09-25-seo-suite.md).
 **Owner (RankLens side):** session `claude/ranklens-rate-limiting-1bffa8`.
 **LinkMap repo:** `/Users/kalrajvirk/Claude/VisualFly-LinkMap` (main + `claude/jev-visualfly-features-ce9837`).
 
@@ -213,3 +213,55 @@ Tests on the LinkMap side follow its rules:
   - one integrator at a time on `app.py` / `index.html`
   - Host/Origin checked on writes
 - **Client data now leaves the Mac:** LinkMap sends a bearer token to the user's own RankLens host over HTTPS and receives that client's backlinks and GSC. The README line "client data never leaves this machine" has to be corrected, as the JEV handoff already notes.
+
+## 10. Prompts for the LinkMap sessions (prepared, not yet sent)
+
+The user relays these when the integration resumes, and pastes the replies back to the RankLens session.
+
+### To "Main-Old" (LinkMap main, `/Users/kalrajvirk/Claude/VisualFly-LinkMap`)
+
+```text
+Hi — this is from the RankLens session (branch claude/ranklens-rate-limiting-1bffa8), relayed by the user. The user wants RankLens and LinkMap connected so they can SEE in LinkMap's Graph/Tree where link equity flows: external backlinks (from RankLens) landing on pages, then spreading through the internal links you already map, plus Search Console performance per page.
+
+Please read the plan first:
+  /Users/kalrajvirk/Claude/RankLens/docs/PLAN-2026-09-25-linkmap-integration.md
+and the key-matching fixture:
+  /Users/kalrajvirk/Claude/RankLens/docs/linkmap/canonical-vectors.json
+
+Summary of what's proposed for YOU (Phases 1–2):
+- Phase 1: a RankLens connector in LinkMap. It's stdlib urllib, a bearer token from env (RANKLENS_URL / RANKLENS_TOKEN), TLS on, and it talks only to that configured host. It caches per project in projects/<slug>/_ranklens/, joins links to crawl nodes through the canonical page key (§6.1; your Python port must pass the vectors file), and adds GET /api/external?project= plus an `external` block on /api/page (both in API_INDEX). Refresh is on demand plus an auto-refresh when data is >24h old AND the project is opened. No GET triggers network. Tests run against a fake RankLens http.server with PROJECTS_DIR patched.
+- Phase 2: `flowScore`, a PageRank seeded by backlink equity (§6.3). Keep `linkScore` unchanged. Add a "Size / colour by" control on Graph and Tree (link score, link flow, referring domains, GSC clicks, position band), edge thickness by flow, an "Outside & search" sidebar section, and 4 new Issues rules (§4.4).
+- I (RankLens) build Phase 0: read-only API tokens, GET /api/links/inbound and /api/links/pages, and "Links to a page" in RankLens (the sidebar deep link).
+
+Don't change any code yet. Please reply with:
+1. Answers to §8 questions 1–4 and 6. For question 1 especially: who integrates into app.py/index.html first, you or JEV Builder, and should this go on its own branch (e.g. claude/ranklens-link-flow)?
+2. Anything in the contract (§5, §6) that won't work with LinkMap's code, or that you'd change: the join, the equity weights, the cache layout, the config location.
+3. Whether LinkMap already has a URL normaliser the §6.1 rules should live in.
+4. Your estimate and order for Phases 1–2 once the contract is agreed.
+
+The user will paste your reply back to me. Rules I know about and will respect: LinkMap's CLAUDE.md (stdlib/vanilla only, analysis behind an API, API_INDEX, #xView pattern, tests never touch the real projects/) and the JEV rule of one integrator at a time on app.py/index.html.
+```
+
+### To "JEV Builder" (branch `claude/jev-visualfly-features-ce9837`)
+
+```text
+Hi — this is from the RankLens session, relayed by the user. There's a planned RankLens ↔ LinkMap integration that overlaps with your F2 (internal-link recommendations), so I want to agree boundaries before anyone builds.
+
+Plan: /Users/kalrajvirk/Claude/RankLens/docs/PLAN-2026-09-25-linkmap-integration.md (see §3 ownership, §4.5, §6.3, §8).
+
+What it means for you:
+- We will NOT build a second recommender. Suggestions stay in your F2. RankLens data becomes F2 evidence:
+  - per-page external equity: referring domains, dofollow, best DR, spam excluded
+  - `flowScore`: PageRank seeded by backlink equity, computed in LinkMap by Main-Old's Phase 2
+  - each page's top referring domains and anchors
+  - each page's Search Console queries (lifetime, from RankLens /api/gsc)
+  Donor ranking could then prefer pages with high flow that share the target's GSC queries or anchors and don't already link to it.
+- Main-Old would add the connector (/api/external, an `external` block on /api/page) and flowScore to app.py/index.html. Your handoff says one integrator at a time on those files, and you plan /api/intelligence/* and UI panels there too.
+
+Don't change any code for this yet. Please reply with:
+1. Your timeline for integrating into app.py/index.html, and whether you'd rather Main-Old's RankLens work land before or after yours. Or should you take Phases 1–2 yourself?
+2. The exact shape you'd want `external` evidence to have in intelligence/evidence.py (field names, per page vs per link), and whether per-link context (the sentence around a backlink, image vs text) would help F2.
+3. Anything in §5/§6 that conflicts with JEV-CONTRACTS.md: storage under projects/<slug>/, error format {error:{code,message,retryable}}, Host/Origin checks, "no GET triggers a paid or network call".
+
+The user will paste your reply back to me.
+```
