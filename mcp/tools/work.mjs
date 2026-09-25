@@ -248,6 +248,7 @@ export function registerWorkTools(server) {
     priority: g.priority,
     status: g.status,
     notes: g.notes ?? null,
+    archived: !!g.archivedAt,
     createdBy: g.createdBy ?? "operator",
     ...(g.evidence ? { evidence: g.evidence } : {}),
   });
@@ -311,7 +312,8 @@ export function registerWorkTools(server) {
     "update_game_plan_item",
     {
       title: "Update a Game Plan item",
-      description: "Change a Game Plan item's status, priority, target page, target position or notes.",
+      description:
+        "Change a Game Plan item's status, priority, target page, target position or notes. archive: true takes it off the Game Plan (the same as Remove in the app; kept, never deleted); archive: false brings it back.",
       inputSchema: {
         id: z.string(),
         status: GP_STATUS.optional(),
@@ -319,22 +321,35 @@ export function registerWorkTools(server) {
         targetPage: z.string().max(1000).optional(),
         targetPosition: z.number().min(1).max(100).optional(),
         notes: z.string().max(4000).optional(),
+        archive: z.boolean().optional().describe("true: take it off the Game Plan (kept, never deleted). false: bring an archived item back."),
         evidence: EVIDENCE,
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ id, dryRun, ...patch }) => {
+    guarded(async ({ id, dryRun, archive, ...patch }) => {
       const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+      let verb = "update";
       const out = await writeTables(
         ["gamePlanItem"],
         (t) => {
           const cur = (t.gamePlanItem || []).find((g) => g.id === id);
           if (!cur) throw new Error(`No Game Plan item with id ${id}.`);
-          return { ops: [{ op: "put", table: "gamePlanItem", row: { ...cur, ...clean, updatedBy: CLAUDE, updatedAt: clock().now } }] };
+          const { now } = clock();
+          // Archiving an archived item keeps its first date; that is when it left the plan.
+          const archived = archive === true ? { archivedAt: cur.archivedAt ?? now } : archive === false ? { archivedAt: undefined } : {};
+          if (archive === true) verb = cur.archivedAt ? "keep archived" : "archive";
+          if (archive === false) verb = cur.archivedAt ? "restore" : "update";
+          return { ops: [{ op: "put", table: "gamePlanItem", row: { ...cur, ...clean, ...archived, updatedBy: CLAUDE, updatedAt: now } }] };
         },
         { dryRun },
       );
-      return json({ ...writeReport(dryRun ? "Would update the Game Plan item." : "Game Plan item updated.", out), item: showGp(out.changes[0].after) });
+      const words = {
+        update: ["Would update the Game Plan item.", "Game Plan item updated."],
+        archive: ["Would archive the Game Plan item (take it off the plan; nothing is deleted).", "Game Plan item archived: off the plan, kept."],
+        "keep archived": ["Would change only the other fields given: the Game Plan item is already archived.", "The Game Plan item was already archived; other fields updated."],
+        restore: ["Would bring the Game Plan item back onto the plan.", "Game Plan item restored to the plan."],
+      }[verb];
+      return json({ ...writeReport(dryRun ? words[0] : words[1], out), item: showGp(out.changes[0].after) });
     }),
   );
 

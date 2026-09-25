@@ -330,6 +330,12 @@ export async function indexCheck(items, opts = {}, onResult) {
 
 // --- serpCheck (real keyword → raw organic + local_pack snapshot) ----------
 
+/** 10–100 in whole pages of 10; one page when not given. */
+export function serpDepth(n) {
+  if (typeof n !== "number" || !Number.isFinite(n)) return 10;
+  return Math.min(100, Math.max(10, Math.ceil(n / 10) * 10));
+}
+
 /** Build a Google Organic Advanced task payload for a real keyword search
  *  (not a `site:` query) — this is what the SERP Tracker feature runs. */
 function serpTaskPayload(item, language) {
@@ -337,10 +343,11 @@ function serpTaskPayload(item, language) {
     keyword: String(item.keyword),
     language_code: language,
     device: item.device === "mobile" ? "mobile" : "desktop",
-    // depth 10 (one SERP page) is enough to see the local_pack (always at the
-    // top) plus the top organic results — matches the index-check depth
-    // convention above rather than introducing a second cost-per-depth rule.
-    depth: 10,
+    // How many results to read, 10–100 in whole pages. DataForSEO bills per 10
+    // results, so depth 100 costs ten times depth 10 — the caller chooses (and
+    // shows the price first); a caller that does not say gets one page, the
+    // old behaviour, so nothing costs more by accident.
+    depth: serpDepth(item.depth),
   };
   // location_code and location_name are mutually exclusive per DataForSEO's
   // docs — prefer the numeric code (exact, no ambiguity) when the caller has

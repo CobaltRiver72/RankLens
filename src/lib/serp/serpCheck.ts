@@ -22,11 +22,30 @@ import {
   CompanionHttpError,
 } from "@/lib/backlinks/companionClient";
 import type { SerpCheck, SerpResultItem, SerpDevice, SerpLocationScope } from "@/lib/serp/types";
+import { DEFAULT_SERP_DEPTH, LEGACY_SERP_DEPTH, compactSerpItems, normalizeSerpDepth, serpCheckCost } from "@/lib/serp/depth";
+import { projectDomain } from "@/lib/projectDomain";
 
 export type ProgressFn = (pct: number, msg: string) => void;
 
-const COST_PER_QUERY_STANDARD = 0.0006;
-const COST_PER_QUERY_LIVE = 0.002;
+const DEPTH_KEY = "ranklens:serp-depth";
+
+/** The depth this browser last chose (a per-viewer preference); 100 until one is chosen. */
+export function getSerpDepth(): number {
+  try {
+    const v = Number(localStorage.getItem(DEPTH_KEY));
+    return v ? normalizeSerpDepth(v) : DEFAULT_SERP_DEPTH;
+  } catch {
+    return DEFAULT_SERP_DEPTH;
+  }
+}
+
+export function setSerpDepth(depth: number): void {
+  try {
+    localStorage.setItem(DEPTH_KEY, String(normalizeSerpDepth(depth)));
+  } catch {
+    /* storage unavailable: the choice holds until the page is left */
+  }
+}
 
 function requireDataForSeoCreds(): { login: string; password: string; mode: "standard" | "live" } {
   const cfg = getVerifyConfig();
@@ -50,12 +69,11 @@ function requireDataForSeoCreds(): { login: string; password: string; mode: "sta
   return { login, password, mode };
 }
 
-/** Per-keyword cost — no search-operator surcharge applies here (unlike
- *  index-check's `site:` queries), so this is just the plain standard/live
- *  per-query rate. */
-export function serpCheckQueryCost(): number {
-  const cfg = getVerifyConfig();
-  return cfg.dataforseoMode === "live" ? COST_PER_QUERY_LIVE : COST_PER_QUERY_STANDARD;
+/** Per-keyword cost at a depth — no search-operator surcharge applies here
+ *  (unlike index-check's `site:` queries): the standard/live rate per 10
+ *  results read. */
+export function serpCheckQueryCost(depth: number = DEFAULT_SERP_DEPTH): number {
+  return serpCheckCost(depth, getVerifyConfig().dataforseoMode === "live" ? "live" : "standard");
 }
 
 export interface SerpEstimate {
@@ -63,8 +81,8 @@ export interface SerpEstimate {
   estUsd: number;
 }
 
-export function estimateSerpRun(keywordCount: number): SerpEstimate {
-  return { count: keywordCount, estUsd: +(keywordCount * serpCheckQueryCost()).toFixed(4) };
+export function estimateSerpRun(keywordCount: number, depth: number = DEFAULT_SERP_DEPTH): SerpEstimate {
+  return { count: keywordCount, estUsd: +(keywordCount * serpCheckQueryCost(depth)).toFixed(4) };
 }
 
 export interface RunSerpChecksInput {
@@ -75,6 +93,8 @@ export interface RunSerpChecksInput {
   locationCode?: number;
   locationName: string;
   device: SerpDevice;
+  /** Results to read, 10–100 (see serp/depth.ts). Default 100. */
+  depth?: number;
 }
 
 interface RawSerpResult {
@@ -124,6 +144,8 @@ export interface InflightSerpJob {
   device: SerpDevice;
   keywordCount: number;
   startedAt: number;
+  /** Absent on jobs started before depth was chosen: they read one page. */
+  depth?: number;
 }
 
 const INFLIGHT_KEY = "ranklens:serp-inflight";
@@ -284,6 +306,10 @@ async function pollSerpJob(
 
 async function storeResults(job: InflightSerpJob, results: RawSerpResult[]): Promise<SerpRunOutcome> {
   const now = Date.now();
+  // Deeper pages kept as rank + domain (see compactSerpItems): the client's
+  // own URL is kept, so its domain is looked up once for the whole job.
+  const project = await db.project.get(job.projectId);
+  const clientDomain = project ? projectDomain(project) : undefined;
   const rows: SerpCheck[] = results.map((r) => ({
     // Derived from the job rather than a fresh uuid: the same job collected
     // twice — two tabs, or a panel remounted mid-run — lands on the same rows
@@ -296,8 +322,9 @@ async function storeResults(job: InflightSerpJob, results: RawSerpResult[]): Pro
     locationName: job.locationName,
     device: job.device,
     checkedAt: r.checkedAt || now,
-    items: r.items ?? [],
+    items: compactSerpItems(r.items ?? [], clientDomain),
     itemTypes: r.itemTypes ?? [],
+    depth: job.depth ?? LEGACY_SERP_DEPTH,
     ...(r.error ? { error: r.error } : {}),
   }));
   if (rows.length > 0) await db.serpCheck.bulkPut(rows);
@@ -368,7 +395,7 @@ export const SERP_FRESH_MS = 12 * 60 * 60 * 1000;
  */
 export async function freshSerpKeywords(
   projectId: string,
-  target: { locationScope: SerpLocationScope; locationCode?: number; locationName: string; device: SerpDevice },
+  target: { locationScope: SerpLocationScope; locationCode?: number; locationName: string; device: SerpDevice; depth?: number },
   withinMs = SERP_FRESH_MS,
 ): Promise<Set<string>> {
   const since = Date.now() - withinMs;
@@ -380,6 +407,9 @@ export async function freshSerpKeywords(
   const out = new Set<string>();
   for (const c of rows) {
     if (c.error || c.device !== target.device || c.locationScope !== target.locationScope) continue;
+    // A shallower check does not answer a deeper question: this morning's top
+    // 10 says nothing about #11–100.
+    if ((c.depth ?? LEGACY_SERP_DEPTH) < normalizeSerpDepth(target.depth ?? DEFAULT_SERP_DEPTH)) continue;
     const sameLocation =
       target.locationCode != null
         ? c.locationCode === target.locationCode
@@ -400,6 +430,7 @@ export async function runSerpChecks(input: RunSerpChecksInput, onProgress?: Prog
   const { login, password, mode } = requireDataForSeoCreds();
   const keywords = [...new Set(input.keywords.map((k) => k.trim()).filter(Boolean))];
   if (keywords.length === 0) return { checked: 0, errors: 0 };
+  const depth = normalizeSerpDepth(input.depth ?? DEFAULT_SERP_DEPTH);
 
   onProgress?.(1, `Checking ${keywords.length} keyword(s)…`);
   const items = keywords.map((keyword, i) => ({
@@ -407,6 +438,7 @@ export async function runSerpChecks(input: RunSerpChecksInput, onProgress?: Prog
     keyword,
     ...(input.locationCode != null ? { locationCode: input.locationCode } : { locationName: input.locationName }),
     device: input.device,
+    depth,
   }));
 
   const { jobId } = await companionPost<{ jobId: string }>("/v1/jobs", {
@@ -424,6 +456,7 @@ export async function runSerpChecks(input: RunSerpChecksInput, onProgress?: Prog
     device: input.device,
     keywordCount: keywords.length,
     startedAt: Date.now(),
+    depth,
   };
   remember(job);
   const collected = collectSerpJob(job);
@@ -546,7 +579,7 @@ export function organicDepth(items: SerpResultItem[]): number {
   return Math.max(n, max);
 }
 
-/** The organic cell's words: "#7", or "Not in top 100" when looked for and not found. */
+/** The organic cell's words: "#7", or "Not in top 100" when looked for and not found (N is how deep the check actually got). */
 export function organicLabel(items: SerpResultItem[], pos: number | undefined): string {
   if (pos != null) return `#${pos}`;
   const depth = organicDepth(items);

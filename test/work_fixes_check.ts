@@ -226,7 +226,7 @@ async function main(): Promise<void> {
   await fresh();
   {
     const now = Date.now();
-    const base: Omit<SerpCheck, "id" | "keyword"> = { projectId: "p1", ...STATE, checkedAt: now - 60_000, items: [], itemTypes: [] };
+    const base: Omit<SerpCheck, "id" | "keyword"> = { projectId: "p1", ...STATE, checkedAt: now - 60_000, items: [], itemTypes: [], depth: 100 };
     await db.serpCheck.bulkPut([
       { ...base, id: "f1", keyword: "Tint Riverton" },
       { ...base, id: "f2", keyword: "failed one", error: "timeout" },
@@ -234,8 +234,11 @@ async function main(): Promise<void> {
       { ...base, id: "f4", keyword: "other state", locationCode: 21176 },
       { ...base, id: "f5", keyword: "yesterday", checkedAt: now - 13 * 3600_000 },
       { ...base, id: "f6", keyword: "other client", projectId: "p2" },
+      { ...base, id: "f7", keyword: "top ten only", depth: undefined }, // before depth was chosen: one page
     ]);
     const freshSet = await serp.freshSerpKeywords("p1", STATE);
+    assert(!freshSet.has("top ten only"), "a top-10 check does not answer a top-100 question");
+    assert((await serp.freshSerpKeywords("p1", { ...STATE, depth: 10 })).has("top ten only"), "but does answer a top-10 one");
     assert(freshSet.has("tint riverton"), "a successful check at the same place and device counts, whatever the case");
     assert(
       !["failed one", "mobile one", "other state", "yesterday", "other client"].some((k) => freshSet.has(k)),

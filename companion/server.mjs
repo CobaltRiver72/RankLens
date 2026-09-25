@@ -503,7 +503,8 @@ function estimate(kind, items, provider) {
   } else if (provider?.name === "serper") {
     per = COST_PER_QUERY.serper;
   }
-  const requests = n; // one query per item
+  // DataForSEO bills a SERP per 10 results: a depth-100 keyword is ten of them.
+  const requests = kind === "serp-check" ? items.reduce((sum, it) => sum + dataforseo.serpDepth(it.depth) / 10, 0) : n;
   return { requests, usd: +(requests * per).toFixed(4) };
 }
 
@@ -621,6 +622,7 @@ function normalizeKeywordItems(raw) {
     if (typeof it.locationCode === "number") item.locationCode = it.locationCode;
     if (typeof it.locationName === "string" && it.locationName.trim()) item.locationName = it.locationName;
     if (it.device === "mobile") item.device = "mobile";
+    if (typeof it.depth === "number") item.depth = dataforseo.serpDepth(it.depth);
     out.push(item);
   }
   return out;

@@ -33,6 +33,32 @@ const FleetIssues = React.lazy(() => import("@/views/Issues").then((m) => ({ def
 const LinkPlan = React.lazy(() => import("@/views/LinkPlan").then((m) => ({ default: m.LinkPlan })));
 const Activity = React.lazy(() => import("@/views/Activity").then((m) => ({ default: m.Activity })));
 const FleetActivity = React.lazy(() => import("@/views/Activity").then((m) => ({ default: m.FleetActivity })));
+/**
+ * Every view's code, fetched in the background once the app is up, so a click
+ * in the sidebar shows the screen at once instead of waiting on a download
+ * (the wait is where a switch used to look stuck). Same modules as the lazy
+ * views above; the browser fetches each chunk once either way.
+ */
+const VIEW_MODULES = [
+  () => import("@/views/TodaysFocus"),
+  () => import("@/views/Keywords"),
+  () => import("@/views/Pages"),
+  () => import("@/views/Client"),
+  () => import("@/views/Schema"),
+  () => import("@/views/Locations"),
+  () => import("@/views/GamePlan"),
+  () => import("@/views/Backlinks"),
+  () => import("@/views/Imports"),
+  () => import("@/views/PageKeywords"),
+  () => import("@/views/LinkMarketplace"),
+  () => import("@/views/SerpTracker"),
+  () => import("@/views/RankTracker"),
+  () => import("@/views/WorkPlan"),
+  () => import("@/views/Campaigns"),
+  () => import("@/views/Issues"),
+  () => import("@/views/LinkPlan"),
+  () => import("@/views/Activity"),
+];
 const DetailDrawer = React.lazy(() => import("@/components/DetailDrawer").then((m) => ({ default: m.DetailDrawer })));
 const CommandBar = React.lazy(() => import("@/components/CommandBar").then((m) => ({ default: m.CommandBar })));
 
@@ -121,6 +147,16 @@ export default function App() {
     return () => clearTimeout(t);
   }, [ready]);
 
+  // Warm every view's code after first paint. A failed fetch is ignored here:
+  // opening that view reports it (with the Reload offer) as it always did.
+  React.useEffect(() => {
+    if (!ready) return;
+    const t = setTimeout(() => {
+      for (const load of VIEW_MODULES) void load().catch(() => {});
+    }, 4000);
+    return () => clearTimeout(t);
+  }, [ready]);
+
   // Push the client roster to the companion whenever ANY project's identity
   // changes — this is what lets its data-access API (/v1/gsc/performance,
   // /v1/backlinks, /v1/changes) resolve a `client` id with no browser tab
@@ -152,12 +188,17 @@ export default function App() {
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar onOpenCommand={() => setCommandOpen(true)} />
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <React.Suspense fallback={<ViewFallback />}>
-            {/* Keyed on the client as well as the view: switching client
-                remounts the view, so nothing held in one client's view —
-                the Client form's unsaved draft above all — can be shown,
-                or saved, under another. */}
-            <ViewErrorBoundary key={ALL_CLIENT_VIEWS.has(view) ? view : `${view}:${projectId ?? ""}`}>
+          {/* Keyed on the client as well as the view: switching client
+              remounts the view, so nothing held in one client's view —
+              the Client form's unsaved draft above all — can be shown,
+              or saved, under another.
+              The key is on the Suspense boundary, not just inside it: one
+              boundary shared by every view keeps the OLD view mounted (only
+              hidden) while the new view's code loads, and that is how Link
+              Marketplace stayed on screen after Issues was clicked. A fresh
+              boundary per view drops the old view in the same commit. */}
+          <React.Suspense key={ALL_CLIENT_VIEWS.has(view) ? view : `${view}:${projectId ?? ""}`} fallback={<ViewFallback />}>
+            <ViewErrorBoundary>
               {view === "today" && <TodaysFocus />}
               {view === "keywords" && <Keywords />}
               {view === "pages" && <Pages />}

@@ -21,6 +21,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { ChevronDown, ChevronRight, Search, ShieldCheck } from "lucide-react";
 import { db } from "@/lib/db";
 import type { SerpDevice } from "@/lib/db";
+import { DepthPicker, useSerpDepth } from "@/views/serp/DepthPicker";
 import { useAppState } from "@/store/appState";
 import { domainFor } from "@/lib/backlinks/companionSync";
 import {
@@ -141,6 +142,7 @@ function RunPanel({
   }, [defaults.local, defaults.stateCode]);
   const resolvedLocal = localName.trim() ? toSerpLocation(localName) : null;
   const [device, setDevice] = React.useState<SerpDevice>("desktop");
+  const [depth, setDepth] = useSerpDepth();
   const [recheck, setRecheck] = React.useState(false);
 
   const [phase, setPhase] = React.useState<RunPhase>("idle");
@@ -148,6 +150,7 @@ function RunPanel({
     keywords: string[];
     scopes: PlannedScope[];
     device: SerpDevice;
+    depth: number;
     cost: SerpEstimate;
   } | null>(null);
   const [pct, setPct] = React.useState(0);
@@ -239,6 +242,7 @@ function RunPanel({
               locationCode: s.locationCode,
               locationName: s.locationName,
               device,
+              depth,
             });
         const due = keywords.filter((k) => !fresh.has(k.toLowerCase()));
         planned.push({ ...s, keywords: due, fresh: keywords.length - due.length });
@@ -248,7 +252,7 @@ function RunPanel({
       return;
     }
     const count = planned.reduce((n, s) => n + s.keywords.length, 0);
-    setEstimate({ keywords, scopes: planned, device, cost: estimateSerpRun(count) });
+    setEstimate({ keywords, scopes: planned, device, depth, cost: estimateSerpRun(count, depth) });
     setPhase("confirm");
   }
 
@@ -283,6 +287,7 @@ function RunPanel({
             locationCode: s.locationCode,
             locationName: s.locationName,
             device: estimate.device,
+            depth: estimate.depth,
           },
           (p, m) => {
             setPct(Math.round(((i + p / 100) / runs.length) * 100));
@@ -449,7 +454,7 @@ function RunPanel({
         </div>
       </div>
 
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <span className="text-xs font-medium text-muted-foreground">Device</span>
         <Segmented
           options={[
@@ -471,6 +476,7 @@ function RunPanel({
           />
           Re-check keywords already checked in the last 12 hours
         </label>
+        <DepthPicker value={depth} onChange={setDepth} disabled={busy} />
       </div>
 
       {resumingJob && (
@@ -542,7 +548,7 @@ function RunPanel({
                         s.fresh ? ` (${s.fresh} checked in the last 12 h, skipped)` : ""
                       }`,
                   )
-                  .join(" · ")} = ${estimate.cost.count} check${estimate.cost.count === 1 ? "" : "s"} · est. $${estimate.cost.estUsd.toFixed(4)}`}
+                  .join(" · ")} = ${estimate.cost.count} check${estimate.cost.count === 1 ? "" : "s"} of the top ${estimate.depth} · est. $${estimate.cost.estUsd.toFixed(4)}`}
           </span>
           <div className="flex shrink-0 items-center gap-2">
             <Button variant="ghost" size="sm" onClick={reset}>

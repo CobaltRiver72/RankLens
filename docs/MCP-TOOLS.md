@@ -89,7 +89,7 @@ Add a keyword or page to a client's Game Plan. One item per keyword/page: adding
 
 ### `update_game_plan_item`
 
-Change a Game Plan item's status, priority, target page, target position or notes.
+Change a Game Plan item's status, priority, target page, target position or notes. archive: true takes it off the Game Plan (the same as Remove in the app; kept, never deleted); archive: false brings it back.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -99,6 +99,7 @@ Change a Game Plan item's status, priority, target page, target position or note
 | `targetPage` | string |  |  |
 | `targetPosition` | number |  |  |
 | `notes` | string |  |  |
+| `archive` | boolean |  | true: take it off the Game Plan (kept, never deleted). false: bring an archived item back. |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
@@ -283,6 +284,7 @@ Check real Google results (DataForSEO) for a client's keywords — by default it
 | `keywords` | `tracked` \| string[] |  | "tracked" (default) or a list of keywords. |
 | `location` | string |  | Override every keyword's location: "Naples, FL", "Florida", or DataForSEO's "Naples,Florida,United States". |
 | `device` | `desktop` \| `mobile` |  | Override every keyword's device. Default: the keyword's saved device, else desktop. |
+| `depth` | integer |  | How many Google results to read, 10–100 in steps of 10. Default 100. DataForSEO bills per 10 results: 100 costs $0.006 a keyword, 10 costs $0.0006. |
 | `recheck` | boolean |  | Also re-buy keywords checked in the last 12 hours. |
 | `dryRun` | boolean |  | true: return the plan and estimated cost only. Same as leaving confirm off. |
 | `confirm` | boolean |  | Must be true to actually run: real checks cost money. |
@@ -715,11 +717,12 @@ Local keywords grouped by detected city (geo). Each city is checked against a re
 
 ### `game_plan`
 
-The project's game-plan items.
+The project's game-plan items. Archived (removed) items are left out unless includeArchived.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string |  |  |
+| `includeArchived` | boolean |  |  |
 
 ### `summary`
 

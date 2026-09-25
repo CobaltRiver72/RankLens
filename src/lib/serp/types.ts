@@ -62,5 +62,7 @@ export interface SerpCheck {
   items: SerpResultItem[];
   /** Distinct item types present, e.g. ["organic","local_pack"] — lets the UI show a quick "local pack: yes/no" chip without re-scanning items every render. */
   itemTypes: string[];
+  /** Results asked for, 10–100 (serp/depth.ts). Absent on checks before 2026-09-25, which asked for 10. */
+  depth?: number;
   error?: string;
 }

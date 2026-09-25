@@ -13,6 +13,7 @@
 
 import fs from "node:fs/promises";
 import path from "node:path";
+import { serpDepth } from "../companion/providers/dataforseo.mjs";
 
 const PREFIX = "/api/companion";
 
@@ -135,7 +136,9 @@ export function estimateCost(body) {
   // out for the rest of the day without a cent spent there.
   if ((kind === "index-check" || kind === "serp-check") && body?.provider?.name === "dataforseo") {
     const live = body?.provider?.mode === "live";
-    return { dataforseoUsd: n * (live ? 0.002 : 0.0006) };
+    // A SERP check is billed per 10 results it reads: depth 100 is ten SERPs.
+    const serps = kind === "serp-check" ? body.items.reduce((sum, it) => sum + serpDepth(it?.depth) / 10, 0) : n;
+    return { dataforseoUsd: serps * (live ? 0.002 : 0.0006) };
   }
   return {};
 }

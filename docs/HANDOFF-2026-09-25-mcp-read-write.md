@@ -149,3 +149,26 @@ vault (it does cover clients resolved through `client`, like SFSC).
 | Changed fields as raw JSON | `src/lib/activityFormat.ts`: "Status: verified → wrong-target", "Last check: dofollow link to /?utm…, anchor "Visit website", wrong target"; shared by the screen and `list_activity` | Claude activity |
 | No way to ask "where did it land" | MCP `list_activity` (project or all, since, type): time, record, readable changes, the screen that shows it | MCP |
 | Trash icons | Work Plan: "Drop" (it always soft-dropped; the icon said delete). Game Plan: "Remove" now archives (`archivedAt`) instead of hard-deleting; adding the same keyword again revives the row. Campaigns: "Archive playbook" (it always archived) | Work Plan, Game Plan, Campaigns |
+
+## 8. Round 4: small issues (same day)
+
+| Found | Fix | Where |
+|---|---|---|
+| From Link Marketplace, clicking Issues highlighted Issues but kept showing the marketplace until another screen was clicked | Could not be reproduced locally (dev, production build, live-size data). The one React path that keeps an old screen mounted after the menu changed is a Suspense boundary shared by every view: while the new view's code downloads, the old view is hidden rather than removed. The boundary is now keyed per view (the old view goes in the same commit), and every view's code is fetched in the background 4 s after startup, so a click no longer waits on a download | `src/App.tsx` |
+| SERP checks read only the top 10, so a client at #17–45 always read "Not in top 10" | Depth is now chosen per run: Top 10 / 30 / 50 / 100, default 100, remembered per browser. The companion sends `depth` per item (one page when not given, so old callers pay nothing more); the estimate and the hosted daily DataForSEO ceiling count every page. MCP `run_serp_check` takes `depth` (default 100) | SERP Tracker, `companion/providers/dataforseo.mjs`, `server/companionMount.mjs`, `mcp/tools/rank.mjs` |
+| Game Plan items could not be archived through the MCP | `update_game_plan_item` takes `archive: true` (the app's Remove; kept, never deleted) and `archive: false` (brings it back); `game_plan` leaves archived items out unless `includeArchived`, and now reads the table directly so a change shows at once instead of after the 5-minute whole-vault cache | MCP |
+
+**SERP depth cost.** DataForSEO bills Google Organic per 10 results, so depth
+100 is ten SERPs: $0.006 a keyword on the standard queue (was $0.0006), $0.02
+live (was $0.002). For scale: 60 clients × 10 tracked keywords weekly is
+2,600 checks a month, about $15.60 at depth 100 against $1.56 at depth 10.
+The run panels show the price per keyword next to each depth, and the
+confirmation shows the total before anything is spent.
+
+**Vault size.** Stored checks keep page one in full (what the SERP view
+shows) and deeper organic results as rank + domain only, plus the URL when it
+is the client's own page; other modules from deeper pages are dropped
+(`src/lib/serp/depth.ts`, `compactSerpItems`). Every organic result stays, so
+"#23" and "Not in top 100" still read from the stored items. A check records
+the depth it asked for (`SerpCheck.depth`; none = 10), and a shallower check
+no longer counts as "checked in the last 12 hours" for a deeper run.

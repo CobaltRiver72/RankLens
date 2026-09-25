@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { toSerpLocation } from "../src/lib/serp/location.ts";
 import { pageKey, summarizeTracked } from "../src/lib/rank/trackedPositions.ts";
+import { compactSerpItems, normalizeSerpDepth, serpCheckCost } from "../src/lib/serp/depth.ts";
+import { serpDepth } from "../companion/providers/dataforseo.mjs";
+import { estimateCost } from "../server/companionMount.mjs";
 import { anchorMatch, checkPlacement, decodeEntities, extractLinks } from "../mcp/tools/marketplace.mjs";
 
 // --- locations ---
@@ -16,6 +19,32 @@ assert.equal(toSerpLocation("Naples,Florida,United States").locationName, "Naple
 assert.equal(toSerpLocation("Estero"), null, "no state: refuse rather than guess");
 assert.equal(toSerpLocation(""), null);
 console.log("serp locations ok");
+
+// --- depth: cost and what is kept ---
+assert.equal(normalizeSerpDepth(25), 30, "a part page is billed as a whole one");
+assert.equal(normalizeSerpDepth(500), 100);
+assert.equal(normalizeSerpDepth(undefined), 100, "default: the top 100");
+assert.equal(serpDepth(undefined), 10, "the companion reads one page unless told otherwise");
+assert.equal(serpCheckCost(100), 0.006);
+assert.equal(serpCheckCost(10), 0.0006);
+assert.equal(serpCheckCost(100, "live"), 0.02);
+assert.equal(+estimateCost({ kind: "serp-check", provider: { name: "dataforseo" }, items: [{ depth: 100 }, { depth: 10 }] }).dataforseoUsd.toFixed(6), 0.0066, "the daily ceiling counts every page");
+{
+  const raw = [
+    { type: "local_pack", rankGroup: 1, title: "Shop", phone: "+1 239 555 0100" },
+    ...Array.from({ length: 30 }, (_, i) => ({ type: "organic", rankGroup: i + 1, title: `T${i + 1}`, description: "d".repeat(150), url: `https://site${i + 1}.example/page`, domain: `site${i + 1}.example` })),
+    { type: "people_also_ask", rankAbsolute: 40 },
+  ];
+  raw[23] = { ...raw[23], url: "https://www.client.example/service/", domain: "www.client.example" }; // organic #23
+  const kept = compactSerpItems(raw, "client.example");
+  assert.equal(kept.filter((it) => it.type === "organic").length, 30, "every organic result stays, so 'Not in top N' is still right");
+  assert.equal(kept.find((it) => it.rankGroup === 5 && it.type === "organic").description.length, 150, "page one kept in full");
+  assert.deepEqual(kept.find((it) => it.rankGroup === 12), { type: "organic", rankGroup: 12, domain: "site12.example" }, "deeper: rank + domain only");
+  assert.equal(kept.find((it) => it.rankGroup === 23).url, "https://www.client.example/service/", "the client's own deep URL is kept");
+  assert.ok(!kept.some((it) => it.type === "people_also_ask"), "deeper-page modules dropped");
+  assert.ok(JSON.stringify(kept).length < JSON.stringify(raw).length * 0.6);
+}
+console.log("serp depth ok");
 
 // --- tracked summary ---
 assert.equal(pageKey("https://www.Acme.com/a/?utm=1#x"), "acme.com/a");

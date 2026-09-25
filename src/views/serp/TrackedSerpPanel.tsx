@@ -14,6 +14,7 @@ import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Loader2, Search } from "lucide-react";
 import { db, type SerpCheck, type SerpDevice, type TrackedKeyword } from "@/lib/db";
+import { DepthPicker, useSerpDepth } from "@/views/serp/DepthPicker";
 import { estimateSerpRun, freshSerpKeywords, localPackLabel, matchDomainInItems, organicLabel, runSerpChecks, type ListingIdentity } from "@/lib/serp/serpCheck";
 import { toSerpLocation, type SerpLocation } from "@/lib/serp/location";
 import { rosterKey } from "@/lib/rank/types";
@@ -37,7 +38,8 @@ export function TrackedSerpPanel({ projectId, projectDomain, identity }: { proje
   const checks = useLiveQuery(() => db.serpCheck.where("projectId").equals(projectId).toArray(), [projectId]);
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [recheck, setRecheck] = React.useState(false);
-  const [plan, setPlan] = React.useState<{ groups: Planned[]; count: number; usd: number } | null>(null);
+  const [plan, setPlan] = React.useState<{ groups: Planned[]; count: number; depth: number; usd: number } | null>(null);
+  const [depth, setDepth] = useSerpDepth();
   const [running, setRunning] = React.useState<string | null>(null);
   const [message, setMessage] = React.useState<string>("");
 
@@ -84,14 +86,14 @@ export function TrackedSerpPanel({ projectId, projectDomain, identity }: { proje
     }
     for (const g of groups.values()) {
       if (recheck) continue;
-      const fresh = await freshSerpKeywords(projectId, { locationScope: g.loc.scope, locationCode: g.loc.locationCode, locationName: g.loc.locationName, device: g.device });
+      const fresh = await freshSerpKeywords(projectId, { locationScope: g.loc.scope, locationCode: g.loc.locationCode, locationName: g.loc.locationName, device: g.device, depth });
       const due = g.keywords.filter((k) => !fresh.has(k.toLowerCase()));
       g.fresh = g.keywords.length - due.length;
       g.keywords = due;
     }
     const list = [...groups.values()];
     const count = list.reduce((n, g) => n + g.keywords.length, 0);
-    setPlan({ groups: list, count, usd: estimateSerpRun(count).estUsd });
+    setPlan({ groups: list, count, depth, usd: estimateSerpRun(count, depth).estUsd });
   }
 
   async function run() {
@@ -102,7 +104,7 @@ export function TrackedSerpPanel({ projectId, projectDomain, identity }: { proje
       for (const g of plan.groups.filter((x) => x.keywords.length)) {
         setRunning(`${g.loc.locationName} · ${g.device}`);
         const res = await runSerpChecks(
-          { projectId, keywords: g.keywords, locationScope: g.loc.scope, locationCode: g.loc.locationCode, locationName: g.loc.locationName, device: g.device },
+          { projectId, keywords: g.keywords, locationScope: g.loc.scope, locationCode: g.loc.locationCode, locationName: g.loc.locationName, device: g.device, depth: plan.depth },
           (_p, m) => setRunning(`${g.loc.locationName} · ${g.device}: ${m}`),
         );
         checked += res.checked;
@@ -196,6 +198,7 @@ export function TrackedSerpPanel({ projectId, projectDomain, identity }: { proje
           <input type="checkbox" checked={recheck} onChange={(e) => setRecheck(e.target.checked)} disabled={!!running} className="h-3.5 w-3.5" />
           Re-check keywords already checked in the last 12 hours
         </label>
+        <DepthPicker value={depth} onChange={setDepth} disabled={!!running || !!plan} />
         {running && (
           <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
             <Loader2 className="h-3.5 w-3.5 animate-spin" /> {running}
@@ -211,7 +214,7 @@ export function TrackedSerpPanel({ projectId, projectDomain, identity }: { proje
               : `${plan.groups
                   .filter((g) => g.keywords.length || g.fresh)
                   .map((g) => `${g.loc.locationName} · ${g.device}: ${g.keywords.length}${g.fresh ? ` (${g.fresh} fresh, skipped)` : ""}`)
-                  .join(" · ")} = ${plan.count} check${plan.count === 1 ? "" : "s"} · est. $${plan.usd.toFixed(4)}`}
+                  .join(" · ")} = ${plan.count} check${plan.count === 1 ? "" : "s"} of the top ${plan.depth} · est. $${plan.usd.toFixed(4)}`}
           </span>
           <span className="flex shrink-0 items-center gap-2">
             <Button variant="ghost" size="sm" onClick={() => setPlan(null)}>

@@ -20,8 +20,7 @@ import { annotationsInRange } from "./annotations.mjs";
 import { toSerpLocation } from "../../src/lib/serp/location.ts";
 import { authedFetch } from "../vaultSource.mjs";
 
-/** DataForSEO standard queue, per keyword (the app's own estimate, lib/serp/serpCheck.ts). */
-const SERP_COST_STANDARD = 0.0006;
+import { DEFAULT_SERP_DEPTH, LEGACY_SERP_DEPTH, compactSerpItems, normalizeSerpDepth, serpCheckCost } from "../../src/lib/serp/depth.ts";
 /** A check this recent for the same keyword, location and device is not bought again unless asked. */
 const SERP_FRESH_MS = 12 * 60 * 60 * 1000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -443,12 +442,14 @@ export function registerRankTools(server) {
         keywords: z.union([z.literal("tracked"), z.array(z.string().min(1)).min(1).max(100)]).optional().describe('"tracked" (default) or a list of keywords.'),
         location: z.string().optional().describe('Override every keyword\'s location: "Naples, FL", "Florida", or DataForSEO\'s "Naples,Florida,United States".'),
         device: DEVICE.optional().describe("Override every keyword's device. Default: the keyword's saved device, else desktop."),
+        depth: z.number().int().min(10).max(100).optional().describe("How many Google results to read, 10–100 in steps of 10. Default 100. DataForSEO bills per 10 results: 100 costs $0.006 a keyword, 10 costs $0.0006."),
         recheck: z.boolean().optional().describe("Also re-buy keywords checked in the last 12 hours."),
         dryRun: DRY_RUN.describe("true: return the plan and estimated cost only. Same as leaving confirm off."),
         confirm: z.boolean().optional().describe("Must be true to actually run: real checks cost money."),
       },
     },
-    guarded(async ({ project, keywords, location, device, recheck, dryRun, confirm }) => {
+    guarded(async ({ project, keywords, location, device, depth: depthIn, recheck, dryRun, confirm }) => {
+      const depth = normalizeSerpDepth(depthIn ?? DEFAULT_SERP_DEPTH);
       const p = await resolveProject(project);
       const { tables } = await readTables(["trackedKeyword", "serpCheck"]);
       const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active");
@@ -474,10 +475,11 @@ export function registerRankTools(server) {
         }
         const dev = device ?? w.device ?? "desktop";
         const fresh = !recheck && (tables.serpCheck || []).some(
-          (c) => c.projectId === p.id && !c.error && c.checkedAt >= since && c.device === dev && rosterKey(c.keyword) === rosterKey(w.keyword) && (loc.locationCode != null ? c.locationCode === loc.locationCode : (c.locationName || "").toLowerCase() === loc.locationName.toLowerCase()),
+          // A shallower check does not answer a deeper question.
+          (c) => c.projectId === p.id && !c.error && c.checkedAt >= since && c.device === dev && (c.depth ?? LEGACY_SERP_DEPTH) >= depth && rosterKey(c.keyword) === rosterKey(w.keyword) && (loc.locationCode != null ? c.locationCode === loc.locationCode : (c.locationName || "").toLowerCase() === loc.locationName.toLowerCase()),
         );
         if (fresh) {
-          skipped.push({ keyword: w.keyword, reason: "checked here in the last 12 hours (pass recheck to buy again)" });
+          skipped.push({ keyword: w.keyword, reason: `checked here to the top ${depth} or deeper in the last 12 hours (pass recheck to buy again)` });
           continue;
         }
         const key = `${loc.locationName}|${dev}`;
@@ -487,14 +489,16 @@ export function registerRankTools(server) {
       const count = [...groups.values()].reduce((n, g) => n + g.keywords.length, 0);
       const plan = {
         checks: count,
-        estimatedCostUsd: +(count * SERP_COST_STANDARD).toFixed(4),
+        depth,
+        costPerKeywordUsd: serpCheckCost(depth),
+        estimatedCostUsd: +(count * serpCheckCost(depth)).toFixed(4),
         groups: [...groups.values()].map((g) => ({ location: g.locationName, scope: g.scope, device: g.device, keywords: g.keywords })),
         skipped,
       };
       if (dryRun || !confirm || count === 0) {
         return json({
           project: projectRef(p),
-          summary: count === 0 ? "Nothing to check." : `Would run ${count} SERP check(s), about $${plan.estimatedCostUsd} on DataForSEO's standard queue. Nothing was run — pass confirm: true to run it.`,
+          summary: count === 0 ? "Nothing to check." : `Would run ${count} SERP check(s) reading the top ${depth}, about $${plan.estimatedCostUsd} on DataForSEO's standard queue. Nothing was run — pass confirm: true to run it.`,
           dryRun: true,
           wrote: false,
           plan,
@@ -505,7 +509,7 @@ export function registerRankTools(server) {
       const saved = [];
       const errors = [];
       for (const g of groups.values()) {
-        const items = g.keywords.map((keyword, i) => ({ id: String(i), keyword, ...(g.locationCode != null ? { locationCode: g.locationCode } : { locationName: g.locationName }), device: g.device }));
+        const items = g.keywords.map((keyword, i) => ({ id: String(i), keyword, ...(g.locationCode != null ? { locationCode: g.locationCode } : { locationName: g.locationName }), device: g.device, depth }));
         let job;
         try {
           job = await runSerpJob(items);
@@ -522,8 +526,10 @@ export function registerRankTools(server) {
           locationName: g.locationName,
           device: g.device,
           checkedAt: r.checkedAt || Date.now(),
-          items: r.items ?? [],
+          // Page one in full, deeper pages as rank + domain: the vault syncs whole.
+          items: compactSerpItems(r.items ?? [], domain),
           itemTypes: r.itemTypes ?? [],
+          depth,
           ...(r.error ? { error: r.error } : {}),
           createdBy: CLAUDE,
         }));

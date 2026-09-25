@@ -314,6 +314,24 @@ async function main() {
   assert.equal(serpPlan.plan.groups[0].location, "Test City,Florida,United States");
   assert.equal(serpPlan.plan.groups[0].device, "mobile");
   assert.ok(serpPlan.plan.estimatedCostUsd > 0);
+  assert.equal(serpPlan.plan.depth, 100, "reads the top 100 by default");
+  assert.equal(serpPlan.plan.costPerKeywordUsd, 0.006, "DataForSEO bills per 10 results: 10 × $0.0006");
+  const shallow = await call("run_serp_check", { project: P1.id, depth: 10 });
+  assert.equal(shallow.plan.costPerKeywordUsd, 0.0006);
+  assert.match(serpPlan.summary, /^Would run 1 SERP check\(s\) reading the top 100/);
+
+  // Game Plan: archive (the app's Remove) and bring back, never deleted.
+  const gp = await call("create_game_plan_item", { project: P1.id, kind: "keyword", value: "ceramic coating test city", targetPage: "https://test-detailer.invalid/ceramic-coating/" });
+  const gpDry = await call("update_game_plan_item", { id: gp.item.id, archive: true, dryRun: true });
+  assert.match(gpDry.summary, /^Would archive/);
+  assert.equal((await call("game_plan", { project: P1.id })).length, 1, "a dry run archives nothing");
+  const gpArch = await call("update_game_plan_item", { id: gp.item.id, archive: true });
+  assert.equal(gpArch.item.archived, true);
+  assert.equal((await call("game_plan", { project: P1.id })).length, 0, "archived items leave the Game Plan");
+  assert.equal((await call("game_plan", { project: P1.id, includeArchived: true }))[0].archived, true, "…and are still there when asked for");
+  const gpBack = await call("update_game_plan_item", { id: gp.item.id, archive: false });
+  assert.match(gpBack.summary, /restored/);
+  assert.equal((await call("game_plan", { project: P1.id })).length, 1);
   const movers = await call("rank_movers", { project: P1.id, start: "2026-05-19", end: "2026-05-28", compareStart: "2026-05-10", compareEnd: "2026-05-18" });
   assert.equal(movers.losses[0].keyword, "ceramic coating test city");
   assert.equal(movers.top3.left[0].keyword, "ceramic coating test city");

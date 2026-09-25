@@ -402,11 +402,20 @@ server.registerTool(
 
 server.registerTool(
   "game_plan",
-  { title: "Game plan", description: "The project's game-plan items.", inputSchema: { project: z.string().optional() } },
-  async ({ project }) => {
+  {
+    title: "Game plan",
+    description: "The project's game-plan items. Archived (removed) items are left out unless includeArchived.",
+    inputSchema: { project: z.string().optional(), includeArchived: z.boolean().optional() },
+  },
+  async ({ project, includeArchived }) => {
     const p = await resolveProject(project);
+    // Read the table itself, not the whole-vault copy: that copy is cached for
+    // minutes, so an item archived or added a moment ago (by update_game_plan_item,
+    // or in the app) still showed its old state.
+    const { tables } = await readTables(["gamePlanItem"]).catch(() => ({ tables: null }));
+    const items = tables ? (tables.gamePlanItem || []).filter((g) => g.projectId === p.project.id) : (p.gamePlan ?? []);
     return json(
-      (p.gamePlan ?? []).filter((g) => !g.archivedAt).map((g) => ({
+      items.filter((g) => includeArchived || !g.archivedAt).map((g) => ({
         id: g.id,
         kind: g.kind,
         value: g.value,
@@ -415,6 +424,7 @@ server.registerTool(
         priority: g.priority,
         status: g.status,
         notes: g.notes ?? null,
+        ...(g.archivedAt ? { archived: true } : {}),
       })),
     );
   },
