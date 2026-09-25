@@ -9,7 +9,17 @@ export function ScrollView({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Full-height view: header + a flex-1 region (e.g. a virtualized table) that scrolls itself. */
+/**
+ * Full-height view: header + a flex-1 region (e.g. a virtualized table) that scrolls itself.
+ *
+ * `w-full` because this is a flex item of <main> (a flex column), where
+ * `mx-auto` alone sizes it to fit its CONTENT rather than the space. A data
+ * table's grid is as wide as all its columns (width: max-content), so on a
+ * window narrower than the columns the whole view grew to that width, up to
+ * max-w-7xl: 1,280px inside a 784px <main> at a 1,024px window. <main> clips,
+ * so the right-hand columns and buttons were cut off with no scrollbar to reach
+ * them. Sized to the space, the table scrolls inside its own box instead.
+ */
 export function FillView({ children }: { children: React.ReactNode }) {
-  return <div className="mx-auto flex h-full max-w-7xl flex-col gap-4 p-6">{children}</div>;
+  return <div className="mx-auto flex h-full w-full min-w-0 max-w-7xl flex-col gap-4 p-6">{children}</div>;
 }

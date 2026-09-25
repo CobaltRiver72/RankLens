@@ -1205,7 +1205,7 @@ export function LinkMarketplace() {
     />
     <div className="flex h-full min-h-0 flex-col gap-3 p-6">
       <div className="flex items-start justify-between gap-4">
-        <div>
+        <div className="shrink-0">
           {/* Title only. The standing description and the drag-and-drop tip
               both used to live here and cost ~9 lines above the fold — real
               estate paid for on every visit by someone who works this table
@@ -1217,7 +1217,11 @@ export function LinkMarketplace() {
             <Store className="h-5 w-5 text-primary" /> Link Marketplace
           </h1>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        {/* Wraps, right-aligned, when the window is narrower than the row. It
+            was shrink-0 and one line: ~1,170px of buttons ran off the right
+            edge of anything narrower than a very wide screen, where <main>
+            clips them with no way to scroll to them. */}
+        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
           <Button variant="outline" size="icon" title="Verify settings" aria-label="Verify settings" onClick={() => setSettingsOpen(true)}>
             <ShieldCheck className="h-4 w-4" />
           </Button>
