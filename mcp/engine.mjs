@@ -100,13 +100,14 @@ const TRUNCATED_REASON = "GSC export truncated — absence is weak evidence";
 
 /** Pure classification rule engine — a direct port of classify.ts. First rule wins. */
 export function classifyBacklink(input) {
-  const { gsc, inAhrefs, inSemrush, nofollow, ugc, sponsored, pageIndexed, pageNoindex, gscTruncated } = input;
-  const crawler = inAhrefs || inSemrush;
+  const { gsc, inAhrefs, inSemrush, inMangools, nofollow, ugc, sponsored, pageIndexed, pageNoindex, gscTruncated } = input;
+  const crawler = inAhrefs || inSemrush || inMangools === true;
   const reasons = [];
   const gscReason = gsc === "url" ? "in GSC export (url)" : "domain-level GSC match";
   const pushCrawler = () => {
     if (inAhrefs) reasons.push("in Ahrefs");
     if (inSemrush) reasons.push("in Semrush");
+    if (inMangools) reasons.push("in Mangools");
   };
   const pushRel = () => {
     reasons.push(nofollow ? "nofollow" : "dofollow");
@@ -249,7 +250,10 @@ export function reconcileBacklinks(data) {
     if (imp.tool === "gsc" && imp.truncated === true) gscTruncated = true;
     const isCrawlerLink =
       (imp.tool === "ahrefs" && imp.reportType === "ahrefs_backlinks") ||
-      (imp.tool === "semrush" && imp.reportType === "semrush_backlinks");
+      (imp.tool === "semrush" && imp.reportType === "semrush_backlinks") ||
+      // Mangools is a third crawler in the app's reconcile.ts; leaving it out
+      // here made the MCP's link counts disagree with the app's.
+      (imp.tool === "mangools" && imp.reportType === "mangools_backlinks");
     if (!isCrawlerLink) continue;
     const tool = imp.tool;
     for (const row of rows) {
@@ -275,6 +279,7 @@ export function reconcileBacklinks(data) {
           gsc: "none",
           inAhrefs: false,
           inSemrush: false,
+          inMangools: false,
         };
         byIdentity.set(row.linkKey, acc);
         indexEntity(acc);
@@ -293,6 +298,11 @@ export function reconcileBacklinks(data) {
         if (row.domainRating !== undefined) acc.domainRating = row.domainRating;
         if (row.urlRating !== undefined) acc.urlRating = row.urlRating;
         if (acc.pageAscore === undefined && row.pageAscore !== undefined) acc.pageAscore = row.pageAscore;
+      } else if (tool === "mangools") {
+        acc.inMangools = true;
+        acc.mangoolsLost = acc.mangoolsLost === true || row.lost === true;
+        if (acc.domainRating === undefined && row.domainRating !== undefined) acc.domainRating = row.domainRating;
+        if (acc.urlRating === undefined && row.urlRating !== undefined) acc.urlRating = row.urlRating;
       } else {
         acc.inSemrush = true;
         acc.semrushLost = acc.semrushLost === true || row.lost === true;
@@ -425,6 +435,7 @@ export function reconcileBacklinks(data) {
       gsc: acc.gsc,
       inAhrefs: acc.inAhrefs,
       inSemrush: acc.inSemrush,
+      inMangools: acc.inMangools === true,
       nofollow: acc.nofollow,
       ugc: acc.ugc,
       sponsored: acc.sponsored,
@@ -436,6 +447,7 @@ export function reconcileBacklinks(data) {
     const lostFlags = [];
     if (acc.inAhrefs) lostFlags.push(acc.ahrefsLost === true);
     if (acc.inSemrush) lostFlags.push(acc.semrushLost === true);
+    if (acc.inMangools) lostFlags.push(acc.mangoolsLost === true);
     if (lostFlags.length) linkLive = lostFlags.every(Boolean) ? "lost" : "live";
     const entity = {
       linkIdentity: acc.linkIdentity,
@@ -456,6 +468,7 @@ export function reconcileBacklinks(data) {
       gsc: acc.gsc,
       inAhrefs: acc.inAhrefs,
       inSemrush: acc.inSemrush,
+      inMangools: acc.inMangools === true,
       matchTier: acc.matchTier,
       pageIndexed,
       pageNoindex,
