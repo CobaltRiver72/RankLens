@@ -31,8 +31,8 @@ const log = (...a) => console.log(...a);
 
 // --- fixtures ---------------------------------------------------------------------
 
-const P1 = { id: "p-test-1", name: "Test Detailer", client: null, gscProperty: "sc-domain:test-detailer.com", createdAt: 1, updatedAt: 1 };
-const P2 = { id: "p-test-2", name: "Second Test Shop", client: "https://www.second-test-shop.com/", createdAt: 1, updatedAt: 1 };
+const P1 = { id: "p-test-1", name: "Test Detailer", client: null, gscProperty: "sc-domain:test-detailer.invalid", createdAt: 1, updatedAt: 1 };
+const P2 = { id: "p-test-2", name: "Second Test Shop", client: "https://www.second-test-shop.invalid/", createdAt: 1, updatedAt: 1 };
 const PLAYBOOK_MONTH = "2026-10";
 
 // Search Console days for P1: a cliff on 2026-05-19, and a URL swap for one keyword.
@@ -49,19 +49,20 @@ async function seedGsc() {
     const clicks = after ? 20 : 100;
     rows.total.push({ day: d, keys: [], clicks, impressions: clicks * 20, position: after ? 9 : 4 });
     rows.query.push({ day: d, keys: ["ceramic coating test city"], clicks: clicks / 2, impressions: clicks * 10, position: after ? 11 : 3 });
-    const page = after ? "https://test-detailer.com/blog/ceramic" : "https://test-detailer.com/ceramic-coating/";
+    const page = after ? "https://test-detailer.invalid/blog/ceramic" : "https://test-detailer.invalid/ceramic-coating/";
     rows.queryPage.push({ day: d, keys: ["ceramic coating test city", page], clicks: clicks / 2, impressions: clicks * 10, position: after ? 11 : 3 });
     rows.page.push({ day: d, keys: [page], clicks, impressions: clicks * 20, position: after ? 9 : 4 });
   }
-  store.replaceDays("sc-domain:test-detailer.com", from, to, rows, () => true);
+  store.replaceDays("sc-domain:test-detailer.invalid", from, to, rows, () => true);
   store.close();
 }
 
 // A page that links to P1 (dofollow) — for verify_link_placement.
 const fixture = http.createServer((req, res) => {
   res.setHeader("content-type", "text/html");
-  if (req.url === "/guest-post") return res.end(`<html><body><p>Read <a href="https://www.test-detailer.com/ceramic-coating/" rel="noopener">ceramic coating in Test City</a> today.</p></body></html>`);
-  if (req.url === "/nofollow") return res.end(`<a rel="nofollow ugc" href="https://test-detailer.com/">Test Detailer</a>`);
+  if (req.url === "/guest-post") return res.end(`<html><body><p>Read <a href="https://www.test-detailer.invalid/ceramic-coating/" rel="noopener">ceramic coating in Test City</a> today.</p></body></html>`);
+  if (req.url === "/nofollow") return res.end(`<a rel="nofollow ugc" href="https://test-detailer.invalid/">Test Detailer</a>`);
+  if (req.url === "/homepage-link") return res.end(`<p><a href="https://test-detailer.invalid/?utm_source=GBP&amp;utm_medium=Click">Visit website</a></p>`);
   res.statusCode = 404;
   res.end("nope");
 });
@@ -183,8 +184,8 @@ async function main() {
     method: "POST",
     headers: { cookie: browserCookie, "content-type": "application/json" },
     body: JSON.stringify({ clients: [
-      { clientId: "test-detailer", projectId: P1.id, name: P1.name, domain: "test-detailer.com", gscProperty: P1.gscProperty, rules: { brandTerms: ["test detailer"] } },
-      { clientId: "second-test-shop", projectId: P2.id, name: P2.name, domain: "second-test-shop.com" },
+      { clientId: "test-detailer", projectId: P1.id, name: P1.name, domain: "test-detailer.invalid", gscProperty: P1.gscProperty, rules: { brandTerms: ["test detailer"] } },
+      { clientId: "second-test-shop", projectId: P2.id, name: P2.name, domain: "second-test-shop.invalid" },
     ] }),
   });
   assert.equal(sync.status, 200, await sync.text());
@@ -195,22 +196,25 @@ async function main() {
 
   // 0. Project resolution: by name, by domain in any spelling, by id; unknown refused.
   log("\n0. Project resolution");
-  for (const q of ["Test Detailer", "https://www.test-detailer.com/", "test-detailer.com", "p-test-1"]) {
+  for (const q of ["Test Detailer", "https://www.test-detailer.invalid/", "test-detailer.invalid", "p-test-1"]) {
     const w = await call("list_work_items", { project: q });
     assert.equal(w.project.id, P1.id, `"${q}" resolves to Test Detailer`);
   }
-  assert.equal((await call("list_work_items", { project: "second-test-shop.com" })).project.id, P2.id, "a client field with https://www. still resolves");
+  assert.equal((await call("list_work_items", { project: "second-test-shop.invalid" })).project.id, P2.id, "a client field with https://www. still resolves");
   await call("list_work_items", { project: "nobody.example" }, { expectError: true });
   log("  ok: name, domain (any spelling) and id resolve; unknown is refused");
 
   // 1. Work item: dry run, create, idempotent re-create, update, complete, soft-drop.
   log("\n1. Work item lifecycle");
-  const dry = await call("create_work_item", { project: "test-detailer.com", kind: "title-meta", subjectValue: "https://test-detailer.com/ceramic-coating/", title: "Rewrite ceramic title", dedupeKey: "title:/ceramic", evidence: "SEO-Main/clients/test/audit.md", dryRun: true });
+  const dry = await call("create_work_item", { project: "test-detailer.invalid", kind: "title-meta", subjectValue: "https://test-detailer.invalid/ceramic-coating/", title: "Rewrite ceramic title", dedupeKey: "title:/ceramic", evidence: "SEO-Main/clients/test/audit.md", dryRun: true });
   assert.equal(dry.dryRun, true);
   assert.equal(dry.wrote, false);
+  assert.match(dry.summary, /^Would /, "a dry run says what it would do");
+  const dryUpdate = await call("set_project_domain", { project: P1.id, domain: "test-detailer.invalid", dryRun: true });
+  assert.match(dryUpdate.summary, /^Would /, "update summaries on a dry run say Would, too");
   assert.equal(dry.changes[0].before, null);
   assert.equal((await browserGet()).data.workItem.length, 0, "dry run wrote nothing");
-  const created = await call("create_work_item", { project: "test-detailer.com", kind: "title-meta", subjectValue: "https://test-detailer.com/ceramic-coating/", title: "Rewrite ceramic title", dedupeKey: "title:/ceramic", evidence: "SEO-Main/clients/test/audit.md", priority: "high" });
+  const created = await call("create_work_item", { project: "test-detailer.invalid", kind: "title-meta", subjectValue: "https://test-detailer.invalid/ceramic-coating/", title: "Rewrite ceramic title", dedupeKey: "title:/ceramic", evidence: "SEO-Main/clients/test/audit.md", priority: "high" });
   const wid = created.item.id;
   assert.equal(created.changes[0].status, "inserted");
   assert.equal(created.changes[0].after.createdBy, "claude");
@@ -237,7 +241,7 @@ async function main() {
 
   // 2. Issue: create, idempotent, verify, link to a work item, summary.
   log("\n2. Issue register");
-  const issue = await call("create_issue", { project: P1.id, title: "Ceramic page title missing city", category: "on-page", severity: "high", url: "https://test-detailer.com/ceramic-coating/", evidence: "title is 'Ceramic Coating'", evidencePath: "SEO-Main/clients/test/audit.md#L12", sourceTool: "linkmap", dedupeKey: "title-no-city:/ceramic-coating" });
+  const issue = await call("create_issue", { project: P1.id, title: "Ceramic page title missing city", category: "on-page", severity: "high", url: "https://test-detailer.invalid/ceramic-coating/", evidence: "title is 'Ceramic Coating'", evidencePath: "SEO-Main/clients/test/audit.md#L12", sourceTool: "linkmap", dedupeKey: "title-no-city:/ceramic-coating" });
   assert.equal(issue.issue.status, "open");
   const issueAgain = await call("create_issue", { project: P1.id, title: "dup", category: "on-page", severity: "low", dedupeKey: "title-no-city:/ceramic-coating" });
   assert.equal(issueAgain.issue.id, issue.issue.id);
@@ -261,7 +265,7 @@ async function main() {
   // 3. Playbook applied to a month for two projects, idempotently; grid.
   log("\n3. Playbook across two clients");
   const pb = await call("create_playbook", { name: "Monthly basics", steps: [{ kind: "monthly-report", priority: "high" }, { kind: "gmb-post" }] });
-  const applied = await call("apply_playbook", { playbook: "Monthly basics", month: PLAYBOOK_MONTH, projects: [P1.id, "second-test-shop.com"] });
+  const applied = await call("apply_playbook", { playbook: "Monthly basics", month: PLAYBOOK_MONTH, projects: [P1.id, "second-test-shop.invalid"] });
   assert.match(applied.summary, /Created 4 work item/);
   const reapplied = await call("apply_playbook", { playbook: pb.playbook.id, month: PLAYBOOK_MONTH, projects: "all" });
   assert.match(reapplied.summary, /Created 0 work item/, "re-applying creates nothing");
@@ -279,10 +283,10 @@ async function main() {
 
   // 4. Annotation shows up in gsc_history (and rank_history), lined up with the cliff.
   log("\n4. Annotation in gsc_history");
-  await call("add_annotation", { project: "test-detailer.com", date: "2026-05-19", label: "Site rebuild went live", kind: "launch", evidence: "SEO-Main/clients/test/timeline.md" });
-  const again2 = await call("add_annotation", { project: "test-detailer.com", date: "2026-05-19", label: "site rebuild went live", kind: "launch" });
+  await call("add_annotation", { project: "test-detailer.invalid", date: "2026-05-19", label: "Site rebuild went live", kind: "launch", evidence: "SEO-Main/clients/test/timeline.md" });
+  const again2 = await call("add_annotation", { project: "test-detailer.invalid", date: "2026-05-19", label: "site rebuild went live", kind: "launch" });
   assert.match(again2.summary, /Added 0/, "the same event is not logged twice");
-  const hist = await call("gsc_history", { project: "test-detailer.com", start: "2026-05-15", end: "2026-05-25" });
+  const hist = await call("gsc_history", { project: "test-detailer.invalid", start: "2026-05-15", end: "2026-05-25" });
   assert.equal(hist.annotations.length, 1);
   assert.equal(hist.annotations[0].label, "Site rebuild went live");
   const before = hist.days.find((d) => d.date === "2026-05-18");
@@ -292,7 +296,7 @@ async function main() {
 
   // 5. Tracked keyword, target page, rank history with URL swap + cannibalization.
   log("\n5. Rank tracker");
-  const tk = await call("add_tracked_keyword", { project: P1.id, keyword: "Ceramic Coating Test City", targetPage: "https://test-detailer.com/ceramic-coating/", location: "Test City, FL", device: "mobile", priority: "high", tags: ["money"] });
+  const tk = await call("add_tracked_keyword", { project: P1.id, keyword: "Ceramic Coating Test City", targetPage: "https://test-detailer.invalid/ceramic-coating/", location: "Test City, FL", device: "mobile", priority: "high", tags: ["money"] });
   assert.equal(tk.keyword.keyword, "ceramic coating test city");
   assert.equal((await call("add_tracked_keyword", { project: P1.id, keyword: "ceramic coating test city" })).changes[0].status, "exists");
   const rh = await call("rank_history", { project: P1.id, keyword: "ceramic coating test city", start: "2026-05-15", end: "2026-05-25" });
@@ -301,6 +305,15 @@ async function main() {
   assert.equal(rh.urlSwaps[0].date, "2026-05-19");
   assert.equal(rh.cannibalization, true);
   assert.equal(rh.annotations.length, 1);
+  assert.equal(rh.rankingUrl, "https://test-detailer.invalid/ceramic-coating/", "the page with most impressions over the range (4 days at 1,000 beat 7 at 200)");
+  assert.equal(rh.daysRankingUrlWasNotTarget, 7, "the blog post was the top page on each of the 7 days after the swap");
+  assert.ok(rh.byUrl.some((u) => u.isTarget), "the target page is listed with its own position");
+  const serpPlan = await call("run_serp_check", { project: P1.id });
+  assert.equal(serpPlan.dryRun, true, "without confirm nothing runs");
+  assert.equal(serpPlan.plan.checks, 1);
+  assert.equal(serpPlan.plan.groups[0].location, "Test City,Florida,United States");
+  assert.equal(serpPlan.plan.groups[0].device, "mobile");
+  assert.ok(serpPlan.plan.estimatedCostUsd > 0);
   const movers = await call("rank_movers", { project: P1.id, start: "2026-05-19", end: "2026-05-28", compareStart: "2026-05-10", compareEnd: "2026-05-18" });
   assert.equal(movers.losses[0].keyword, "ceramic coating test city");
   assert.equal(movers.top3.left[0].keyword, "ceramic coating test city");
@@ -309,7 +322,7 @@ async function main() {
   // 6. Link plan item + verified placement (and a nofollow one marked lost).
   log("\n6. Link plan and placement check");
   await call("set_link_budget", { project: P1.id, month: PLAYBOOK_MONTH, amount: 500 });
-  const lp = await call("create_link_plan_item", { project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.com/ceramic-coating/", anchorType: "partial", anchorText: "ceramic coating in Test City", vendor: "goodblog.example", status: "ordered", createWorkItem: true, dedupeKey: "oct-goodblog" });
+  const lp = await call("create_link_plan_item", { project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/ceramic-coating/", anchorType: "partial", anchorText: "ceramic coating in Test City", vendor: "goodblog.example", status: "ordered", createWorkItem: true, dedupeKey: "oct-goodblog" });
   assert.equal(lp.item.price, 150, "price defaults to the vendor's");
   assert.ok(lp.item.workItemId);
   const plan = await call("link_plan", { project: P1.id, month: PLAYBOOK_MONTH });
@@ -319,8 +332,18 @@ async function main() {
   assert.equal(vp.check.found, true);
   assert.equal(vp.check.rel, "dofollow");
   assert.equal(vp.check.anchor, "ceramic coating in Test City");
+  assert.equal(vp.check.anchorMatch, "exact");
+  assert.equal(vp.check.pointsToTarget, true);
   assert.equal(vp.item.status, "verified");
-  const lp2 = await call("create_link_plan_item", { project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.com/", anchorType: "branded", status: "live", liveUrl: `${fixtureBase}/nofollow` });
+  const apc = await call("anchor_plan_check", { project: P1.id, targetPage: "https://test-detailer.invalid/ceramic-coating/" });
+  assert.deepEqual(apc.planned.map((i) => i.id), [lp.item.id], "a verified plan item still counts until a backlink import picks it up");
+  const wrong = await call("create_link_plan_item", { project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/paint-protection-film/", anchorType: "partial", anchorText: "paint protection film in Test City", status: "live", liveUrl: `${fixtureBase}/homepage-link` });
+  const vw = await call("verify_link_placement", { liveUrl: `${fixtureBase}/homepage-link`, planItemId: wrong.item.id });
+  assert.equal(vw.item.status, "wrong-target", "a homepage link is not the paid placement for another page");
+  assert.equal(vw.check.anchorMatch, "different");
+  assert.ok(!vw.check.linkUrl.includes("&amp;"), "entities are decoded in the stored link");
+  assert.match(vw.summary, /^Marked wrong-target/);
+  const lp2 = await call("create_link_plan_item", { project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/", anchorType: "branded", status: "live", liveUrl: `${fixtureBase}/nofollow` });
   const vp2 = await call("verify_link_placement", { liveUrl: `${fixtureBase}/nofollow`, planItemId: lp2.item.id });
   assert.equal(vp2.check.rel, "ugc");
   assert.equal(vp2.item.status, "lost", "a link that is not dofollow is marked lost");
@@ -384,6 +407,16 @@ async function main() {
   const kinds = await call("list_work_kinds");
   assert.ok(!JSON.stringify(kinds).toLowerCase().includes("disavow"), "no disavow anywhere in the kinds");
   log("  ok: fleet overview ranks by attention; domain backfill dry run; no disavow in outputs");
+
+  // 10. Every Claude write is in the activity log, with its before and after.
+  const act = await (await realFetch(`${base}/__vault/activity?project=${P1.id}&limit=500`, { headers: { cookie: browserCookie } })).json();
+  assert.ok(act.entries.length > 10, "Claude's writes are logged");
+  const wiLog = act.entries.filter((e) => e.table === "workItem" && e.key === wid);
+  assert.ok(wiLog.some((e) => e.status === "inserted" && e.before === null && e.actor === "claude"), "the create is logged");
+  assert.ok(wiLog.some((e) => e.status === "updated" && e.before?.status === "planned" && e.after?.status === "doing"), "an update carries before and after");
+  assert.ok(!act.entries.some((e) => e.after?.name === "Test Detailer (renamed in browser)"), "browser saves are not in Claude's log");
+  log("\n10. Activity log");
+  log(`  ok: ${act.entries.length} entries for Test Detailer, creates and updates with before/after; browser saves excluded`);
 
   log(`\nAll MCP write checks passed (${tools.length} tools on the server).`);
 }

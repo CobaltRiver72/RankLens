@@ -42,10 +42,11 @@ export const PATCHABLE_TABLES = new Set([
   "issue",
   "linkPlanItem",
   "linkBudget",
+  "serpCheck",
 ]);
 
 /** Tables whose rows belong to a client through `projectId`, so a deleted client's tombstone covers them. */
-const PROJECT_SCOPED = new Set(["workItem", "gamePlanItem", "annotation", "trackedKeyword", "issue", "linkPlanItem", "linkBudget"]);
+const PROJECT_SCOPED = new Set(["workItem", "gamePlanItem", "annotation", "trackedKeyword", "issue", "linkPlanItem", "linkBudget", "serpCheck"]);
 
 const NAME_RE = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 export const isTableName = (s) => typeof s === "string" && NAME_RE.test(s);

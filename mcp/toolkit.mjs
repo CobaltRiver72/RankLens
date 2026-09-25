@@ -154,8 +154,11 @@ export function paginate(rows, cursor, pageSize = 100) {
 
 /** What a write tool answers: the outcome in one line, then the exact changes. */
 export function writeReport(summary, out) {
+  // A dry run must never read as done. Every tool words its own "Would …";
+  // this is the net under any that does not.
+  const said = out.dryRun && !/^(Would|Already|Nothing|A playbook with)/.test(summary) ? `Dry run, nothing written: ${summary}` : summary;
   return {
-    summary,
+    summary: said,
     dryRun: !!out.dryRun,
     wrote: !!out.wrote,
     ...(out.conflictsRetried ? { conflictsRetried: out.conflictsRetried } : {}),

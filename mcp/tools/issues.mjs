@@ -117,7 +117,7 @@ export function registerIssueTools(server) {
       },
       { dryRun },
     );
-    return json({ ...writeReport(summary(out.changes[0].after), out), issue: showIssue(out.changes[0].after) });
+    return json({ ...writeReport(summary(out.changes[0].after, dryRun), out), issue: showIssue(out.changes[0].after) });
   }
 
   server.registerTool(
@@ -141,7 +141,7 @@ export function registerIssueTools(server) {
     },
     guarded(({ id, dryRun, ...patch }) => {
       const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
-      return patchIssue(id, (cur) => ({ ...cur, ...clean }), dryRun, (i) => `Issue is ${i.status}, ${i.severity}.`);
+      return patchIssue(id, (cur) => ({ ...cur, ...clean }), dryRun, (i, dry) => `${dry ? "Would set the issue to" : "Issue is now"} ${i.status}, ${i.severity}.`);
     }),
   );
 
@@ -164,7 +164,7 @@ export function registerIssueTools(server) {
         id,
         (cur) => ({ ...cur, status: status ?? "verified", verifiedHow, lastVerifiedAt: clock().now, ...(evidence ? { evidence } : {}) }),
         dryRun,
-        (i) => `Verified (${i.verifiedHow}); status ${i.status}.`,
+        (i, dry) => `${dry ? "Would record the check" : "Recorded the check"} (${i.verifiedHow}); status ${i.status}.`,
       ),
     ),
   );
@@ -191,7 +191,7 @@ export function registerIssueTools(server) {
         },
         { dryRun },
       );
-      return json(writeReport(out.changes.length ? "Linked." : "Already linked.", out));
+      return json(writeReport(!out.changes.length ? "Already linked." : dryRun ? "Would link them." : "Linked.", out));
     }),
   );
 

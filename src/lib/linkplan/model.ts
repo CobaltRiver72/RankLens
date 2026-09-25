@@ -20,15 +20,16 @@ export type PlanAnchorType = (typeof PLAN_ANCHOR_TYPES)[number];
  * planned   — decided, not bought
  * ordered   — paid or requested, not yet live
  * live      — the vendor says it is up
- * verified  — fetched and confirmed: the page links to the client
- * lost      — was live, is gone (or turned nofollow)
+ * verified     — fetched and confirmed: a dofollow link that reaches the planned page
+ * wrong-target — fetched: a dofollow link to the client, but to a different page
+ * lost         — missing from the page, or only nofollow / ugc / sponsored
  * cancelled — not going ahead. Kept, never deleted.
  */
-export const LINK_PLAN_STATUSES = ["planned", "ordered", "live", "verified", "lost", "cancelled"] as const;
+export const LINK_PLAN_STATUSES = ["planned", "ordered", "live", "verified", "wrong-target", "lost", "cancelled"] as const;
 export type LinkPlanStatus = (typeof LINK_PLAN_STATUSES)[number];
 
 /** Statuses whose price counts against the month's budget. */
-export const SPENDING_STATUSES: readonly LinkPlanStatus[] = ["ordered", "live", "verified", "lost"];
+export const SPENDING_STATUSES: readonly LinkPlanStatus[] = ["ordered", "live", "verified", "wrong-target", "lost"];
 
 export interface PlacementCheck {
   checkedAt: number;
@@ -36,8 +37,14 @@ export interface PlacementCheck {
   statusCode: number | null;
   /** Whether a link to the client's site was found on it. */
   found: boolean;
-  /** The first matching link: its href, rel and visible anchor. */
+  /** verified / wrong-target / lost / unreachable — see checkPlacement in mcp/tools/marketplace.mjs. */
+  outcome?: "verified" | "wrong-target" | "lost" | "unreachable";
+  /** The best matching link: its href, where it lands after redirects, rel and visible anchor. */
   linkUrl?: string;
+  resolvedUrl?: string;
+  pointsToTarget?: boolean;
+  targetPage?: string;
+  anchorMatch?: "exact" | "partial" | "different" | "not-planned";
   rel?: "dofollow" | "nofollow" | "ugc" | "sponsored";
   relRaw?: string;
   anchor?: string;

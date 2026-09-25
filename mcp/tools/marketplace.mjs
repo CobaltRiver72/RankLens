@@ -13,6 +13,8 @@ const VENDOR_STATUS = z.enum(["available", "shortlisted", "contacted", "purchase
 const PLAN_STATUS = z.enum(LINK_PLAN_STATUSES);
 const ANCHOR_TYPE = z.enum(PLAN_ANCHOR_TYPES);
 const DAY_MS = 86_400_000;
+/** Plan statuses whose link is (or will be) on the page, for anchor-mix purposes. */
+const COUNTING = ["planned", "ordered", "live", "verified"];
 
 // --- vendors -------------------------------------------------------------------
 
@@ -64,7 +66,19 @@ function findVendor(vendors, q) {
 
 // --- placement check -------------------------------------------------------------
 
-/** Every <a …href…>…</a> on a page, as {href, rel, text}. Linear scan; no regex over the whole tag body. */
+/** Decode the HTML entities an href or anchor text carries ("&amp;" in a query string above all). */
+export function decodeEntities(s) {
+  const named = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+  return String(s ?? "").replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
+    if (e[0] === "#") {
+      const n = e[1] === "x" || e[1] === "X" ? Number.parseInt(e.slice(2), 16) : Number.parseInt(e.slice(1), 10);
+      return Number.isFinite(n) && n > 0 && n < 0x110000 ? String.fromCodePoint(n) : m;
+    }
+    return named[e.toLowerCase()] ?? m;
+  });
+}
+
+/** Every <a …href…>…</a> on a page, as {href, rel, text}, entities decoded. Linear scan; no regex over the whole tag body. */
 export function extractLinks(html) {
   const out = [];
   const lower = html.toLowerCase();
@@ -87,8 +101,8 @@ export function extractLinks(html) {
     const href = attr("href");
     if (href !== null) {
       const alt = /<img[^>]*\salt\s*=\s*("([^"]*)"|'([^']*)')/i.exec(inner);
-      const text = inner.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
-      out.push({ href, rel: attr("rel") ?? "", text: text || (alt ? `[img] ${alt[2] ?? alt[3]}` : "") });
+      const text = decodeEntities(inner.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+      out.push({ href: decodeEntities(href).trim(), rel: decodeEntities(attr("rel") ?? ""), text: text || (alt ? `[img] ${decodeEntities(alt[2] ?? alt[3])}` : "") });
     }
     i = close === -1 ? end + 1 : close + 3;
   }
@@ -103,8 +117,51 @@ function relOf(raw) {
   return "dofollow";
 }
 
-/** Fetch a page and look for links to the client's domain. */
-export async function checkPlacement(liveUrl, clientDomain, { fetchImpl = fetch, timeoutMs = 20_000 } = {}) {
+const normAnchor = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/** How the anchor on the page compares with the one that was planned. */
+export function anchorMatch(found, planned) {
+  if (!planned) return "not-planned";
+  const a = normAnchor(found);
+  const b = normAnchor(planned);
+  if (!a) return "different";
+  if (a === b) return "exact";
+  return a.includes(b) || b.includes(a) ? "partial" : "different";
+}
+
+/** Where a link ends up after redirects. The href itself when it cannot be followed. */
+async function resolveLink(href, fetchImpl, timeoutMs) {
+  for (const method of ["HEAD", "GET"]) {
+    try {
+      const r = await fetchImpl(href, {
+        method,
+        redirect: "follow",
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: { "user-agent": "Mozilla/5.0 (compatible; RankLens link check)" },
+      });
+      if (method === "GET") r.body?.cancel?.().catch?.(() => {});
+      if (r.status === 405 && method === "HEAD") continue;
+      return { url: r.url || href, status: r.status };
+    } catch {
+      /* try GET, then give up */
+    }
+  }
+  return { url: href, status: null };
+}
+
+/**
+ * Fetch a page and look for a link to the client.
+ *
+ * With a target page, a link only counts when it reaches THAT page once its
+ * redirects are followed — a homepage link with "Visit website" on it is not a
+ * paid placement for /paint-protection-film/. The outcome is:
+ *   verified      a dofollow link that reaches the target page
+ *   wrong-target  a dofollow link to the client, but to another page
+ *   lost          no link to the client, or only nofollow / ugc / sponsored ones
+ *   unreachable   the page itself could not be fetched (nothing concluded)
+ * The anchor is compared with the planned one separately (anchorMatch).
+ */
+export async function checkPlacement(liveUrl, clientDomain, { targetPage, anchorText, fetchImpl = fetch, timeoutMs = 20_000 } = {}) {
   const checkedAt = Date.now();
   let res;
   try {
@@ -114,28 +171,57 @@ export async function checkPlacement(liveUrl, clientDomain, { fetchImpl = fetch,
       headers: { "user-agent": "Mozilla/5.0 (compatible; RankLens link check)", accept: "text/html,*/*" },
     });
   } catch (e) {
-    return { checkedAt, statusCode: null, found: false, error: `fetch failed: ${e?.message || e}` };
+    return { checkedAt, statusCode: null, found: false, outcome: "unreachable", error: `fetch failed: ${e?.message || e}` };
   }
   const raw = await res.text().catch(() => "");
   const html = raw.slice(0, 5 * 1024 * 1024);
   const pageNofollow = /<meta[^>]+name\s*=\s*["']robots["'][^>]*content\s*=\s*["'][^"']*nofollow/i.test(html) || /nofollow/i.test(res.headers.get("x-robots-tag") || "");
-  const matches = extractLinks(html).filter((l) => {
+  const base = res.url || liveUrl;
+  const isClient = (u) => {
+    const d = normalizeDomain(new URL(u).hostname);
+    return d === clientDomain || (d && d.endsWith(`.${clientDomain}`));
+  };
+  const matches = [];
+  for (const l of extractLinks(html)) {
+    let abs;
     try {
-      const host = new URL(l.href, res.url || liveUrl).hostname;
-      const d = normalizeDomain(host);
-      return d === clientDomain || (d && d.endsWith(`.${clientDomain}`));
+      abs = new URL(l.href, base).href;
     } catch {
-      return false;
+      continue;
     }
-  });
-  const best = matches.find((m) => relOf(m.rel) === "dofollow") ?? matches[0];
+    if (!/^https?:/i.test(abs) || !isClient(abs)) continue;
+    matches.push({ ...l, abs, rel: pageNofollow ? "nofollow" : relOf(l.rel), relRaw: l.rel || undefined });
+  }
+  // Follow each distinct link (a page rarely carries more than a few to one client).
+  const targetKey = targetPage ? pageKey(targetPage) : null;
+  const seen = new Map();
+  for (const m of matches.slice(0, 8)) {
+    if (!seen.has(m.abs)) seen.set(m.abs, await resolveLink(m.abs, fetchImpl, timeoutMs));
+    const r = seen.get(m.abs);
+    m.resolvedUrl = r.url;
+    m.pointsToTarget = targetKey ? pageKey(r.url) === targetKey || pageKey(m.abs) === targetKey : null;
+  }
+  const score = (m) => (m.pointsToTarget ? 2 : 0) + (m.rel === "dofollow" ? 1 : 0);
+  const best = [...matches].sort((a, b) => score(b) - score(a))[0];
+  const outcome = !best || best.rel !== "dofollow" ? "lost" : targetKey && !best.pointsToTarget ? "wrong-target" : "verified";
   return {
     checkedAt,
     statusCode: res.status,
     finalUrl: res.url && res.url !== liveUrl ? res.url : undefined,
     found: !!best,
+    outcome,
     ...(best
-      ? { linkUrl: new URL(best.href, res.url || liveUrl).href, rel: pageNofollow ? "nofollow" : relOf(best.rel), relRaw: best.rel || undefined, anchor: best.text, matches: matches.length }
+      ? {
+          linkUrl: best.abs,
+          resolvedUrl: best.resolvedUrl && best.resolvedUrl !== best.abs ? best.resolvedUrl : undefined,
+          pointsToTarget: best.pointsToTarget ?? undefined,
+          targetPage: targetPage ?? undefined,
+          rel: best.rel,
+          relRaw: best.relRaw,
+          anchor: best.text,
+          anchorMatch: anchorMatch(best.text, anchorText),
+          matches: matches.length,
+        }
       : {}),
     ...(pageNofollow ? { pageNofollow: true } : {}),
   };
@@ -254,7 +340,7 @@ export function registerMarketplaceTools(server) {
         { dryRun },
       );
       const after = out.changes[0].after;
-      return json({ ...writeReport(`${after.domain} is now ${after.status}.`, { ...out, changes: out.changes.map((c) => ({ ...c, before: pick(c.before), after: pick(c.after) })) }) });
+      return json({ ...writeReport(`${dryRun ? `Would set ${after.domain} to` : `${after.domain} is now`} ${after.status}.`, { ...out, changes: out.changes.map((c) => ({ ...c, before: pick(c.before), after: pick(c.after) })) }) });
     }),
   );
 
@@ -331,7 +417,7 @@ export function registerMarketplaceTools(server) {
         { dryRun },
       );
       const ch = out.changes.find((c) => c.table === "linkPlanItem");
-      return json({ project: projectRef(p), ...writeReport(ch.status === "exists" ? "Already planned (same dedupeKey)." : "Link planned.", out), item: showPlanItem(ch.after) });
+      return json({ project: projectRef(p), ...writeReport(ch.status === "exists" ? "Already planned (same dedupeKey)." : dryRun ? "Would plan the link." : "Link planned.", out), item: showPlanItem(ch.after) });
     }),
   );
 
@@ -364,7 +450,7 @@ export function registerMarketplaceTools(server) {
         },
         { dryRun },
       );
-      return json({ ...writeReport(`Planned link is ${out.changes[0].after.status}.`, out), item: showPlanItem(out.changes[0].after) });
+      return json({ ...writeReport(`${dryRun ? "Would set the planned link to" : "Planned link is now"} ${out.changes[0].after.status}.`, out), item: showPlanItem(out.changes[0].after) });
     }),
   );
 
@@ -419,7 +505,7 @@ export function registerMarketplaceTools(server) {
         },
         { dryRun },
       );
-      return json({ project: projectRef(p), ...writeReport(`${month} budget: ${amount} ${currency ?? "USD"}.`, out) });
+      return json({ project: projectRef(p), ...writeReport(`${dryRun ? "Would set the" : "Set the"} ${month} budget to ${amount} ${currency ?? "USD"}.`, out) });
     }),
   );
 
@@ -428,7 +514,7 @@ export function registerMarketplaceTools(server) {
     {
       title: "Verify a link placement",
       description:
-        "Fetch a live URL and confirm it links to the client: records HTTP status, whether the link was found, its rel (dofollow / nofollow / ugc / sponsored, including a page-level robots nofollow) and anchor. With planItemId (or a plan item whose liveUrl matches) the result is saved on it and its status set to verified — or lost when the link is gone or not dofollow.",
+        "Fetch a live URL and check its link to the client: HTTP status, the link's rel (dofollow / nofollow / ugc / sponsored, including a page-level robots nofollow), where it lands after redirects, and its anchor compared with the planned one (anchorMatch). With planItemId (or a plan item whose liveUrl matches) the result is saved on it and the status set to verified (dofollow, reaches the planned target page), wrong-target (dofollow to the client, but another page) or lost (missing, or not dofollow). An unreachable page changes nothing.",
       inputSchema: {
         liveUrl: z.string().url(),
         project: PROJECT.optional().describe("Needed when no plan item is given."),
@@ -447,19 +533,33 @@ export function registerMarketplaceTools(server) {
       if (!p) throw new Error("Pass project or planItemId so the client's domain is known.");
       const domain = projectDomain(p);
       if (!domain) throw new Error(`${p.name} has no domain on file.`);
-      const check = await checkPlacement(liveUrl, domain);
+      const check = await checkPlacement(liveUrl, domain, { targetPage: item?.targetPage, anchorText: item?.anchorText });
       if (!item) return json({ project: projectRef(p), liveUrl, check, saved: false, note: "No plan item matched; nothing was saved." });
-      const ok = check.found && check.rel === "dofollow";
       const out = await writeTables(
         ["linkPlanItem"],
         (t) => {
           const cur = (t.linkPlanItem || []).find((i) => i.id === item.id);
-          const status = ok ? "verified" : check.statusCode === null ? cur.status : cur.status === "verified" || cur.status === "live" ? "lost" : cur.status;
-          return { ops: [{ op: "put", table: "linkPlanItem", row: { ...cur, liveUrl, lastCheck: check, status, ...(ok ? { verifiedAt: check.checkedAt } : {}), updatedBy: CLAUDE, updatedAt: clock().now } }] };
+          // An unreachable page proves nothing either way: the status stays.
+          const status = check.outcome === "unreachable" ? cur.status : check.outcome;
+          const row = { ...cur, liveUrl, lastCheck: check, status, updatedBy: CLAUDE, updatedAt: clock().now };
+          if (check.outcome === "verified") row.verifiedAt = check.checkedAt;
+          return { ops: [{ op: "put", table: "linkPlanItem", row }] };
         },
         { dryRun },
       );
-      return json({ project: projectRef(p), liveUrl, check, ...writeReport(ok ? "Verified: the page links to the client, dofollow." : check.found ? `Found, but ${check.rel}.` : "No link to the client on that page.", out), item: showPlanItem(out.changes[0].after) });
+      const said = {
+        verified: "the page links to the target page, dofollow",
+        "wrong-target": `the page links to the client, but to ${check.resolvedUrl ?? check.linkUrl}, not ${item.targetPage}`,
+        lost: check.found ? `the only link to the client is ${check.rel}` : "no link to the client on that page",
+        unreachable: `the page could not be fetched (${check.error}); status left as it was`,
+      }[check.outcome];
+      return json({
+        project: projectRef(p),
+        liveUrl,
+        check,
+        ...writeReport(`${dryRun ? `Would mark it ${check.outcome === "unreachable" ? item.status : check.outcome}` : `Marked ${check.outcome === "unreachable" ? item.status : check.outcome}`}: ${said}.`, out),
+        item: showPlanItem(out.changes[0].after),
+      });
     }),
   );
 
@@ -488,7 +588,13 @@ export function registerMarketplaceTools(server) {
         byType[ty] = (byType[ty] ?? 0) + 1;
       }
       const domainsNow = new Set(current.map((l) => l.sourceDomainKey)).size;
-      const planned = (tables.linkPlanItem || []).filter((i) => i.projectId === p.id && pageKey(i.targetPage) === key && !["cancelled", "lost", "verified"].includes(i.status));
+      // Every plan item still on its way to this page counts — planned,
+      // ordered, live and verified alike — until a backlink import picks the
+      // link up; from then on it is in `current` and is not counted twice.
+      const imported = new Set(current.map((l) => pageKey(l.displayUrl || l.sourceUrlKey)));
+      const forPage = (tables.linkPlanItem || []).filter((i) => i.projectId === p.id && pageKey(i.targetPage) === key && COUNTING.includes(i.status));
+      const planned = forPage.filter((i) => !(i.liveUrl && imported.has(pageKey(i.liveUrl))));
+      const alreadyImported = forPage.filter((i) => i.liveUrl && imported.has(pageKey(i.liveUrl)));
       const after = { ...byType };
       for (const i of planned) after[i.anchorType] = (after[i.anchorType] ?? 0) + 1;
       const totalNow = Object.values(byType).reduce((a, b) => a + b, 0);
@@ -501,6 +607,7 @@ export function registerMarketplaceTools(server) {
         targetPage,
         current: { referringDomains: domainsNow, byType, exactPct: pct(byType.exact ?? 0, totalNow) },
         planned: planned.map(showPlanItem),
+        ...(alreadyImported.length ? { plannedAlreadyInBacklinks: alreadyImported.map((i) => i.id) } : {}),
         afterPlan: { byType: after, exactPct: exactAfter },
         warning: exactAfter > limit ? `Exact-match would be ${exactAfter}% of this page's anchors (over ${limit}%). Plan branded, naked or partial anchors instead.` : null,
         note: "Counted per referring domain and anchor type; quarantined (spam) domains and lost links excluded.",

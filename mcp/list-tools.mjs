@@ -18,7 +18,7 @@ const WRITE = new Set([
   "add_annotation",
   "add_tracked_keyword", "update_tracked_keyword", "set_target_page",
   "update_vendor_status", "create_link_plan_item", "update_link_plan_item", "set_link_budget", "verify_link_placement",
-  "set_project_domain", "backfill_project_domains",
+  "set_project_domain", "backfill_project_domains", "run_serp_check",
 ]);
 const EXISTING = new Set([
   "list_projects", "list_snapshots", "search_keywords", "top_opportunities", "pages_for_keyword", "keywords_for_page",
