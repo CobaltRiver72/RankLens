@@ -467,8 +467,10 @@ export function DataTable<T>({
           </div>
 
           {/* The table's own buttons stay together: on a narrow screen they
-              wrap below the search as one row. */}
-          <div className="flex items-center gap-2">
+              wrap below the search as one row, and wrap among themselves only
+              when even that row is too narrow (a table in a padded card on a
+              phone, where they ran out of the card). */}
+          <div className="flex max-w-full flex-wrap items-center gap-2">
             <Button
               variant={regexMode ? "default" : "outline"}
               size="icon"

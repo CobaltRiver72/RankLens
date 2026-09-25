@@ -523,9 +523,16 @@ function PlanRow({
   return (
     <li
       ref={focusRef(item.id)}
-      className={cn("flex items-center gap-3 rounded-lg border border-l-2 bg-card px-3 py-2", AREA_ACCENT[item.area], isFocus(item.id) && FOCUS_RING)}
+      // Wraps: the month and status controls are ~390px, wider than a phone's
+      // row, and beside the title they squeezed it to nothing and ran out of
+      // the card. Where there is room they stay on the title's line.
+      className={cn(
+        "flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-l-2 bg-card px-3 py-2",
+        AREA_ACCENT[item.area],
+        isFocus(item.id) && FOCUS_RING,
+      )}
     >
-      <div className="min-w-0 flex-1">
+      <div className="min-w-48 flex-1">
         <div className="flex items-center gap-2">
           <span className="truncate text-sm font-medium">{item.title}</span>
           {item.title !== kindLabel(item.kind) && (
@@ -536,7 +543,7 @@ function PlanRow({
         {item.subjectValue && <div className="truncate text-xs text-muted-foreground">{item.subjectValue}</div>}
         <RowMeta item={item} />
       </div>
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="flex max-w-full flex-wrap items-center gap-1">
         {picking && (
           <>
             <input

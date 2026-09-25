@@ -171,6 +171,7 @@ export default function App() {
                 setNavOpen(false);
                 setNewProjectOpen(true);
               }}
+              onNavigate={() => setNavOpen(false)}
             />
           </div>
         </div>

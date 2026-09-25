@@ -359,7 +359,7 @@ export function Sources({ projectId }: { projectId: string }) {
           title="Build your Source Library"
           description="A curated, cross-client checklist of the referring domains every local business should have — citations, data aggregators, social, directories, review sites and industry sources. Load the starter set to see this client's gap."
           action={
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-center gap-2">
               <Button onClick={() => void onLoadStarter()} disabled={loading}>
                 {loading ? "Loading…" : "Load starter library"}
               </Button>

@@ -849,7 +849,7 @@ function HoursEditor({ b, onPatch }: { b: BusinessFacts; onPatch: (p: Partial<Bu
         const h = firstOf(d);
         const more = moreOf(d);
         return (
-          <div key={d} className="flex items-center gap-2 text-sm">
+          <div key={d} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
             <span className="w-20 shrink-0 text-xs text-muted-foreground">{d}</span>
             <input
               type="checkbox"
@@ -858,21 +858,26 @@ function HoursEditor({ b, onPatch }: { b: BusinessFacts; onPatch: (p: Partial<Bu
               title="Closed all day"
             />
             <span className="w-10 text-xs text-muted-foreground">closed</span>
-            <Input
-              type="time"
-              className="h-8 w-28"
-              disabled={!!h?.closed}
-              value={h?.opens ?? ""}
-              onChange={(e) => set(d, { opens: e.target.value })}
-            />
-            <span className="text-xs text-muted-foreground">to</span>
-            <Input
-              type="time"
-              className="h-8 w-28"
-              disabled={!!h?.closed}
-              value={h?.closes ?? ""}
-              onChange={(e) => set(d, { closes: e.target.value })}
-            />
+            {/* The times are one group: on a phone the row is ~100px too narrow
+                for them, and the page scrolled sideways. There they take a line
+                of their own, under the day. */}
+            <span className="flex basis-full items-center gap-2 sm:basis-auto">
+              <Input
+                type="time"
+                className="h-8 w-28"
+                disabled={!!h?.closed}
+                value={h?.opens ?? ""}
+                onChange={(e) => set(d, { opens: e.target.value })}
+              />
+              <span className="text-xs text-muted-foreground">to</span>
+              <Input
+                type="time"
+                className="h-8 w-28"
+                disabled={!!h?.closed}
+                value={h?.closes ?? ""}
+                onChange={(e) => set(d, { closes: e.target.value })}
+              />
+            </span>
             {more > 0 && !h?.closed && (
               <span className="text-[11px] text-muted-foreground" title="Recorded as a split shift. Kept as it is when you edit this row.">
                 +{more} more shift{more === 1 ? "" : "s"} kept
