@@ -93,6 +93,10 @@ const NOT_CITY_WORDS = new Set([
   "scratch", "scratches", "swirl", "swirls", "stain", "stains", "odor", "odour", "wax", "polish",
   "sealant", "clay", "buffing", "headlight", "headlights", "bumper", "hood", "glass", "windshield",
   "interior", "exterior", "leather", "seats", "carpet", "engine", "wheels", "rims", "tires",
+  // Informational questions: "is 20 tint legal in ga", "tint laws tx". The
+  // word in front of the state is the question, not a town.
+  "legal", "illegal", "legally", "law", "laws", "allowed", "rules", "requirements", "limit", "limits",
+  "is", "are", "can", "do", "does", "much", "many", "average", "dark", "percent",
 ]);
 
 /**
@@ -214,10 +218,15 @@ export function parseLocation(
 
   const { known, notCity, curated } = placeRules(extraCities, services);
 
+  // "<city>, <state>" gets the same two checks as the comma-less shape below.
+  // Without them "is tint legal, in georgia" was filed as the city "legal" in
+  // Indiana: a comma is punctuation people type anywhere, not proof of a place.
   const comma = q.match(RE_COMMA);
   if (comma) {
+    const state = comma[2].toLowerCase();
     const city = pickCity(comma[1], known, notCity);
-    return { geo: `${city}, ${comma[2].toLowerCase()}`, city, state: comma[2].toLowerCase() };
+    const notAPlace = !known.has(city) && city.split(" ").some((w) => notCity.has(w));
+    if (!notAPlace && !(AMBIGUOUS_STATES.has(state) && !known.has(city))) return { geo: `${city}, ${state}`, city, state };
   }
 
   // Every "<words> <state>" in the string, taking the first ACCEPTABLE one. An

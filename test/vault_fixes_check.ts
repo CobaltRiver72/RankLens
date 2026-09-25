@@ -810,6 +810,99 @@ async function realServerWire(): Promise<void> {
   closeTab(a);
 }
 
+/** A handler-backed fetch for the real server/vaultCore.mjs routes, optionally holding PUTs until released. */
+async function realVault(name: string) {
+  const { createVaultRoutes } = await import(pathToFileURL(path.join(REPO, "server/vaultCore.mjs")).href);
+  const dir = path.join(TMP, name);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "vault-virgin"), "");
+  const routes = createVaultRoutes({ dataDir: dir, gzipBackups: true, requirePrecondition: true, refuseShrink: true, sentinelGate: true });
+  let hold: Promise<void> | null = null;
+  const log: string[] = [];
+  const bridge = async (url: string, init: RequestInit = {}): Promise<Response> => {
+    const method = (init.method ?? "GET").toUpperCase();
+    if (method === "PUT" && hold) await hold;
+    const headers = Object.fromEntries(Object.entries((init.headers ?? {}) as Record<string, string>).map(([k, v]) => [k.toLowerCase(), v]));
+    const body = init.body instanceof Blob ? Buffer.from(await init.body.arrayBuffer()) : init.body ? Buffer.from(String(init.body)) : null;
+    const req = Object.assign(Readable.from(body ? [body] : []), { method, headers, url });
+    const chunks: Buffer[] = [];
+    const resHeaders: Record<string, string> = {};
+    const res = Object.assign(
+      new Writable({
+        write(c, _e, cb) {
+          chunks.push(Buffer.from(c));
+          cb();
+        },
+      }),
+      { statusCode: 200, setHeader: (k: string, v: string) => void (resHeaders[k.toLowerCase()] = String(v)) },
+    );
+    await routes.handle(req, res, url);
+    if (!res.writableFinished) await finished(res);
+    let out = Buffer.concat(chunks);
+    if (resHeaders["content-encoding"] === "gzip") out = zlib.gunzipSync(out);
+    if (!url.startsWith("/__vault/meta")) log.push(`${method} ${url.split("?")[0].replace("/__vault/", "")} -> ${res.statusCode}`);
+    return new Response(out, { status: res.statusCode, headers: { "content-type": resHeaders["content-type"] ?? "text/plain" } });
+  };
+  const file = path.join(dir, "ranklens-vault.json");
+  return {
+    bridge,
+    log,
+    onDisk: () => JSON.parse(fs.readFileSync(file, "utf8")) as Data,
+    mtime: () => fs.statSync(file).mtimeMs,
+    holdPuts() {
+      let release!: () => void;
+      hold = new Promise<void>((r) => (release = r));
+      return () => {
+        hold = null;
+        release();
+      };
+    },
+  };
+}
+
+async function mcpPatchMeetsUnsavedEdit(): Promise<void> {
+  console.log("\nMCP — a record-level patch (Claude) lands while this browser has an unsaved edit to the same row");
+  const v = await realVault("mcp-vault");
+  const a = await openTab(new Device("A"), { onFetch: v.bridge });
+  await a.db.open();
+  const W = (id: string, title: string, notes: string): Row => ({ id, projectId: "P", area: "onpage", kind: "title-meta", title, subjectKind: "page", status: "planned", priority: "medium", plannedFor: "2026-10", notes, createdAt: 1, updatedAt: 1 });
+  await a.db.project.bulkPut([P("P", "Client")]);
+  await a.db.workItem.bulkPut([W("w1", "Same row", "original"), W("w2", "Other row", "original")]);
+  await a.vault.initVault();
+  await settle(a);
+  check(v.onDisk().workItem?.length === 2, "the browser seeded the real vault");
+
+  // The browser's save is held on the wire, so its edit is pending when Claude writes.
+  const release = v.holdPuts();
+  await a.db.workItem.update("w1", { notes: "typed in the browser", updatedAt: 2 });
+  await sleep(150);
+
+  // Claude: change the same row, another row, and add an issue — on the current base.
+  const r = await v.bridge("/__vault/patch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Vault-Base-Mtime": String(v.mtime()) },
+    body: JSON.stringify({
+      ops: [
+        { op: "put", table: "workItem", keyPath: "id", row: { ...v.onDisk().workItem!.find((w) => w.id === "w1"), notes: "written by Claude", updatedBy: "claude", updatedAt: 3 } },
+        { op: "put", table: "workItem", keyPath: "id", row: { ...v.onDisk().workItem!.find((w) => w.id === "w2"), title: "Retitled by Claude", updatedBy: "claude", updatedAt: 3 } },
+        { op: "insert", table: "issue", keyPath: "id", row: { id: "iss|P|x", projectId: "P", title: "Found by Claude", category: "on-page", severity: "high", sourceTool: "manual", status: "open", firstSeen: "2026-09-25", linkedWorkItemIds: [], createdBy: "claude", createdAt: 3, updatedAt: 3 } },
+      ],
+    }),
+  });
+  check(r.status === 200, `the patch landed (${r.status})`);
+
+  release(); // the browser's held save now arrives on a stale base
+  await settle(a);
+  const disk = v.onDisk();
+  check(v.log.some((l) => l === "PUT snapshot -> 412"), "(the browser's held save met 412 and merged)");
+  check(disk.workItem!.find((w) => w.id === "w1")?.notes === "typed in the browser", "the browser's unsaved edit to the same row won — it was never lost");
+  check(disk.workItem!.find((w) => w.id === "w2")?.title === "Retitled by Claude", "Claude's change to another row survived the browser's save");
+  check(disk.issue?.length === 1 && disk.issue[0].title === "Found by Claude", "Claude's new issue survived the browser's save");
+  check((await a.db.workItem.get("w2"))?.title === "Retitled by Claude", "the browser pulled Claude's change");
+  check((await a.db.issue.get("iss|P|x"))?.createdBy === "claude", "the browser pulled Claude's issue into its own database");
+  closeTab(a);
+}
+
 async function main(): Promise<void> {
   const only = process.argv[2];
   const all: [string, () => Promise<void>][] = [
@@ -834,6 +927,7 @@ async function main(): Promise<void> {
     ["v12", v12Backoff],
     ["v13", v13Verdicts],
     ["wire", realServerWire],
+    ["mcp", mcpPatchMeetsUnsavedEdit],
   ];
   for (const [key, fn] of all) {
     if (only && key !== only) continue;

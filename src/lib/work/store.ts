@@ -2,7 +2,10 @@
 // bucketing and the "done" transition have one definition each.
 
 import { db, uid } from "@/lib/db";
-import { WORK_KIND_BY_KEY, type WorkArea, type WorkItem, type WorkPriority, type WorkStatus } from "./types";
+import type { WorkArea, WorkItem } from "./types";
+import { buildWorkItem, patchWorkItem, type Clock, type NewWorkInput } from "./model";
+
+export type { NewWorkInput } from "./model";
 
 export function monthKey(d: Date): string {
   return `${d.getFullYear()}-${`${d.getMonth() + 1}`.padStart(2, "0")}`;
@@ -31,69 +34,21 @@ export async function listWork(projectId: string): Promise<WorkItem[]> {
   return db.workItem.where("projectId").equals(projectId).toArray();
 }
 
-export interface NewWorkInput {
-  projectId: string;
-  kind: string;
-  title?: string;
-  subjectValue?: string;
-  plannedFor?: string;
-  priority?: WorkPriority;
-  status?: WorkStatus;
-  /** Explicit completion date, for logging work finished before it was recorded. */
-  doneOn?: string;
-  notes?: string;
+function clock(): Clock {
+  return { now: Date.now(), today: todayIso(), month: monthKey(new Date()) };
 }
 
 export async function addWork(input: NewWorkInput): Promise<string> {
-  const def = WORK_KIND_BY_KEY.get(input.kind);
-  const now = Date.now();
-  const status = input.status ?? "planned";
-  const item: WorkItem = {
-    id: uid(),
-    projectId: input.projectId,
-    area: (def?.area ?? "onpage") as WorkArea,
-    kind: input.kind,
-    // Falling back to the kind's label means an item can be added in one click
-    // and named later, rather than a required-field form blocking the capture.
-    title: input.title?.trim() || def?.label || input.kind,
-    subjectKind: def?.subject ?? "site",
-    subjectValue: input.subjectValue?.trim() || undefined,
-    status,
-    priority: input.priority ?? "medium",
-    // `||`, not `??`: a cleared date input hands over "", and a done item with
-    // doneOn "" fell out of the Plan (it is done) AND the Log (which needs a
-    // date) — there, but visible nowhere.
-    plannedFor: input.plannedFor || monthKey(new Date()),
-    doneOn: status === "done" ? input.doneOn || todayIso() : undefined,
-    notes: input.notes,
-    createdAt: now,
-    updatedAt: now,
-  };
+  const item = buildWorkItem(input, uid(), clock());
   await db.workItem.put(item);
   return item.id;
 }
 
-/**
- * Patch an item.
- *
- * The status transition is handled here rather than at the call site so
- * `doneOn` can never drift out of step with `status`: moving to done stamps
- * today unless a date was supplied, and moving back off done clears it — a
- * stale doneOn on a re-opened item would put a false intervention date next to
- * the rank data, which is the one number in this feature that must be right.
- */
+/** Patch an item. The done/doneOn transition rules live in model.ts (patchWorkItem). */
 export async function updateWork(id: string, patch: Partial<WorkItem>): Promise<void> {
   const cur = await db.workItem.get(id);
   if (!cur) return;
-  const next: WorkItem = { ...cur, ...patch, updatedAt: Date.now() };
-  if (patch.status && patch.status !== cur.status) {
-    if (patch.status === "done") next.doneOn = patch.doneOn || cur.doneOn || todayIso();
-    else next.doneOn = undefined;
-  } else if (next.status === "done" && !next.doneOn) {
-    // An emptied date on an item that stays done keeps the date it had.
-    next.doneOn = cur.doneOn || todayIso();
-  }
-  await db.workItem.put(next);
+  await db.workItem.put(patchWorkItem(cur, patch, clock()));
 }
 
 /**

@@ -34,6 +34,7 @@ export async function deleteProjectData(projectId: string): Promise<void> {
       // client would therefore throw away checks that are still answering for
       // every other client, and the next lookup would bill for them again.
       db.domainPrimary, db.profileEntry, db.servicePage, db.intakeAnswer, db.sitePage,
+      db.issue, db.linkPlanItem, db.linkBudget,
     ],
     async () => {
       await db.queryRow.where("projectId").equals(projectId).delete();
@@ -63,6 +64,9 @@ export async function deleteProjectData(projectId: string): Promise<void> {
       await db.servicePage.where("projectId").equals(projectId).delete();
       await db.intakeAnswer.where("projectId").equals(projectId).delete();
       await db.sitePage.where("projectId").equals(projectId).delete();
+      await db.issue.where("projectId").equals(projectId).delete();
+      await db.linkPlanItem.where("projectId").equals(projectId).delete();
+      await db.linkBudget.where("projectId").equals(projectId).delete();
       await db.snapshot.where("projectId").equals(projectId).delete();
       await db.project.delete(projectId);
     },

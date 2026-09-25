@@ -28,6 +28,8 @@ const SerpTracker = React.lazy(() => import("@/views/SerpTracker").then((m) => (
 const RankTracker = React.lazy(() => import("@/views/RankTracker").then((m) => ({ default: m.RankTracker })));
 const WorkPlan = React.lazy(() => import("@/views/WorkPlan").then((m) => ({ default: m.WorkPlan })));
 const Campaigns = React.lazy(() => import("@/views/Campaigns").then((m) => ({ default: m.Campaigns })));
+const Issues = React.lazy(() => import("@/views/Issues").then((m) => ({ default: m.Issues })));
+const FleetIssues = React.lazy(() => import("@/views/Issues").then((m) => ({ default: m.FleetIssues })));
 const DetailDrawer = React.lazy(() => import("@/components/DetailDrawer").then((m) => ({ default: m.DetailDrawer })));
 const CommandBar = React.lazy(() => import("@/components/CommandBar").then((m) => ({ default: m.CommandBar })));
 
@@ -36,7 +38,7 @@ function ViewFallback() {
 }
 
 /** Views that belong to no one client, and so outlive a switch between them. */
-const ALL_CLIENT_VIEWS = new Set<ViewKey>(["campaigns", "marketplace"]);
+const ALL_CLIENT_VIEWS = new Set<ViewKey>(["campaigns", "marketplace", "fleetissues"]);
 
 /**
  * The drawer outlives views, so it gets a boundary of its own; a crash in it
@@ -164,6 +166,8 @@ export default function App() {
               {view === "ranktracker" && <RankTracker />}
               {view === "workplan" && <WorkPlan />}
               {view === "campaigns" && <Campaigns />}
+              {view === "issues" && <Issues />}
+              {view === "fleetissues" && <FleetIssues />}
               {view === "pagekeywords" && <PageKeywords />}
               {view === "gameplan" && <GamePlan />}
               {view === "imports" && <Imports />}

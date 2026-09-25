@@ -19,7 +19,7 @@ import {
   Radar,
   LineChart,
   ClipboardList,
-  Megaphone, Building2, Braces,} from "lucide-react";
+  Megaphone, Building2, Braces, ShieldAlert,} from "lucide-react";
 import { downloadProjectJson } from "@/lib/exportData";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db } from "@/lib/db";
@@ -49,6 +49,7 @@ const NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "backlinks", label: "Backlinks", icon: Link2 },
   { key: "serp", label: "SERP Tracker", icon: Radar },
   { key: "ranktracker", label: "Rank Tracker", icon: LineChart },
+  { key: "issues", label: "Issues", icon: ShieldAlert },
   { key: "workplan", label: "Work Plan", icon: ClipboardList },
   { key: "gameplan", label: "Game Plan", icon: ListChecks },
   { key: "imports", label: "Imports", icon: Upload },
@@ -59,6 +60,7 @@ const NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
 // (below a divider) so that distinction is visible, not just conceptual.
 const GLOBAL_NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "campaigns", label: "Campaigns", icon: Megaphone },
+  { key: "fleetissues", label: "Issues · all clients", icon: ShieldAlert },
   { key: "marketplace", label: "Link Marketplace", icon: Store },
 ];
 

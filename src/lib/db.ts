@@ -26,6 +26,9 @@ import type { PlaceRef } from "@/lib/schema/places";
 import type { Brand } from "@/lib/schema/brands";
 import type { IntakeAnswer } from "@/lib/client/intake";
 import type { BusinessFacts, OwnerIdentity } from "@/lib/client/types";
+import type { Issue } from "@/lib/issues/model";
+import type { LinkBudget, LinkPlanItem } from "@/lib/linkplan/model";
+import type { Provenance } from "@/lib/provenance";
 
 // Re-export the backlink record types so consumers can import them from either
 // module. Their definitions + rationale live in src/lib/backlinks/types.ts.
@@ -44,6 +47,8 @@ export type { LinkVendor, VendorContact, VendorStatus, MarketplaceImportRun } fr
 export type { SerpCheck, SerpResultItem, SerpDevice, SerpLocationScope } from "@/lib/serp/types";
 export type { RankFact, TrackedKeyword } from "@/lib/rank/types";
 export type { WorkItem, WorkArea, WorkStatus, WorkPriority, WorkSubjectKind } from "@/lib/work/types";
+export type { Issue } from "@/lib/issues/model";
+export type { LinkBudget, LinkPlanItem } from "@/lib/linkplan/model";
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -64,6 +69,13 @@ export interface Project {
   updatedAt: number;
   /** Selected GSC property (siteUrl) for the API source. */
   gscProperty?: string;
+  /**
+   * The client's website as a bare host ("acme.com": no scheme, no www, no
+   * path). What the MCP resolves a project by, alongside name and id. Optional:
+   * where it is missing it is derived from the GSC property or the business
+   * website (see lib/projectDomain.ts).
+   */
+  domain?: string;
   /** Stable slug for the companion's data-access API (client=... in every route). Assigned once, never regenerated on rename — see apiClientId.ts. */
   apiClientId?: string;
   // Editable enrichment rules (override auto-derived defaults).
@@ -179,7 +191,7 @@ export interface QueryPageRow {
   position: number;
 }
 
-export interface GamePlanItem {
+export interface GamePlanItem extends Provenance {
   id: string;
   projectId: string;
   kind: GamePlanKind;
@@ -203,12 +215,17 @@ export interface TagRecord {
   note?: string;
 }
 
-export interface Annotation {
+export interface Annotation extends Provenance {
   id: string;
   projectId: string;
   date: string; // yyyy-mm-dd
   label: string;
-  kind: string; // "title" | "redirect" | "launch" | ...
+  /** "launch" | "redirect" | "title" | "content" | "schema" | "links" | "gbp" | "algorithm-update" | "note" | … */
+  kind: string;
+  /** The page it concerns, when it is about one page. */
+  url?: string;
+  createdAt?: number;
+  updatedAt?: number;
 }
 
 /** Persisted UI state so the app reopens where you left off. */
@@ -284,6 +301,10 @@ export class RankLensDB extends Dexie {
   brand!: EntityTable<Brand, "id">;
   // v21 — what the client said about their own business, kept verbatim.
   intakeAnswer!: EntityTable<IntakeAnswer, "id">;
+  // v24 — the issue register and the link plan (see lib/issues, lib/linkplan).
+  issue!: EntityTable<Issue, "id">;
+  linkPlanItem!: EntityTable<LinkPlanItem, "id">;
+  linkBudget!: EntityTable<LinkBudget, "id">;
 
   constructor() {
     super("ranklens");
@@ -562,6 +583,24 @@ export class RankLensDB extends Dexie {
     // Additive: IndexedDB builds the index from the rows already there.
     this.version(23).stores({
       backlinkRow: "id, importId, projectId, sourceDomainKey, [projectId+sourceUrlKey]",
+    });
+
+    // v24 — three new stores, nothing else named.
+    //
+    // issue: the problems found on a client's site, kept (lib/issues/model.ts).
+    // linkPlanItem / linkBudget: links planned and bought per client per month,
+    // against that month's budget (lib/linkplan/model.ts).
+    //
+    // All three are written by the MCP (Claude) through the vault's
+    // record-level patch as well as by the app, which is why they must exist in
+    // this schema BEFORE anything writes them: a browser that finds a table in
+    // the vault it has never heard of stops saving and asks for a reload.
+    // Every one carries projectId, so deleting a client cascades to them and a
+    // deleted client's tombstone covers them (vault.ts projectChildren()).
+    this.version(24).stores({
+      issue: "id, projectId, status, severity",
+      linkPlanItem: "id, projectId, month, [projectId+month]",
+      linkBudget: "id, projectId",
     });
   }
 }

@@ -1,0 +1,111 @@
+// ---------------------------------------------------------------------------
+// The link plan: links planned for a client, month by month, and what became
+// of each one.
+//
+// A planned link is a promise with a price: this page, this anchor, from this
+// vendor, this month. The Link Marketplace holds the vendors; this holds the
+// purchases, so a month's spend can be read against the budget and every paid
+// link can be checked later for whether it is still there and still dofollow.
+//
+// Pure: types and builders only. Shared by the app and the MCP server.
+// ---------------------------------------------------------------------------
+
+import type { Provenance } from "../provenance.ts";
+
+/** The anchor types of the Anchors tab, minus the ones nobody plans (empty, other). */
+export const PLAN_ANCHOR_TYPES = ["branded", "partial", "exact", "naked", "generic"] as const;
+export type PlanAnchorType = (typeof PLAN_ANCHOR_TYPES)[number];
+
+/**
+ * planned   — decided, not bought
+ * ordered   — paid or requested, not yet live
+ * live      — the vendor says it is up
+ * verified  — fetched and confirmed: the page links to the client
+ * lost      — was live, is gone (or turned nofollow)
+ * cancelled — not going ahead. Kept, never deleted.
+ */
+export const LINK_PLAN_STATUSES = ["planned", "ordered", "live", "verified", "lost", "cancelled"] as const;
+export type LinkPlanStatus = (typeof LINK_PLAN_STATUSES)[number];
+
+/** Statuses whose price counts against the month's budget. */
+export const SPENDING_STATUSES: readonly LinkPlanStatus[] = ["ordered", "live", "verified", "lost"];
+
+export interface PlacementCheck {
+  checkedAt: number;
+  /** HTTP status of the page. */
+  statusCode: number | null;
+  /** Whether a link to the client's site was found on it. */
+  found: boolean;
+  /** The first matching link: its href, rel and visible anchor. */
+  linkUrl?: string;
+  rel?: "dofollow" | "nofollow" | "ugc" | "sponsored";
+  relRaw?: string;
+  anchor?: string;
+  /** Every link to the client found on the page (a page can carry several). */
+  matches?: number;
+  error?: string;
+}
+
+export interface LinkPlanItem extends Provenance {
+  id: string;
+  projectId: string;
+  /** yyyy-mm */
+  month: string;
+  targetPage: string;
+  anchorType: PlanAnchorType;
+  anchorText?: string;
+  /** The Link Marketplace vendor, when bought through one. */
+  vendorId?: string;
+  vendorDomain?: string;
+  price?: number;
+  currency?: string;
+  status: LinkPlanStatus;
+  /** The page the link is on, once known. */
+  liveUrl?: string;
+  verifiedAt?: number;
+  lastCheck?: PlacementCheck;
+  /** The work item that tracks this purchase in the Work Plan. */
+  workItemId?: string;
+  notes?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface LinkBudget extends Provenance {
+  /** `${projectId}|${month}` — one budget per client per month. */
+  id: string;
+  projectId: string;
+  month: string;
+  amount: number;
+  currency: string;
+  notes?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export const linkBudgetId = (projectId: string, month: string) => `${projectId}|${month}`;
+
+export function linkPlanItemId(projectId: string, dedupeKey: string | undefined, random: () => string): string {
+  return dedupeKey ? `lp|${projectId}|${dedupeKey}` : `lp|${random()}`;
+}
+
+export interface LinkPlanTotals {
+  planned: number;
+  committed: number;
+  items: number;
+  byStatus: Partial<Record<LinkPlanStatus, number>>;
+}
+
+/** What a month's plan costs: `committed` counts ordered-or-later, `planned` counts everything not cancelled. */
+export function linkPlanTotals(items: readonly LinkPlanItem[]): LinkPlanTotals {
+  let planned = 0;
+  let committed = 0;
+  const byStatus: Partial<Record<LinkPlanStatus, number>> = {};
+  for (const i of items) {
+    byStatus[i.status] = (byStatus[i.status] ?? 0) + 1;
+    if (i.status === "cancelled") continue;
+    planned += i.price ?? 0;
+    if (SPENDING_STATUSES.includes(i.status)) committed += i.price ?? 0;
+  }
+  return { planned, committed, items: items.filter((i) => i.status !== "cancelled").length, byStatus };
+}

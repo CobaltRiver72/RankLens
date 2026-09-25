@@ -25,6 +25,8 @@
 // sync is trackedKeyword: small, hand-made, and irreplaceable.
 // ---------------------------------------------------------------------------
 
+import type { Provenance } from "../provenance.ts";
+
 /** One keyword's Search Console metrics for one single day. */
 export interface RankFact {
   /**
@@ -54,7 +56,7 @@ export interface RankFact {
  * deleted, so a keyword dropped from the roster keeps its history and can be
  * defended later.
  */
-export interface TrackedKeyword {
+export interface TrackedKeyword extends Provenance {
   /** `${projectId}|${query}` — one row per keyword per project, idempotent. */
   id: string;
   projectId: string;
@@ -72,6 +74,16 @@ export interface TrackedKeyword {
   tier?: "money" | "supporting";
   /** The service page this keyword is meant to win, when there is one. */
   pageUrl?: string;
+  /**
+   * Where and how it is tracked. Free-form location (a city, a zip, or
+   * "lat,long"), matching what a SERP check is run for; undefined means
+   * "wherever Search Console sees it", i.e. no fixed location.
+   */
+  location?: string;
+  device?: "desktop" | "mobile";
+  priority?: "low" | "medium" | "high";
+  tags?: string[];
+  updatedAt?: number;
 }
 
 export function rankFactId(projectId: string, date: string, query: string): string {

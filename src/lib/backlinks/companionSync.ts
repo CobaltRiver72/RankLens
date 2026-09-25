@@ -37,7 +37,8 @@ export function bareDomain(value: string | undefined): string | undefined {
  * resolution either consumer needs, kept in one place.
  */
 export function domainFor(p: Project): string | undefined {
-  return bareDomain(p.client) ?? bareDomain(p.gscProperty);
+  // project.domain, when set, is the canonical one (see lib/projectDomain.ts).
+  return bareDomain(p.domain) ?? bareDomain(p.client) ?? bareDomain(p.gscProperty);
 }
 
 /**

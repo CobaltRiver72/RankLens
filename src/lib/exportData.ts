@@ -7,7 +7,7 @@ export async function exportProjectData(projectId: string): Promise<object> {
     snapshots, queryRows, pageRows, dateRows, queryPageRows, deviceRows, countryRows, gamePlan, tags, annotations,
     backlinkImports, backlinkRows, verificationResults, linkActions,
     workItems, trackedKeywords, playbooks, linkVerdicts, profileEntries, servicePages, sitePages,
-    intakeAnswers, serpChecks, domainPrimaries,
+    intakeAnswers, serpChecks, domainPrimaries, issues, linkPlanItems, linkBudgets,
   ] = await Promise.all([
     db.snapshot.where("projectId").equals(projectId).toArray(),
     db.queryRow.where("projectId").equals(projectId).toArray(),
@@ -33,6 +33,9 @@ export async function exportProjectData(projectId: string): Promise<object> {
     db.intakeAnswer.where("projectId").equals(projectId).toArray(),
     db.serpCheck.where("projectId").equals(projectId).toArray(),
     db.domainPrimary.where("projectId").equals(projectId).toArray(),
+    db.issue.where("projectId").equals(projectId).toArray(),
+    db.linkPlanItem.where("projectId").equals(projectId).toArray(),
+    db.linkBudget.where("projectId").equals(projectId).toArray(),
   ]);
 
   return {
@@ -62,7 +65,10 @@ export async function exportProjectData(projectId: string): Promise<object> {
     // picture of a day that has passed — no provider hands yesterday's results
     // page back. A pinned primary link is somebody's judgement about which page
     // on a domain is the one worth opening.
-    version: 8,
+    //
+    // v9 adds the issue register and the link plan (with its budgets): what was
+    // found wrong on the site, and which links were bought for it at what price.
+    version: 9,
     project,
     snapshots,
     queryRows,
@@ -90,6 +96,9 @@ export async function exportProjectData(projectId: string): Promise<object> {
     intakeAnswers,
     serpChecks,
     domainPrimaries,
+    issues,
+    linkPlanItems,
+    linkBudgets,
   };
 }
 

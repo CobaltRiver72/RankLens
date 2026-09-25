@@ -27,6 +27,8 @@
 // but they are self-attestation and the app must not present them as proof.
 // ---------------------------------------------------------------------------
 
+import type { Provenance } from "../provenance.ts";
+
 /** Broad grouping — what the report deck's on-page/off-page split needs. */
 export type WorkArea = "onpage" | "offpage" | "technical" | "content" | "gmb" | "reporting";
 
@@ -36,7 +38,7 @@ export type WorkPriority = "low" | "medium" | "high";
 /** What the item is about, when it is about something specific. */
 export type WorkSubjectKind = "site" | "page" | "keyword" | "domain";
 
-export interface WorkItem {
+export interface WorkItem extends Provenance {
   id: string;
   projectId: string;
   area: WorkArea;

@@ -21,7 +21,9 @@ export type ViewKey =
   | "ranktracker"
   | "workplan"
   | "campaigns"
-  | "marketplace";
+  | "marketplace"
+  | "issues"
+  | "fleetissues";
 
 /** Payload carried when deep-linking from a dashboard card into a table view. */
 export interface NavPayload {

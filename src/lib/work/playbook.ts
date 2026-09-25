@@ -18,8 +18,12 @@
 // ---------------------------------------------------------------------------
 
 import { db, uid } from "@/lib/db";
-import type { WorkArea, WorkItem, WorkPriority } from "./types";
-import { WORK_KIND_BY_KEY } from "./types";
+import type { Provenance } from "@/lib/provenance";
+import type { WorkItem, WorkPriority } from "./types";
+import { activeSteps, playbookCandidates, playbookItemId, withStepAdded as addStep, withStepRemoved } from "./model";
+
+// The step and id rules are pure and shared with the MCP server (model.ts).
+export { activeSteps, playbookItemId, withStepRemoved };
 
 export interface PlaybookStep {
   /** Stable within the playbook, so a step keeps its grid column across edits. */
@@ -37,7 +41,7 @@ export interface PlaybookStep {
   retired?: boolean;
 }
 
-export interface Playbook {
+export interface Playbook extends Provenance {
   id: string;
   name: string;
   description?: string;
@@ -61,20 +65,9 @@ export function newStep(kind: string, priority: WorkPriority = "medium"): Playbo
   return { key: uid().slice(0, 8), kind, priority };
 }
 
-/** The steps still in the playbook, in order — what the grid and apply work from. */
-export function activeSteps(p: Playbook): PlaybookStep[] {
-  return p.steps.filter((s) => !s.retired);
-}
-
 /** Add a step of `kind` at the end, reviving a removed step of that kind (and its key) when there is one. */
 export function withStepAdded(p: Playbook, kind: string): PlaybookStep[] {
-  const removed = p.steps.find((s) => s.retired && s.kind === kind);
-  if (!removed) return [...p.steps, newStep(kind)];
-  return [...p.steps.filter((s) => s !== removed), { ...removed, retired: false }];
-}
-
-export function withStepRemoved(p: Playbook, key: string): PlaybookStep[] {
-  return p.steps.map((s) => (s.key === key ? { ...s, retired: true } : s));
+  return addStep(p, kind, () => uid().slice(0, 8));
 }
 
 export async function listPlaybooks(): Promise<Playbook[]> {
@@ -96,15 +89,6 @@ export async function createPlaybook(name: string, steps: PlaybookStep[] = []): 
 export async function deletePlaybook(id: string): Promise<void> {
   const now = Date.now();
   await db.playbook.update(id, { archivedAt: now, updatedAt: now });
-}
-
-/**
- * The id a playbook step's work item gets. Deterministic, so the same step for
- * the same client and month is ONE row wherever it was created: two tabs, or
- * two machines applying before the vault sync landed, used to make one each.
- */
-export function playbookItemId(playbookId: string, plannedFor: string, projectId: string, stepKey: string): string {
-  return `wi|${playbookId}|${plannedFor}|${projectId}|${stepKey}`;
 }
 
 export interface ApplyResult {
@@ -136,32 +120,10 @@ export async function applyPlaybook(
     // One indexed read covers every client for this campaign-month, rather than a
     // query per project.
     const existing = await db.workItem.where("[playbookId+plannedFor]").equals([playbook.id, plannedFor]).toArray();
-    const seen = new Set(existing.map((i) => `${i.projectId}|${i.stepKey}`));
-
     const now = Date.now();
-    const candidates: WorkItem[] = [];
-    for (const projectId of projectIds) {
-      for (const step of activeSteps(playbook)) {
-        if (seen.has(`${projectId}|${step.key}`)) continue;
-        seen.add(`${projectId}|${step.key}`);
-        const def = WORK_KIND_BY_KEY.get(step.kind);
-        candidates.push({
-          id: playbookItemId(playbook.id, plannedFor, projectId, step.key),
-          projectId,
-          area: (def?.area ?? "onpage") as WorkArea,
-          kind: step.kind,
-          title: step.title?.trim() || def?.label || step.kind,
-          subjectKind: def?.subject ?? "site",
-          status: "planned",
-          priority: step.priority,
-          plannedFor,
-          playbookId: playbook.id,
-          stepKey: step.key,
-          createdAt: now,
-          updatedAt: now,
-        });
-      }
-    }
+    const d = new Date(now);
+    const today = `${d.getFullYear()}-${`${d.getMonth() + 1}`.padStart(2, "0")}-${`${d.getDate()}`.padStart(2, "0")}`;
+    const candidates = playbookCandidates(playbook, projectIds, plannedFor, existing, { now, today, month: today.slice(0, 7) });
     // An item made for this month and since moved to another one still holds
     // this month's id. It was made; it is not made again, and bulkAdd must not
     // collide with it.
