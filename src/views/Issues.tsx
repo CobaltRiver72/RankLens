@@ -44,6 +44,8 @@ import { Badge } from "@/components/ui/badge";
 import { Segmented } from "@/components/ui/segmented";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
+import { ByFilterSwitch, ClaudeBadge, matchesBy, type ByFilter } from "@/components/Provenance";
+import { useFocusRecord, useOpenRecord } from "@/lib/recordNav";
 
 const SEVERITY_TONE: Record<IssueSeverity, string> = {
   critical: "bg-rose-600 text-white",
@@ -82,7 +84,12 @@ const COLUMNS: ColumnDef<Issue, unknown>[] = [
     header: "Issue",
     size: 360,
     accessorFn: (r) => r.title,
-    cell: ({ row }) => <span className="font-medium">{row.original.title}</span>,
+    cell: ({ row }) => (
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span className="truncate font-medium">{row.original.title}</span>
+        <ClaudeBadge row={row.original} />
+      </span>
+    ),
     meta: { label: "Issue", filterType: "text" } satisfies ColumnMetaRL,
   },
   {
@@ -118,16 +125,32 @@ const COLUMNS: ColumnDef<Issue, unknown>[] = [
   {
     id: "verified",
     header: "Last verified",
-    size: 120,
+    size: 190,
     accessorFn: (r) => r.lastVerifiedAt ?? 0,
-    cell: ({ row }) => fmtDate(row.original.lastVerifiedAt),
+    cell: ({ row }) =>
+      row.original.lastVerifiedAt ? (
+        <span className="block truncate text-xs" title={row.original.verifiedHow}>
+          {fmtDate(row.original.lastVerifiedAt)}
+          {row.original.verifiedHow ? <span className="text-muted-foreground"> · {row.original.verifiedHow}</span> : null}
+        </span>
+      ) : (
+        <span className="text-muted-foreground">—</span>
+      ),
     meta: { label: "Last verified" } satisfies ColumnMetaRL,
+  },
+  {
+    id: "work",
+    header: "Work",
+    size: 70,
+    accessorFn: (r) => r.linkedWorkItemIds?.length ?? 0,
+    cell: ({ row }) => (row.original.linkedWorkItemIds?.length ? `${row.original.linkedWorkItemIds.length} item${row.original.linkedWorkItemIds.length === 1 ? "" : "s"}` : "—"),
+    meta: { label: "Linked work", align: "right" } satisfies ColumnMetaRL,
   },
   {
     id: "by",
     header: "Recorded by",
     accessorFn: (r) => (r.createdBy === "claude" ? "Claude" : "You"),
-    meta: { label: "Recorded by", defaultHidden: true } satisfies ColumnMetaRL,
+    meta: { label: "Recorded by" } satisfies ColumnMetaRL,
   },
 ];
 
@@ -135,14 +158,25 @@ export function Issues() {
   const { projectId } = useAppState();
   const [scope, setScope] = React.useState<Scope>("open");
   const [selected, setSelected] = React.useState<Issue | null>(null);
+  const [by, setBy] = React.useState<ByFilter>("all");
   const all = useLiveQuery<Issue[]>(() => (projectId ? db.issue.where("projectId").equals(projectId).toArray() : []), [projectId]);
   const rows = React.useMemo(
     () =>
       (all ?? [])
         .filter((i) => (scope === "all" ? true : scope === "open" ? OPEN_ISSUE_STATUSES.includes(i.status) : !OPEN_ISSUE_STATUSES.includes(i.status)))
+        .filter((i) => matchesBy(i, by))
         .sort(byWorst),
-    [all, scope],
+    [all, scope, by],
   );
+  // A deep link opens the issue itself, whatever its status.
+  const { focusId } = useFocusRecord();
+  React.useEffect(() => {
+    if (!focusId || !all) return;
+    const hit = all.find((i) => i.id === focusId);
+    if (!hit) return;
+    if (!OPEN_ISSUE_STATUSES.includes(hit.status)) setScope("all");
+    setSelected(hit);
+  }, [focusId, all]);
   const summary = React.useMemo(() => summarizeIssues(all ?? []), [all]);
   // Keep the open sheet on the live row, so a status change shows at once.
   const current = selected ? ((all ?? []).find((i) => i.id === selected.id) ?? selected) : null;
@@ -153,7 +187,12 @@ export function Issues() {
       <PageHeader
         title="Issues"
         subtitle="Problems found on this site, kept with their evidence until they are fixed and verified."
-        actions={<Segmented size="default" label="Which issues" options={SCOPES} value={scope} onChange={setScope} />}
+        actions={
+          <>
+            <ByFilterSwitch value={by} onChange={setBy} counts={{ claude: (all ?? []).filter((i) => i.createdBy === "claude").length, total: (all ?? []).length }} />
+            <Segmented size="default" label="Which issues" options={SCOPES} value={scope} onChange={setScope} />
+          </>
+        }
       />
       <SeverityStrip summary={summary} />
       <div className="min-h-0 flex-1">
@@ -173,6 +212,7 @@ export function Issues() {
             searchPlaceholder="Search issues…"
             exportName="ranklens-issues"
             totalCount={(all ?? []).length}
+            highlightRowId={focusId}
           />
         )}
       </div>
@@ -200,6 +240,7 @@ function SeverityStrip({ summary }: { summary: ReturnType<typeof summarizeIssues
 }
 
 function IssueSheet({ issue, onClose }: { issue: Issue | null; onClose: () => void }) {
+  const openRecord = useOpenRecord();
   const work = useLiveQuery(
     async () => (issue?.linkedWorkItemIds.length ? ((await db.workItem.bulkGet(issue.linkedWorkItemIds)).filter(Boolean) as WorkItem[]) : []),
     [issue?.id, issue?.linkedWorkItemIds.join(",")],
@@ -261,9 +302,15 @@ function IssueSheet({ issue, onClose }: { issue: Issue | null; onClose: () => vo
                 {work && work.length ? (
                   <ul className="space-y-1">
                     {work.map((w) => (
-                      <li key={w.id} className="flex items-center justify-between gap-2 rounded border px-2 py-1.5">
-                        <span className="min-w-0 truncate">{w.title || kindLabel(w.kind)}</span>
-                        <Badge variant="outline">{w.status}{w.plannedFor ? ` · ${w.plannedFor}` : ""}</Badge>
+                      <li key={w.id}>
+                        <button
+                          onClick={() => openRecord({ table: "workItem", key: w.id, projectId: w.projectId })}
+                          className="flex w-full items-center justify-between gap-2 rounded border px-2 py-1.5 text-left hover:bg-accent"
+                          title="Open in the Work Plan"
+                        >
+                          <span className="min-w-0 truncate text-primary">{w.title || kindLabel(w.kind)}</span>
+                          <Badge variant="outline">{w.status}{w.plannedFor ? ` · ${w.plannedFor}` : ""}</Badge>
+                        </button>
                       </li>
                     ))}
                   </ul>

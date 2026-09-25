@@ -51,6 +51,7 @@ import { Progress } from "@/components/ui/progress";
 import { VerifySettings } from "@/views/backlinks/VerifySettings";
 import { serpCheckColumns, type SerpCheckRow } from "@/views/serp/columns";
 import { SerpDetailSheet } from "@/views/serp/SerpDetailSheet";
+import { TrackedSerpPanel } from "@/views/serp/TrackedSerpPanel";
 import { Segmented } from "@/components/ui/segmented";
 
 const selectClass =
@@ -307,7 +308,7 @@ function RunPanel({ projectId, onRan }: { projectId: string; onRan: () => void }
     <div className="space-y-3 rounded-xl border bg-card p-4 shadow-soft">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h3 className="font-semibold leading-tight">Run a check</h3>
+          <h3 className="font-semibold leading-tight">Check other keywords</h3>
           <p className="mt-0.5 text-xs text-muted-foreground">
             One keyword list, checked at up to two location granularities — a specific place, and/or a whole US
             state. Powered by DataForSEO's Google Organic Advanced endpoint (local_pack is included automatically).
@@ -584,6 +585,8 @@ export function SerpTracker() {
         title="SERP Tracker"
         subtitle="Real keyword SERP snapshots — organic rank and local-pack presence, local or statewide — via DataForSEO."
       />
+
+      <TrackedSerpPanel projectId={projectId} projectDomain={projectDomain} identity={identity} />
 
       <RunPanel projectId={projectId} onRan={() => {}} />
 

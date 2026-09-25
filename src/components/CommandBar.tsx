@@ -16,6 +16,8 @@ import {
   ClipboardList,
   Megaphone,
   ShieldAlert,
+  Coins,
+  Bot,
 } from "lucide-react";
 import { rankStrings } from "@/lib/engine/search";
 import { pageSearchText } from "@/lib/utils";
@@ -39,11 +41,14 @@ const VIEWS: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "ranktracker", label: "Rank Tracker", icon: LineChart },
   { key: "issues", label: "Issues", icon: ShieldAlert },
   { key: "workplan", label: "Work Plan", icon: ClipboardList },
+  { key: "linkplan", label: "Link Plan", icon: Coins },
   { key: "gameplan", label: "Game Plan", icon: ListChecks },
+  { key: "activity", label: "Claude activity", icon: Bot },
   { key: "imports", label: "Imports", icon: Upload },
   { key: "campaigns", label: "Campaigns", icon: Megaphone },
   { key: "marketplace", label: "Link Marketplace", icon: Store },
   { key: "fleetissues", label: "Issues · all clients", icon: ShieldAlert },
+  { key: "fleetactivity", label: "Claude activity · all clients", icon: Bot },
 ];
 
 export function CommandBar({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {

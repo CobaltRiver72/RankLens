@@ -1,0 +1,260 @@
+// ---------------------------------------------------------------------------
+// Tracked keywords — the roster, always visible, with where each keyword
+// ranks, which URL ranks for it, and whether that is the page it should win.
+//
+// Built from trackedKeyword, not from rankFact: a keyword added anywhere (the
+// star below, the Services tab, or Claude through the MCP) is on screen the
+// moment it syncs, with "no data yet" rather than hidden. Positions come from
+// the server's lifetime Search Console store — the same reads the MCP's
+// rank_history makes, summarised by the same code (lib/rank/trackedPositions)
+// — so the screen and Claude report the same numbers. Without the store (a
+// local dev server, an older deploy), the browser's own backfilled rankFact
+// is used instead.
+// ---------------------------------------------------------------------------
+
+import * as React from "react";
+import type { ColumnDef } from "@tanstack/react-table";
+import { useLiveQuery } from "dexie-react-hooks";
+import { ArrowDown, ArrowUp, TriangleAlert } from "lucide-react";
+import { db, type TrackedKeyword } from "@/lib/db";
+import { addDays, keywordHistory, useLiveGsc } from "@/lib/gsc/live";
+import { summarizeTracked, type TrackedSummary } from "@/lib/rank/trackedPositions";
+import { rosterKey } from "@/lib/rank/types";
+import { useFocusRecord } from "@/lib/recordNav";
+import { ByFilterSwitch, ClaudeBadge, EvidenceLine, matchesBy, type ByFilter } from "@/components/Provenance";
+import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
+import { cn, fmtInt, fmtPos } from "@/lib/utils";
+
+const pathOf = (url: string | null | undefined) => (url ? url.replace(/^https?:\/\/[^/]+/i, "") || "/" : "—");
+
+interface Row {
+  k: TrackedKeyword;
+  s: TrackedSummary | null;
+  source: "store" | "local" | "none";
+  error?: string;
+}
+
+function Flags({ s, target }: { s: TrackedSummary | null; target?: string }) {
+  if (!s || s.days === 0) return <span className="text-muted-foreground">—</span>;
+  const top = s.byUrl.slice(0, 3).map((u) => `${pathOf(u.page)} · #${u.position.toFixed(1)} · ${fmtInt(u.impressions)} impr${u.isTarget ? " (target)" : ""}`).join("\n");
+  return (
+    <div className="flex flex-wrap items-center gap-1 text-[11px]" title={top}>
+      {s.cannibalization && (
+        <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-px font-medium text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+          <TriangleAlert className="h-3 w-3" />
+          {target && s.targetPosition == null ? "Target not ranking" : "Wrong page ranks"}
+        </span>
+      )}
+      {s.urlSwaps.length > 0 && <span className="rounded bg-muted px-1.5 py-px">{s.urlSwaps.length} URL swap{s.urlSwaps.length === 1 ? "" : "s"}</span>}
+      {target && s.daysOffTarget > 0 && <span className="rounded bg-muted px-1.5 py-px">{s.daysOffTarget} day{s.daysOffTarget === 1 ? "" : "s"} off target</span>}
+      {!s.cannibalization && !s.urlSwaps.length && <span className="text-muted-foreground">none</span>}
+    </div>
+  );
+}
+
+function Position({ s }: { s: TrackedSummary | null }) {
+  if (!s || s.latestPosition == null) return <span className="text-muted-foreground">no data yet</span>;
+  const delta = s.previousPosition != null ? s.previousPosition - s.latestPosition : 0;
+  return (
+    <span className="inline-flex items-center gap-1 tabular-nums">
+      {fmtPos(s.latestPosition)}
+      {Math.abs(delta) >= 0.5 && (
+        <span className={cn("inline-flex items-center text-[11px]", delta > 0 ? "text-emerald-600" : "text-rose-600")} title="vs the 7 days before">
+          {delta > 0 ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}
+          {Math.abs(delta).toFixed(1)}
+        </span>
+      )}
+    </span>
+  );
+}
+
+const COLUMNS: ColumnDef<Row, unknown>[] = [
+  {
+    id: "keyword",
+    header: "Keyword",
+    size: 330,
+    accessorFn: (r) => r.k.query,
+    cell: ({ row }) => {
+      const { k } = row.original;
+      return (
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5">
+            <span className="min-w-0 truncate font-medium" title={k.query}>
+              {k.query}
+            </span>
+            {k.tier === "money" && <span className="shrink-0 rounded bg-emerald-100 px-1 text-[10px] font-medium text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">money</span>}
+            <ClaudeBadge row={k} />
+          </div>
+          <div className="truncate text-[11px] text-muted-foreground">
+            {[k.location, k.device, k.priority && `${k.priority} priority`, ...(k.tags ?? [])].filter(Boolean).join(" · ") || "no location / device set"}
+          </div>
+          <EvidenceLine evidence={k.evidence} />
+        </div>
+      );
+    },
+    meta: { label: "Keyword", filterType: "text" } satisfies ColumnMetaRL,
+  },
+  {
+    id: "target",
+    header: "Target page",
+    size: 170,
+    accessorFn: (r) => r.k.pageUrl ?? "",
+    cell: ({ row }) => (
+      <div className="min-w-0 text-xs">
+        <div className="truncate" title={row.original.k.pageUrl}>
+          {pathOf(row.original.k.pageUrl)}
+        </div>
+        {row.original.s?.targetPosition != null && <div className="text-muted-foreground">ranks #{row.original.s.targetPosition.toFixed(1)}</div>}
+      </div>
+    ),
+    meta: { label: "Target page", filterType: "text" } satisfies ColumnMetaRL,
+  },
+  {
+    id: "position",
+    header: "Position (7 d)",
+    size: 120,
+    accessorFn: (r) => r.s?.latestPosition ?? 999,
+    cell: ({ row }) => <Position s={row.original.s} />,
+    meta: { label: "Position (last 7 days)", align: "right" } satisfies ColumnMetaRL,
+  },
+  {
+    id: "avg",
+    header: "28-day avg",
+    size: 100,
+    accessorFn: (r) => r.s?.avgPosition ?? 999,
+    cell: ({ row }) => (row.original.s?.avgPosition != null ? fmtPos(row.original.s.avgPosition) : "—"),
+    meta: { label: "28-day average", align: "right" } satisfies ColumnMetaRL,
+  },
+  {
+    id: "clicks",
+    header: "Clicks",
+    size: 80,
+    accessorFn: (r) => r.s?.clicks ?? 0,
+    cell: ({ row }) => (row.original.s ? fmtInt(row.original.s.clicks) : "—"),
+    meta: { label: "Clicks (28 days)", align: "right" } satisfies ColumnMetaRL,
+  },
+  {
+    id: "ranking",
+    header: "Ranking URL",
+    size: 190,
+    accessorFn: (r) => r.s?.rankingUrl ?? "",
+    cell: ({ row }) => {
+      const s = row.original.s;
+      const top = s?.byUrl[0];
+      return (
+        <div className="min-w-0 text-xs">
+          <div className={cn("truncate", top && !top.isTarget && row.original.k.pageUrl && "text-amber-700")} title={s?.rankingUrl ?? ""}>
+            {pathOf(s?.rankingUrl)}
+          </div>
+          {top && <div className="text-muted-foreground">#{top.position.toFixed(1)}</div>}
+        </div>
+      );
+    },
+    meta: { label: "Ranking URL", filterType: "text" } satisfies ColumnMetaRL,
+  },
+  {
+    id: "flags",
+    header: "Flags",
+    size: 230,
+    accessorFn: (r) => (r.s?.cannibalization ? 2 : 0) + (r.s?.urlSwaps.length ? 1 : 0),
+    cell: ({ row }) => <Flags s={row.original.s} target={row.original.k.pageUrl} />,
+    meta: { label: "Flags" } satisfies ColumnMetaRL,
+  },
+  {
+    id: "source",
+    header: "Source",
+    size: 110,
+    accessorFn: (r) => r.source,
+    cell: ({ row }) => (
+      <span className="text-[11px] text-muted-foreground" title={row.original.error}>
+        {row.original.error ? "error" : row.original.source === "store" ? "Search Console" : row.original.source === "local" ? "local history" : "—"}
+      </span>
+    ),
+    meta: { label: "Source", defaultHidden: true } satisfies ColumnMetaRL,
+  },
+];
+
+export function TrackedPanel({ projectId }: { projectId: string }) {
+  const [by, setBy] = React.useState<ByFilter>("all");
+  const { focusId } = useFocusRecord();
+  const tracked = useLiveQuery(() => db.trackedKeyword.where("projectId").equals(projectId).filter((k) => k.status === "active").toArray(), [projectId]);
+  const { mode, client } = useLiveGsc(projectId);
+  const [summaries, setSummaries] = React.useState<Map<string, { s: TrackedSummary | null; source: Row["source"]; error?: string }>>(new Map());
+
+  const end = client?.stored?.lastDay ?? addDays(new Date().toISOString().slice(0, 10), -3);
+  const start = addDays(end, -27);
+  const keys = (tracked ?? []).map((k) => `${k.id}|${k.pageUrl ?? ""}`).join(",");
+
+  React.useEffect(() => {
+    if (!tracked || mode === "loading") return;
+    let live = true;
+    void (async () => {
+      const next = new Map<string, { s: TrackedSummary | null; source: Row["source"]; error?: string }>();
+      await Promise.all(
+        tracked.map(async (k) => {
+          const q = rosterKey(k.query);
+          try {
+            if (mode === "live" && client?.gscProperty) {
+              const h = await keywordHistory(client, q, start, end);
+              next.set(k.id, { s: summarizeTracked(h.series, h.days, k.pageUrl), source: "store" });
+            } else {
+              const facts = await db.rankFact.where("[projectId+query]").equals([projectId, q]).filter((f) => f.date >= start && f.date <= end).toArray();
+              next.set(k.id, facts.length ? { s: summarizeTracked(facts, [], k.pageUrl), source: "local" } : { s: null, source: "none" });
+            }
+          } catch (e) {
+            next.set(k.id, { s: null, source: "none", error: e instanceof Error ? e.message : String(e) });
+          }
+        }),
+      );
+      if (live) setSummaries(next);
+    })();
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keys, mode, client?.clientId, start, end, projectId]);
+
+  const rows: Row[] = React.useMemo(
+    () =>
+      (tracked ?? [])
+        .filter((k) => matchesBy(k, by))
+        .map((k) => ({ k, ...(summaries.get(k.id) ?? { s: null, source: "none" as const }) }))
+        .sort((a, b) => (a.k.tier === "money" ? 0 : 1) - (b.k.tier === "money" ? 0 : 1) || a.k.query.localeCompare(b.k.query)),
+    [tracked, summaries, by],
+  );
+
+  if (!tracked) return null;
+  const claude = tracked.filter((k) => k.createdBy === "claude").length;
+
+  return (
+    <section className="space-y-2 rounded-lg border bg-card p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-semibold">Tracked keywords</h2>
+          <p className="text-xs text-muted-foreground">
+            {tracked.length
+              ? `${tracked.length} tracked · ${start} → ${end} · ${mode === "live" ? "from the Search Console store" : "from this browser's history"}`
+              : "Star a keyword below, or ask Claude to track one (add_tracked_keyword)."}
+          </p>
+        </div>
+        {tracked.length > 0 && <ByFilterSwitch size="sm" value={by} onChange={setBy} counts={{ claude, total: tracked.length }} />}
+      </div>
+      {tracked.length > 0 && (
+        // Sized to the rows (up to a cap), so two keywords do not sit in a tall empty box.
+        <div style={{ height: `min(${120 + rows.length * 58}px, 22rem, 60vh)` }}>
+          <DataTable<Row>
+            data={rows}
+            columns={COLUMNS}
+            getRowId={(r) => r.k.id}
+            searchText={(r) => `${r.k.query} ${r.k.pageUrl ?? ""} ${(r.k.tags ?? []).join(" ")}`}
+            searchPlaceholder="Filter tracked keywords…"
+            exportName="ranklens-tracked-keywords"
+            totalCount={tracked.length}
+            rowHeight={58}
+            highlightRowId={focusId}
+          />
+        </div>
+      )}
+    </section>
+  );
+}

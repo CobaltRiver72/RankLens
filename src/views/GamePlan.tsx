@@ -19,6 +19,8 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
+import { ByFilterSwitch, ClaudeBadge, EvidenceLine, matchesBy, type ByFilter } from "@/components/Provenance";
+import { FOCUS_RING, useFocusRecord } from "@/lib/recordNav";
 
 /** Kebab slug from a client name, safe for a filename. */
 function slugify(name: string): string {
@@ -66,11 +68,14 @@ export function GamePlan() {
   const { projectId } = useAppState();
   const { open } = useDetail();
 
-  const items =
+  const allItems =
     useLiveQuery(
       () => (projectId ? db.gamePlanItem.where("projectId").equals(projectId).toArray() : []),
       [projectId],
     ) ?? [];
+  const [by, setBy] = React.useState<ByFilter>("all");
+  const items = allItems.filter((i) => matchesBy(i, by));
+  const { isFocus, focusRef } = useFocusRecord();
 
   /**
    * Link building, pulled in from the Sources tab.
@@ -157,11 +162,16 @@ export function GamePlan() {
           // for a client whose plan is entirely link building, where it wrote a
           // CSV containing a header row and nothing else. Link building has its
           // own export inside its own section.
-          items.length > 0 && (
-            <Button variant="outline" onClick={exportPlan}>
-              <Download className="h-4 w-4" /> Export CSV
-            </Button>
-          )
+          <>
+            {allItems.length > 0 && (
+              <ByFilterSwitch value={by} onChange={setBy} counts={{ claude: allItems.filter((i) => i.createdBy === "claude").length, total: allItems.length }} />
+            )}
+            {items.length > 0 && (
+              <Button variant="outline" onClick={exportPlan}>
+                <Download className="h-4 w-4" /> Export CSV
+              </Button>
+            )}
+          </>
         }
       />
 
@@ -201,9 +211,11 @@ export function GamePlan() {
             {sorted.map((item) => (
               <div
                 key={item.id}
+                ref={focusRef(item.id)}
                 className={cn(
                   "rounded-xl border bg-card p-4 shadow-soft transition-opacity",
                   item.status === "done" && "opacity-60",
+                  isFocus(item.id) && FOCUS_RING,
                 )}
               >
                 <div className="flex items-start justify-between gap-3">
@@ -219,7 +231,9 @@ export function GamePlan() {
                         {shortValue(item)}
                       </button>
                       <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
+                      <ClaudeBadge row={item} />
                     </div>
+                    <EvidenceLine evidence={item.evidence} className="mt-1" />
                   </div>
                   <div className="flex items-center gap-2">
                     {/* Status segmented control */}

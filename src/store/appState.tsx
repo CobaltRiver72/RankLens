@@ -23,13 +23,17 @@ export type ViewKey =
   | "campaigns"
   | "marketplace"
   | "issues"
-  | "fleetissues";
+  | "fleetissues"
+  | "linkplan"
+  | "activity"
+  | "fleetactivity";
 
 /** Payload carried when deep-linking from a dashboard card into a table view. */
 export interface NavPayload {
   preset?: string;
   search?: string;
   focusValue?: string; // open this row's detail drawer on arrival
+  month?: string; // yyyy-mm — the month to open on (Campaigns, Link Plan)
 }
 
 interface AppStateContextValue {

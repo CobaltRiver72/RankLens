@@ -1,0 +1,60 @@
+// Reads and writes for the link plan in the app. The shape and rules are in
+// model.ts (shared with the MCP); this is only the Dexie side. Nothing here
+// deletes: a planned link that is not going ahead is "cancelled".
+
+import { db, uid } from "@/lib/db";
+import { linkBudgetId, linkPlanItemId, type LinkPlanItem, type LinkPlanStatus, type PlanAnchorType } from "./model";
+
+export async function setLinkBudget(projectId: string, month: string, amount: number, currency = "USD"): Promise<void> {
+  const id = linkBudgetId(projectId, month);
+  const now = Date.now();
+  const cur = await db.linkBudget.get(id);
+  await db.linkBudget.put({
+    ...(cur ?? { id, projectId, month, createdAt: now, createdBy: "operator" }),
+    amount,
+    currency: cur?.currency ?? currency,
+    updatedAt: now,
+    updatedBy: "operator",
+  });
+}
+
+export async function updateLinkPlanItem(id: string, patch: Partial<LinkPlanItem>): Promise<void> {
+  await db.linkPlanItem.update(id, { ...patch, updatedAt: Date.now(), updatedBy: "operator" });
+}
+
+export interface NewPlanInput {
+  projectId: string;
+  month: string;
+  targetPage: string;
+  anchorType: PlanAnchorType;
+  anchorText?: string;
+  vendorDomain?: string;
+  price?: number;
+  status?: LinkPlanStatus;
+}
+
+export async function addLinkPlanItem(input: NewPlanInput): Promise<string> {
+  const now = Date.now();
+  const vendor = input.vendorDomain
+    ? await db.linkVendor.where("domain").equals(input.vendorDomain.trim().toLowerCase()).first().catch(() => undefined)
+    : undefined;
+  const item: LinkPlanItem = {
+    id: linkPlanItemId(input.projectId, undefined, uid),
+    projectId: input.projectId,
+    month: input.month,
+    targetPage: input.targetPage.trim(),
+    anchorType: input.anchorType,
+    anchorText: input.anchorText?.trim() || undefined,
+    vendorId: vendor?.id,
+    vendorDomain: input.vendorDomain?.trim().toLowerCase() || undefined,
+    price: input.price ?? vendor?.minPrice ?? vendor?.avgPrice,
+    currency: "USD",
+    status: input.status ?? "planned",
+    createdBy: "operator",
+    updatedBy: "operator",
+    createdAt: now,
+    updatedAt: now,
+  };
+  await db.linkPlanItem.put(item);
+  return item.id;
+}

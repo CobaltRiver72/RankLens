@@ -1409,10 +1409,27 @@ async function poll(): Promise<void> {
   // version into the IndexedDB the two share — nothing to download.
   if (Math.abs(m.mtimeMs - (await sharedBase())) <= 1) {
     lastMtime = m.mtimeMs;
+    remoteSettling = null;
     return;
   }
+  // Wait for the other writer to go quiet. Claude writes records one patch at
+  // a time, and pulling after each one re-downloaded the whole database twenty
+  // times in a session. So a new version is pulled once it has stayed the
+  // same for one poll, or after PULL_SETTLE_MAX_MS of back-to-back changes.
+  const now = Date.now();
+  if (!remoteSettling || remoteSettling.mtime !== m.mtimeMs) {
+    const firstAt = remoteSettling?.firstAt ?? now;
+    remoteSettling = { mtime: m.mtimeMs, firstAt };
+    if (now - firstAt < PULL_SETTLE_MAX_MS) return;
+  }
+  remoteSettling = null;
   void pullNow();
 }
+
+/** The newest remote version seen and not yet pulled, and when the run of changes began. */
+let remoteSettling: { mtime: number; firstAt: number } | null = null;
+/** The longest a pull waits for a busy remote writer to go quiet. */
+const PULL_SETTLE_MAX_MS = 20_000;
 
 /** Garbage-collect tombstones past their TTL. Pending entries never expire: they are unsaved changes. */
 async function pruneTombstones(): Promise<void> {

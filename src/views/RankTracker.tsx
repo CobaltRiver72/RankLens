@@ -36,6 +36,7 @@ import {
 import { trackKeyword, untrackKeyword } from "@/lib/rank/roster";
 import { rosterKey } from "@/lib/rank/types";
 import { rankColumns } from "./rank/columns";
+import { TrackedPanel } from "./rank/TrackedPanel";
 import { fmtPos, cn } from "@/lib/utils";
 
 const WINDOW_CHOICES = [7, 14, 28, 90] as const;
@@ -251,6 +252,7 @@ export function RankTracker() {
     return (
       <FillView>
         <PageHeader title="Rank Tracker" subtitle="Per-day keyword positions from Search Console" />
+        <TrackedPanel projectId={projectId} />
         <EmptyState
           icon={Link2Off}
           title="Search Console isn't connected for this client"
@@ -272,6 +274,9 @@ export function RankTracker() {
             : "No history stored yet — backfill it from Search Console below"
         }
       />
+
+      {/* ---- The tracked roster, whatever history this browser holds ---- */}
+      <TrackedPanel projectId={projectId} />
 
       {/* ---- Backfill ---- */}
       <div className="rounded-lg border bg-card p-4">
