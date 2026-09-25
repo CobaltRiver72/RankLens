@@ -1,8 +1,54 @@
 # RankLens MCP server
 
-Exposes a RankLens project's GSC data (read-only) to any MCP client — Claude Desktop, Claude Code, etc. — so you can ask Claude things like *"what are the top quick-win keywords for Test Detailer?"* or *"which keywords does /ceramic-coating rank for?"*.
+Connects Claude (Desktop, Code, CoWork) to RankLens. Against the hosted site it
+**reads** every client's data — Search Console, backlinks, anchors, rankings,
+work — and **writes** the records Claude manages: work items, the issue
+register, the Game Plan, playbooks and campaigns, annotations, tracked
+keywords, vendor status and the link plan with its budgets.
 
-It runs **locally** and reads JSON files you export from RankLens. Nothing leaves your machine.
+Full tool reference with every input schema: [`docs/MCP-TOOLS.md`](../docs/MCP-TOOLS.md)
+(regenerate with `node mcp/list-tools.mjs > docs/MCP-TOOLS.md`).
+
+## Writing: the rules every write tool follows
+
+1. **One record at a time.** A write reads only the tables it changes
+   (`GET /__vault/tables`), computes the new rows, and sends only them
+   (`POST /__vault/patch`) with the vault version it read as
+   `X-Vault-Base-Mtime`. If anything saved in between (a browser, another
+   Claude), the server answers **412 stale-base**; the change is recomputed from
+   a fresh read and sent again, up to 3 retries, then the tool fails loudly and
+   nothing is written. The MCP never uploads the whole vault.
+2. **Never hard-delete.** The patch route cannot delete. Work items are retired
+   with status `dropped`, playbooks with `archive`, issues with `wontfix`,
+   planned links with `cancelled`.
+3. **`dryRun: true`** on every write returns the exact before/after, writing nothing.
+4. **Provenance.** Rows Claude creates carry `createdBy: "claude"`, `updatedBy`,
+   and the optional `evidence` (a vault file path or URL).
+5. **Idempotent creates.** A `dedupeKey` makes a repeat call return the existing record.
+6. **Projects** resolve by name, id, or domain in any spelling; unknown or
+   ambiguous is refused.
+7. **No disavow.** Agency rule since 2026-09-25: the disavow work kind cannot be
+   created, and disavow wording is scrubbed from every tool's output.
+
+A browser's **unsaved** edit to the same row wins: its next pull keeps the rows
+it has pending, and its save carries them. Claude never overwrites the
+operator's own edits. (Proven in `test/vault_fixes_check.ts` scenario `mcp`.)
+
+Writes need the server from 2026-09-25 or later (the `/__vault/tables` and
+`/__vault/patch` routes, and the v24 browser schema with the `issue`,
+`linkPlanItem` and `linkBudget` tables). An older deploy answers with a clear
+"needs the deploy that added MCP writes".
+
+Each Claude write moves the vault version, so every open RankLens tab pulls
+the snapshot once afterwards. Prefer the bulk tools (`bulk_create_work_items`,
+`bulk_create_issues`, `apply_playbook`) over many single writes.
+
+Acceptance run (a real server on a throwaway vault, a real MCP client):
+`node test/mcp_write_check.mjs`.
+
+## Reading from exported files (offline)
+
+It can also run **locally** against JSON files you export from RankLens, read-only.
 
 ## Two ways to feed it
 
@@ -122,8 +168,16 @@ available, the GSC tools fall back to the latest snapshot as before.
 | `backlink_gaps` | Force-index candidates: `crawler-not-indexed` + dofollow `crawler-unverified` links |
 | `refdomain_summary` | Per referring-domain rollup: presence per tool, best DR/AScore, best bucket |
 | `anchor_report` | Anchor profile (branded / naked URL / exact / partial / generic / empty / other), top anchors with domains, dofollow share, DR, targets and tools, and each target page's anchor mix — same classifier as Backlinks → Anchors (`src/lib/backlinks/anchors.ts`) |
-| `gsc_history` | Day-by-day clicks/impressions/CTR/position for the site, one keyword, or one page, over any stored range (lifetime store only) |
+| `gsc_history` | Day-by-day clicks/impressions/CTR/position for the site, one keyword, or one page, over any stored range, plus the annotations inside it (lifetime store only) |
 | `top_pages` | Pages by clicks or impressions for a range, exclusions applied (lifetime store only) |
+
+Since 2026-09-25 the backlink tools hide spam-quarantined domains by default
+(`excludeQuarantined`, the app's rule), page with `cursor` instead of big
+limits, and mark rows whose source or target page is unknown. `keywords_by_city`
+checks each city against the client's service area and RankLens's resolved
+places, listing the rest as `unverified`. 47 more tools (work, issues,
+playbooks, annotations, rank tracker, marketplace and link plan, site data,
+fleet overview) are listed in [`docs/MCP-TOOLS.md`](../docs/MCP-TOOLS.md).
 
 Most tools take an optional `project` (name or substring). If the folder has only one project, it's used automatically.
 

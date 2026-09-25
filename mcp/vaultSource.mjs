@@ -30,8 +30,10 @@
  *
  * Most of the snapshot is dropped right after the split so a 180 MB payload
  * does not stay resident for the process's life — linkVendor, sourceLibrary,
- * domainMetricsResult, serpCheck and the run checkpoints are large and no tool
- * touches them.
+ * domainMetricsResult and the run checkpoints are large and no per-project
+ * tool touches them. (serpCheck is kept now: serp_snapshot and rank_history
+ * read it. The write tools read what they change fresh, through
+ * /__vault/tables, never from this cache.)
  *
  * But this map MUST agree with exportProjectData, because both produce the
  * same declared shape and the MCP server reads either one. It did not: the
@@ -65,6 +67,11 @@ const KEEP = {
   sitePage: "sitePages",
   linkVerdict: "linkVerdicts",
   intakeAnswer: "intakeAnswers",
+  serpCheck: "serpChecks",
+  domainPrimary: "domainPrimaries",
+  issue: "issues",
+  linkPlanItem: "linkPlanItems",
+  linkBudget: "linkBudgets",
 };
 
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
@@ -116,7 +123,7 @@ function splitByProject(snapshot) {
     // The version exportProjectData writes. Two producers of one shape
     // announcing different versions is how a consumer comes to trust the
     // wrong one.
-    out.set(p.id, { format: "ranklens-export", version: 7, source: "hosted-vault", project: p });
+    out.set(p.id, { format: "ranklens-export", version: 9, source: "hosted-vault", project: p });
   }
 
   for (const [table, key] of Object.entries(KEEP)) {
@@ -196,9 +203,13 @@ const getSnapshot = () => authedFetch("/__vault/snapshot", { headers: { "accept-
 async function fetchVault() {
   const res = await getSnapshot();
   if (res.status === 429) {
-    throw new Error(
-      "The hosted RankLens site is rate-limiting reads from this IP (HTTP 429) and still was after waiting out its Retry-After. " +
-        "Something else on this network is reading the vault heavily — another MCP process, or a script looping on /__vault/snapshot.",
+    const retryAfterS = Number(res.headers.get("retry-after")) || 60;
+    throw Object.assign(
+      new Error(
+        `Rate-limited by the hosted RankLens site (HTTP 429): retry after ${retryAfterS} s. It still was after waiting out one Retry-After, ` +
+          "so something else on this network is reading the vault heavily — another MCP process, or a script looping on /__vault/snapshot.",
+      ),
+      { retryAfterS },
     );
   }
   // 404 is the vault saying "nothing has ever been saved here", which is a

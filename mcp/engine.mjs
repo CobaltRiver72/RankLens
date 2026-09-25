@@ -292,6 +292,9 @@ export function reconcileBacklinks(data) {
       }
       if (row.ugc === true) acc.ugc = true;
       if (row.sponsored === true) acc.sponsored = true;
+      // Ahrefs' "Is spam" column, OR across tools — as reconcile.ts does. The
+      // app's quarantine reads it per domain (lib/backlinks/quarantine.ts).
+      if (row.isSpam === true) acc.isSpam = true;
       if (tool === "ahrefs") {
         acc.inAhrefs = true;
         acc.ahrefsLost = acc.ahrefsLost === true || row.lost === true;
@@ -460,6 +463,7 @@ export function reconcileBacklinks(data) {
       ugc: acc.ugc,
       sponsored: acc.sponsored,
       relDisagreement: acc.sawDofollow && acc.sawNofollow ? true : undefined,
+      isSpam: acc.isSpam === true,
       domainRating: acc.domainRating,
       urlRating: acc.urlRating,
       pageAscore: acc.pageAscore,

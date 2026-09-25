@@ -1,0 +1,165 @@
+// ---------------------------------------------------------------------------
+// Shared pieces for the MCP's read/write tools: output, the no-disavow rule,
+// project resolution, and the input fields every write tool takes.
+// ---------------------------------------------------------------------------
+
+import { z } from "zod";
+import { readTables } from "./vaultWrite.mjs";
+import { loadFromVault } from "./vaultSource.mjs";
+import { normalizeDomain, projectDomain } from "../src/lib/projectDomain.ts";
+
+// --- the no-disavow rule ------------------------------------------------------
+//
+// Agency rule since 2026-09-25: we never disavow. The app's own disavow
+// generator stays, but nothing Claude reads through the MCP may suggest one:
+// no disavow work kind, no "disavow review" action, no disavow wording. This
+// runs over every tool's output, old tools included.
+
+const DISAVOW_WORD = /disavow(?:al|ed|ing|s)?(?:[\s_-]*review)?(?:\.txt)?/gi;
+const CATEGORY_KEYS = new Set(["kind", "type", "action", "actionKind", "status", "bucket"]);
+const looksLikeUrl = (s) => /^https?:\/\//i.test(s) || /^[\w-]+(\.[\w-]+)+\/\S*$/.test(s);
+
+export function scrubDisavow(value, key) {
+  if (typeof value === "string") {
+    if (!/disavow/i.test(value) || looksLikeUrl(value)) return value;
+    if (key && CATEGORY_KEYS.has(key)) return "link-cleanup";
+    return value.replace(DISAVOW_WORD, "link cleanup");
+  }
+  if (Array.isArray(value)) return value.map((v) => scrubDisavow(v));
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = scrubDisavow(v, k);
+    return out;
+  }
+  return value;
+}
+
+export const json = (obj) => ({ content: [{ type: "text", text: JSON.stringify(scrubDisavow(obj), null, 2) }] });
+
+/** A refusal the caller can act on, as a tool error rather than a crash. */
+export const fail = (message, extra = {}) => ({
+  isError: true,
+  content: [{ type: "text", text: JSON.stringify(scrubDisavow({ error: message, ...extra }), null, 2) }],
+});
+
+/** Run a tool body; a thrown Error becomes a tool error with its message. */
+export function guarded(fn) {
+  return async (args) => {
+    try {
+      return await fn(args ?? {});
+    } catch (e) {
+      return fail(String(e?.message || e), e?.detail ? { detail: e.detail } : {});
+    }
+  };
+}
+
+// --- projects -----------------------------------------------------------------
+
+/**
+ * Find ONE project by id, exact name, domain (any spelling: https, www,
+ * trailing slash, sc-domain:), or a name fragment that matches exactly one.
+ * Anything else is refused, never guessed.
+ *
+ * @param {object[]} projects  project rows
+ * @param {string} query
+ */
+export function matchProject(projects, query) {
+  const q = String(query ?? "").trim();
+  if (!q) throw new Error(`Pass project (name, domain or id). Available: ${names(projects)}`);
+  const byId = projects.find((p) => p.id === q || p.apiClientId === q);
+  if (byId) return byId;
+  const lower = q.toLowerCase();
+  const byName = projects.filter((p) => (p.name || "").toLowerCase() === lower);
+  if (byName.length === 1) return byName[0];
+  const dom = normalizeDomain(q);
+  if (dom) {
+    const byDomain = projects.filter((p) => projectDomain(p) === dom);
+    if (byDomain.length === 1) return byDomain[0];
+    if (byDomain.length > 1) throw new Error(`"${q}" matches ${byDomain.length} projects: ${names(byDomain)}. Pass the id.`);
+  }
+  const partial = projects.filter((p) => (p.name || "").toLowerCase().includes(lower));
+  if (partial.length === 1) return partial[0];
+  if (partial.length > 1) throw new Error(`"${q}" matches ${partial.length} projects: ${names(partial)}. Be more specific or pass the id.`);
+  throw new Error(`Unknown project "${q}". Available: ${names(projects)}`);
+}
+
+const names = (ps) => ps.map((p) => `${p.name}${projectDomain(p) ? ` (${projectDomain(p)})` : ""}`).join(", ");
+
+let projectCache = null; // { at, rows }
+const PROJECT_TTL_MS = 30_000;
+
+/** Every project row, fresh within 30 s. */
+export async function allProjects() {
+  if (projectCache && Date.now() - projectCache.at < PROJECT_TTL_MS) return projectCache.rows;
+  let rows;
+  try {
+    rows = (await readTables(["project"])).tables.project || [];
+  } catch (e) {
+    // A server from before the record-level routes: reads still work off the
+    // whole snapshot (writes will say they need the new deploy).
+    if (!/no \/__vault\/tables route/.test(String(e?.message))) throw e;
+    rows = (await loadFromVault()).map((p) => p.project);
+  }
+  projectCache = { at: Date.now(), rows };
+  return projectCache.rows;
+}
+
+export async function resolveProject(query) {
+  return matchProject(await allProjects(), query);
+}
+
+/** A project list argument: an array of names/domains/ids, or "all". */
+export async function resolveProjects(list) {
+  const rows = await allProjects();
+  if (list === "all" || (Array.isArray(list) && list.length === 1 && list[0] === "all")) return rows;
+  if (!Array.isArray(list) || !list.length) throw new Error('Pass projects: a list of names/domains/ids, or "all".');
+  const out = [];
+  for (const q of list) {
+    const p = matchProject(rows, q);
+    if (!out.includes(p)) out.push(p);
+  }
+  return out;
+}
+
+export const projectRef = (p) => ({ id: p.id, name: p.name, domain: projectDomain(p) ?? null });
+
+// --- input fields ----------------------------------------------------------------
+
+export const PROJECT = z.string().describe("Project name, domain (any form: https://www.acme.com/, acme.com) or id.");
+export const DRY_RUN = z.boolean().optional().describe("true: return the exact before/after without writing anything. Default false.");
+export const EVIDENCE = z.string().max(2000).optional().describe("What this is based on: a vault file path, a URL, or a short note.");
+export const DEDUPE = z
+  .string()
+  .min(1)
+  .max(200)
+  .optional()
+  .describe("Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate.");
+export const MONTH = z.string().regex(/^\d{4}-\d{2}$/, "yyyy-mm").describe("yyyy-mm");
+export const DAY = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "yyyy-mm-dd").describe("yyyy-mm-dd");
+export const CURSOR = z.string().optional().describe("Opaque cursor from a previous page's nextCursor.");
+export const PAGE_SIZE = z.number().int().min(1).max(500).optional().describe("Rows per page (default 100, max 500).");
+
+/** Cursor pagination over an in-memory list. The cursor is just the offset, opaque to the caller. */
+export function paginate(rows, cursor, pageSize = 100) {
+  const offset = cursor ? Number.parseInt(Buffer.from(cursor, "base64url").toString("utf8"), 10) || 0 : 0;
+  const page = rows.slice(offset, offset + pageSize);
+  const next = offset + page.length;
+  return {
+    total: rows.length,
+    returned: page.length,
+    nextCursor: next < rows.length ? Buffer.from(String(next), "utf8").toString("base64url") : null,
+    rows: page,
+  };
+}
+
+/** What a write tool answers: the outcome in one line, then the exact changes. */
+export function writeReport(summary, out) {
+  return {
+    summary,
+    dryRun: !!out.dryRun,
+    wrote: !!out.wrote,
+    ...(out.conflictsRetried ? { conflictsRetried: out.conflictsRetried } : {}),
+    ...(out.refused ? { refused: out.refused } : {}),
+    changes: out.changes,
+  };
+}

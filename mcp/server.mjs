@@ -1,14 +1,27 @@
 #!/usr/bin/env node
-// RankLens MCP server — exposes a project's exported GSC data (read-only) to any
-// MCP client. Point it at the folder where you saved RankLens "Export for MCP" files.
-import { readdirSync, readFileSync } from "node:fs";
+// RankLens MCP server — reads a project's data from the hosted RankLens (or
+// exported files), and, against the hosted vault, WRITES the records Claude
+// manages: work items, issues, the Game Plan, playbooks, annotations, tracked
+// keywords, vendor status and the link plan. Writes go through mcp/vaultWrite.mjs,
+// one record at a time, never a whole-vault upload (docs/ROADMAP-2026-09-25-seo-suite.md).
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { computeOpp, scoreMatch, makeExcluder, reconcileBacklinks, BUCKET_LABEL } from "./engine.mjs";
 import { loadFromVault, vaultConfigured, invalidateVaultCache, vaultCacheAge } from "./vaultSource.mjs";
 import { gscStoreAvailable, gscClients, resolveGscClient, gsc, makeEnricher, excluderFor, excludedQueriesFor } from "./gscSource.mjs";
+import { CURSOR, PAGE_SIZE, json, matchProject, paginate, resolveProject as resolveProjectRow } from "./toolkit.mjs";
+import { anchorClassifier, linksWithQuarantine } from "./anchors.mjs";
+import { readTables } from "./vaultWrite.mjs";
+import { annotationsInRange, registerAnnotationTools } from "./tools/annotations.mjs";
+import { registerWorkTools } from "./tools/work.mjs";
+import { registerIssueTools } from "./tools/issues.mjs";
+import { registerRankTools } from "./tools/rank.mjs";
+import { registerMarketplaceTools } from "./tools/marketplace.mjs";
+import { registerSiteTools } from "./tools/site.mjs";
 
 const DATA_DIR = process.argv[2] || process.env.RANKLENS_DATA_DIR;
 if (!DATA_DIR && !vaultConfigured()) {
@@ -66,13 +79,12 @@ async function resolveProject(name) {
     const names = projects.map((p) => p.project.name).join(", ");
     throw new Error(`Multiple projects found — pass project. Available: ${names}`);
   }
-  const n = name.toLowerCase();
-  const hit =
-    projects.find((p) => p.project.name.toLowerCase() === n) ||
-    projects.find((p) => p.project.name.toLowerCase().includes(n)) ||
-    projects.find((p) => p.project.id === name);
-  if (!hit) throw new Error(`Project "${name}" not found. Available: ${projects.map((p) => p.project.name).join(", ")}`);
-  return hit;
+  // Name, domain (any spelling) or id; ambiguous or unknown is refused, never guessed.
+  const row = matchProject(
+    projects.map((p) => p.project),
+    name,
+  );
+  return projects.find((p) => p.project.id === row.id);
 }
 
 const sortKey = (s) => (s.rangeEnd ? Date.parse(s.rangeEnd) : s.importedAt || 0);
@@ -81,7 +93,6 @@ function latestSnapshotId(p) {
   return snaps[0]?.id ?? null;
 }
 const rowsFor = (rows, snapId) => rows.filter((r) => r.snapshotId === snapId);
-const json = (obj) => ({ content: [{ type: "text", text: JSON.stringify(obj, null, 2) }] });
 
 const server = new McpServer({ name: "ranklens", version: "0.2.0" });
 
@@ -96,9 +107,19 @@ const RANGE = {
   end: z.string().optional().describe("YYYY-MM-DD. Default: the last day with data."),
 };
 
-/** The client to ask the store about, or null to use the snapshot path. */
+/**
+ * The client to ask the store about, or null to use the snapshot path.
+ * A named project is resolved like every other tool (name, domain or id) and
+ * then matched to its store client by project id, so "acme.com" works here too.
+ */
 async function liveClient(project) {
-  return (await gscStoreAvailable()) ? resolveGscClient(project) : null;
+  if (!(await gscStoreAvailable())) return null;
+  if (!project) return resolveGscClient(project);
+  const row = await resolveProjectRow(project);
+  const c = (await gscClients()).find((x) => x.projectId === row.id);
+  if (!c) throw new Error(`${row.name} is not registered with the Search Console store yet (open it once in RankLens so the browser pushes it).`);
+  if (!c.gscProperty) throw new Error(`${row.name} has no Search Console property set in RankLens.`);
+  return c;
 }
 
 /** Every keyword for the range, classified, with excluded-only keywords removed. */
@@ -316,17 +337,19 @@ server.registerTool(
   "keywords_by_city",
   {
     title: "Keywords by city",
-    description: "Local keywords grouped by detected city (geo). Pass city to filter to one.",
-    inputSchema: { project: z.string().optional(), city: z.string().optional(), ...RANGE },
+    description:
+      "Local keywords grouped by detected city (geo). Each city is checked against a real place list — the client's service-area cities and the places RankLens has resolved (Wikidata) — and anything unconfirmed is listed separately under unverified instead of as a city. Pass city to filter to one.",
+    inputSchema: { project: z.string().optional(), city: z.string().optional(), includeUnverified: z.boolean().optional().describe("Mix unverified geos into cities."), ...RANGE },
   },
-  async ({ project, city, start, end }) => {
+  async ({ project, city, includeUnverified, start, end }) => {
     const c = await liveClient(project);
-    let rows, name, rangeInfo = {};
+    let rows, name, rangeInfo = {}, serviceCities = [];
     if (c) {
       const live = await liveQueries(c, start, end);
       rows = live.rows.filter((r) => r.geo);
       name = c.name;
       rangeInfo = rangeOf(live.res);
+      serviceCities = c.rules?.cities ?? [];
     } else {
       const p = await resolveProject(project);
       const ex = makeExcluder(p.project);
@@ -334,20 +357,45 @@ server.registerTool(
       const excludedQ = excludedQueries(p, snapId, ex);
       rows = rowsFor(p.queryRows, snapId).filter((r) => r.geo && !excludedQ.has(r.query));
       name = p.project.name;
+      serviceCities = p.project.cities ?? [];
     }
+    // The real place list: this client's service area plus every place resolved in RankLens.
+    const places = new Set(serviceCities.map((x) => x.trim().toLowerCase()));
+    const resolved = new Set();
+    if (vaultConfigured()) {
+      const { tables } = await readTables(["placeRef"]).catch(() => ({ tables: {} }));
+      for (const pl of tables.placeRef || []) if (pl.name) resolved.add(pl.name.trim().toLowerCase());
+    }
+    const verdict = (geo) => {
+      if (geo === "near me") return "near-me";
+      if (/^\d{5}$/.test(geo)) return "zip";
+      const cityPart = geo.split(",")[0].trim();
+      if (places.has(cityPart)) return "service-area city";
+      if (resolved.has(cityPart)) return "known place";
+      return "unverified";
+    };
     if (city) {
-      const c = city.toLowerCase();
-      const kws = rows.filter((r) => r.geo.toLowerCase().includes(c)).map(fmtQuery);
+      const cc = city.toLowerCase();
+      const kws = rows.filter((r) => r.geo.toLowerCase().includes(cc)).map(fmtQuery);
       return json({ project: name, ...rangeInfo, city, keywords: kws });
     }
     const byCity = {};
     for (const r of rows) {
-      const g = (byCity[r.geo] ??= { geo: r.geo, keywords: 0, clicks: 0, impressions: 0 });
+      const g = (byCity[r.geo] ??= { geo: r.geo, place: verdict(r.geo), keywords: 0, clicks: 0, impressions: 0, examples: [] });
       g.keywords++;
       g.clicks += r.clicks;
       g.impressions += r.impressions;
+      if (g.examples.length < 3) g.examples.push(r.query);
     }
-    return json({ project: name, ...rangeInfo, cities: Object.values(byCity).sort((a, b) => b.clicks - a.clicks) });
+    const all = Object.values(byCity).sort((a, b) => b.clicks - a.clicks);
+    const ok = (g) => includeUnverified || g.place !== "unverified";
+    return json({
+      project: name,
+      ...rangeInfo,
+      placeList: { serviceAreaCities: places.size, resolvedPlaces: resolved.size },
+      cities: all.filter(ok),
+      unverified: includeUnverified ? [] : all.filter((g) => g.place === "unverified"),
+    });
   },
 );
 
@@ -358,6 +406,7 @@ server.registerTool(
     const p = await resolveProject(project);
     return json(
       (p.gamePlan ?? []).map((g) => ({
+        id: g.id,
         kind: g.kind,
         value: g.value,
         targetPage: g.targetPage ?? null,
@@ -465,9 +514,17 @@ function fmtQuery(r) {
 // Recomputed on every call (like the other tools) so a re-export refreshes
 // results without a restart — a reconcile over one project is cheap.
 function fmtLink(e) {
+  // A link row from Search Console's "Latest links" names the linking page but
+  // never the page it links to; one built from "Top linking sites" knows only
+  // the domain. Say so in the row rather than leave a bare domain or a null
+  // looking like data.
+  const src = e.displayUrl || e.sourceUrlKey || "";
+  const sourceUrlUnknown = !src || !/[/?]/.test(src.replace(/^https?:\/\//i, "").replace(/\/$/, ""));
   return {
-    sourceUrl: e.displayUrl,
+    sourceUrl: sourceUrlUnknown ? null : src,
+    ...(sourceUrlUnknown ? { sourceUrlUnknown: true, sourceUrlNote: "Only the linking domain is known (Search Console top linking sites)." } : {}),
     targetUrl: e.targetUrlKey ?? null,
+    ...(e.targetUrlKey ? {} : { targetUrlUnknown: true }),
     domain: e.sourceDomainKey,
     anchor: e.anchor ?? null,
     bucket: e.bucket,
@@ -487,6 +544,7 @@ function fmtLink(e) {
     firstSeen: e.firstSeen ?? null,
     lastSeen: e.lastSeen ?? null,
     reasons: e.reasons,
+    ...(e.quarantined ? { quarantined: true, quarantineReason: e.quarantineReason } : {}),
   };
 }
 
@@ -494,24 +552,42 @@ function fmtLink(e) {
 const GSC_SAMPLING_NOTE =
   "GSC link exports are samples (tables cap at 1,000 rows; link exports at 100,000). 'Not in GSC export' means absent from the sample, NOT that Google ignores the link. 'Not indexed' only appears for verified page-index checks.";
 
+/** Reconciled links with the app's quarantine marked; the file-export setup has no flags to read and marks by Ahrefs/verdicts only. */
+async function quarantinedLinks(p) {
+  try {
+    return await linksWithQuarantine(p);
+  } catch {
+    const r = reconcileBacklinks(p);
+    return { ...r, links: r.links.map((l) => ({ ...l, quarantined: false, quarantineReason: null })) };
+  }
+}
+
+const BACKLINK_PAGE = {
+  cursor: CURSOR,
+  pageSize: PAGE_SIZE,
+  limit: z.number().int().min(1).max(500).optional().describe("Same as pageSize (kept for older callers)."),
+  excludeQuarantined: z.boolean().optional().describe("Hide links from domains the app quarantines as spam (default true)."),
+};
+
 server.registerTool(
   "list_backlinks",
   {
     title: "List backlinks",
     description:
-      "Reconciled backlinks for a project, recomputed from the exported raw rows (GSC × Ahrefs × Semrush). Optional filters: bucket (confirmed | gsc-only | crawler-unverified | crawler-indexed | crawler-not-indexed), tool (gsc | ahrefs | semrush = present in that tool), rel (dofollow | nofollow | ugc | sponsored).",
+      "Reconciled backlinks for a project (GSC × Ahrefs × Semrush × Mangools), spam-quarantined domains hidden by default, paged with cursor. Optional filters: bucket (confirmed | gsc-only | crawler-unverified | crawler-indexed | crawler-not-indexed), tool (gsc | ahrefs | semrush = present in that tool), rel (dofollow | nofollow | ugc | sponsored), target (page URL substring).",
     inputSchema: {
       project: z.string().optional(),
       bucket: z.enum(["confirmed", "gsc-only", "crawler-unverified", "crawler-indexed", "crawler-not-indexed"]).optional(),
       tool: z.enum(["gsc", "ahrefs", "semrush"]).optional(),
       rel: z.enum(["dofollow", "nofollow", "ugc", "sponsored"]).optional(),
-      limit: z.number().int().min(1).max(5000).optional(),
+      target: z.string().optional(),
+      ...BACKLINK_PAGE,
     },
   },
-  async ({ project, bucket, tool, rel, limit = 200 }) => {
+  async ({ project, bucket, tool, rel, target, cursor, pageSize, limit, excludeQuarantined = true }) => {
     const p = await resolveProject(project);
-    const { links, hasData, gscTruncated } = reconcileBacklinks(p);
-    let out = links;
+    const { links, hasData, gscTruncated } = await quarantinedLinks(p);
+    let out = excludeQuarantined ? links.filter((e) => !e.quarantined) : links;
     if (bucket) out = out.filter((e) => e.bucket === bucket);
     if (tool === "gsc") out = out.filter((e) => e.gsc !== "none");
     else if (tool === "ahrefs") out = out.filter((e) => e.inAhrefs);
@@ -520,17 +596,22 @@ server.registerTool(
     else if (rel === "nofollow") out = out.filter((e) => e.nofollow);
     else if (rel === "ugc") out = out.filter((e) => e.ugc);
     else if (rel === "sponsored") out = out.filter((e) => e.sponsored);
+    if (target) out = out.filter((e) => (e.targetUrlKey ?? "").toLowerCase().includes(target.toLowerCase()));
     // Most-confirmed first (confirmed → gsc-only → …), then higher DR.
     const rank = { confirmed: 0, "gsc-only": 1, "crawler-indexed": 2, "crawler-unverified": 3, "crawler-not-indexed": 4 };
     out = [...out].sort((a, b) => rank[a.bucket] - rank[b.bucket] || (b.domainRating ?? -1) - (a.domainRating ?? -1));
+    const page = paginate(out, cursor, pageSize ?? limit ?? 100);
     return json({
       project: p.project.name,
       hasBacklinkData: hasData,
       gscTruncated,
-      total: links.length,
-      matched: out.length,
-      filters: { bucket: bucket ?? null, tool: tool ?? null, rel: rel ?? null },
-      links: out.slice(0, limit).map(fmtLink),
+      totalLinks: links.length,
+      quarantinedHidden: excludeQuarantined ? links.filter((e) => e.quarantined).length : 0,
+      filters: { bucket: bucket ?? null, tool: tool ?? null, rel: rel ?? null, target: target ?? null },
+      matched: page.total,
+      returned: page.returned,
+      nextCursor: page.nextCursor,
+      links: page.rows.map(fmtLink),
       note: GSC_SAMPLING_NOTE,
     });
   },
@@ -541,18 +622,19 @@ server.registerTool(
   {
     title: "Backlink gaps (force-index candidates)",
     description:
-      "Links that crawlers found but Google likely can't see yet: bucket crawler-not-indexed (linking page verified not indexed) plus dofollow crawler-unverified (not in the GSC export, index status unknown). These are the force-index / follow-up candidates. Absence from GSC is not proof Google ignores a link — verify unverified ones before acting.",
-    inputSchema: { project: z.string().optional(), limit: z.number().int().min(1).max(5000).optional() },
+      "Links that crawlers found but Google likely can't see yet: bucket crawler-not-indexed (linking page verified not indexed) plus dofollow crawler-unverified (not in the GSC export, index status unknown). These are the force-index / follow-up candidates. Spam-quarantined domains hidden by default. Paged with cursor. Absence from GSC is not proof Google ignores a link — verify unverified ones before acting.",
+    inputSchema: { project: z.string().optional(), ...BACKLINK_PAGE },
   },
-  async ({ project, limit = 200 }) => {
+  async ({ project, cursor, pageSize, limit, excludeQuarantined = true }) => {
     const p = await resolveProject(project);
-    const { links, hasData, gscTruncated } = reconcileBacklinks(p);
+    const { links, hasData, gscTruncated } = await quarantinedLinks(p);
     const gaps = links.filter(
-      (e) => e.bucket === "crawler-not-indexed" || (e.bucket === "crawler-unverified" && !e.nofollow),
+      (e) => (!excludeQuarantined || !e.quarantined) && (e.bucket === "crawler-not-indexed" || (e.bucket === "crawler-unverified" && !e.nofollow)),
     );
     // Not-indexed (verified gaps) first, then by DR desc.
     const rank = { "crawler-not-indexed": 0, "crawler-unverified": 1 };
     gaps.sort((a, b) => (rank[a.bucket] ?? 9) - (rank[b.bucket] ?? 9) || (b.domainRating ?? -1) - (a.domainRating ?? -1));
+    const page = paginate(gaps, cursor, pageSize ?? limit ?? 100);
     return json({
       project: p.project.name,
       hasBacklinkData: hasData,
@@ -560,7 +642,9 @@ server.registerTool(
       count: gaps.length,
       notIndexed: gaps.filter((e) => e.bucket === "crawler-not-indexed").length,
       unverifiedDofollow: gaps.filter((e) => e.bucket === "crawler-unverified").length,
-      links: gaps.slice(0, limit).map(fmtLink),
+      returned: page.returned,
+      nextCursor: page.nextCursor,
+      links: page.rows.map(fmtLink),
       note: GSC_SAMPLING_NOTE,
     });
   },
@@ -571,39 +655,21 @@ server.registerTool(
   {
     title: "Anchor text report",
     description:
-      "What the backlinks pointing at a client say. Returns the anchor profile (share of links that are branded / naked URL / exact match / partial match / generic / empty-image / other), the top anchors with referring domains, links, dofollow share, best DR, target pages and which tools found them, and each target page's anchor mix with its exact-match share (for spotting over-optimised pages). Same classification as RankLens → Backlinks → Anchors: exact/partial use the client's non-branded Search Console keywords plus service terms. Optional: target (page URL substring), type (one anchor type), limit.",
+      "What the backlinks pointing at a client say. Returns the anchor profile (share of links that are branded / naked URL / exact match / partial match / generic / empty-image / other), the top anchors with referring domains, links, dofollow share, best DR, target pages and which tools found them, and each target page's anchor mix with its exact-match share (for spotting over-optimised pages). Same classification as RankLens → Backlinks → Anchors: exact/partial use the client's non-branded Search Console keywords plus service terms. Spam-quarantined domains are excluded by default, as in the app. Optional: target (page URL substring), type (one anchor type), limit.",
     inputSchema: {
       project: z.string().optional(),
       target: z.string().optional(),
       type: z.enum(["branded", "naked", "exact", "partial", "generic", "empty", "other"]).optional(),
       limit: z.number().int().min(1).max(5000).optional(),
+      excludeQuarantined: z.boolean().optional().describe("Default true: leave out links from quarantined (spam) domains."),
     },
   },
-  async ({ project, target, type, limit = 50 }) => {
+  async ({ project, target, type, limit = 50, excludeQuarantined = true }) => {
     const p = await resolveProject(project);
-    const { links, hasData } = reconcileBacklinks(p);
-    // The app's own classifier and brand matcher, loaded directly (type-only imports).
-    const A = await import("../src/lib/backlinks/anchors.ts");
-    const { makeBrandMatcher, deriveBrandTerms } = await import("../src/lib/engine/enrich.ts");
+    const [{ links: all, hasData }, cls] = await Promise.all([quarantinedLinks(p), anchorClassifier(p)]);
+    const { A, classify, brandTerms, keywordFrom, keywords } = cls;
     const pr = p.project;
-    const brandTerms = pr.brandTerms?.length ? pr.brandTerms : deriveBrandTerms(pr.name, pr.client);
-    const isBranded = makeBrandMatcher(brandTerms);
-
-    // Keywords: every stored day from the lifetime store when it has this
-    // client, else the newest snapshot's keyword rows.
-    let queries = [];
-    let keywordFrom = "none";
-    const c = (await gscStoreAvailable()) ? await resolveGscClient(pr.name).catch(() => null) : null;
-    if (c?.stored?.firstDay) {
-      queries = (await gsc.queries(c, c.stored.firstDay, c.stored.lastDay, { limit: 50000 })).rows;
-      keywordFrom = `lifetime store ${c.stored.firstDay} → ${c.stored.lastDay}`;
-    } else if (p.snapshots?.length) {
-      const snapId = latestSnapshotId(p);
-      queries = rowsFor(p.queryRows, snapId);
-      keywordFrom = "newest snapshot";
-    }
-    const keywords = A.keywordsForAnchors(queries, isBranded, pr.serviceTerms ?? []);
-    const classify = A.makeAnchorClassifier({ isBranded, keywords });
+    const links = excludeQuarantined ? all.filter((l) => !l.quarantined) : all;
 
     const t = target?.toLowerCase();
     const scoped = (t ? links.filter((l) => (l.targetUrlKey ?? "").toLowerCase().includes(t)) : links).map((l) => ({
@@ -618,6 +684,9 @@ server.registerTool(
       project: pr.name,
       hasBacklinkData: hasData,
       scope: t ? `links to pages containing "${target}"` : "all links",
+      quarantine: excludeQuarantined
+        ? { excluded: true, linksHidden: all.length - links.length, domainsHidden: new Set(all.filter((l) => l.quarantined).map((l) => l.sourceDomainKey)).size }
+        : { excluded: false },
       totals: { links: profile.links, referringDomains: profile.domains, distinctAnchors: profile.anchors },
       profile: Object.fromEntries(
         A.ANCHOR_TYPES.map(({ type: ty, label }) => [
@@ -648,7 +717,6 @@ server.registerTool(
         exactMatchPct: pct(r.exactShare, 1),
         topAnchors: r.topAnchors.slice(0, 3),
       })),
-      note: "Spam is NOT excluded here (the app's quarantine flags are not read by the MCP); the app's Anchors tab hides quarantined domains by default.",
     });
   },
 );
@@ -662,21 +730,25 @@ server.registerTool(
     inputSchema: {
       project: z.string().optional(),
       bucket: z.enum(["confirmed", "gsc-only", "crawler-unverified", "crawler-indexed", "crawler-not-indexed"]).optional(),
-      limit: z.number().int().min(1).max(5000).optional(),
+      ...BACKLINK_PAGE,
     },
   },
-  async ({ project, bucket, limit = 200 }) => {
+  async ({ project, bucket, cursor, pageSize, limit, excludeQuarantined = true }) => {
     const p = await resolveProject(project);
-    const { domains, hasData, gscTruncated } = reconcileBacklinks(p);
+    const { domains, hasData, gscTruncated, reasonByDomain } = await quarantinedLinks(p);
     let out = bucket ? domains.filter((d) => d.bucket === bucket) : domains;
+    if (excludeQuarantined && reasonByDomain) out = out.filter((d) => !reasonByDomain.has(d.domainKey));
     out = [...out].sort((a, b) => (b.bestDomainRating ?? -1) - (a.bestDomainRating ?? -1) || b.linkCount - a.linkCount);
+    const page = paginate(out, cursor, pageSize ?? limit ?? 100);
     return json({
       project: p.project.name,
       hasBacklinkData: hasData,
       gscTruncated,
       total: domains.length,
-      matched: out.length,
-      domains: out.slice(0, limit).map((d) => ({
+      matched: page.total,
+      returned: page.returned,
+      nextCursor: page.nextCursor,
+      domains: page.rows.map((d) => ({
         domain: d.regDomain || d.domainKey,
         domainKey: d.domainKey,
         bucket: d.bucket,
@@ -697,6 +769,7 @@ server.registerTool(
         bestAscore: d.bestAscore ?? null,
         firstSeen: d.firstSeen ?? null,
         lastSeen: d.lastSeen ?? null,
+        ...(reasonByDomain?.has(d.domainKey) ? { quarantined: true, quarantineReason: reasonByDomain.get(d.domainKey) } : {}),
       })),
       note: GSC_SAMPLING_NOTE,
     });
@@ -729,6 +802,7 @@ server.registerTool(
       total: items.length,
       note: KIND_AREA_NOTE,
       items: items.slice(0, limit).map((i) => ({
+        id: i.id,
         doneOn: i.doneOn,
         area: i.area,
         kind: i.kind,
@@ -755,6 +829,7 @@ server.registerTool(
     for (const i of open) {
       const m = i.plannedFor || "unscheduled";
       (byMonth[m] ??= []).push({
+        id: i.id,
         area: i.area,
         kind: i.kind,
         title: i.title,
@@ -827,14 +902,17 @@ server.registerTool(
   {
     title: "Search Console history",
     description:
-      "Day-by-day clicks, impressions, CTR and position for a whole site, one exact keyword, or one exact page URL, over any range in the stored history (which reaches past Google's 16 months). Needs the lifetime store on the hosted server.",
+      "Day-by-day clicks, impressions, CTR and position for a whole site, one exact keyword, or one exact page URL, over any range in the stored history (which reaches past Google's 16 months), plus the client's annotations (launches, redirects, algorithm updates…) inside the range. Needs the lifetime store on the hosted server.",
     inputSchema: { project: z.string().optional(), query: z.string().optional(), page: z.string().optional(), ...RANGE },
   },
   async ({ project, query, page, start, end }) => {
     const c = await liveClient(project);
     if (!c) return json({ error: "The lifetime GSC store is not available on this RankLens server yet." });
     const res = await gsc.series(c, start, end, { query: query?.toLowerCase(), page });
-    return json({ project: c.name, ...rangeOf(res), subject: query ? { query } : page ? { page } : "whole site", days: res.rows });
+    // What happened in the range (launches, redirects, algorithm updates…), so
+    // a drop can be lined up against its cause without a second call.
+    const annotations = vaultConfigured() ? await annotationsInRange(c.projectId, res.range.start, res.range.end).catch(() => []) : [];
+    return json({ project: c.name, ...rangeOf(res), subject: query ? { query } : page ? { page } : "whole site", annotations, days: res.rows });
   },
 );
 
@@ -859,23 +937,49 @@ server.registerTool(
   "refresh_data",
   {
     title: "Refresh data",
-    description: "Drop the cached copy of the hosted vault so the next call refetches. No effect on file-based setups.",
+    description:
+      "Drop the cached copy of the hosted vault and fetch it again now. If the host is rate-limiting, says so with how long to wait instead of failing on the next call. No effect on file-based setups.",
   },
   async () => {
     const age = vaultCacheAge();
     invalidateVaultCache();
-    return json({
-      source: vaultConfigured() ? "hosted-vault" : "files",
-      previousCacheAgeMs: age,
-      refreshed: vaultConfigured(),
-    });
+    if (!vaultConfigured()) return json({ source: "files", refreshed: false });
+    try {
+      const projects = await loadFromVault();
+      return json({ source: "hosted-vault", previousCacheAgeMs: age, refreshed: true, projects: projects.length });
+    } catch (e) {
+      if (e?.retryAfterS) {
+        return json({ source: "hosted-vault", refreshed: false, rateLimited: true, retryAfterS: e.retryAfterS, message: `Rate-limited by the host: retry after ${e.retryAfterS} s. The cache was cleared, so the next call after that fetches fresh data.` });
+      }
+      throw e;
+    }
   },
 );
 
-const transport = new StdioServerTransport();
-await server.connect(transport);
-console.error(
-  vaultConfigured()
-    ? `RankLens MCP server running. Live source: ${process.env.RANKLENS_URL}`
-    : `RankLens MCP server running. Data dir: ${DATA_DIR}`,
-);
+registerWorkTools(server);
+registerIssueTools(server);
+registerAnnotationTools(server);
+registerRankTools(server);
+registerMarketplaceTools(server);
+registerSiteTools(server);
+
+export { server };
+
+// Run on stdio when started as a program; stay quiet when imported (tests
+// connect their own transport).
+const isMain = (() => {
+  try {
+    return realpathSync(process.argv[1] ?? "") === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+if (isMain) {
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+  console.error(
+    vaultConfigured()
+      ? `RankLens MCP server running. Live source: ${process.env.RANKLENS_URL}`
+      : `RankLens MCP server running. Data dir: ${DATA_DIR}`,
+  );
+}

@@ -12,6 +12,8 @@ _Last updated: 2026-06-18._
 >
 > **2026-09-24 — security & bug audit.** ~190 fixes across the server, vault sync, companion and every view, with new contracts (vault tombstones, job abort, 429 shape, db v22/v23). Read [`AUDIT-2026-09-24.md`](AUDIT-2026-09-24.md) before touching sync, the companion or the server.
 
+> **2026-09-25 — MCP read + write.** Claude can now write work items, issues, playbooks, annotations, tracked keywords, vendor status and the link plan, one record at a time through `/__vault/patch`. Read [`HANDOFF-2026-09-25-mcp-read-write.md`](HANDOFF-2026-09-25-mcp-read-write.md) before touching the vault routes, `db.ts` or `mcp/`.
+>
 > **2026-09-25 — roadmap.** What to build next for 60 sites a month, in order, starting with MCP read + write: [`ROADMAP-2026-09-25-seo-suite.md`](ROADMAP-2026-09-25-seo-suite.md). The LinkMap integration plan is on hold: [`PLAN-2026-09-25-linkmap-integration.md`](PLAN-2026-09-25-linkmap-integration.md).
 
 ## What it is

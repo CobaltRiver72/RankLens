@@ -85,7 +85,16 @@ export const gsc = {
   series: (client, start, end, o = {}) => api("series", { client: client.clientId, start, end, ...o }),
   devices: (client, start, end) => api("devices", { client: client.clientId, start, end }),
   countries: (client, start, end) => api("countries", { client: client.clientId, start, end }),
+  queryUrls: (client, start, end, query) => api("query-urls", { client: client.clientId, start, end, query }),
+  fleet: (start, end) => api("fleet", { start, end }),
 };
+
+/** The GSC-store client for a project row (matched by project id), or null when it has no property/store. */
+export async function gscClientForProject(projectId) {
+  if (!(await gscStoreAvailable())) return null;
+  const c = (await gscClients()).find((x) => x.projectId === projectId);
+  return c?.gscProperty ? c : null;
+}
 
 // --- classification, with the app's own code --------------------------------
 

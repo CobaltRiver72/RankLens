@@ -7,7 +7,7 @@
 
 | # | What | Status |
 |---|---|---|
-| **1** | **MCP read + write**: Claude runs every client through RankLens (§2) | **In progress** (chosen by the user 2026-09-25) |
+| **1** | **MCP read + write**: Claude runs every client through RankLens (§2) | **Built 2026-09-25** — see [`HANDOFF-2026-09-25-mcp-read-write.md`](HANDOFF-2026-09-25-mcp-read-write.md) and [`MCP-TOOLS.md`](MCP-TOOLS.md) |
 | 2 | All sites into the lifetime GSC store; backup and compaction fixes (§3.1) | Next |
 | 3 | Portfolio screen: every client on one page (§3.2) | After 2 |
 | 4 | Automatic alerts (§3.3) | |

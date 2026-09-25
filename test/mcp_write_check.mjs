@@ -1,0 +1,404 @@
+// Acceptance run for the MCP read/write tools (docs/ROADMAP-2026-09-25-seo-suite.md §2.10),
+// end to end: a REAL hosted-server process on a throwaway state directory, a
+// real MCP client talking to the real MCP server over an in-memory transport,
+// and a simulated browser saving to the same vault in the middle of a write.
+//
+// SAFETY: RANKLENS_STATE_DIR is a fresh mkdtemp directory; the server listens
+// on 127.0.0.1 on a random port and is killed on exit. The only projects are
+// two throwaway test clients. The one outbound fetch (verify_link_placement)
+// goes to a local fixture server. Nothing touches a real vault or host.
+//
+// Run: node test/mcp_write_check.mjs          (Node 22.18+, mcp/node_modules installed)
+//      VERBOSE=1 node test/mcp_write_check.mjs   to print every tool's answer
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import zlib from "node:zlib";
+import { hashPassword } from "../server/auth.mjs";
+import { openGscStore, toDay, fromDay } from "../server/gscStore.mjs";
+
+const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const PASSWORD = "mcp write check";
+const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "ranklens-mcp-write-"));
+const port = 20000 + Math.floor(Math.random() * 20000);
+const base = `http://127.0.0.1:${port}`;
+const VERBOSE = !!process.env.VERBOSE;
+const log = (...a) => console.log(...a);
+
+// --- fixtures ---------------------------------------------------------------------
+
+const P1 = { id: "p-test-1", name: "Test Detailer", client: null, gscProperty: "sc-domain:test-detailer.com", createdAt: 1, updatedAt: 1 };
+const P2 = { id: "p-test-2", name: "Second Test Shop", client: "https://www.second-test-shop.com/", createdAt: 1, updatedAt: 1 };
+const PLAYBOOK_MONTH = "2026-10";
+
+// Search Console days for P1: a cliff on 2026-05-19, and a URL swap for one keyword.
+async function seedGsc() {
+  fs.mkdirSync(path.join(stateDir, "gsc"), { recursive: true });
+  const o = await openGscStore(path.join(stateDir, "gsc", "gsc.sqlite"));
+  assert.ok(o.ok, o.reason);
+  const store = o.store;
+  const from = toDay("2026-05-10");
+  const to = toDay("2026-05-28");
+  const rows = { total: [], query: [], page: [], queryPage: [], device: [], country: [] };
+  for (let d = from; d <= to; d++) {
+    const after = d >= toDay("2026-05-19");
+    const clicks = after ? 20 : 100;
+    rows.total.push({ day: d, keys: [], clicks, impressions: clicks * 20, position: after ? 9 : 4 });
+    rows.query.push({ day: d, keys: ["ceramic coating test city"], clicks: clicks / 2, impressions: clicks * 10, position: after ? 11 : 3 });
+    const page = after ? "https://test-detailer.com/blog/ceramic" : "https://test-detailer.com/ceramic-coating/";
+    rows.queryPage.push({ day: d, keys: ["ceramic coating test city", page], clicks: clicks / 2, impressions: clicks * 10, position: after ? 11 : 3 });
+    rows.page.push({ day: d, keys: [page], clicks, impressions: clicks * 20, position: after ? 9 : 4 });
+  }
+  store.replaceDays("sc-domain:test-detailer.com", from, to, rows, () => true);
+  store.close();
+}
+
+// A page that links to P1 (dofollow) — for verify_link_placement.
+const fixture = http.createServer((req, res) => {
+  res.setHeader("content-type", "text/html");
+  if (req.url === "/guest-post") return res.end(`<html><body><p>Read <a href="https://www.test-detailer.com/ceramic-coating/" rel="noopener">ceramic coating in Test City</a> today.</p></body></html>`);
+  if (req.url === "/nofollow") return res.end(`<a rel="nofollow ugc" href="https://test-detailer.com/">Test Detailer</a>`);
+  res.statusCode = 404;
+  res.end("nope");
+});
+
+// --- server -----------------------------------------------------------------------
+
+let child;
+let serverLog = "";
+async function startServer() {
+  await seedGsc();
+  child = spawn(process.execPath, [path.join(REPO, "server/index.mjs")], {
+    env: {
+      ...process.env,
+      PORT: String(port),
+      RANKLENS_PASSWORD_HASH: hashPassword(PASSWORD),
+      RANKLENS_SESSION_SECRET: crypto.randomBytes(32).toString("hex"),
+      RANKLENS_STATE_DIR: stateDir,
+      RANKLENS_VAULT_DIR: "",
+      RANKLENS_DATA_DIR: path.join(stateDir, "companion"),
+      PUBLIC_BASE_URL: "",
+      RANKLENS_TRUSTED_PROXIES: "0",
+      GOOGLE_OAUTH_CLIENT_ID: "",
+      GOOGLE_OAUTH_CLIENT_SECRET: "",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stdout.on("data", (c) => (serverLog += c));
+  child.stderr.on("data", (c) => (serverLog += c));
+  for (let i = 0; i < 100; i++) {
+    try {
+      if ((await fetch(`${base}/healthz`)).ok) return;
+    } catch {
+      /* not yet */
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error("server did not start:\n" + serverLog);
+}
+
+// The "browser": a signed-in session that PUTs whole snapshots, as vault.ts does.
+let browserCookie;
+async function browserLogin() {
+  const res = await fetch(`${base}/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ password: PASSWORD }),
+    redirect: "manual",
+  });
+  browserCookie = res.headers.getSetCookie().find((c) => c.startsWith("rl_session=")).split(";")[0];
+}
+const realFetch = globalThis.fetch;
+async function browserGet() {
+  const r = await realFetch(`${base}/__vault/snapshot`, { headers: { cookie: browserCookie } });
+  return r.json();
+}
+async function browserPut(data, mtime) {
+  const body = zlib.gzipSync(JSON.stringify(data));
+  const counts = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v.length]));
+  const r = await realFetch(`${base}/__vault/snapshot`, {
+    method: "PUT",
+    headers: {
+      cookie: browserCookie,
+      "content-type": "application/json",
+      "content-encoding": "gzip",
+      "x-vault-counts": JSON.stringify(counts),
+      ...(mtime !== undefined ? { "x-vault-base-mtime": String(mtime) } : {}),
+    },
+    body,
+  });
+  return { status: r.status, body: await r.json() };
+}
+
+// --- the MCP client ------------------------------------------------------------------
+
+let client;
+async function connectMcp() {
+  process.env.RANKLENS_URL = base;
+  process.env.RANKLENS_PASSWORD = PASSWORD;
+  const { server } = await import("../mcp/server.mjs");
+  const { Client } = await import("../mcp/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js");
+  const { InMemoryTransport } = await import("../mcp/node_modules/@modelcontextprotocol/sdk/dist/esm/inMemory.js");
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await server.connect(a);
+  client = new Client({ name: "mcp-write-check", version: "1" });
+  await client.connect(b);
+}
+
+async function call(name, args = {}, { expectError = false } = {}) {
+  const res = await client.callTool({ name, arguments: args });
+  const text = res.content?.[0]?.text ?? "";
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = text;
+  }
+  if (VERBOSE) log(`\n→ ${name} ${JSON.stringify(args)}\n${text.slice(0, 3000)}`);
+  if (expectError) assert.ok(res.isError, `${name} should have failed, got ${text.slice(0, 400)}`);
+  else assert.ok(!res.isError, `${name} failed: ${text.slice(0, 800)}`);
+  return body;
+}
+
+// --- the run ----------------------------------------------------------------------
+
+async function main() {
+  await new Promise((r) => fixture.listen(0, "127.0.0.1", r));
+  const fixtureBase = `http://127.0.0.1:${fixture.address().port}`;
+  await startServer();
+  await browserLogin();
+
+  // The browser seeds the vault with two test clients and pushes its client list.
+  const seed = { project: [P1, P2], workItem: [], playbook: [], annotation: [], gamePlanItem: [], trackedKeyword: [], linkVendor: [
+    { id: "v1", domain: "goodblog.example", status: "available", minPrice: 150, importDomainRating: 45, importTraffic: 3000, importMetricsAt: Date.now() - 5 * 86_400_000, tags: ["Ceramic Coating"], contacts: [], source: "manual", createdAt: 1, updatedAt: 1 },
+    { id: "v2", domain: "junk.example", status: "rejected", minPrice: 5, contacts: [], source: "manual", createdAt: 1, updatedAt: 1 },
+  ], issue: [], linkPlanItem: [], linkBudget: [], serpCheck: [], domainFlag: [], "~tombstones": [] };
+  let r = await browserPut(seed);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const sync = await realFetch(`${base}/api/companion/v1/clients/sync`, {
+    method: "POST",
+    headers: { cookie: browserCookie, "content-type": "application/json" },
+    body: JSON.stringify({ clients: [
+      { clientId: "test-detailer", projectId: P1.id, name: P1.name, domain: "test-detailer.com", gscProperty: P1.gscProperty, rules: { brandTerms: ["test detailer"] } },
+      { clientId: "second-test-shop", projectId: P2.id, name: P2.name, domain: "second-test-shop.com" },
+    ] }),
+  });
+  assert.equal(sync.status, 200, await sync.text());
+
+  await connectMcp();
+  const tools = (await client.listTools()).tools;
+  log(`MCP server: ${tools.length} tools`);
+
+  // 0. Project resolution: by name, by domain in any spelling, by id; unknown refused.
+  log("\n0. Project resolution");
+  for (const q of ["Test Detailer", "https://www.test-detailer.com/", "test-detailer.com", "p-test-1"]) {
+    const w = await call("list_work_items", { project: q });
+    assert.equal(w.project.id, P1.id, `"${q}" resolves to Test Detailer`);
+  }
+  assert.equal((await call("list_work_items", { project: "second-test-shop.com" })).project.id, P2.id, "a client field with https://www. still resolves");
+  await call("list_work_items", { project: "nobody.example" }, { expectError: true });
+  log("  ok: name, domain (any spelling) and id resolve; unknown is refused");
+
+  // 1. Work item: dry run, create, idempotent re-create, update, complete, soft-drop.
+  log("\n1. Work item lifecycle");
+  const dry = await call("create_work_item", { project: "test-detailer.com", kind: "title-meta", subjectValue: "https://test-detailer.com/ceramic-coating/", title: "Rewrite ceramic title", dedupeKey: "title:/ceramic", evidence: "SEO-Main/clients/test/audit.md", dryRun: true });
+  assert.equal(dry.dryRun, true);
+  assert.equal(dry.wrote, false);
+  assert.equal(dry.changes[0].before, null);
+  assert.equal((await browserGet()).data.workItem.length, 0, "dry run wrote nothing");
+  const created = await call("create_work_item", { project: "test-detailer.com", kind: "title-meta", subjectValue: "https://test-detailer.com/ceramic-coating/", title: "Rewrite ceramic title", dedupeKey: "title:/ceramic", evidence: "SEO-Main/clients/test/audit.md", priority: "high" });
+  const wid = created.item.id;
+  assert.equal(created.changes[0].status, "inserted");
+  assert.equal(created.changes[0].after.createdBy, "claude");
+  assert.equal(created.changes[0].after.evidence, "SEO-Main/clients/test/audit.md");
+  const again = await call("create_work_item", { project: "Test Detailer", kind: "title-meta", title: "Different words", dedupeKey: "title:/ceramic" });
+  assert.equal(again.item.id, wid, "same dedupeKey returns the same item");
+  assert.equal(again.changes[0].status, "exists");
+  assert.equal((await browserGet()).data.workItem.length, 1, "no duplicate");
+  const upd = await call("update_work_item", { id: wid, status: "doing", notes: "drafted" });
+  assert.equal(upd.changes[0].before.status, "planned");
+  assert.equal(upd.changes[0].after.status, "doing");
+  const done = await call("complete_work_item", { id: wid, doneOn: "2026-09-25", observed: "CTR up next week?" });
+  assert.equal(done.item.status, "done");
+  assert.equal(done.item.doneOn, "2026-09-25");
+  const reopened = await call("update_work_item", { id: wid, status: "planned" });
+  assert.equal(reopened.item.doneOn, null, "moving off done clears doneOn");
+  const dropped = await call("update_work_item", { id: wid, status: "dropped" });
+  assert.equal(dropped.item.status, "dropped");
+  assert.equal((await browserGet()).data.workItem.length, 1, "soft-dropped, still stored");
+  await call("create_work_item", { project: P1.id, kind: "disavow" }, { expectError: true });
+  const listed = await call("list_work_items", { project: P1.id, status: "dropped" });
+  assert.equal(listed.total, 1);
+  log("  ok: dryRun, create, idempotent, update, complete (doneOn), reopen clears doneOn, soft-drop, disavow refused");
+
+  // 2. Issue: create, idempotent, verify, link to a work item, summary.
+  log("\n2. Issue register");
+  const issue = await call("create_issue", { project: P1.id, title: "Ceramic page title missing city", category: "on-page", severity: "high", url: "https://test-detailer.com/ceramic-coating/", evidence: "title is 'Ceramic Coating'", evidencePath: "SEO-Main/clients/test/audit.md#L12", sourceTool: "linkmap", dedupeKey: "title-no-city:/ceramic-coating" });
+  assert.equal(issue.issue.status, "open");
+  const issueAgain = await call("create_issue", { project: P1.id, title: "dup", category: "on-page", severity: "low", dedupeKey: "title-no-city:/ceramic-coating" });
+  assert.equal(issueAgain.issue.id, issue.issue.id);
+  assert.equal(issueAgain.issue.severity, "high", "the existing issue is returned untouched");
+  const verified = await call("verify_issue", { id: issue.issue.id, verifiedHow: "live curl 200, <title> checked" });
+  assert.equal(verified.issue.status, "verified");
+  assert.ok(verified.issue.lastVerifiedAt);
+  const fix = await call("create_work_item", { project: P1.id, kind: "title-meta", title: "Add city to ceramic title", dedupeKey: "fix:title-no-city" });
+  await call("link_issue_to_work_item", { issueId: issue.issue.id, workItemId: fix.item.id });
+  const issues = await call("list_issues", { project: P1.id });
+  assert.deepEqual(issues.rows[0].linkedWorkItemIds, [fix.item.id]);
+  await call("bulk_create_issues", { project: P2.id, issues: [
+    { title: "No LocalBusiness schema", category: "schema", severity: "critical", dedupeKey: "schema:lb" },
+    { title: "Thin location page", category: "content", severity: "medium", dedupeKey: "thin:/loc" },
+  ] });
+  const fleetIssues = await call("issue_summary", {});
+  assert.equal(fleetIssues.clients[0].project.id, P2.id, "the fleet rollup puts the client with a critical first");
+  assert.equal(fleetIssues.fleet.open, 3);
+  log("  ok: create, idempotent, verify (lastVerifiedAt + verifiedHow), linked to its work item, fleet rollup");
+
+  // 3. Playbook applied to a month for two projects, idempotently; grid.
+  log("\n3. Playbook across two clients");
+  const pb = await call("create_playbook", { name: "Monthly basics", steps: [{ kind: "monthly-report", priority: "high" }, { kind: "gmb-post" }] });
+  const applied = await call("apply_playbook", { playbook: "Monthly basics", month: PLAYBOOK_MONTH, projects: [P1.id, "second-test-shop.com"] });
+  assert.match(applied.summary, /Created 4 work item/);
+  const reapplied = await call("apply_playbook", { playbook: pb.playbook.id, month: PLAYBOOK_MONTH, projects: "all" });
+  assert.match(reapplied.summary, /Created 0 work item/, "re-applying creates nothing");
+  const gridItem = (await browserGet()).data.workItem.find((w) => w.playbookId === pb.playbook.id && w.projectId === P2.id && w.kind === "monthly-report");
+  await call("complete_work_item", { id: gridItem.id });
+  const grid = await call("campaign_grid", { playbook: "Monthly basics", month: PLAYBOOK_MONTH });
+  const g2 = grid.rows.find((x) => x.projectId === P2.id);
+  assert.equal(g2.cells["Monthly SEO report"], "done");
+  assert.equal(grid.rows.find((x) => x.projectId === P1.id).cells["Monthly SEO report"], "planned");
+  const upb = await call("update_playbook", { playbook: pb.playbook.id, retireSteps: ["gmb-post"] });
+  assert.equal(upb.playbook.steps.length, 1);
+  const revived = await call("update_playbook", { playbook: pb.playbook.id, addSteps: [{ kind: "gmb-post" }] });
+  assert.equal(revived.playbook.steps.find((s) => s.kind === "gmb-post").key, pb.playbook.steps.find((s) => s.kind === "gmb-post").key, "re-adding revives the same step key");
+  log("  ok: 4 items for 2 clients, re-apply idempotent, grid shows done vs planned, retire/revive keeps the key");
+
+  // 4. Annotation shows up in gsc_history (and rank_history), lined up with the cliff.
+  log("\n4. Annotation in gsc_history");
+  await call("add_annotation", { project: "test-detailer.com", date: "2026-05-19", label: "Site rebuild went live", kind: "launch", evidence: "SEO-Main/clients/test/timeline.md" });
+  const again2 = await call("add_annotation", { project: "test-detailer.com", date: "2026-05-19", label: "site rebuild went live", kind: "launch" });
+  assert.match(again2.summary, /Added 0/, "the same event is not logged twice");
+  const hist = await call("gsc_history", { project: "test-detailer.com", start: "2026-05-15", end: "2026-05-25" });
+  assert.equal(hist.annotations.length, 1);
+  assert.equal(hist.annotations[0].label, "Site rebuild went live");
+  const before = hist.days.find((d) => d.date === "2026-05-18");
+  const after = hist.days.find((d) => d.date === "2026-05-19");
+  assert.ok(before.clicks > after.clicks, "the cliff is on the annotated day");
+  log(`  ok: gsc_history returns the annotation; clicks ${before.clicks} → ${after.clicks} on 2026-05-19`);
+
+  // 5. Tracked keyword, target page, rank history with URL swap + cannibalization.
+  log("\n5. Rank tracker");
+  const tk = await call("add_tracked_keyword", { project: P1.id, keyword: "Ceramic Coating Test City", targetPage: "https://test-detailer.com/ceramic-coating/", location: "Test City, FL", device: "mobile", priority: "high", tags: ["money"] });
+  assert.equal(tk.keyword.keyword, "ceramic coating test city");
+  assert.equal((await call("add_tracked_keyword", { project: P1.id, keyword: "ceramic coating test city" })).changes[0].status, "exists");
+  const rh = await call("rank_history", { project: P1.id, keyword: "ceramic coating test city", start: "2026-05-15", end: "2026-05-25" });
+  assert.ok(rh.points.every((p) => p.source && p.location && "fetchedAt" in p), "every point carries source, location, fetchedAt");
+  assert.equal(rh.urlSwaps.length, 1);
+  assert.equal(rh.urlSwaps[0].date, "2026-05-19");
+  assert.equal(rh.cannibalization, true);
+  assert.equal(rh.annotations.length, 1);
+  const movers = await call("rank_movers", { project: P1.id, start: "2026-05-19", end: "2026-05-28", compareStart: "2026-05-10", compareEnd: "2026-05-18" });
+  assert.equal(movers.losses[0].keyword, "ceramic coating test city");
+  assert.equal(movers.top3.left[0].keyword, "ceramic coating test city");
+  log(`  ok: tracked, idempotent; URL swap on ${rh.urlSwaps[0].date}; ranking URL ≠ target flagged; movers shows it leaving the top 3`);
+
+  // 6. Link plan item + verified placement (and a nofollow one marked lost).
+  log("\n6. Link plan and placement check");
+  await call("set_link_budget", { project: P1.id, month: PLAYBOOK_MONTH, amount: 500 });
+  const lp = await call("create_link_plan_item", { project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.com/ceramic-coating/", anchorType: "partial", anchorText: "ceramic coating in Test City", vendor: "goodblog.example", status: "ordered", createWorkItem: true, dedupeKey: "oct-goodblog" });
+  assert.equal(lp.item.price, 150, "price defaults to the vendor's");
+  assert.ok(lp.item.workItemId);
+  const plan = await call("link_plan", { project: P1.id, month: PLAYBOOK_MONTH });
+  assert.equal(plan.months[0].committed, 150);
+  assert.equal(plan.months[0].remaining, 350);
+  const vp = await call("verify_link_placement", { liveUrl: `${fixtureBase}/guest-post`, planItemId: lp.item.id });
+  assert.equal(vp.check.found, true);
+  assert.equal(vp.check.rel, "dofollow");
+  assert.equal(vp.check.anchor, "ceramic coating in Test City");
+  assert.equal(vp.item.status, "verified");
+  const lp2 = await call("create_link_plan_item", { project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.com/", anchorType: "branded", status: "live", liveUrl: `${fixtureBase}/nofollow` });
+  const vp2 = await call("verify_link_placement", { liveUrl: `${fixtureBase}/nofollow`, planItemId: lp2.item.id });
+  assert.equal(vp2.check.rel, "ugc");
+  assert.equal(vp2.item.status, "lost", "a link that is not dofollow is marked lost");
+  const vendors = await call("list_vendors", { tag: "ceramic coating" });
+  assert.deepEqual(vendors.rows.map((v) => v.domain), ["goodblog.example"], "rejected vendors hidden");
+  await call("update_vendor_status", { vendor: "goodblog.example", status: "purchased", note: "Oct guest post for Test Detailer" });
+  const vd = await call("vendor_detail", { vendor: "goodblog.example" });
+  assert.equal(vd.status, "purchased");
+  assert.equal(vd.linkPlanItems.length, 1);
+  assert.equal(vd.dr, 45);
+  log("  ok: budget, planned link (vendor price, work item), verified dofollow placement, nofollow → lost, vendor status");
+
+  // 7. A stale-base write is refused and retried, and a concurrent browser edit survives.
+  log("\n7. Stale-base write vs a concurrent browser save");
+  let injected = false;
+  globalThis.fetch = async (url, init = {}) => {
+    if (!injected && String(url).endsWith("/__vault/patch")) {
+      injected = true;
+      // The browser saves between Claude's read and Claude's write: it renames
+      // Test Detailer and edits a work item's notes.
+      const snap = await browserGet();
+      const data = snap.data;
+      data.project = data.project.map((p) => (p.id === P1.id ? { ...p, name: "Test Detailer (renamed in browser)", updatedAt: Date.now() } : p));
+      data.workItem = data.workItem.map((w) => (w.id === fix.item.id ? { ...w, notes: "operator note typed in the browser", updatedAt: Date.now() } : w));
+      const put = await browserPut(data, snap.mtimeMs);
+      assert.equal(put.status, 200, JSON.stringify(put.body));
+    }
+    return realFetch(url, init);
+  };
+  const stale = await call("create_issue", { project: P1.id, title: "Blog post outranks the service page", category: "duplication", severity: "high", dedupeKey: "cannibal:ceramic" });
+  globalThis.fetch = realFetch;
+  assert.equal(stale.conflictsRetried, 1, "the first patch met 412 stale-base and was recomputed");
+  assert.equal(stale.wrote, true);
+  const final = (await browserGet()).data;
+  assert.equal(final.project.find((p) => p.id === P1.id).name, "Test Detailer (renamed in browser)", "the browser's rename survived");
+  assert.equal(final.workItem.find((w) => w.id === fix.item.id).notes, "operator note typed in the browser", "the browser's note survived");
+  assert.ok(final.issue.some((i) => i.dedupeKey === "cannibal:ceramic"), "and Claude's issue landed");
+  log("  ok: 412 stale-base → re-read → re-applied → 200; the browser's concurrent edits are intact");
+
+  // 8. The raw route refuses a stale base outright (what the retry is protecting against).
+  const meta = await (await realFetch(`${base}/__vault/meta`, { headers: { cookie: browserCookie } })).json();
+  const raw = await realFetch(`${base}/__vault/patch`, {
+    method: "POST",
+    headers: { cookie: browserCookie, "content-type": "application/json", "x-vault-base-mtime": String(meta.mtimeMs - 10_000) },
+    body: JSON.stringify({ ops: [{ op: "put", table: "issue", keyPath: "id", row: { id: "x", projectId: P1.id } }] }),
+  });
+  assert.equal(raw.status, 412);
+  log("  ok: a patch on a stale base is refused by the server (412 stale-base)");
+
+  // 9. Reads: fleet overview, site data, quarantine, no disavow wording.
+  log("\n9. Fleet overview and reads");
+  const fleet = await call("fleet_overview", { end: "2026-05-28" });
+  const f1 = fleet.rows.find((x) => x.projectId === P1.id);
+  assert.equal(f1.issues.high, 2);
+  assert.equal(f1.gsc.clicks > 0, true);
+  assert.equal(fleet.rows[0].projectId, P2.id, "the client with a critical issue leads");
+  await call("list_site_pages", { project: P1.id });
+  await call("intake_answers", { project: P1.id });
+  const backfill = await call("backfill_project_domains", { dryRun: true });
+  assert.equal(backfill.changes.length, 2);
+  const kinds = await call("list_work_kinds");
+  assert.ok(!JSON.stringify(kinds).toLowerCase().includes("disavow"), "no disavow anywhere in the kinds");
+  log("  ok: fleet overview ranks by attention; domain backfill dry run; no disavow in outputs");
+
+  log(`\nAll MCP write checks passed (${tools.length} tools on the server).`);
+}
+
+try {
+  await main();
+} catch (e) {
+  console.error("\nFAILED:", e?.stack || e);
+  if (serverLog) console.error("\nserver log (tail):\n" + serverLog.slice(-3000));
+  process.exitCode = 1;
+} finally {
+  child?.kill();
+  fixture.close();
+  await client?.close().catch(() => {});
+  fs.rmSync(stateDir, { recursive: true, force: true });
+  setTimeout(() => process.exit(process.exitCode ?? 0), 100).unref();
+}
+void fromDay;

@@ -1,0 +1,518 @@
+// Work Plan / Work Log, Game Plan, Playbooks and Campaigns — read and write.
+import { z } from "zod";
+import { WORK_KINDS, WORK_KIND_BY_KEY, kindLabel } from "../../src/lib/work/types.ts";
+import { buildWorkItem, isOverdue, patchWorkItem, playbookCandidates, activeSteps, withStepAdded, withStepRemoved } from "../../src/lib/work/model.ts";
+import { CLAUDE, clock, randomId, readTables, writeTables } from "../vaultWrite.mjs";
+import {
+  CURSOR,
+  DAY,
+  DEDUPE,
+  DRY_RUN,
+  EVIDENCE,
+  MONTH,
+  PAGE_SIZE,
+  PROJECT,
+  guarded,
+  json,
+  paginate,
+  projectRef,
+  resolveProject,
+  resolveProjects,
+  writeReport,
+} from "../toolkit.mjs";
+
+// The no-disavow rule: the kind exists in the app, never through the MCP.
+const MCP_KINDS = WORK_KINDS.filter((k) => k.key !== "disavow").map((k) => k.key);
+const KIND = z.enum(MCP_KINDS).describe(`Work kind. One of: ${WORK_KINDS.filter((k) => k.key !== "disavow").map((k) => `${k.key} (${k.label})`).join(", ")}`);
+const STATUS = z.enum(["planned", "doing", "done", "dropped"]);
+const PRIORITY = z.enum(["low", "medium", "high"]);
+const AREA = z.enum(["onpage", "offpage", "technical", "content", "gmb", "reporting"]);
+const SUBJECT_KIND = z.enum(["site", "page", "keyword", "domain"]);
+
+const workItemId = (projectId, dedupeKey) => (dedupeKey ? `wi|claude|${projectId}|${dedupeKey}` : `wi|${randomId()}`);
+
+/** A work item as tools show it. */
+export function showWork(i, month = clock().month) {
+  return {
+    id: i.id,
+    title: i.title,
+    kind: i.kind,
+    kindLabel: kindLabel(i.kind),
+    area: i.area,
+    status: i.status,
+    priority: i.priority,
+    plannedFor: i.plannedFor ?? null,
+    subject: i.subjectValue ? `${i.subjectKind}: ${i.subjectValue}` : i.subjectKind,
+    doneOn: i.doneOn ?? null,
+    observed: i.observed ?? null,
+    notes: i.notes ?? null,
+    overdue: isOverdue(i, month),
+    ...(i.playbookId ? { playbookId: i.playbookId, stepKey: i.stepKey } : {}),
+    ...(i.evidence ? { evidence: i.evidence } : {}),
+    createdBy: i.createdBy ?? "operator",
+    ...(i.updatedBy ? { updatedBy: i.updatedBy } : {}),
+    ...(i.dedupeKey ? { dedupeKey: i.dedupeKey } : {}),
+  };
+}
+
+const WORK_FIELDS = {
+  kind: KIND,
+  title: z.string().max(300).optional().describe("Defaults to the kind's label."),
+  subjectKind: SUBJECT_KIND.optional().describe("Defaults to the kind's usual subject."),
+  subjectValue: z.string().max(1000).optional().describe("The page URL, keyword or domain it is about. Empty for sitewide work."),
+  priority: PRIORITY.optional(),
+  plannedFor: MONTH.optional().describe("yyyy-mm. Default: this month."),
+  status: STATUS.optional().describe("Default planned."),
+  doneOn: DAY.optional().describe("With status done: when it was done. Default today."),
+  observed: z.string().max(4000).optional().describe("What changed afterwards (self-reported)."),
+  notes: z.string().max(4000).optional(),
+  evidence: EVIDENCE,
+  dedupeKey: DEDUPE,
+};
+
+/** Build new items for one project, deduped against what exists (by dedupeKey, whatever the id). */
+function createOps(projectId, inputs, existing) {
+  const c = clock();
+  const ops = [];
+  for (const input of inputs) {
+    if (input.kind === "disavow") throw new Error("Disavow work cannot be created through RankLens MCP (agency rule: we never disavow).");
+    const prior = input.dedupeKey && existing.find((w) => w.projectId === projectId && w.dedupeKey === input.dedupeKey);
+    const row = prior ?? buildWorkItem({ ...input, projectId, createdBy: CLAUDE }, workItemId(projectId, input.dedupeKey), c);
+    if (!prior && input.subjectKind) row.subjectKind = input.subjectKind;
+    ops.push({ op: "insert", table: "workItem", row });
+  }
+  return ops;
+}
+
+export function registerWorkTools(server) {
+  server.registerTool(
+    "create_work_item",
+    {
+      title: "Create a work item",
+      description:
+        "Add one item to a client's Work Plan (or, with status done, to the Work Log). Idempotent with dedupeKey. Returns the exact row written.",
+      inputSchema: { project: PROJECT, ...WORK_FIELDS, dryRun: DRY_RUN },
+    },
+    guarded(async ({ project, dryRun, ...input }) => {
+      const p = await resolveProject(project);
+      const out = await writeTables(["workItem"], (t) => ({ ops: createOps(p.id, [input], t.workItem || []) }), { dryRun });
+      const ch = out.changes[0];
+      return json({
+        project: projectRef(p),
+        ...writeReport(ch?.status === "exists" ? "Already exists (same dedupeKey) — returned as is." : dryRun ? "Would create 1 work item." : "Created 1 work item.", out),
+        item: ch?.after ? showWork(ch.after) : null,
+      });
+    }),
+  );
+
+  server.registerTool(
+    "bulk_create_work_items",
+    {
+      title: "Create many work items",
+      description:
+        "Add up to 500 work items in one write (one read and one precondition round trip). Each item may name its own project; otherwise the top-level project is used. Idempotent per dedupeKey.",
+      inputSchema: {
+        project: PROJECT.optional().describe("Default project for items that do not name one."),
+        items: z.array(z.object({ project: PROJECT.optional(), ...WORK_FIELDS })).min(1).max(500),
+        dryRun: DRY_RUN,
+      },
+    },
+    guarded(async ({ project, items, dryRun }) => {
+      const byProject = new Map();
+      for (const it of items) {
+        const q = it.project ?? project;
+        if (!q) throw new Error("Every item needs a project (per item or top-level).");
+        const p = await resolveProject(q);
+        if (!byProject.has(p.id)) byProject.set(p.id, { p, inputs: [] });
+        const { project: _drop, ...rest } = it;
+        byProject.get(p.id).inputs.push(rest);
+      }
+      const out = await writeTables(
+        ["workItem"],
+        (t) => ({ ops: [...byProject.values()].flatMap(({ p, inputs }) => createOps(p.id, inputs, t.workItem || [])) }),
+        { dryRun },
+      );
+      const created = out.changes.filter((c) => c.status === "inserted" || c.status === "insert").length;
+      const existed = out.changes.filter((c) => c.status === "exists").length;
+      return json({
+        ...writeReport(`${dryRun ? "Would create" : "Created"} ${created}; ${existed} already existed.`, out),
+        items: out.changes.map((c) => (c.after ? showWork(c.after) : { key: c.key, status: c.status })),
+      });
+    }),
+  );
+
+  const UPDATE_FIELDS = {
+    id: z.string().describe("Work item id."),
+    title: z.string().max(300).optional(),
+    status: STATUS.optional().describe('"dropped" retires the item (it is never deleted).'),
+    priority: PRIORITY.optional(),
+    plannedFor: MONTH.optional(),
+    subjectKind: SUBJECT_KIND.optional(),
+    subjectValue: z.string().max(1000).optional(),
+    notes: z.string().max(4000).optional(),
+    doneOn: DAY.optional(),
+    observed: z.string().max(4000).optional(),
+    evidence: EVIDENCE,
+    dryRun: DRY_RUN,
+  };
+
+  async function updateWorkItem({ id, dryRun, ...patch }, summary) {
+    const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+    let found = null;
+    const out = await writeTables(
+      ["workItem"],
+      (t) => {
+        const cur = (t.workItem || []).find((w) => w.id === id);
+        if (!cur) throw new Error(`No work item with id ${id}.`);
+        found = cur;
+        const next = patchWorkItem(cur, { ...clean, updatedBy: CLAUDE }, clock());
+        return { ops: [{ op: "put", table: "workItem", row: next }] };
+      },
+      { dryRun },
+    );
+    const after = out.changes[0]?.after ?? found;
+    return json({ ...writeReport(summary(after), out), item: showWork(after) });
+  }
+
+  server.registerTool(
+    "update_work_item",
+    {
+      title: "Update a work item",
+      description: "Change a work item's status, priority, month, subject, notes. Moving to done stamps doneOn; moving off done clears it. status dropped retires it.",
+      inputSchema: UPDATE_FIELDS,
+    },
+    guarded((args) => updateWorkItem(args, (w) => `Work item is now ${w.status}.`)),
+  );
+
+  server.registerTool(
+    "complete_work_item",
+    {
+      title: "Complete a work item",
+      description: "Mark a work item done, with the date it was done (default today) and what was observed afterwards.",
+      inputSchema: { id: z.string(), doneOn: DAY.optional(), observed: z.string().max(4000).optional(), evidence: EVIDENCE, dryRun: DRY_RUN },
+    },
+    guarded(({ id, doneOn, observed, evidence, dryRun }) =>
+      updateWorkItem({ id, status: "done", doneOn, observed, evidence, dryRun }, (w) => `Done on ${w.doneOn}.`),
+    ),
+  );
+
+  server.registerTool(
+    "list_work_items",
+    {
+      title: "List work items",
+      description:
+        "A client's work items with filters. overdue: planned for a month before this one and not done or dropped. Paged with cursor.",
+      inputSchema: {
+        project: PROJECT,
+        status: z.union([STATUS, z.array(STATUS)]).optional(),
+        month: MONTH.optional().describe("Only items planned for this month."),
+        area: AREA.optional(),
+        kind: z.string().optional(),
+        subjectContains: z.string().optional(),
+        overdue: z.boolean().optional(),
+        createdBy: z.enum(["claude", "operator"]).optional(),
+        cursor: CURSOR,
+        pageSize: PAGE_SIZE,
+      },
+    },
+    guarded(async (a) => {
+      const p = await resolveProject(a.project);
+      const { tables } = await readTables(["workItem"]);
+      const month = clock().month;
+      const statuses = a.status ? [a.status].flat() : null;
+      const needle = a.subjectContains?.toLowerCase();
+      const rows = (tables.workItem || [])
+        .filter((w) => w.projectId === p.id)
+        .filter((w) => !statuses || statuses.includes(w.status))
+        .filter((w) => !a.month || w.plannedFor === a.month)
+        .filter((w) => !a.area || w.area === a.area)
+        .filter((w) => !a.kind || w.kind === a.kind)
+        .filter((w) => !needle || (w.subjectValue || "").toLowerCase().includes(needle) || (w.title || "").toLowerCase().includes(needle))
+        .filter((w) => a.overdue === undefined || isOverdue(w, month) === a.overdue)
+        .filter((w) => !a.createdBy || (a.createdBy === "claude" ? w.createdBy === "claude" : w.createdBy !== "claude"))
+        .sort((x, y) => (x.plannedFor || "").localeCompare(y.plannedFor || "") || x.createdAt - y.createdAt);
+      const page = paginate(rows.map((w) => showWork(w, month)), a.cursor, a.pageSize);
+      return json({ project: projectRef(p), ...page });
+    }),
+  );
+
+  // --- Game Plan -----------------------------------------------------------------
+
+  const GP_STATUS = z.enum(["todo", "doing", "done"]);
+  const showGp = (g) => ({
+    id: g.id,
+    kind: g.kind,
+    value: g.value,
+    targetPage: g.targetPage ?? null,
+    targetPosition: g.targetPosition ?? null,
+    priority: g.priority,
+    status: g.status,
+    notes: g.notes ?? null,
+    createdBy: g.createdBy ?? "operator",
+    ...(g.evidence ? { evidence: g.evidence } : {}),
+  });
+
+  server.registerTool(
+    "create_game_plan_item",
+    {
+      title: "Add to the Game Plan",
+      description: "Add a keyword or page to a client's Game Plan. One item per keyword/page: adding one that is already there returns it.",
+      inputSchema: {
+        project: PROJECT,
+        kind: z.enum(["keyword", "page"]),
+        value: z.string().min(1).max(1000).describe("The keyword or page URL."),
+        targetPage: z.string().max(1000).optional(),
+        targetPosition: z.number().min(1).max(100).optional().describe("Default 3."),
+        priority: PRIORITY.optional(),
+        notes: z.string().max(4000).optional(),
+        evidence: EVIDENCE,
+        dedupeKey: DEDUPE,
+        dryRun: DRY_RUN,
+      },
+    },
+    guarded(async ({ project, dryRun, ...a }) => {
+      const p = await resolveProject(project);
+      const out = await writeTables(
+        ["gamePlanItem"],
+        (t) => {
+          const prior = (t.gamePlanItem || []).find(
+            (g) => g.projectId === p.id && ((g.kind === a.kind && g.value === a.value) || (a.dedupeKey && g.dedupeKey === a.dedupeKey)),
+          );
+          const { now } = clock();
+          const row = prior ?? {
+            id: `gp|claude|${p.id}|${a.dedupeKey ?? `${a.kind}|${a.value}`}`.slice(0, 500),
+            projectId: p.id,
+            kind: a.kind,
+            value: a.value,
+            targetPage: a.targetPage,
+            targetPosition: a.targetPosition ?? 3,
+            priority: a.priority ?? "medium",
+            status: "todo",
+            notes: a.notes,
+            createdBy: CLAUDE,
+            updatedBy: CLAUDE,
+            evidence: a.evidence,
+            dedupeKey: a.dedupeKey,
+            createdAt: now,
+            updatedAt: now,
+          };
+          return { ops: [{ op: "insert", table: "gamePlanItem", row }] };
+        },
+        { dryRun },
+      );
+      const ch = out.changes[0];
+      return json({ project: projectRef(p), ...writeReport(ch.status === "exists" ? "Already in the Game Plan." : "Added to the Game Plan.", out), item: showGp(ch.after) });
+    }),
+  );
+
+  server.registerTool(
+    "update_game_plan_item",
+    {
+      title: "Update a Game Plan item",
+      description: "Change a Game Plan item's status, priority, target page, target position or notes.",
+      inputSchema: {
+        id: z.string(),
+        status: GP_STATUS.optional(),
+        priority: PRIORITY.optional(),
+        targetPage: z.string().max(1000).optional(),
+        targetPosition: z.number().min(1).max(100).optional(),
+        notes: z.string().max(4000).optional(),
+        evidence: EVIDENCE,
+        dryRun: DRY_RUN,
+      },
+    },
+    guarded(async ({ id, dryRun, ...patch }) => {
+      const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+      const out = await writeTables(
+        ["gamePlanItem"],
+        (t) => {
+          const cur = (t.gamePlanItem || []).find((g) => g.id === id);
+          if (!cur) throw new Error(`No Game Plan item with id ${id}.`);
+          return { ops: [{ op: "put", table: "gamePlanItem", row: { ...cur, ...clean, updatedBy: CLAUDE, updatedAt: clock().now } }] };
+        },
+        { dryRun },
+      );
+      return json({ ...writeReport("Game Plan item updated.", out), item: showGp(out.changes[0].after) });
+    }),
+  );
+
+  // --- Playbooks and campaigns ---------------------------------------------------
+
+  const STEP = z.object({ kind: KIND, priority: PRIORITY.optional(), title: z.string().max(200).optional() });
+  const showPlaybook = (pb) => ({
+    id: pb.id,
+    name: pb.name,
+    description: pb.description ?? null,
+    archived: !!pb.archivedAt,
+    steps: activeSteps(pb).map((s) => ({ key: s.key, kind: s.kind, label: s.title || kindLabel(s.kind), priority: s.priority })),
+    retiredSteps: pb.steps.filter((s) => s.retired).map((s) => ({ key: s.key, kind: s.kind })),
+    createdBy: pb.createdBy ?? "operator",
+  });
+  const findPlaybook = (rows, q) => {
+    const hit = rows.find((p) => p.id === q) ?? rows.filter((p) => !p.archivedAt).find((p) => p.name.toLowerCase() === String(q).toLowerCase());
+    if (!hit) throw new Error(`No playbook "${q}". Available: ${rows.filter((p) => !p.archivedAt).map((p) => p.name).join(", ") || "none"}`);
+    return hit;
+  };
+  const newKey = () => randomId().slice(0, 8);
+
+  server.registerTool(
+    "list_playbooks",
+    {
+      title: "List playbooks",
+      description: "Campaign playbooks: a named list of work steps applied to many clients per month.",
+      inputSchema: { includeArchived: z.boolean().optional() },
+    },
+    guarded(async ({ includeArchived }) => {
+      const { tables } = await readTables(["playbook"]);
+      return json((tables.playbook || []).filter((p) => includeArchived || !p.archivedAt).map(showPlaybook));
+    }),
+  );
+
+  server.registerTool(
+    "create_playbook",
+    {
+      title: "Create a playbook",
+      description: "Define a campaign playbook: steps of work kinds with priorities. A playbook with the same name (or dedupeKey) is returned instead of duplicated.",
+      inputSchema: { name: z.string().min(1).max(120), description: z.string().max(1000).optional(), steps: z.array(STEP).min(1).max(40), dedupeKey: DEDUPE, evidence: EVIDENCE, dryRun: DRY_RUN },
+    },
+    guarded(async ({ name, description, steps, dedupeKey, evidence, dryRun }) => {
+      const out = await writeTables(
+        ["playbook"],
+        (t) => {
+          const rows = t.playbook || [];
+          const prior = rows.find((p) => !p.archivedAt && (p.name.toLowerCase() === name.toLowerCase() || (dedupeKey && p.dedupeKey === dedupeKey)));
+          const { now } = clock();
+          let pb = prior;
+          if (!pb) {
+            pb = { id: dedupeKey ? `pb|claude|${dedupeKey}` : randomId(), name: name.trim(), description, steps: [], createdAt: now, updatedAt: now, createdBy: CLAUDE, updatedBy: CLAUDE, evidence, dedupeKey };
+            for (const s of steps) pb = { ...pb, steps: withStepAdded(pb, s.kind, newKey, s) };
+          }
+          return { ops: [{ op: "insert", table: "playbook", row: pb }] };
+        },
+        { dryRun },
+      );
+      const ch = out.changes[0];
+      return json({ ...writeReport(ch.status === "exists" ? "A playbook with that name already exists — returned as is." : "Playbook created.", out), playbook: showPlaybook(ch.after) });
+    }),
+  );
+
+  server.registerTool(
+    "update_playbook",
+    {
+      title: "Update a playbook",
+      description:
+        "Rename, re-describe, add steps or retire steps. Adding a kind that was retired revives the old step (same key, same grid column). archive: true retires the whole playbook (never deleted).",
+      inputSchema: {
+        playbook: z.string().describe("Playbook id or exact name."),
+        name: z.string().min(1).max(120).optional(),
+        description: z.string().max(1000).optional(),
+        addSteps: z.array(STEP).max(40).optional(),
+        retireSteps: z.array(z.string()).max(40).optional().describe("Step keys, or kinds, to retire."),
+        archive: z.boolean().optional(),
+        dryRun: DRY_RUN,
+      },
+    },
+    guarded(async ({ playbook, name, description, addSteps, retireSteps, archive, dryRun }) => {
+      const out = await writeTables(
+        ["playbook"],
+        (t) => {
+          let pb = findPlaybook(t.playbook || [], playbook);
+          const { now } = clock();
+          for (const s of addSteps ?? []) pb = { ...pb, steps: withStepAdded(pb, s.kind, newKey, s) };
+          for (const r of retireSteps ?? []) {
+            const step = pb.steps.find((s) => !s.retired && (s.key === r || s.kind === r));
+            if (!step) throw new Error(`Playbook ${pb.name} has no active step "${r}".`);
+            pb = { ...pb, steps: withStepRemoved(pb, step.key) };
+          }
+          pb = {
+            ...pb,
+            ...(name ? { name } : {}),
+            ...(description !== undefined ? { description } : {}),
+            ...(archive === true ? { archivedAt: now } : archive === false ? { archivedAt: undefined } : {}),
+            updatedAt: now,
+            updatedBy: CLAUDE,
+          };
+          return { ops: [{ op: "put", table: "playbook", row: pb }] };
+        },
+        { dryRun },
+      );
+      return json({ ...writeReport("Playbook updated.", out), playbook: showPlaybook(out.changes[0].after) });
+    }),
+  );
+
+  server.registerTool(
+    "apply_playbook",
+    {
+      title: "Apply a playbook to a month",
+      description:
+        'Create the playbook\'s work items for a month across projects (a list, or "all"). Idempotent per project + step + month: re-applying only fills what is missing and never resets a step already done.',
+      inputSchema: {
+        playbook: z.string().describe("Playbook id or exact name."),
+        month: MONTH,
+        projects: z.union([z.literal("all"), z.array(PROJECT).min(1)]),
+        evidence: EVIDENCE,
+        dryRun: DRY_RUN,
+      },
+    },
+    guarded(async ({ playbook, month, projects, evidence, dryRun }) => {
+      const targets = await resolveProjects(projects);
+      let pbShown = null;
+      const out = await writeTables(
+        ["playbook", "workItem"],
+        (t) => {
+          const pb = findPlaybook(t.playbook || [], playbook);
+          if (pb.archivedAt) throw new Error(`Playbook ${pb.name} is archived.`);
+          if (activeSteps(pb).some((s) => s.kind === "disavow")) throw new Error("This playbook has a disavow step; it cannot be applied through RankLens MCP.");
+          pbShown = pb;
+          const rows = playbookCandidates(pb, targets.map((p) => p.id), month, t.workItem || [], clock(), { createdBy: CLAUDE, evidence });
+          return { ops: rows.map((row) => ({ op: "insert", table: "workItem", row })) };
+        },
+        { dryRun },
+      );
+      const created = out.changes.filter((c) => c.status === "inserted" || c.status === "insert").length;
+      return json({
+        playbook: pbShown ? { id: pbShown.id, name: pbShown.name } : null,
+        month,
+        projects: targets.map(projectRef),
+        ...writeReport(`${dryRun ? "Would create" : "Created"} ${created} work item(s); everything else already existed.`, { ...out, changes: out.changes.map((c) => ({ ...c, before: undefined })) }),
+      });
+    }),
+  );
+
+  server.registerTool(
+    "campaign_grid",
+    {
+      title: "Campaign grid",
+      description: "Every client × every step of a playbook for one month, with each cell's status — answers \"who hasn't had X done this month\".",
+      inputSchema: { playbook: z.string(), month: MONTH, onlyMissing: z.boolean().optional().describe("Only clients with a step not done.") },
+    },
+    guarded(async ({ playbook, month, onlyMissing }) => {
+      const { tables } = await readTables(["playbook", "workItem", "project"]);
+      const pb = findPlaybook(tables.playbook || [], playbook);
+      const steps = activeSteps(pb);
+      const items = (tables.workItem || []).filter((w) => w.playbookId === pb.id && w.plannedFor === month);
+      const cell = new Map(items.map((w) => [`${w.projectId}|${w.stepKey}`, w]));
+      const rows = (tables.project || [])
+        .map((p) => {
+          const cells = Object.fromEntries(steps.map((s) => [s.title || kindLabel(s.kind), cell.get(`${p.id}|${s.key}`)?.status ?? "not applied"]));
+          const done = Object.values(cells).filter((v) => v === "done").length;
+          return { project: p.name, projectId: p.id, done, of: steps.length, cells };
+        })
+        .filter((r) => !onlyMissing || r.done < r.of)
+        .sort((a, b) => a.done - b.done || a.project.localeCompare(b.project));
+      const stepTotals = steps.map((s) => {
+        const label = s.title || kindLabel(s.kind);
+        return { step: label, key: s.key, done: rows.filter((r) => r.cells[label] === "done").length, notApplied: rows.filter((r) => r.cells[label] === "not applied").length };
+      });
+      return json({ playbook: { id: pb.id, name: pb.name }, month, clients: (tables.project || []).length, steps: stepTotals, rows });
+    }),
+  );
+
+  // The kinds, so Claude does not have to guess them.
+  server.registerTool(
+    "list_work_kinds",
+    { title: "List work kinds", description: "The work kinds (with area and default subject) accepted by the work and playbook tools." },
+    guarded(async () => json(WORK_KINDS.filter((k) => k.key !== "disavow").map((k) => ({ ...k, subjectDefault: WORK_KIND_BY_KEY.get(k.key)?.subject })))),
+  );
+
+}

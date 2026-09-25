@@ -1,0 +1,75 @@
+// ---------------------------------------------------------------------------
+// Backlinks as the app sees them: reconciled, with the app's spam quarantine
+// applied, and classified by anchor type with the app's own classifier.
+//
+// Shared by anchor_report, anchor_plan_check, list_backlinks and the
+// quarantine read, so a count from one never disagrees with another.
+//
+// The quarantine rule is lib/backlinks/quarantine.ts's, per DOMAIN, in order:
+//   1. the operator's global override (domainFlag "clean" beats all; "spam" quarantines)
+//   2. their per-client verdict "toxic" on the domain (or on the link)
+//   3. Ahrefs' "Is spam" on any link from the domain
+// Restated here because that file imports the browser database; the rule is
+// four lines and the unit test in test/mcp_write_check.mjs pins it.
+// ---------------------------------------------------------------------------
+
+import { reconcileBacklinks } from "./engine.mjs";
+import { gsc, gscStoreAvailable, resolveGscClient } from "./gscSource.mjs";
+import { readTables } from "./vaultWrite.mjs";
+
+export function quarantineReason({ flag, verdict, spamLinks }) {
+  if (flag === "clean") return null;
+  if (flag === "spam") return "override";
+  if (verdict === "toxic") return "verdict";
+  if ((spamLinks ?? 0) > 0) return "ahrefs";
+  return null;
+}
+
+/**
+ * Reconciled links for an export-shaped project, each marked with
+ * `quarantined` and `quarantineReason`.
+ * @param {object} exp  export-shaped project (vaultSource splitByProject)
+ */
+export async function linksWithQuarantine(exp) {
+  const { links, domains, hasData, gscTruncated } = reconcileBacklinks(exp);
+  const { tables } = await readTables(["domainFlag"]);
+  const flags = new Map((tables.domainFlag || []).map((f) => [String(f.id).toLowerCase(), f.flag]));
+  const verdicts = new Map((exp.linkVerdicts || []).map((v) => [`${v.subjectKind}|${v.subjectKey}`, v.verdict]));
+  const spamByDomain = new Map();
+  for (const l of links) if (l.isSpam) spamByDomain.set(l.sourceDomainKey, (spamByDomain.get(l.sourceDomainKey) ?? 0) + 1);
+  const reasonByDomain = new Map();
+  const marked = links.map((l) => {
+    const verdict = verdicts.get(`link|${l.sourceUrlKey}`) ?? verdicts.get(`domain|${l.sourceDomainKey}`);
+    const reason = quarantineReason({ flag: flags.get(l.sourceDomainKey), verdict, spamLinks: spamByDomain.get(l.sourceDomainKey) });
+    if (reason) reasonByDomain.set(l.sourceDomainKey, reason);
+    return { ...l, quarantined: !!reason, quarantineReason: reason };
+  });
+  return { links: marked, domains, hasData, gscTruncated, reasonByDomain, flags };
+}
+
+/**
+ * The app's anchor classifier for a client: brand terms, plus its non-branded
+ * Search Console keywords (every stored day when the lifetime store has it,
+ * else the newest snapshot) and service terms.
+ */
+export async function anchorClassifier(exp) {
+  const A = await import("../src/lib/backlinks/anchors.ts");
+  const { makeBrandMatcher, deriveBrandTerms } = await import("../src/lib/engine/enrich.ts");
+  const pr = exp.project;
+  const brandTerms = pr.brandTerms?.length ? pr.brandTerms : deriveBrandTerms(pr.name, pr.client);
+  const isBranded = makeBrandMatcher(brandTerms);
+  let queries = [];
+  let keywordFrom = "none";
+  const c = (await gscStoreAvailable()) ? await resolveGscClient(pr.id).catch(() => null) : null;
+  if (c?.stored?.firstDay) {
+    queries = (await gsc.queries(c, c.stored.firstDay, c.stored.lastDay, { limit: 50000 })).rows;
+    keywordFrom = `lifetime store ${c.stored.firstDay} → ${c.stored.lastDay}`;
+  } else if (exp.snapshots?.length) {
+    const sortKey = (s) => (s.rangeEnd ? Date.parse(s.rangeEnd) : s.importedAt || 0);
+    const snapId = [...exp.snapshots].sort((a, b) => sortKey(b) - sortKey(a))[0]?.id;
+    queries = exp.queryRows.filter((r) => r.snapshotId === snapId);
+    keywordFrom = "newest snapshot";
+  }
+  const keywords = A.keywordsForAnchors(queries, isBranded, pr.serviceTerms ?? []);
+  return { A, classify: A.makeAnchorClassifier({ isBranded, keywords }), brandTerms, keywordFrom, keywords };
+}

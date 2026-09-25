@@ -1,0 +1,818 @@
+# RankLens MCP tools
+
+Generated from the server's registry by `node mcp/list-tools.mjs`. 66 tools: 47 new (read/write, 2026-09-25) and 19 that already existed.
+
+Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
+
+Every `project` accepts a name, a domain in any spelling (`https://www.acme.com/`, `acme.com`, `sc-domain:acme.com`) or an id; an unknown or ambiguous one is refused.
+
+## Write tools (new)
+
+### `create_work_item`
+
+Add one item to a client's Work Plan (or, with status done, to the Work Log). Idempotent with dedupeKey. Returns the exact row written.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `kind` | `entity` \| `internal-links` \| `schema` \| `headings` \| `title-meta` \| `copy` \| `images` \| `nap` \| `socials` \| `schema-sameas` \| `homepage-fixes` \| `new-page` \| `service-page` \| `location-page` \| `blog` \| `faq` \| `indexing` \| `redirect` \| `speed` \| `sitemap` \| `canonical` \| `outreach` \| `citation` \| `guest-post` \| `link-purchase` \| `force-index` \| `pr` \| `citations-campaign` \| `gmb-categories` \| `gmb-services` \| `gmb-post` \| `gmb-photos` \| `gmb-reviews` \| `gmb-hours` \| `monthly-report` \| `client-call` \| `audit` | yes | Work kind. One of: entity (Homepage entity / about), internal-links (Internal links), schema (Schema markup), headings (Headings (H1/H2)), title-meta (Title & meta description), copy (On-page copy), images (Images & alt text), nap (NAP / contact consistency), socials (Collect social profiles), schema-sameas (Advanced schema (sameAs / socials)), homepage-fixes (Homepage on-page fixes), new-page (New page), service-page (Service page), location-page (Location page), blog (Blog post), faq (FAQ content), indexing (Indexing / crawl fix), redirect (Redirect), speed (Page speed), sitemap (Sitemap / robots), canonical (Canonical / duplicates), outreach (Link outreach), citation (Citation / directory), guest-post (Guest post), link-purchase (Paid placement), force-index (Force-index a link), pr (PR / press release), citations-campaign (Citations campaign), gmb-categories (GBP categories), gmb-services (GBP services), gmb-post (GBP post), gmb-photos (GBP photos), gmb-reviews (Review request / reply), gmb-hours (GBP hours / info), monthly-report (Monthly SEO report), client-call (Client call / check-in), audit (Audit / review) |
+| `title` | string |  | Defaults to the kind's label. |
+| `subjectKind` | `site` \| `page` \| `keyword` \| `domain` |  | Defaults to the kind's usual subject. |
+| `subjectValue` | string |  | The page URL, keyword or domain it is about. Empty for sitewide work. |
+| `priority` | `low` \| `medium` \| `high` |  |  |
+| `plannedFor` | string |  | yyyy-mm. Default: this month. |
+| `status` | `planned` \| `doing` \| `done` \| `dropped` |  | Default planned. |
+| `doneOn` | string |  | With status done: when it was done. Default today. |
+| `observed` | string |  | What changed afterwards (self-reported). |
+| `notes` | string |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dedupeKey` | string |  | Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `bulk_create_work_items`
+
+Add up to 500 work items in one write (one read and one precondition round trip). Each item may name its own project; otherwise the top-level project is used. Idempotent per dedupeKey.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  | Default project for items that do not name one. |
+| `items` | { project?: string, kind: `entity` \| `internal-links` \| `schema` \| `headings` \| `title-meta` \| `copy` \| `images` \| `nap` \| `socials` \| `schema-sameas` \| `homepage-fixes` \| `new-page` \| `service-page` \| `location-page` \| `blog` \| `faq` \| `indexing` \| `redirect` \| `speed` \| `sitemap` \| `canonical` \| `outreach` \| `citation` \| `guest-post` \| `link-purchase` \| `force-index` \| `pr` \| `citations-campaign` \| `gmb-categories` \| `gmb-services` \| `gmb-post` \| `gmb-photos` \| `gmb-reviews` \| `gmb-hours` \| `monthly-report` \| `client-call` \| `audit`, title?: string, subjectKind?: `site` \| `page` \| `keyword` \| `domain`, subjectValue?: string, priority?: `low` \| `medium` \| `high`, plannedFor?: string, status?: `planned` \| `doing` \| `done` \| `dropped`, doneOn?: string, observed?: string, notes?: string, evidence?: string, dedupeKey?: string }[] | yes |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `update_work_item`
+
+Change a work item's status, priority, month, subject, notes. Moving to done stamps doneOn; moving off done clears it. status dropped retires it.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Work item id. |
+| `title` | string |  |  |
+| `status` | `planned` \| `doing` \| `done` \| `dropped` |  | "dropped" retires the item (it is never deleted). |
+| `priority` | `low` \| `medium` \| `high` |  |  |
+| `plannedFor` | string |  | yyyy-mm |
+| `subjectKind` | `site` \| `page` \| `keyword` \| `domain` |  |  |
+| `subjectValue` | string |  |  |
+| `notes` | string |  |  |
+| `doneOn` | string |  | yyyy-mm-dd |
+| `observed` | string |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `complete_work_item`
+
+Mark a work item done, with the date it was done (default today) and what was observed afterwards.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes |  |
+| `doneOn` | string |  | yyyy-mm-dd |
+| `observed` | string |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `create_game_plan_item`
+
+Add a keyword or page to a client's Game Plan. One item per keyword/page: adding one that is already there returns it.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `kind` | `keyword` \| `page` | yes |  |
+| `value` | string | yes | The keyword or page URL. |
+| `targetPage` | string |  |  |
+| `targetPosition` | number |  | Default 3. |
+| `priority` | `low` \| `medium` \| `high` |  |  |
+| `notes` | string |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dedupeKey` | string |  | Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `update_game_plan_item`
+
+Change a Game Plan item's status, priority, target page, target position or notes.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes |  |
+| `status` | `todo` \| `doing` \| `done` |  |  |
+| `priority` | `low` \| `medium` \| `high` |  |  |
+| `targetPage` | string |  |  |
+| `targetPosition` | number |  |  |
+| `notes` | string |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `create_playbook`
+
+Define a campaign playbook: steps of work kinds with priorities. A playbook with the same name (or dedupeKey) is returned instead of duplicated.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes |  |
+| `description` | string |  |  |
+| `steps` | { kind: `entity` \| `internal-links` \| `schema` \| `headings` \| `title-meta` \| `copy` \| `images` \| `nap` \| `socials` \| `schema-sameas` \| `homepage-fixes` \| `new-page` \| `service-page` \| `location-page` \| `blog` \| `faq` \| `indexing` \| `redirect` \| `speed` \| `sitemap` \| `canonical` \| `outreach` \| `citation` \| `guest-post` \| `link-purchase` \| `force-index` \| `pr` \| `citations-campaign` \| `gmb-categories` \| `gmb-services` \| `gmb-post` \| `gmb-photos` \| `gmb-reviews` \| `gmb-hours` \| `monthly-report` \| `client-call` \| `audit`, priority?: `low` \| `medium` \| `high`, title?: string }[] | yes |  |
+| `dedupeKey` | string |  | Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `update_playbook`
+
+Rename, re-describe, add steps or retire steps. Adding a kind that was retired revives the old step (same key, same grid column). archive: true retires the whole playbook (never deleted).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `playbook` | string | yes | Playbook id or exact name. |
+| `name` | string |  |  |
+| `description` | string |  |  |
+| `addSteps` | { kind: `entity` \| `internal-links` \| `schema` \| `headings` \| `title-meta` \| `copy` \| `images` \| `nap` \| `socials` \| `schema-sameas` \| `homepage-fixes` \| `new-page` \| `service-page` \| `location-page` \| `blog` \| `faq` \| `indexing` \| `redirect` \| `speed` \| `sitemap` \| `canonical` \| `outreach` \| `citation` \| `guest-post` \| `link-purchase` \| `force-index` \| `pr` \| `citations-campaign` \| `gmb-categories` \| `gmb-services` \| `gmb-post` \| `gmb-photos` \| `gmb-reviews` \| `gmb-hours` \| `monthly-report` \| `client-call` \| `audit`, priority?: `low` \| `medium` \| `high`, title?: string }[] |  |  |
+| `retireSteps` | string[] |  | Step keys, or kinds, to retire. |
+| `archive` | boolean |  |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `apply_playbook`
+
+Create the playbook's work items for a month across projects (a list, or "all"). Idempotent per project + step + month: re-applying only fills what is missing and never resets a step already done.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `playbook` | string | yes | Playbook id or exact name. |
+| `month` | string | yes | yyyy-mm |
+| `projects` | `all` \| string[] | yes |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `create_issue`
+
+Add a problem found on a client's site to its issue register (separate from the plan, permanent, re-verifiable). Idempotent with dedupeKey.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `title` | string | yes |  |
+| `category` | `technical` \| `on-page` \| `content` \| `duplication` \| `internal-links` \| `schema` \| `links` \| `gbp` \| `speed` \| `entity` | yes |  |
+| `severity` | `critical` \| `high` \| `medium` \| `low` | yes |  |
+| `url` | string |  | The page it is on. |
+| `subject` | string |  | What else it is about, when not one page (a keyword, a domain, "sitewide"). |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `evidencePath` | string |  | Vault file path or URL where the evidence lives. |
+| `sourceTool` | `linkmap` \| `ahrefs` \| `semrush` \| `gsc` \| `infranodus` \| `live-check` \| `manual` |  | Default manual. |
+| `status` | `open` \| `verified` \| `in-progress` \| `fixed` \| `wontfix` |  | Default open. |
+| `firstSeen` | string |  | yyyy-mm-dd. Default today. |
+| `notes` | string |  |  |
+| `dedupeKey` | string |  | Idempotency key, e.g. "missing-h1:/services/tint". Recording the same finding again returns the existing issue. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `bulk_create_issues`
+
+Record up to 500 issues for one client in one write — an audit's findings. Idempotent per dedupeKey.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `issues` | { title: string, category: `technical` \| `on-page` \| `content` \| `duplication` \| `internal-links` \| `schema` \| `links` \| `gbp` \| `speed` \| `entity`, severity: `critical` \| `high` \| `medium` \| `low`, url?: string, subject?: string, evidence?: string, evidencePath?: string, sourceTool?: `linkmap` \| `ahrefs` \| `semrush` \| `gsc` \| `infranodus` \| `live-check` \| `manual`, status?: `open` \| `verified` \| `in-progress` \| `fixed` \| `wontfix`, firstSeen?: string, notes?: string, dedupeKey?: string }[] | yes |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `update_issue`
+
+Change an issue's status, severity, category, title, url, evidence or notes. Issues are never deleted: use status wontfix or fixed.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes |  |
+| `title` | string |  |  |
+| `category` | `technical` \| `on-page` \| `content` \| `duplication` \| `internal-links` \| `schema` \| `links` \| `gbp` \| `speed` \| `entity` |  |  |
+| `severity` | `critical` \| `high` \| `medium` \| `low` |  |  |
+| `status` | `open` \| `verified` \| `in-progress` \| `fixed` \| `wontfix` |  |  |
+| `url` | string |  |  |
+| `subject` | string |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `evidencePath` | string |  |  |
+| `notes` | string |  |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `verify_issue`
+
+Record that an issue was checked against the live site: when, how (e.g. "live curl 200", "rendered browser"), and the resulting status (default verified; use fixed when the fix is confirmed live, open when it could not be reproduced).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes |  |
+| `verifiedHow` | string | yes |  |
+| `status` | `open` \| `verified` \| `in-progress` \| `fixed` \| `wontfix` |  | Default verified. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `link_issue_to_work_item`
+
+Record that a work item fixes an issue. The issue lists its work items; both must belong to the same client.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `issueId` | string | yes |  |
+| `workItemId` | string | yes |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `add_annotation`
+
+Log a dated event on a client's timeline: a launch, redirect, title/content/schema change, link work, GBP change or a Google algorithm update. gsc_history and rank_history return the annotations inside their range. project "all" adds it to every client (for algorithm updates). An identical date + kind + label is not added twice.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string \| `all` | yes |  |
+| `date` | string | yes | yyyy-mm-dd |
+| `label` | string | yes |  |
+| `kind` | `launch` \| `redirect` \| `title` \| `content` \| `schema` \| `links` \| `gbp` \| `algorithm-update` \| `note` | yes |  |
+| `url` | string |  | The page it concerns, if one. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dedupeKey` | string |  | Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `add_tracked_keyword`
+
+Add a keyword to a client's Rank Tracker roster (idempotent: an active one is returned as is; a retired one is reactivated).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keyword` | string | yes |  |
+| `targetPage` | string |  | The page this keyword should rank with. |
+| `location` | string |  | City, zip, or "lat,long". |
+| `device` | `desktop` \| `mobile` |  |  |
+| `priority` | `low` \| `medium` \| `high` |  |  |
+| `tags` | string[] |  |  |
+| `tier` | `money` \| `supporting` |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `update_tracked_keyword`
+
+Change a tracked keyword's target page, location, device, priority, tags or tier; status retired stops tracking it (history is kept).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keyword` | string | yes |  |
+| `status` | `active` \| `retired` |  |  |
+| `targetPage` | string |  | The page this keyword should rank with. |
+| `location` | string |  | City, zip, or "lat,long". |
+| `device` | `desktop` \| `mobile` |  |  |
+| `priority` | `low` \| `medium` \| `high` |  |  |
+| `tags` | string[] |  |  |
+| `tier` | `money` \| `supporting` |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_target_page`
+
+Set the page a tracked keyword should rank with, then check which URL actually ranks for it in Search Console (last 28 days) and flag cannibalization when it is a different page.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keyword` | string | yes |  |
+| `targetPage` | string | yes |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `update_vendor_status`
+
+Set a Link Marketplace vendor's status (available, shortlisted, contacted, purchased, rejected) with an optional note appended to its notes. Paid metrics on the row are never touched.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `vendor` | string | yes |  |
+| `status` | `available` \| `shortlisted` \| `contacted` \| `purchased` \| `rejected` | yes |  |
+| `note` | string |  |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `create_link_plan_item`
+
+Plan a link for a client and month: target page, anchor type and text, vendor, price, status. Optionally creates and links a Work Plan item. Idempotent with dedupeKey.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `month` | string | yes | yyyy-mm |
+| `targetPage` | string | yes |  |
+| `anchorType` | `branded` \| `partial` \| `exact` \| `naked` \| `generic` | yes |  |
+| `anchorText` | string |  |  |
+| `vendor` | string |  | Link Marketplace vendor id or domain. |
+| `price` | number |  | Default: the vendor's price on file. |
+| `currency` | string |  | Default USD. |
+| `status` | `planned` \| `ordered` \| `live` \| `verified` \| `lost` \| `cancelled` |  | Default planned. |
+| `liveUrl` | string |  |  |
+| `workItemId` | string |  | Link to an existing work item. |
+| `createWorkItem` | boolean |  | Also create a Paid placement work item for the month and link it. |
+| `notes` | string |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dedupeKey` | string |  | Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `update_link_plan_item`
+
+Change a planned link's status (planned, ordered, live, verified, lost, cancelled), live URL, price, anchor, vendor or notes. Never deleted: cancel instead.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes |  |
+| `status` | `planned` \| `ordered` \| `live` \| `verified` \| `lost` \| `cancelled` |  |  |
+| `liveUrl` | string |  |  |
+| `price` | number |  |  |
+| `anchorType` | `branded` \| `partial` \| `exact` \| `naked` \| `generic` |  |  |
+| `anchorText` | string |  |  |
+| `targetPage` | string |  |  |
+| `notes` | string |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_link_budget`
+
+Set a client's link budget for a month (replaces any budget already set for that month).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `month` | string | yes | yyyy-mm |
+| `amount` | number | yes |  |
+| `currency` | string |  | Default USD. |
+| `notes` | string |  |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `verify_link_placement`
+
+Fetch a live URL and confirm it links to the client: records HTTP status, whether the link was found, its rel (dofollow / nofollow / ugc / sponsored, including a page-level robots nofollow) and anchor. With planItemId (or a plan item whose liveUrl matches) the result is saved on it and its status set to verified — or lost when the link is gone or not dofollow.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `liveUrl` | string | yes |  |
+| `project` | string |  | Needed when no plan item is given. |
+| `planItemId` | string |  |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_project_domain`
+
+Set the canonical domain a client is resolved by (any form accepted; stored as a bare host like acme.com).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `domain` | string | yes |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `backfill_project_domains`
+
+Write the canonical domain onto every project that has none, derived from its client field, GSC property or business website. Projects where nothing yields a domain are listed. Use dryRun first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+## Read tools (new)
+
+### `list_work_items`
+
+A client's work items with filters. overdue: planned for a month before this one and not done or dropped. Paged with cursor.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `status` | `planned` \| `doing` \| `done` \| `dropped` \| string[] |  |  |
+| `month` | string |  | Only items planned for this month. |
+| `area` | `onpage` \| `offpage` \| `technical` \| `content` \| `gmb` \| `reporting` |  |  |
+| `kind` | string |  |  |
+| `subjectContains` | string |  |  |
+| `overdue` | boolean |  |  |
+| `createdBy` | `claude` \| `operator` |  |  |
+| `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
+| `pageSize` | integer |  | Rows per page (default 100, max 500). |
+
+### `list_playbooks`
+
+Campaign playbooks: a named list of work steps applied to many clients per month.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `includeArchived` | boolean |  |  |
+
+### `campaign_grid`
+
+Every client × every step of a playbook for one month, with each cell's status — answers "who hasn't had X done this month".
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `playbook` | string | yes |  |
+| `month` | string | yes | yyyy-mm |
+| `onlyMissing` | boolean |  | Only clients with a step not done. |
+
+### `list_work_kinds`
+
+The work kinds (with area and default subject) accepted by the work and playbook tools.
+
+_No input._
+
+### `list_issues`
+
+A client's issue register, worst first. Filters: status (default: the open ones — open, verified, in-progress), severity, category, url contains. Paged.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `status` | `open` \| `verified` \| `in-progress` \| `fixed` \| `wontfix` \| string[] \| `all` |  |  |
+| `severity` | `critical` \| `high` \| `medium` \| `low` \| string[] |  |  |
+| `category` | `technical` \| `on-page` \| `content` \| `duplication` \| `internal-links` \| `schema` \| `links` \| `gbp` \| `speed` \| `entity` \| string[] |  |  |
+| `url` | string |  | Only issues whose url or subject contains this. |
+| `sourceTool` | `linkmap` \| `ahrefs` \| `semrush` \| `gsc` \| `infranodus` \| `live-check` \| `manual` |  |  |
+| `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
+| `pageSize` | integer |  | Rows per page (default 100, max 500). |
+
+### `issue_summary`
+
+Counts by severity, category and status for one client — or, with no project, for every client (fleet rollup, worst first).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
+### `list_annotations`
+
+A client's timeline events, oldest first, optionally within a date range or of one kind.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `start` | string |  | yyyy-mm-dd |
+| `end` | string |  | yyyy-mm-dd |
+| `kind` | `launch` \| `redirect` \| `title` \| `content` \| `schema` \| `links` \| `gbp` \| `algorithm-update` \| `note` |  |  |
+
+### `list_tracked_keywords`
+
+A client's tracked-keyword roster, with target page, location, device, priority, tags and which position sources exist for each.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `status` | `active` \| `retired` \| `all` |  | Default active. |
+
+### `rank_history`
+
+Day-by-day position for one keyword (or one page) over a range, every point with its source (gsc / dataforseo), fetchedAt and location. For a keyword it also says which URL ranked each day and flags URL swaps and days the ranking URL was not the target page. Annotations inside the range are included.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keyword` | string |  |  |
+| `page` | string |  | Exact page URL, instead of a keyword. |
+| `start` | string |  | Default 90 days before end. |
+| `end` | string |  | Default yesterday. |
+| `location` | string |  | Only SERP checks for this location (substring). |
+| `device` | `desktop` \| `mobile` |  | Only SERP checks for this device. |
+
+### `rank_movers`
+
+Biggest position gains and losses between two periods (default: the range vs the same-length period before it), plus keywords that entered or left the top 3 / 10 / 20. Search Console data. scope tracked limits it to the roster.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `start` | string |  | Default 28 days before end. |
+| `end` | string |  | Default yesterday. |
+| `compareStart` | string |  | yyyy-mm-dd |
+| `compareEnd` | string |  | yyyy-mm-dd |
+| `scope` | `all` \| `tracked` |  | Default all. |
+| `minImpressions` | integer |  | Ignore keywords with fewer impressions in either period (default 10). |
+| `limit` | integer |  | Rows per list (default 25). |
+
+### `serp_snapshot`
+
+The results page from a SERP check (DataForSEO) for a keyword: top organic results, the local pack, where the client sits, and which competitor URLs rank. Nearest check on or before date (default: latest).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keyword` | string | yes |  |
+| `date` | string |  | yyyy-mm-dd |
+| `location` | string |  |  |
+| `device` | `desktop` \| `mobile` |  |  |
+| `top` | integer |  | Organic results to return (default 20). |
+
+### `list_vendors`
+
+Search the Link Marketplace directory. Filters: tag (topical category), DR / traffic / price ranges, status, metrics freshness, country, domain contains. Rejected vendors are hidden unless status asks for them. Each vendor carries price, DR, traffic, tags, how old its metrics are, and warnings (DNS error, domain marked spam). Paged.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `tag` | string \| string[] |  | Matches ANY of the tags (case-insensitive). |
+| `status` | `available` \| `shortlisted` \| `contacted` \| `purchased` \| `rejected` \| string[] |  |  |
+| `minDr` | number |  |  |
+| `maxDr` | number |  |  |
+| `minTraffic` | number |  |  |
+| `maxTraffic` | number |  |  |
+| `minPrice` | number |  |  |
+| `maxPrice` | number |  |  |
+| `pricedOnly` | boolean |  | Only vendors with a price on file. |
+| `maxMetricsAgeDays` | integer |  | Only vendors whose newest metric is at most this old. |
+| `country` | string |  | Top traffic country, e.g. US. |
+| `domainContains` | string |  |  |
+| `sort` | `dr` \| `traffic` \| `price` \| `value` |  | value = DR per dollar. Default dr. |
+| `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
+| `pageSize` | integer |  | Rows per page (default 100, max 500). |
+
+### `vendor_detail`
+
+One Link Marketplace vendor (by id or domain): metrics with dates, sellers/contacts, tags, notes, and every link plan item that used it.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `vendor` | string | yes | Vendor id or domain. |
+
+### `link_plan`
+
+A client's planned and bought links for a month (or every month), with the month's budget, what is committed (ordered or later) and what is left.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `month` | string |  | yyyy-mm |
+| `includeCancelled` | boolean |  |  |
+
+### `anchor_plan_check`
+
+For a target page: its current anchor mix (live, non-spam backlinks, the app's classifier) plus the links planned for it, and the mix after they land. Warns when exact-match would exceed the threshold (default 20% of referring domains).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `targetPage` | string | yes |  |
+| `maxExactPct` | number |  |  |
+
+### `list_site_pages`
+
+A client's pages: the sitemap inventory (with page kind: home, service, location, blog, blogpost …, and whether the kind was confirmed) and the Services mapping (service → page URL, target keywords). Filter by kind.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `kind` | string |  | e.g. service, location, blogpost |
+| `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
+| `pageSize` | integer |  | Rows per page (default 100, max 500). |
+
+### `redirect_results`
+
+Redirect traces RankLens has run for URLs on the client's domain: each hop, final URL and status, loops and errors.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `onlyProblems` | boolean |  | Only chains, loops, errors and non-200 finals. |
+| `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
+| `pageSize` | integer |  | Rows per page (default 100, max 500). |
+
+### `verification_results`
+
+Checks RankLens ran on this client's backlinks: page indexed (SERP), link still on page (fetch), with method and date. Newest first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `kind` | string |  |  |
+| `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
+| `pageSize` | integer |  | Rows per page (default 100, max 500). |
+
+### `intake_answers`
+
+What the client wrote in their intake form, verbatim, by section.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `section` | string |  |  |
+
+### `profile_entries`
+
+The client's (and owner's) profiles on other platforms: status, URL, whether the bio links to the site, whether it is in the live schema sameAs, last verified.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
+### `quarantine`
+
+Referring domains the app quarantines as spam for this client, and why: the operator's global override, their toxic verdict, or Ahrefs' spam flag. Also lists domains the operator marked clean (overriding Ahrefs). The same rule as Backlinks → Spam.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
+| `pageSize` | integer |  | Rows per page (default 100, max 500). |
+
+### `fleet_overview`
+
+Every client on one page: 28-day clicks / impressions / position vs the previous 28 days (lifetime GSC store), open issues by severity, open and overdue work items, last activity date, and this month's link budget used. Sorted by what needs attention.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `end` | string |  | Last day of the 28-day window. Default: 2 days ago (Search Console lags). |
+| `sort` | `attention` \| `clicks` \| `change` \| `name` |  |  |
+
+## Read tools (existing, some extended)
+
+### `list_projects`
+
+List RankLens projects available in the data folder.
+
+_No input._
+
+### `list_snapshots`
+
+What Search Console data is stored for a project. With the lifetime store: the first and last day held (any range inside it can be asked for). Otherwise: the imported snapshots.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  |  |
+
+### `search_keywords`
+
+Find keywords matching a query in the latest snapshot, ranked by closeness (typo-tolerant).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `query` | string | yes |  |
+| `project` | string |  |  |
+| `limit` | integer |  |  |
+| `start` | string |  | YYYY-MM-DD. Default: 28 days before end. |
+| `end` | string |  | YYYY-MM-DD. Default: the last day with data. |
+
+### `top_opportunities`
+
+Ranked opportunities in the latest snapshot. preset: quickwins | lowctr | zeroclick | branded | local | all.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  |  |
+| `preset` | `quickwins` \| `lowctr` \| `zeroclick` \| `branded` \| `local` \| `all` |  |  |
+| `limit` | integer |  |  |
+| `start` | string |  | YYYY-MM-DD. Default: 28 days before end. |
+| `end` | string |  | YYYY-MM-DD. Default: the last day with data. |
+
+### `pages_for_keyword`
+
+Pages a keyword ranks on (real query×page data from a GSC API sync).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `query` | string | yes |  |
+| `project` | string |  |  |
+| `start` | string |  | YYYY-MM-DD. Default: 28 days before end. |
+| `end` | string |  | YYYY-MM-DD. Default: the last day with data. |
+
+### `keywords_for_page`
+
+All keywords a page ranks for (real query×page data from a GSC API sync).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `page` | string | yes |  |
+| `project` | string |  |  |
+| `limit` | integer |  |  |
+| `start` | string |  | YYYY-MM-DD. Default: 28 days before end. |
+| `end` | string |  | YYYY-MM-DD. Default: the last day with data. |
+
+### `keywords_by_city`
+
+Local keywords grouped by detected city (geo). Each city is checked against a real place list — the client's service-area cities and the places RankLens has resolved (Wikidata) — and anything unconfirmed is listed separately under unverified instead of as a city. Pass city to filter to one.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  |  |
+| `city` | string |  |  |
+| `includeUnverified` | boolean |  | Mix unverified geos into cities. |
+| `start` | string |  | YYYY-MM-DD. Default: 28 days before end. |
+| `end` | string |  | YYYY-MM-DD. Default: the last day with data. |
+
+### `game_plan`
+
+The project's game-plan items.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  |  |
+
+### `summary`
+
+KPI totals (clicks, impressions, CTR, average position) for a date range — by default the last 28 days with data.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  |  |
+| `start` | string |  | YYYY-MM-DD. Default: 28 days before end. |
+| `end` | string |  | YYYY-MM-DD. Default: the last day with data. |
+
+### `list_backlinks`
+
+Reconciled backlinks for a project (GSC × Ahrefs × Semrush × Mangools), spam-quarantined domains hidden by default, paged with cursor. Optional filters: bucket (confirmed | gsc-only | crawler-unverified | crawler-indexed | crawler-not-indexed), tool (gsc | ahrefs | semrush = present in that tool), rel (dofollow | nofollow | ugc | sponsored), target (page URL substring).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  |  |
+| `bucket` | `confirmed` \| `gsc-only` \| `crawler-unverified` \| `crawler-indexed` \| `crawler-not-indexed` |  |  |
+| `tool` | `gsc` \| `ahrefs` \| `semrush` |  |  |
+| `rel` | `dofollow` \| `nofollow` \| `ugc` \| `sponsored` |  |  |
+| `target` | string |  |  |
+| `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
+| `pageSize` | integer |  | Rows per page (default 100, max 500). |
+| `limit` | integer |  | Same as pageSize (kept for older callers). |
+| `excludeQuarantined` | boolean |  | Hide links from domains the app quarantines as spam (default true). |
+
+### `backlink_gaps`
+
+Links that crawlers found but Google likely can't see yet: bucket crawler-not-indexed (linking page verified not indexed) plus dofollow crawler-unverified (not in the GSC export, index status unknown). These are the force-index / follow-up candidates. Spam-quarantined domains hidden by default. Paged with cursor. Absence from GSC is not proof Google ignores a link — verify unverified ones before acting.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  |  |
+| `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
+| `pageSize` | integer |  | Rows per page (default 100, max 500). |
+| `limit` | integer |  | Same as pageSize (kept for older callers). |
+| `excludeQuarantined` | boolean |  | Hide links from domains the app quarantines as spam (default true). |
+
+### `anchor_report`
+
+What the backlinks pointing at a client say. Returns the anchor profile (share of links that are branded / naked URL / exact match / partial match / generic / empty-image / other), the top anchors with referring domains, links, dofollow share, best DR, target pages and which tools found them, and each target page's anchor mix with its exact-match share (for spotting over-optimised pages). Same classification as RankLens → Backlinks → Anchors: exact/partial use the client's non-branded Search Console keywords plus service terms. Spam-quarantined domains are excluded by default, as in the app. Optional: target (page URL substring), type (one anchor type), limit.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  |  |
+| `target` | string |  |  |
+| `type` | `branded` \| `naked` \| `exact` \| `partial` \| `generic` \| `empty` \| `other` |  |  |
+| `limit` | integer |  |  |
+| `excludeQuarantined` | boolean |  | Default true: leave out links from quarantined (spam) domains. |
+
+### `refdomain_summary`
+
+Per referring-domain rollup recomputed from the export: presence per tool (GSC / Ahrefs / Semrush), link counts, best Domain Rating / Authority Score, and the domain's best (most-confirmed) bucket.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  |  |
+| `bucket` | `confirmed` \| `gsc-only` \| `crawler-unverified` \| `crawler-indexed` \| `crawler-not-indexed` |  |  |
+| `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
+| `pageSize` | integer |  | Rows per page (default 100, max 500). |
+| `limit` | integer |  | Same as pageSize (kept for older callers). |
+| `excludeQuarantined` | boolean |  | Hide links from domains the app quarantines as spam (default true). |
+
+### `work_log`
+
+Completed work for a project, newest first, with the date it was done and what was observed after. The dated record of interventions.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  |  |
+| `since` | string |  |  |
+| `limit` | integer |  |  |
+
+### `work_plan`
+
+Open (planned/doing) work for a project, grouped by the month it is planned for.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  |  |
+
+### `campaign_status`
+
+Cross-client campaign progress: for a playbook and month, which clients have finished which steps, and how many are still outstanding per step. Answers 'who have I not sent the report to yet'.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `month` | string |  |  |
+| `playbook` | string |  |  |
+
+### `gsc_history`
+
+Day-by-day clicks, impressions, CTR and position for a whole site, one exact keyword, or one exact page URL, over any range in the stored history (which reaches past Google's 16 months), plus the client's annotations (launches, redirects, algorithm updates…) inside the range. Needs the lifetime store on the hosted server.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  |  |
+| `query` | string |  |  |
+| `page` | string |  |  |
+| `start` | string |  | YYYY-MM-DD. Default: 28 days before end. |
+| `end` | string |  | YYYY-MM-DD. Default: the last day with data. |
+
+### `top_pages`
+
+Pages by clicks (or impressions) for a date range, with excluded URLs hidden. Needs the lifetime store on the hosted server.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  |  |
+| `limit` | integer |  |  |
+| `order` | `clicks` \| `impressions` |  |  |
+| `search` | string |  |  |
+| `start` | string |  | YYYY-MM-DD. Default: 28 days before end. |
+| `end` | string |  | YYYY-MM-DD. Default: the last day with data. |
+
+### `refresh_data`
+
+Drop the cached copy of the hosted vault and fetch it again now. If the host is rate-limiting, says so with how long to wait instead of failing on the next call. No effect on file-based setups.
+
+_No input._
