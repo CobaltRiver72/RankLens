@@ -86,7 +86,8 @@ async function derivedEntries(projectId: string | null): Promise<Entry[]> {
     for (const r of rows) {
       const created = r.createdBy === "claude";
       if (!created && r.updatedBy !== "claude") continue;
-      const at = (typeof r.updatedAt === "number" ? r.updatedAt : typeof r.createdAt === "number" ? r.createdAt : typeof r.checkedAt === "number" ? r.checkedAt : 0) as number;
+      // Tables name their dates differently: tracked keywords have addedAt, SERP checks checkedAt.
+      const at = (["updatedAt", "createdAt", "addedAt", "checkedAt"].map((f) => r[f]).find((v) => typeof v === "number") ?? 0) as number;
       out.push({ at, table: t, key: String(r.id), projectId: (r.projectId as string) ?? null, status: created ? "inserted" : "updated", before: null, after: r, derived: true });
     }
   }
@@ -131,11 +132,14 @@ export function Activity() {
 }
 
 export function FleetActivity() {
-  return <ActivityView projectId={null} fleet />;
+  // The current client is passed only for the "this client / all clients" switch; the list is every client's.
+  const { projectId } = useAppState();
+  return <ActivityView projectId={projectId} fleet />;
 }
 
 function ActivityView({ projectId, fleet }: { projectId: string | null; fleet?: boolean }) {
   const openRecord = useOpenRecord();
+  const { setView } = useAppState();
   const [nonce, setNonce] = React.useState(0);
   const [table, setTable] = React.useState<string>("all");
   const data = useActivity(fleet ? null : projectId, nonce);
@@ -159,9 +163,23 @@ function ActivityView({ projectId, fleet }: { projectId: string | null; fleet?: 
         title={fleet ? "Claude activity · all clients" : "Claude activity"}
         subtitle="Every record Claude created or changed through the RankLens MCP: when, what changed, and where it is."
         actions={
-          <Button variant="outline" onClick={() => setNonce((n) => n + 1)}>
-            <RefreshCw className="h-4 w-4" /> Refresh
-          </Button>
+          <>
+            {projectId && (
+              <Segmented
+                size="default"
+                label="Whose activity"
+                value={fleet ? "all" : "client"}
+                onChange={(v) => setView(v === "all" ? "fleetactivity" : "activity")}
+                options={[
+                  { value: "client", label: names.get(projectId) ?? "This client" },
+                  { value: "all", label: "All clients" },
+                ]}
+              />
+            )}
+            <Button variant="outline" onClick={() => setNonce((n) => n + 1)}>
+              <RefreshCw className="h-4 w-4" /> Refresh
+            </Button>
+          </>
         }
       />
       {tablesPresent.length > 1 && (

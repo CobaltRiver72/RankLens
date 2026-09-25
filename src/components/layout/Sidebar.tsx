@@ -19,7 +19,7 @@ import {
   Radar,
   LineChart,
   ClipboardList,
-  Megaphone, Building2, Braces, ShieldAlert, Coins, Bot,} from "lucide-react";
+  Megaphone, Building2, Braces, ShieldAlert, Coins,} from "lucide-react";
 import { downloadProjectJson } from "@/lib/exportData";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db } from "@/lib/db";
@@ -53,7 +53,6 @@ const NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "workplan", label: "Work Plan", icon: ClipboardList },
   { key: "linkplan", label: "Link Plan", icon: Coins },
   { key: "gameplan", label: "Game Plan", icon: ListChecks },
-  { key: "activity", label: "Claude activity", icon: Bot },
   { key: "imports", label: "Imports", icon: Upload },
 ];
 
@@ -63,7 +62,6 @@ const NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
 const GLOBAL_NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "campaigns", label: "Campaigns", icon: Megaphone },
   { key: "fleetissues", label: "Issues · all clients", icon: ShieldAlert },
-  { key: "fleetactivity", label: "Claude activity · all", icon: Bot },
   { key: "marketplace", label: "Link Marketplace", icon: Store },
 ];
 
