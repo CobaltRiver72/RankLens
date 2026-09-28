@@ -401,6 +401,15 @@ async function main() {
   assert.ok(final.issue.some((i) => i.dedupeKey === "cannibal:ceramic"), "and Claude's issue landed");
   log("  ok: 412 stale-base → re-read → re-applied → 200; the browser's concurrent edits are intact");
 
+  // A tool that edits a row it read must not change what the next read sees.
+  const { readTables } = await import("../mcp/vaultWrite.mjs");
+  const first = await readTables(["issue"]);
+  first.tables.issue[0].title = "edited in place, never written";
+  const reread = await readTables(["issue"]); // same vault version: served from the cache
+  assert.equal(reread.mtimeMs, first.mtimeMs);
+  assert.notEqual(reread.tables.issue[0].title, "edited in place, never written", "the cache hands out copies");
+  log("  ok: cached tables are copies; an unsaved in-place edit does not leak into the next read");
+
   // 8. The raw route refuses a stale base outright (what the retry is protecting against).
   const meta = await (await realFetch(`${base}/__vault/meta`, { headers: { cookie: browserCookie } })).json();
   const raw = await realFetch(`${base}/__vault/patch`, {

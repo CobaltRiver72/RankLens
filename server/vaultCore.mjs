@@ -21,7 +21,7 @@
 //                                      tables → { ok, mtimeMs, results }
 //                                      (vaultPatch.mjs; for non-browser writers).
 //                                      With X-Vault-Actor, each change is logged.
-//   GET  /__vault/activity?project=&limit=&before=&since=&table=
+//   GET  /__vault/activity?project=&limit=&before=&since=&table=   (before: a page's `next`)
 //                                    → { ok, entries } — what patches changed,
 //                                      newest first (activityLog.mjs)
 //
@@ -37,7 +37,7 @@ import zlib from "node:zlib";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { applyPatch, isTableName, tablesBody, validateOps } from "./vaultPatch.mjs";
-import { actorOf, createActivityLog } from "./activityLog.mjs";
+import { actorOf, createActivityLog, cursorOf } from "./activityLog.mjs";
 
 const gzip = promisify(zlib.gzip);
 const gunzip = promisify(zlib.gunzip);
@@ -848,14 +848,18 @@ export function createVaultRoutes(opts) {
     if (method === "GET" && url.startsWith("/__vault/activity")) {
       const q = new URLSearchParams(url.includes("?") ? url.slice(url.indexOf("?") + 1) : "");
       const num = (k) => (q.get(k) && Number.isFinite(Number(q.get(k))) ? Number(q.get(k)) : undefined);
+      const limit = num("limit");
       const entries = await activity.read({
         project: q.get("project") || undefined,
         table: isTableName(q.get("table")) ? q.get("table") : undefined,
-        limit: num("limit"),
-        before: num("before"),
+        limit,
+        before: q.get("before") || undefined,
         since: num("since"),
       });
-      return sendJson(res, 200, { ok: true, entries });
+      // `next` continues exactly after the last entry, even inside one patch
+      // (they share a time); absent when this page was not full.
+      const full = entries.length === Math.min(Math.max(1, limit ?? 200), 2000);
+      return sendJson(res, 200, { ok: true, entries, ...(full ? { next: cursorOf(entries[entries.length - 1]) } : {}) });
     }
 
     return sendJson(res, 404, { ok: false, error: "unknown vault route" });

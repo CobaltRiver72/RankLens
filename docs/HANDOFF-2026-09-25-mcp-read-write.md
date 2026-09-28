@@ -172,3 +172,24 @@ is the client's own page; other modules from deeper pages are dropped
 "#23" and "Not in top 100" still read from the stored items. A check records
 the depth it asked for (`SerpCheck.depth`; none = 10), and a shallower check
 no longer counts as "checked in the last 12 hours" for a deeper run.
+
+## 9. Hardening from the audit review (2026-09-28)
+
+The audit session's review of the write path (docs/AUDIT-2026-09-24.md,
+"Follow-up 2026-09-25 (2)") reported four problems in this session's code.
+All four are fixed:
+
+| Finding | Fix | Test |
+|---|---|---|
+| MEDIUM: `/__vault/patch` took any `keyPath`, so `{op:"put", table:"project", keyPath:"name", row:{id:"p-other", name:"Acme"}}` replaced (dropped) the project named Acme | `PRIMARY_KEY` per table in `server/vaultPatch.mjs` ("id" for all); any other keyPath is a 400 `bad-key-path`. This also removes the shared-index problem with two keyPaths in one patch | `test/vault_patch_check.mjs` |
+| LOW: `readTables` handed out its cached arrays, so an in-place edit followed by a failed write leaked into the next read | the cache stores, and hands out, copies (`structuredClone`) | `test/mcp_write_check.mjs` |
+| INFO: `/__vault/activity?before=` paged by `at`, which every entry of one patch shares, so a page boundary inside a bulk create skipped the rest | each entry carries `n` (its place in the patch); `before` takes the `next` cursor (`"<at>:<n>"`) the route now returns on a full page; a bare time still means "older than this" | `test/vault_patch_check.mjs` |
+| BUG: an interrupted daily GSC backup (VACUUM INTO straight to `gsc-<date>.sqlite`) opened empty, was kept as one of the seven, and blocked that day's retry | `backupTo` writes `<dest>.partial`, checks it (`PRAGMA quick_check`, has tables), then renames; the daily job deletes any `gsc-*.sqlite` that has a `-journal` beside it (left by the old code) before deciding whether today is done | `test/gsc_store_check.mjs` |
+
+Not changed: tombstones still prune at 90 days, and `/__vault/tables` still
+reads the whole file. Both were reported as information only.
+
+The GSC store scaling proposals (worker-thread reads, weekly compressed
+backups, incremental vacuum) are **parked**: the storage choice (Hostinger
+SQLite or Cloudflare) comes first, and no lifetime GSC is loaded for the
+other clients until that database is built and tested.
