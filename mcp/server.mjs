@@ -549,6 +549,8 @@ function fmtLink(e) {
     inSemrush: !!e.inSemrush,
     inMangools: !!e.inMangools,
     domainRating: e.domainRating ?? null,
+    // Set when the export had no DR and the app's metrics cache supplied it.
+    ...(e.domainRatingFrom ? { domainRatingFrom: e.domainRatingFrom } : {}),
     urlRating: e.urlRating ?? null,
     pageAscore: e.pageAscore ?? null,
     linkLive: e.linkLive,
@@ -851,6 +853,7 @@ server.registerTool(
           semrush: d.semrushLinkCount ?? null,
         },
         bestDomainRating: d.bestDomainRating ?? null,
+        ...(d.domainRatingFrom ? { domainRatingFrom: d.domainRatingFrom } : {}),
         bestAscore: d.bestAscore ?? null,
         firstSeen: d.firstSeen ?? null,
         lastSeen: d.lastSeen ?? null,

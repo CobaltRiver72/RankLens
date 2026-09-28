@@ -234,3 +234,22 @@ keys a pasted URL exactly the way the importer keyed the links.
 Tests: `test/links_to_page_check.mjs` covers the rules, and
 `test/mcp_write_check.mjs` covers the tool end to end: a path, a redirect,
 Google's count and plan items.
+
+## 11. DR from the metrics cache in the MCP (2026-09-28)
+
+The app fills a backlink's empty DR and traffic from the shared metrics cache:
+paid Ahrefs checks and Marketplace imports, in `domainMetricsResult`. The
+MCP didn't, so a domain the app showed at DR 55 read `null` through
+`list_backlinks`, `links_to_page`, `anchor_report` and `refdomain_summary`,
+and lists sorted by DR came out in a different order.
+
+The pure half of `src/lib/metricsCache.ts` (host keys, folding rows into the
+newest answer per host, `fillMetricGaps`) moved unchanged to
+`src/lib/metricsCore.ts`, which `metricsCache.ts` re-exports. `mcp/anchors.mjs`
+`linksWithQuarantine` now fills links and domains by the same rules:
+- the key is the domain's host, which in the app is its domain key;
+- the newest answer wins;
+- a DR the export carried is never overwritten.
+
+A filled value says where it came from (`domainRatingFrom`: "ahrefs check" or
+"metrics import"). Covered in `test/mcp_write_check.mjs`.

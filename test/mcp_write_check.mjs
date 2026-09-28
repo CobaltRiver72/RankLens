@@ -187,14 +187,19 @@ async function main() {
     backlinkRow: [
       ...[
         ["https://news-one.example/story", "test-detailer.invalid/ceramic-coating", "ceramic coating", 60],
-        ["https://blog-two.example/post", "test-detailer.invalid/ceramic-coating", "Test Detailer", 30],
+        ["https://blog-two.example/post", "test-detailer.invalid/ceramic-coating", "Test Detailer", undefined], // no DR in the export
         ["https://old-three.example/page", "test-detailer.invalid/coating.html", "coating", 20],
-        ["https://blog-two.example/tint", "test-detailer.invalid/window-tint", "window tint", 30],
+        ["https://blog-two.example/tint", "test-detailer.invalid/window-tint", "window tint", undefined],
       ].map(([src, target, anchor, dr], i) => {
         const srcKey = src.replace(/^https:\/\//, "");
         return { id: `br${i}`, importId: "bi-ahrefs", projectId: P1.id, granularity: "link", sourceUrlRaw: src, targetUrlRaw: `https://${target}/`, sourceUrlKey: srcKey, sourceUrlLenient: srcKey, sourceDomainKey: srcKey.split("/")[0], sourceRegDomain: srcKey.split("/")[0], targetUrlKey: target, linkKey: `${srcKey} ${target}`, anchor, domainRating: dr };
       }),
       { id: "br-gsc", importId: "bi-gsc-targets", projectId: P1.id, granularity: "targetPage", targetUrlRaw: "https://test-detailer.invalid/ceramic-coating/", targetUrlKey: "test-detailer.invalid/ceramic-coating", linkCount: 9 },
+    ],
+    // The app's DR cache: fills blog-two (no DR exported), never overrides old-three's exported 20.
+    domainMetricsResult: [
+      { id: "dm1", domainKey: "blog-two.example", host: "blog-two.example", kind: "dr-free", domainRating: 45, source: "live", checkedAt: Date.now() - 86_400_000 },
+      { id: "dm2", domainKey: "old-three.example", host: "old-three.example", kind: "dr-free", domainRating: 75, source: "live", checkedAt: Date.now() - 86_400_000 },
     ],
     redirectResult: [{ id: "test-detailer.invalid/coating.html", url: "https://test-detailer.invalid/coating.html", chain: [{ url: "https://test-detailer.invalid/coating.html", status: 301 }], finalUrl: "https://test-detailer.invalid/ceramic-coating/", finalStatus: 200, checkedAt: 1 }],
   };
@@ -405,6 +410,16 @@ async function main() {
   assert.equal(ltp.domains[0].domain, "news-one.example", "highest DR first among equals");
   assert.ok(ltp.planned.some((i) => i.id === lp.item.id && i.status === "verified"), "the Link Plan item bought for this page is listed");
   assert.ok(ltp.anchorMix.branded && ltp.anchorMix.branded.links === 1, "the brand-name anchor reads as branded");
+  const blogTwo = ltp.domains.find((d) => d.domain === "blog-two.example");
+  assert.equal(blogTwo.bestDr, 45, "DR the export lacked comes from the app's metrics cache");
+  assert.equal(ltp.domains.find((d) => d.domain === "old-three.example").bestDr, 20, "an exported DR is never overwritten by the cache");
+  assert.deepEqual(ltp.domains.map((d) => d.domain), ["news-one.example", "blog-two.example", "old-three.example"], "so the order matches the app's");
+  const bl = await call("list_backlinks", { project: P1.id, target: "ceramic-coating" });
+  const blogTwoLink = bl.links.find((l) => l.domain === "blog-two.example");
+  assert.equal(blogTwoLink.domainRating, 45);
+  assert.equal(blogTwoLink.domainRatingFrom, "ahrefs check");
+  const rd = await call("refdomain_summary", { project: P1.id });
+  assert.equal(rd.domains.find((d) => d.domainKey === "blog-two.example").bestDomainRating, 45, "and the domain rollup too");
   const ltpNone = await call("links_to_page", { project: P1.id, page: "https://test-detailer.invalid/nothing-here/" });
   assert.equal(ltpNone.summary.links, 0);
   assert.match(ltpNone.note, /No imported export/);
