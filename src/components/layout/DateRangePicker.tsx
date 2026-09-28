@@ -124,18 +124,21 @@ export function DateRangePicker() {
   return (
     <DropdownMenu.Root open={open} onOpenChange={(v) => !busy && setOpen(v)}>
       <DropdownMenu.Trigger asChild>
+        {/* Tighter on a phone, chevron dropped: at 189px it pushed the top
+            bar's Import button off a 375px screen once the header gained the
+            Claude activity icon. The calendar still says what this is. */}
         <button
-          className="flex h-9 items-center gap-2 rounded-lg border bg-card px-3 text-sm shadow-sm transition-colors hover:bg-accent disabled:opacity-60"
+          className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg border bg-card px-2.5 text-sm shadow-sm transition-colors hover:bg-accent disabled:opacity-60 sm:gap-2 sm:px-3"
           disabled={busy}
           title="Choose the date range for Keywords & Pages (queries Google Search Console)"
         >
           {busy ? (
-            <Loader2 className="h-4 w-4 animate-spin text-primary" />
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" />
           ) : (
-            <Calendar className="h-4 w-4 text-muted-foreground" />
+            <Calendar className="h-4 w-4 shrink-0 text-muted-foreground" />
           )}
-          <span className="max-w-[8rem] truncate sm:max-w-[22rem]">{busy ? msg || "Loading…" : label}</span>
-          <ChevronsUpDown className="h-4 w-4 text-muted-foreground" />
+          <span className="max-w-[6.5rem] truncate sm:max-w-[22rem]">{busy ? msg || "Loading…" : label}</span>
+          <ChevronsUpDown className="hidden h-4 w-4 text-muted-foreground sm:block" />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>

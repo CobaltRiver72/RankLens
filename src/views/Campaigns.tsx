@@ -159,7 +159,7 @@ export function Campaigns() {
       />
 
       <div className="flex flex-wrap items-end gap-3">
-        <div className="flex flex-col gap-1">
+        <div className="flex min-w-0 max-w-full flex-col gap-1">
           <label htmlFor="cp-pb" className="text-xs font-medium text-muted-foreground">
             Playbook
           </label>
@@ -167,7 +167,7 @@ export function Campaigns() {
             id="cp-pb"
             value={selected?.id ?? ""}
             onChange={(e) => setSelectedId(e.target.value)}
-            className="h-9 min-w-[18rem] rounded-md border bg-background px-2 text-sm"
+            className="h-9 min-w-[min(18rem,100%)] rounded-md border bg-background px-2 text-sm"
           >
             {playbooks.map((p) => (
               <option key={p.id} value={p.id}>
@@ -183,7 +183,7 @@ export function Campaigns() {
             <EvidenceLine evidence={selected.evidence} />
           </div>
         )}
-        <div className="flex flex-col gap-1">
+        <div className="flex min-w-0 max-w-full flex-col gap-1">
           <label htmlFor="cp-month" className="text-xs font-medium text-muted-foreground">
             Month
           </label>
@@ -382,7 +382,9 @@ function StepEditor({ playbook }: { playbook: Playbook }) {
             className="h-9 w-80 rounded-md border bg-background px-2 text-sm"
           />
         </div>
-        <div className="flex flex-col gap-1">
+        {/* max-w-full: a select is as wide as its longest option (357px here),
+            and uncapped it ran out of the card and slid the page sideways on a phone. */}
+        <div className="flex min-w-0 max-w-full flex-col gap-1">
           <label htmlFor="pb-add" className="text-xs font-medium text-muted-foreground">
             Add a step
           </label>
@@ -390,7 +392,7 @@ function StepEditor({ playbook }: { playbook: Playbook }) {
             id="pb-add"
             value={addKind}
             onChange={(e) => setAddKind(e.target.value)}
-            className="h-9 min-w-[16rem] rounded-md border bg-background px-2 text-sm"
+            className="h-9 w-full min-w-[min(16rem,100%)] max-w-full rounded-md border bg-background px-2 text-sm"
           >
             {WORK_KINDS.map((k) => (
               <option key={k.key} value={k.key}>

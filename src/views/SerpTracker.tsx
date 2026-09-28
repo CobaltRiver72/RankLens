@@ -362,8 +362,10 @@ function RunPanel({
 
   return (
     <div className="space-y-3 rounded-xl border bg-card p-4 shadow-soft">
-      <div className="flex items-start justify-between gap-3">
-        <div>
+      {/* Wraps like PageHeader: beside the settings button on a phone, the
+          title and its line of text got ~130px, one or two words a line. */}
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+        <div className="min-w-[14rem] flex-1">
           <button
             type="button"
             onClick={() => collapsible && setOpen(false)}
