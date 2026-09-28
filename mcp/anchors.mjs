@@ -31,8 +31,37 @@ export function quarantineReason({ flag, verdict, spamLinks }) {
  * @param {object} exp  export-shaped project (vaultSource splitByProject)
  */
 export async function linksWithQuarantine(exp) {
-  const { links, domains, hasData, gscTruncated } = reconcileBacklinks(exp);
-  const { tables } = await readTables(["domainFlag"]);
+  const reconciled = reconcileBacklinks(exp);
+  const { hasData, gscTruncated } = reconciled;
+  const { tables } = await readTables(["domainFlag", "domainMetricsResult"]);
+  // DR and traffic the app has on file for a domain (a paid Ahrefs check, or a
+  // Marketplace import) fill the fields the exports left empty, by the app's
+  // own rules (metricsCore.ts: exact host, newest answer, import values never
+  // overwritten). Without this, a domain the app shows at DR 55 read "no DR"
+  // here, and lists sorted by DR came out in a different order.
+  const { fillMetricGaps, indexMetricRows } = await import("../src/lib/metricsCore.ts");
+  const cache = indexMetricRows(tables.domainMetricsResult || []);
+  // A domain's host in the app is its domain key (reconcile.ts: domainKeys(dk).displayHost).
+  const links = fillMetricGaps(
+    reconciled.links,
+    cache,
+    (l) => ({ host: l.sourceDomainKey, dr: l.domainRating, traffic: l.domainTraffic }),
+    (l, fill) => ({
+      ...l,
+      ...(fill.dr ? { domainRating: fill.dr.value, domainRatingFrom: fill.dr.liveAt ? "ahrefs check" : "metrics import" } : {}),
+      ...(fill.traffic ? { domainTraffic: fill.traffic.value, domainTrafficFrom: fill.traffic.liveAt ? "ahrefs check" : "metrics import" } : {}),
+    }),
+  );
+  const domains = fillMetricGaps(
+    reconciled.domains,
+    cache,
+    (d) => ({ host: d.domainKey, dr: d.bestDomainRating, traffic: d.domainTraffic }),
+    (d, fill) => ({
+      ...d,
+      ...(fill.dr ? { bestDomainRating: fill.dr.value, domainRatingFrom: fill.dr.liveAt ? "ahrefs check" : "metrics import" } : {}),
+      ...(fill.traffic ? { domainTraffic: fill.traffic.value, domainTrafficFrom: fill.traffic.liveAt ? "ahrefs check" : "metrics import" } : {}),
+    }),
+  );
   const flags = new Map((tables.domainFlag || []).map((f) => [String(f.id).toLowerCase(), f.flag]));
   const verdicts = new Map((exp.linkVerdicts || []).map((v) => [`${v.subjectKind}|${v.subjectKey}`, v.verdict]));
   const spamByDomain = new Map();

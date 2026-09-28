@@ -172,3 +172,84 @@ is the client's own page; other modules from deeper pages are dropped
 "#23" and "Not in top 100" still read from the stored items. A check records
 the depth it asked for (`SerpCheck.depth`; none = 10), and a shallower check
 no longer counts as "checked in the last 12 hours" for a deeper run.
+
+## 9. Hardening from the audit review (2026-09-28)
+
+The audit session's review of the write path (docs/AUDIT-2026-09-24.md,
+"Follow-up 2026-09-25 (2)") reported four problems in this session's code.
+All four are fixed:
+
+| Finding | Fix | Test |
+|---|---|---|
+| MEDIUM: `/__vault/patch` took any `keyPath`, so `{op:"put", table:"project", keyPath:"name", row:{id:"p-other", name:"Acme"}}` replaced (dropped) the project named Acme | `PRIMARY_KEY` per table in `server/vaultPatch.mjs` ("id" for all); any other keyPath is a 400 `bad-key-path`. This also removes the shared-index problem with two keyPaths in one patch | `test/vault_patch_check.mjs` |
+| LOW: `readTables` handed out its cached arrays, so an in-place edit followed by a failed write leaked into the next read | the cache stores, and hands out, copies (`structuredClone`) | `test/mcp_write_check.mjs` |
+| INFO: `/__vault/activity?before=` paged by `at`, which every entry of one patch shares, so a page boundary inside a bulk create skipped the rest | each entry carries `n` (its place in the patch); `before` takes the `next` cursor (`"<at>:<n>"`) the route now returns on a full page; a bare time still means "older than this" | `test/vault_patch_check.mjs` |
+| BUG: an interrupted daily GSC backup (VACUUM INTO straight to `gsc-<date>.sqlite`) opened empty, was kept as one of the seven, and blocked that day's retry | `backupTo` writes `<dest>.partial`, checks it (`PRAGMA quick_check`, has tables), then renames; the daily job deletes any `gsc-*.sqlite` that has a `-journal` beside it (left by the old code) before deciding whether today is done | `test/gsc_store_check.mjs` |
+
+Not changed: tombstones still prune at 90 days, and `/__vault/tables` still
+reads the whole file. Both were reported as information only.
+
+The GSC store scaling proposals (worker-thread reads, weekly compressed
+backups, incremental vacuum) are **parked**: the storage choice (Hostinger
+SQLite or Cloudflare) comes first, and no lifetime GSC is loaded for the
+other clients until that database is built and tested.
+
+## 10. Links to a page (2026-09-28)
+
+Paste one of a client's URLs, or a path on its site ("/ceramic-coating/"),
+and see every backlink that reaches it. **Backlinks → Links to a page** in
+the app; `links_to_page` in the MCP (69 tools). Both run
+`src/lib/backlinks/linksToPage.ts`, so they give the same answer.
+
+A link "reaches" the page in one of three ways, each labelled:
+
+- **This URL:** the link's target is the page by the importer's own URL key, so http/https, "www.", a trailing slash and tracking parameters don't count.
+- **Another spelling:** letter case, a query string, `/index.html` (the lenient key agrees).
+- **Via redirect:** the link names another URL that a redirect check traced to this page. On SFSC, `/ceramic-coatings-naples-fl/` redirects to `/ceramic-coating/`. That page had 12 referring domains by its own URL and has 90 once the redirect is counted, 192 of its 204 links through it.
+
+It also shows:
+- a summary: referring domains, links, dofollow, new in 90 days, lost (checked) and reported lost (a crawler's flag);
+- Search Console's own incoming-link count, from the newest "Top target pages" import;
+- the other URLs counted as this page;
+- one row per referring domain, or every link;
+- the anchor mix, with the same classifier as Anchors;
+- the Link Plan items aimed at the page.
+
+A URL that itself redirects says so and offers the page it lands on. The
+"most-linked pages" picker folds redirected URLs into the page they land on.
+Spam-quarantined domains are left out unless "Include spam" is ticked, with
+All Links' rules, since the links come through Anchors' `useReportLinks`.
+
+Ways in:
+- the page drawer ("Backlinks to this page");
+- a target page in the Link Plan;
+- a row of Anchors → By target page.
+
+All of them go through `src/views/backlinks/openLinksToPage.ts`, a small file that doesn't load the Backlinks code.
+
+Refactor: the URL-key functions moved unchanged from `canonical.ts` to a pure
+`src/lib/backlinks/urlKey.ts` (re-exported from `canonical.ts`), so the MCP
+keys a pasted URL exactly the way the importer keyed the links.
+
+Tests: `test/links_to_page_check.mjs` covers the rules, and
+`test/mcp_write_check.mjs` covers the tool end to end: a path, a redirect,
+Google's count and plan items.
+
+## 11. DR from the metrics cache in the MCP (2026-09-28)
+
+The app fills a backlink's empty DR and traffic from the shared metrics cache:
+paid Ahrefs checks and Marketplace imports, in `domainMetricsResult`. The
+MCP didn't, so a domain the app showed at DR 55 read `null` through
+`list_backlinks`, `links_to_page`, `anchor_report` and `refdomain_summary`,
+and lists sorted by DR came out in a different order.
+
+The pure half of `src/lib/metricsCache.ts` (host keys, folding rows into the
+newest answer per host, `fillMetricGaps`) moved unchanged to
+`src/lib/metricsCore.ts`, which `metricsCache.ts` re-exports. `mcp/anchors.mjs`
+`linksWithQuarantine` now fills links and domains by the same rules:
+- the key is the domain's host, which in the app is its domain key;
+- the newest answer wins;
+- a DR the export carried is never overwritten.
+
+A filled value says where it came from (`domainRatingFrom`: "ahrefs check" or
+"metrics import"). Covered in `test/mcp_write_check.mjs`.

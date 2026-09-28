@@ -36,6 +36,7 @@ import { FillView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { useOpenLinksToPage } from "@/views/backlinks/openLinksToPage";
 
 const STATUS_LABEL: Record<LinkPlanStatus, string> = {
   planned: "Planned",
@@ -98,6 +99,7 @@ function LastCheck({ item }: { item: LinkPlanItem }) {
 export function LinkPlan() {
   const { projectId } = useAppState();
   const openRecord = useOpenRecord();
+  const openLinksToPage = useOpenLinksToPage();
   const { focusId, isFocus } = useFocusRecord();
   const [month, setMonth] = React.useState(monthKey(new Date()));
   const [by, setBy] = React.useState<ByFilter>("all");
@@ -150,9 +152,17 @@ export function LinkPlan() {
         cell: ({ row }) => (
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <span className="truncate font-medium" title={row.original.targetPage}>
+              <button
+                type="button"
+                className="truncate text-left font-medium hover:text-primary hover:underline"
+                title={`${row.original.targetPage}: see every backlink to this page`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openLinksToPage(row.original.targetPage);
+                }}
+              >
                 {pathOf(row.original.targetPage)}
-              </span>
+              </button>
               <ClaudeBadge row={row.original} />
             </div>
             <EvidenceLine evidence={row.original.evidence} />
@@ -259,7 +269,7 @@ export function LinkPlan() {
         meta: { label: "Work item" } satisfies ColumnMetaRL,
       },
     ],
-    [openRecord],
+    [openRecord, openLinksToPage],
   );
 
   if (!projectId) {

@@ -37,9 +37,13 @@ export function createActivityLog(dir) {
     const at = Date.now();
     const lines = results
       .filter((r) => r.status === "inserted" || r.status === "updated")
-      .map((r) =>
+      .map((r, n) =>
         JSON.stringify({
           at,
+          // Every entry of one patch shares `at`; `n` orders them within it, so
+          // a page can end part-way through a bulk create and the next page
+          // pick up exactly where it stopped (see cursorOf).
+          n,
           actor,
           table: r.table,
           key: r.key,
@@ -62,11 +66,14 @@ export function createActivityLog(dir) {
   }
 
   /**
-   * Newest first. `project` limits to one client; `before` pages backwards.
-   * @param {{ project?: string, limit?: number, before?: number, since?: number, table?: string }} o
+   * Newest first. `project` limits to one client; `before` pages backwards:
+   * a cursor from a previous page ("<at>:<n>", the `next` it returned), or a
+   * time in ms for "everything older than this".
+   * @param {{ project?: string, limit?: number, before?: number|string, since?: number, table?: string }} o
    */
   async function read(o = {}) {
     const limit = Math.min(Math.max(1, o.limit ?? 200), 2000);
+    const cursor = parseCursor(o.before);
     const out = [];
     for (const f of [file, older]) {
       const text = await fs.readFile(f, "utf8").catch(() => "");
@@ -84,7 +91,7 @@ export function createActivityLog(dir) {
         if (o.project && e.projectId && e.projectId !== o.project) continue;
         if (o.since && e.at < o.since) continue;
         if (o.table && e.table !== o.table) continue;
-        if (o.before && e.at >= o.before) continue;
+        if (cursor && (e.at > cursor.at || (e.at === cursor.at && (e.n ?? 0) >= cursor.n))) continue;
         out.push(e);
       }
       if (out.length >= limit) break;
@@ -93,4 +100,17 @@ export function createActivityLog(dir) {
   }
 
   return { append, read, file };
+}
+
+/** The cursor that continues after `e`: "<at>:<n>". */
+export function cursorOf(e) {
+  return `${e.at}:${e.n ?? 0}`;
+}
+
+/** "<at>:<n>" → that position; a bare time → before every entry at that time; anything else → no cursor. */
+function parseCursor(v) {
+  if (v === undefined || v === null || v === "") return null;
+  const m = /^(\d+)(?::(\d+))?$/.exec(String(v));
+  if (!m) return null;
+  return { at: Number(m[1]), n: m[2] === undefined ? -Infinity : Number(m[2]) };
 }

@@ -127,7 +127,7 @@ export async function openGscStore(file) {
     }
     return { ok: false, reason: `could not open ${file}: ${e?.message || e}` };
   }
-  const store = createStore(db, file);
+  const store = createStore(db, file, DatabaseSync);
   // Housekeeping, never a reason to go without the store: VACUUM needs free
   // disk about the size of the file, and fails when it cannot have it.
   try {
@@ -138,7 +138,7 @@ export async function openGscStore(file) {
   return { ok: true, store };
 }
 
-function createStore(db, file) {
+function createStore(db, file, DatabaseSync) {
   const stmt = new Map();
   const prep = (sql) => {
     let s = stmt.get(sql);
@@ -500,8 +500,29 @@ function createStore(db, file) {
    */
   function backupTo(dest) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.rmSync(dest, { force: true });
-    db.exec(`VACUUM INTO '${dest.replaceAll("'", "''")}'`);
+    // Written under a temporary name and renamed only once it is complete and
+    // opens as a real store. VACUUM INTO straight to `dest` meant a process
+    // killed mid-copy left a partial file (plus its -journal) that opened as an
+    // EMPTY database, and the daily job, finding today's name taken, kept it as
+    // one of the seven good copies and never tried again.
+    const tmp = `${dest}.partial`;
+    for (const f of [tmp, `${tmp}-journal`]) fs.rmSync(f, { force: true });
+    try {
+      db.exec(`VACUUM INTO '${tmp.replaceAll("'", "''")}'`);
+      const check = new DatabaseSync(tmp, { readOnly: true });
+      try {
+        const ok = check.prepare("PRAGMA quick_check").get();
+        const tables = check.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'").get();
+        if (Object.values(ok ?? {})[0] !== "ok" || !tables?.n) throw new Error("the copy did not verify");
+      } finally {
+        check.close();
+      }
+      for (const f of [dest, `${dest}-journal`]) fs.rmSync(f, { force: true });
+      fs.renameSync(tmp, dest);
+    } catch (e) {
+      for (const f of [tmp, `${tmp}-journal`]) fs.rmSync(f, { force: true });
+      throw e;
+    }
   }
 
   function sizeBytes() {

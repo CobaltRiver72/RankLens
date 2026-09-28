@@ -177,7 +177,32 @@ async function main() {
   const seed = { project: [P1, P2], workItem: [], playbook: [], annotation: [], gamePlanItem: [], trackedKeyword: [], linkVendor: [
     { id: "v1", domain: "goodblog.example", status: "available", minPrice: 150, importDomainRating: 45, importTraffic: 3000, importMetricsAt: Date.now() - 5 * 86_400_000, tags: ["Ceramic Coating"], contacts: [], source: "manual", createdAt: 1, updatedAt: 1 },
     { id: "v2", domain: "junk.example", status: "rejected", minPrice: 5, contacts: [], source: "manual", createdAt: 1, updatedAt: 1 },
-  ], issue: [], linkPlanItem: [], linkBudget: [], serpCheck: [], domainFlag: [], "~tombstones": [] };
+  ], issue: [], linkPlanItem: [], linkBudget: [], serpCheck: [], domainFlag: [], "~tombstones": [],
+    // Backlinks for links_to_page: two to the page, one to its old URL (which
+    // redirects there), one to another page, and Google's own count.
+    backlinkImport: [
+      { id: "bi-ahrefs", projectId: P1.id, tool: "ahrefs", reportType: "ahrefs_backlinks", asOf: "2026-09-01", importedAt: 1 },
+      { id: "bi-gsc-targets", projectId: P1.id, tool: "gsc", reportType: "gsc_top_target_pages", asOf: "2026-09-01", importedAt: 1 },
+    ],
+    backlinkRow: [
+      ...[
+        ["https://news-one.example/story", "test-detailer.invalid/ceramic-coating", "ceramic coating", 60],
+        ["https://blog-two.example/post", "test-detailer.invalid/ceramic-coating", "Test Detailer", undefined], // no DR in the export
+        ["https://old-three.example/page", "test-detailer.invalid/coating.html", "coating", 20],
+        ["https://blog-two.example/tint", "test-detailer.invalid/window-tint", "window tint", undefined],
+      ].map(([src, target, anchor, dr], i) => {
+        const srcKey = src.replace(/^https:\/\//, "");
+        return { id: `br${i}`, importId: "bi-ahrefs", projectId: P1.id, granularity: "link", sourceUrlRaw: src, targetUrlRaw: `https://${target}/`, sourceUrlKey: srcKey, sourceUrlLenient: srcKey, sourceDomainKey: srcKey.split("/")[0], sourceRegDomain: srcKey.split("/")[0], targetUrlKey: target, linkKey: `${srcKey} ${target}`, anchor, domainRating: dr };
+      }),
+      { id: "br-gsc", importId: "bi-gsc-targets", projectId: P1.id, granularity: "targetPage", targetUrlRaw: "https://test-detailer.invalid/ceramic-coating/", targetUrlKey: "test-detailer.invalid/ceramic-coating", linkCount: 9 },
+    ],
+    // The app's DR cache: fills blog-two (no DR exported), never overrides old-three's exported 20.
+    domainMetricsResult: [
+      { id: "dm1", domainKey: "blog-two.example", host: "blog-two.example", kind: "dr-free", domainRating: 45, source: "live", checkedAt: Date.now() - 86_400_000 },
+      { id: "dm2", domainKey: "old-three.example", host: "old-three.example", kind: "dr-free", domainRating: 75, source: "live", checkedAt: Date.now() - 86_400_000 },
+    ],
+    redirectResult: [{ id: "test-detailer.invalid/coating.html", url: "https://test-detailer.invalid/coating.html", chain: [{ url: "https://test-detailer.invalid/coating.html", status: 301 }], finalUrl: "https://test-detailer.invalid/ceramic-coating/", finalStatus: 200, checkedAt: 1 }],
+  };
   let r = await browserPut(seed);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const sync = await realFetch(`${base}/api/companion/v1/clients/sync`, {
@@ -374,6 +399,33 @@ async function main() {
   assert.equal(vd.dr, 45);
   log("  ok: budget, planned link (vendor price, work item), verified dofollow placement, nofollow → lost, vendor status");
 
+  // Links to a page: exact, through a redirect, Google's count, and the plan.
+  const ltp = await call("links_to_page", { project: P1.id, page: "/ceramic-coating/" });
+  assert.equal(ltp.page, "test-detailer.invalid/ceramic-coating", "a path is read on the client's own domain");
+  assert.equal(ltp.summary.links, 3, "two to the page, one to its old URL; not the window-tint link");
+  assert.equal(ltp.summary.viaRedirect, 1);
+  assert.equal(ltp.links.find((l) => l.reaches === "redirect").via, "test-detailer.invalid/coating.html");
+  assert.equal(ltp.summary.referringDomains, 3);
+  assert.equal(ltp.summary.gscIncomingLinks, 9, "Search Console's Top target pages count");
+  assert.equal(ltp.domains[0].domain, "news-one.example", "highest DR first among equals");
+  assert.ok(ltp.planned.some((i) => i.id === lp.item.id && i.status === "verified"), "the Link Plan item bought for this page is listed");
+  assert.ok(ltp.anchorMix.branded && ltp.anchorMix.branded.links === 1, "the brand-name anchor reads as branded");
+  const blogTwo = ltp.domains.find((d) => d.domain === "blog-two.example");
+  assert.equal(blogTwo.bestDr, 45, "DR the export lacked comes from the app's metrics cache");
+  assert.equal(ltp.domains.find((d) => d.domain === "old-three.example").bestDr, 20, "an exported DR is never overwritten by the cache");
+  assert.deepEqual(ltp.domains.map((d) => d.domain), ["news-one.example", "blog-two.example", "old-three.example"], "so the order matches the app's");
+  const bl = await call("list_backlinks", { project: P1.id, target: "ceramic-coating" });
+  const blogTwoLink = bl.links.find((l) => l.domain === "blog-two.example");
+  assert.equal(blogTwoLink.domainRating, 45);
+  assert.equal(blogTwoLink.domainRatingFrom, "ahrefs check");
+  const rd = await call("refdomain_summary", { project: P1.id });
+  assert.equal(rd.domains.find((d) => d.domainKey === "blog-two.example").bestDomainRating, 45, "and the domain rollup too");
+  const ltpNone = await call("links_to_page", { project: P1.id, page: "https://test-detailer.invalid/nothing-here/" });
+  assert.equal(ltpNone.summary.links, 0);
+  assert.match(ltpNone.note, /No imported export/);
+  assert.match(await call("links_to_page", { project: P1.id, page: "javascript:alert(1)" }, { expectError: true }), /Cannot read/);
+  log("  ok: links_to_page finds the page's links (exact and via redirect), Google's count and the plan items");
+
   // 7. A stale-base write is refused and retried, and a concurrent browser edit survives.
   log("\n7. Stale-base write vs a concurrent browser save");
   let injected = false;
@@ -400,6 +452,15 @@ async function main() {
   assert.equal(final.workItem.find((w) => w.id === fix.item.id).notes, "operator note typed in the browser", "the browser's note survived");
   assert.ok(final.issue.some((i) => i.dedupeKey === "cannibal:ceramic"), "and Claude's issue landed");
   log("  ok: 412 stale-base → re-read → re-applied → 200; the browser's concurrent edits are intact");
+
+  // A tool that edits a row it read must not change what the next read sees.
+  const { readTables } = await import("../mcp/vaultWrite.mjs");
+  const first = await readTables(["issue"]);
+  first.tables.issue[0].title = "edited in place, never written";
+  const reread = await readTables(["issue"]); // same vault version: served from the cache
+  assert.equal(reread.mtimeMs, first.mtimeMs);
+  assert.notEqual(reread.tables.issue[0].title, "edited in place, never written", "the cache hands out copies");
+  log("  ok: cached tables are copies; an unsaved in-place edit does not leak into the next read");
 
   // 8. The raw route refuses a stale base outright (what the retry is protecting against).
   const meta = await (await realFetch(`${base}/__vault/meta`, { headers: { cookie: browserCookie } })).json();

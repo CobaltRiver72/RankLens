@@ -9,7 +9,8 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { ListChecks, Check, Tag as TagIcon, X, Ban } from "lucide-react";
+import { ListChecks, Check, Tag as TagIcon, X, Ban, Link2 } from "lucide-react";
+import { useOpenLinksToPage } from "@/views/backlinks/openLinksToPage";
 import { db, type QueryRow, type TagRecord } from "@/lib/db";
 import { computeOpp } from "@/lib/engine/opportunities";
 import { addToGamePlan } from "@/lib/gameplan";
@@ -46,6 +47,7 @@ const METRICS: { key: MetricKey; label: string; color: string }[] = [
 export function DetailDrawer() {
   const { target, close, open } = useDetail();
   const { projectId, activeSnapshotId, setView, openPageKeywords } = useAppState();
+  const openLinksToPage = useOpenLinksToPage();
   const [metric, setMetric] = React.useState<MetricKey>("clicks");
   const [tagInput, setTagInput] = React.useState("");
 
@@ -181,6 +183,22 @@ export function DetailDrawer() {
                     potential if moved to position {opp.targetPos} (CTR gap {fmtPct(Math.max(0, opp.ctrGap))}).
                   </span>
                 </div>
+              )}
+
+              {!isKeyword && value && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    openLinksToPage(value);
+                    close();
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg border bg-background px-3 py-2 text-left text-sm hover:bg-accent"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Link2 className="h-4 w-4 text-muted-foreground" /> Backlinks to this page
+                  </span>
+                  <span className="text-xs font-medium text-primary">Open →</span>
+                </button>
               )}
 
               {/* Trend chart */}

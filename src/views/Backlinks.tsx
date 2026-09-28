@@ -1,7 +1,8 @@
 // ---------------------------------------------------------------------------
 // Backlinks module shell — tabbed reconciliation workspace.
 //
-// Tabs: Overview / All Links / Domains / Action Queue. Reconcile GSC, Ahrefs &
+// Tabs: Overview / All Links / Domains / Spam / Anchors / Links to a page /
+// Redirects / Sources / Action Queue. Reconcile GSC, Ahrefs &
 // Semrush exports — every row from every tool, nothing hidden. See
 // docs/Backlinks-Reconciliation-Plan.md §9.
 // ---------------------------------------------------------------------------
@@ -25,11 +26,12 @@ import { AllLinks } from "@/views/backlinks/AllLinks";
 import { Domains } from "@/views/backlinks/Domains";
 import { Anchors } from "@/views/backlinks/Anchors";
 import { Redirects } from "@/views/backlinks/Redirects";
+import { PageLinks } from "@/views/backlinks/PageLinks";
 import { Sources } from "@/views/backlinks/Sources";
 import { ActionQueue } from "@/views/backlinks/ActionQueue";
 import { tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
 
-type BacklinkTab = "overview" | "all" | "domains" | "spam" | "anchors" | "redirects" | "sources" | "queue";
+type BacklinkTab = "overview" | "all" | "domains" | "spam" | "anchors" | "page" | "redirects" | "sources" | "queue";
 
 const TABS: { key: BacklinkTab; label: string }[] = [
   { key: "overview", label: "Overview" },
@@ -40,6 +42,8 @@ const TABS: { key: BacklinkTab; label: string }[] = [
   { key: "spam", label: "Spam" },
   // What the links say: the anchor profile, every anchor, and each page's mix.
   { key: "anchors", label: "Anchors" },
+  // One page's links: paste a URL, see everything that reaches it.
+  { key: "page", label: "Links to a page" },
   { key: "redirects", label: "Redirects" },
   { key: "sources", label: "Sources" },
   { key: "queue", label: "Action Queue" },
@@ -179,6 +183,9 @@ export function Backlinks() {
               </Tabs.Content>
               <Tabs.Content value="anchors" className="min-h-0 flex-1 outline-none">
                 <Anchors projectId={projectId} />
+              </Tabs.Content>
+              <Tabs.Content value="page" className="min-h-0 flex-1 outline-none">
+                <PageLinks projectId={projectId} />
               </Tabs.Content>
               <Tabs.Content value="redirects" className="min-h-0 flex-1 outline-none">
                 <Redirects />

@@ -53,8 +53,9 @@ import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { cn, fmtInt } from "@/lib/utils";
 import { RelBadge, ToolChips } from "./badges";
 import { Segmented } from "@/components/ui/segmented";
+import { useOpenLinksToPage } from "./openLinksToPage";
 
-const TYPE_COLOR: Record<AnchorType, string> = {
+export const TYPE_COLOR: Record<AnchorType, string> = {
   branded: "bg-emerald-500",
   naked: "bg-sky-500",
   exact: "bg-rose-500",
@@ -64,10 +65,10 @@ const TYPE_COLOR: Record<AnchorType, string> = {
   other: "bg-slate-300 dark:bg-slate-600",
 };
 
-type ReportLink = LinkEntity & { quarantined: boolean };
+export type ReportLink = LinkEntity & { quarantined: boolean };
 
 /** Links for the report, with All Links' DR fill, verdicts, and the spam split marked (not removed). */
-function useReportLinks(projectId: string): ReportLink[] | undefined {
+export function useReportLinks(projectId: string): ReportLink[] | undefined {
   const rawAll = useLinkEntities(projectId);
   const domains = useDomainEntities(projectId);
   const metricRows = useLiveQuery(() => db.domainMetricsResult.toArray(), []);
@@ -106,7 +107,7 @@ function useReportLinks(projectId: string): ReportLink[] | undefined {
  * (every stored day when the lifetime store has it, else the newest snapshot),
  * plus its service terms. Read, never stored.
  */
-function useClassifier(projectId: string) {
+export function useClassifier(projectId: string) {
   const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
   const { mode } = useLiveGsc(projectId);
   const newestSnapshot = useLiveQuery(
@@ -139,6 +140,7 @@ const pathOf = (url: string) => url.replace(/^https?:\/\/[^/]+/i, "") || "/";
 
 export function Anchors({ projectId }: { projectId: string }) {
   const { filters, setFilter } = useAppState();
+  const openLinksToPage = useOpenLinksToPage();
   const saved = (filters.backlinksAnchors as { view?: "anchors" | "targets"; includeSpam?: boolean; type?: AnchorType | "all" } | undefined) ?? {};
   const [view, setView] = React.useState<"anchors" | "targets">(saved.view === "targets" ? "targets" : "anchors");
   const [includeSpam, setIncludeSpam] = React.useState(!!saved.includeSpam);
@@ -198,6 +200,7 @@ export function Anchors({ projectId }: { projectId: string }) {
             columns={TARGET_COLUMNS}
             getRowId={targetIdOf}
             searchText={targetText}
+            onRowClick={(r) => openLinksToPage(r.url)}
             searchPlaceholder="Search target pages…"
             exportName="ranklens-anchors-by-page"
             toolbarLeft={<Toolbar view={view} onView={setView} includeSpam={includeSpam} onSpam={setIncludeSpam} />}

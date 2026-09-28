@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 68 tools: 49 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 69 tools: 50 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -383,6 +383,21 @@ Write the canonical domain onto every project that has none, derived from its cl
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ## Read tools (new)
+
+### `links_to_page`
+
+Every known backlink that reaches one of a client's pages: links naming the exact URL, links naming another spelling of it (letter case, a query string, /index.html), and links naming a URL that a redirect check traced to it. Returns a summary (referring domains, links, dofollow, new in the last 90 days, lost, per-tool counts, and Search Console's own incoming-link count when a Top target pages export is imported), the other URLs counted as this page, one row per referring domain, the links (paged), the anchor mix, and the Link Plan items aimed at the page. Same rules as RankLens → Backlinks → Links to a page. Spam-quarantined domains are left out unless includeSpam.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  |  |
+| `page` | string | yes | A full URL, or a path on the client's site like "/ceramic-coating/". |
+| `includeSpam` | boolean |  | Also count links from quarantined (spam) domains. Default false. |
+| `domainLimit` | integer |  | Referring-domain rows to return. Default 50. |
+| `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
+| `pageSize` | integer |  | Rows per page (default 100, max 500). |
+| `limit` | integer |  | Same as pageSize (kept for older callers). |
+| `excludeQuarantined` | boolean |  | Hide links from domains the app quarantines as spam (default true). |
 
 ### `list_work_items`
 

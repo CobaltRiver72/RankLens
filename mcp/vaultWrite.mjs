@@ -81,8 +81,11 @@ export async function readTables(names) {
   const meta = await authedFetch("/__vault/meta");
   const metaBody = await readJson(meta);
   const live = meta.ok ? metaBody?.mtimeMs : undefined;
+  // Every caller gets its own copy. Handing out the cached arrays meant a tool
+  // that edited a row in place changed the cache too; if its write then
+  // failed, the next read (same vault version) returned the edit as if saved.
   if (typeof live === "number" && names.every((n) => tableCache.get(n)?.mtimeMs === live)) {
-    return { mtimeMs: live, tables: Object.fromEntries(names.map((n) => [n, tableCache.get(n).rows])) };
+    return { mtimeMs: live, tables: Object.fromEntries(names.map((n) => [n, structuredClone(tableCache.get(n).rows)])) };
   }
   const res = await authedFetch(`/__vault/tables?names=${encodeURIComponent(names.join(","))}`, {
     headers: { "accept-encoding": "gzip" },
@@ -95,7 +98,7 @@ export async function readTables(names) {
     throw new RankLensWriteError("This RankLens server has no /__vault/tables route yet — it needs the deploy that added MCP writes.");
   }
   if (!res.ok) throw httpError("reading RankLens", res, body);
-  for (const n of names) tableCache.set(n, { mtimeMs: body.mtimeMs, rows: body.tables[n] ?? [] });
+  for (const n of names) tableCache.set(n, { mtimeMs: body.mtimeMs, rows: structuredClone(body.tables[n] ?? []) });
   return { mtimeMs: body.mtimeMs, tables: body.tables };
 }
 

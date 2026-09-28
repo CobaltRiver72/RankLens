@@ -72,6 +72,12 @@ refuses({ ops: [op("delete", "workItem", { id: "x", projectId: "p1" })] }, "bad-
 refuses({ ops: [op("put", "workItem", { id: "x" })] }, "bad-op"); // no projectId
 refuses({ ops: [op("put", "workItem", { id: 5, projectId: "p1" })] }, "bad-op");
 refuses({ ops: [] }, "bad-request");
+// A put keyed by anything but the table's primary key would replace whichever
+// row shared that value: {keyPath:"name", row:{id:"p-other", name:"Acme"}}
+// dropped p-acme. The key is the server's; any other is refused.
+refuses({ ops: [op("put", "project", { id: "p-other", name: "Acme" }, "name")] }, "bad-key-path");
+refuses({ ops: [op("put", "workItem", { id: "x", projectId: "p1", title: "t" }, "title")] }, "bad-key-path");
+refuses({ ops: [op("put", "workItem", { id: "x", projectId: "p1" }, null)] }, "bad-key-path");
 console.log("vault patch: pure splice, tombstones, validation ok");
 
 // --- routes -----------------------------------------------------------------
@@ -144,6 +150,9 @@ try {
   // Garbage.
   assert.equal((await call("POST", "/__vault/patch", { mtime: m1, body: "{nope" })).status, 400);
   assert.equal((await call("POST", "/__vault/patch", { mtime: m1, body: { ops: [op("put", "domainMetricsResult", { id: "x" })] } })).body.code, "table-not-patchable");
+  const byName = await call("POST", "/__vault/patch", { mtime: m1, body: { ops: [op("put", "project", { id: "p-other", name: "whatever" }, "name")] } });
+  assert.equal(byName.status, 400, "a put keyed by a non-primary field is refused");
+  assert.equal(byName.body.code, "bad-key-path");
 
   // The file on disk is still a whole, readable vault.
   const onDisk = JSON.parse(await fs.readFile(path.join(dir, "ranklens-vault.json"), "utf8"));
@@ -152,4 +161,32 @@ try {
 } finally {
   srv.close();
   await fs.rm(dir, { recursive: true, force: true });
+}
+
+// Activity log paging: one patch writes all its entries at the same time, so a
+// page that ends inside it must continue there, not skip the rest.
+{
+  const { createActivityLog, cursorOf } = await import("../server/activityLog.mjs");
+  const adir = await fs.mkdtemp(path.join(os.tmpdir(), "activity-check-"));
+  try {
+    const log = createActivityLog(adir);
+    const results = (ids) => ids.map((id) => ({ table: "issue", key: id, status: "inserted", before: null, after: { id, projectId: "p1" } }));
+    await log.append("claude", results(["a1", "a2", "a3", "a4", "a5"])); // one bulk create
+    await new Promise((r) => setTimeout(r, 5));
+    await log.append("claude", results(["b1"]));
+    const seen = [];
+    let before;
+    for (let page = 0; page < 10; page++) {
+      const entries = await log.read({ limit: 2, before });
+      seen.push(...entries.map((e) => e.key));
+      if (entries.length < 2) break;
+      before = cursorOf(entries[entries.length - 1]);
+    }
+    assert.deepEqual(seen, ["b1", "a5", "a4", "a3", "a2", "a1"], "every entry once, newest first, across a page break inside one patch");
+    const [newest] = await log.read({ limit: 1 });
+    assert.equal((await log.read({ before: newest.at })).length, 5, "a bare time still means: everything older than it");
+  } finally {
+    await fs.rm(adir, { recursive: true, force: true });
+  }
+  console.log("activity log: (at, n) cursor pages through a bulk patch without skipping");
 }

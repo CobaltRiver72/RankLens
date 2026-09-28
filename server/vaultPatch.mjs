@@ -30,20 +30,27 @@
 /**
  * Tables a patch may write. Everything else — GSC rows, backlink imports, paid
  * Ahrefs results — is written only by the app, which knows its invariants.
+ *
+ * With each one's primary key. The key is the
+ * server's, not the caller's: a put finds the row it replaces by this field,
+ * so a put keyed by any other field (a project's `name`, say) would replace
+ * whichever row happened to share that value, dropping it — a delete by
+ * another name. A patch naming any other keyPath is refused.
  */
-export const PATCHABLE_TABLES = new Set([
-  "project",
-  "workItem",
-  "playbook",
-  "gamePlanItem",
-  "annotation",
-  "trackedKeyword",
-  "linkVendor",
-  "issue",
-  "linkPlanItem",
-  "linkBudget",
-  "serpCheck",
+export const PRIMARY_KEY = new Map([
+  ["project", "id"],
+  ["workItem", "id"],
+  ["playbook", "id"],
+  ["gamePlanItem", "id"],
+  ["annotation", "id"],
+  ["trackedKeyword", "id"],
+  ["linkVendor", "id"],
+  ["issue", "id"],
+  ["linkPlanItem", "id"],
+  ["linkBudget", "id"],
+  ["serpCheck", "id"],
 ]);
+export const PATCHABLE_TABLES = new Set(PRIMARY_KEY.keys());
 
 /** Tables whose rows belong to a client through `projectId`, so a deleted client's tombstone covers them. */
 const PROJECT_SCOPED = new Set(["workItem", "gamePlanItem", "annotation", "trackedKeyword", "issue", "linkPlanItem", "linkBudget", "serpCheck"]);
@@ -208,7 +215,9 @@ export function validateOps(body) {
     if (!isPlainObject(o)) throw bad("bad-op", `op ${i} is not an object`);
     if (o.op !== "put" && o.op !== "insert") throw bad("bad-op", `op ${i}: op must be "put" or "insert"`);
     if (!isTableName(o.table) || !PATCHABLE_TABLES.has(o.table)) throw bad("table-not-patchable", `op ${i}: table ${String(o.table)} cannot be patched`);
-    if (!isTableName(o.keyPath)) throw bad("bad-op", `op ${i}: keyPath must be a plain field name`);
+    if (o.keyPath !== PRIMARY_KEY.get(o.table)) {
+      throw bad("bad-key-path", `op ${i}: ${o.table} rows are keyed by "${PRIMARY_KEY.get(o.table)}", not ${JSON.stringify(o.keyPath)}`);
+    }
     if (!isPlainObject(o.row)) throw bad("bad-op", `op ${i}: row must be an object`);
     const k = o.row[o.keyPath];
     if (typeof k !== "string" || !k || k.length > 512) throw bad("bad-op", `op ${i}: row.${o.keyPath} must be a non-empty string`);

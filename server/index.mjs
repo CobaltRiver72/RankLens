@@ -547,7 +547,19 @@ async function openGsc() {
   const dailyGscBackup = async () => {
     try {
       const today = path.join(dir, `gsc-${new Date().toISOString().slice(0, 10)}.sqlite`);
-      if (await fs.stat(today).then(() => true, () => false)) return;
+      const exists = (f) => fs.stat(f).then(() => true, () => false);
+      await fs.mkdir(dir, { recursive: true });
+      // A copy with a -journal beside it was interrupted (written by a build
+      // before backupTo wrote to a temporary name): it opens empty, so it is
+      // not a backup. Drop it, so it neither holds one of the seven places nor
+      // stops today's copy from being taken.
+      for (const n of await fs.readdir(dir)) {
+        if (!/^gsc-\d{4}-\d{2}-\d{2}\.sqlite-journal$/.test(n)) continue;
+        const copy = path.join(dir, n.replace(/-journal$/, ""));
+        await Promise.all([fs.unlink(copy).catch(() => {}), fs.unlink(path.join(dir, n)).catch(() => {})]);
+        console.warn(`[ranklens] GSC backup ${path.basename(copy)} was interrupted; removed`);
+      }
+      if (await exists(today)) return;
       store.backupTo(today);
       const names = (await fs.readdir(dir)).filter((n) => /^gsc-\d{4}-\d{2}-\d{2}\.sqlite$/.test(n)).sort();
       await Promise.all(names.slice(0, -7).map((n) => fs.unlink(path.join(dir, n)).catch(() => {})));

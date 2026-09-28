@@ -238,6 +238,28 @@ assert.equal(store.queries(other, "2026-01-01", "2026-01-01").total, 1, "other d
   console.log(`range reads: ${qp.length} pairs and every keyword/page list match the day-rows summed directly`);
 }
 
+// Backups: a copy lands under its own name only once it is complete and opens
+// as a real store; an interrupted one is never left looking like a backup.
+{
+  const { DatabaseSync } = await import("node:sqlite");
+  const bdir = path.join(dir, "backups");
+  const dest = path.join(bdir, "gsc-2026-09-24.sqlite");
+  fs.mkdirSync(bdir, { recursive: true });
+  // What an interrupted copy used to leave behind: a partial file and its journal.
+  fs.writeFileSync(`${dest}.partial`, "half a copy");
+  fs.writeFileSync(`${dest}.partial-journal`, "journal");
+  store.backupTo(dest);
+  assert.deepEqual(fs.readdirSync(bdir), ["gsc-2026-09-24.sqlite"], "only the finished copy is left: no .partial, no journal");
+  const copy = new DatabaseSync(dest, { readOnly: true });
+  assert.ok(copy.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'").get().n > 0, "the copy is a real store, not an empty file");
+  copy.close();
+  // A copy that cannot be written leaves nothing that looks like a backup.
+  const blocked = path.join(dir, "not-a-dir");
+  fs.writeFileSync(blocked, "a file where the folder should be");
+  assert.throws(() => store.backupTo(path.join(blocked, "gsc-2026-09-25.sqlite")));
+  console.log("backups: written under a temporary name, verified, then renamed");
+}
+
 store.close();
 fs.rmSync(dir, { recursive: true, force: true });
 console.log("gsc store: ok");
