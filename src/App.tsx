@@ -28,6 +28,7 @@ const SerpTracker = React.lazy(() => import("@/views/SerpTracker").then((m) => (
 const RankTracker = React.lazy(() => import("@/views/RankTracker").then((m) => ({ default: m.RankTracker })));
 const WorkPlan = React.lazy(() => import("@/views/WorkPlan").then((m) => ({ default: m.WorkPlan })));
 const Campaigns = React.lazy(() => import("@/views/Campaigns").then((m) => ({ default: m.Campaigns })));
+const Cannibalisation = React.lazy(() => import("@/views/Cannibalisation").then((m) => ({ default: m.Cannibalisation })));
 const Issues = React.lazy(() => import("@/views/Issues").then((m) => ({ default: m.Issues })));
 const FleetIssues = React.lazy(() => import("@/views/Issues").then((m) => ({ default: m.FleetIssues })));
 const LinkPlan = React.lazy(() => import("@/views/LinkPlan").then((m) => ({ default: m.LinkPlan })));
@@ -56,6 +57,7 @@ const VIEW_MODULES = [
   () => import("@/views/WorkPlan"),
   () => import("@/views/Campaigns"),
   () => import("@/views/Issues"),
+  () => import("@/views/Cannibalisation"),
   () => import("@/views/LinkPlan"),
   () => import("@/views/Activity"),
 ];
@@ -229,6 +231,7 @@ export default function App() {
               {view === "today" && <TodaysFocus />}
               {view === "keywords" && <Keywords />}
               {view === "pages" && <Pages />}
+              {view === "cannibal" && <Cannibalisation />}
               {view === "client" && <Client />}
               {view === "schema" && <Schema />}
               {view === "local" && <Locations />}

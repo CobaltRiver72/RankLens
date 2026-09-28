@@ -16,7 +16,7 @@
 | 7 | Monthly client reports in one batch (§3.6) | |
 | — | LinkMap integration | **On hold** until JEV works inside LinkMap. See [`PLAN-2026-09-25-linkmap-integration.md`](PLAN-2026-09-25-linkmap-integration.md), prompts in its §10 |
 
-Smaller items to fit in between: **Links to a page** (paste a URL, see every backlink to it; doesn't depend on LinkMap) — **built 2026-09-28**, Backlinks → Links to a page and MCP `links_to_page`, see the handoff §10 — and a **keyword cannibalisation report** (two pages ranking for the same keyword; the data is stored).
+Smaller items to fit in between: **Links to a page** (paste a URL, see every backlink to it; doesn't depend on LinkMap) — **built 2026-09-28**, Backlinks → Links to a page and MCP `links_to_page`, see the handoff §10 — and a **keyword cannibalisation report** (two pages ranking for the same keyword; the data is stored) — **built 2026-09-28**, the Cannibalisation screen and MCP `cannibalisation_report`, handoff §12. It covers only the clients in the lifetime store until the storage decision.
 
 ## 1. The diagnosis
 

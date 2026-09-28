@@ -253,3 +253,36 @@ newest answer per host, `fillMetricGaps`) moved unchanged to
 
 A filled value says where it came from (`domainRatingFrom`: "ahrefs check" or
 "metrics import"). Covered in `test/mcp_write_check.mjs`.
+
+## 12. Keyword cannibalisation (2026-09-28)
+
+This finds the keywords where two or more of a client's pages compete, so
+Google splits the impressions between them (and swaps which one it shows)
+instead of ranking one page well. It's a **Cannibalisation** screen, after
+Pages in the sidebar, and `cannibalisation_report` in the MCP (70 tools).
+Both run `src/lib/rank/cannibalisation.ts`.
+
+- **Data:** Search Console's keyword × page rows for the range. Only the
+  lifetime store has them, since a standard export has no keyword ↔ page link.
+  Other clients get an explanation instead of an empty table.
+- **A page competes** when it takes 10%+ of the keyword's impressions (and 5+)
+  at an average position in the top 30. A keyword is judged when it has 20+
+  impressions. Spellings of one URL (a #fragment, a query string) are one page.
+- **Left out by default** (both have a switch):
+  - branded keywords;
+  - the **Business Profile link**: the homepage tagged `?utm_source=GBP`/GMB/google business, which is the map-pack listing at ~#1 and not an organic page. On SFSC it made 51 "cannibalised" keywords out of 28 real ones.
+- **Severity:**
+  - high: the target page (a tracked keyword's or a Game Plan target) is not leading, or a close split (the second page has 30%+ and both are in the top 20);
+  - medium: the second page has 20%+;
+  - low: otherwise.
+- **Page pairs:** pages that compete on the most keywords, the merge-or-differentiate candidates. Clicking a pair lists its keywords.
+- **The keyword sheet:** each page's share, position and clicks; the target and whether it leads; how often the daily top page changed (from `query-urls`); "Backlinks" per page; and **Record as an issue**. That creates a duplication issue with dedupeKey `cannibal:<keyword>`, which is the key the MCP tells Claude to use, so nothing is recorded twice.
+
+On live SFSC data (last 90 days): 422 keywords checked, 28 cannibalised
+(5 high), 798 impressions split off. The top pair is
+`/blog/best-ceramic-coating-cars-naples-fl-guide/` vs `/ceramic-coating/` on
+6 keywords. For "southwest florida ceramic coatings", the top page changed 19
+times in 87 days.
+
+Tests: `test/cannibalisation_check.mjs`, and `test/mcp_write_check.mjs` for
+the tool end to end.

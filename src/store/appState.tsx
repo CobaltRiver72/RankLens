@@ -12,6 +12,7 @@ export type ViewKey =
   | "schema"
   | "keywords"
   | "pages"
+  | "cannibal"
   | "local"
   | "gameplan"
   | "imports"

@@ -19,7 +19,7 @@ import {
   Radar,
   LineChart,
   ClipboardList,
-  Megaphone, Building2, Braces, ShieldAlert, Coins,} from "lucide-react";
+  Megaphone, Building2, Braces, ShieldAlert, Coins, GitCompareArrows,} from "lucide-react";
 import { downloadProjectJson } from "@/lib/exportData";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db } from "@/lib/db";
@@ -45,6 +45,7 @@ const NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "schema", label: "Schema", icon: Braces },
   { key: "keywords", label: "Keywords", icon: Search },
   { key: "pages", label: "Pages", icon: FileText },
+  { key: "cannibal", label: "Cannibalisation", icon: GitCompareArrows },
   { key: "local", label: "Local", icon: MapPin },
   { key: "backlinks", label: "Backlinks", icon: Link2 },
   { key: "serp", label: "SERP Tracker", icon: Radar },

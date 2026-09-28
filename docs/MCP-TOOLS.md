@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 69 tools: 50 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 70 tools: 51 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -524,6 +524,21 @@ The results page from a SERP check (DataForSEO) for a keyword: top organic resul
 | `location` | string |  |  |
 | `device` | `desktop` \| `mobile` |  |  |
 | `top` | integer |  | Organic results to return (default 20). |
+
+### `cannibalisation_report`
+
+Keywords where two or more of a client's pages compete for the same search, from Search Console's keyword × page rows in the lifetime store (a standard export has no keyword ↔ page link). A page competes when it takes at least 10% of the keyword's impressions (and 5+) at an average position in the top 30; spellings of one URL are one page; branded keywords and the Business Profile's website link (?utm_source=GBP etc., the map-pack listing, not an organic page) are left out by default. Per keyword: the competing pages with their share and position, the severity and why, the page meant to win (a tracked keyword's or Game Plan target) and whether it leads. Also the page PAIRS that compete on the most keywords (merge or differentiate candidates). Pass keyword for one keyword in detail, including how often the daily top page changed. Same rules as RankLens → Cannibalisation. To record findings, use create_issue with dedupeKey "cannibal:<keyword in lower case>" (what the app's "Record as an issue" uses).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `start` | string |  | yyyy-mm-dd |
+| `end` | string |  | Default: the last 90 days to yesterday. |
+| `severity` | `high` \| `medium` \| `low` |  |  |
+| `keyword` | string |  | One keyword, in detail. |
+| `includeBranded` | boolean |  |  |
+| `includeBusinessProfile` | boolean |  | Count the Business Profile link as a competing page. Default false. |
+| `limit` | integer |  | Keywords and pairs to return (default 50). |
 
 ### `list_vendors`
 

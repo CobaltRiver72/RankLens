@@ -550,4 +550,80 @@ export function registerRankTools(server) {
       });
     }),
   );
+
+  server.registerTool(
+    "cannibalisation_report",
+    {
+      title: "Keyword cannibalisation",
+      description:
+        'Keywords where two or more of a client\'s pages compete for the same search, from Search Console\'s keyword × page rows in the lifetime store (a standard export has no keyword ↔ page link). A page competes when it takes at least 10% of the keyword\'s impressions (and 5+) at an average position in the top 30; spellings of one URL are one page; branded keywords and the Business Profile\'s website link (?utm_source=GBP etc., the map-pack listing, not an organic page) are left out by default. Per keyword: the competing pages with their share and position, the severity and why, the page meant to win (a tracked keyword\'s or Game Plan target) and whether it leads. Also the page PAIRS that compete on the most keywords (merge or differentiate candidates). Pass keyword for one keyword in detail, including how often the daily top page changed. Same rules as RankLens → Cannibalisation. To record findings, use create_issue with dedupeKey "cannibal:<keyword in lower case>" (what the app\'s "Record as an issue" uses).',
+      inputSchema: {
+        project: PROJECT,
+        start: DAY.optional(),
+        end: DAY.optional().describe("Default: the last 90 days to yesterday."),
+        severity: z.enum(["high", "medium", "low"]).optional(),
+        keyword: z.string().optional().describe("One keyword, in detail."),
+        includeBranded: z.boolean().optional(),
+        includeBusinessProfile: z.boolean().optional().describe("Count the Business Profile link as a competing page. Default false."),
+        limit: z.number().int().min(1).max(500).optional().describe("Keywords and pairs to return (default 50)."),
+      },
+    },
+    guarded(async (a) => {
+      const p = await resolveProject(a.project);
+      const client = await gscClientForProject(p.id);
+      if (!client) throw new Error(`${p.name} has no Search Console history in the lifetime store, so there is no keyword × page data to read.`);
+      const { start, end } = defaultRange(a.start, a.end);
+      const C = await import("../../src/lib/rank/cannibalisation.ts");
+      const { makeEnricher, excluderFor } = await import("../gscSource.mjs");
+      const [{ rows }, enrich, extra] = await Promise.all([
+        gsc.queryPages(client, start, end),
+        makeEnricher(client),
+        readTables(["trackedKeyword", "gamePlanItem"]),
+      ]);
+      const targets = new Map();
+      for (const g of extra.tables.gamePlanItem || [])
+        if (g.projectId === p.id && g.kind === "keyword" && g.targetPage && !g.archivedAt) targets.set(g.value.trim().toLowerCase(), g.targetPage);
+      for (const t of extra.tables.trackedKeyword || [])
+        if (t.projectId === p.id && t.pageUrl && t.status === "active") targets.set(t.query.trim().toLowerCase(), t.pageUrl);
+      const report = C.findCannibalisation(rows, {
+        isBranded: (q) => !!enrich({ query: q }).branded,
+        includeBranded: !!a.includeBranded,
+        includeBusinessProfile: !!a.includeBusinessProfile,
+        isExcludedPage: excluderFor(client) ?? undefined,
+        targetFor: (q) => targets.get(q.trim().toLowerCase()),
+      });
+      const limit = a.limit ?? 50;
+      const r1 = (n) => +n.toFixed(1);
+      const show = (k) => ({
+        keyword: k.query,
+        severity: k.severity,
+        reason: k.reason,
+        impressions: k.impressions,
+        clicks: k.clicks,
+        impressionsSplitOff: k.splitImpressions,
+        pages: k.pages.map((pg) => ({ page: pg.page, sharePct: r1(pg.share * 100), position: r1(pg.position), impressions: pg.impressions, clicks: pg.clicks, ...(pg.isTarget ? { target: true } : {}) })),
+        ...(k.target ? { targetPage: k.target, targetLeads: k.targetLeads } : {}),
+        ...(k.mapPackShare ? { alsoInMapPackPct: r1(k.mapPackShare * 100) } : {}),
+        issueDedupeKey: C.cannibalIssueKey(k.query),
+      });
+      if (a.keyword) {
+        const k = report.keywords.find((x) => x.query.toLowerCase() === a.keyword.trim().toLowerCase());
+        if (!k) return json({ project: projectRef(p), range: { start, end }, keyword: a.keyword, cannibalised: false, note: "Not cannibalised in this range: fewer than two of the client's pages take a real share of its impressions (or it is branded, or has under 20 impressions)." });
+        const days = (await gsc.queryUrls(client, start, end, k.query)).days ?? [];
+        const series = days.map((d) => ({ date: d.date, position: 0, clicks: 0, impressions: 0 }));
+        const s = summarizeTracked(series, days, k.target);
+        return json({ project: projectRef(p), range: { start, end }, cannibalised: true, ...show(k), dailyTopPageChanges: s.urlSwaps.length, daysWithData: s.daysWithPages, swaps: s.urlSwaps.slice(-10) });
+      }
+      const list = a.severity ? report.keywords.filter((k) => k.severity === a.severity) : report.keywords;
+      return json({
+        project: projectRef(p),
+        range: { start, end },
+        totals: report.totals,
+        keywords: list.slice(0, limit).map(show),
+        keywordsMatched: list.length,
+        pairs: report.pairs.slice(0, limit).map((pr) => ({ pageA: pr.a, pageB: pr.b, sharedKeywords: pr.keywords, impressions: pr.impressions, clicks: pr.clicks, topKeywords: pr.topKeywords })),
+        pairsTotal: report.pairs.length,
+      });
+    }),
+  );
 }

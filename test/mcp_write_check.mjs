@@ -360,6 +360,16 @@ async function main() {
   const movers = await call("rank_movers", { project: P1.id, start: "2026-05-19", end: "2026-05-28", compareStart: "2026-05-10", compareEnd: "2026-05-18" });
   assert.equal(movers.losses[0].keyword, "ceramic coating test city");
   assert.equal(movers.top3.left[0].keyword, "ceramic coating test city");
+  const cr = await call("cannibalisation_report", { project: P1.id, start: "2026-05-10", end: "2026-05-28" });
+  const crk = cr.keywords.find((k) => k.keyword === "ceramic coating test city");
+  assert.ok(crk, "the keyword two pages trade places for is reported");
+  assert.equal(crk.pages.length, 2);
+  assert.equal(crk.targetPage, "https://test-detailer.invalid/ceramic-coating/");
+  assert.equal(crk.issueDedupeKey, "cannibal:ceramic coating test city");
+  const crd = await call("cannibalisation_report", { project: P1.id, start: "2026-05-10", end: "2026-05-28", keyword: "Ceramic Coating Test City" });
+  assert.equal(crd.cannibalised, true);
+  assert.equal(crd.dailyTopPageChanges, 1, "the one swap, on 2026-05-19");
+  assert.ok(cr.pairs.length >= 1);
   log(`  ok: tracked, idempotent; URL swap on ${rh.urlSwaps[0].date}; ranking URL ≠ target flagged; movers shows it leaving the top 3`);
 
   // 6. Link plan item + verified placement (and a nofollow one marked lost).
