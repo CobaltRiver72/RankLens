@@ -49,6 +49,13 @@
     @apply bg-background text-foreground antialiased;
     font-feature-settings: "cv11", "ss01";
   }
+  /* A select is as wide as its longest option, so one long playbook, step or
+     month name widened it past its card and slid the page sideways on a
+     phone. Never wider than the space it sits in; a long option truncates in
+     the closed box and shows in full in the open list. */
+  select {
+    max-width: 100%;
+  }
   /* Every native checkbox and radio in the brand colour. Half of them set
      accent-primary and the rest showed the browser's default blue, so the
      same control changed colour from one screen to the next. */
