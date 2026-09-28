@@ -8,7 +8,7 @@
 | # | What | Status |
 |---|---|---|
 | **1** | **MCP read + write**: Claude runs every client through RankLens (§2) | **Built 2026-09-25** — see [`HANDOFF-2026-09-25-mcp-read-write.md`](HANDOFF-2026-09-25-mcp-read-write.md) and [`MCP-TOOLS.md`](MCP-TOOLS.md) |
-| 2 | All sites into the lifetime GSC store; backup and compaction fixes (§3.1) | Next |
+| 2 | All sites into the lifetime GSC store; backup and compaction fixes (§3.1) | **On hold (2026-09-28)**: the storage is chosen first (Hostinger SQLite or Cloudflare), built and tested bug-free; only then is lifetime GSC loaded for every client. The interrupted-backup bug is fixed for the two clients already stored |
 | 3 | Portfolio screen: every client on one page (§3.2) | After 2 |
 | 4 | Automatic alerts (§3.3) | |
 | 5 | Draft monthly plan per client (§3.4) | |
@@ -16,7 +16,7 @@
 | 7 | Monthly client reports in one batch (§3.6) | |
 | — | LinkMap integration | **On hold** until JEV works inside LinkMap. See [`PLAN-2026-09-25-linkmap-integration.md`](PLAN-2026-09-25-linkmap-integration.md), prompts in its §10 |
 
-Smaller items to fit in between: **Links to a page** (paste a URL, see every backlink to it; doesn't depend on LinkMap), and a **keyword cannibalisation report** (two pages ranking for the same keyword; the data is stored).
+Smaller items to fit in between: **Links to a page** (paste a URL, see every backlink to it; doesn't depend on LinkMap) — **built 2026-09-28**, Backlinks → Links to a page and MCP `links_to_page`, see the handoff §10 — and a **keyword cannibalisation report** (two pages ranking for the same keyword; the data is stored).
 
 ## 1. The diagnosis
 

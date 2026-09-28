@@ -733,6 +733,80 @@ server.registerTool(
 );
 
 server.registerTool(
+  "links_to_page",
+  {
+    title: "Links to a page",
+    description:
+      "Every known backlink that reaches one of a client's pages: links naming the exact URL, links naming another spelling of it (letter case, a query string, /index.html), and links naming a URL that a redirect check traced to it. Returns a summary (referring domains, links, dofollow, new in the last 90 days, lost, per-tool counts, and Search Console's own incoming-link count when a Top target pages export is imported), the other URLs counted as this page, one row per referring domain, the links (paged), the anchor mix, and the Link Plan items aimed at the page. Same rules as RankLens → Backlinks → Links to a page. Spam-quarantined domains are left out unless includeSpam.",
+    inputSchema: {
+      project: z.string().optional(),
+      page: z.string().min(1).describe('A full URL, or a path on the client\'s site like "/ceramic-coating/".'),
+      includeSpam: z.boolean().optional().describe("Also count links from quarantined (spam) domains. Default false."),
+      domainLimit: z.number().int().min(1).max(1000).optional().describe("Referring-domain rows to return. Default 50."),
+      ...BACKLINK_PAGE,
+    },
+  },
+  async ({ project, page, includeSpam = false, domainLimit = 50, cursor, pageSize, limit }) => {
+    const p = await resolveProject(project);
+    const L = await import("../src/lib/backlinks/linksToPage.ts");
+    const { projectDomain } = await import("../src/lib/projectDomain.ts");
+    const site = projectDomain(p.project);
+    const pageKey = L.pageKeyFor(page, site);
+    if (!pageKey) {
+      throw new Error(page.trim().startsWith("/") && !site ? `A path needs the client's domain, and ${p.project.name} has none set. Pass the full URL.` : `Cannot read "${page}" as a web address.`);
+    }
+    const [{ links, hasData }, cls, extra] = await Promise.all([
+      quarantinedLinks(p),
+      anchorClassifier(p).catch(() => null),
+      readTables(["redirectResult", "linkPlanItem"]).catch(() => ({ tables: {} })),
+    ]);
+    // Google's own count: the newest "Top target pages" export.
+    const gscImport = (p.backlinkImports ?? [])
+      .filter((i) => i.reportType === "gsc_top_target_pages")
+      .sort((a, b) => String(b.asOf).localeCompare(String(a.asOf)) || b.importedAt - a.importedAt)[0];
+    const gscTargets = gscImport ? (p.backlinkRows ?? []).filter((r) => r.importId === gscImport.id) : [];
+    const result = L.linksToPage({
+      pageKey,
+      links,
+      redirects: extra.tables.redirectResult ?? [],
+      planItems: (extra.tables.linkPlanItem ?? []).filter((i) => i.projectId === p.project.id),
+      gscTargets,
+      classify: cls?.classify,
+      excludeQuarantined: !includeSpam,
+    });
+    const pct = (n, d) => (d ? +((n / d) * 100).toFixed(1) : 0);
+    const pageOfLinks = paginate(result.links, cursor, pageSize ?? limit ?? 100);
+    return json({
+      project: p.project.name,
+      hasBacklinkData: hasData,
+      page: pageKey,
+      summary: { ...result.summary, ...(gscImport ? { gscAsOf: gscImport.asOf } : {}) },
+      ...(result.summary.links === 0
+        ? {
+            note:
+              result.summary.gscIncomingLinks
+                ? `No imported export names a link to this page, but Search Console counts ${result.summary.gscIncomingLinks} incoming links: import a links export that names target pages (Ahrefs, Semrush).`
+                : "No imported export names a link to this URL, another spelling of it, or a URL that redirects to it.",
+          }
+        : {}),
+      ...(result.redirectsTo ? { redirectsTo: { ...result.redirectsTo, note: "This URL itself redirects: its links now count for that page. Ask links_to_page for it." } } : {}),
+      otherForms: result.otherForms,
+      anchorMix: result.anchors
+        ? Object.fromEntries(Object.entries(result.anchors.byType).filter(([, t]) => t.links).map(([ty, t]) => [ty, { sharePct: pct(t.links, result.anchors.links), links: t.links, domains: t.domains }]))
+        : null,
+      domains: result.domains.slice(0, domainLimit),
+      domainsTotal: result.domains.length,
+      matchedLinks: pageOfLinks.total,
+      returned: pageOfLinks.returned,
+      nextCursor: pageOfLinks.nextCursor,
+      links: pageOfLinks.rows.map((l) => ({ ...fmtLink(l), reaches: l.match, ...(l.via ? { via: l.via } : {}), ...(l.reportedLost ? { reportedLost: true } : {}) })),
+      planned: result.planned.map((i) => ({ id: i.id, month: i.month, status: i.status, vendor: i.vendorDomain ?? null, anchorType: i.anchorType ?? null, anchorText: i.anchorText ?? null, liveUrl: i.liveUrl ?? null, lastCheck: i.lastCheck?.outcome ?? null })),
+      samplingNote: GSC_SAMPLING_NOTE,
+    });
+  },
+);
+
+server.registerTool(
   "refdomain_summary",
   {
     title: "Referring-domain summary",

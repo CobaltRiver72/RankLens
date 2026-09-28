@@ -193,3 +193,44 @@ The GSC store scaling proposals (worker-thread reads, weekly compressed
 backups, incremental vacuum) are **parked**: the storage choice (Hostinger
 SQLite or Cloudflare) comes first, and no lifetime GSC is loaded for the
 other clients until that database is built and tested.
+
+## 10. Links to a page (2026-09-28)
+
+Paste one of a client's URLs, or a path on its site ("/ceramic-coating/"),
+and see every backlink that reaches it. **Backlinks → Links to a page** in
+the app; `links_to_page` in the MCP (69 tools). Both run
+`src/lib/backlinks/linksToPage.ts`, so they give the same answer.
+
+A link "reaches" the page in one of three ways, each labelled:
+
+- **This URL:** the link's target is the page by the importer's own URL key, so http/https, "www.", a trailing slash and tracking parameters don't count.
+- **Another spelling:** letter case, a query string, `/index.html` (the lenient key agrees).
+- **Via redirect:** the link names another URL that a redirect check traced to this page. On SFSC, `/ceramic-coatings-naples-fl/` redirects to `/ceramic-coating/`. That page had 12 referring domains by its own URL and has 90 once the redirect is counted, 192 of its 204 links through it.
+
+It also shows:
+- a summary: referring domains, links, dofollow, new in 90 days, lost (checked) and reported lost (a crawler's flag);
+- Search Console's own incoming-link count, from the newest "Top target pages" import;
+- the other URLs counted as this page;
+- one row per referring domain, or every link;
+- the anchor mix, with the same classifier as Anchors;
+- the Link Plan items aimed at the page.
+
+A URL that itself redirects says so and offers the page it lands on. The
+"most-linked pages" picker folds redirected URLs into the page they land on.
+Spam-quarantined domains are left out unless "Include spam" is ticked, with
+All Links' rules, since the links come through Anchors' `useReportLinks`.
+
+Ways in:
+- the page drawer ("Backlinks to this page");
+- a target page in the Link Plan;
+- a row of Anchors → By target page.
+
+All of them go through `src/views/backlinks/openLinksToPage.ts`, a small file that doesn't load the Backlinks code.
+
+Refactor: the URL-key functions moved unchanged from `canonical.ts` to a pure
+`src/lib/backlinks/urlKey.ts` (re-exported from `canonical.ts`), so the MCP
+keys a pasted URL exactly the way the importer keyed the links.
+
+Tests: `test/links_to_page_check.mjs` covers the rules, and
+`test/mcp_write_check.mjs` covers the tool end to end: a path, a redirect,
+Google's count and plan items.
