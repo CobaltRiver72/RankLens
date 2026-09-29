@@ -23,6 +23,7 @@
 // ---------------------------------------------------------------------------
 
 import { toDay, fromDay } from "./gscStore.mjs";
+import { FINAL_AFTER_DAYS } from "./gscIngest.mjs";
 
 export const SEVERITY_RANK = { high: 0, medium: 1, low: 2, good: 3 };
 const CACHE_MS = 30 * 60_000;
@@ -164,8 +165,11 @@ export function createGscAlerts({ store, read, getClients, ingest = null, now = 
       if (cov.lastDay && today - toDay(cov.lastDay) >= 7) {
         alerts.push({ ...who, kind: "sync-stale", severity: "medium", title: `No new Search Console data for ${today - toDay(cov.lastDay)} days`, detail: `Last day stored: ${cov.lastDay}.` });
       }
-      // The whole baseline must be stored, or a backfill in progress reads as a surge.
-      if (store.daysToFetch(url, toDay(w.base.start), toDay(w.recent.end)).length > 0) continue;
+      // The whole baseline must be stored, or a backfill in progress reads as
+      // a surge. Only up to the last day Google no longer revises: the days
+      // after it are never final (they are re-fetched every run), so asking
+      // for them too skipped every client, always.
+      if (store.daysToFetch(url, toDay(w.base.start), today - FINAL_AFTER_DAYS - 1).length > 0) continue;
       if (!seen.has(url)) {
         const [recent, base, rq, bq, rp, bp] = await Promise.all([
           read("summary", url, w.recent.start, w.recent.end),

@@ -76,7 +76,9 @@ const base = (clicks, impressions) => ({ clicks, impressions });
       page.push({ day: d, keys: [`${site}p/`], clicks: c, impressions: c * 30, position: 5 });
       query.push({ day: d, keys: ["main keyword"], clicks: Math.round(c / 2), impressions: c * 10, position: slip && d > end - 7 ? 12 : 3 });
     }
-    store.replaceDays(site, firstDay, lastDay, { total, page, query }, () => true);
+    // As the fetcher stores them: the last FINAL_AFTER_DAYS days are never final.
+    const today = Math.floor(NOW / 86_400_000);
+    store.replaceDays(site, firstDay, lastDay, { total, page, query }, (d) => d <= today - 4);
     store.setTracked(site, true);
   };
   fill("https://drop.example/", (d) => (d > end - 7 ? 4 : 10), { slip: true });
