@@ -27,8 +27,8 @@ async function fetchPlaces(query: string): Promise<Map<string, GazetteerPlace[]>
   const body = await res.json().catch(() => null);
   if (!res.ok) throw new Error(body?.message || body?.code || `HTTP ${res.status}`);
   const map = new Map<string, GazetteerPlace[]>();
-  for (const p of (body?.places as { name: string; name_norm: string; state: string }[]) ?? []) {
-    const entry = { name: p.name, state: p.state };
+  for (const p of (body?.places as { name: string; name_norm: string; state: string; population?: number | null }[]) ?? []) {
+    const entry = { name: p.name, state: p.state, population: p.population ?? undefined };
     const list = map.get(p.name_norm);
     if (list) list.push(entry);
     else map.set(p.name_norm, [entry]);

@@ -9,13 +9,32 @@
 // checked-in build artifact, a few MB, not regenerated per deploy.
 //
 // Usage:
-//   node scripts/build-places-db.mjs <raw-dir> [out-file]
+//   node scripts/build-places-db.mjs <raw-dir> [out-file] [population-csv]
 //
 // <raw-dir> holds the unzipped, pipe-delimited .txt files exactly as Census
 // publishes them (https://www2.census.gov/geo/docs/maps-data/data/gazetteer/<year>_Gazetteer/):
 //   <year>_Gaz_place_national.txt
 //   <year>_Gaz_cousubs_national.txt
 // [out-file] defaults to server/data/places.sqlite.
+//
+// [population-csv], optional — round-5 bugfix rule 3 (a population floor, so
+// an ordinary word that happens to share a name with a town of 250 people
+// never outranks a real ~35,000-person city a searcher actually meant): the
+// Census Population Estimates Program's national "Subcounty Resident
+// Population Estimates" file (https://www2.census.gov/programs-surveys/
+// popest/datasets/<range>/cities/totals/sub-est<year>.csv), joined onto the
+// gazetteer by its own GEOID (SUMLEV 162 = incorporated place, state+place;
+// SUMLEV 061 = county subdivision, state+county+cousub — the same two
+// geographies the two Gazetteer files above cover). Only incorporated places
+// and MCDs get an annual estimate from this program — a CDP (an unincorporated
+// statistical area, e.g. "Manor CDP, GA") has no row here and so gets
+// population NULL, treated as failing the floor everywhere it's checked. A
+// real, large CDP a client actually serves either goes on its own curated
+// list (rule (c), unconditional) or resolves via an explicit "<place>, <state>"
+// in the query (rule (b), also unconditional) — both bypass the floor by
+// design. Omit this argument to build without population data at all (every
+// row gets NULL, and the floor then excludes every non-curated, non-state-
+// qualified match — only meant for local iteration, never for a real deploy).
 //
 // The 2026 vintage (verified against the real files, 2026-09-29) is
 // PIPE-delimited with a header row — USPS|GEOID|GEOIDFQ|ANSICODE|NAME|LSAD|
@@ -27,13 +46,14 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const [, , rawDirArg, outArg] = process.argv;
+const [, , rawDirArg, outArg, popArg] = process.argv;
 if (!rawDirArg) {
-  console.error("Usage: node scripts/build-places-db.mjs <raw-dir> [out-file]");
+  console.error("Usage: node scripts/build-places-db.mjs <raw-dir> [out-file] [population-csv]");
   process.exit(1);
 }
 const rawDir = path.resolve(rawDirArg);
 const outFile = path.resolve(outArg || "server/data/places.sqlite");
+const popFile = popArg ? path.resolve(popArg) : null;
 
 function findFile(dir, pattern) {
   const names = fs.readdirSync(dir).filter((n) => pattern.test(n));
@@ -103,7 +123,40 @@ function isNumeric(s) {
   return /^\d+$/.test(s);
 }
 
-const out = new Map(); // `${name_norm}|${state}` -> { name, name_norm, state, kind, lat, lon }
+/**
+ * GEOID -> latest POPESTIMATE from Census's national sub-county population
+ * estimates CSV (SUMLEV 162 = incorporated place, state+place; SUMLEV 061 =
+ * county subdivision, state+county+cousub — the two geographies the
+ * Gazetteer files above cover, joined on the same GEOID they carry).
+ */
+function readPopulation(file) {
+  const map = new Map();
+  if (!file) return map;
+  const text = fs.readFileSync(file, "utf8");
+  const lines = text.split(/\r?\n/).filter((l) => l.length > 0);
+  const header = lines[0].split(",");
+  const idx = Object.fromEntries(header.map((h, i) => [h.trim(), i]));
+  const popCols = header.map((h) => h.trim()).filter((h) => /^POPESTIMATE\d{4}$/.test(h)).sort();
+  const popCol = popCols[popCols.length - 1]; // latest year present
+  for (let i = 1; i < lines.length; i++) {
+    const cols = lines[i].split(",");
+    const sumlev = cols[idx.SUMLEV];
+    const pop = Number(cols[idx[popCol]]);
+    if (!Number.isFinite(pop)) continue;
+    let geoid;
+    if (sumlev === "162") geoid = cols[idx.STATE] + cols[idx.PLACE];
+    else if (sumlev === "061") geoid = cols[idx.STATE] + cols[idx.COUNTY] + cols[idx.COUSUB];
+    else continue;
+    map.set(geoid, pop);
+  }
+  return map;
+}
+
+const population = readPopulation(popFile);
+if (popFile) console.log(`read ${population.size} population estimates from ${path.basename(popFile)}`);
+else console.log("no population CSV given — every row's population will be NULL");
+
+const out = new Map(); // `${name_norm}|${state}` -> { name, name_norm, state, kind, lat, lon, population }
 
 function ingest(file, kind, suffixes, { skipLastWords } = {}) {
   if (!file) return 0;
@@ -126,7 +179,16 @@ function ingest(file, kind, suffixes, { skipLastWords } = {}) {
     if (out.has(key)) continue; // a place and a cousub naming the same town — first (place) wins
     const lat = Number(row.get("INTPTLAT"));
     const lon = Number(row.get("INTPTLONG"));
-    out.set(key, { name: display, name_norm: nameNorm, state, kind, lat: Number.isFinite(lat) ? lat : null, lon: Number.isFinite(lon) ? lon : null });
+    const geoid = row.get("GEOID") || "";
+    out.set(key, {
+      name: display,
+      name_norm: nameNorm,
+      state,
+      kind,
+      lat: Number.isFinite(lat) ? lat : null,
+      lon: Number.isFinite(lon) ? lon : null,
+      population: population.get(geoid) ?? null,
+    });
     kept++;
   }
   return kept;
@@ -137,6 +199,8 @@ const cousubCount = ingest(cousubFile, "cousub", COUSUB_SUFFIXES, { skipLastWord
 console.log(`read ${placeCount} places from ${path.basename(placeFile)}`);
 if (cousubFile) console.log(`read ${cousubCount} new (non-duplicate, non-statistical) county subdivisions from ${path.basename(cousubFile)}`);
 console.log(`${out.size} total rows`);
+const withPop = [...out.values()].filter((p) => p.population != null).length;
+console.log(`${withPop} of ${out.size} rows matched a population estimate`);
 
 const { DatabaseSync } = await import("node:sqlite");
 fs.mkdirSync(path.dirname(outFile), { recursive: true });
@@ -150,14 +214,15 @@ db.exec(`
     state TEXT NOT NULL,
     kind TEXT NOT NULL,
     lat REAL,
-    lon REAL
+    lon REAL,
+    population INTEGER
   );
   CREATE INDEX idx_place_norm ON place(name_norm);
   CREATE INDEX idx_place_state ON place(state);
 `);
-const insert = db.prepare("INSERT INTO place (name, name_norm, state, kind, lat, lon) VALUES (?, ?, ?, ?, ?, ?)");
+const insert = db.prepare("INSERT INTO place (name, name_norm, state, kind, lat, lon, population) VALUES (?, ?, ?, ?, ?, ?, ?)");
 db.exec("BEGIN");
-for (const p of out.values()) insert.run(p.name, p.name_norm, p.state, p.kind, p.lat, p.lon);
+for (const p of out.values()) insert.run(p.name, p.name_norm, p.state, p.kind, p.lat, p.lon, p.population);
 db.exec("COMMIT");
 db.close();
 

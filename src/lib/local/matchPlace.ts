@@ -36,6 +36,8 @@ import { COMMON_PLACE_WORDS } from "./commonWords.ts";
 export interface GazetteerPlace {
   name: string; // canonical display form, e.g. "Estero"
   state: string; // uppercase 2-letter
+  /** Latest Census population estimate, when known — undefined for a CDP (no annual estimate exists for one). Undefined is treated as failing the population floor, same as a real 0. */
+  population?: number;
 }
 
 export interface CuratedPlace {
@@ -66,6 +68,19 @@ export interface MatchPlaceOptions {
 }
 
 const STOPWORDS = new Set(["in", "near"]);
+
+// Round-5 bugfix rule 3: a real city a searcher types with no state still has
+// to clear a population floor to resolve on its own — "Estero" (~38k) does,
+// "Hull, GA" (pop. 248) or "Protection, KS" don't. Only applies to a match
+// that isn't itself vouched for another way (curated list, or an explicit
+// "<place>, <state>" in the query) — those two always win regardless, same as
+// before. A place with no population on file (a CDP; Census's annual
+// estimates only cover incorporated places and county subdivisions) is
+// treated as failing the floor, not passing it.
+const POPULATION_FLOOR = 10_000;
+function clearsFloor(p: GazetteerPlace): boolean {
+  return (p.population ?? 0) >= POPULATION_FLOOR;
+}
 
 /** "ft myers" / "st pete" / "mt vernon" — Census's own place names spell these out in full ("Fort Myers"), so a span starting with one of these is also checked under its expanded form. */
 const ABBR_PREFIX: Record<string, string> = { ft: "fort", st: "saint", mt: "mount" };
@@ -170,19 +185,20 @@ export function matchPlace(query: string, opts: MatchPlaceOptions): PlaceMatch[]
       // in several states with no clientState to prefer between them stays
       // unmatched, same as always.
       if (!opts.clientState) {
-        if (gazHits.length === 1) {
-          candidates.push({ name: gazHits[0].name, region: gazHits[0].state, matchedVia: "gazetteer-neighbor-state", span: [start, end], priority: len * 100 + 1 });
+        const nationwide = gazHits.filter(clearsFloor);
+        if (nationwide.length === 1) {
+          candidates.push({ name: nationwide[0].name, region: nationwide[0].state, matchedVia: "gazetteer-neighbor-state", span: [start, end], priority: len * 100 + 1 });
         }
         continue;
       }
-      const inOwnState = gazHits.filter((g) => g.state === opts.clientState);
+      const inOwnState = gazHits.filter((g) => g.state === opts.clientState && clearsFloor(g));
       if (inOwnState.length === 1) {
         candidates.push({ name: inOwnState[0].name, region: inOwnState[0].state, matchedVia: "gazetteer-neighbor-state", span: [start, end], priority: len * 100 + 1 });
         continue;
       }
       if (inOwnState.length > 1) continue; // ambiguous even within the client's own state
       const neighbors = STATE_NEIGHBORS[opts.clientState] ?? [];
-      const inNeighborState = gazHits.filter((g) => neighbors.includes(g.state));
+      const inNeighborState = gazHits.filter((g) => neighbors.includes(g.state) && clearsFloor(g));
       if (inNeighborState.length === 1) {
         candidates.push({ name: inNeighborState[0].name, region: inNeighborState[0].state, matchedVia: "gazetteer-neighbor-state", span: [start, end], priority: len * 100 + 1 });
       }

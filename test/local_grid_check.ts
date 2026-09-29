@@ -38,8 +38,8 @@ const curatedPlaces = [
 // case criteria 1 and 7 exercise. Recognized via the gazetteer + rule (a):
 // Naples is in FL, the client's own state.
 const gazetteer = new Map<string, GazetteerPlace[]>([
-  ["naples", [{ name: "Naples", state: "FL" }]],
-  ["estero", [{ name: "Estero", state: "FL" }]],
+  ["naples", [{ name: "Naples", state: "FL", population: 20114 }]],
+  ["estero", [{ name: "Estero", state: "FL", population: 38365 }]],
 ]);
 
 const services = [
