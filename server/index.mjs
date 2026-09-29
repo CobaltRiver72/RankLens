@@ -58,6 +58,7 @@ import { backupPaced } from "./gscBackup.mjs";
 import { createSelfTestRunner } from "./gscSelfTestRunner.mjs";
 import { openPlacesStore } from "./placesStore.mjs";
 import { createPlacesApi } from "./placesApi.mjs";
+import { createOffsiteBackup, r2ConfigFromEnv } from "./offsiteBackup.mjs";
 import {
   clearCookie,
   clearLoginFailures,
@@ -144,6 +145,32 @@ const companion = createCompanionMount({ token: COMPANION_TOKEN, stateDir: STATE
 const GSC_DIR = path.join(STATE_DIR, "gsc");
 let gscApi = null;
 let placesApi = null;
+let gscStoreOpen = false;
+
+// The daily off-server copy to RankLens's own Cloudflare R2 bucket
+// (offsiteBackup.mjs). Off until the RANKLENS_R2_* variables are set; capped
+// so the bucket stays inside R2's free tier.
+const offsite = createOffsiteBackup({
+  config: r2ConfigFromEnv(),
+  stateFile: path.join(STATE_DIR, "offsite", "state.json"),
+  readMBps: Number(process.env.RANKLENS_R2_READ_MBPS) || 5,
+  sources: async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const gsc = path.join(GSC_DIR, "backups", `gsc-${today}.sqlite`);
+    const gscReady = await fs.stat(gsc).then(() => true, () => false);
+    return {
+      // The GSC store is copied from today's verified local backup, never
+      // read live; while that is still being made, wait for it.
+      waiting: gscStoreOpen && !gscReady ? "today's local GSC backup is not made yet" : undefined,
+      files: [
+        ...(gscReady ? [{ name: "gsc.sqlite", path: gsc }] : []),
+        { name: "vault.json", path: path.join(VAULT_DIR, "ranklens-vault.json") },
+        { name: "activity.jsonl", path: path.join(VAULT_DIR, "activity.jsonl") },
+        { name: "clients.json", path: path.join(process.env.RANKLENS_DATA_DIR, "clients.json") },
+      ],
+    };
+  },
+});
 
 // --- rate limiting --------------------------------------------------------
 // Fixed windows, in-process. One process per app means this is a real ceiling,
@@ -441,6 +468,25 @@ const server = http.createServer(async (req, res) => {
       return json(res, 503, { ok: false, code: "places-store-starting" });
     }
 
+    // The off-server backup: its state, a run now, a read-back check.
+    if (pathname === "/api/backup/offsite" && req.method === "GET") return json(res, 200, { ok: true, ...offsite.status() });
+    if (pathname.startsWith("/api/backup/offsite/") && req.method === "POST") {
+      const retryS = overLimit(`${ip}:offsite`, 5, 60 * 1000);
+      if (retryS) return rateLimited(res, retryS);
+      if (pathname === "/api/backup/offsite/run") {
+        if (url.searchParams.get("confirm") !== "run") return json(res, 400, { ok: false, code: "confirm-required" });
+        if (!offsite.configured) return json(res, 409, { ok: false, code: "not-configured", message: offsite.status().reason });
+        // Minutes for a large store: started here, followed on GET.
+        void offsite.runOnce({ force: true });
+        return json(res, 202, { ok: true, started: true });
+      }
+      if (pathname === "/api/backup/offsite/verify") {
+        const r = await offsite.verify(url.searchParams.get("date") || "latest");
+        return json(res, r.ok ? 200 : r.code === "not-configured" ? 409 : r.code === "no-such-set" || r.code === "bad-date" ? 404 : 500, r);
+      }
+      return json(res, 404, { ok: false, code: "not-found" });
+    }
+
     // What today's provider spend looks like against the ceilings.
     if (pathname === "/api/spend") return json(res, 200, await companion.spend.status());
 
@@ -512,6 +558,18 @@ async function main() {
     placesApi = createPlacesApi({ store: null, sendJson: json });
   });
 
+  // After the GSC store's own daily backup has had its chance (10 min in):
+  // hourly, a no-op once today's set is in R2.
+  if (offsite.configured) {
+    const st = offsite.status();
+    console.log(`[ranklens] offsite    R2 bucket ${st.bucket}, capped at ${Math.round(st.capBytes / 1e9)} GB (last set ${st.lastSetDate ?? "none yet"})`);
+    const tick = () => void offsite.runOnce();
+    setTimeout(tick, 20 * 60 * 1000).unref();
+    setInterval(tick, 60 * 60 * 1000).unref();
+  } else {
+    console.log(`[ranklens] offsite    off (${offsite.status().reason})`);
+  }
+
   server.listen(PORT, () => {
     console.log(`[ranklens] listening on :${PORT}`);
     console.log(`[ranklens] vault dir  ${VAULT_DIR}`);
@@ -540,6 +598,7 @@ async function openGsc() {
     return;
   }
   const store = opened.store;
+  gscStoreOpen = true;
   // Heavy writes (the fetcher's days, deletes, compaction) on a worker thread
   // with its own connection: Hostinger's throttled disk can make one write
   // wait seconds, and that wait must never be the event loop's.
