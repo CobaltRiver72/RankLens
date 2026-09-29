@@ -52,6 +52,9 @@ import { createCompanionMount } from "./companionMount.mjs";
 import { openGscStore } from "./gscStore.mjs";
 import { createGscIngest } from "./gscIngest.mjs";
 import { createGscApi } from "./gscApi.mjs";
+import { createGscReader } from "./gscReader.mjs";
+import { backupPaced } from "./gscBackup.mjs";
+import { createSelfTestRunner } from "./gscSelfTestRunner.mjs";
 import {
   clearCookie,
   clearLoginFailures,
@@ -531,8 +534,12 @@ async function openGsc() {
     },
     stillWanted: (u) => store.trackedSites().includes(u),
   });
-  gscApi = createGscApi({ store, ingest, getClients, sendJson: json });
-  console.log(`[ranklens] GSC store  ${store.file} (${Math.round(store.sizeBytes() / 1e6)} MB)`);
+  // Range reads on a worker thread, so a big one never holds every other
+  // request (audit item 12). Falls back to reading here if it cannot start.
+  const reader = process.env.RANKLENS_GSC_READ_WORKER === "0" ? null : await createGscReader(store);
+  const selfTest = createSelfTestRunner({ dir: path.join(STATE_DIR, "gsc-selftest") });
+  gscApi = createGscApi({ store, reader, selfTest, ingest, getClients, sendJson: json });
+  console.log(`[ranklens] GSC store  ${store.file} (${Math.round(store.sizeBytes() / 1e6)} MB, reads ${reader?.status().running ? "on a worker thread" : "on the main thread"})`);
 
   if (process.env.RANKLENS_GSC_INGEST !== "0") ingest.start();
 
@@ -544,7 +551,11 @@ async function openGsc() {
   // checkpoint had the same problem): on a host that recycles the process more
   // often than daily, it would never have fired once.
   const dir = path.join(GSC_DIR, "backups");
+  let backingUp = false;
   const dailyGscBackup = async () => {
+    // A paced copy can take minutes: never two at once.
+    if (backingUp) return;
+    backingUp = true;
     try {
       const today = path.join(dir, `gsc-${new Date().toISOString().slice(0, 10)}.sqlite`);
       const exists = (f) => fs.stat(f).then(() => true, () => false);
@@ -560,11 +571,16 @@ async function openGsc() {
         console.warn(`[ranklens] GSC backup ${path.basename(copy)} was interrupted; removed`);
       }
       if (await exists(today)) return;
-      store.backupTo(today);
+      // Paced, on its own thread (gscBackup.mjs): the plan's disk does
+      // 20 MB/s for every site on it, so the copy keeps to about a quarter.
+      const b = await backupPaced(store.file, today, { targetMBps: Number(process.env.RANKLENS_GSC_BACKUP_MBPS) || 5 });
+      console.log(`[ranklens] GSC backup ${path.basename(today)}: ${Math.round(b.bytes / 1e6)} MB in ${Math.round(b.ms / 1000)} s (${b.method})`);
       const names = (await fs.readdir(dir)).filter((n) => /^gsc-\d{4}-\d{2}-\d{2}\.sqlite$/.test(n)).sort();
       await Promise.all(names.slice(0, -7).map((n) => fs.unlink(path.join(dir, n)).catch(() => {})));
     } catch (e) {
       console.warn("[ranklens] GSC backup failed:", e?.message || e);
+    } finally {
+      backingUp = false;
     }
   };
   setTimeout(dailyGscBackup, 10 * 60 * 1000).unref();

@@ -40,13 +40,17 @@ const isDate = (s) => ISO.test(s) && Number.isFinite(Date.parse(`${s}T00:00:00Z`
 /**
  * @param {{
  *   store: import("./gscStore.mjs").GscStore | null,
+ *   reader?: { read: (fn: string, ...args: any[]) => Promise<any> } | null,
  *   unavailableReason?: string,
  *   ingest: ReturnType<typeof import("./gscIngest.mjs").createGscIngest> | null,
  *   getClients: () => Promise<Array<{clientId:string, projectId:string, name:string, domain?:string, gscProperty?:string, rules?:object}>>,
  *   sendJson: (res:any, code:number, obj:any) => void,
  * }} deps
  */
-export function createGscApi({ store, unavailableReason, ingest, getClients, sendJson: plainJson }) {
+export function createGscApi({ store, reader, selfTest, unavailableReason, ingest, getClients, sendJson: plainJson }) {
+  // Range reads go to the read worker (gscReader.mjs) when there is one, so a
+  // big read never holds the event loop; else here, as before.
+  const read = reader ? reader.read : async (fn, ...args) => store[fn](...args);
   // A full keyword list for a long range is a few MB of very repetitive JSON;
   // gzipped it is a tenth of that. Small answers go out as they are. Read off
   // this response's own request, never shared state: requests interleave.
@@ -143,7 +147,34 @@ export function createGscApi({ store, unavailableReason, ingest, getClients, sen
         for (const url of store.storedSites()) {
           bySite[url] ??= { clients: [], tracked: tracked.has(url), stored: store.coverage(url) };
         }
-        return sendJson(res, 200, { available: true, sizeBytes: store.sizeBytes(), fetcher: ingest?.status() ?? null, properties: bySite }), true;
+        return (
+          sendJson(res, 200, {
+            available: true,
+            sizeBytes: store.sizeBytes(),
+            fetcher: ingest?.status() ?? null,
+            reader: reader?.status?.() ?? null,
+            // What this host can do: the paced online backup needs Node 22.16+ (else VACUUM INTO, off the main thread).
+            runtime: { node: process.version, pacedBackup: typeof (await import("node:sqlite")).backup === "function", incremental: store.freeState?.().incremental ?? null },
+            properties: bySite,
+          }),
+          true
+        );
+      }
+
+      // The load-and-crash test (gscSelfTestRunner.mjs): its own folder and file, never the live store.
+      if (p === "/api/gsc/selftest" || p === "/api/gsc/selftest/stop") {
+        if (!selfTest) return sendJson(res, 503, { ok: false, code: "selftest-unavailable" }), true;
+        if (req.method === "GET" && p === "/api/gsc/selftest") return sendJson(res, 200, selfTest.status()), true;
+        if (req.method === "POST" && p === "/api/gsc/selftest/stop") return sendJson(res, 200, selfTest.stop()), true;
+        if (req.method === "POST") {
+          if (url.searchParams.get("confirm") !== "run") {
+            return sendJson(res, 400, { ok: false, code: "confirm-required", message: "Starting the self-test needs ?confirm=run. It writes about a gigabyte to this server's disk, paced, and removes it afterwards." }), true;
+          }
+          const q = (k) => url.searchParams.get(k);
+          const r = selfTest.start({ sites: q("sites"), big: q("big"), days: q("days"), writeMBps: q("writeMBps") });
+          return sendJson(res, r.ok ? 202 : 409, r), true;
+        }
+        return sendJson(res, 405, { ok: false }), true;
       }
 
       if (!store) return sendJson(res, 503, { ok: false, code: "gsc-store-unavailable", reason: unavailableReason }), true;
@@ -161,7 +192,7 @@ export function createGscApi({ store, unavailableReason, ingest, getClients, sen
         if (!start || !end || !isDate(start) || !isDate(end) || start > end) {
           return sendJson(res, 400, { ok: false, code: "range-required", message: "Pass start and end, YYYY-MM-DD." }), true;
         }
-        const bySite = store.fleetSummary(start, end);
+        const bySite = await read("fleetSummary", start, end);
         const tracked = new Set(store.trackedSites());
         return (
           sendJson(res, 200, {
@@ -229,14 +260,12 @@ export function createGscApi({ store, unavailableReason, ingest, getClients, sen
         // Several clients can share one property; deleting it removes their history too.
         const sharing = clients.filter((c) => c.gscProperty === site && c.clientId !== client.clientId).map((c) => c.name);
         const days = store.deleteSite(site);
-        // The delete is done either way. Giving the space back is housekeeping
-        // and may fail (VACUUM needs free disk): that must not report a delete
-        // that happened as an error.
-        try {
-          store.compactIfSparse();
-        } catch (e) {
-          console.warn(`[gsc] compaction after delete skipped: ${e?.message || e}`);
-        }
+        // The delete is done either way. Giving the space back is housekeeping:
+        // it runs after the answer, a slice at a time (audit item 13), and a
+        // failure there must not report a delete that happened as an error.
+        setImmediate(() =>
+          store.compactInSlices().catch((e) => console.warn(`[gsc] compaction after delete skipped: ${e?.message || e}`)),
+        );
         return sendJson(res, 200, { ok: true, client: client.name, property: site, deletedDays: days, sharedWith: sharing }), true;
       }
 
@@ -247,9 +276,9 @@ export function createGscApi({ store, unavailableReason, ingest, getClients, sen
 
       switch (p) {
         case "/api/gsc/summary":
-          return sendJson(res, 200, { ...head, summary: store.summary(site, start, end) }), true;
+          return sendJson(res, 200, { ...head, summary: await read("summary", site, start, end) }), true;
         case "/api/gsc/queries": {
-          const r = store.queries(site, start, end, {
+          const r = await read("queries", site, start, end, {
             limit: int(url, "limit", 1000, 500000),
             offset: int(url, "offset", 0, 1e9),
             search: url.searchParams.get("search") || undefined,
@@ -258,7 +287,7 @@ export function createGscApi({ store, unavailableReason, ingest, getClients, sen
           return sendJson(res, 200, { ...head, total: r.total, rows: r.rows }), true;
         }
         case "/api/gsc/pages": {
-          const r = store.pages(site, start, end, {
+          const r = await read("pages", site, start, end, {
             limit: int(url, "limit", 1000, 500000),
             offset: int(url, "offset", 0, 1e9),
             search: url.searchParams.get("search") || undefined,
@@ -270,23 +299,23 @@ export function createGscApi({ store, unavailableReason, ingest, getClients, sen
           const query = url.searchParams.get("query") ?? undefined;
           const page = url.searchParams.get("page") ?? undefined;
           const pageExact = url.searchParams.get("page_exact") ?? undefined;
-          const rows = store.queryPages(site, start, end, { query, page, pageExact, limit: int(url, "limit", 50000, 1000000) });
+          const rows = await read("queryPages", site, start, end, { query, page, pageExact, limit: int(url, "limit", 50000, 1000000) });
           return sendJson(res, 200, { ...head, rows }), true;
         }
         case "/api/gsc/series": {
           const query = url.searchParams.get("query") ?? undefined;
           const page = url.searchParams.get("page") ?? undefined;
-          return sendJson(res, 200, { ...head, rows: store.series(site, start, end, { query, page }) }), true;
+          return sendJson(res, 200, { ...head, rows: await read("series", site, start, end, { query, page }) }), true;
         }
         case "/api/gsc/query-urls": {
           const query = url.searchParams.get("query");
           if (!query) return sendJson(res, 400, { ok: false, code: "query-required" }), true;
-          return sendJson(res, 200, { ...head, query, days: store.rankingUrls(site, start, end, query) }), true;
+          return sendJson(res, 200, { ...head, query, days: await read("rankingUrls", site, start, end, query) }), true;
         }
         case "/api/gsc/devices":
-          return sendJson(res, 200, { ...head, rows: store.devices(site, start, end) }), true;
+          return sendJson(res, 200, { ...head, rows: await read("devices", site, start, end) }), true;
         case "/api/gsc/countries":
-          return sendJson(res, 200, { ...head, rows: store.countries(site, start, end) }), true;
+          return sendJson(res, 200, { ...head, rows: await read("countries", site, start, end) }), true;
       }
       return sendJson(res, 404, { ok: false, code: "not-found" }), true;
     } catch (e) {

@@ -296,3 +296,30 @@ the tool end to end.
   The evidence: over 90 days the guide had 39 keywords, 636 impressions, 0 clicks and 0 backlinks, all shared with the service page, and the top page swapped 19 times in 86 days.
 - **Storage:** see `docs/STORAGE-COMPARISON-2026-09-28.md`. The recommendation is to stay on SQLite on Hostinger, add nightly off-server backups (R2) and worker-thread reads, and test before loading anyone. It waits on Kalraj's decision and the Hostinger plan details.
 - **Preload fix (audit follow-up 2026-09-28, Low):** a failed background preload no longer reloads the page. `src/lib/backgroundPreload.ts` makes the `vite:preloadError` handler stand down while the preload runs. Reproduced with a missing Campaigns chunk: before the fix the page reloaded at about 7.7 s with nobody touching it; after, it stays. Clicking Campaigns still reloads once to pick up a new build, as designed.
+
+## 14. Hostinger hardening for the lifetime GSC store (2026-09-29)
+
+Kalraj decided to keep the store on SQLite on Hostinger. Cloudflare R2
+off-server backups come later, after the VisualMap/LinkMap connection works.
+Built:
+
+| What | Where | Why |
+|---|---|---|
+| **Reads on a worker thread.** Summary, keywords, pages, keyword × page, series, ranking URLs, fleet, devices and countries run on a thread with its own read-only connection. In WAL mode a reader never blocks the writer. If the worker can't start, crashes or hangs (60 s), the read is answered on the main thread, as before. Writes and cheap metadata stay on the main thread. `RANKLENS_GSC_READ_WORKER=0` turns it off. `/api/gsc/status` shows `reader`. | `server/gscReader.mjs`, `server/gscReadWorker.mjs`, `server/gscApi.mjs` | Audit item 12: a big read held every request |
+| **Incremental vacuum.** New stores are incremental from the start, and an existing one is converted once, at its first open (the 21 MB live store takes about a second). A delete answers immediately; `compactInSlices` then frees space 1,024 pages at a time with the event loop free between slices. `compactIfSparse` (boot, tests) frees only the free pages; it no longer rewrites the file. | `server/gscStore.mjs` | Audit item 13 |
+| **Paced backup.** The daily copy uses `sqlite.backup()` in a worker, 256 pages a step, sleeping between steps to hold about 5 MB/s (`RANKLENS_GSC_BACKUP_MBPS`). It's written as `.partial`, switched to a self-contained file, verified (`quick_check` and tables), then renamed. It never runs twice at once. Where Node has no `backup()`, it uses `VACUUM INTO`, still off the main thread. | `server/gscBackup.mjs`, `server/index.mjs` | The plan's disk does 20 MB/s, shared by 3 sites |
+| **Load-and-crash self-test.** Runs in its own folder (`STATE_DIR/gsc-selftest`), never on the live store:<br>1. loads N synthetic sites shaped like SFSC plus large ones;<br>2. times every read through the worker, and measures main-thread pauses and memory;<br>3. kills a writer mid-write and checks integrity and that no day is half-written;<br>4. interrupts a backup, restores one and compares row for row;<br>5. deletes a large property and compacts in slices.<br>It writes `report.json` and removes everything else. On the server: `POST /api/gsc/selftest?confirm=run[&sites&big&days&writeMBps]` (it refuses without 3× the size free), `GET /api/gsc/selftest`, `POST /api/gsc/selftest/stop`. It runs as a child process, so a failure can't take the site down. | `server/gscSelfTest.mjs`, `server/gscSelfTestRunner.mjs` | The gate before loading every client (comparison §4) |
+
+Tests: `test/gsc_hardening_check.mjs` covers:
+- conversion, and new stores starting incremental;
+- the worker giving the same answers as the store for every read;
+- the main thread staying free: a 68 ms read paused it 68 ms directly and 2 ms via the worker;
+- fallback when the worker can't open the store;
+- sliced compaction;
+- the paced backup: pacing, verification, and an interrupted one never kept;
+- the runner end to end.
+
+**Not done yet:**
+- Running the self-test on Hostinger. It writes about 1 GB, paced, and needs Kalraj's OK and a quiet hour.
+- "Track all" and the backfill, which come only after that passes.
+- R2 off-server backups (after LinkMap).

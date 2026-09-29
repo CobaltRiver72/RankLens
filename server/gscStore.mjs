@@ -101,9 +101,16 @@ CREATE TABLE IF NOT EXISTS tracked (url TEXT PRIMARY KEY, since INTEGER NOT NULL
 
 /**
  * Open (creating if needed) the store at `file`.
+ *
+ * `readOnly` opens an existing store for reading only — what the read worker
+ * (gscReader.mjs) uses beside the writer. In WAL mode a reader never blocks
+ * the writer and always sees whole committed writes. No schema, no
+ * housekeeping: the writer owns both.
+ * @param {string} file
+ * @param {{ readOnly?: boolean }} [opts]
  * @returns {Promise<{ok:true, store:GscStore} | {ok:false, reason:string}>}
  */
-export async function openGscStore(file) {
+export async function openGscStore(file, opts = {}) {
   let DatabaseSync;
   try {
     ({ DatabaseSync } = await import("node:sqlite"));
@@ -116,8 +123,15 @@ export async function openGscStore(file) {
   // that cannot open means "no store", which the app already handles.
   let db;
   try {
+    if (opts.readOnly) {
+      db = new DatabaseSync(file, { readOnly: true });
+      return { ok: true, store: createStore(db, file, DatabaseSync) };
+    }
     fs.mkdirSync(path.dirname(file), { recursive: true });
     db = new DatabaseSync(file);
+    // Before any table exists, this makes a new store incremental from the
+    // start; on an existing one it is a no-op until the conversion below.
+    db.exec("PRAGMA auto_vacuum = INCREMENTAL");
     db.exec(SCHEMA);
   } catch (e) {
     try {
@@ -131,6 +145,7 @@ export async function openGscStore(file) {
   // Housekeeping, never a reason to go without the store: VACUUM needs free
   // disk about the size of the file, and fails when it cannot have it.
   try {
+    store.ensureIncremental();
     store.compactIfSparse();
   } catch (e) {
     console.warn(`[gsc] compaction skipped: ${e?.message || e}`);
@@ -470,22 +485,81 @@ function createStore(db, file, DatabaseSync) {
   }
 
   /**
-   * Give freed space back to the disk when more than a quarter of the file is
-   * empty pages — after a property is deleted, SQLite keeps its pages for reuse
-   * and the file does not shrink on its own. VACUUM rewrites the file, a second
-   * or two at this size, so it only runs when it is worth it.
-   * @returns {boolean} whether it compacted
+   * `auto_vacuum = INCREMENTAL`: freed pages can be handed back to the disk a
+   * slice at a time (`PRAGMA incremental_vacuum(N)`) instead of rewriting the
+   * whole file with VACUUM, which held the process for about a second per few
+   * hundred MB (audit item 13). A store made before this is converted once,
+   * with one VACUUM, at the first open; after that the file is never rewritten
+   * whole again. The conversion needs free disk about the size of the file: if
+   * it cannot run, the store keeps working and compaction falls back to VACUUM.
+   * @returns {boolean} whether the store is (now) incremental
    */
-  function compactIfSparse({ minBytes = 8 * 1024 * 1024 } = {}) {
+  function ensureIncremental() {
+    if (prep("PRAGMA auto_vacuum").get().auto_vacuum === 2) return true;
+    db.exec("PRAGMA auto_vacuum = INCREMENTAL");
+    db.exec("VACUUM");
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    const ok = prep("PRAGMA auto_vacuum").get().auto_vacuum === 2;
+    if (ok) console.log(`[gsc] store converted to incremental vacuum (${Math.round(sizeBytes() / 1e6)} MB)`);
+    return ok;
+  }
+
+  function freeState() {
     const pages = prep("PRAGMA page_count").get().page_count;
     const free = prep("PRAGMA freelist_count").get().freelist_count;
     const pageSize = prep("PRAGMA page_size").get().page_size;
-    if (pages * pageSize < minBytes || free / pages < 0.25) return false;
-    db.exec("VACUUM");
-    // In WAL mode the rewritten file sits in the log until a checkpoint; TRUNCATE
-    // writes it back and empties the log, which is what actually frees the disk.
+    return { pages, free, pageSize, incremental: prep("PRAGMA auto_vacuum").get().auto_vacuum === 2 };
+  }
+
+  // When freeing space is worth doing. Incremental: whenever there is at least
+  // `minBytes` free — releasing free pages costs only those pages, so a delete
+  // of a fifth of the store gives its fifth back. The VACUUM fallback rewrites
+  // the whole file, so it keeps the old bar: a quarter of the file free.
+  const sparse = ({ pages, free, pageSize, incremental }, minBytes) =>
+    incremental ? free > 0 && free * pageSize >= minBytes : pages * pageSize >= minBytes && free / pages >= 0.25;
+
+  /**
+   * Give freed space back to the disk — after a property is deleted, SQLite
+   * keeps its pages for reuse and the file does not shrink on its own.
+   * Incremental: whenever `minBytes` or more is free, and only the free pages
+   * are released, the rest of the file is not rewritten. (Without incremental
+   * mode: VACUUM, and only once a quarter of the file is free.) All at once — for a
+   * caller that must see the result now (tests, boot); the server's delete
+   * path uses compactInSlices, which never holds the process.
+   * @returns {boolean} whether it compacted
+   */
+  function compactIfSparse({ minBytes = 8 * 1024 * 1024 } = {}) {
+    const st = freeState();
+    if (!sparse(st, minBytes)) return false;
+    db.exec(st.incremental ? "PRAGMA incremental_vacuum" : "VACUUM");
+    // In WAL mode the released pages sit in the log until a checkpoint; TRUNCATE
+    // writes them back and empties the log, which is what actually frees the disk.
     db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
     return true;
+  }
+
+  /**
+   * The same, a slice of pages at a time with the event loop free in between,
+   * so a large delete never stalls every other request (audit item 13).
+   * @param {{ minBytes?: number, pagesPerSlice?: number, pauseMs?: number }} [o]
+   * @returns {Promise<{compacted:boolean, pagesFreed:number}>}
+   */
+  async function compactInSlices({ minBytes = 8 * 1024 * 1024, pagesPerSlice = 1024, pauseMs = 25 } = {}) {
+    const st = freeState();
+    if (!sparse(st, minBytes)) return { compacted: false, pagesFreed: 0 };
+    if (!st.incremental) return { compacted: compactIfSparse({ minBytes }), pagesFreed: st.free };
+    let freed = 0;
+    for (;;) {
+      const before = prep("PRAGMA freelist_count").get().freelist_count;
+      if (before === 0) break;
+      db.exec(`PRAGMA incremental_vacuum(${Math.max(1, Math.floor(pagesPerSlice))})`);
+      const after = prep("PRAGMA freelist_count").get().freelist_count;
+      freed += before - after;
+      if (after >= before) break; // nothing moved: done, or something holds it
+      await new Promise((r) => setTimeout(r, pauseMs));
+    }
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    return { compacted: true, pagesFreed: freed };
   }
 
   /** Every property with anything stored, tracked or not. */
@@ -547,6 +621,9 @@ function createStore(db, file, DatabaseSync) {
     deleteSite,
     storedSites,
     compactIfSparse,
+    compactInSlices,
+    ensureIncremental,
+    freeState,
     devices: (s, a, b) => breakdown("device", s, a, b),
     countries: (s, a, b) => breakdown("country", s, a, b),
     backupTo,
