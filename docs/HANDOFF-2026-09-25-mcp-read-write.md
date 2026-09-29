@@ -286,3 +286,13 @@ times in 87 days.
 
 Tests: `test/cannibalisation_check.mjs`, and `test/mcp_write_check.mjs` for
 the tool end to end.
+
+## 13. SFSC follow-up, storage comparison, preload fix (2026-09-28)
+
+- **SFSC:** Claude recorded through the MCP:
+  - a high duplication issue, "the ceramic coating blog guide competes with /ceramic-coating/ on 6 keywords" (dedupeKey `cannibal:southwest florida ceramic coatings`);
+  - two linked October Work Plan items: fold the guide into `/ceramic-coating/`, then 301 it.
+
+  The evidence: over 90 days the guide had 39 keywords, 636 impressions, 0 clicks and 0 backlinks, all shared with the service page, and the top page swapped 19 times in 86 days.
+- **Storage:** see `docs/STORAGE-COMPARISON-2026-09-28.md`. The recommendation is to stay on SQLite on Hostinger, add nightly off-server backups (R2) and worker-thread reads, and test before loading anyone. It waits on Kalraj's decision and the Hostinger plan details.
+- **Preload fix (audit follow-up 2026-09-28, Low):** a failed background preload no longer reloads the page. `src/lib/backgroundPreload.ts` makes the `vite:preloadError` handler stand down while the preload runs. Reproduced with a missing Campaigns chunk: before the fix the page reloaded at about 7.7 s with nobody touching it; after, it stays. Clicking Campaigns still reloads once to pick up a new build, as designed.

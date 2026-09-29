@@ -8,7 +8,7 @@
 | # | What | Status |
 |---|---|---|
 | **1** | **MCP read + write**: Claude runs every client through RankLens (§2) | **Built 2026-09-25** — see [`HANDOFF-2026-09-25-mcp-read-write.md`](HANDOFF-2026-09-25-mcp-read-write.md) and [`MCP-TOOLS.md`](MCP-TOOLS.md) |
-| 2 | All sites into the lifetime GSC store; backup and compaction fixes (§3.1) | **On hold (2026-09-28)**: the storage is chosen first (Hostinger SQLite or Cloudflare), built and tested bug-free; only then is lifetime GSC loaded for every client. The interrupted-backup bug is fixed for the two clients already stored |
+| 2 | All sites into the lifetime GSC store; backup and compaction fixes (§3.1) | **On hold (2026-09-28)**: the storage is chosen first (Hostinger SQLite or Cloudflare), built and tested bug-free; only then is lifetime GSC loaded for every client. Comparison and recommendation: [`STORAGE-COMPARISON-2026-09-28.md`](STORAGE-COMPARISON-2026-09-28.md). The interrupted-backup bug is fixed for the two clients already stored |
 | 3 | Portfolio screen: every client on one page (§3.2) | After 2 |
 | 4 | Automatic alerts (§3.3) | |
 | 5 | Draft monthly plan per client (§3.4) | |

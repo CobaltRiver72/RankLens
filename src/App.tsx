@@ -10,6 +10,7 @@ import { pushClientRegistry } from "@/lib/backlinks/companionSync";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { NewProjectDialog } from "@/components/NewProjectDialog";
+import { preloadQuietly } from "@/lib/backgroundPreload";
 
 // Lazy-load views + chart-heavy components so Recharts/SheetJS stay out of the
 // initial bundle and load on demand.
@@ -158,13 +159,12 @@ export default function App() {
     return () => clearTimeout(t);
   }, [ready]);
 
-  // Warm every view's code after first paint. A failed fetch is ignored here:
-  // opening that view reports it (with the Reload offer) as it always did.
+  // Warm every view's code after first paint. A failed fetch is ignored and
+  // never reloads the page (lib/backgroundPreload.ts): opening that view
+  // reports it, with the Reload offer, as it always did.
   React.useEffect(() => {
     if (!ready) return;
-    const t = setTimeout(() => {
-      for (const load of VIEW_MODULES) void load().catch(() => {});
-    }, 4000);
+    const t = setTimeout(() => void preloadQuietly(VIEW_MODULES), 4000);
     return () => clearTimeout(t);
   }, [ready]);
 

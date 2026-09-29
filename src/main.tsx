@@ -5,6 +5,7 @@ import { AppStateProvider } from "./store/appState";
 import { DetailProvider } from "./store/detail";
 import { initVault } from "./lib/vault";
 import { setProviderCaps } from "./lib/backlinks/verifyConfig";
+import { isBackgroundPreloading } from "./lib/backgroundPreload";
 import "./index.css";
 
 function mount(): void {
@@ -28,6 +29,9 @@ function mount(): void {
 // what happened and offers the reload by hand.
 const CHUNK_RELOAD_KEY = "ranklens:chunk-reload-at";
 window.addEventListener("vite:preloadError", (event) => {
+  // A background preload's failure is not the user's: leave it to reject
+  // (lib/backgroundPreload.ts) instead of reloading the page under them.
+  if (isBackgroundPreloading()) return;
   try {
     if (Date.now() - (Number(sessionStorage.getItem(CHUNK_RELOAD_KEY)) || 0) < 60_000) return;
     sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
