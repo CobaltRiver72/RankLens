@@ -121,7 +121,7 @@ export function alertsFor(d) {
     out.push({
       kind: "pages-drop",
       severity: pages.some((p) => p.weekBefore >= 25) ? "high" : "medium",
-      title: `${pages.length} page${pages.length === 1 ? "" : "s"} lost half their clicks`,
+      title: pages.length === 1 ? "1 page lost half its clicks" : `${pages.length} pages lost half their clicks`,
       detail: pages
         .slice(0, 3)
         .map((p) => `${p.page.replace(/^https?:\/\/[^/]+/, "") || "/"} ${p.weekBefore} → ${p.lastWeek}/wk`)
