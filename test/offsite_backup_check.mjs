@@ -56,6 +56,11 @@ const ok = (name) => {
     assert.match(r.reason, /not RankLens's/);
   }
   assert.equal(r2ConfigFromEnv({ ...base, RANKLENS_R2_ACCOUNT_ID: "nope" }).ok, false);
+  assert.match(r2ConfigFromEnv({ ...base, RANKLENS_R2_ACCOUNT_ID: "nope" }).reason, /got 4 characters/);
+  for (const pasted of ["https://0123456789ABCDEF0123456789abcdef.r2.cloudflarestorage.com", " 0123456789abcdef0123456789abcdef ", '"0123456789abcdef0123456789abcdef"', "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/ranklens-backups"]) {
+    const r = r2ConfigFromEnv({ ...base, RANKLENS_R2_ACCOUNT_ID: pasted });
+    assert.equal(r.accountId, "0123456789abcdef0123456789abcdef", `from ${pasted}`);
+  }
   ok("only a ranklens* bucket is accepted; cap ≤ 9.5 GB whatever the env says");
 }
 
