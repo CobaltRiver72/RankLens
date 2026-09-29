@@ -85,9 +85,11 @@ export function registerLocalTools(server) {
       // No address on file (the common case — round-5 report): infer the
       // client's own state from its city-page URLs, else from where its own
       // local demand actually clusters. Never overrides a real address.
+      const debug = { addressRegion: p.business?.addressRegion ?? null, sitePagesCount: sitePages.length, sitePageKinds: [...new Set(sitePages.map((s) => s.kind))], currentRowCount: current.length, gazetteerSize: gazetteer.size, servicesCount: services.length };
       if (!clientState) {
         const { inferClientState } = await import("../../src/lib/local/inferState.ts");
         clientState = inferClientState(sitePages, current, gazetteer, serviceSynonymWords, LOCAL_MODIFIER_WORDS) || "";
+        debug.inferredClientState = clientState || null;
       }
 
       // Curated places: the new, richer list when the operator has filled it
@@ -133,6 +135,7 @@ export function registerLocalTools(server) {
       for (const c of report.cells) for (const f of c.flags) byFlagKind[f.kind] = (byFlagKind[f.kind] || 0) + 1;
 
       return json({
+        _debug: debug,
         project: projectRef(p),
         range: { start, end },
         previousRange: prev,
