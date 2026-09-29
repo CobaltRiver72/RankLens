@@ -135,7 +135,7 @@ export function registerLocalTools(server) {
       for (const c of report.cells) for (const f of c.flags) byFlagKind[f.kind] = (byFlagKind[f.kind] || 0) + 1;
 
       return json({
-        _debug: debug,
+        debugInfo: debug,
         project: projectRef(p),
         range: { start, end },
         previousRange: prev,
