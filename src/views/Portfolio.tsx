@@ -21,6 +21,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { FillView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
+import { GscPropertyMatcher } from "@/components/GscPropertyMatcher";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
 
@@ -117,10 +118,10 @@ function HistoryCell({ row }: { row: Row }) {
           ? "text-sky-700 dark:text-sky-400"
           : "text-muted-foreground";
   return (
-    <span className={cn("text-xs", tone)} title={row.error ?? undefined}>
+    <span className={cn("block truncate text-xs", tone)} title={row.error ?? (row.daysMissing ? `${row.daysMissing} days to go` : undefined)}>
       {row.history === "syncing" && <Loader2 className="mr-1 inline h-3 w-3 animate-spin" />}
       {HISTORY_LABEL[row.history]}
-      {(row.history === "syncing" || row.history === "queued") && row.daysMissing ? ` · ${row.daysMissing} days to go` : ""}
+      {(row.history === "syncing" || row.history === "queued") && row.daysMissing ? ` · ${row.daysMissing}d to go` : ""}
       {row.history === "error" && row.error ? ` · ${row.error.slice(0, 60)}` : ""}
     </span>
   );
@@ -128,15 +129,53 @@ function HistoryCell({ row }: { row: Row }) {
 
 const num = (v: number | null) => (v === null ? "—" : v.toLocaleString());
 
+/** A number with its change beside it, so one column carries both (the table used to need seven). */
+function ValueWithDelta({ value, prev }: { value: number | null; prev: number | null }) {
+  return (
+    <span className="inline-flex items-baseline justify-end gap-2">
+      <span className="tabular-nums">{num(value)}</span>
+      <span className="w-11 text-right text-xs">
+        <Delta value={delta(value, prev)} />
+      </span>
+    </span>
+  );
+}
+
 const COLUMNS: ColumnDef<Row, unknown>[] = [
-  { id: "client", header: "Client", size: 240, accessorFn: (r) => r.project.name, cell: ({ row }) => <span className="font-medium">{row.original.project.name}</span>, meta: { label: "Client", filterType: "text" } satisfies ColumnMetaRL },
-  { id: "clicks", header: "Clicks · 28d", accessorFn: (r) => r.clicks ?? -1, cell: ({ row }) => <span className="tabular-nums">{num(row.original.clicks)}</span>, meta: { label: "Clicks", align: "right" } satisfies ColumnMetaRL },
-  { id: "clicksDelta", header: "vs prior 28d", accessorFn: (r) => delta(r.clicks, r.prevClicks) ?? -Infinity, cell: ({ row }) => <Delta value={delta(row.original.clicks, row.original.prevClicks)} />, meta: { label: "Clicks change", align: "right" } satisfies ColumnMetaRL },
-  { id: "impressions", header: "Impressions · 28d", accessorFn: (r) => r.impressions ?? -1, cell: ({ row }) => <span className="tabular-nums">{num(row.original.impressions)}</span>, meta: { label: "Impressions", align: "right" } satisfies ColumnMetaRL },
-  { id: "imprDelta", header: "vs prior 28d", accessorFn: (r) => delta(r.impressions, r.prevImpressions) ?? -Infinity, cell: ({ row }) => <Delta value={delta(row.original.impressions, row.original.prevImpressions)} />, meta: { label: "Impressions change", align: "right" } satisfies ColumnMetaRL },
-  { id: "position", header: "Avg position", accessorFn: (r) => r.position ?? 999, cell: ({ row }) => <span className="tabular-nums">{row.original.position ? row.original.position.toFixed(1) : "—"}</span>, meta: { label: "Avg position", align: "right" } satisfies ColumnMetaRL },
-  { id: "history", header: "GSC history", size: 220, accessorFn: (r) => r.history, cell: ({ row }) => <HistoryCell row={row.original} />, meta: { label: "GSC history" } satisfies ColumnMetaRL },
-  { id: "property", header: "Property", accessorFn: (r) => r.property ?? "", cell: ({ row }) => <span className="text-xs text-muted-foreground">{row.original.property ?? "—"}</span>, meta: { label: "Property", defaultHidden: true } satisfies ColumnMetaRL },
+  {
+    id: "client",
+    header: "Client",
+    size: 190,
+    accessorFn: (r) => r.project.name,
+    cell: ({ row }) => (
+      <span className="block truncate font-medium" title={row.original.project.name}>
+        {row.original.project.name}
+      </span>
+    ),
+    meta: { label: "Client", filterType: "text" } satisfies ColumnMetaRL,
+  },
+  {
+    id: "clicks",
+    header: "Clicks · 28d",
+    size: 135,
+    accessorFn: (r) => r.clicks ?? -1,
+    cell: ({ row }) => <ValueWithDelta value={row.original.clicks} prev={row.original.prevClicks} />,
+    meta: { label: "Clicks", align: "right" } satisfies ColumnMetaRL,
+  },
+  {
+    id: "impressions",
+    header: "Impressions · 28d",
+    size: 150,
+    accessorFn: (r) => r.impressions ?? -1,
+    cell: ({ row }) => <ValueWithDelta value={row.original.impressions} prev={row.original.prevImpressions} />,
+    meta: { label: "Impressions", align: "right" } satisfies ColumnMetaRL,
+  },
+  { id: "position", header: "Position", size: 85, accessorFn: (r) => r.position ?? 999, cell: ({ row }) => <span className="tabular-nums">{row.original.position ? row.original.position.toFixed(1) : "—"}</span>, meta: { label: "Avg position", align: "right" } satisfies ColumnMetaRL },
+  { id: "history", header: "GSC history", size: 150, accessorFn: (r) => r.history, cell: ({ row }) => <HistoryCell row={row.original} />, meta: { label: "GSC history" } satisfies ColumnMetaRL },
+  // Off by default (the change shows beside each number); on, they sort by change, and they are always in the CSV.
+  { id: "clicksDelta", header: "Clicks change", size: 120, accessorFn: (r) => delta(r.clicks, r.prevClicks) ?? -Infinity, cell: ({ row }) => <Delta value={delta(row.original.clicks, row.original.prevClicks)} />, meta: { label: "Clicks change (sortable)", align: "right", defaultHidden: true, exportAlways: true } satisfies ColumnMetaRL },
+  { id: "imprDelta", header: "Impressions change", size: 140, accessorFn: (r) => delta(r.impressions, r.prevImpressions) ?? -Infinity, cell: ({ row }) => <Delta value={delta(row.original.impressions, row.original.prevImpressions)} />, meta: { label: "Impressions change (sortable)", align: "right", defaultHidden: true, exportAlways: true } satisfies ColumnMetaRL },
+  { id: "property", header: "Property", size: 260, accessorFn: (r) => r.property ?? "", cell: ({ row }) => <span className="text-xs text-muted-foreground">{row.original.property ?? "—"}</span>, meta: { label: "Property", defaultHidden: true } satisfies ColumnMetaRL },
 ];
 
 /** /api/gsc/status, re-read every 5 s while the fetcher runs, every minute otherwise; paused while hidden. */
@@ -403,9 +442,11 @@ export function Portfolio() {
           history,
           daysMissing: ps?.backfill?.daysMissing ?? null,
           error: f?.lastError ?? null,
-          clicks: s ? s.clicks : ps?.tracked ? 0 : null,
+          // No rows in the range is a real 0 only once the history is all there;
+          // before that it is "not known yet", not "no clicks".
+          clicks: s ? s.clicks : history === "complete" ? 0 : null,
           prevClicks: p ? p.clicks : null,
-          impressions: s ? s.impressions : ps?.tracked ? 0 : null,
+          impressions: s ? s.impressions : history === "complete" ? 0 : null,
           prevImpressions: p ? p.impressions : null,
           position: s?.position || null,
         };
@@ -433,6 +474,7 @@ export function Portfolio() {
       <PageHeader title="Portfolio" subtitle={`Every client's Search Console, ${cur.start} to ${cur.end} against the 28 days before. Open a client to see its details.`} />
       {status && !status.available && <div className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">The Search Console store isn't available on this server: {status.reason}</div>}
       {status?.available && <TrackAllCard status={status} onChanged={reloadStatus} />}
+      {status?.available && projects && <GscPropertyMatcher projects={projects} onApplied={reloadStatus} />}
       {alerts && (
         <AlertsPanel
           alerts={alerts.alerts}
@@ -462,7 +504,9 @@ export function Portfolio() {
           ))}
         </div>
       )}
-      <div className="min-h-[18rem] flex-1">
+      {/* Its own height, most of a screen: squeezed into what the cards above
+          left over, it showed four rows. The page scrolls down to it. */}
+      <div className="h-[calc(100dvh-7rem)] min-h-[26rem] shrink-0">
         {(projects ?? []).length === 0 ? (
           <EmptyState icon={Briefcase} title="No clients yet" description="Clients appear here once they are added." />
         ) : (

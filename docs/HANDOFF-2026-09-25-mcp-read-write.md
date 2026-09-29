@@ -528,3 +528,28 @@ because a half-done backfill would read as a surge.
 Results are cached 30 minutes, and reads go through the read worker. The list
 shows as "Needs attention" on Portfolio, with wins apart, and as the MCP tool
 `alerts` (project, severity, fresh). Tests: `test/gsc_alerts_check.mjs`.
+
+## 20. Project domains written; Search Console property matcher (2026-09-29)
+
+- `backfill_project_domains` was run on live with the user's OK. It set 32
+  domains. Six projects still have none: FD Window Tint, Superior Sounds,
+  Pristinedetailmn, Saints Auto Glass, Car Kulture and Pure Precision Custom
+  Detailing.
+- `App.tsx`'s registry fingerprint now includes `project.domain`. Before, a
+  change to the domain alone waited up to a day for the registry's refresh
+  push.
+- The Portfolio card "Clients without a Search Console property"
+  (`GscPropertyMatcher.tsx`, `lib/gsc/matchProperties.ts`) works like this:
+  - It lists the properties the connected Google login can see (sites.list)
+    and matches them by domain. A Domain property comes first, then
+    https://www., https://, and http.
+  - Only root properties count, so a /blog/ property never matches. A
+    look-alike host never matches either.
+  - A property that login cannot read (`siteUnverifiedUser`) is "no access".
+  - Clicking Apply (per client, or Apply all) sets the property, pushes the
+    registry, and starts `/api/gsc/refresh` for each client (the 16-month
+    backfill).
+  - Clients with no match are listed as "Not found in your Google account",
+    for the user to get access to.
+
+Tests: `test/gsc_match_properties_check.ts`.

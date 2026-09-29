@@ -179,7 +179,9 @@ export default function App() {
   const projectFingerprint = allProjects
     ?.map(
       (p) =>
-        `${p.id}:${p.name}:${p.client ?? ""}:${p.gscProperty ?? ""}:${p.apiClientId ?? ""}:` +
+        // domain too: it is the registry's domain first (domainFor), and a
+        // change to it alone (a backfill of project domains) went unsent for a day.
+        `${p.id}:${p.name}:${p.domain ?? ""}:${p.client ?? ""}:${p.gscProperty ?? ""}:${p.apiClientId ?? ""}:` +
         JSON.stringify([p.brandTerms, p.cities, p.serviceTerms, p.excludedPages, p.excludedPatterns]),
     )
     .join("|");
