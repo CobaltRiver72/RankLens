@@ -49,7 +49,7 @@ Built, deployed and tested: `server/gscStore.mjs`, `gscIngest.mjs` and
 | **One disk.** The store is the only copy of history older than Google's 16 months. The 7 daily backups sit on the same disk, so losing the disk or the account loses everything. | Copy a compressed backup off the server every night. Cloudflare R2's free tier is enough: 7 × ~0.2 GB is well under the free 10 GB. |
 | Big reads and whole-file work (compaction, delete, backup) pause the whole server while they run: 1–2 s for a large property. | Answer `/api/gsc/*` from a worker thread with its own read-only connection. Use `sqlite.backup()` for the backup, and incremental vacuum for compaction. |
 | Hostinger's shared CPU and disk are slower than the Mac, by an unknown amount. | Measure on Hostinger itself (step 4). |
-| The disk and memory quota of the plan are not recorded anywhere. | **Check in hPanel:** plan name, disk quota, RAM. The 184 MB vault ran the server out of memory in September. |
+| Plan limits. | **From hPanel, 2026-09-28:** disk 1.46 GB used of **100 GB**; inodes 27,080 of 2,000,000; 1 of 10 web apps; CPU 1% and memory 68 MB in use over the last 24 hours. Disk is no constraint: the store for 60 sites plus 7 local backups plus a year's growth stays under 5 GB. The **memory limit** is still to read (hPanel → Plan resource usage → See details). The 184 MB vault ran the server out of memory in September, so the worker-thread reads must stay small. |
 | A deploy replaces the app folder. | Already handled: the store lives in `RANKLENS_STATE_DIR`, outside the deploy tree. |
 
 ### B. Cloudflare D1 (the database) and R2 (files)
@@ -91,7 +91,7 @@ R2: 10 GB-month free, then $0.015/GB-month. Egress is free on both.
 
 ## 3. Recommendation
 
-**Stay on SQLite on Hostinger, and fix its two real weaknesses before loading anyone:**
+**Stay on SQLite on Hostinger, and fix its two real weaknesses before loading anyone.** The plan's 100 GB disk (1.46 GB used) removes the capacity question.
 1. Nightly off-server backups to R2.
 2. Reads in a worker thread.
 
@@ -122,5 +122,5 @@ The "ready and tested without bugs" gate:
 
 ## 5. What I need from you
 
-1. **The Hostinger plan:** name, disk quota and RAM (hPanel → Dashboard or Hosting plan).
+1. ~~The Hostinger plan~~: 100 GB disk, lightly used (2026-09-28). Still to read: **the memory limit** (Plan resource usage → See details).
 2. **Go or no-go on the recommendation (A with R2 backups).** An R2 bucket needs a Cloudflare account, and I'd need an API token scoped to that one bucket. You'd create both; I never handle account credentials.
