@@ -31,6 +31,7 @@
 // to resolve an alias. A real (non-type-only) "@/" import here throws at
 // runtime under Node even though it works fine in the Vite-built app.
 import { STATE_ABBR, STATE_NAME_TO_ABBR, STATE_NEIGHBORS } from "../geo/usStates.ts";
+import { COMMON_PLACE_WORDS } from "./commonWords.ts";
 
 export interface GazetteerPlace {
   name: string; // canonical display form, e.g. "Estero"
@@ -66,6 +67,9 @@ export interface MatchPlaceOptions {
 
 const STOPWORDS = new Set(["in", "near"]);
 
+/** "ft myers" / "st pete" / "mt vernon" — Census's own place names spell these out in full ("Fort Myers"), so a span starting with one of these is also checked under its expanded form. */
+const ABBR_PREFIX: Record<string, string> = { ft: "fort", st: "saint", mt: "mount" };
+
 /** Lowercase, strip punctuation, drop "in"/"near" — so "ceramic coating in naples" and "ceramic coating naples" tokenize identically (spec: both count as that city). */
 export function tokenizeForPlaceMatch(query: string): string[] {
   return query
@@ -77,6 +81,14 @@ export function tokenizeForPlaceMatch(query: string): string[] {
 
 function normalizeSpan(words: string[]): string {
   return words.join(" ");
+}
+
+/** The span's normalized text, plus its "ft"/"st"/"mt"-expanded form when it starts with one of those — Census's own place names spell them out in full. */
+function spanNormsToTry(spanWords: string[]): string[] {
+  const norms = [normalizeSpan(spanWords)];
+  const expanded = ABBR_PREFIX[spanWords[0]];
+  if (expanded && spanWords.length > 1) norms.push(normalizeSpan([expanded, ...spanWords.slice(1)]));
+  return norms;
 }
 
 /** Does a state name/abbreviation start at words[idx]? Tries the longest phrase first (multi-word names: "new york", "north carolina"). */
@@ -110,24 +122,28 @@ export function matchPlace(query: string, opts: MatchPlaceOptions): PlaceMatch[]
     for (let len = Math.min(MAX_SPAN_WORDS, words.length - start); len >= 1; len--) {
       const end = start + len;
       const spanWords = words.slice(start, end);
-      const spanNorm = normalizeSpan(spanWords);
+      const norms = spanNormsToTry(spanWords); // [literal, abbreviation-expanded?] — "ft myers" also tries "fort myers"
       const stateAfter = matchStateAt(words, end);
 
       // Rule (c): the curated list always wins, unconditionally — skip
       // everything else for this exact window.
-      const curatedHit = curatedByName.get(spanNorm);
+      const curatedHit = norms.map((n) => curatedByName.get(n)).find(Boolean);
       if (curatedHit) {
         candidates.push({ name: curatedHit.name, region: curatedHit.region, matchedVia: "curated", span: [start, end], priority: len * 100 + 3 });
         continue;
       }
 
-      // Guard: every word in this span is a service-synonym or modifier word
-      // (e.g. the bare word "mobile") and there is no state attached — this
-      // window can never become a gazetteer place.
-      const allGuardWords = spanWords.every((w) => opts.serviceSynonymWords.has(w) || opts.modifierWords.has(w));
+      // Guard: every word in this span is a service-synonym word, a modifier
+      // word (e.g. the bare word "mobile"), or an ordinary English word that
+      // also happens to be a gazetteer place name ("protection", "marine",
+      // "how" — real false positives on real client data) — and there is no
+      // state attached. This window can never become a gazetteer place.
+      const allGuardWords = spanWords.every(
+        (w) => opts.serviceSynonymWords.has(w) || opts.modifierWords.has(w) || COMMON_PLACE_WORDS.has(w),
+      );
       if (allGuardWords && !stateAfter) continue;
 
-      const gazHits = opts.gazetteer.get(spanNorm);
+      const gazHits = norms.map((n) => opts.gazetteer.get(n)).find((h) => h && h.length > 0);
       if (!gazHits || gazHits.length === 0) continue;
 
       if (stateAfter) {
@@ -174,12 +190,30 @@ export function matchPlace(query: string, opts: MatchPlaceOptions): PlaceMatch[]
     }
   }
 
-  // Resolve overlaps: highest priority (longest span, then rule order) wins;
-  // a chosen span marks its words used so nothing else can claim them.
-  candidates.sort((a, b) => b.priority - a.priority || a.span[0] - b.span[0]);
+  // An explicit, state-qualified place always wins the whole query: if the
+  // searcher named a state, that is the query's place and nothing else in it
+  // counts — a query naming a real place ("naples, fl") must not also grow a
+  // second, spurious place from an unrelated word elsewhere in the same
+  // query (the nationwide-unambiguous fallback is the usual source of that).
+  // Two explicit-state mentions in one query (rare — two named locations)
+  // both still count, since they don't compete with each other.
+  const explicitOnly = candidates.filter((c) => c.matchedVia === "explicit-state");
+  let pool = explicitOnly;
+  if (pool.length === 0) {
+    // No explicit state anywhere in the query: at most ONE place total,
+    // still the single best-priority candidate (longest span, then curated
+    // over the gazetteer fallback) — not every non-overlapping match.
+    const best = candidates.slice().sort((a, b) => b.priority - a.priority || a.span[0] - b.span[0])[0];
+    pool = best ? [best] : [];
+  }
+
+  // Resolve overlaps within the pool: highest priority (longest span, then
+  // rule order) wins; a chosen span marks its words used so nothing else can
+  // claim them (only matters for 2+ explicit-state mentions).
+  pool.sort((a, b) => b.priority - a.priority || a.span[0] - b.span[0]);
   const used = new Array(words.length).fill(false);
   const chosen: PlaceMatch[] = [];
-  for (const c of candidates) {
+  for (const c of pool) {
     let overlaps = false;
     for (let i = c.span[0]; i < Math.min(c.span[1], words.length); i++) {
       if (used[i]) {
