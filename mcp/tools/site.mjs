@@ -207,6 +207,39 @@ export function registerSiteTools(server) {
   );
 
   server.registerTool(
+    "alerts",
+    {
+      title: "Alerts",
+      description:
+        "What needs attention, across every tracked client or one: clicks or impressions down last week against the four weeks before, top-10 keywords that slipped 5+ places or vanished, pages that lost half their clicks, clicks up 30%+ (a win to tell the client), and Search Console syncs that are failing or stale. Worst first. Worked out on the server from the lifetime GSC store; cached 30 minutes unless fresh.",
+      inputSchema: {
+        project: PROJECT.optional().describe("One client; omit for all."),
+        severity: z.enum(["high", "medium", "low", "good"]).optional().describe("Only this severity. good = wins."),
+        fresh: z.boolean().optional().describe("Rebuild now instead of using the 30-minute cache."),
+      },
+    },
+    guarded(async ({ project, severity, fresh }) => {
+      if (!(await gscStoreAvailable())) throw new Error("The lifetime GSC store is not available on the server.");
+      let client;
+      if (project) {
+        const p = await resolveProject(project);
+        const { gscClientForProject } = await import("../gscSource.mjs");
+        client = await gscClientForProject(p.id);
+        if (!client) throw new Error(`${p.name} has no Search Console property in the lifetime store.`);
+      }
+      const r = await gsc.alerts({ client, fresh });
+      const list = severity ? r.alerts.filter((a) => a.severity === severity) : r.alerts;
+      const count = (s) => list.filter((a) => a.severity === s).length;
+      return json({
+        summary: `${list.length} alert(s): ${count("high")} high, ${count("medium")} medium, ${count("good")} win(s). Last week ${r.windows.recent.start}…${r.windows.recent.end} against ${r.windows.base.start}…${r.windows.base.end}.`,
+        builtAt: r.at,
+        windows: r.windows,
+        alerts: list,
+      });
+    }),
+  );
+
+  server.registerTool(
     "fleet_overview",
     {
       title: "Fleet overview",

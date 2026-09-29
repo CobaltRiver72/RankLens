@@ -504,3 +504,27 @@ delete (`purge-*.sqlite`) are kept 30 days, and never more than the newest 5
 the compare button is tighter. Checked on Portfolio, Today and Campaigns.
 
 Tests: `test/gsc_track_all_check.mjs`.
+
+## 19. Alerts (2026-09-29)
+
+`server/gscAlerts.mjs` and `GET /api/gsc/alerts[?client=&fresh=1]` work out
+what needs attention for every tracked client. They compare the last settled
+week (the last 3 days are left out, because Google lags) with the four weeks
+before it, averaged to a week.
+
+| Alert | When |
+|---|---|
+| Clicks down | 30%+ down on a 20+ click week (high at 50%+) |
+| Impressions down | 40%+ down on a 500+ week |
+| Top-10 keywords slipped | 8+ clicks in the four weeks, now 5+ places lower or gone (high if one had 40+ clicks) |
+| Pages at half | pages that had 5+ clicks a week, now at half or less |
+| Clicks up | 30%+ up, a "win to tell the client" |
+| Sync failing | the fetcher's last try failed |
+| Sync stale | nothing new stored for 7+ days |
+
+A client whose four-week baseline isn't fully stored yet gets no data alerts,
+because a half-done backfill would read as a surge.
+
+Results are cached 30 minutes, and reads go through the read worker. The list
+shows as "Needs attention" on Portfolio, with wins apart, and as the MCP tool
+`alerts` (project, severity, fresh). Tests: `test/gsc_alerts_check.mjs`.

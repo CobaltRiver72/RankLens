@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 71 tools: 52 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 72 tools: 53 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -663,6 +663,16 @@ Referring domains the app quarantines as spam for this client, and why: the oper
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
 | `pageSize` | integer |  | Rows per page (default 100, max 500). |
+
+### `alerts`
+
+What needs attention, across every tracked client or one: clicks or impressions down last week against the four weeks before, top-10 keywords that slipped 5+ places or vanished, pages that lost half their clicks, clicks up 30%+ (a win to tell the client), and Search Console syncs that are failing or stale. Worst first. Worked out on the server from the lifetime GSC store; cached 30 minutes unless fresh.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  | One client; omit for all. |
+| `severity` | `high` \| `medium` \| `low` \| `good` |  | Only this severity. good = wins. |
+| `fresh` | boolean |  | Rebuild now instead of using the 30-minute cache. |
 
 ### `fleet_overview`
 

@@ -16,6 +16,7 @@
 //   GET  /api/gsc/series?client=&start=&end=[&query=|&page=]   day by day
 //   GET  /api/gsc/query-urls?client=&start=&end=&query=   which URL ranked, day by day
 //   GET  /api/gsc/fleet?start=&end=                       site totals for every client
+//   GET  /api/gsc/alerts[?client=&fresh=1]                what needs attention (gscAlerts.mjs)
 //   GET  /api/gsc/devices?client=&start=&end=
 //   GET  /api/gsc/countries?client=&start=&end=
 //   POST /api/gsc/refresh?client=                 start syncing this client and fetch now
@@ -39,6 +40,7 @@ import path from "node:path";
 import { toDay, fromDay } from "./gscStore.mjs";
 import { backupPaced } from "./gscBackup.mjs";
 import { earliestAvailableDay, FINAL_AFTER_DAYS } from "./gscIngest.mjs";
+import { createGscAlerts } from "./gscAlerts.mjs";
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const isDate = (s) => ISO.test(s) && Number.isFinite(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
@@ -57,6 +59,7 @@ export function createGscApi({ store, reader, writer, selfTest, unavailableReaso
   // Range reads go to the read worker (gscReader.mjs) when there is one, so a
   // big read never holds the event loop; else here, as before.
   const read = reader ? reader.read : async (fn, ...args) => store[fn](...args);
+  const alerts = store ? createGscAlerts({ store, read, getClients, ingest }) : null;
   // A full keyword list for a long range is a few MB of very repetitive JSON;
   // gzipped it is a tenth of that. Small answers go out as they are. Read off
   // this response's own request, never shared state: requests interleave.
@@ -232,6 +235,15 @@ export function createGscApi({ store, reader, writer, selfTest, unavailableReaso
           }),
           true
         );
+      }
+
+      if (p === "/api/gsc/alerts" && req.method === "GET") {
+        const r = await alerts.all({ fresh: url.searchParams.get("fresh") === "1" });
+        const needle = url.searchParams.get("client");
+        const one = needle ? resolve(clients, needle) : null;
+        if (needle && !one) return sendJson(res, 404, { ok: false, code: "unknown-client", message: `No client matches "${needle}".` }), true;
+        const list = one ? r.alerts.filter((a) => a.clientId === one.clientId) : r.alerts;
+        return sendJson(res, 200, { ok: true, at: new Date(r.at).toISOString(), windows: r.windows, alerts: list }), true;
       }
 
       if (p === "/api/gsc/track-all" && req.method === "POST") {

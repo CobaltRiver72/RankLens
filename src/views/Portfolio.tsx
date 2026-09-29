@@ -265,6 +265,81 @@ function TrackAllCard({ status, onChanged }: { status: GscStatus; onChanged: () 
   );
 }
 
+interface Alert {
+  clientId: string;
+  projectId: string | null;
+  name: string;
+  kind: string;
+  severity: "high" | "medium" | "low" | "good";
+  title: string;
+  detail: string;
+}
+
+const SEVERITY_DOT: Record<Alert["severity"], string> = {
+  high: "bg-rose-600",
+  medium: "bg-amber-500",
+  low: "bg-muted-foreground",
+  good: "bg-emerald-600",
+};
+
+/** What needs attention, from /api/gsc/alerts (server/gscAlerts.mjs): worst first, wins apart. */
+function AlertsPanel({ alerts, windows, onOpen }: { alerts: Alert[]; windows: { recent: { start: string; end: string } } | null; onOpen: (projectId: string) => void }) {
+  const [showAll, setShowAll] = React.useState(false);
+  const problems = alerts.filter((a) => a.severity !== "good");
+  const wins = alerts.filter((a) => a.severity === "good");
+  const shown = showAll ? problems : problems.slice(0, 8);
+  const Item = ({ a }: { a: Alert }) => (
+    <button
+      type="button"
+      disabled={!a.projectId}
+      onClick={() => a.projectId && onOpen(a.projectId)}
+      className="flex w-full min-w-0 items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent disabled:hover:bg-transparent"
+    >
+      <span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", SEVERITY_DOT[a.severity])} />
+      <span className="min-w-0 flex-1">
+        <span className="text-sm">
+          <span className="font-medium">{a.name}</span> · {a.title}
+        </span>
+        <span className="block truncate text-xs text-muted-foreground" title={a.detail}>
+          {a.detail}
+        </span>
+      </span>
+    </button>
+  );
+  return (
+    <div className="rounded-lg border bg-card p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="text-sm font-semibold">Needs attention</div>
+        {windows && <div className="text-xs text-muted-foreground">Last week ({windows.recent.start} to {windows.recent.end}) against the four weeks before</div>}
+      </div>
+      {problems.length === 0 ? (
+        <div className="mt-2 text-xs text-muted-foreground">Nothing worrying across the tracked clients.</div>
+      ) : (
+        <div className="mt-2 grid gap-0.5 lg:grid-cols-2">
+          {shown.map((a, i) => (
+            <Item key={`${a.clientId}:${a.kind}:${i}`} a={a} />
+          ))}
+        </div>
+      )}
+      {problems.length > 8 && (
+        <Button size="sm" variant="ghost" className="mt-1" onClick={() => setShowAll((v) => !v)}>
+          {showAll ? "Show fewer" : `Show all ${problems.length}`}
+        </Button>
+      )}
+      {wins.length > 0 && (
+        <>
+          <div className="mt-3 text-xs font-semibold text-emerald-700 dark:text-emerald-400">Wins to tell the client</div>
+          <div className="mt-1 grid gap-0.5 lg:grid-cols-2">
+            {wins.map((a, i) => (
+              <Item key={`${a.clientId}:${a.kind}:w${i}`} a={a} />
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function Portfolio() {
   const { setProjectId, setView } = useAppState();
   const projects = useLiveQuery(() => db.project.toArray(), []);
@@ -272,6 +347,19 @@ export function Portfolio() {
   const [fleet, setFleet] = React.useState<{ cur: FleetClient[]; prev: FleetClient[] } | null>(null);
   const [fleetError, setFleetError] = React.useState<string | null>(null);
   const complete = status?.backfill?.complete ?? 0;
+  const [alerts, setAlerts] = React.useState<{ alerts: Alert[]; windows: { recent: { start: string; end: string } } } | null>(null);
+
+  // Alerts: once, and again when another client's history completes (the server caches them 30 minutes).
+  React.useEffect(() => {
+    if (!status?.available) return;
+    let cancelled = false;
+    getJson<{ alerts: Alert[]; windows: { recent: { start: string; end: string } } }>("/api/gsc/alerts")
+      .then((r) => !cancelled && setAlerts(r))
+      .catch(() => !cancelled && setAlerts(null));
+    return () => {
+      cancelled = true;
+    };
+  }, [status?.available, complete]);
 
   // The two ranges' totals: once, and again whenever another client's history completes.
   React.useEffect(() => {
@@ -345,6 +433,16 @@ export function Portfolio() {
       <PageHeader title="Portfolio" subtitle={`Every client's Search Console, ${cur.start} to ${cur.end} against the 28 days before. Open a client to see its details.`} />
       {status && !status.available && <div className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">The Search Console store isn't available on this server: {status.reason}</div>}
       {status?.available && <TrackAllCard status={status} onChanged={reloadStatus} />}
+      {alerts && (
+        <AlertsPanel
+          alerts={alerts.alerts}
+          windows={alerts.windows}
+          onOpen={(id) => {
+            setProjectId(id);
+            setView("today");
+          }}
+        />
+      )}
       {(statusError || fleetError) && <div className="text-xs text-rose-600">{statusError ?? fleetError}</div>}
       {fleet && (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
