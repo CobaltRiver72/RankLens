@@ -49,7 +49,7 @@ Built, deployed and tested: `server/gscStore.mjs`, `gscIngest.mjs` and
 | **One disk.** The store is the only copy of history older than Google's 16 months. The 7 daily backups sit on the same disk, so losing the disk or the account loses everything. | Copy a compressed backup off the server every night. Cloudflare R2's free tier is enough: 7 × ~0.2 GB is well under the free 10 GB. |
 | Big reads and whole-file work (compaction, delete, backup) pause the whole server while they run: 1–2 s for a large property. | Answer `/api/gsc/*` from a worker thread with its own read-only connection. Use `sqlite.backup()` for the backup, and incremental vacuum for compaction. |
 | Hostinger's shared CPU and disk are slower than the Mac, by an unknown amount. | Measure on Hostinger itself (step 4). |
-| Plan limits. | **From hPanel, 2026-09-28:** disk 1.46 GB used of **100 GB**; inodes 27,080 of 2,000,000; 1 of 10 web apps; CPU 1% and memory 68 MB in use over the last 24 hours. Disk is no constraint: the store for 60 sites plus 7 local backups plus a year's growth stays under 5 GB. The **memory limit** is still to read (hPanel → Plan resource usage → See details). The 184 MB vault ran the server out of memory in September, so the worker-thread reads must stay small. |
+| Plan limits. | **From hPanel, 2026-09-28: Cloud Startup Hosting**, North America (USA, AZ). The plan's limits are shared by its 3 websites, including nvscustoms.site. <br>• **Disk:** 1.47 GB of **100 GB**; inodes 27,077 of 2,000,000. Not a constraint: 60 sites, 7 local backups and a year's growth stay under 5 GB.<br>• **Memory:** **4,096 MB** limit; 141 MB average over 30 days. Not a constraint.<br>• **CPU:** 4% average over 30 days.<br>• **Disk speed (the one that binds): 20 MB/s throughput and 1,024 IOPS.** The 30-day chart already peaks near 20 MB/s, most likely from deploys (a reinstall and rebuild each time) and vault saves. So:<br>– backups use `sqlite.backup()` in paced steps, never a whole-file burst (a 0.6 GB `VACUUM INTO` would use the full 20 MB/s for about 30 s);<br>– the off-server copy is compressed before upload;<br>– the first load runs in batches;<br>– step 4 watches throughput and IOPS in hPanel while it runs. |
 | A deploy replaces the app folder. | Already handled: the store lives in `RANKLENS_STATE_DIR`, outside the deploy tree. |
 
 ### B. Cloudflare D1 (the database) and R2 (files)
@@ -91,7 +91,7 @@ R2: 10 GB-month free, then $0.015/GB-month. Egress is free on both.
 
 ## 3. Recommendation
 
-**Stay on SQLite on Hostinger, and fix its two real weaknesses before loading anyone.** The plan's 100 GB disk (1.46 GB used) removes the capacity question.
+**Stay on SQLite on Hostinger, and fix its two real weaknesses before loading anyone.** The plan (100 GB disk, 4 GB memory) removes the capacity question; its 20 MB/s disk throughput decides how backups and the first load are paced.
 1. Nightly off-server backups to R2.
 2. Reads in a worker thread.
 
@@ -122,5 +122,5 @@ The "ready and tested without bugs" gate:
 
 ## 5. What I need from you
 
-1. ~~The Hostinger plan~~: 100 GB disk, lightly used (2026-09-28). Still to read: **the memory limit** (Plan resource usage → See details).
+1. ~~The Hostinger plan~~: read 2026-09-28 (Cloud Startup: 100 GB disk, 4 GB memory, 20 MB/s disk throughput; see §2A).
 2. **Go or no-go on the recommendation (A with R2 backups).** An R2 bucket needs a Cloudflare account, and I'd need an API token scoped to that one bucket. You'd create both; I never handle account credentials.
