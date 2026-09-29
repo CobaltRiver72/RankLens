@@ -87,6 +87,7 @@ export const gsc = {
   countries: (client, start, end) => api("countries", { client: client.clientId, start, end }),
   queryUrls: (client, start, end, query) => api("query-urls", { client: client.clientId, start, end, query }),
   fleet: (start, end) => api("fleet", { start, end }),
+  alerts: (o = {}) => api("alerts", { client: o.client?.clientId, fresh: o.fresh ? "1" : undefined }),
 };
 
 /** The GSC-store client for a project row (matched by project id), or null when it has no property/store. */
