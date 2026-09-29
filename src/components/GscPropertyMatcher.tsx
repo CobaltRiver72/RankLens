@@ -28,6 +28,8 @@ export function GscPropertyMatcher({ projects, onApplied }: { projects: Project[
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [open, setOpen] = React.useState(false);
+  /** Readable site-wide properties no client uses yet: the picker for a client with no match. */
+  const [spare, setSpare] = React.useState<string[]>([]);
 
   if (missing.length === 0 && !matches) return null;
 
@@ -41,7 +43,15 @@ export function GscPropertyMatcher({ projects, onApplied }: { projects: Project[
         sites,
       );
       setMatches(m);
-      setRows(Object.fromEntries(m.filter((x) => x.candidates.length).map((x) => [x.projectId, { choice: x.candidates[0], status: "idle" as const }])));
+      setRows(Object.fromEntries(m.map((x) => [x.projectId, { choice: x.candidates[0] ?? "", status: "idle" as const }])));
+      // Not one another client already uses, nor one suggested to another client by its domain.
+      const used = new Set([...projects.map((p) => p.gscProperty).filter(Boolean), ...m.flatMap((x) => x.candidates)]);
+      setSpare(
+        sites
+          .filter((x) => x.permissionLevel !== "siteUnverifiedUser" && !used.has(x.siteUrl) && /^(sc-domain:[^/]+|https?:\/\/[^/]+\/?)$/i.test(x.siteUrl.trim()))
+          .map((x) => x.siteUrl)
+          .sort((a, b) => a.localeCompare(b)),
+      );
       setOpen(true);
     } catch (e) {
       const why = (e instanceof Error ? e.message : String(e)).replace(/\.+$/, "");
@@ -151,18 +161,53 @@ export function GscPropertyMatcher({ projects, onApplied }: { projects: Project[
           )}
           {unmatched.length > 0 && (
             <div>
-              <div className="text-xs font-semibold">Not found in your Google account</div>
+              <div className="text-xs font-semibold">No match by domain</div>
               <div className="mt-0.5 text-xs text-muted-foreground">
-                Get access to these in Search Console (the owner adds your Google login as a user), then Look again.
+                If the property is in your Google account under another domain (or the client has no domain set), pick it. If not, get access in Search Console (the owner adds your Google login as a user), then Look again.
               </div>
-              <ul className="mt-1 grid gap-x-4 text-xs sm:grid-cols-2">
-                {unmatched.map((m) => (
-                  <li key={m.projectId} className="truncate py-0.5">
-                    <span className="font-medium">{m.name}</span>
-                    <span className="text-muted-foreground"> · {m.domain ?? "no domain set (Client screen)"}{m.noAccess ? " · added, not verified" : ""}</span>
-                  </li>
-                ))}
-              </ul>
+              <div className="mt-1 divide-y rounded-md border">
+                {unmatched.map((m) => {
+                  const r = rows[m.projectId];
+                  return (
+                    <div key={m.projectId} className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-xs">
+                      <div className="min-w-[10rem] flex-1 truncate">
+                        <span className="font-medium">{m.name}</span>
+                        <span className="text-muted-foreground"> · {m.domain ?? "no domain set"}{m.noAccess ? " · added, not verified" : ""}</span>
+                      </div>
+                      {r?.status === "done" ? (
+                        <span className="inline-flex items-center text-emerald-700 dark:text-emerald-400">
+                          <Check className="mr-1 h-3 w-3" /> Set · syncing
+                        </span>
+                      ) : r?.status === "error" ? (
+                        <span className="text-rose-600" title={r.message}>
+                          {r.message?.slice(0, 60)}
+                        </span>
+                      ) : spare.length ? (
+                        <>
+                          <select
+                            className="h-8 max-w-[16rem] rounded-md border bg-background px-2 text-xs"
+                            value={r?.choice ?? ""}
+                            disabled={r?.status === "applying"}
+                            onChange={(e) => setRows((x) => ({ ...x, [m.projectId]: { choice: e.target.value, status: "idle" } }))}
+                          >
+                            <option value="">Pick a property…</option>
+                            {spare.map((c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
+                            ))}
+                          </select>
+                          <Button size="sm" variant="outline" disabled={!r?.choice || r?.status === "applying"} onClick={() => void apply([m.projectId])}>
+                            {r?.status === "applying" && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Apply
+                          </Button>
+                        </>
+                      ) : (
+                        <span className="text-muted-foreground">Not in your Google account</span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
