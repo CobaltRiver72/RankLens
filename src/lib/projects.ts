@@ -1,5 +1,26 @@
 import { db } from "@/lib/db";
 
+/** How long a trashed project's data (server and local) is kept before the real purge runs. */
+export const TRASH_DAYS = 30;
+
+/**
+ * Move a project to trash: nothing is deleted. It disappears from the active
+ * project list (see Sidebar's `!p.trashedAt` filter) but every row it owns —
+ * here and on the server — is untouched, so Restore is instant and lossless.
+ * `purgeAt` is when the real purge (deleteProjectData + purgeServerData) is
+ * allowed to run, either from the app's own expiry sweep (appState.tsx) or
+ * from an explicit "Delete permanently now" in the Trash list.
+ */
+export async function trashProject(projectId: string): Promise<void> {
+  const now = Date.now();
+  await db.project.update(projectId, { trashedAt: now, purgeAt: now + TRASH_DAYS * 86_400_000, updatedAt: now });
+}
+
+/** Undo trashProject(). Only meaningful before purgeAt — once the real purge has run there is nothing left to restore. */
+export async function restoreProject(projectId: string): Promise<void> {
+  await db.project.update(projectId, { trashedAt: undefined, purgeAt: undefined, updatedAt: Date.now() });
+}
+
 /**
  * Permanently delete a project and EVERYTHING associated with it, leaving nothing
  * orphaned in IndexedDB: snapshots, query/page/date/query×page rows, game-plan
@@ -9,6 +30,11 @@ import { db } from "@/lib/db";
  * the lot as ONE tombstone for the project, which each other device applies
  * as this same cascade (see vault.ts). A table added below should also be
  * project-scoped by a `projectId` index, or the other devices won't clear it.
+ *
+ * Only called after a project has sat in trash past `purgeAt`, or from an
+ * explicit "Delete permanently now" — never directly from the project switcher
+ * (see appState.tsx's `removeProject`, which pairs this with purgeServerData()
+ * and is the only caller).
  */
 export async function deleteProjectData(projectId: string): Promise<void> {
   await db.transaction(

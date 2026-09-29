@@ -55,6 +55,8 @@ import { createGscApi } from "./gscApi.mjs";
 import { createGscReader } from "./gscReader.mjs";
 import { backupPaced } from "./gscBackup.mjs";
 import { createSelfTestRunner } from "./gscSelfTestRunner.mjs";
+import { openPlacesStore } from "./placesStore.mjs";
+import { createPlacesApi } from "./placesApi.mjs";
 import {
   clearCookie,
   clearLoginFailures,
@@ -140,6 +142,7 @@ const companion = createCompanionMount({ token: COMPANION_TOKEN, stateDir: STATE
 // 503 and nothing else is affected.
 const GSC_DIR = path.join(STATE_DIR, "gsc");
 let gscApi = null;
+let placesApi = null;
 
 // --- rate limiting --------------------------------------------------------
 // Fixed windows, in-process. One process per app means this is a real ceiling,
@@ -432,6 +435,11 @@ const server = http.createServer(async (req, res) => {
       return json(res, 503, { ok: false, code: "gsc-store-starting" });
     }
 
+    if (pathname === "/api/places") {
+      if (placesApi && (await placesApi(req, res, url))) return;
+      return json(res, 503, { ok: false, code: "places-store-starting" });
+    }
+
     // What today's provider spend looks like against the ceilings.
     if (pathname === "/api/spend") return json(res, 200, await companion.spend.status());
 
@@ -496,6 +504,13 @@ async function main() {
     gscApi = createGscApi({ store: null, unavailableReason: reason, ingest: null, getClients, sendJson: json });
   });
 
+  // A checked-in build artifact (scripts/build-places-db.mjs), not runtime
+  // state — read-only, so its own failure never affects the GSC store above.
+  await openPlaces().catch((e) => {
+    console.error("[ranklens] places store failed to start:", e);
+    placesApi = createPlacesApi({ store: null, sendJson: json });
+  });
+
   server.listen(PORT, () => {
     console.log(`[ranklens] listening on :${PORT}`);
     console.log(`[ranklens] vault dir  ${VAULT_DIR}`);
@@ -538,7 +553,7 @@ async function openGsc() {
   // request (audit item 12). Falls back to reading here if it cannot start.
   const reader = process.env.RANKLENS_GSC_READ_WORKER === "0" ? null : await createGscReader(store);
   const selfTest = createSelfTestRunner({ dir: path.join(STATE_DIR, "gsc-selftest") });
-  gscApi = createGscApi({ store, reader, selfTest, ingest, getClients, sendJson: json });
+  gscApi = createGscApi({ store, reader, selfTest, ingest, getClients, sendJson: json, backupDir: path.join(GSC_DIR, "backups") });
   console.log(`[ranklens] GSC store  ${store.file} (${Math.round(store.sizeBytes() / 1e6)} MB, reads ${reader?.status().running ? "on a worker thread" : "on the main thread"})`);
 
   if (process.env.RANKLENS_GSC_INGEST !== "0") ingest.start();
@@ -585,6 +600,18 @@ async function openGsc() {
   };
   setTimeout(dailyGscBackup, 10 * 60 * 1000).unref();
   setInterval(dailyGscBackup, 60 * 60 * 1000).unref();
+}
+
+async function openPlaces() {
+  const file = path.join(HERE, "data", "places.sqlite");
+  const opened = await openPlacesStore(file);
+  if (!opened.ok) {
+    console.warn(`[ranklens] places store unavailable: ${opened.reason}`);
+    placesApi = createPlacesApi({ store: null, sendJson: json });
+    return;
+  }
+  placesApi = createPlacesApi({ store: opened, sendJson: json });
+  console.log(`[ranklens] places store ${file}`);
 }
 
 void main();

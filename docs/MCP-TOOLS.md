@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 70 tools: 51 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 71 tools: 52 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -540,6 +540,20 @@ Keywords where two or more of a client's pages compete for the same search, from
 | `includeBusinessProfile` | boolean |  | Count the Business Profile link as a competing page. Default false. |
 | `limit` | integer |  | Keywords and pairs to return (default 50). |
 
+### `local_grid`
+
+Every place×service cell for a client: demand (impressions/clicks, current vs previous window), impression-weighted and best position, the page Google actually shows vs. the page that should win, and flags (demand-no-page, page-no-demand, wrong-page, cannibalised, close-to-page1) with a priority score and the numbers behind it. "near me"/"nearby"/"close to me"/"open now" queries appear under place "Implicit local", never merged into a named place. A real place (matched against the US Census gazetteer) that isn't on the client's own curated list yet still gets a normal cell (marked outsideServiceArea) — it's real, actionable demand, not dropped. Competitor-business-name and branded queries are excluded from demand entirely. To act on a flagged cell, use create_issue with dedupeKey "local:<place>|<service>|<flag>" (see each cell's issueDedupeKey), or create_work_item.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `start` | string |  | yyyy-mm-dd |
+| `end` | string |  | Default: the last 28 days to yesterday. |
+| `minImpressions` | integer |  | Demand threshold for the demand-no-page/close-to-page1 flags. Default 15. |
+| `service` | string |  | Filter to one service (by name). |
+| `place` | string |  | Filter to one place (or "Implicit local"). |
+| `limit` | integer |  | Cells to return (default 100), sorted by score desc. |
+
 ### `list_vendors`
 
 Search the Link Marketplace directory. Filters: tag (topical category), DR / traffic / price ranges, status, metrics freshness, country, domain contains. Rejected vendors are hidden unless status asks for them. Each vendor carries price, DR, traffic, tags, how old its metrics are, and warnings (DNS error, domain marked spam). Paged.
@@ -735,7 +749,7 @@ All keywords a page ranks for (real query×page data from a GSC API sync).
 
 ### `keywords_by_city`
 
-Local keywords grouped by detected city (geo). Each city is checked against a real place list — the client's service-area cities and the places RankLens has resolved (Wikidata) — and anything unconfirmed is listed separately under unverified instead of as a city. Pass city to filter to one.
+Local keywords grouped by detected city (geo) — the OLDER, end-anchored-only place detection (a query is only recognized when it ends '<city> <state>'), kept for the unverified/near-me/zip workflow this tool already has. For the round-5 Local rebuild's real place-anywhere matching, service synonym grouping, competitor filtering and demand-no-page/wrong-page/cannibalised flags, use local_grid instead. Each city here is checked against a real place list — the client's service-area cities and the places RankLens has resolved (Wikidata) — and anything unconfirmed is listed separately under unverified instead of as a city. Pass city to filter to one.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

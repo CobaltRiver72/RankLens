@@ -1,0 +1,233 @@
+import * as React from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { AlertTriangle, ExternalLink, ListChecks, ShieldAlert } from "lucide-react";
+import { db, uid } from "@/lib/db";
+import type { LocalCell, LocalCellFlagKind } from "@/lib/local/grid";
+import { localCellIssueKey } from "@/lib/local/grid";
+import { buildIssue, issueId, type IssueCategory } from "@/lib/issues/model";
+import { addWork } from "@/lib/work/store";
+import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Button } from "@/components/ui/button";
+import { PositionBadge } from "@/components/PositionBadge";
+import { fmtInt } from "@/lib/utils";
+
+const FLAG_LABEL: Record<LocalCellFlagKind, string> = {
+  "demand-no-page": "Demand, no page",
+  "page-no-demand": "Page, no demand",
+  "wrong-page": "Wrong page ranking",
+  cannibalised: "Cannibalised",
+  "close-to-page1": "Close to page 1",
+};
+
+const FLAG_CATEGORY: Record<LocalCellFlagKind, IssueCategory> = {
+  "demand-no-page": "content",
+  "page-no-demand": "content",
+  "wrong-page": "on-page",
+  cannibalised: "duplication",
+  "close-to-page1": "content",
+};
+
+const FLAG_WORK_KIND: Record<LocalCellFlagKind, string> = {
+  "demand-no-page": "location-page",
+  "page-no-demand": "copy",
+  "wrong-page": "canonical",
+  cannibalised: "copy",
+  "close-to-page1": "copy",
+};
+
+function pathOf(url: string): string {
+  try {
+    return new URL(url).pathname || url;
+  } catch {
+    return url;
+  }
+}
+
+export function LocalCellDrawer({
+  projectId,
+  cell,
+  onClose,
+  onOpenKeywords,
+}: {
+  projectId: string | null;
+  cell: LocalCell | null;
+  onClose: () => void;
+  onOpenKeywords?: (search: string) => void;
+}) {
+  const [busy, setBusy] = React.useState<"issue" | "work" | null>(null);
+  const [workAdded, setWorkAdded] = React.useState(false);
+
+  const dedupeKey = cell && cell.flags[0] ? localCellIssueKey(cell.place, cell.service, cell.flags[0].kind) : null;
+  const issueKey = projectId && dedupeKey ? issueId(projectId, dedupeKey, uid) : null;
+  const existing = useLiveQuery(() => (issueKey ? db.issue.get(issueKey) : undefined), [issueKey]);
+
+  React.useEffect(() => setWorkAdded(false), [cell]);
+
+  async function recordIssue() {
+    if (!cell || !projectId || !cell.flags[0]) return;
+    setBusy("issue");
+    try {
+      if (issueKey && (await db.issue.get(issueKey))) return;
+      const top = cell.flags[0];
+      const issue = buildIssue(
+        {
+          projectId,
+          title: `${cell.place} × ${cell.service}: ${FLAG_LABEL[top.kind]}`,
+          category: FLAG_CATEGORY[top.kind],
+          severity: cell.demand.impressions >= 50 ? "high" : cell.demand.impressions >= 15 ? "medium" : "low",
+          url: cell.ourPage?.url ?? cell.rankingPage?.url,
+          subject: `${cell.place} × ${cell.service}`,
+          sourceTool: "gsc",
+          dedupeKey: localCellIssueKey(cell.place, cell.service, top.kind),
+          evidence: cell.flags.map((f) => f.detail).join(" "),
+          createdBy: "operator",
+        },
+        { now: Date.now(), today: new Date().toISOString().slice(0, 10), random: uid },
+      );
+      await db.issue.put(issue);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function addToWorkPlan() {
+    if (!cell || !projectId || !cell.flags[0]) return;
+    setBusy("work");
+    try {
+      await addWork({
+        projectId,
+        kind: FLAG_WORK_KIND[cell.flags[0].kind],
+        title: `${cell.place} — ${cell.service}: ${FLAG_LABEL[cell.flags[0].kind]}`,
+        subjectValue: cell.ourPage?.url ?? cell.rankingPage?.url,
+      });
+      setWorkAdded(true);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <Sheet open={!!cell} onOpenChange={(o) => !o && onClose()}>
+      <SheetContent width="max-w-xl">
+        {cell && (
+          <div className="flex h-full min-h-0 flex-col">
+            <div className="border-b p-5 pr-12">
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                {cell.isImplicitLocal && <span className="rounded-full bg-secondary px-2 py-0.5">Implicit local</span>}
+                {cell.isOutsideServiceArea && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">Outside service area</span>}
+                <span>
+                  {fmtInt(cell.demand.impressions)} impressions · {fmtInt(cell.demand.clicks)} clicks
+                </span>
+              </div>
+              <h2 className="mt-1 text-lg font-semibold">
+                {cell.place} × {cell.service}
+              </h2>
+              <div className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
+                <PositionBadge position={cell.position.weighted} /> weighted · best #{cell.position.best.toFixed(1)}
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-4 overflow-auto p-5 scrollbar-thin">
+              {cell.flags.length > 0 && (
+                <div>
+                  <h3 className="text-sm font-semibold">Flags</h3>
+                  <ul className="mt-2 space-y-2">
+                    {cell.flags.map((f, i) => (
+                      <li key={i} className="flex items-start gap-2 rounded-lg border p-2.5 text-sm">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                        <div>
+                          <p className="font-medium">{FLAG_LABEL[f.kind]}</p>
+                          <p className="text-muted-foreground [overflow-wrap:anywhere]">{f.detail}</p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className="rounded-lg border p-3 text-sm">
+                <p>
+                  Ranking page:{" "}
+                  {cell.rankingPage ? (
+                    <a href={cell.rankingPage.url} target="_blank" rel="noreferrer" className="font-medium hover:underline [overflow-wrap:anywhere]">
+                      {pathOf(cell.rankingPage.url)} <ExternalLink className="inline h-3 w-3" />
+                    </a>
+                  ) : (
+                    <span className="text-muted-foreground">none seen</span>
+                  )}
+                </p>
+                <p className="mt-1">
+                  Our page:{" "}
+                  {cell.ourPage ? (
+                    <a href={cell.ourPage.url} target="_blank" rel="noreferrer" className="font-medium hover:underline [overflow-wrap:anywhere]">
+                      {pathOf(cell.ourPage.url)} <ExternalLink className="inline h-3 w-3" />
+                    </a>
+                  ) : (
+                    <span className="text-muted-foreground">no page yet</span>
+                  )}
+                  {cell.ourPage && (cell.ourPage.matches ? <span className="ml-2 text-emerald-700 dark:text-emerald-400">matches</span> : <span className="ml-2 text-rose-700 dark:text-rose-400">does not match</span>)}
+                </p>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold">Queries ({cell.queries.count})</h3>
+                  {onOpenKeywords && (
+                    <button
+                      type="button"
+                      className="text-xs text-primary hover:underline"
+                      onClick={() => {
+                        onOpenKeywords(cell.queries.sample.map((q) => `"${q}"`).join(" OR "));
+                        onClose();
+                      }}
+                    >
+                      Open in Keywords
+                    </button>
+                  )}
+                </div>
+                <ul className="mt-2 space-y-1 text-sm">
+                  {cell.queries.sample.map((q) => (
+                    <li key={q} className="rounded border px-2 py-1 [overflow-wrap:anywhere]">
+                      {q}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <details className="rounded-lg border p-3 text-xs text-muted-foreground">
+                <summary className="cursor-pointer text-sm font-semibold text-foreground">Score: {cell.score.toFixed(1)}</summary>
+                <p className="mt-2">
+                  demand (log impressions) {cell.scoreExplain.demand.toFixed(2)} × position gap {cell.scoreExplain.positionGap.toFixed(2)} × page fit {cell.scoreExplain.pageFit.toFixed(1)} = {cell.score.toFixed(2)}
+                </p>
+              </details>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 border-t p-4">
+              {cell.flags.length === 0 ? (
+                <span className="text-sm text-muted-foreground">No flags on this cell.</span>
+              ) : existing ? (
+                <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+                  <ShieldAlert className="h-4 w-4" /> Recorded in Issues ({existing.status})
+                </span>
+              ) : (
+                <Button onClick={() => void recordIssue()} disabled={busy !== null}>
+                  <ShieldAlert className="h-4 w-4" /> Record as an issue
+                </Button>
+              )}
+              {cell.flags.length > 0 &&
+                (workAdded ? (
+                  <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+                    <ListChecks className="h-4 w-4" /> Added to Work Plan
+                  </span>
+                ) : (
+                  <Button variant="outline" onClick={() => void addToWorkPlan()} disabled={busy !== null}>
+                    <ListChecks className="h-4 w-4" /> Add to Work Plan
+                  </Button>
+                ))}
+            </div>
+          </div>
+        )}
+      </SheetContent>
+    </Sheet>
+  );
+}

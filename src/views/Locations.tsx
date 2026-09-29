@@ -1,217 +1,162 @@
 import * as React from "react";
-import { useLiveQuery } from "dexie-react-hooks";
-import { MapPin, Upload } from "lucide-react";
-import { db } from "@/lib/db";
-import { coreService } from "@/lib/engine/enrich";
-import { hasPosition } from "@/lib/engine/ctrCurve";
-import type { ScoredQuery } from "@/lib/engine/opportunities";
-import { useProjectSnapshots, resolveCompareId, useScoredQueries, useExclusion } from "@/lib/useData";
+import { MapPin, Upload, AlertTriangle, Plus } from "lucide-react";
 import { useAppState } from "@/store/appState";
+import { useLocalGrid } from "@/lib/local/useLocalGrid";
+import { setLocalPlaces } from "@/lib/local/localRules";
+import type { LocalCell } from "@/lib/local/grid";
+import { LocalCellDrawer } from "@/views/local/LocalCellDrawer";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { PositionBadge } from "@/components/PositionBadge";
 import { ScrollView } from "@/components/ViewContainer";
-import { fmtInt, fmtPct } from "@/lib/utils";
+import { fmtInt } from "@/lib/utils";
+import { db } from "@/lib/db";
 
-interface CityAgg {
-  geo: string;
-  keywords: number;
-  clicks: number;
-  impressions: number;
-  posW: number;
-  w: number;
-  opportunity: number;
-}
+const FLAG_ICON_LABEL: Record<string, string> = {
+  "demand-no-page": "Demand, no page",
+  "page-no-demand": "Page, no demand",
+  "wrong-page": "Wrong page",
+  cannibalised: "Cannibalised",
+  "close-to-page1": "Close to page 1",
+};
 
-function cityTerm(geo: string): string {
-  return geo.split(",")[0].trim();
-}
-
-/**
- * The Keywords search for a drill-in, in quoted phrases, so the list holds
- * exactly the queries that contain them (see quotedPhrases in search.ts).
- * Unquoted, the typo-tolerant search let "keller" bring in "home seller tips"
- * and a service × city cell bring in every other city's queries for that
- * service. The city stays one phrase ("fort myers", "near me"); the service is
- * quoted word by word, because coreService() removes words from the MIDDLE of
- * a query ("ceramic coating cost keller" → "ceramic coating").
- */
-function exactSearch(service: string | null, city: string): string {
-  const words = service && service !== "(other)" ? service.split(/\s+/).filter(Boolean) : [];
-  return [...words, city].map((w) => `"${w}"`).join(" ");
+function CellRow({ cell, onOpen }: { cell: LocalCell; onOpen: () => void }) {
+  return (
+    <button
+      onClick={onOpen}
+      className="grid w-full grid-cols-[1.4fr_1.2fr_1fr_0.9fr_0.7fr_1fr_1fr_0.7fr] items-center gap-2 border-b px-4 py-2.5 text-left text-sm transition-colors last:border-0 hover:bg-accent"
+    >
+      <span className="flex min-w-0 items-center gap-1.5 truncate font-medium">
+        <MapPin className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+        <span className="truncate">
+          {cell.place}
+          {cell.region ? `, ${cell.region}` : ""}
+        </span>
+        {cell.isOutsideServiceArea && <span className="shrink-0 rounded-full bg-amber-100 px-1.5 text-[10px] font-medium text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">outside area</span>}
+      </span>
+      <span className="truncate">{cell.service}</span>
+      <span className="text-right tabular-nums">
+        {fmtInt(cell.demand.impressions)}
+        {cell.demand.prevImpressions > 0 && (
+          <span className={`ml-1 text-xs ${cell.demand.impressions >= cell.demand.prevImpressions ? "text-emerald-600" : "text-rose-600"}`}>
+            {cell.demand.impressions >= cell.demand.prevImpressions ? "▲" : "▼"}
+          </span>
+        )}
+      </span>
+      <span className="flex justify-end">
+        <PositionBadge position={cell.position.weighted} />
+      </span>
+      <span className="text-right tabular-nums text-muted-foreground">{fmtInt(cell.queries.count)}</span>
+      <span className="truncate text-xs text-muted-foreground">
+        {cell.ourPage ? (cell.ourPage.matches ? "our page ranks" : "wrong page ranks") : cell.rankingPage ? "no page yet" : "—"}
+      </span>
+      <span className="flex flex-wrap gap-1">
+        {cell.flags.map((f, i) => (
+          <span key={i} title={FLAG_ICON_LABEL[f.kind] ?? f.kind} className="rounded bg-amber-100 p-1 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+            <AlertTriangle className="h-3 w-3" />
+          </span>
+        ))}
+      </span>
+      <span className="text-right font-medium tabular-nums text-primary">{cell.score.toFixed(1)}</span>
+    </button>
+  );
 }
 
 export function Locations() {
   const { projectId, activeSnapshotId, compareSnapshotId, setView } = useAppState();
-  const snapshots = useProjectSnapshots(projectId);
-  const compareId = resolveCompareId(snapshots, activeSnapshotId, compareSnapshotId);
-  const scored = useScoredQueries(activeSnapshotId, compareId);
-  const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
-  const cityRules = project?.cities ?? [];
-  const { isExcludedQuery } = useExclusion(projectId, activeSnapshotId);
-
-  const located = React.useMemo(
-    () => scored.filter((q) => q.geo && !isExcludedQuery(q.query)),
-    [scored, isExcludedQuery],
-  );
-
-  const cities = React.useMemo(() => {
-    const m = new Map<string, CityAgg>();
-    for (const q of located) {
-      const key = q.geo!;
-      const a = m.get(key) ?? { geo: key, keywords: 0, clicks: 0, impressions: 0, posW: 0, w: 0, opportunity: 0 };
-      a.keywords += 1;
-      a.clicks += q.clicks;
-      a.impressions += q.impressions;
-      // A row with no position has nothing to add to the average (it was
-      // counted as position 0, i.e. better than #1).
-      if (hasPosition(q.position)) {
-        const w = q.impressions > 0 ? q.impressions : 1;
-        a.posW += q.position * w;
-        a.w += w;
-      }
-      a.opportunity += q.opportunityScore;
-      m.set(key, a);
-    }
-    return [...m.values()].sort((x, y) => y.clicks - x.clicks || y.impressions - x.impressions);
-  }, [located]);
-
-  // Service × City matrix (best position per cell).
-  const matrix = React.useMemo(() => {
-    const svcImpr = new Map<string, number>();
-    const cityImpr = new Map<string, number>();
-    const cell = new Map<string, { pos: number; clicks: number; q: ScoredQuery }>(); // key `${svc}|||${city}`
-    for (const q of located) {
-      const svc = coreService(q.query, cityRules);
-      const city = q.geo!;
-      svcImpr.set(svc, (svcImpr.get(svc) ?? 0) + q.impressions);
-      cityImpr.set(city, (cityImpr.get(city) ?? 0) + q.impressions);
-      const key = `${svc}|||${city}`;
-      const cur = cell.get(key);
-      // A missing position (0) is not the best one.
-      const better = !cur || (hasPosition(q.position) && (!hasPosition(cur.pos) || q.position < cur.pos));
-      if (better) cell.set(key, { pos: q.position, clicks: q.clicks, q });
-    }
-    const topServices = [...svcImpr.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map((e) => e[0]);
-    const topCities = [...cityImpr.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map((e) => e[0]);
-    return { topServices, topCities, cell };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [located, cityRules.join(",")]);
+  const report = useLocalGrid(projectId, activeSnapshotId, compareSnapshotId);
+  const [selected, setSelected] = React.useState<LocalCell | null>(null);
 
   if (!activeSnapshotId) {
     return (
       <ScrollView>
-        <PageHeader title="Local" subtitle="Where you rank, city by city." />
+        <PageHeader title="Local" subtitle="Which cities want which of your services, how well you rank, and what's next." />
         <EmptyState
           icon={MapPin}
           title="No data yet"
-          description="Import or sync GSC data, then RankLens groups your local-intent keywords by city."
+          description="Import or sync GSC data, then RankLens builds the local grid: place × service demand, rank, and flags."
           action={<Button onClick={() => setView("imports")}><Upload className="h-4 w-4" /> Import data</Button>}
         />
       </ScrollView>
     );
   }
 
+  if (!report) {
+    return (
+      <ScrollView>
+        <PageHeader title="Local" subtitle="Which cities want which of your services, how well you rank, and what's next." />
+      </ScrollView>
+    );
+  }
+
+  const flagged = report.cells.filter((c) => c.flags.length > 0).length;
+
   return (
     <ScrollView>
       <PageHeader
         title="Local"
-        subtitle={`${fmtInt(located.length)} location keywords across ${cities.length} ${cities.length === 1 ? "city" : "cities"}. Click a city or cell to drill in.`}
+        subtitle={`${fmtInt(report.cells.length)} place × service cells, ${fmtInt(flagged)} flagged. Sorted by what to do next.`}
       />
 
-      {located.length === 0 ? (
+      {report.outsideServiceArea.length > 0 && (
+        <Card className="p-3">
+          <h2 className="text-sm font-semibold">Outside your curated service area</h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Real demand found for places not yet on your Local grid places list — already shown as cells below, marked "outside area".
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {report.outsideServiceArea.slice(0, 12).map((o) => (
+              <button
+                key={`${o.place}|${o.region ?? ""}`}
+                onClick={async () => {
+                  if (!projectId) return;
+                  const project = await db.project.get(projectId);
+                  const existing = project?.localPlaces ?? [];
+                  await setLocalPlaces(projectId, [...existing, { name: o.place, region: o.region ?? "", source: "manual", addedAt: Date.now() }]);
+                }}
+                title="Add to your curated service area"
+                className="flex items-center gap-1 rounded-full border bg-card px-2.5 py-1 text-xs hover:bg-accent"
+              >
+                <Plus className="h-3 w-3" /> {o.place}
+                {o.region ? `, ${o.region}` : ""} · {fmtInt(o.impressions)} impr.
+              </button>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {report.cells.length === 0 ? (
         <EmptyState
           icon={MapPin}
-          title="No location keywords detected"
-          description="No queries with a city, state, zip, or “near me” were found in this snapshot. Add your service areas under Local enrichment rules to catch more."
+          title="No local demand detected"
+          description="No queries with a place or 'near me' were found in this range. Add service-area places under Local grid places to catch more."
         />
       ) : (
-        <>
-          {/* By city */}
-          <div>
-            <h2 className="mb-2 text-sm font-semibold">By city</h2>
-            <div className="overflow-hidden rounded-xl border bg-card shadow-soft">
-              <div className="grid grid-cols-[1.4fr_repeat(5,minmax(0,1fr))] border-b px-4 py-2 text-xs font-medium text-muted-foreground">
-                <span>City</span>
-                <span className="text-right">Keywords</span>
-                <span className="text-right">Clicks</span>
-                <span className="text-right">Impr.</span>
-                <span className="text-right">Avg pos</span>
-                <span className="text-right">Opportunity</span>
-              </div>
-              {cities.map((c) => (
-                <button
-                  key={c.geo}
-                  onClick={() => setView("keywords", { search: exactSearch(null, cityTerm(c.geo)) })}
-                  className="grid w-full grid-cols-[1.4fr_repeat(5,minmax(0,1fr))] items-center border-b px-4 py-2.5 text-sm transition-colors last:border-0 hover:bg-accent"
-                >
-                  <span className="flex items-center gap-1.5 truncate font-medium capitalize">
-                    <MapPin className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /> {c.geo}
-                  </span>
-                  <span className="text-right tabular-nums">{fmtInt(c.keywords)}</span>
-                  <span className="text-right tabular-nums">{fmtInt(c.clicks)}</span>
-                  <span className="text-right tabular-nums">{fmtInt(c.impressions)}</span>
-                  <span className="flex justify-end">
-                    <PositionBadge position={c.w > 0 ? c.posW / c.w : 0} />
-                  </span>
-                  <span className="text-right font-medium tabular-nums text-primary">+{fmtInt(c.opportunity)}</span>
-                </button>
-              ))}
-            </div>
+        <div className="overflow-hidden rounded-xl border bg-card shadow-soft">
+          <div className="grid grid-cols-[1.4fr_1.2fr_1fr_0.9fr_0.7fr_1fr_1fr_0.7fr] gap-2 border-b px-4 py-2 text-xs font-medium text-muted-foreground">
+            <span>Place</span>
+            <span>Service</span>
+            <span className="text-right">Impr.</span>
+            <span className="text-right">Position</span>
+            <span className="text-right">Queries</span>
+            <span>Page</span>
+            <span>Flags</span>
+            <span className="text-right">Score</span>
           </div>
-
-          {/* Service × City matrix */}
-          {matrix.topServices.length > 0 && matrix.topCities.length > 0 && (
-            <div>
-              <h2 className="mb-2 text-sm font-semibold">Service × City — best position</h2>
-              <Card className="overflow-auto scrollbar-thin p-0">
-                <table className="w-full min-w-[640px] border-collapse text-sm">
-                  <thead>
-                    <tr className="border-b">
-                      <th className="sticky left-0 bg-card px-3 py-2 text-left font-medium text-muted-foreground">Service</th>
-                      {matrix.topCities.map((city) => (
-                        <th key={city} className="px-3 py-2 text-center text-xs font-medium capitalize text-muted-foreground">
-                          {city}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {matrix.topServices.map((svc) => (
-                      <tr key={svc} className="border-b last:border-0">
-                        <td className="sticky left-0 bg-card px-3 py-2 font-medium capitalize">{svc}</td>
-                        {matrix.topCities.map((city) => {
-                          const c = matrix.cell.get(`${svc}|||${city}`);
-                          return (
-                            <td key={city} className="px-3 py-2 text-center">
-                              {c ? (
-                                <button
-                                  onClick={() => setView("keywords", { search: exactSearch(svc, cityTerm(city)) })}
-                                  className="inline-flex"
-                                  title={`${c.q.query} — ${fmtInt(c.clicks)} clicks, ${fmtPct(c.q.ctr)} CTR`}
-                                >
-                                  <PositionBadge position={c.pos} />
-                                </button>
-                              ) : (
-                                <span className="text-muted-foreground">·</span>
-                              )}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </Card>
-              <p className="mt-2 text-xs text-muted-foreground">
-                Each cell is your best ranking position for that service in that city. Green ≤3 · blue 4–10 · amber 11–20 · red 20+.
-              </p>
-            </div>
-          )}
-        </>
+          {report.cells.map((c) => (
+            <CellRow key={`${c.place}|${c.region ?? ""}|${c.service}`} cell={c} onOpen={() => setSelected(c)} />
+          ))}
+        </div>
       )}
+
+      <LocalCellDrawer
+        projectId={projectId}
+        cell={selected}
+        onClose={() => setSelected(null)}
+        onOpenKeywords={(search) => setView("keywords", { search })}
+      />
     </ScrollView>
   );
 }

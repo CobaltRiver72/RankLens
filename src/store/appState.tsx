@@ -4,7 +4,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db, uid, type Project } from "@/lib/db";
 import { vaultSettled } from "@/lib/vault";
 import { purgeServerData, type PurgeReport } from "@/lib/projectPurge";
-import { deleteProjectData } from "@/lib/projects";
+import { deleteProjectData, trashProject as trashProjectData, restoreProject as restoreProjectData } from "@/lib/projects";
 import { isRangeId, resolveRange } from "@/lib/gsc/live";
 
 export type ViewKey =
@@ -60,8 +60,12 @@ interface AppStateContextValue {
   setCompareSnapshotId: (id: string | null) => void;
   consumeNavPayload: () => NavPayload | null;
   createProject: (name: string, client?: string) => Promise<string>;
-  /** Deletes the project here, in the vault, and on the server (Search Console history, backlink cache, activity). */
+  /** Permanently deletes the project here, in the vault, and on the server (Search Console history, backlink cache, activity). Only called for an already-trashed project — see trashProject. */
   removeProject: (id: string) => Promise<PurgeReport | null>;
+  /** Moves a project to trash: reversible for TRASH_DAYS, nothing deleted yet. */
+  trashProject: (id: string) => Promise<void>;
+  /** Undoes trashProject(), before purgeAt. */
+  restoreProject: (id: string) => Promise<void>;
   focusedPage: string | null;
   openPageKeywords: (page: string) => void;
   /** Persisted per-view UI state (e.g. table preset + search). */
@@ -98,8 +102,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       let pid = saved?.lastProjectId ?? null;
 
       let projects = await db.project.toArray();
-      if (pid && !projects.some((p) => p.id === pid)) pid = null;
-      if (!pid) pid = projects[0]?.id ?? null;
+      // A trashed project is never picked as active — the saved pointer from a
+      // session before it was trashed falls through to the next non-trashed one.
+      if (pid && !projects.some((p) => p.id === pid && !p.trashedAt)) pid = null;
+      if (!pid) pid = projects.find((p) => !p.trashedAt)?.id ?? null;
 
       // ONLY the decision to create a default project waits for the vault.
       //
@@ -118,7 +124,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         const verdict = await vaultSettled();
         if (cancelled) return;
         projects = await db.project.toArray();
-        pid = projects[0]?.id ?? null;
+        pid = projects.find((p) => !p.trashedAt)?.id ?? null;
         // Only a vault that has delivered — or that does not exist — may
         // conclude there are no clients. After "timeout", "signed-out" or
         // "unavailable" the stored copy simply has not arrived: creating a
@@ -277,8 +283,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   // reload.
   React.useEffect(() => {
     if (!ready || projectId) return;
-    const sub = liveQuery(() => db.project.orderBy("updatedAt").last()).subscribe({
-      next: (p) => {
+    const sub = liveQuery(() => db.project.orderBy("updatedAt").reverse().toArray()).subscribe({
+      next: (all) => {
+        const p = all.find((x) => !x.trashedAt);
         if (p && !projectIdRef.current) switchProject(p.id, true);
       },
       error: () => {},
@@ -373,8 +380,12 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   const removeProject = React.useCallback(
     async (id: string) => {
-      // The server's copies first (they need the client id the registry drops
-      // with the project). A failure there throws and nothing is deleted.
+      // The real, permanent purge: server first (it needs the client id the
+      // registry drops with the project — a failure there throws and nothing
+      // is deleted), then the local cascade. Only ever reached for a project
+      // that has been sitting in trash past its purgeAt, or from an explicit
+      // "Delete permanently now" — never directly from the project switcher,
+      // which calls trashProject() instead. See the expiry-sweep effect below.
       const all = await db.project.toArray();
       const target = all.find((p) => p.id === id);
       const report = target ? await purgeServerData(target, all.filter((p) => p.id !== id)) : null;
@@ -383,8 +394,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       if (projectIdRef.current !== null && projectIdRef.current !== id) return report;
       // The project is gone, so there is nothing of it left to protect: switch
       // without asking. Asking let "Cancel" leave the app pointed at a client
-      // that no longer existed.
-      const remaining = await db.project.toArray();
+      // that no longer existed. A trashed one is skipped too — it's not
+      // showable as "active" even though its data is still there.
+      const remaining = (await db.project.toArray()).filter((p) => !p.trashedAt);
       if (remaining.length > 0) {
         remaining.sort((a, b) => b.updatedAt - a.updatedAt);
         switchProject(remaining[0].id, true);
@@ -400,6 +412,63 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     },
     [switchProject],
   );
+
+  /** Move a project to trash (see src/lib/projects.ts). If it was the active one, switch off it first — a trashed project is never shown as active. */
+  const trashProject = React.useCallback(
+    async (id: string) => {
+      await trashProjectData(id);
+      if (projectIdRef.current !== id) return;
+      const remaining = (await db.project.toArray()).filter((p) => !p.trashedAt && p.id !== id);
+      remaining.sort((a, b) => b.updatedAt - a.updatedAt);
+      if (remaining[0]) {
+        switchProject(remaining[0].id, true);
+      } else {
+        const now = Date.now();
+        const project: Project = { id: uid(), name: "My First Project", createdAt: now, updatedAt: now };
+        await db.project.add(project);
+        switchProject(project.id, false);
+      }
+    },
+    [switchProject],
+  );
+
+  /** Undo trashProject(); no-op past purgeAt, when the real purge has already run. */
+  const restoreProject = React.useCallback(async (id: string) => {
+    await restoreProjectData(id);
+  }, []);
+
+  // Expiry sweep: a project left in trash past its purgeAt gets the real purge
+  // run for it — automatically, once the app is open to notice. This is a
+  // client-driven sweep (the server only knows sites/clients, not "projects"
+  // with a trash timer), so it runs from whichever device is on, on load and
+  // then hourly; `sweeping` guards against overlap if a run takes a while.
+  const sweeping = React.useRef(false);
+  React.useEffect(() => {
+    if (!ready) return;
+    const sweep = async () => {
+      if (sweeping.current) return;
+      sweeping.current = true;
+      try {
+        const now = Date.now();
+        const due = (await db.project.toArray()).filter((p) => p.trashedAt && p.purgeAt && p.purgeAt <= now);
+        for (const p of due) {
+          try {
+            await removeProject(p.id);
+          } catch (e) {
+            // Leave it in trash — it will be retried on the next sweep. A
+            // half-purged project (server done, local not, or vice versa) is
+            // worse than one that is simply late.
+            console.warn(`[ranklens] expiry purge of ${p.name} failed, will retry: ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
+      } finally {
+        sweeping.current = false;
+      }
+    };
+    void sweep();
+    const timer = setInterval(sweep, 60 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, [ready, removeProject]);
 
   // Memoized: a fresh object every render forced EVERY useAppState() consumer
   // (incl. one QueueButton per visible table row) to re-render on any state
@@ -420,6 +489,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       consumeNavPayload,
       createProject,
       removeProject,
+      trashProject,
+      restoreProject,
       focusedPage,
       openPageKeywords,
       filters,
@@ -441,6 +512,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       consumeNavPayload,
       createProject,
       removeProject,
+      trashProject,
+      restoreProject,
       focusedPage,
       openPageKeywords,
       filters,

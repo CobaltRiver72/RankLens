@@ -19,7 +19,7 @@ import {
   Radar,
   LineChart,
   ClipboardList,
-  Megaphone, Building2, Braces, ShieldAlert, Coins, GitCompareArrows,} from "lucide-react";
+  Megaphone, Building2, Braces, ShieldAlert, Coins, GitCompareArrows, RotateCcw,} from "lucide-react";
 import { downloadProjectJson } from "@/lib/exportData";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db } from "@/lib/db";
@@ -36,8 +36,10 @@ import {
 import { useAppState, type ViewKey } from "@/store/appState";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { RenameProjectDialog, DeleteProjectDialog } from "@/components/ProjectDialogs";
+import { RenameProjectDialog, TrashProjectDialog, PurgeProjectDialog } from "@/components/ProjectDialogs";
+import { TRASH_DAYS } from "@/lib/projects";
 import { EnrichmentRulesDialog } from "@/components/EnrichmentRulesDialog";
+import { LocalPlacesDialog } from "@/components/LocalPlacesDialog";
 
 const NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "today", label: "Today's Focus", icon: LayoutDashboard },
@@ -179,8 +181,13 @@ export function Sidebar({
    */
   onNavigate?: () => void;
 }) {
-  const { projectId, view, setProjectId, setView } = useAppState();
-  const projects = useLiveQuery(() => db.project.toArray(), []) ?? [];
+  const { projectId, view, setProjectId, setView, restoreProject } = useAppState();
+  const allProjects = useLiveQuery(() => db.project.toArray(), []) ?? [];
+  const projects = React.useMemo(() => allProjects.filter((p) => !p.trashedAt), [allProjects]);
+  const trashed = React.useMemo(
+    () => allProjects.filter((p) => p.trashedAt).sort((a, b) => (b.trashedAt ?? 0) - (a.trashedAt ?? 0)),
+    [allProjects],
+  );
   const sync = useSyncStatus();
 
   const [projectQuery, setProjectQuery] = React.useState("");
@@ -227,8 +234,10 @@ export function Sidebar({
     return c;
   }, [snapshots, live]);
   const [renameOpen, setRenameOpen] = React.useState(false);
-  const [deleteOpen, setDeleteOpen] = React.useState(false);
+  const [trashOpen, setTrashOpen] = React.useState(false);
   const [rulesOpen, setRulesOpen] = React.useState(false);
+  const [localPlacesOpen, setLocalPlacesOpen] = React.useState(false);
+  const [purgeTarget, setPurgeTarget] = React.useState<Project | undefined>(undefined);
 
   return (
     <aside className="flex h-full w-60 shrink-0 flex-col border-r bg-card/60">
@@ -377,6 +386,12 @@ export function Sidebar({
                     <Tags className="h-4 w-4" /> Enrichment rules
                   </DropdownMenu.Item>
                   <DropdownMenu.Item
+                    onSelect={() => setLocalPlacesOpen(true)}
+                    className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent"
+                  >
+                    <MapPin className="h-4 w-4" /> Local grid places
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item
                     onSelect={() => {
                       if (!active) return;
                       // Fire-and-forget used to swallow a failure whole: no file, no word.
@@ -389,11 +404,57 @@ export function Sidebar({
                     <Download className="h-4 w-4" /> Export for MCP (JSON)
                   </DropdownMenu.Item>
                   <DropdownMenu.Item
-                    onSelect={() => setDeleteOpen(true)}
+                    onSelect={() => setTrashOpen(true)}
                     className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm text-destructive outline-none hover:bg-destructive/10"
                   >
                     <Trash2 className="h-4 w-4" /> Delete project
                   </DropdownMenu.Item>
+                </>
+              )}
+              {trashed.length > 0 && (
+                <>
+                  <DropdownMenu.Separator className="my-1 h-px shrink-0 bg-border" />
+                  <p className="px-2 pb-1 pt-0.5 text-xs font-medium text-muted-foreground">
+                    Trash — restorable, purged automatically after {TRASH_DAYS} days
+                  </p>
+                  {trashed.map((p) => {
+                    const daysLeft = p.purgeAt ? Math.max(0, Math.ceil((p.purgeAt - Date.now()) / 86_400_000)) : 0;
+                    return (
+                      <div key={p.id} className="flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-sm">
+                        <span className="min-w-0">
+                          <span className="block truncate">{p.name}</span>
+                          <span className="block truncate text-xs text-muted-foreground">
+                            {daysLeft === 0 ? "purging soon" : `${daysLeft} day${daysLeft === 1 ? "" : "s"} left`}
+                          </span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            title="Restore"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void restoreProject(p.id);
+                            }}
+                            className="rounded p-1 text-muted-foreground outline-none hover:bg-accent hover:text-foreground"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            title="Delete permanently now"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setPurgeTarget(p);
+                              setMenuOpen(false);
+                            }}
+                            className="rounded p-1 text-muted-foreground outline-none hover:bg-destructive/10 hover:text-destructive"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </span>
+                      </div>
+                    );
+                  })}
                 </>
               )}
             </DropdownMenu.Content>
@@ -462,8 +523,10 @@ export function Sidebar({
       </div>
 
       <RenameProjectDialog project={active} open={renameOpen} onOpenChange={setRenameOpen} />
-      <DeleteProjectDialog project={active} open={deleteOpen} onOpenChange={setDeleteOpen} />
+      <TrashProjectDialog project={active} open={trashOpen} onOpenChange={setTrashOpen} />
+      <PurgeProjectDialog project={purgeTarget} open={!!purgeTarget} onOpenChange={(v) => !v && setPurgeTarget(undefined)} />
       <EnrichmentRulesDialog project={active} open={rulesOpen} onOpenChange={setRulesOpen} />
+      <LocalPlacesDialog project={active} open={localPlacesOpen} onOpenChange={setLocalPlacesOpen} />
     </aside>
   );
 }

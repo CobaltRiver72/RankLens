@@ -15,6 +15,14 @@
 // might have left something behind — signed out, offline, a server error —
 // throws, and the caller deletes nothing, so a retry finds everything as it
 // was instead of half a project.
+//
+// This only ever runs for a project that has already sat in trash past its
+// purgeAt, or from an explicit "Delete permanently now" — never directly from
+// the project switcher, which moves a project to trash instead (see
+// src/lib/projects.ts's trashProject / appState.tsx's trashProject wrapper).
+// The Search Console delete itself takes a dated backup, server-side, right
+// before it runs (server/gscApi.mjs's DELETE /api/gsc/data) — this file does
+// not need to ask for that separately.
 // ---------------------------------------------------------------------------
 
 import type { Project } from "@/lib/db";

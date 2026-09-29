@@ -1,7 +1,10 @@
 import * as React from "react";
-import { X, Tags } from "lucide-react";
-import type { Project } from "@/lib/db";
+import { X, Tags, Sparkles } from "lucide-react";
+import { db, type Project } from "@/lib/db";
 import { setEnrichmentRules, reEnrichProject } from "@/lib/rules";
+import { setCompetitorNames } from "@/lib/local/localRules";
+import { suggestCompetitorNames } from "@/lib/local/competitorSeed";
+import { projectDomain } from "@/lib/projectDomain";
 import { deriveBrandTerms } from "@/lib/engine/enrich";
 import {
   Dialog,
@@ -77,8 +80,10 @@ export function EnrichmentRulesDialog({
   const [brand, setBrand] = React.useState<string[]>([]);
   const [services, setServices] = React.useState<string[]>([]);
   const [cities, setCities] = React.useState<string[]>([]);
+  const [competitors, setCompetitors] = React.useState<string[]>([]);
   const [busy, setBusy] = React.useState(false);
   const [status, setStatus] = React.useState("");
+  const [suggestedCompetitors, setSuggestedCompetitors] = React.useState<string[]>([]);
 
   // Loaded when the dialog opens (or the project behind it changes), not on
   // every new copy of the record: the Sidebar's live query hands over a fresh
@@ -90,10 +95,20 @@ export function EnrichmentRulesDialog({
       setBrand(project.brandTerms !== undefined ? project.brandTerms : deriveBrandTerms(project.name, project.client));
       setServices(project.serviceTerms ?? []);
       setCities(project.cities ?? []);
+      setCompetitors(project.competitorNames ?? []);
+      setSuggestedCompetitors([]);
       setStatus("");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, project?.id]);
+
+  async function suggestCompetitors() {
+    if (!project) return;
+    const checks = await db.serpCheck.where("projectId").equals(project.id).toArray();
+    const found = suggestCompetitorNames(checks, projectDomain(project), competitors);
+    setSuggestedCompetitors(found);
+    if (!found.length) setStatus("No new competitor names found in this project's SERP checks.");
+  }
 
   async function save() {
     if (!project) return;
@@ -101,6 +116,7 @@ export function EnrichmentRulesDialog({
     try {
       setStatus("Saving rules…");
       await setEnrichmentRules(project.id, { brandTerms: brand, serviceTerms: services, cities });
+      await setCompetitorNames(project.id, competitors);
       setStatus("Re-tagging keywords…");
       const n = await reEnrichProject({ ...project, brandTerms: brand, serviceTerms: services, cities });
       setStatus(`Re-tagged ${n.toLocaleString()} keywords.`);
@@ -146,6 +162,39 @@ export function EnrichmentRulesDialog({
             tags={cities}
             onChange={setCities}
           />
+          <div className="space-y-1.5">
+            <TagEditor
+              label="Competitor business names"
+              hint="Other businesses' names, e.g. “oasis naples boat detailing”, “detailers of naples”. The Local grid tags a query as competitor and keeps it out of demand when one of these appears in it."
+              tags={competitors}
+              onChange={setCompetitors}
+            />
+            <Button type="button" variant="outline" size="sm" onClick={suggestCompetitors} className="gap-1.5">
+              <Sparkles className="h-3.5 w-3.5" /> Suggest from SERP checks
+            </Button>
+            {suggestedCompetitors.length > 0 && (
+              <div className="space-y-1 rounded-md border border-dashed p-2">
+                <p className="text-xs text-muted-foreground">
+                  Seen in this project's local-pack results — click one to add it:
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {suggestedCompetitors.map((name) => (
+                    <button
+                      key={name}
+                      type="button"
+                      onClick={() => {
+                        setCompetitors([...competitors, name]);
+                        setSuggestedCompetitors(suggestedCompetitors.filter((n) => n !== name));
+                      }}
+                      className="rounded-full border border-dashed border-primary/40 px-2 py-0.5 text-xs text-primary hover:bg-primary/10"
+                    >
+                      + {name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
         <DialogFooter className="mt-6 items-center">
           {status && <span className="mr-auto text-xs text-muted-foreground">{status}</span>}

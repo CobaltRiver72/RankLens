@@ -60,6 +60,16 @@ export type GamePlanStatus = "todo" | "doing" | "done";
 export type GamePlanPriority = "low" | "medium" | "high";
 export type Intent = "informational" | "commercial" | "transactional" | "local" | "navigational" | "unknown";
 
+/** Where a Local grid place came from — see Project.localPlaces. */
+export type LocalPlaceSource = "address" | "city-page" | "gbp" | "tracked-keyword" | "manual";
+
+export interface LocalPlace {
+  name: string; // "Estero"
+  region: string; // "FL" (USPS abbreviation); "" if genuinely unknown
+  source: LocalPlaceSource;
+  addedAt: number;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -82,6 +92,24 @@ export interface Project {
   brandTerms?: string[];
   serviceTerms?: string[];
   cities?: string[];
+  /**
+   * The Local grid's own curated place list (round-5 Local rebuild) — richer
+   * than `cities` above: source-tagged, and always wins matchPlace()'s
+   * disambiguation guardrail outright, no state needed. `cities` is left
+   * untouched and keeps feeding the legacy geo stamp (parseLocation()); the
+   * two are not migrated into each other. See src/lib/local/suggestPlaces.ts
+   * for how this gets seeded from the client's address, site pages, and
+   * `cities`.
+   */
+  localPlaces?: LocalPlace[];
+  /**
+   * Phrases that identify a competitor's own business name in a query (e.g.
+   * "oasis naples boat detailing") — matched, tagged, and excluded from
+   * demand by the Local grid. Suggested from real SERP-check local-pack
+   * results (src/lib/local/competitorSeed.ts) but never auto-applied; the
+   * operator always confirms.
+   */
+  competitorNames?: string[];
   // Spam/unwanted URL exclusions (non-destructive; hide from all views).
   excludedPages?: string[]; // exact page URLs
   excludedPatterns?: string[]; // substring patterns, e.g. "/commodity/"
@@ -98,6 +126,14 @@ export interface Project {
   business?: BusinessFacts;
   /** The person behind it — for the Person entity that the business links to. */
   owner?: OwnerIdentity;
+  /**
+   * Moved to trash, not deleted: `trashProject()` sets both, `restoreProject()`
+   * clears both. Nothing about the project's data changes here — it is only
+   * hidden from the active list until `purgeAt`, when the real (server +
+   * local) purge runs. See src/lib/projects.ts and projectPurge.ts.
+   */
+  trashedAt?: number;
+  purgeAt?: number;
 }
 
 export interface Snapshot {

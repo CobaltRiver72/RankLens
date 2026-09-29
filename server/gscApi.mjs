@@ -32,7 +32,10 @@
 // ---------------------------------------------------------------------------
 
 import zlib from "node:zlib";
+import fs from "node:fs/promises";
+import path from "node:path";
 import { toDay, fromDay } from "./gscStore.mjs";
+import { backupPaced } from "./gscBackup.mjs";
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const isDate = (s) => ISO.test(s) && Number.isFinite(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
@@ -47,7 +50,7 @@ const isDate = (s) => ISO.test(s) && Number.isFinite(Date.parse(`${s}T00:00:00Z`
  *   sendJson: (res:any, code:number, obj:any) => void,
  * }} deps
  */
-export function createGscApi({ store, reader, selfTest, unavailableReason, ingest, getClients, sendJson: plainJson }) {
+export function createGscApi({ store, reader, selfTest, unavailableReason, ingest, getClients, sendJson: plainJson, backupDir }) {
   // Range reads go to the read worker (gscReader.mjs) when there is one, so a
   // big read never holds the event loop; else here, as before.
   const read = reader ? reader.read : async (fn, ...args) => store[fn](...args);
@@ -245,6 +248,12 @@ export function createGscApi({ store, reader, selfTest, unavailableReason, inges
       }
 
       if (p === "/api/gsc/data" && req.method === "DELETE") {
+        // Deliberately reachable only over this plain HTTP route — never
+        // register a matching MCP tool. This deletes a client's Search
+        // Console history for good (past Google's 16-month window); the app
+        // is the only caller that should ever be able to reach it, gated by
+        // its own trash/restore window (src/lib/projects.ts's trashProject).
+        //
         // The confirm value must repeat the resolved client id, so a fuzzy
         // name match can never delete a different client than the one meant.
         if (url.searchParams.get("confirm") !== client.clientId) {
@@ -259,6 +268,28 @@ export function createGscApi({ store, reader, selfTest, unavailableReason, inges
         }
         // Several clients can share one property; deleting it removes their history too.
         const sharing = clients.filter((c) => c.gscProperty === site && c.clientId !== client.clientId).map((c) => c.name);
+        // A dated copy of the WHOLE store, taken right before this delete runs
+        // and kept apart from the daily rotation (backups.mjs's caller only
+        // recycles gsc-YYYY-MM-DD.sqlite names, not purge-*). This history
+        // can't be re-fetched past Google's 16-month window, so a delete never
+        // runs without one: a failed backup here means the delete does not
+        // happen either — see the catch below.
+        if (backupDir) {
+          try {
+            await fs.mkdir(backupDir, { recursive: true });
+            const dest = path.join(backupDir, `purge-${client.clientId}-${new Date().toISOString().replace(/[:.]/g, "-")}.sqlite`);
+            await backupPaced(store.file, dest, { targetMBps: Number(process.env.RANKLENS_GSC_BACKUP_MBPS) || 5 });
+          } catch (e) {
+            return (
+              sendJson(res, 500, {
+                ok: false,
+                code: "backup-failed",
+                message: `Could not back up before deleting ${client.name}'s Search Console history: ${e?.message || e}. Nothing was deleted.`,
+              }),
+              true
+            );
+          }
+        }
         // In slices, so a large property's delete never stalls every other request.
         const days = await store.deleteSiteInSlices(site);
         // The delete is done either way. Giving the space back is housekeeping:

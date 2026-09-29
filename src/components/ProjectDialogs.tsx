@@ -1,9 +1,10 @@
 import * as React from "react";
 import { AlertTriangle } from "lucide-react";
 import type { Project } from "@/lib/db";
-import { renameProject } from "@/lib/projects";
+import { renameProject, TRASH_DAYS } from "@/lib/projects";
 import { useAppState } from "@/store/appState";
 import type { PurgeReport } from "@/lib/projectPurge";
+import { fetchPurgePreview, type PurgePreview } from "@/lib/projectDeleteCounts";
 import {
   Dialog,
   DialogContent,
@@ -78,7 +79,13 @@ export function RenameProjectDialog({
   );
 }
 
-export function DeleteProjectDialog({
+/**
+ * "Delete project" from the switcher — moves it to trash, nothing removed yet.
+ * TRASH_DAYS to restore it (see src/lib/projects.ts); after that (or from an
+ * explicit "Delete permanently now" in the Trash list — see PurgeProjectDialog
+ * below) the real, permanent purge runs.
+ */
+export function TrashProjectDialog({
   project,
   open,
   onOpenChange,
@@ -87,11 +94,11 @@ export function DeleteProjectDialog({
   open: boolean;
   onOpenChange: (v: boolean) => void;
 }) {
-  const { removeProject } = useAppState();
+  const { trashProject } = useAppState();
   const [confirm, setConfirm] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
-  const [done, setDone] = React.useState<{ name: string; report: PurgeReport | null } | null>(null);
+  const [done, setDone] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     if (open) {
@@ -103,22 +110,16 @@ export function DeleteProjectDialog({
 
   const matches = !!project && confirm.trim() === project.name;
 
-  async function doDelete() {
-    // `busy` too: Enter in the field used to start a second delete while the
-    // first was still running, and deleting the last project twice created two
-    // "My First Project"s.
+  async function doTrash() {
     if (!project || !matches || busy) return;
     setBusy(true);
     setError("");
     try {
       const name = project.name;
-      const report = await removeProject(project.id);
-      // Say what went from the server too, so "deleted" is something to see, not take on trust.
-      setDone({ name, report });
+      await trashProject(project.id);
+      setDone(name);
     } catch (e) {
-      // The delete is one transaction, so a failure removed nothing. Say so,
-      // instead of leaving the button on "Deleting…" forever.
-      setError(`Nothing was deleted: ${e instanceof Error ? e.message : String(e)}`);
+      setError(`Not moved to trash: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setBusy(false);
     }
@@ -133,16 +134,144 @@ export function DeleteProjectDialog({
             <DialogTitle>Delete project</DialogTitle>
           </div>
           <DialogDescription>
-            This permanently deletes <span className="font-medium text-foreground">{done?.name ?? project?.name}</span> and{" "}
-            <span className="font-medium text-foreground">all of its data</span>:
+            Moves <span className="font-medium text-foreground">{done ?? project?.name}</span> to trash. Nothing is
+            deleted yet — every snapshot, keyword, backlink, issue, and the server&apos;s Search Console history all
+            stay exactly as they are, and Restore is instant.
+          </DialogDescription>
+        </DialogHeader>
+        <p className="mt-2 text-xs text-muted-foreground">
+          After {TRASH_DAYS} days in trash it is purged for good — here and on the server — unless it&apos;s restored
+          first. Find it under the project switcher&apos;s Trash section.
+        </p>
+        {done ? (
+          <div className="mt-4 rounded-lg border bg-muted/40 p-3 text-sm">
+            <p className="font-medium">Moved {done} to trash.</p>
+          </div>
+        ) : (
+          <div className="mt-4 space-y-2">
+            <label className="text-sm">
+              Type <span className="font-mono font-semibold">{project?.name}</span> to confirm:
+            </label>
+            <Input
+              autoFocus
+              value={confirm}
+              onChange={(e) => setConfirm(e.target.value)}
+              placeholder={project?.name}
+              onKeyDown={(e) => e.key === "Enter" && matches && !busy && void doTrash()}
+            />
+            {error && <p className="text-sm text-destructive">{error}</p>}
+          </div>
+        )}
+        <DialogFooter className="mt-6">
+          {done ? (
+            <Button onClick={() => onOpenChange(false)}>Close</Button>
+          ) : (
+            <>
+              <Button variant="ghost" onClick={() => onOpenChange(false)}>
+                Cancel
+              </Button>
+              <Button variant="destructive" disabled={!matches || busy} onClick={doTrash}>
+                {busy ? "Moving to trash…" : "Move to trash"}
+              </Button>
+            </>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * The real, permanent purge — reached only from a project already sitting in
+ * trash. Shows what will actually be removed, read fresh (see
+ * fetchPurgePreview), not the generic wording the old immediate-delete dialog
+ * used to show.
+ */
+export function PurgeProjectDialog({
+  project,
+  open,
+  onOpenChange,
+}: {
+  project: Project | undefined;
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+}) {
+  const { removeProject } = useAppState();
+  const [confirm, setConfirm] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState("");
+  const [done, setDone] = React.useState<{ name: string; report: PurgeReport | null } | null>(null);
+  const [preview, setPreview] = React.useState<PurgePreview | null>(null);
+
+  React.useEffect(() => {
+    if (!open || !project) return;
+    setConfirm("");
+    setError("");
+    setDone(null);
+    setPreview(null);
+    let cancelled = false;
+    void fetchPurgePreview(project).then((p) => {
+      if (!cancelled) setPreview(p);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, project]);
+
+  const matches = !!project && confirm.trim() === project.name;
+
+  async function doPurge() {
+    if (!project || !matches || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const name = project.name;
+      const report = await removeProject(project.id);
+      setDone({ name, report });
+    } catch (e) {
+      setError(`Nothing was deleted: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <div className="flex items-center gap-2 text-destructive">
+            <AlertTriangle className="h-5 w-5" />
+            <DialogTitle>Delete permanently</DialogTitle>
+          </div>
+          <DialogDescription>
+            This permanently deletes <span className="font-medium text-foreground">{done?.name ?? project?.name}</span>{" "}
+            and <span className="font-medium text-foreground">all of its data</span>. This cannot be undone.
           </DialogDescription>
         </DialogHeader>
         <ul className="mt-2 list-disc space-y-0.5 pl-5 text-sm text-muted-foreground">
           <li>every snapshot, keyword, page, trend, backlink import, issue, work item, link plan, tracked keyword, SERP check, game-plan item, tag and note — here and, once it syncs, on every device that shares this workspace;</li>
-          <li>on the server: its stored Search Console history (unless another project uses the same property), its backlink cache, and Claude&apos;s activity entries for it.</li>
+          <li>
+            on the server:{" "}
+            {preview ? (
+              <>
+                {preview.gscDays === null ? "its stored Search Console history (could not be checked)" : `${preview.gscDays} stored day${preview.gscDays === 1 ? "" : "s"} of Search Console history`}
+                {" (unless another project uses the same property), "}
+                {preview.backlinks === "present" ? "its backlink cache, " : preview.backlinks === "none" ? "no backlink cache, " : "a backlink cache (could not be checked), "}
+                and{" "}
+                {preview.activityCount === null
+                  ? "Claude's activity entries (could not be checked)"
+                  : `${preview.activityAtLeast ? "at least " : ""}${preview.activityCount} of Claude's activity ${preview.activityCount === 1 ? "entry" : "entries"}`}
+                .
+              </>
+            ) : (
+              "checking what's actually stored…"
+            )}
+          </li>
         </ul>
         <p className="mt-2 text-xs text-muted-foreground">
-          The server&apos;s dated backups keep a copy for their usual 7 days, then it is gone. This cannot be undone from the app.
+          A dated backup of the Search Console store is taken immediately before this runs, kept apart from the usual
+          rotation — but this app has no way to restore from it. Once this completes, {done?.name ?? project?.name} is
+          gone for good.
         </p>
         {done ? (
           <div className="mt-4 space-y-1 rounded-lg border bg-muted/40 p-3 text-sm">
@@ -156,19 +285,19 @@ export function DeleteProjectDialog({
             )}
           </div>
         ) : (
-        <div className="mt-4 space-y-2">
-          <label className="text-sm">
-            Type <span className="font-mono font-semibold">{project?.name}</span> to confirm:
-          </label>
-          <Input
-            autoFocus
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-            placeholder={project?.name}
-            onKeyDown={(e) => e.key === "Enter" && matches && !busy && void doDelete()}
-          />
-          {error && <p className="text-sm text-destructive">{error}</p>}
-        </div>
+          <div className="mt-4 space-y-2">
+            <label className="text-sm">
+              Type <span className="font-mono font-semibold">{project?.name}</span> to confirm:
+            </label>
+            <Input
+              autoFocus
+              value={confirm}
+              onChange={(e) => setConfirm(e.target.value)}
+              placeholder={project?.name}
+              onKeyDown={(e) => e.key === "Enter" && matches && !busy && void doPurge()}
+            />
+            {error && <p className="text-sm text-destructive">{error}</p>}
+          </div>
         )}
         <DialogFooter className="mt-6">
           {done ? (
@@ -178,8 +307,8 @@ export function DeleteProjectDialog({
               <Button variant="ghost" onClick={() => onOpenChange(false)}>
                 Cancel
               </Button>
-              <Button variant="destructive" disabled={!matches || busy} onClick={doDelete}>
-                {busy ? "Deleting…" : "Delete project"}
+              <Button variant="destructive" disabled={!matches || busy} onClick={doPurge}>
+                {busy ? "Deleting…" : "Delete permanently"}
               </Button>
             </>
           )}

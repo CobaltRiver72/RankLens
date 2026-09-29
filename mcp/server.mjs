@@ -20,6 +20,7 @@ import { annotationsInRange, registerAnnotationTools } from "./tools/annotations
 import { registerWorkTools } from "./tools/work.mjs";
 import { registerIssueTools } from "./tools/issues.mjs";
 import { registerRankTools } from "./tools/rank.mjs";
+import { registerLocalTools } from "./tools/local.mjs";
 import { registerMarketplaceTools } from "./tools/marketplace.mjs";
 import { registerSiteTools } from "./tools/site.mjs";
 import { registerActivityTools } from "./tools/activity.mjs";
@@ -339,7 +340,7 @@ server.registerTool(
   {
     title: "Keywords by city",
     description:
-      "Local keywords grouped by detected city (geo). Each city is checked against a real place list — the client's service-area cities and the places RankLens has resolved (Wikidata) — and anything unconfirmed is listed separately under unverified instead of as a city. Pass city to filter to one.",
+      "Local keywords grouped by detected city (geo) — the OLDER, end-anchored-only place detection (a query is only recognized when it ends '<city> <state>'), kept for the unverified/near-me/zip workflow this tool already has. For the round-5 Local rebuild's real place-anywhere matching, service synonym grouping, competitor filtering and demand-no-page/wrong-page/cannibalised flags, use local_grid instead. Each city here is checked against a real place list — the client's service-area cities and the places RankLens has resolved (Wikidata) — and anything unconfirmed is listed separately under unverified instead of as a city. Pass city to filter to one.",
     inputSchema: { project: z.string().optional(), city: z.string().optional(), includeUnverified: z.boolean().optional().describe("Mix unverified geos into cities."), ...RANGE },
   },
   async ({ project, city, includeUnverified, start, end }) => {
@@ -1048,6 +1049,7 @@ registerWorkTools(server);
 registerIssueTools(server);
 registerAnnotationTools(server);
 registerRankTools(server);
+registerLocalTools(server);
 registerMarketplaceTools(server);
 registerSiteTools(server);
 registerActivityTools(server);

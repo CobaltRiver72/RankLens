@@ -49,6 +49,15 @@ export interface ServicePage {
   brands?: string[];
   tiers?: ServiceTier[];
   /**
+   * Alternate phrasings that mean this ONE service for the Local grid (round-5
+   * rebuild) — e.g. PPF: "ppf", "clear bra", "paint protection film", "paint
+   * protection". A query matching any of these rolls into this service's
+   * cell, so it is never split across several near-duplicate rows. Distinct
+   * from `keywords` above (the terms this page is meant to WIN) and `name`
+   * (the operator's display name) — this is purely a matching alias list.
+   */
+  synonyms?: string[];
+  /**
    * How long the job takes: "1 to 2 days", "2 hours". Recorded, NEVER
    * published.
    *
