@@ -26,7 +26,11 @@
 // mean Mobile, AL) still resolves correctly because of the attached state.
 // ---------------------------------------------------------------------------
 
-import { STATE_ABBR, STATE_NAME_TO_ABBR, STATE_NEIGHBORS } from "@/lib/geo/usStates";
+// Relative, not "@/..." — this module is loaded directly by plain Node from
+// the MCP (mcp/tools/local.mjs), which has no bundler/tsconfig path mapping
+// to resolve an alias. A real (non-type-only) "@/" import here throws at
+// runtime under Node even though it works fine in the Vite-built app.
+import { STATE_ABBR, STATE_NAME_TO_ABBR, STATE_NEIGHBORS } from "../geo/usStates.ts";
 
 export interface GazetteerPlace {
   name: string; // canonical display form, e.g. "Estero"
@@ -140,7 +144,21 @@ export function matchPlace(query: string, opts: MatchPlaceOptions): PlaceMatch[]
       // Rule (a): no explicit state — the client's own state or a neighbor,
       // preferring the client's own state on a tie; otherwise ambiguous, so
       // no match (under-detect rather than mis-tag).
-      if (!opts.clientState) continue;
+      //
+      // The client's own state is often genuinely unknown (no address, no
+      // service pages recorded yet — the common case on real, freshly-added
+      // clients, not the exception). When it is, a name that exists in
+      // exactly ONE state nationwide ("Estero" only exists in FL) still
+      // resolves — there is no ambiguity to have a state opinion about, so
+      // "clientState unknown" isn't a reason to drop it. A name that exists
+      // in several states with no clientState to prefer between them stays
+      // unmatched, same as always.
+      if (!opts.clientState) {
+        if (gazHits.length === 1) {
+          candidates.push({ name: gazHits[0].name, region: gazHits[0].state, matchedVia: "gazetteer-neighbor-state", span: [start, end], priority: len * 100 + 1 });
+        }
+        continue;
+      }
       const inOwnState = gazHits.filter((g) => g.state === opts.clientState);
       if (inOwnState.length === 1) {
         candidates.push({ name: inOwnState[0].name, region: inOwnState[0].state, matchedVia: "gazetteer-neighbor-state", span: [start, end], priority: len * 100 + 1 });

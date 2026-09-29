@@ -14,8 +14,10 @@
 // into sync/import.
 // ---------------------------------------------------------------------------
 
-import { matchPlace, type CuratedPlace, type GazetteerPlace, type PlaceMatchVia } from "@/lib/local/matchPlace";
-import { LOCAL_MODIFIER_WORDS, matchModifiers, type ModifierCategory } from "@/lib/local/modifiers";
+// Relative — see matchPlace.ts's own note: this module is loaded directly by
+// plain Node from the MCP, which does not resolve "@/..." aliases.
+import { matchPlace, type CuratedPlace, type GazetteerPlace, type PlaceMatchVia } from "./matchPlace.ts";
+import { LOCAL_MODIFIER_WORDS, matchModifiers, type ModifierCategory } from "./modifiers.ts";
 
 // The spec's own closed set for the Implicit Local bucket — distinct from
 // enrich.ts's NEAR_ME, which is broader (also "closest", "in my area") and

@@ -25,6 +25,7 @@ export async function openPlacesStore(file) {
     return { ok: false, reason: `could not open ${file}: ${e?.message || e}` };
   }
   const byStateStmt = db.prepare("SELECT name, name_norm, state, lat, lon FROM place WHERE state = ? ORDER BY name_norm");
+  const allStmt = db.prepare("SELECT name, name_norm, state, lat, lon FROM place ORDER BY state, name_norm");
   const searchStmt = db.prepare(
     "SELECT name, name_norm, state, lat, lon FROM place WHERE name_norm = ? AND state IN (SELECT value FROM json_each(?)) ORDER BY name_norm",
   );
@@ -35,6 +36,10 @@ export async function openPlacesStore(file) {
     /** Every place in one state, e.g. "FL". */
     byState(usps) {
       return byStateStmt.all(String(usps || "").toUpperCase());
+    },
+    /** Every place, every state — for a client whose own state isn't known yet (no address/service pages recorded), so an explicit "<city> <state>" in a query can still resolve. The whole store is only a few MB. */
+    all() {
+      return allStmt.all();
     },
     /** One normalized name, restricted to a set of states — a targeted lookup, not used on the hot matching path (that reuses byState's cached result instead). */
     search(nameNorm, states) {

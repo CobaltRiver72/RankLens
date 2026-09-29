@@ -9,9 +9,11 @@
 // and cannibalisation_report.
 // ---------------------------------------------------------------------------
 
-import { enrichLocal, type LocalEnrichOptions } from "@/lib/local/enrichLocal";
-import { findCannibalisation, type QueryPageInput } from "@/lib/rank/cannibalisation";
-import { pageKey } from "@/lib/rank/trackedPositions";
+// Relative — see matchPlace.ts's own note: this module is loaded directly by
+// plain Node from the MCP, which does not resolve "@/..." aliases.
+import { enrichLocal, type LocalEnrichOptions } from "./enrichLocal.ts";
+import { findCannibalisation, type QueryPageInput } from "../rank/cannibalisation.ts";
+import { pageKey } from "../rank/trackedPositions.ts";
 
 export interface LocalGridInput {
   query: string;

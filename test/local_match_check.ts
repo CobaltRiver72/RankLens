@@ -125,6 +125,26 @@ console.log("two places in one query are both found, and don't overlap each othe
   assert(m[0]?.name === "Estero" && m[1]?.name === "Naples", `expected [Estero, Naples] in order, got ${JSON.stringify(m.map((x) => x.name))}`);
 }
 
+console.log("zero manual setup: no curated list, no known client state (round-5 report: the common case, not the exception)");
+{
+  // "Estero" only ever appeared via the curated list above — add it to the
+  // gazetteer directly (nationally unambiguous: FL only), the way the real
+  // Census data actually has it, so this exercises the gazetteer path.
+  const nationalGazetteer = new Map(GAZETTEER);
+  nationalGazetteer.set("estero", [{ name: "Estero", state: "FL" }]);
+  const zeroSetup: MatchPlaceOptions = { ...opts, curated: [], gazetteer: nationalGazetteer, clientState: undefined };
+  // A name that exists in exactly one state nationwide still resolves — no
+  // ambiguity to have a client-state opinion about.
+  const estero = matchPlace("estero ceramic coating", zeroSetup)[0];
+  assert(estero?.name === "Estero" && estero?.region === "FL", `'estero ceramic coating' with zero setup -> Estero, FL, got ${JSON.stringify(estero)}`);
+  // An explicit state in the query needs no client state either.
+  const naples = matchPlace("ceramic coating naples, fl", zeroSetup)[0];
+  assert(naples?.name === "Naples" && naples?.region === "FL", `'ceramic coating naples, fl' with zero setup -> Naples, FL, got ${JSON.stringify(naples)}`);
+  // A name that exists in several states, with no state given and no known
+  // client state, stays unmatched — under-detect, not a guess.
+  assert(matchPlace("marine detailing", zeroSetup).length === 0, "'marine' (MN/IL) with zero setup still finds no place — nothing to disambiguate with");
+}
+
 if (failures) {
   console.error(`\n${failures} failure(s).`);
   process.exit(1);

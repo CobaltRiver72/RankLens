@@ -1,10 +1,16 @@
 // ---------------------------------------------------------------------------
-// The Census gazetteer slice a client needs (its own state + neighbors),
-// fetched from the new /api/places endpoint and cached in memory for the
-// session — a client's state set rarely changes mid-session, and the
-// dataset itself only changes once a year when Census publishes a new
-// vintage, so there is no need for the heavier Dexie/TTL cache a sync-time
-// caller would want (see server/placesApi.mjs's own header).
+// The Census gazetteer, fetched from /api/places and cached in memory for the
+// session — a client's state set rarely changes mid-session, and the dataset
+// itself only changes once a year when Census publishes a new vintage, so
+// there is no need for the heavier Dexie/TTL cache a sync-time caller would
+// want (see server/placesApi.mjs's own header).
+//
+// Most real clients have no address or service pages recorded yet (round-5
+// testing: the common case, not the exception), so there is often no state
+// to build a state+neighbors slice from. When that happens this fetches the
+// WHOLE gazetteer (states=ALL — a few MB, not the per-state cost that makes
+// a slice the right default) so an explicit "<city> <state>" in a query can
+// still resolve before the client's own state is known.
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
@@ -14,12 +20,10 @@ import type { GazetteerPlace } from "@/lib/local/matchPlace";
 const TTL_MS = 60 * 60 * 1000;
 const cache = new Map<string, { at: number; map: Map<string, GazetteerPlace[]> }>();
 
-async function fetchPlaces(states: string[]): Promise<Map<string, GazetteerPlace[]>> {
-  const key = [...new Set(states)].sort().join(",");
-  if (!key) return new Map();
-  const hit = cache.get(key);
+async function fetchPlaces(query: string): Promise<Map<string, GazetteerPlace[]>> {
+  const hit = cache.get(query);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.map;
-  const res = await fetch(`/api/places?states=${encodeURIComponent(key)}`, { cache: "no-store" });
+  const res = await fetch(`/api/places?states=${encodeURIComponent(query)}`, { cache: "no-store" });
   const body = await res.json().catch(() => null);
   if (!res.ok) throw new Error(body?.message || body?.code || `HTTP ${res.status}`);
   const map = new Map<string, GazetteerPlace[]>();
@@ -29,20 +33,16 @@ async function fetchPlaces(states: string[]): Promise<Map<string, GazetteerPlace
     if (list) list.push(entry);
     else map.set(p.name_norm, [entry]);
   }
-  cache.set(key, { at: Date.now(), map });
+  cache.set(query, { at: Date.now(), map });
   return map;
 }
 
 export function useGazetteer(clientState: string | undefined): Map<string, GazetteerPlace[]> {
   const [map, setMap] = React.useState<Map<string, GazetteerPlace[]>>(new Map());
   React.useEffect(() => {
-    if (!clientState) {
-      setMap(new Map());
-      return;
-    }
     let cancelled = false;
-    const states = [clientState, ...(STATE_NEIGHBORS[clientState] ?? [])];
-    fetchPlaces(states)
+    const query = clientState ? [...new Set([clientState, ...(STATE_NEIGHBORS[clientState] ?? [])])].sort().join(",") : "ALL";
+    fetchPlaces(query)
       .then((m) => {
         if (!cancelled) setMap(m);
       })

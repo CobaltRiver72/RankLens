@@ -10,9 +10,11 @@
 // fetched over HTTP, from the MCP.
 // ---------------------------------------------------------------------------
 
-import { learnPrefixes } from "@/lib/schema/pageKinds";
-import type { LocalService } from "@/lib/local/enrichLocal";
-import type { OurPageInfo } from "@/lib/local/grid";
+// Relative — see matchPlace.ts's own note: this module is loaded directly by
+// plain Node from the MCP, which does not resolve "@/..." aliases.
+import { learnPrefixes } from "../schema/pageKinds.ts";
+import type { LocalService } from "./enrichLocal.ts";
+import type { OurPageInfo } from "./grid.ts";
 
 export interface OurPagesSitePage {
   url: string;
