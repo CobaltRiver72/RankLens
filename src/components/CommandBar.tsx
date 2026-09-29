@@ -18,6 +18,7 @@ import {
   ShieldAlert,
   Coins,
   Bot,
+  Briefcase,
 } from "lucide-react";
 import { rankStrings } from "@/lib/engine/search";
 import { pageSearchText } from "@/lib/utils";
@@ -45,6 +46,7 @@ const VIEWS: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "gameplan", label: "Game Plan", icon: ListChecks },
   { key: "activity", label: "Claude activity", icon: Bot },
   { key: "imports", label: "Imports", icon: Upload },
+  { key: "portfolio", label: "Portfolio · all clients", icon: Briefcase },
   { key: "campaigns", label: "Campaigns", icon: Megaphone },
   { key: "marketplace", label: "Link Marketplace", icon: Store },
   { key: "fleetissues", label: "Issues · all clients", icon: ShieldAlert },

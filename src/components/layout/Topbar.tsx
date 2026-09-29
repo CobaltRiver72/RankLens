@@ -134,7 +134,7 @@ export function Topbar({ onOpenCommand, onOpenNav }: { onOpenCommand: () => void
       {!isRangeId(activeSnapshotId) && snapshots.length > 1 && (
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
-            <button className="flex h-9 items-center gap-2 rounded-lg border bg-card px-3 text-sm shadow-sm transition-colors hover:bg-accent">
+            <button className="flex h-9 shrink-0 items-center gap-2 rounded-lg border bg-card px-2.5 text-sm shadow-sm transition-colors hover:bg-accent sm:px-3">
               <GitCompareArrows className="h-4 w-4 text-muted-foreground" />
               <span
                 className="hidden max-w-[12rem] truncate sm:inline"
@@ -224,7 +224,7 @@ function LiveCompare({
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
-        <button className="flex h-9 items-center gap-2 rounded-lg border bg-card px-3 text-sm shadow-sm transition-colors hover:bg-accent">
+        <button className="flex h-9 shrink-0 items-center gap-2 rounded-lg border bg-card px-2.5 text-sm shadow-sm transition-colors hover:bg-accent sm:px-3">
           <GitCompareArrows className="h-4 w-4 text-muted-foreground" />
           <span className="hidden max-w-[12rem] truncate sm:inline">{isYear ? "vs last year" : "vs previous period"}</span>
         </button>

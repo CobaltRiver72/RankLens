@@ -72,7 +72,18 @@ export function chunkDays(days, max) {
  *   stillWanted?: (siteUrl:string) => boolean,
  * }} opts
  */
-export function createGscIngest({ store, query, listSites, log = console, chunk = 10, pauseMs = 150, now = Date.now, stillWanted = () => true, write = null }) {
+/**
+ * Google's answer to too much at once — 429, a 5xx, or a quota message. Worth
+ * waiting for; a 403 (no permission) is not.
+ */
+export function isRetryable(e) {
+  const status = Number(e?.status);
+  if (status === 429 || status >= 500) return true;
+  if (status === 400 || status === 401 || status === 403 || status === 404) return false;
+  return /quota|rate limit|too many requests|backend error|try again/i.test(String(e?.message || e));
+}
+
+export function createGscIngest({ store, query, listSites, log = console, chunk = 10, pauseMs = 150, now = Date.now, stillWanted = () => true, write = null, retryDelaysMs = [30_000, 60_000, 120_000] }) {
   // Where a fetched run's days are written: the write worker (gscWriter.mjs)
   // when the server has one, so a throttled disk never holds the event loop;
   // else the store directly, as before. finalUpTo is the last day Google will
@@ -84,10 +95,27 @@ export function createGscIngest({ store, query, listSites, log = console, chunk 
 
   const pause = () => new Promise((r) => setTimeout(r, pauseMs));
 
+  /**
+   * One request, waited out and retried when Google says "too much": a
+   * backfill of every client is thousands of requests, and one quota blip
+   * must not stop a property for six hours.
+   */
+  async function queryWithRetry(siteUrl, body) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await query(siteUrl, body);
+      } catch (e) {
+        if (attempt >= retryDelaysMs.length || !isRetryable(e)) throw e;
+        log.warn(`[gsc] ${siteUrl}: ${e?.message || e}; waiting ${Math.round(retryDelaysMs[attempt] / 1000)} s, then retrying`);
+        await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
+      }
+    }
+  }
+
   async function fetchAll(siteUrl, dims, fromDay, toDayN) {
     const out = [];
     for (let startRow = 0; ; startRow += ROW_LIMIT) {
-      const rows = await query(siteUrl, {
+      const rows = await queryWithRetry(siteUrl, {
         startDate: fromDay,
         endDate: toDayN,
         dimensions: dims,

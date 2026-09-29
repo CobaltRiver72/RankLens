@@ -28,7 +28,8 @@ export type ViewKey =
   | "fleetissues"
   | "linkplan"
   | "activity"
-  | "fleetactivity";
+  | "fleetactivity"
+  | "portfolio";
 
 /** Payload carried when deep-linking from a dashboard card into a table view. */
 export interface NavPayload {
