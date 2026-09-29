@@ -495,7 +495,7 @@ function createStore(db, file, DatabaseSync) {
    * property is simply shorter, untracked, and a second delete finishes it.
    * @returns {Promise<number>} days held before the delete
    */
-  async function deleteSiteInSlices(siteUrl, { daysPerSlice = 2, pauseMs = 10, targetSliceMs = 50 } = {}) {
+  async function deleteSiteInSlices(siteUrl, { daysPerSlice = 2, pauseMs = 10, targetSliceMs = 50, trace = null } = {}) {
     setTracked(siteUrl, false);
     const site = siteId(siteUrl);
     if (site === null) return 0;
@@ -526,6 +526,8 @@ function createStore(db, file, DatabaseSync) {
           throw e;
         }
         const took = performance.now() - t0;
+        // Diagnostics only (the self-test): each slice's days, time and log size.
+        if (trace) trace.push({ from, days: to - from + 1, ms: +took.toFixed(1), walMB: +((fs.statSync(`${file}-wal`, { throwIfNoEntry: false })?.size ?? 0) / 1e6).toFixed(1) });
         from = to + 1;
         if (took > targetSliceMs) n = Math.max(1, Math.floor(n / 2));
         else if (took < targetSliceMs / 4) n = Math.min(120, n * 2);
@@ -597,7 +599,7 @@ function createStore(db, file, DatabaseSync) {
    * @param {{ minBytes?: number, pagesPerSlice?: number, pauseMs?: number }} [o]
    * @returns {Promise<{compacted:boolean, pagesFreed:number}>}
    */
-  async function compactInSlices({ minBytes = 8 * 1024 * 1024, pagesPerSlice = 64, pauseMs = 25, targetSliceMs = 40 } = {}) {
+  async function compactInSlices({ minBytes = 8 * 1024 * 1024, pagesPerSlice = 64, pauseMs = 25, targetSliceMs = 40, trace = null } = {}) {
     const st = freeState();
     if (!sparse(st, minBytes)) return { compacted: false, pagesFreed: 0 };
     if (!st.incremental) return { compacted: compactIfSparse({ minBytes }), pagesFreed: st.free };
@@ -613,6 +615,7 @@ function createStore(db, file, DatabaseSync) {
       const t0 = performance.now();
       db.exec(`PRAGMA incremental_vacuum(${n})`);
       const took = performance.now() - t0;
+      if (trace) trace.push({ kind: "vacuum", pages: n, ms: +took.toFixed(1) });
       const after = prep("PRAGMA freelist_count").get().freelist_count;
       freed += before - after;
       if (after >= before) break; // nothing moved: done, or something holds it
@@ -620,7 +623,11 @@ function createStore(db, file, DatabaseSync) {
       else if (took < targetSliceMs / 4) n = Math.min(4096, n * 2);
       // Write the log back a little at a time, so the final TRUNCATE has
       // almost nothing left to do (one big checkpoint at the end was 0.2 s).
-      if (++slices % 8 === 0) db.exec("PRAGMA wal_checkpoint(PASSIVE)");
+      if (++slices % 8 === 0) {
+        const c0 = performance.now();
+        db.exec("PRAGMA wal_checkpoint(PASSIVE)");
+        if (trace) trace.push({ kind: "checkpoint", ms: +(performance.now() - c0).toFixed(1) });
+      }
       await new Promise((r) => setTimeout(r, pauseMs));
     }
     db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
