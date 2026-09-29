@@ -59,6 +59,32 @@ function companionConfigured(): boolean {
 }
 
 /** Push the full client roster. Called whenever the project list changes (see App.tsx). */
+const PUSHED_KEY = "ranklens:client-registry-pushed";
+const PUSH_REFRESH_MS = 24 * 60 * 60 * 1000;
+function lastPushed(): { sig: string; at: number } | null {
+  try {
+    return JSON.parse(localStorage.getItem(PUSHED_KEY) ?? "null");
+  } catch {
+    return null;
+  }
+}
+function rememberPushed(sig: string): void {
+  try {
+    localStorage.setItem(PUSHED_KEY, JSON.stringify({ sig, at: Date.now() }));
+  } catch {
+    /* no storage: it pushes every load, as before */
+  }
+}
+/** FNV-1a over the string: a change detector, not security. */
+function hashString(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16);
+}
+
 export async function pushClientRegistry(projects: Project[]): Promise<void> {
   if (!companionConfigured()) return;
   try {
@@ -94,7 +120,15 @@ export async function pushClientRegistry(projects: Project[]): Promise<void> {
         },
       });
     }
+    // The same list as last time, pushed within the day: nothing to send. Every
+    // page load used to push it again. A change (a client added, renamed,
+    // deleted, its rules edited) differs, so it still goes out at once; the
+    // daily resend covers a server that lost its copy.
+    const body = JSON.stringify({ clients });
+    const sig = `${body.length}:${hashString(body)}`;
+    if (lastPushed()?.sig === sig && Date.now() - (lastPushed()?.at ?? 0) < PUSH_REFRESH_MS) return;
     await companionPost("/v1/clients/sync", { clients });
+    rememberPushed(sig);
   } catch (e) {
     console.warn("[companionSync] client registry push skipped:", e instanceof Error ? e.message : e);
   }

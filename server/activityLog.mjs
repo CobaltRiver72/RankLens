@@ -99,7 +99,41 @@ export function createActivityLog(dir) {
     return out;
   }
 
-  return { append, read, file };
+  /**
+   * Remove every entry for one project (it was deleted). Rewrites both files,
+   * in the same queue as appends, so an append never lands in a file being
+   * rewritten. @returns {Promise<number>} how many entries were removed
+   */
+  function purgeProject(projectId) {
+    let removed = 0;
+    const run = chain.then(async () => {
+      for (const f of [file, older]) {
+        const text = await fs.readFile(f, "utf8").catch(() => null);
+        if (text === null) continue;
+        const keep = [];
+        for (const line of text.split("\n")) {
+          if (!line) continue;
+          let e;
+          try {
+            e = JSON.parse(line);
+          } catch {
+            keep.push(line);
+            continue;
+          }
+          if (e.projectId === projectId) removed++;
+          else keep.push(line);
+        }
+        const tmp = `${f}.${process.pid}.${Date.now()}.tmp`;
+        await fs.writeFile(tmp, keep.length ? `${keep.join("\n")}\n` : "", "utf8");
+        await fs.rename(tmp, f);
+      }
+      return removed;
+    });
+    chain = run.catch(() => {});
+    return run;
+  }
+
+  return { append, read, purgeProject, file };
 }
 
 /** The cursor that continues after `e`: "<at>:<n>". */

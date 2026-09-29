@@ -3,6 +3,7 @@ import { liveQuery } from "dexie";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, uid, type Project } from "@/lib/db";
 import { vaultSettled } from "@/lib/vault";
+import { purgeServerData, type PurgeReport } from "@/lib/projectPurge";
 import { deleteProjectData } from "@/lib/projects";
 import { isRangeId, resolveRange } from "@/lib/gsc/live";
 
@@ -59,7 +60,8 @@ interface AppStateContextValue {
   setCompareSnapshotId: (id: string | null) => void;
   consumeNavPayload: () => NavPayload | null;
   createProject: (name: string, client?: string) => Promise<string>;
-  removeProject: (id: string) => Promise<void>;
+  /** Deletes the project here, in the vault, and on the server (Search Console history, backlink cache, activity). */
+  removeProject: (id: string) => Promise<PurgeReport | null>;
   focusedPage: string | null;
   openPageKeywords: (page: string) => void;
   /** Persisted per-view UI state (e.g. table preset + search). */
@@ -371,9 +373,14 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   const removeProject = React.useCallback(
     async (id: string) => {
+      // The server's copies first (they need the client id the registry drops
+      // with the project). A failure there throws and nothing is deleted.
+      const all = await db.project.toArray();
+      const target = all.find((p) => p.id === id);
+      const report = target ? await purgeServerData(target, all.filter((p) => p.id !== id)) : null;
       await deleteProjectData(id);
       // Deleting some other project leaves the selection alone.
-      if (projectIdRef.current !== null && projectIdRef.current !== id) return;
+      if (projectIdRef.current !== null && projectIdRef.current !== id) return report;
       // The project is gone, so there is nothing of it left to protect: switch
       // without asking. Asking let "Cancel" leave the app pointed at a client
       // that no longer existed.
@@ -381,6 +388,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       if (remaining.length > 0) {
         remaining.sort((a, b) => b.updatedAt - a.updatedAt);
         switchProject(remaining[0].id, true);
+        return report;
       } else {
         // Nothing left — recreate a fresh empty project so the app is never broken.
         const now = Date.now();
@@ -388,6 +396,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         await db.project.add(project);
         switchProject(project.id, false);
       }
+      return report;
     },
     [switchProject],
   );

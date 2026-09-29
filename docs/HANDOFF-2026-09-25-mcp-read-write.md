@@ -323,3 +323,51 @@ Tests: `test/gsc_hardening_check.mjs` covers:
 - Running the self-test on Hostinger. It writes about 1 GB, paced, and needs Kalraj's OK and a quiet hour.
 - "Track all" and the backfill, which come only after that passes.
 - R2 off-server backups (after LinkMap).
+
+## 15. Loading only what's needed, and deletes that reach the server (2026-09-29)
+
+**The Hostinger self-test** (60 sites plus 2 large, 993 MB, Node 22.18) passed 11 of 12 checks:
+- reads through the worker paused the main thread 17.6 ms at most;
+- the crash, backup (5.0 MB/s) and restore checks all passed.
+
+The failure: deleting a large property held the main thread for **12.7 s**, and compaction slices for 0.4 s. Fixed:
+- `deleteSiteInSlices` deletes day slices that adapt to about 50 ms each; each slice removes its rows and its `fetched` markers in one transaction;
+- compaction slices adapt to about 40 ms.
+
+The API's delete uses the sliced version. Locally, a large delete now pauses the main thread 42 ms at most.
+
+**Network audit.** On load and while idle, the app made:
+- one `/__vault/meta` every 4 s, forever, even in a hidden tab;
+- a whole-vault download (11 MB) whenever anything changed, one Claude record included;
+- a client-list push on every page load.
+
+Every screen otherwise asks only for what it shows (cached for 10 minutes). Fixed:
+- **Table-by-table pulls:**
+  - `/__vault/meta?tables=1` returns a fingerprint per table (sha1 of its bytes, cached per version);
+  - `/__vault/tables` also serves `~tombstones` and, with `hashes=1`, the fingerprints of the exact bytes read;
+  - `vault.ts` `pullChanged` downloads only the changed tables plus the tombstones.
+
+  This is safe because a merge only adds or updates the rows it's given, and deletes only through tombstones. Anything that doesn't line up falls back to the full pull. Covered by `vault_fixes_check` "partial": Claude's patch and a delete from another device both arrive with no whole-vault download.
+- **Polling:** none while the tab is hidden (it checks at once when shown again); every 20 s after 2 minutes idle.
+- **The client-list push:** sent only when the list changed, or daily. It now also waits for the vault to load, so a half-loaded browser can't replace the server's list with a short one.
+
+**Deleting a project now deletes it on the server too.** `src/lib/projectPurge.ts`, before the local delete, removes:
+- the project's Search Console history, unless another project shares the property (`DELETE /api/gsc/data`);
+- its backlink cache (`DELETE /api/companion/v1/clients/:id/data`);
+- its activity entries (`DELETE /__vault/activity?project=&confirm=`).
+
+A failure there throws, and nothing is deleted. The dialog lists what goes and reports what the server removed.
+
+Verified end to end on a local production server, with a throwaway client holding data everywhere:
+- after the delete, every place was empty and the client left the registry;
+- the other 38 clients were unchanged (the one difference was an issue this browser had recorded locally the day before).
+
+Tests:
+- `vault_patch_check` (activity purge);
+- `companion_check` (cache delete, path ids refused);
+- `gsc_hardening_check` (sliced delete).
+
+Deliberately unchanged:
+- Soft states, which are archives by earlier decisions, not deletes: Work Plan "Drop", Issues "Won't fix", Game Plan "Remove", Campaigns "Archive playbook", Link Plan "cancelled".
+- The shared paid-metrics cache (`domainMetricsResult`).
+- The server's dated backups, which age out on their own (7 days).

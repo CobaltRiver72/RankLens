@@ -190,3 +190,24 @@ try {
   }
   console.log("activity log: (at, n) cursor pages through a bulk patch without skipping");
 }
+
+// A deleted project's activity entries are removed; everyone else's stay.
+{
+  const { createActivityLog } = await import("../server/activityLog.mjs");
+  const adir = await fs.mkdtemp(path.join(os.tmpdir(), "activity-purge-"));
+  try {
+    const log = createActivityLog(adir);
+    const res = (pid, ids) => ids.map((id) => ({ table: "issue", key: id, status: "inserted", before: null, after: { id, projectId: pid } }));
+    await log.append("claude", res("gone", ["g1", "g2", "g3"]));
+    await log.append("claude", res("kept", ["k1", "k2"]));
+    await log.append("claude", [{ table: "playbook", key: "pb1", status: "inserted", before: null, after: { id: "pb1" } }]); // belongs to no client
+    assert.equal(await log.purgeProject("gone"), 3, "three entries removed");
+    const left = await log.read({ limit: 100 });
+    assert.deepEqual(left.map((e) => e.key).sort(), ["k1", "k2", "pb1"], "the other client's entries and the shared playbook stay");
+    await log.append("claude", res("kept", ["k3"]));
+    assert.equal((await log.read({ project: "kept" })).filter((e) => e.projectId === "kept").length, 3, "and the log keeps working after a purge");
+  } finally {
+    await fs.rm(adir, { recursive: true, force: true });
+  }
+  console.log("activity log: a deleted project's entries removed, the rest intact");
+}

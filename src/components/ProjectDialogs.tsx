@@ -3,6 +3,7 @@ import { AlertTriangle } from "lucide-react";
 import type { Project } from "@/lib/db";
 import { renameProject } from "@/lib/projects";
 import { useAppState } from "@/store/appState";
+import type { PurgeReport } from "@/lib/projectPurge";
 import {
   Dialog,
   DialogContent,
@@ -90,11 +91,13 @@ export function DeleteProjectDialog({
   const [confirm, setConfirm] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
+  const [done, setDone] = React.useState<{ name: string; report: PurgeReport | null } | null>(null);
 
   React.useEffect(() => {
     if (open) {
       setConfirm("");
       setError("");
+      setDone(null);
     }
   }, [open]);
 
@@ -108,8 +111,10 @@ export function DeleteProjectDialog({
     setBusy(true);
     setError("");
     try {
-      await removeProject(project.id);
-      onOpenChange(false);
+      const name = project.name;
+      const report = await removeProject(project.id);
+      // Say what went from the server too, so "deleted" is something to see, not take on trust.
+      setDone({ name, report });
     } catch (e) {
       // The delete is one transaction, so a failure removed nothing. Say so,
       // instead of leaving the button on "Deleting…" forever.
@@ -128,12 +133,29 @@ export function DeleteProjectDialog({
             <DialogTitle>Delete project</DialogTitle>
           </div>
           <DialogDescription>
-            This permanently deletes <span className="font-medium text-foreground">{project?.name}</span> and{" "}
-            <span className="font-medium text-foreground">all of its data</span> — every snapshot, keyword, page,
-            trend, game-plan item, tag, and note — here and, once it syncs, on every device that shares this
-            workspace. This cannot be undone.
+            This permanently deletes <span className="font-medium text-foreground">{done?.name ?? project?.name}</span> and{" "}
+            <span className="font-medium text-foreground">all of its data</span>:
           </DialogDescription>
         </DialogHeader>
+        <ul className="mt-2 list-disc space-y-0.5 pl-5 text-sm text-muted-foreground">
+          <li>every snapshot, keyword, page, trend, backlink import, issue, work item, link plan, tracked keyword, SERP check, game-plan item, tag and note — here and, once it syncs, on every device that shares this workspace;</li>
+          <li>on the server: its stored Search Console history (unless another project uses the same property), its backlink cache, and Claude&apos;s activity entries for it.</li>
+        </ul>
+        <p className="mt-2 text-xs text-muted-foreground">
+          The server&apos;s dated backups keep a copy for their usual 7 days, then it is gone. This cannot be undone from the app.
+        </p>
+        {done ? (
+          <div className="mt-4 space-y-1 rounded-lg border bg-muted/40 p-3 text-sm">
+            <p className="font-medium">Deleted {done.name}.</p>
+            {done.report && (
+              <ul className="text-xs text-muted-foreground">
+                <li>Search Console history: {done.report.gsc}</li>
+                <li>Backlink cache: {done.report.backlinks}</li>
+                <li>Claude activity: {done.report.activity}</li>
+              </ul>
+            )}
+          </div>
+        ) : (
         <div className="mt-4 space-y-2">
           <label className="text-sm">
             Type <span className="font-mono font-semibold">{project?.name}</span> to confirm:
@@ -147,13 +169,20 @@ export function DeleteProjectDialog({
           />
           {error && <p className="text-sm text-destructive">{error}</p>}
         </div>
+        )}
         <DialogFooter className="mt-6">
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button variant="destructive" disabled={!matches || busy} onClick={doDelete}>
-            {busy ? "Deleting…" : "Delete project"}
-          </Button>
+          {done ? (
+            <Button onClick={() => onOpenChange(false)}>Close</Button>
+          ) : (
+            <>
+              <Button variant="ghost" onClick={() => onOpenChange(false)}>
+                Cancel
+              </Button>
+              <Button variant="destructive" disabled={!matches || busy} onClick={doDelete}>
+                {busy ? "Deleting…" : "Delete project"}
+              </Button>
+            </>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

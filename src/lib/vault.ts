@@ -439,6 +439,35 @@ function writeSeenMtime(m: number): void {
   }
 }
 
+/**
+ * The per-table fingerprints of the version this browser holds, so a new
+ * version can be pulled table by table: only the tables whose fingerprint
+ * changed, plus the tombstones (pullChanged). Without them every change —
+ * Claude adding one issue — re-downloaded the whole database, 11 MB, in every
+ * open tab. localStorage for the same reason as MTIME_KEY.
+ */
+const HASHES_KEY = "ranklens:vault-table-hashes";
+interface BaseHashes {
+  mtime: number;
+  hashes: Record<string, string>;
+}
+function readBaseHashes(): BaseHashes | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(HASHES_KEY) ?? "null") as BaseHashes | null;
+    return v && typeof v.mtime === "number" && isRecord(v.hashes) ? v : null;
+  } catch {
+    return null;
+  }
+}
+function writeBaseHashes(b: BaseHashes | null): void {
+  try {
+    if (b) localStorage.setItem(HASHES_KEY, JSON.stringify(b));
+    else localStorage.removeItem(HASHES_KEY);
+  } catch {
+    /* private mode — every change is then a full pull, which still works */
+  }
+}
+
 /** Does this browser already hold rows? Cheap: one count on one table. */
 async function hasLocalRows(): Promise<boolean> {
   try {
@@ -541,6 +570,14 @@ interface MetaResp {
   ok?: boolean;
   exists?: boolean;
   mtimeMs?: number | null;
+  /** With ?tables=1: a fingerprint per table for version mtimeMs (server/vaultPatch.mjs tableHashes). */
+  tableHashes?: Record<string, string>;
+}
+interface TablesResp {
+  ok?: boolean;
+  mtimeMs?: number;
+  tableHashes?: Record<string, string>;
+  tables?: Record<string, unknown>;
 }
 interface SnapResp {
   ok?: boolean;
@@ -797,9 +834,111 @@ async function pullAndMerge(): Promise<void> {
   if (snapMtime !== undefined) {
     lastMtime = snapMtime;
     writeSeenMtime(snapMtime); // so the next load can skip this entirely
+    await recordBaseHashes(snapMtime);
   }
   pullFailures = 0;
   nextPullAt = 0;
+}
+
+/** Fetch and keep the fingerprints of version `mtime`, if it is still the server's. Never throws. */
+async function recordBaseHashes(mtime: number): Promise<void> {
+  try {
+    const m = await api<MetaResp>(`${BASE}/meta?tables=1`, {}, T_META);
+    if (m.tableHashes && typeof m.mtimeMs === "number" && Math.abs(m.mtimeMs - mtime) <= 1) writeBaseHashes({ mtime: m.mtimeMs, hashes: m.tableHashes });
+    else writeBaseHashes(null); // moved on already: the next change is a full pull
+  } catch {
+    writeBaseHashes(null);
+  }
+}
+
+/** After this browser's own save: record the new version's fingerprints once saving has gone quiet. */
+let baseRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleBaseRefresh(mtime: number): void {
+  writeBaseHashes(null); // the old fingerprints describe the version before this save
+  if (baseRefreshTimer) clearTimeout(baseRefreshTimer);
+  baseRefreshTimer = setTimeout(() => {
+    baseRefreshTimer = null;
+    if (Math.abs(lastMtime - mtime) <= 1) void recordBaseHashes(mtime);
+  }, BASE_REFRESH_MS);
+}
+const BASE_REFRESH_MS = 5000;
+
+/**
+ * Bring this browser up to the server's version by downloading only the
+ * tables that changed since the version it holds, plus every tombstone.
+ *
+ * Safe because a merge only ever adds or updates the rows it is given and
+ * deletes only through tombstones: a table left out is a table left as it is,
+ * exactly as a full snapshot would leave an unchanged one. Anything that does
+ * not line up — no fingerprints for the version held, a table gone, more
+ * changed tables than one request carries, a write landing between the two
+ * reads, a table this build does not know, an older server — returns false,
+ * and the caller does the full pull it always did.
+ * @returns true when this browser is now at the server's version
+ */
+async function pullChanged(): Promise<boolean> {
+  const base = readBaseHashes();
+  if (!base || Math.abs(base.mtime - lastMtime) > 1) return false;
+  let m: MetaResp;
+  try {
+    m = await api<MetaResp>(`${BASE}/meta?tables=1`, {}, T_META);
+  } catch (e) {
+    if (isAuthError(e)) throw e;
+    return false;
+  }
+  const now = m.tableHashes;
+  if (!now || typeof m.mtimeMs !== "number") return false;
+  if (Object.keys(base.hashes).some((k) => !(k in now))) return false;
+  const changed = Object.keys(now).filter((k) => base.hashes[k] !== now[k]);
+  if (changed.length === 0) {
+    // A new version with the same content (a save that changed nothing).
+    lastMtime = m.mtimeMs;
+    writeSeenMtime(m.mtimeMs);
+    writeBaseHashes({ mtime: m.mtimeMs, hashes: now });
+    return true;
+  }
+  const names = [...new Set([...changed, TOMBSTONES])];
+  const known = knownTableNames();
+  if (names.length > 32 || names.some((k) => k !== TOMBSTONES && !known.has(k))) return false;
+  setStatus("loading");
+  let r: TablesResp;
+  try {
+    r = await api<TablesResp>(`${BASE}/tables?names=${encodeURIComponent(names.join(","))}&hashes=1`, {}, T_PULL);
+  } catch (e) {
+    if (isAuthError(e)) throw e;
+    return false;
+  }
+  const got = r.tableHashes;
+  if (!r.ok || !isRecord(r.tables) || !got || typeof r.mtimeMs !== "number") return false;
+  // Something else changed between the two reads: its rows are not in hand.
+  if (Object.keys(got).some((k) => !names.includes(k) && got[k] !== base.hashes[k])) return false;
+  if (Object.keys(base.hashes).some((k) => !(k in got))) return false;
+  try {
+    await mergeSnapshot(r.tables, r.mtimeMs);
+  } catch (e) {
+    if (!(e instanceof StaleSnapshot)) throw e;
+    lastMtime = Math.max(lastMtime, e.base);
+    pullFailures = 0;
+    nextPullAt = 0;
+    return true;
+  }
+  lastMtime = r.mtimeMs;
+  writeSeenMtime(r.mtimeMs);
+  writeBaseHashes({ mtime: r.mtimeMs, hashes: got });
+  pullFailures = 0;
+  nextPullAt = 0;
+  partialPulls++;
+  return true;
+}
+/** How many pulls came table by table (tests and diagnostics). */
+let partialPulls = 0;
+export function vaultPullStats(): { partialPulls: number } {
+  return { partialPulls };
+}
+
+/** A pull: table by table when possible, else the whole snapshot. */
+async function pullLatest(): Promise<void> {
+  if (!(await pullChanged())) await pullAndMerge();
 }
 
 /**
@@ -1165,13 +1304,14 @@ async function doSave(force = false): Promise<boolean> {
         // Another writer landed since our base. Merge theirs under our pending
         // changes and try again on the new base — the whole of multi-device
         // conflict resolution, and it cannot touch an unsaved row.
-        await pullAndMerge();
+        await pullLatest();
         if (outdated) return false;
         continue;
       }
       if (out > 0) {
         lastMtime = out;
         writeSeenMtime(out);
+        scheduleBaseRefresh(out);
       }
       allowShrinkOnce = false;
       seedPending = false;
@@ -1334,7 +1474,7 @@ function pullNow(): Promise<void> {
   const p = exclusive(async () => {
     queuedPull = null;
     try {
-      await pullAndMerge();
+      await pullLatest();
       refreshStatus();
     } catch (e) {
       pullFailures += 1;
@@ -1378,6 +1518,27 @@ export async function restoreBackup(name: string): Promise<void> {
 }
 
 // --- poll -----------------------------------------------------------------------
+
+/**
+ * Asking /meta every 4 s is only worth it while someone is looking. A hidden
+ * tab asks nothing (it asks at once when shown again), and one nobody has
+ * touched for IDLE_AFTER_MS asks every IDLE_POLL_EVERY-th tick (every 20 s).
+ * Saves are not affected: they go out when there is something to save.
+ */
+const IDLE_AFTER_MS = 2 * 60 * 1000;
+const IDLE_POLL_EVERY = 5;
+let lastActivityAt = Date.now();
+let idleTick = 0;
+function tabHidden(): boolean {
+  return typeof document !== "undefined" && document.visibilityState === "hidden";
+}
+
+/** One scheduled tick: skipped while hidden, thinned out while idle. */
+function pollTick(): void {
+  if (tabHidden()) return;
+  if (Date.now() - lastActivityAt > IDLE_AFTER_MS && idleTick++ % IDLE_POLL_EVERY !== 0) return;
+  void poll();
+}
 
 async function poll(): Promise<void> {
   if (!enabled || !ready || syncSuspended() || inFlight > 0) return;
@@ -1470,9 +1631,21 @@ function watchVisibility(): void {
       if (enabled && ready) void countPending().then((n) => n > 0 && saveNow());
     } else {
       wake?.();
-      if (signedOut) void poll();
+      // Back in view: catch up now rather than at the next tick.
+      lastActivityAt = Date.now();
+      idleTick = 0;
+      void poll();
     }
   });
+  for (const ev of ["pointerdown", "keydown", "wheel"] as const) {
+    document.addEventListener(
+      ev,
+      () => {
+        lastActivityAt = Date.now();
+      },
+      { passive: true, capture: true },
+    );
+  }
 }
 
 /**
@@ -1540,7 +1713,7 @@ export async function initVault(): Promise<void> {
   }
   signedOut = false;
   enabled = true;
-  setInterval(() => void poll(), POLL_MS);
+  setInterval(pollTick, POLL_MS);
 
   // 2. The first sync step. Until it succeeds nothing is pushed — local writes
   //    still work and are logged, they just wait.
@@ -1567,7 +1740,7 @@ export async function initVault(): Promise<void> {
           // matching mtime with an EMPTY database means cleared site data.
           lastMtime = meta.mtimeMs;
         } else {
-          await exclusive(() => pullAndMerge());
+          await exclusive(() => pullLatest());
         }
         break;
       } catch (e) {

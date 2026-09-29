@@ -384,8 +384,13 @@ console.log("X11 — client ids are unique and fit the companion's limit");
   assert(ids["p-a"] === "acme-plumbing-sample" && ids["p-b"] === "acme-plumbing-sample-2", `same-named clients get different ids (${ids["p-a"]}, ${ids["p-b"]})`);
   assert(Object.values(ids).every((id) => RE.test(id)), "every id passes the companion's CLIENT_ID_RE");
   // An already-stored duplicate is repaired, the older project keeping it.
+  // The same list again within the day is not pushed a second time.
+  pushed.length = 0;
+  await pushClientRegistry(await db.project.toArray());
+  assert(pushed.length === 0, "an unchanged client list is not pushed again");
   await db.project.update("p-b", { apiClientId: "acme-plumbing-sample" });
   await db.project.update("p-c", { apiClientId: "x".repeat(70) });
+  localStorage.removeItem("ranklens:client-registry-pushed"); // this check is about the ids, not how often it pushes
   pushed.length = 0;
   await pushClientRegistry(await db.project.toArray());
   const again = Object.fromEntries(pushed[0].map((x) => [x.projectId, x.clientId]));

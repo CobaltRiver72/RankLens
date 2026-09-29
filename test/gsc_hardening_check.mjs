@@ -136,6 +136,36 @@ fill(store, BIG, { days: 250, kw: 1200, pages: 8 }); // 300,000 day-rows per tab
   console.log("compaction: incremental, in slices, other data intact");
 }
 
+// 3a. A large property deleted in slices: gone completely, the rest intact, the main thread free.
+{
+  const f3 = path.join(dir, "slicedel.sqlite");
+  const { store: s3 } = await openGscStore(f3);
+  fill(s3, "https://keep3.example/", { days: 30, kw: 40 });
+  fill(s3, "https://huge.example/", { days: 250, kw: 1200, pages: 8 });
+  s3.setTracked("https://huge.example/", true);
+  let last = performance.now();
+  let maxGap = 0;
+  const tick = setInterval(() => {
+    const now = performance.now();
+    maxGap = Math.max(maxGap, now - last);
+    last = now;
+  }, 1);
+  const days = await s3.deleteSiteInSlices("https://huge.example/", { targetSliceMs: 15, pauseMs: 2 });
+  clearInterval(tick);
+  assert.equal(days, 250, "it reports the days it held");
+  assert.equal(s3.coverage("https://huge.example/").daysFetched, 0, "nothing of it is left");
+  assert.ok(!s3.storedSites().includes("https://huge.example/") && !s3.trackedSites().includes("https://huge.example/"), "and it is neither stored nor tracked");
+  assert.equal(s3.queries("https://keep3.example/", "2026-01-01", "2026-12-31", { limit: 10 }).total, 40, "the other property is intact");
+  const raw = new DatabaseSync(f3, { readOnly: true });
+  for (const t of ["d_total", "d_query", "d_page", "d_qp", "d_device", "d_country", "fetched"]) {
+    assert.equal(raw.prepare(`SELECT count(*) n FROM ${t} WHERE site NOT IN (SELECT id FROM site)`).get().n, 0, `no orphan rows left in ${t}`);
+  }
+  raw.close();
+  assert.ok(maxGap < 150, `the main thread was never held long (${maxGap.toFixed(0)} ms at most)`);
+  s3.close();
+  console.log(`delete in slices: 250 days gone, main thread paused ${maxGap.toFixed(0)} ms at most`);
+}
+
 // 3b. A delete of well under a quarter of the store still gives its space back
 //     (the full run found this: the old 25% bar was for VACUUM, not for this).
 {

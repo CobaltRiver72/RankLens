@@ -7,6 +7,7 @@ import { useDetail } from "@/store/detail";
 import { silentlyRefreshGsc, sweepAllProjectsOncePerDay } from "@/lib/gsc/silentRefresh";
 import { isRangeId, liveStatus, rangeId, resolveRange, syncClient, useLiveGsc } from "@/lib/gsc/live";
 import { pushClientRegistry } from "@/lib/backlinks/companionSync";
+import { vaultSettled } from "@/lib/vault";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { NewProjectDialog } from "@/components/NewProjectDialog";
@@ -181,7 +182,18 @@ export default function App() {
     )
     .join("|");
   React.useEffect(() => {
-    if (allProjects) void pushClientRegistry(allProjects);
+    if (!allProjects) return;
+    let live = true;
+    // Only once this browser holds the workspace. Before the vault's first pull
+    // the project list can be short (a fresh browser has none, or a default),
+    // and the server's registry is REPLACED by what is pushed: every other
+    // client would briefly vanish for the MCP and the server's store.
+    void vaultSettled(60_000).then((v) => {
+      if (live && (v === "hydrated" || v === "seeded" || v === "off")) void pushClientRegistry(allProjects);
+    });
+    return () => {
+      live = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectFingerprint]);
 

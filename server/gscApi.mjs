@@ -259,7 +259,8 @@ export function createGscApi({ store, reader, selfTest, unavailableReason, inges
         }
         // Several clients can share one property; deleting it removes their history too.
         const sharing = clients.filter((c) => c.gscProperty === site && c.clientId !== client.clientId).map((c) => c.name);
-        const days = store.deleteSite(site);
+        // In slices, so a large property's delete never stalls every other request.
+        const days = await store.deleteSiteInSlices(site);
         // The delete is done either way. Giving the space back is housekeeping:
         // it runs after the answer, a slice at a time (audit item 13), and a
         // failure there must not report a delete that happened as an error.

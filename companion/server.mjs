@@ -1037,6 +1037,17 @@ async function handle(req, res) {
     return send(res, 200, { saved: clients.length, skipped: raw.length - clients.length });
   }
 
+  // DELETE /v1/clients/:clientId/data — a project was deleted: remove what
+  // this server keeps for it by client id (its backlink cache). Explicit, per
+  // client, never inferred from a pushed list: a browser still loading can push
+  // a short list, and that must never delete another client's cache.
+  const purge = method === "DELETE" && /^\/v1\/clients\/([^/]+)\/data$/.exec(path);
+  if (purge) {
+    const clientId = decodeURIComponent(purge[1]);
+    if (!CLIENT_ID_RE.test(clientId)) return send(res, 400, { error: "bad client id" });
+    return send(res, 200, { clientId, backlinksDeleted: registry.deleteBacklinks(clientId) });
+  }
+
   // GET /v1/clients
   if (method === "GET" && path === "/v1/clients") {
     const { clients, pushedAt } = registry.getClientsRaw();

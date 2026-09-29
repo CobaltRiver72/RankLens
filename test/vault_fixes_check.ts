@@ -106,6 +106,7 @@ const FAST: [string, string][] = [
   ["const RETRY_BASE_MS = 5000;", "const RETRY_BASE_MS = 200;"],
   ["const PROBE_BASE_MS = 2000;", "const PROBE_BASE_MS = 100;"],
   ["const PROBE_MAX_MS = 60 * 1000;", "const PROBE_MAX_MS = 1000;"],
+  ["const BASE_REFRESH_MS = 5000;", "const BASE_REFRESH_MS = 50;"],
 ];
 
 function copyWithDb(file: string, dbUrl: string, tag: string, extra = ""): string {
@@ -903,6 +904,62 @@ async function mcpPatchMeetsUnsavedEdit(): Promise<void> {
   closeTab(a);
 }
 
+async function partialPulls(): Promise<void> {
+  console.log("\nPartial pulls — a change downloads only the tables that changed, plus the tombstones");
+  const v = await realVault("partial-vault");
+  const a = await openTab(new Device("A"), { onFetch: v.bridge });
+  await a.db.open();
+  const W = (id: string, title: string): Row => ({ id, projectId: "P", area: "onpage", kind: "title-meta", title, subjectKind: "page", status: "planned", priority: "medium", plannedFor: "2026-10", createdAt: 1, updatedAt: 1 });
+  await a.db.project.bulkPut([P("P", "Client")]);
+  await a.db.workItem.bulkPut([W("w1", "One"), W("w2", "Two"), W("w3", "Three")]);
+  // The bulk of a real vault: rows that never change here and must never be downloaded again.
+  await a.db.queryRow.bulkPut(Array.from({ length: 400 }, (_, i) => ({ id: `q${i}`, snapshotId: "s", projectId: "P", query: `kw ${i}`, clicks: 1, impressions: 1, ctr: 1, position: 1, branded: false, intent: "unknown" })));
+  await a.vault.initVault();
+  await settle(a);
+  await sleep(300); // the fingerprints of the seeded version are recorded after saving goes quiet
+  check(v.onDisk().workItem?.length === 3, "the browser seeded the real vault");
+
+  // Claude adds an issue (the MCP's record-level patch).
+  v.log.length = 0;
+  const r = await v.bridge("/__vault/patch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Vault-Base-Mtime": String(v.mtime()) },
+    body: JSON.stringify({ ops: [{ op: "insert", table: "issue", keyPath: "id", row: { id: "iss|P|a", projectId: "P", title: "Found by Claude", category: "on-page", severity: "high", sourceTool: "manual", status: "open", firstSeen: "2026-09-29", linkedWorkItemIds: [], createdAt: 3, updatedAt: 3 } }] }),
+  });
+  check(r.status === 200, "Claude's patch landed");
+  await settle(a);
+  check((await a.db.issue.get("iss|P|a"))?.title === "Found by Claude", "the open tab has Claude's issue");
+  check(v.log.some((l) => l.startsWith("GET tables")) && !v.log.some((l) => l.startsWith("GET snapshot")), `it came table by table, not as the whole vault (${v.log.join(", ")})`);
+  check(a.vault.vaultPullStats().partialPulls >= 1, "counted as a partial pull");
+  check((await a.db.queryRow.count()) === 400, "every unchanged row is still there");
+
+  // A delete made on another device travels as a tombstone, table by table too.
+  const b = await openTab(new Device("B"), { onFetch: v.bridge });
+  await b.db.open();
+  await b.vault.initVault();
+  await settle(a, b);
+  check((await b.db.workItem.count()) === 3, "a second device pulled everything (it had no fingerprints yet: a full pull)");
+  await sleep(300);
+  v.log.length = 0;
+  await b.db.workItem.delete("w2");
+  await settle(a, b);
+  await sleep(600);
+  check((await a.db.workItem.get("w2")) === undefined, "the delete made on device B reached device A");
+  check((await a.db.workItem.count()) === 2 && (await a.db.issue.count()) === 1, "and nothing else was lost");
+  check(!v.log.some((l) => l.startsWith("GET snapshot")), `still no whole-vault download (${v.log.join(", ")})`);
+
+  // Fingerprints missing (cleared storage, an older server): the full pull, as before.
+  a.device.localStorage.removeItem("ranklens:vault-table-hashes");
+  v.log.length = 0;
+  await b.db.workItem.update("w1", { title: "Renamed on B", updatedAt: 5 });
+  await settle(a, b);
+  await sleep(600);
+  check((await a.db.workItem.get("w1"))?.title === "Renamed on B", "without fingerprints the change still arrives");
+  check(v.log.some((l) => l.startsWith("GET snapshot")), "by the full pull it always used");
+  closeTab(a);
+  closeTab(b);
+}
+
 async function main(): Promise<void> {
   const only = process.argv[2];
   const all: [string, () => Promise<void>][] = [
@@ -928,6 +985,7 @@ async function main(): Promise<void> {
     ["v13", v13Verdicts],
     ["wire", realServerWire],
     ["mcp", mcpPatchMeetsUnsavedEdit],
+    ["partial", partialPulls],
   ];
   for (const [key, fn] of all) {
     if (only && key !== only) continue;

@@ -37,6 +37,8 @@
  * whichever row happened to share that value, dropping it — a delete by
  * another name. A patch naming any other keyPath is refused.
  */
+import { createHash } from "node:crypto";
+
 export const PRIMARY_KEY = new Map([
   ["project", "id"],
   ["workItem", "id"],
@@ -164,10 +166,11 @@ export function tableSpans(b) {
  * @param {number} mtimeMs
  * @returns {Buffer|null} null when the file is not a readable vault
  */
-export function tablesBody(buf, names, mtimeMs) {
+export function tablesBody(buf, names, mtimeMs, extra = null) {
   const t = buf.length ? tableSpans(buf) : { spans: new Map(), close: 0 };
   if (!t) return null;
-  const parts = [Buffer.from(`{"ok":true,"mtimeMs":${mtimeMs},"tables":{`, "utf8")];
+  const head = extra ? `{"ok":true,"mtimeMs":${mtimeMs},${JSON.stringify(extra).slice(1, -1)},"tables":{` : `{"ok":true,"mtimeMs":${mtimeMs},"tables":{`;
+  const parts = [Buffer.from(head, "utf8")];
   names.forEach((name, idx) => {
     const s = t.spans.get(name);
     parts.push(Buffer.from(`${idx ? "," : ""}${JSON.stringify(name)}:`, "utf8"));
@@ -175,6 +178,22 @@ export function tablesBody(buf, names, mtimeMs) {
   });
   parts.push(Buffer.from("}}", "utf8"));
   return Buffer.concat(parts);
+}
+
+/**
+ * A fingerprint of every top-level value in the file (each table, and the
+ * tombstones), from its bytes, without parsing anything. Two versions of the
+ * vault whose fingerprints agree for a table hold exactly the same bytes for
+ * it, so a browser that already has one need not download it again.
+ * @param {Buffer} buf
+ * @returns {Record<string, string> | null}
+ */
+export function tableHashes(buf) {
+  const t = buf.length ? tableSpans(buf) : { spans: new Map(), close: 0 };
+  if (!t) return null;
+  const out = {};
+  for (const [name, s] of t.spans) out[name] = createHash("sha1").update(buf.subarray(s.start, s.end)).digest("base64url").slice(0, 20);
+  return out;
 }
 
 /** Parse one table out of the file. [] when absent. */

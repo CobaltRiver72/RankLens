@@ -485,6 +485,50 @@ function createStore(db, file, DatabaseSync) {
   }
 
   /**
+   * deleteSite, a slice of days at a time with the event loop free between
+   * slices. On Hostinger's disk a large property's delete in one statement
+   * held the process for 12.7 s (the self-test, 2026-09-29).
+   *
+   * Each slice deletes its days' rows from every table AND their `fetched`
+   * markers in one transaction, so the store never holds data for a day it
+   * says was not fetched (or the reverse). Stopped part-way — a restart — the
+   * property is simply shorter, untracked, and a second delete finishes it.
+   * @returns {Promise<number>} days held before the delete
+   */
+  async function deleteSiteInSlices(siteUrl, { daysPerSlice = 7, pauseMs = 10, targetSliceMs = 50 } = {}) {
+    setTracked(siteUrl, false);
+    const site = siteId(siteUrl);
+    if (site === null) return 0;
+    const days = prep("SELECT COUNT(*) n FROM fetched WHERE site = ?").get(site).n;
+    const span = prep("SELECT MIN(day) a, MAX(day) b FROM (SELECT day FROM fetched WHERE site = ? UNION ALL SELECT day FROM d_total WHERE site = ? UNION ALL SELECT day FROM d_query WHERE site = ?)").get(site, site, site);
+    if (span?.a != null) {
+      // The slice adapts to the disk: halved after a slow one, doubled after a quick one.
+      let n = Math.max(1, Math.floor(daysPerSlice));
+      for (let from = span.a; from <= span.b; ) {
+        const to = Math.min(span.b, from + n - 1);
+        const t0 = performance.now();
+        db.exec("BEGIN");
+        try {
+          for (const spec of Object.values(TABLES)) prep(`DELETE FROM ${spec.table} WHERE site = ? AND day BETWEEN ? AND ?`).run(site, from, to);
+          prep("DELETE FROM fetched WHERE site = ? AND day BETWEEN ? AND ?").run(site, from, to);
+          db.exec("COMMIT");
+        } catch (e) {
+          db.exec("ROLLBACK");
+          throw e;
+        }
+        const took = performance.now() - t0;
+        from = to + 1;
+        if (took > targetSliceMs) n = Math.max(1, Math.floor(n / 2));
+        else if (took < targetSliceMs / 4) n = Math.min(120, n * 2);
+        await new Promise((r) => setTimeout(r, pauseMs));
+      }
+    }
+    // Anything outside the day span (none in practice), then the property itself.
+    deleteSite(siteUrl);
+    return days;
+  }
+
+  /**
    * `auto_vacuum = INCREMENTAL`: freed pages can be handed back to the disk a
    * slice at a time (`PRAGMA incremental_vacuum(N)`) instead of rewriting the
    * whole file with VACUUM, which held the process for about a second per few
@@ -544,18 +588,26 @@ function createStore(db, file, DatabaseSync) {
    * @param {{ minBytes?: number, pagesPerSlice?: number, pauseMs?: number }} [o]
    * @returns {Promise<{compacted:boolean, pagesFreed:number}>}
    */
-  async function compactInSlices({ minBytes = 8 * 1024 * 1024, pagesPerSlice = 1024, pauseMs = 25 } = {}) {
+  async function compactInSlices({ minBytes = 8 * 1024 * 1024, pagesPerSlice = 256, pauseMs = 25, targetSliceMs = 40 } = {}) {
     const st = freeState();
     if (!sparse(st, minBytes)) return { compacted: false, pagesFreed: 0 };
     if (!st.incremental) return { compacted: compactIfSparse({ minBytes }), pagesFreed: st.free };
     let freed = 0;
+    // The slice adapts to the disk: halved when one took longer than
+    // targetSliceMs, grown when it was quick. A fixed 1,024 pages paused
+    // Hostinger's slower disk for 0.4 s a slice.
+    let n = Math.max(1, Math.floor(pagesPerSlice));
     for (;;) {
       const before = prep("PRAGMA freelist_count").get().freelist_count;
       if (before === 0) break;
-      db.exec(`PRAGMA incremental_vacuum(${Math.max(1, Math.floor(pagesPerSlice))})`);
+      const t0 = performance.now();
+      db.exec(`PRAGMA incremental_vacuum(${n})`);
+      const took = performance.now() - t0;
       const after = prep("PRAGMA freelist_count").get().freelist_count;
       freed += before - after;
       if (after >= before) break; // nothing moved: done, or something holds it
+      if (took > targetSliceMs) n = Math.max(16, Math.floor(n / 2));
+      else if (took < targetSliceMs / 4) n = Math.min(4096, n * 2);
       await new Promise((r) => setTimeout(r, pauseMs));
     }
     db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
@@ -619,6 +671,7 @@ function createStore(db, file, DatabaseSync) {
     trackedSites,
     setTracked,
     deleteSite,
+    deleteSiteInSlices,
     storedSites,
     compactIfSparse,
     compactInSlices,

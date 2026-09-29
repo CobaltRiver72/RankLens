@@ -428,6 +428,28 @@ async function main() {
     }
   }
 
+  console.log("clients: a deleted project's backlink cache is removed, and only that one");
+  {
+    await callCompanion("POST", "/v1/clients/sync", {
+      clients: [
+        { clientId: "gone-co", projectId: "pg", name: "Gone Co" },
+        { clientId: "kept-co", projectId: "pk", name: "Kept Co" },
+      ],
+    });
+    for (const clientId of ["gone-co", "kept-co"]) {
+      const r = await callCompanion("POST", "/v1/backlinks/sync", { clientId, rows: [{ sourceUrl: "https://a.example/x", targetUrl: "https://t.example/" }] });
+      assert(r.status === 200, `${clientId}: cache written (${r.status})`);
+    }
+    const del = await callCompanion("DELETE", "/v1/clients/gone-co/data");
+    assert(del.status === 200 && del.body.backlinksDeleted === true, `the cache was deleted (${JSON.stringify(del.body)})`);
+    const again = await callCompanion("DELETE", "/v1/clients/gone-co/data");
+    assert(again.status === 200 && again.body.backlinksDeleted === false, "a second delete finds nothing, and is not an error");
+    const kept = await callCompanion("GET", "/v1/backlinks?client=kept-co");
+    assert(kept.status === 200, `the other client's cache is untouched (${kept.status})`);
+    const bad = await callCompanion("DELETE", "/v1/clients/..%2F..%2Fetc/data");
+    assert(bad.status === 400, `a path-like client id is refused (${bad.status})`);
+  }
+
   console.log("jobs: DELETE stops a running paid sweep; nothing more is spent");
   {
     process.env.AHREFS_API_KEY = "AHREFS-SECRET";

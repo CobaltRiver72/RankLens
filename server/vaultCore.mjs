@@ -36,7 +36,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
-import { applyPatch, isTableName, tablesBody, validateOps } from "./vaultPatch.mjs";
+import { applyPatch, isTableName, tableHashes, tablesBody, validateOps } from "./vaultPatch.mjs";
 import { actorOf, createActivityLog, cursorOf } from "./activityLog.mjs";
 
 const gzip = promisify(zlib.gzip);
@@ -763,6 +763,16 @@ export function createVaultRoutes(opts) {
       }
       const body = { ok: true, exists: m !== null, mtimeMs: m };
       if (url.includes("counts=1")) body.counts = await liveCounts();
+      // Per-table fingerprints, so a browser that sees a new version downloads
+      // only the tables that changed (vault.ts pullChanged). Computed once per
+      // version and cached. mtimeMs is then the version they describe.
+      if (url.includes("tables=1") && m !== null) {
+        const h = await hashesNow();
+        if (h) {
+          body.mtimeMs = h.mtimeMs;
+          body.tableHashes = h.hashes;
+        }
+      }
       return sendJson(res, 200, body);
     }
 
@@ -843,6 +853,15 @@ export function createVaultRoutes(opts) {
 
     if (method === "POST" && url.startsWith("/__vault/patch")) {
       return patchRows(req, res);
+    }
+
+    // A deleted project's activity entries. confirm must repeat the project id.
+    if (method === "DELETE" && url.startsWith("/__vault/activity")) {
+      if (isReadOnly()) return sendJson(res, 503, { ok: false, code: "readonly" });
+      const q = new URLSearchParams(url.includes("?") ? url.slice(url.indexOf("?") + 1) : "");
+      const project = q.get("project");
+      if (!project || q.get("confirm") !== project) return sendJson(res, 400, { ok: false, code: "confirm-required" });
+      return sendJson(res, 200, { ok: true, project, removed: await activity.purgeProject(project) });
     }
 
     if (method === "GET" && url.startsWith("/__vault/activity")) {
@@ -1047,10 +1066,33 @@ export function createVaultRoutes(opts) {
    * whole database. Read from one open handle, so the mtime is the mtime of
    * these exact bytes, as for /snapshot.
    */
+  /** The live file's per-table fingerprints, cached for the version they were read from. */
+  let hashCache = null; // { mtimeMs, hashes }
+  async function hashesNow() {
+    let fh;
+    try {
+      fh = await fs.open(file, "r");
+    } catch {
+      return null;
+    }
+    try {
+      const st = await fh.stat();
+      if (hashCache && hashCache.mtimeMs === st.mtimeMs) return hashCache;
+      const hashes = tableHashes(await fh.readFile());
+      if (!hashes) return null;
+      hashCache = { mtimeMs: st.mtimeMs, hashes };
+      return hashCache;
+    } finally {
+      await fh.close().catch(() => {});
+    }
+  }
+
   async function readTables(req, res, url) {
     const q = new URLSearchParams(url.includes("?") ? url.slice(url.indexOf("?") + 1) : "");
     const names = [...new Set((q.get("names") || "").split(",").map((s) => s.trim()).filter(Boolean))];
-    if (!names.length || names.length > 32 || !names.every(isTableName)) {
+    // "~tombstones" too: a browser pulling only changed tables takes every
+    // tombstone with them, the way a full snapshot carries them.
+    if (!names.length || names.length > 32 || !names.every((n) => isTableName(n) || n === "~tombstones")) {
       return sendJson(res, 400, { ok: false, code: "bad-names", error: "names must be 1–32 comma-separated table names" });
     }
     let fh;
@@ -1061,7 +1103,18 @@ export function createVaultRoutes(opts) {
     }
     try {
       const st = await fh.stat();
-      const body = tablesBody(await fh.readFile(), names, st.mtimeMs);
+      const buf = await fh.readFile();
+      // With ?hashes=1, the fingerprints of these exact bytes: the caller can
+      // check nothing else changed between its meta read and this one.
+      let extra = null;
+      if (q.get("hashes") === "1") {
+        if (!hashCache || hashCache.mtimeMs !== st.mtimeMs) {
+          const hashes = tableHashes(buf);
+          if (hashes) hashCache = { mtimeMs: st.mtimeMs, hashes };
+        }
+        if (hashCache?.mtimeMs === st.mtimeMs) extra = { tableHashes: hashCache.hashes };
+      }
+      const body = tablesBody(buf, names, st.mtimeMs, extra);
       if (!body) return sendJson(res, 500, { ok: false, code: "vault-unreadable" });
       res.statusCode = 200;
       res.setHeader("Content-Type", "application/json");

@@ -77,6 +77,17 @@ export function saveBacklinks(clientId, rows) {
   writeJsonAtomic(backlinksPath(clientId), { clientId, rows, pushedAt: Date.now() });
 }
 
+/** Remove one client's backlink cache (its project was deleted). @returns {boolean} whether there was one */
+export function deleteBacklinks(clientId) {
+  try {
+    fs.unlinkSync(backlinksPath(clientId));
+    return true;
+  } catch (e) {
+    if (e?.code === "ENOENT") return false;
+    throw e;
+  }
+}
+
 /** @returns {{clientId:string, rows:object[], pushedAt:number}|null} */
 export function getBacklinksRaw(clientId) {
   return readJson(backlinksPath(clientId), null);
