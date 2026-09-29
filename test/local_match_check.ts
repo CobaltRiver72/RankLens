@@ -118,11 +118,63 @@ console.log("a multi-word gazetteer place, with an explicit trailing state, is t
   assert(m?.name === "West Palm Beach" && m?.region === "FL", `got ${JSON.stringify(m)}`);
 }
 
-console.log("two places in one query are both found, and don't overlap each other's words");
+console.log("one place per query unless two are both state-qualified (real production bug: a spurious second place stealing demand)");
 {
-  const m = matchPlace("estero ceramic coating and naples ceramic coating", opts);
-  assert(m.length === 2, `expected 2 places, got ${m.length}: ${JSON.stringify(m)}`);
-  assert(m[0]?.name === "Estero" && m[1]?.name === "Naples", `expected [Estero, Naples] in order, got ${JSON.stringify(m.map((x) => x.name))}`);
+  // With no explicit state anywhere, at most ONE place — not every
+  // non-overlapping match. (Real bug this pins: "paint protection film
+  // naples, fl" must be ONLY Naples, never also a second, unrelated place
+  // from "protection" — see the commonWords guard test below for that exact
+  // case; this one exercises the same one-place rule with two otherwise-
+  // valid places in one query.)
+  const one = matchPlace("estero ceramic coating and naples ceramic coating", opts);
+  assert(one.length === 1, `expected exactly 1 place with no state qualifier, got ${one.length}: ${JSON.stringify(one)}`);
+  assert(one[0]?.name === "Estero", `the higher-priority (curated) match wins, got ${JSON.stringify(one[0])}`);
+
+  // Two EXPLICITLY state-qualified places in one query both count.
+  const gazetteerWithEstero = new Map(GAZETTEER);
+  gazetteerWithEstero.set("estero", [{ name: "Estero", state: "FL" }]);
+  const two = matchPlace("estero fl and naples fl detailing", { ...opts, curated: [], gazetteer: gazetteerWithEstero });
+  assert(two.length === 2, `expected 2 explicitly state-qualified places, got ${two.length}: ${JSON.stringify(two)}`);
+  assert(two.some((p) => p.name === "Estero") && two.some((p) => p.name === "Naples"), `expected Estero and Naples, got ${JSON.stringify(two.map((p) => p.name))}`);
+}
+
+console.log("an explicit state wins the WHOLE query — a spurious nationwide-fallback match elsewhere is dropped");
+{
+  // "protection" is on COMMON_PLACE_WORDS so it is already guarded, but this
+  // pins the general rule with a word that is NOT on that list: if the
+  // gazetteer had a nationwide-unambiguous "Coating" (it doesn't — this uses
+  // a synthetic gazetteer entry to test the rule in isolation from the
+  // common-words list).
+  const synthetic = new Map(GAZETTEER);
+  synthetic.set("acme", [{ name: "Acme", state: "PA" }]); // nationwide-unambiguous, NOT a common word
+  const zeroSetup: MatchPlaceOptions = { ...opts, curated: [], gazetteer: synthetic, clientState: undefined };
+  const m = matchPlace("acme detailing naples fl", zeroSetup);
+  assert(m.length === 1, `expected exactly 1 place (the explicit-state one), got ${m.length}: ${JSON.stringify(m)}`);
+  assert(m[0]?.name === "Naples", `explicit-state Naples wins over nationwide-fallback Acme, got ${JSON.stringify(m[0])}`);
+}
+
+console.log("common English words that are also gazetteer place names never resolve on their own (real production false positives)");
+{
+  const commonWordGazetteer = new Map<string, GazetteerPlace[]>([
+    ["protection", [{ name: "Protection", state: "KS" }]],
+    ["marine", [{ name: "Marine", state: "IL" }]],
+    ["how", [{ name: "How", state: "WI" }]],
+  ]);
+  const zeroSetup: MatchPlaceOptions = { ...opts, curated: [], gazetteer: commonWordGazetteer, clientState: undefined };
+  assert(matchPlace("paint protection film naples, fl", { ...zeroSetup, gazetteer: new Map([...commonWordGazetteer, ["naples", [{ name: "Naples", state: "FL" }]]]) }).every((p) => p.name !== "Protection"), "'protection' never becomes a place, even nationwide-unambiguous");
+  assert(matchPlace("marine detailing estero fl", { ...zeroSetup, gazetteer: new Map([...commonWordGazetteer, ["estero", [{ name: "Estero", state: "FL" }]]]) }).every((p) => p.name !== "Marine"), "'marine' never becomes a place on its own");
+  assert(matchPlace("how much is car detailing", zeroSetup).length === 0, "'how much is car detailing' finds no place at all");
+  // But an explicit state still rescues it — the searcher really did type a place+state.
+  const protectionKs = matchPlace("protection ks detailing", zeroSetup)[0];
+  assert(protectionKs?.name === "Protection" && protectionKs?.region === "KS", `'protection ks' with an explicit state still resolves, got ${JSON.stringify(protectionKs)}`);
+}
+
+console.log("ft/st/mt abbreviations expand to Census's full spelling (real production bug: 'ft myers' matched Myers, MO instead of Fort Myers)");
+{
+  const abbrGazetteer = new Map<string, GazetteerPlace[]>([["fort myers", [{ name: "Fort Myers", state: "FL" }]]]);
+  const zeroSetup: MatchPlaceOptions = { ...opts, curated: [], gazetteer: abbrGazetteer, clientState: undefined };
+  const m = matchPlace("boat detailing in ft myers", zeroSetup)[0];
+  assert(m?.name === "Fort Myers" && m?.region === "FL", `'ft myers' -> Fort Myers, FL, got ${JSON.stringify(m)}`);
 }
 
 console.log("zero manual setup: no curated list, no known client state (round-5 report: the common case, not the exception)");

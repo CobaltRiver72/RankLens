@@ -59,7 +59,7 @@ export function registerLocalTools(server) {
       const { start, end } = defaultRange(a.start, a.end);
       const prev = previousRange(start, end);
 
-      const clientState = stateAbbr(p.business?.addressRegion);
+      let clientState = stateAbbr(p.business?.addressRegion);
 
       // Every query in range, not the default top-1000-by-clicks page — a
       // truncated query list would silently under-count a cell's demand
@@ -69,7 +69,7 @@ export function registerLocalTools(server) {
         gsc.queries(client, start, end, { limit: 50000 }),
         gsc.queries(client, prev.start, prev.end, { limit: 50000 }),
         gsc.queryPages(client, start, end),
-        gazetteerFor(clientState),
+        gazetteerFor(clientState), // "" (unknown) fetches the whole gazetteer — see placesSource.mjs
         readTables(["servicePage", "sitePage"]),
       ]);
 
@@ -77,16 +77,32 @@ export function registerLocalTools(server) {
       const services = servicePages
         .filter((s) => s.name)
         .map((s) => ({ name: s.name, synonyms: s.synonyms?.length ? s.synonyms : [s.name] }));
-
-      // Curated places: the new, richer list when the operator has filled it
-      // in (LocalPlacesDialog); otherwise a reasonable fallback from the
-      // older plain `cities` list + the client's own state, so this tool is
-      // useful before anyone has touched the new list at all.
-      const curatedPlaces = (p.localPlaces?.length ? p.localPlaces : (p.cities || []).map((name) => ({ name, region: clientState })))
-        .filter((c) => c.name)
-        .map((c) => ({ name: c.name, region: (c.region || "").toUpperCase() || undefined }));
+      const serviceSynonymWords = new Set(services.flatMap((s) => s.synonyms.flatMap((syn) => syn.toLowerCase().split(/\s+/).filter(Boolean))));
+      const { LOCAL_MODIFIER_WORDS } = await import("../../src/lib/local/modifiers.ts");
 
       const sitePages = (extra.tables.sitePage || []).filter((s) => s.projectId === p.id).map((s) => ({ url: s.url, kind: s.kind }));
+
+      // No address on file (the common case — round-5 report): infer the
+      // client's own state from its city-page URLs, else from where its own
+      // local demand actually clusters. Never overrides a real address.
+      if (!clientState) {
+        const { inferClientState } = await import("../../src/lib/local/inferState.ts");
+        clientState = inferClientState(sitePages, current, gazetteer, serviceSynonymWords, LOCAL_MODIFIER_WORDS) || "";
+      }
+
+      // Curated places: the new, richer list when the operator has filled it
+      // in (LocalPlacesDialog), the older plain `cities` list, AND every
+      // place named by one of the client's own city pages (round-5 rule 6 —
+      // a page for a city is real evidence the business serves it, whether
+      // or not anyone has ever added that city to a curated list by hand).
+      const { deriveServiceAreaPlaces } = await import("../../src/lib/local/ourPages.ts");
+      const manualPlaces = (p.localPlaces?.length ? p.localPlaces : (p.cities || []).map((name) => ({ name, region: clientState })))
+        .filter((c) => c.name)
+        .map((c) => ({ name: c.name, region: (c.region || "").toUpperCase() || undefined }));
+      const autoPlaces = deriveServiceAreaPlaces(sitePages, gazetteer, clientState || undefined);
+      const seenPlaces = new Set(manualPlaces.map((c) => `${c.name.toLowerCase()}|${(c.region || "").toLowerCase()}`));
+      const curatedPlaces = [...manualPlaces, ...autoPlaces.filter((c) => !seenPlaces.has(`${c.name.toLowerCase()}|${c.region.toLowerCase()}`))];
+
       const { deriveOurPages } = await import("../../src/lib/local/ourPages.ts");
       const ourPages = deriveOurPages(
         sitePages,

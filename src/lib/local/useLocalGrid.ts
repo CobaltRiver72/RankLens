@@ -12,8 +12,10 @@ import { useRows } from "@/lib/gsc/live";
 import { useProjectSnapshots, resolveCompareId } from "@/lib/useData";
 import { deriveBrandTerms, makeBrandMatcher } from "@/lib/engine/enrich";
 import { stateAbbr } from "@/lib/geo/usStates";
+import { LOCAL_MODIFIER_WORDS } from "@/lib/local/modifiers";
 import { buildLocalGrid, type LocalGridReport } from "@/lib/local/grid";
-import { deriveOurPages } from "@/lib/local/ourPages";
+import { deriveOurPages, deriveServiceAreaPlaces } from "@/lib/local/ourPages";
+import { inferClientState } from "@/lib/local/inferState";
 import { useGazetteer } from "@/lib/local/useGazetteer";
 
 export function useLocalGrid(
@@ -30,19 +32,38 @@ export function useLocalGrid(
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
   const servicePages = useLiveQuery(() => (projectId ? db.servicePage.where("projectId").equals(projectId).toArray() : []), [projectId]) ?? [];
   const sitePages = useLiveQuery(() => (projectId ? db.sitePage.where("projectId").equals(projectId).toArray() : []), [projectId]) ?? [];
-  const clientState = stateAbbr(project?.business?.addressRegion);
-  const gazetteer = useGazetteer(clientState || undefined);
+  const addressState = stateAbbr(project?.business?.addressRegion);
+  // "" (no address on file) fetches the whole gazetteer — see useGazetteer.ts
+  // — which is also exactly what inferring the state below needs to run on.
+  const gazetteer = useGazetteer(addressState || undefined);
 
   return React.useMemo(() => {
     if (!currentRows || !project) return null;
     const services = servicePages.filter((s) => s.name).map((s) => ({ name: s.name, synonyms: s.synonyms?.length ? s.synonyms : [s.name] }));
-    const curatedPlaces = (
+    const serviceSynonymWords = new Set(services.flatMap((s) => s.synonyms.flatMap((syn) => syn.toLowerCase().split(/\s+/).filter(Boolean))));
+    const sitePageRows = sitePages.map((p) => ({ url: p.url, kind: p.kind }));
+
+    // No address on file (the common case — round-5 report): infer the
+    // client's own state from its city-page URLs, else from where its own
+    // local demand actually clusters. Never overrides a real address.
+    const clientState = addressState || inferClientState(sitePageRows, currentRows, gazetteer, serviceSynonymWords, LOCAL_MODIFIER_WORDS) || "";
+
+    // Curated places: the new, richer list when the operator has filled it
+    // in (LocalPlacesDialog), the older plain `cities` list, AND every place
+    // named by one of the client's own city pages (round-5 rule 6 — a page
+    // for a city is real evidence the business serves it, whether or not
+    // anyone has ever added that city to a curated list by hand).
+    const manualPlaces = (
       project.localPlaces?.length ? project.localPlaces : (project.cities ?? []).map((name) => ({ name, region: clientState }))
     )
       .filter((c) => c.name)
       .map((c) => ({ name: c.name, region: (c.region || "").toUpperCase() || undefined }));
+    const autoPlaces = deriveServiceAreaPlaces(sitePageRows, gazetteer, clientState || undefined);
+    const seen = new Set(manualPlaces.map((c) => `${c.name.toLowerCase()}|${(c.region || "").toLowerCase()}`));
+    const curatedPlaces = [...manualPlaces, ...autoPlaces.filter((c) => !seen.has(`${c.name.toLowerCase()}|${(c.region ?? "").toLowerCase()}`))];
+
     const ourPages = deriveOurPages(
-      sitePages.map((p) => ({ url: p.url, kind: p.kind })),
+      sitePageRows,
       services,
       curatedPlaces.map((c) => ({ name: c.name, region: c.region ?? "" })),
     );
@@ -56,5 +77,5 @@ export function useLocalGrid(
       brandMatcher: makeBrandMatcher(brandTerms),
       minImpressions,
     });
-  }, [currentRows, prevRows, queryPageRows, project, servicePages, sitePages, gazetteer, clientState, minImpressions]);
+  }, [currentRows, prevRows, queryPageRows, project, servicePages, sitePages, gazetteer, addressState, minImpressions]);
 }
