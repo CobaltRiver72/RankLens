@@ -402,3 +402,59 @@ Locally, a large delete and its compaction now pause the main thread under 1 ms 
 - the main thread staying free (1 ms) during a heavy delete;
 - a main-thread write waiting its turn;
 - the fallback.
+
+## 17. Off-server backup to Cloudflare R2 (2026-09-29)
+
+The daily copy now also leaves Hostinger: `server/offsiteBackup.mjs` +
+`server/r2Client.mjs` (S3 API, SigV4 via node:crypto, no SDK). No Worker is
+involved — the Hostinger server uploads straight to RankLens's own bucket,
+`ranklens-backups`, which is separate from the account's other projects
+(setup-kit, cloudpush, nvscustoms). The code refuses any bucket whose name does
+not start with `ranklens`, so it can never prune another project's bucket.
+
+**What goes up**, once a day under `sets/<YYYY-MM-DD>/`, each gzipped: today's
+verified local GSC backup (never the live store), the vault, the activity log
+and the client registry. `manifest.json` (sha256 + sizes) is written last; a
+set without it is unfinished and is removed. The Google token and companion
+token are never included. Each set is read back from R2 and checked against
+its manifest before it counts.
+
+**Staying free (R2 free tier: 10 GB-month, 1M writes, 10M reads):**
+- Hard cap, 8 GB by default (`RANKLENS_R2_MAX_GB`, clamped to 9.5 whatever it
+  says). Room is made before upload by removing the oldest sets (never the
+  newest). An upload that would still pass the cap stops at that part and its
+  parts are discarded. The test proves the bucket never goes over, even
+  mid-upload.
+- Retention: 7 daily, 4 weekly and 6 monthly sets (about 14).
+- About 2,000 writes a month. Downloads are free.
+- Unfinished multipart uploads from a restart are aborted on the next run.
+
+**Schedule:** hourly check from 20 min after boot. It waits for today's local
+GSC backup and is a no-op once today's set exists (state in
+`$RANKLENS_STATE_DIR/offsite/state.json`). Disk reads are paced at 5 MB/s
+(`RANKLENS_R2_READ_MBPS`).
+
+**Routes** (signed in):
+- `GET /api/backup/offsite` — status, sets, bytes used, cap, last run.
+- `POST /api/backup/offsite/run?confirm=run` — runs now, 202; follow it with
+  GET.
+- `POST /api/backup/offsite/verify?date=latest|YYYY-MM-DD` — downloads,
+  gunzips and hashes; writes nothing.
+
+**Env (hPanel):**
+- `RANKLENS_R2_ACCOUNT_ID`, `RANKLENS_R2_ACCESS_KEY_ID`,
+  `RANKLENS_R2_SECRET_ACCESS_KEY`. The token must be Object Read & Write,
+  scoped to `ranklens-backups` only.
+- Optional: `RANKLENS_R2_BUCKET` (default `ranklens-backups`),
+  `RANKLENS_R2_MAX_GB`.
+- Unset means off, and the boot log says what is missing.
+
+**Restore:** `node scripts/r2-restore.mjs --list`, then
+`--date latest --out ./restore`. It downloads, unpacks and checks the set.
+Putting a file back into the live server is a separate, deliberate step.
+
+**Tests:**
+- `test/offsite_backup_check.mjs` (17), against `test/lib/fakeR2.mjs`, an
+  in-memory S3 that checks every signature. SigV4 is also checked against
+  AWS's published example.
+- `test/offsite_server_check.mjs` runs the real server process.
