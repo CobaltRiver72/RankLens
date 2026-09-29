@@ -20,6 +20,8 @@
 //   GET  /api/gsc/countries?client=&start=&end=
 //   POST /api/gsc/refresh?client=                 start syncing this client and fetch now
 //   POST /api/gsc/track?client=&on=0|1            keep this client synced, or stop (data kept)
+//   POST /api/gsc/track-all?on=1&confirm=track-all  keep EVERY client synced, new ones too (gscTrackAll.mjs)
+//   POST /api/gsc/track-all?on=0                  stop adding clients (what is tracked stays tracked)
 //   DELETE /api/gsc/data?client=&confirm=<clientId>  delete this client's stored days
 //
 // Syncing is opt-in per client: the fetcher only keeps TRACKED properties
@@ -36,6 +38,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { toDay, fromDay } from "./gscStore.mjs";
 import { backupPaced } from "./gscBackup.mjs";
+import { earliestAvailableDay, FINAL_AFTER_DAYS } from "./gscIngest.mjs";
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const isDate = (s) => ISO.test(s) && Number.isFinite(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
@@ -50,7 +53,7 @@ const isDate = (s) => ISO.test(s) && Number.isFinite(Date.parse(`${s}T00:00:00Z`
  *   sendJson: (res:any, code:number, obj:any) => void,
  * }} deps
  */
-export function createGscApi({ store, reader, writer, selfTest, unavailableReason, ingest, getClients, sendJson: plainJson, backupDir }) {
+export function createGscApi({ store, reader, writer, selfTest, unavailableReason, ingest, getClients, sendJson: plainJson, backupDir, trackAll = null }) {
   // Range reads go to the read worker (gscReader.mjs) when there is one, so a
   // big read never holds the event loop; else here, as before.
   const read = reader ? reader.read : async (fn, ...args) => store[fn](...args);
@@ -150,6 +153,20 @@ export function createGscApi({ store, reader, writer, selfTest, unavailableReaso
         for (const url of store.storedSites()) {
           bySite[url] ??= { clients: [], tracked: tracked.has(url), stored: store.coverage(url) };
         }
+        // How far each tracked property's history is: every day Google still
+        // has, up to the last one it will no longer revise.
+        const today = Math.floor(Date.now() / 86_400_000);
+        const from = earliestAvailableDay();
+        const to = today - FINAL_AFTER_DAYS - 1;
+        const backfill = { tracked: 0, complete: 0, daysMissing: 0, daysExpected: to - from + 1 };
+        for (const [url, v] of Object.entries(bySite)) {
+          if (!v.tracked) continue;
+          const missing = store.daysToFetch(url, from, to).length;
+          v.backfill = { daysMissing: missing, complete: missing === 0 };
+          backfill.tracked++;
+          if (missing === 0) backfill.complete++;
+          backfill.daysMissing += missing;
+        }
         return (
           sendJson(res, 200, {
             available: true,
@@ -160,6 +177,8 @@ export function createGscApi({ store, reader, writer, selfTest, unavailableReaso
             // What this host can do: the paced online backup needs Node 22.16+ (else VACUUM INTO, off the main thread).
             runtime: { node: process.version, pacedBackup: typeof (await import("node:sqlite")).backup === "function", incremental: store.freeState?.().incremental ?? null },
             properties: bySite,
+            backfill,
+            trackAll: trackAll?.status() ?? null,
           }),
           true
         );
@@ -215,6 +234,38 @@ export function createGscApi({ store, reader, writer, selfTest, unavailableReaso
         );
       }
 
+      if (p === "/api/gsc/track-all" && req.method === "POST") {
+        if (!trackAll) return sendJson(res, 503, { ok: false, code: "track-all-unavailable" }), true;
+        if (url.searchParams.get("on") === "0") {
+          await trackAll.disable();
+          return sendJson(res, 200, { ok: true, on: false, message: "No more clients will be added. What is tracked stays tracked; nothing was deleted." }), true;
+        }
+        if (url.searchParams.get("confirm") !== "track-all") {
+          return (
+            sendJson(res, 400, {
+              ok: false,
+              code: "confirm-required",
+              message: "Tracking every client needs ?confirm=track-all. Each new one backfills up to 16 months from Google, one property at a time.",
+            }),
+            true
+          );
+        }
+        const added = await trackAll.enable();
+        // One at a time, in the fetcher's own queue: never several backfills at once.
+        if (ingest) for (const site of added) void ingest.refresh(site);
+        const byUrl = new Map(clients.filter((c) => c.gscProperty).map((c) => [c.gscProperty, c.name]));
+        return (
+          sendJson(res, 200, {
+            ok: true,
+            on: true,
+            added: added.map((u) => ({ property: u, client: byUrl.get(u) ?? null })),
+            tracked: store.trackedSites().length,
+            withoutProperty: clients.filter((c) => !c.gscProperty).map((c) => c.name),
+          }),
+          true
+        );
+      }
+
       const needle = url.searchParams.get("client");
       const client = resolve(clients, needle);
       if (!client) {
@@ -237,6 +288,7 @@ export function createGscApi({ store, reader, writer, selfTest, unavailableReaso
         if (!ingest) return sendJson(res, 503, { ok: false, code: "fetcher-unavailable" }), true;
         // Asking for a fetch is asking for this client to be synced.
         store.setTracked(site, true);
+        await trackAll?.noteManual(site, true);
         void ingest.refresh(site);
         return sendJson(res, 202, { ok: true, client: client.name, property: site, tracked: true, queued: true }), true;
       }
@@ -244,6 +296,7 @@ export function createGscApi({ store, reader, writer, selfTest, unavailableReaso
       if (p === "/api/gsc/track" && req.method === "POST") {
         const on = url.searchParams.get("on") !== "0";
         store.setTracked(site, on);
+        await trackAll?.noteManual(site, on);
         if (on && ingest) void ingest.refresh(site);
         return sendJson(res, 200, { ok: true, client: client.name, property: site, tracked: on }), true;
       }

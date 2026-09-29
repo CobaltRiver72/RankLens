@@ -17,6 +17,7 @@
 // ---------------------------------------------------------------------------
 
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import path from "node:path";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 
@@ -118,4 +119,31 @@ if (!isMainThread && workerData?.dest && parentPort) {
     (result) => parentPort.postMessage({ ok: true, result }),
     (e) => parentPort.postMessage({ ok: false, error: String(e?.message || e) }),
   );
+}
+
+/**
+ * The whole-store copies taken right before a permanent client delete
+ * (gscApi.mjs, purge-<client>-<time>.sqlite) are there to undo a mistaken
+ * delete, and each is a full copy of the store: kept 30 days — the trash
+ * window a delete already sat through — and never more than the newest 5.
+ */
+export async function prunePurgeCopies(dir, { now = Date.now(), keepDays = 30, keepMax = 5, log = console } = {}) {
+  let names;
+  try {
+    names = (await fsp.readdir(dir)).filter((n) => /^purge-.+\.sqlite$/.test(n));
+  } catch {
+    return [];
+  }
+  const withTime = [];
+  for (const n of names) {
+    const st = await fsp.stat(path.join(dir, n)).catch(() => null);
+    if (st) withTime.push({ n, t: st.mtimeMs });
+  }
+  withTime.sort((a, b) => b.t - a.t);
+  const drop = withTime.filter((f, i) => i >= keepMax || now - f.t > keepDays * 86_400_000).map((f) => f.n);
+  for (const n of drop) {
+    await fsp.unlink(path.join(dir, n)).catch(() => {});
+    log.log(`[ranklens] removed old pre-delete copy ${n}`);
+  }
+  return drop;
 }

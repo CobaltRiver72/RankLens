@@ -1,0 +1,387 @@
+// ---------------------------------------------------------------------------
+// Portfolio — every client on one screen: Search Console clicks and
+// impressions for the last 28 days against the 28 before, and how far each
+// client's lifetime history is (server/gscTrackAll.mjs, /api/gsc/status).
+//
+// "Track all clients" is here: it keeps every client with a Search Console
+// property synced, new ones too, and backfills the 16 months Google still has,
+// one property at a time. Progress polls while a backfill runs and slows to a
+// minute once everything is complete; nothing is fetched while the tab is
+// hidden.
+// ---------------------------------------------------------------------------
+
+import * as React from "react";
+import type { ColumnDef } from "@tanstack/react-table";
+import { useLiveQuery } from "dexie-react-hooks";
+import { Briefcase, Loader2 } from "lucide-react";
+import { db, type Project } from "@/lib/db";
+import { useAppState } from "@/store/appState";
+import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
+import { EmptyState } from "@/components/EmptyState";
+import { PageHeader } from "@/components/PageHeader";
+import { FillView } from "@/components/ViewContainer";
+import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
+import { cn } from "@/lib/utils";
+
+interface Totals {
+  clicks: number;
+  impressions: number;
+  position: number;
+  days: number;
+}
+interface FleetClient {
+  clientId: string;
+  projectId: string | null;
+  name: string;
+  gscProperty: string | null;
+  tracked: boolean;
+  summary: Totals | null;
+}
+interface PropertyStatus {
+  clients: string[];
+  tracked: boolean;
+  stored: { daysFetched: number; firstDay: string | null; lastDay: string | null; lastFetchAt: number | null } | null;
+  backfill?: { daysMissing: number; complete: boolean };
+}
+interface GscStatus {
+  available: boolean;
+  reason?: string;
+  fetcher: { running: boolean; sites: Record<string, { running?: boolean; lastError?: string | null; lastRunAt?: number }> } | null;
+  properties: Record<string, PropertyStatus>;
+  backfill?: { tracked: number; complete: number; daysMissing: number; daysExpected: number };
+  trackAll?: { on: boolean; since: string | null; optedOut: string[] } | null;
+}
+
+type HistoryState = "complete" | "syncing" | "queued" | "error" | "untracked" | "no-property" | "unregistered";
+
+interface Row {
+  project: Project;
+  property: string | null;
+  history: HistoryState;
+  daysMissing: number | null;
+  error: string | null;
+  clicks: number | null;
+  prevClicks: number | null;
+  impressions: number | null;
+  prevImpressions: number | null;
+  position: number | null;
+}
+
+const DAY = 86_400_000;
+const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/** The last 28 days Google has settled (it lags about two days), and the 28 before. */
+function ranges() {
+  const today = Math.floor(Date.now() / DAY) * DAY;
+  const end = today - 3 * DAY;
+  const start = end - 27 * DAY;
+  return { cur: { start: iso(start), end: iso(end) }, prev: { start: iso(start - 28 * DAY), end: iso(start - DAY) } };
+}
+
+async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(body?.message || body?.error || `HTTP ${res.status}`);
+  return body as T;
+}
+
+function delta(cur: number | null, prev: number | null): number | null {
+  if (cur === null || prev === null || prev === 0) return null;
+  return (cur - prev) / prev;
+}
+
+function Delta({ value }: { value: number | null }) {
+  if (value === null) return <span className="text-muted-foreground">—</span>;
+  const pct = Math.round(value * 100);
+  return <span className={cn("tabular-nums", pct > 0 && "text-emerald-600 dark:text-emerald-400", pct < 0 && "text-rose-600 dark:text-rose-400")}>{pct > 0 ? `+${pct}` : pct}%</span>;
+}
+
+const HISTORY_LABEL: Record<HistoryState, string> = {
+  complete: "Complete",
+  syncing: "Syncing now",
+  queued: "Queued",
+  error: "Error",
+  untracked: "Not tracked",
+  "no-property": "No GSC property",
+  unregistered: "Not on the server yet",
+};
+
+function HistoryCell({ row }: { row: Row }) {
+  const tone =
+    row.history === "complete"
+      ? "text-emerald-700 dark:text-emerald-400"
+      : row.history === "error"
+        ? "text-rose-600 dark:text-rose-400"
+        : row.history === "syncing"
+          ? "text-sky-700 dark:text-sky-400"
+          : "text-muted-foreground";
+  return (
+    <span className={cn("text-xs", tone)} title={row.error ?? undefined}>
+      {row.history === "syncing" && <Loader2 className="mr-1 inline h-3 w-3 animate-spin" />}
+      {HISTORY_LABEL[row.history]}
+      {(row.history === "syncing" || row.history === "queued") && row.daysMissing ? ` · ${row.daysMissing} days to go` : ""}
+      {row.history === "error" && row.error ? ` · ${row.error.slice(0, 60)}` : ""}
+    </span>
+  );
+}
+
+const num = (v: number | null) => (v === null ? "—" : v.toLocaleString());
+
+const COLUMNS: ColumnDef<Row, unknown>[] = [
+  { id: "client", header: "Client", size: 240, accessorFn: (r) => r.project.name, cell: ({ row }) => <span className="font-medium">{row.original.project.name}</span>, meta: { label: "Client", filterType: "text" } satisfies ColumnMetaRL },
+  { id: "clicks", header: "Clicks · 28d", accessorFn: (r) => r.clicks ?? -1, cell: ({ row }) => <span className="tabular-nums">{num(row.original.clicks)}</span>, meta: { label: "Clicks", align: "right" } satisfies ColumnMetaRL },
+  { id: "clicksDelta", header: "vs prior 28d", accessorFn: (r) => delta(r.clicks, r.prevClicks) ?? -Infinity, cell: ({ row }) => <Delta value={delta(row.original.clicks, row.original.prevClicks)} />, meta: { label: "Clicks change", align: "right" } satisfies ColumnMetaRL },
+  { id: "impressions", header: "Impressions · 28d", accessorFn: (r) => r.impressions ?? -1, cell: ({ row }) => <span className="tabular-nums">{num(row.original.impressions)}</span>, meta: { label: "Impressions", align: "right" } satisfies ColumnMetaRL },
+  { id: "imprDelta", header: "vs prior 28d", accessorFn: (r) => delta(r.impressions, r.prevImpressions) ?? -Infinity, cell: ({ row }) => <Delta value={delta(row.original.impressions, row.original.prevImpressions)} />, meta: { label: "Impressions change", align: "right" } satisfies ColumnMetaRL },
+  { id: "position", header: "Avg position", accessorFn: (r) => r.position ?? 999, cell: ({ row }) => <span className="tabular-nums">{row.original.position ? row.original.position.toFixed(1) : "—"}</span>, meta: { label: "Avg position", align: "right" } satisfies ColumnMetaRL },
+  { id: "history", header: "GSC history", size: 220, accessorFn: (r) => r.history, cell: ({ row }) => <HistoryCell row={row.original} />, meta: { label: "GSC history" } satisfies ColumnMetaRL },
+  { id: "property", header: "Property", accessorFn: (r) => r.property ?? "", cell: ({ row }) => <span className="text-xs text-muted-foreground">{row.original.property ?? "—"}</span>, meta: { label: "Property", defaultHidden: true } satisfies ColumnMetaRL },
+];
+
+/** /api/gsc/status, re-read every 5 s while the fetcher runs, every minute otherwise; paused while hidden. */
+function useGscStatus(): [GscStatus | null, string | null, () => void] {
+  const [status, setStatus] = React.useState<GscStatus | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [tick, setTick] = React.useState(0);
+  // Fast only while the fetcher is actually working: a property that keeps
+  // failing is incomplete for hours, and needs no 5-second poll.
+  const busy = !!status?.fetcher?.running;
+  React.useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // The first read always happens (a view opened in a background tab still
+    // needs something to show); the polls after it skip while hidden, and
+    // coming back into view reads at once.
+    const load = async (first = false) => {
+      clearTimeout(timer);
+      if (first || document.visibilityState === "visible") {
+        try {
+          const s = await getJson<GscStatus>("/api/gsc/status");
+          if (!cancelled) {
+            setStatus(s);
+            setError(null);
+          }
+        } catch (e) {
+          if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+        }
+      }
+      if (!cancelled) timer = setTimeout(() => void load(), busy ? 5000 : 60_000);
+    };
+    const onVisible = () => document.visibilityState === "visible" && void load();
+    document.addEventListener("visibilitychange", onVisible);
+    void load(true);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [busy, tick]);
+  return [status, error, () => setTick((n) => n + 1)];
+}
+
+function TrackAllCard({ status, onChanged }: { status: GscStatus; onChanged: () => void }) {
+  const [confirming, setConfirming] = React.useState(false);
+  const [working, setWorking] = React.useState(false);
+  const [note, setNote] = React.useState<string | null>(null);
+  const on = !!status.trackAll?.on;
+  const b = status.backfill;
+  // Properties some client points at; one stored for nobody is not a client to track.
+  const clientProps = Object.values(status.properties).filter((p) => p.clients.length > 0);
+  const withProperty = clientProps.length;
+  const untracked = clientProps.filter((p) => !p.tracked).length;
+  const pct = b && b.tracked ? ((b.tracked * b.daysExpected - b.daysMissing) / (b.tracked * b.daysExpected)) * 100 : 0;
+  const syncing = Object.entries(status.fetcher?.sites ?? {}).find(([, s]) => s.running)?.[0] ?? null;
+  const failing = Object.entries(status.fetcher?.sites ?? {}).filter(([u, s]) => s.lastError && status.properties[u]?.tracked && !status.properties[u]?.backfill?.complete).length;
+
+  const act = async (url: string) => {
+    setWorking(true);
+    setNote(null);
+    try {
+      const r = await getJson<{ added?: { client: string | null }[]; message?: string }>(url, { method: "POST" });
+      setNote(r.added ? (r.added.length ? `Added ${r.added.length} client${r.added.length === 1 ? "" : "s"}; their history is fetched one at a time.` : "Every client with a property was already tracked.") : (r.message ?? null));
+      onChanged();
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setWorking(false);
+      setConfirming(false);
+    }
+  };
+
+  return (
+    <div className="rounded-lg border bg-card p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-[14rem] flex-1">
+          <div className="text-sm font-semibold">Search Console history</div>
+          <div className="mt-0.5 text-xs text-muted-foreground">
+            {b ? `${b.complete} of ${b.tracked} tracked client${b.tracked === 1 ? "" : "s"} have their full 16 months` : "—"}
+            {untracked ? ` · ${untracked} not tracked` : ""}
+            {on ? " · Track all is on: new clients are added automatically" : ""}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {on ? (
+            <Button size="sm" variant="outline" disabled={working} onClick={() => void act("/api/gsc/track-all?on=0")}>
+              Stop adding new clients
+            </Button>
+          ) : confirming ? (
+            <>
+              <span className="text-xs text-muted-foreground">Fetch up to 16 months for {untracked} client{untracked === 1 ? "" : "s"}, one at a time?</span>
+              <Button size="sm" disabled={working} onClick={() => void act("/api/gsc/track-all?on=1&confirm=track-all")}>
+                {working && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Yes, track all
+              </Button>
+              <Button size="sm" variant="ghost" disabled={working} onClick={() => setConfirming(false)}>
+                Cancel
+              </Button>
+            </>
+          ) : (
+            <Button size="sm" onClick={() => setConfirming(true)}>
+              Track all clients
+            </Button>
+          )}
+        </div>
+      </div>
+      {b && b.tracked > 0 && (
+        <div className="mt-3">
+          <Progress value={pct} />
+          <div className="mt-1 flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
+            <span>{Math.round(pct)}% of tracked history stored</span>
+            <span>
+              {syncing
+                ? `Fetching ${syncing}`
+                : failing
+                  ? `${failing} couldn't be fetched (see GSC history below); tried again at the next fetch`
+                  : b.complete < b.tracked
+                    ? "Waiting for the next fetch"
+                    : "Up to date"}
+            </span>
+          </div>
+        </div>
+      )}
+      {note && <div className="mt-2 text-xs">{note}</div>}
+      {withProperty === 0 && <div className="mt-2 text-xs text-muted-foreground">No client has a Search Console property set yet.</div>}
+    </div>
+  );
+}
+
+export function Portfolio() {
+  const { setProjectId, setView } = useAppState();
+  const projects = useLiveQuery(() => db.project.toArray(), []);
+  const [status, statusError, reloadStatus] = useGscStatus();
+  const [fleet, setFleet] = React.useState<{ cur: FleetClient[]; prev: FleetClient[] } | null>(null);
+  const [fleetError, setFleetError] = React.useState<string | null>(null);
+  const complete = status?.backfill?.complete ?? 0;
+
+  // The two ranges' totals: once, and again whenever another client's history completes.
+  React.useEffect(() => {
+    if (!status?.available) return;
+    let cancelled = false;
+    const { cur, prev } = ranges();
+    Promise.all([
+      getJson<{ clients: FleetClient[] }>(`/api/gsc/fleet?start=${cur.start}&end=${cur.end}`),
+      getJson<{ clients: FleetClient[] }>(`/api/gsc/fleet?start=${prev.start}&end=${prev.end}`),
+    ])
+      .then(([a, b]) => !cancelled && setFleet({ cur: a.clients, prev: b.clients }))
+      .catch((e) => !cancelled && setFleetError(e instanceof Error ? e.message : String(e)));
+    return () => {
+      cancelled = true;
+    };
+  }, [status?.available, complete]);
+
+  const rows = React.useMemo<Row[]>(() => {
+    const cur = new Map((fleet?.cur ?? []).filter((c) => c.projectId).map((c) => [c.projectId as string, c]));
+    const prev = new Map((fleet?.prev ?? []).filter((c) => c.projectId).map((c) => [c.projectId as string, c]));
+    return (projects ?? [])
+      .filter((p) => !p.trashedAt)
+      .map((project) => {
+        const c = cur.get(project.id);
+        const property = c?.gscProperty ?? null;
+        const ps = property ? status?.properties?.[property] : undefined;
+        const f = property ? status?.fetcher?.sites?.[property] : undefined;
+        let history: HistoryState;
+        if (!c) history = "unregistered";
+        else if (!property) history = "no-property";
+        else if (!ps?.tracked) history = "untracked";
+        else if (f?.running) history = "syncing";
+        else if (f?.lastError && !ps.backfill?.complete) history = "error";
+        else if (ps.backfill?.complete) history = "complete";
+        else history = "queued";
+        const s = c?.summary ?? null;
+        const p = prev.get(project.id)?.summary ?? null;
+        return {
+          project,
+          property,
+          history,
+          daysMissing: ps?.backfill?.daysMissing ?? null,
+          error: f?.lastError ?? null,
+          clicks: s ? s.clicks : ps?.tracked ? 0 : null,
+          prevClicks: p ? p.clicks : null,
+          impressions: s ? s.impressions : ps?.tracked ? 0 : null,
+          prevImpressions: p ? p.impressions : null,
+          position: s?.position || null,
+        };
+      })
+      .sort((a, b) => (b.clicks ?? -1) - (a.clicks ?? -1) || a.project.name.localeCompare(b.project.name));
+  }, [projects, fleet, status]);
+
+  const totals = React.useMemo(() => {
+    const t = { clicks: 0, prevClicks: 0, impressions: 0, prevImpressions: 0 };
+    for (const r of rows) {
+      if (r.clicks === null || r.prevClicks === null) continue;
+      t.clicks += r.clicks;
+      t.prevClicks += r.prevClicks;
+      t.impressions += r.impressions ?? 0;
+      t.prevImpressions += r.prevImpressions ?? 0;
+    }
+    return t;
+  }, [rows]);
+  const up = rows.filter((r) => (delta(r.clicks, r.prevClicks) ?? 0) >= 0.1).length;
+  const down = rows.filter((r) => (delta(r.clicks, r.prevClicks) ?? 0) <= -0.1).length;
+  const { cur } = ranges();
+
+  return (
+    <FillView>
+      <PageHeader title="Portfolio" subtitle={`Every client's Search Console, ${cur.start} to ${cur.end} against the 28 days before. Open a client to see its details.`} />
+      {status && !status.available && <div className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">The Search Console store isn't available on this server: {status.reason}</div>}
+      {status?.available && <TrackAllCard status={status} onChanged={reloadStatus} />}
+      {(statusError || fleetError) && <div className="text-xs text-rose-600">{statusError ?? fleetError}</div>}
+      {fleet && (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {[
+            { label: "Clicks · 28d", value: totals.clicks.toLocaleString(), d: delta(totals.clicks, totals.prevClicks) },
+            { label: "Impressions · 28d", value: totals.impressions.toLocaleString(), d: delta(totals.impressions, totals.prevImpressions) },
+            { label: "Clients up 10%+", value: String(up), d: null },
+            { label: "Clients down 10%+", value: String(down), d: null },
+          ].map((t) => (
+            <div key={t.label} className="rounded-lg border bg-card px-3 py-2">
+              <div className="text-xs text-muted-foreground">{t.label}</div>
+              <div className="flex items-baseline gap-2">
+                <span className="text-lg font-semibold tabular-nums">{t.value}</span>
+                {t.d !== null && <Delta value={t.d} />}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="min-h-[18rem] flex-1">
+        {(projects ?? []).length === 0 ? (
+          <EmptyState icon={Briefcase} title="No clients yet" description="Clients appear here once they are added." />
+        ) : (
+          <DataTable<Row>
+            data={rows}
+            columns={COLUMNS}
+            getRowId={(r) => r.project.id}
+            searchText={(r) => `${r.project.name} ${r.property ?? ""}`}
+            onRowClick={(r) => {
+              setProjectId(r.project.id);
+              setView("today");
+            }}
+            searchPlaceholder="Search clients…"
+            exportName="ranklens-portfolio"
+          />
+        )}
+      </div>
+    </FillView>
+  );
+}

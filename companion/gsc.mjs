@@ -289,7 +289,13 @@ async function gscRequest(path, init) {
     headers: { ...init?.headers, authorization: `Bearer ${token}`, "content-type": "application/json" },
   });
   const json = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(json?.error?.message || `GSC API ${res.status}`);
+  if (!res.ok) {
+    // The status rides along so a caller can tell "slow down" (429, 5xx:
+    // worth waiting for) from "not allowed" (403: waiting will not help).
+    const err = new Error(json?.error?.message || `GSC API ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
   return json;
 }
 

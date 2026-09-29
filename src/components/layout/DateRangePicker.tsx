@@ -137,7 +137,11 @@ export function DateRangePicker() {
           ) : (
             <Calendar className="h-4 w-4 shrink-0 text-muted-foreground" />
           )}
-          <span className="max-w-[6.5rem] truncate sm:max-w-[22rem]">{busy ? msg || "Loading…" : label}</span>
+          {/* On a phone the year goes (09-02 → 09-29) and the text is smaller:
+              the "vs previous period" button beside it pushed Import 19px
+              off a 375px screen again. The full range is in the menu. */}
+          <span className="max-w-[5.5rem] truncate text-xs sm:hidden">{busy ? msg || "Loading…" : label.replace(/\b\d{4}-(?=\d{2}-\d{2})/g, "")}</span>
+          <span className="hidden max-w-[22rem] truncate sm:inline">{busy ? msg || "Loading…" : label}</span>
           <ChevronsUpDown className="hidden h-4 w-4 text-muted-foreground sm:block" />
         </button>
       </DropdownMenu.Trigger>

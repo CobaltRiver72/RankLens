@@ -54,11 +54,12 @@ import { createGscIngest } from "./gscIngest.mjs";
 import { createGscApi } from "./gscApi.mjs";
 import { createGscReader } from "./gscReader.mjs";
 import { createGscWriter } from "./gscWriter.mjs";
-import { backupPaced } from "./gscBackup.mjs";
+import { backupPaced, prunePurgeCopies } from "./gscBackup.mjs";
 import { createSelfTestRunner } from "./gscSelfTestRunner.mjs";
 import { openPlacesStore } from "./placesStore.mjs";
 import { createPlacesApi } from "./placesApi.mjs";
 import { createOffsiteBackup, r2ConfigFromEnv } from "./offsiteBackup.mjs";
+import { createTrackAll } from "./gscTrackAll.mjs";
 import {
   clearCookie,
   clearLoginFailures,
@@ -603,12 +604,15 @@ async function openGsc() {
   // with its own connection: Hostinger's throttled disk can make one write
   // wait seconds, and that wait must never be the event loop's.
   const writer = process.env.RANKLENS_GSC_WRITE_WORKER === "0" ? null : await createGscWriter(store);
+  const trackAll = createTrackAll({ file: path.join(GSC_DIR, "track-all.json"), store, getClients });
   const ingest = createGscIngest({
     store,
     write: writer ? (...a) => writer.replaceDays(...a) : null,
     query: async (siteUrl, body) => (await import("../companion/gsc.mjs")).searchAnalyticsQuery(siteUrl, body),
-    // Only tracked properties that a client still points at.
+    // Only tracked properties that a client still points at. With "track
+    // all" on, a client added since the last run is tracked first.
     listSites: async () => {
+      await trackAll.apply().catch((e) => console.warn(`[gsc] track-all: ${e?.message || e}`));
       const registered = new Set((await getClients()).map((c) => c.gscProperty).filter(Boolean));
       return store.trackedSites().filter((u) => registered.has(u));
     },
@@ -618,7 +622,7 @@ async function openGsc() {
   // request (audit item 12). Falls back to reading here if it cannot start.
   const reader = process.env.RANKLENS_GSC_READ_WORKER === "0" ? null : await createGscReader(store);
   const selfTest = createSelfTestRunner({ dir: path.join(STATE_DIR, "gsc-selftest") });
-  gscApi = createGscApi({ store, reader, writer, selfTest, ingest, getClients, sendJson: json, backupDir: path.join(GSC_DIR, "backups") });
+  gscApi = createGscApi({ store, reader, writer, selfTest, ingest, getClients, sendJson: json, backupDir: path.join(GSC_DIR, "backups"), trackAll });
   console.log(`[ranklens] GSC store  ${store.file} (${Math.round(store.sizeBytes() / 1e6)} MB, reads ${reader?.status().running ? "on a worker thread" : "on the main thread"}, writes ${writer?.status().running ? "on a worker thread" : "on the main thread"})`);
 
   if (process.env.RANKLENS_GSC_INGEST !== "0") ingest.start();
@@ -650,6 +654,7 @@ async function openGsc() {
         await Promise.all([fs.unlink(copy).catch(() => {}), fs.unlink(path.join(dir, n)).catch(() => {})]);
         console.warn(`[ranklens] GSC backup ${path.basename(copy)} was interrupted; removed`);
       }
+      await prunePurgeCopies(dir);
       if (await exists(today)) return;
       // Paced, on its own thread (gscBackup.mjs): the plan's disk does
       // 20 MB/s for every site on it, so the copy keeps to about a quarter.

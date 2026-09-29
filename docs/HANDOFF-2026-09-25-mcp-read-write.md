@@ -458,3 +458,49 @@ Putting a file back into the live server is a separate, deliberate step.
   in-memory S3 that checks every signature. SigV4 is also checked against
   AWS's published example.
 - `test/offsite_server_check.mjs` runs the real server process.
+
+## 18. Track all, Portfolio, pre-delete copy cleanup (2026-09-29)
+
+**Track all** (`server/gscTrackAll.mjs`, `POST /api/gsc/track-all`) is a
+standing switch over the per-property `tracked` table:
+- While it is on, every property a registered client points at is tracked,
+  including clients added later (checked at the start of each fetcher run).
+- Turning a property off by hand is remembered as an opt-out, so the switch
+  never turns it back on.
+- Turning the switch off only stops adding properties. Nothing is untracked
+  or deleted.
+- Its state lives in `gsc/track-all.json`, beside the store.
+- Switching it on needs `?confirm=track-all`.
+- The newly tracked properties go into the fetcher's own queue, one at a time.
+  Each one backfills the ~16 months Google still has.
+
+The fetcher now waits out Google's "too much" and retries 3 times, after 30
+s, 60 s and 120 s. That covers 429, 5xx and quota messages; a 403 is not
+retried. If the limit lasts beyond that, only that property stops for the run.
+`companion/gsc.mjs` errors now carry `status`.
+
+`/api/gsc/status` gains:
+- `backfill`: `{tracked, complete, daysMissing, daysExpected}`;
+- `properties[url].backfill`: `{daysMissing, complete}` per tracked property;
+- `trackAll`.
+
+**Portfolio** (`src/views/Portfolio.tsx`, the first all-client entry in the
+sidebar) shows every client in one table:
+- clicks, impressions and position for the last settled 28 days against the
+  28 before, with fleet totals and counts of clients up or down 10%+;
+- each client's GSC history state: complete, syncing (days to go), queued,
+  error with the reason, not tracked, or no property.
+
+The Track all switch and its progress bar live on this screen. It polls every
+5 s only while the fetcher runs, otherwise once a minute, and never while the
+tab is hidden.
+
+**Pre-delete copies.** The whole-store copies taken before a permanent client
+delete (`purge-*.sqlite`) are kept 30 days, and never more than the newest 5
+(`prunePurgeCopies` in `gscBackup.mjs`, run with the hourly backup check).
+
+**Phone top bar:** it had crept back to 19 px wider than a 375 px screen once
+"vs previous period" was added. The date label drops the year on a phone, and
+the compare button is tighter. Checked on Portfolio, Today and Campaigns.
+
+Tests: `test/gsc_track_all_check.mjs`.
