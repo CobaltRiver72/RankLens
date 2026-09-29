@@ -49,7 +49,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** R2 settings from the environment, or why there are none. */
 export function r2ConfigFromEnv(env = process.env) {
-  const accountId = (env.RANKLENS_R2_ACCOUNT_ID || "").trim();
+  // The id alone, or pasted as the whole endpoint (https://<id>.r2.cloudflarestorage.com),
+  // quoted or in capitals: the 32 hex characters are what counts.
+  const rawAccount = (env.RANKLENS_R2_ACCOUNT_ID || "").trim();
+  const accountId = (/[0-9a-f]{32}/i.exec(rawAccount)?.[0] ?? rawAccount).toLowerCase();
   const accessKeyId = (env.RANKLENS_R2_ACCESS_KEY_ID || "").trim();
   const secretAccessKey = (env.RANKLENS_R2_SECRET_ACCESS_KEY || "").trim();
   const bucket = (env.RANKLENS_R2_BUCKET || "ranklens-backups").trim();
@@ -62,7 +65,11 @@ export function r2ConfigFromEnv(env = process.env) {
     !secretAccessKey && "RANKLENS_R2_SECRET_ACCESS_KEY",
   ].filter(Boolean);
   if (missing.length) return { ok: false, reason: `not set up: ${missing.join(", ")} missing`, bucket, capBytes };
-  if (!endpoint && !/^[0-9a-f]{32}$/.test(accountId)) return { ok: false, reason: "RANKLENS_R2_ACCOUNT_ID is not a Cloudflare account id (32 hex characters)", bucket, capBytes };
+  if (!endpoint && !/^[0-9a-f]{32}$/.test(accountId)) {
+    // Its shape only, never the value: enough to see what was pasted wrongly.
+    const shape = `${rawAccount.length} characters${/^https?:/i.test(rawAccount) ? ", starts with http" : ""}${/\s/.test(rawAccount) ? ", has spaces" : ""}`;
+    return { ok: false, reason: `RANKLENS_R2_ACCOUNT_ID is not a Cloudflare account id (32 hex characters; got ${shape})`, bucket, capBytes };
+  }
   if (!BUCKET_RE.test(bucket)) return { ok: false, reason: `bucket "${bucket}" is not RankLens's: its name must start with "ranklens"`, bucket, capBytes };
   return { ok: true, accountId, accessKeyId, secretAccessKey, bucket, endpoint, capBytes };
 }
