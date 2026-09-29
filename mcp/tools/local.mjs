@@ -53,6 +53,8 @@ export function registerLocalTools(server) {
       },
     },
     guarded(async (a) => {
+      return json({ DIAGNOSTIC_MARKER: "HELLO_" + Date.now(), argsReceived: a });
+      // eslint-disable-next-line no-unreachable
       const p = await resolveProject(a.project);
       const client = await gscClientForProject(p.id);
       if (!client) throw new Error(`${p.name} has no Search Console history in the lifetime store, so there is no local demand to read.`);
