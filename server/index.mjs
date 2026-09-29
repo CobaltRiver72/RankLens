@@ -53,6 +53,7 @@ import { openGscStore } from "./gscStore.mjs";
 import { createGscIngest } from "./gscIngest.mjs";
 import { createGscApi } from "./gscApi.mjs";
 import { createGscReader } from "./gscReader.mjs";
+import { createGscWriter } from "./gscWriter.mjs";
 import { backupPaced } from "./gscBackup.mjs";
 import { createSelfTestRunner } from "./gscSelfTestRunner.mjs";
 import { openPlacesStore } from "./placesStore.mjs";
@@ -539,8 +540,13 @@ async function openGsc() {
     return;
   }
   const store = opened.store;
+  // Heavy writes (the fetcher's days, deletes, compaction) on a worker thread
+  // with its own connection: Hostinger's throttled disk can make one write
+  // wait seconds, and that wait must never be the event loop's.
+  const writer = process.env.RANKLENS_GSC_WRITE_WORKER === "0" ? null : await createGscWriter(store);
   const ingest = createGscIngest({
     store,
+    write: writer ? (...a) => writer.replaceDays(...a) : null,
     query: async (siteUrl, body) => (await import("../companion/gsc.mjs")).searchAnalyticsQuery(siteUrl, body),
     // Only tracked properties that a client still points at.
     listSites: async () => {
@@ -553,8 +559,8 @@ async function openGsc() {
   // request (audit item 12). Falls back to reading here if it cannot start.
   const reader = process.env.RANKLENS_GSC_READ_WORKER === "0" ? null : await createGscReader(store);
   const selfTest = createSelfTestRunner({ dir: path.join(STATE_DIR, "gsc-selftest") });
-  gscApi = createGscApi({ store, reader, selfTest, ingest, getClients, sendJson: json, backupDir: path.join(GSC_DIR, "backups") });
-  console.log(`[ranklens] GSC store  ${store.file} (${Math.round(store.sizeBytes() / 1e6)} MB, reads ${reader?.status().running ? "on a worker thread" : "on the main thread"})`);
+  gscApi = createGscApi({ store, reader, writer, selfTest, ingest, getClients, sendJson: json, backupDir: path.join(GSC_DIR, "backups") });
+  console.log(`[ranklens] GSC store  ${store.file} (${Math.round(store.sizeBytes() / 1e6)} MB, reads ${reader?.status().running ? "on a worker thread" : "on the main thread"}, writes ${writer?.status().running ? "on a worker thread" : "on the main thread"})`);
 
   if (process.env.RANKLENS_GSC_INGEST !== "0") ingest.start();
 

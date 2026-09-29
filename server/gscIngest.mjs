@@ -72,7 +72,12 @@ export function chunkDays(days, max) {
  *   stillWanted?: (siteUrl:string) => boolean,
  * }} opts
  */
-export function createGscIngest({ store, query, listSites, log = console, chunk = 10, pauseMs = 150, now = Date.now, stillWanted = () => true }) {
+export function createGscIngest({ store, query, listSites, log = console, chunk = 10, pauseMs = 150, now = Date.now, stillWanted = () => true, write = null }) {
+  // Where a fetched run's days are written: the write worker (gscWriter.mjs)
+  // when the server has one, so a throttled disk never holds the event loop;
+  // else the store directly, as before. finalUpTo is the last day Google will
+  // no longer revise.
+  const writeDays = write ?? (async (site, from, to, rows, finalUpTo) => store.replaceDays(site, from, to, rows, (d) => d <= finalUpTo));
   const perSite = new Map(); // siteUrl -> {lastRunAt, lastError, daysWritten, running}
   let running = null; // Promise while a run is in flight
   const priority = []; // sites asked for explicitly, served before the full sweep continues
@@ -111,7 +116,7 @@ export function createGscIngest({ store, query, listSites, log = console, chunk 
     }
     if (!stillWanted(siteUrl)) return 0;
     const today = todayDay(now());
-    store.replaceDays(siteUrl, from, to, rows, (d) => d <= today - FINAL_AFTER_DAYS);
+    await writeDays(siteUrl, from, to, rows, today - FINAL_AFTER_DAYS);
     return to - from + 1;
   }
 

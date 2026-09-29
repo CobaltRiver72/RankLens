@@ -36,7 +36,8 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
-import { applyPatch, isTableName, tableHashes, tablesBody, validateOps } from "./vaultPatch.mjs";
+import { applyPatch, isTableName, tablesBody, validateOps } from "./vaultPatch.mjs";
+import { hashesOffThread } from "./vaultHashes.mjs";
 import { actorOf, createActivityLog, cursorOf } from "./activityLog.mjs";
 
 const gzip = promisify(zlib.gzip);
@@ -1066,25 +1067,25 @@ export function createVaultRoutes(opts) {
    * whole database. Read from one open handle, so the mtime is the mtime of
    * these exact bytes, as for /snapshot.
    */
-  /** The live file's per-table fingerprints, cached for the version they were read from. */
+  /**
+   * The live file's per-table fingerprints, cached for the version they were
+   * read from. Computed on a worker thread (vaultHashes.mjs), once per
+   * version; concurrent askers share one computation.
+   */
   let hashCache = null; // { mtimeMs, hashes }
+  let hashInflight = null;
   async function hashesNow() {
-    let fh;
-    try {
-      fh = await fs.open(file, "r");
-    } catch {
-      return null;
+    const m = await mtime();
+    if (m === null) return null;
+    if (hashCache && hashCache.mtimeMs === m) return hashCache;
+    if (!hashInflight) {
+      hashInflight = hashesOffThread(file).finally(() => {
+        hashInflight = null;
+      });
     }
-    try {
-      const st = await fh.stat();
-      if (hashCache && hashCache.mtimeMs === st.mtimeMs) return hashCache;
-      const hashes = tableHashes(await fh.readFile());
-      if (!hashes) return null;
-      hashCache = { mtimeMs: st.mtimeMs, hashes };
-      return hashCache;
-    } finally {
-      await fh.close().catch(() => {});
-    }
+    const h = await hashInflight;
+    if (h) hashCache = h;
+    return h;
   }
 
   async function readTables(req, res, url) {
@@ -1108,11 +1109,11 @@ export function createVaultRoutes(opts) {
       // check nothing else changed between its meta read and this one.
       let extra = null;
       if (q.get("hashes") === "1") {
-        if (!hashCache || hashCache.mtimeMs !== st.mtimeMs) {
-          const hashes = tableHashes(buf);
-          if (hashes) hashCache = { mtimeMs: st.mtimeMs, hashes };
-        }
-        if (hashCache?.mtimeMs === st.mtimeMs) extra = { tableHashes: hashCache.hashes };
+        // Off the main thread, like /meta. If the file moved on meanwhile the
+        // fingerprints no longer describe these bytes: sent without them, and
+        // the browser falls back to a full pull.
+        const h = hashCache?.mtimeMs === st.mtimeMs ? hashCache : await hashesNow();
+        if (h?.mtimeMs === st.mtimeMs) extra = { tableHashes: h.hashes };
       }
       const body = tablesBody(buf, names, st.mtimeMs, extra);
       if (!body) return sendJson(res, 500, { ok: false, code: "vault-unreadable" });

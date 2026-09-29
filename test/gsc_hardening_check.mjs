@@ -166,6 +166,69 @@ fill(store, BIG, { days: 250, kw: 1200, pages: 8 }); // 300,000 day-rows per tab
   console.log(`delete in slices: 250 days gone, main thread paused ${maxGap.toFixed(0)} ms at most`);
 }
 
+// 3c. The write worker: the same writes as the store, a heavy delete that
+//     leaves the main thread free, a main-thread write that waits its turn,
+//     and a fallback when the worker cannot start.
+{
+  const { createGscWriter } = await import("../server/gscWriter.mjs");
+  const f4 = path.join(dir, "writer.sqlite");
+  const { store: s4 } = await openGscStore(f4);
+  const writer = await createGscWriter(s4, { log: quiet });
+  assert.equal(writer.status().running, true, "the write worker starts");
+
+  // A run of days written through the worker reads back exactly as one written directly.
+  const d0 = toDay("2026-03-01");
+  const rows = { total: [{ day: d0, keys: [], clicks: 4, impressions: 40, position: 3 }], query: [{ day: d0, keys: ["worker kw"], clicks: 4, impressions: 40, position: 3 }] };
+  await writer.replaceDays("https://w.example/", d0, d0, rows, d0);
+  const { store: s5 } = await openGscStore(path.join(dir, "direct.sqlite"));
+  s5.replaceDays("https://w.example/", d0, d0, rows, () => true);
+  assert.deepEqual(s4.queries("https://w.example/", "2026-03-01", "2026-03-01"), s5.queries("https://w.example/", "2026-03-01", "2026-03-01"), "a write through the worker reads back as a direct one");
+  assert.deepEqual(s4.coverage("https://w.example/"), { ...s5.coverage("https://w.example/"), lastFetchAt: s4.coverage("https://w.example/").lastFetchAt }, "with the same coverage (final day marked)");
+  s5.close();
+
+  // The fetcher writes through it.
+  const { createGscIngest } = await import("../server/gscIngest.mjs");
+  const ing = createGscIngest({ store: s4, write: (...a) => writer.replaceDays(...a), query: async (_s, body) => (body.startRow ? [] : [{ keys: [body.startDate, ...body.dimensions.slice(1).map(() => "x")], clicks: 1, impressions: 2, position: 3 }]), listSites: async () => ["https://ing.example/"], pauseMs: 0, log: quiet, now: () => Date.parse("2026-09-24T12:00:00Z") });
+  await ing.syncSite("https://ing.example/");
+  assert.ok(s4.coverage("https://ing.example/").daysFetched > 400, "the fetcher's days landed through the worker");
+  assert.ok(writer.status().worker >= 2 && writer.status().fallback === 0, "and every write went through it");
+
+  // A heavy delete on the worker; the main thread keeps ticking.
+  fill(s4, "https://heavy.example/", { days: 250, kw: 1200, pages: 8 });
+  let last = performance.now();
+  let maxGap = 0;
+  const tick = setInterval(() => {
+    const now = performance.now();
+    maxGap = Math.max(maxGap, now - last);
+    last = now;
+  }, 1);
+  await s4.setTracked("https://heavy.example/", true);
+  const deleting = writer.deleteSiteInSlices("https://heavy.example/", { pauseMs: 0, targetSliceMs: 200 });
+  // A main-thread write while the worker holds write transactions: it waits its turn (busy_timeout), never fails.
+  s4.setTracked("https://other.example/", true);
+  const days = await deleting;
+  await new Promise((r) => setTimeout(r, 10));
+  clearInterval(tick);
+  assert.equal(days, 250);
+  assert.equal(s4.coverage("https://heavy.example/").daysFetched, 0, "the property is gone");
+  assert.ok(s4.trackedSites().includes("https://other.example/"), "the main thread's write during it landed");
+  assert.ok(maxGap < 60, `the main thread was free during a delete of 200 ms slices (${maxGap.toFixed(0)} ms at most)`);
+  const c = await writer.compactInSlices({ minBytes: 0, pauseMs: 0 });
+  assert.equal(c.compacted, true, "and compaction runs there too");
+  await writer.close();
+
+  // No worker: every write falls back to the main thread, and still happens.
+  const ghost = { ...s4, file: path.join(f4, "cannot-exist.sqlite") }; // a path under a file: no worker can open it
+  const w2 = await createGscWriter(ghost, { log: quiet });
+  assert.equal(w2.status().running, false);
+  await w2.replaceDays("https://fb.example/", d0, d0, rows, d0);
+  assert.equal(s4.coverage("https://fb.example/").daysFetched, 1, "without the worker the write happens on the main thread");
+  assert.equal(w2.status().fallback, 1);
+  await w2.close();
+  s4.close();
+  console.log(`write worker: same writes, main thread free during a heavy delete (${maxGap.toFixed(0)} ms), falls back without it`);
+}
+
 // 3b. A delete of well under a quarter of the store still gives its space back
 //     (the full run found this: the old 25% bar was for VACUUM, not for this).
 {
