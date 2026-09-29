@@ -371,3 +371,34 @@ Deliberately unchanged:
 - Soft states, which are archives by earlier decisions, not deletes: Work Plan "Drop", Issues "Won't fix", Game Plan "Remove", Campaigns "Archive playbook", Link Plan "cancelled".
 - The shared paid-metrics cache (`domainMetricsResult`).
 - The server's dated backups, which age out on their own (7 days).
+
+## 16. Heavy writes on a worker thread (2026-09-29)
+
+The full Hostinger self-test still saw one delete slice hold the main thread
+for 5.4 s. Traced on Hostinger, a lighter run's slices took 20–219 ms for the
+same work, with a steady WAL, so the code isn't slow. The plan's throttled
+disk (20 MB/s, shared) can make one ordinary write wait seconds once its
+allowance is spent, and the full run had just written about 2 GB.
+
+So heavy writes no longer run on the main thread:
+- `server/gscWriter.mjs` and `server/gscWriteWorker.mjs` run a worker with its own read-write connection (`housekeeping: false`), handling:
+  - `replaceDays` (the fetcher, via `createGscIngest({ write })`);
+  - `deleteSiteInSlices` (`DELETE /api/gsc/data`);
+  - `compactInSlices`.
+- Calls run one at a time, in order.
+- It falls back to the main thread if the worker can't start or dies. Every call is idempotent, so a retry is safe.
+- Both write connections set `busy_timeout = 15000`, so a small main-thread write (tracking on or off) that meets a worker transaction waits instead of failing.
+- `RANKLENS_GSC_WRITE_WORKER=0` turns it off, and `/api/gsc/status` shows `writer`.
+
+Also:
+- The first and last day of a property are found by index seeks: `MIN` and `MAX` asked together, or through a `UNION`, scanned every row.
+- Delete slices start at 2 days.
+- Compaction checkpoints every 8 slices.
+- The self-test traces each slice and deletes through the writer.
+
+Locally, a large delete and its compaction now pause the main thread under 1 ms (14 checks pass). `gsc_hardening_check` covers:
+- the worker's writes matching the store's;
+- the fetcher writing through it;
+- the main thread staying free (1 ms) during a heavy delete;
+- a main-thread write waiting its turn;
+- the fallback.

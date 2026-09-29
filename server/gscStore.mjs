@@ -106,8 +106,11 @@ CREATE TABLE IF NOT EXISTS tracked (url TEXT PRIMARY KEY, since INTEGER NOT NULL
  * (gscReader.mjs) uses beside the writer. In WAL mode a reader never blocks
  * the writer and always sees whole committed writes. No schema, no
  * housekeeping: the writer owns both.
+ * `housekeeping: false` opens the store for writing without the one-time
+ * conversion and compaction — what the write worker (gscWriter.mjs) uses
+ * beside the main connection, which owns those.
  * @param {string} file
- * @param {{ readOnly?: boolean }} [opts]
+ * @param {{ readOnly?: boolean, housekeeping?: boolean }} [opts]
  * @returns {Promise<{ok:true, store:GscStore} | {ok:false, reason:string}>}
  */
 export async function openGscStore(file, opts = {}) {
@@ -129,6 +132,9 @@ export async function openGscStore(file, opts = {}) {
     }
     fs.mkdirSync(path.dirname(file), { recursive: true });
     db = new DatabaseSync(file);
+    // Two connections write (this one and the write worker's): one that finds
+    // the other mid-transaction waits for it rather than failing SQLITE_BUSY.
+    db.exec("PRAGMA busy_timeout = 15000");
     // Before any table exists, this makes a new store incremental from the
     // start; on an existing one it is a no-op until the conversion below.
     db.exec("PRAGMA auto_vacuum = INCREMENTAL");
@@ -142,6 +148,7 @@ export async function openGscStore(file, opts = {}) {
     return { ok: false, reason: `could not open ${file}: ${e?.message || e}` };
   }
   const store = createStore(db, file, DatabaseSync);
+  if (opts.housekeeping === false) return { ok: true, store };
   // Housekeeping, never a reason to go without the store: VACUUM needs free
   // disk about the size of the file, and fails when it cannot have it.
   try {

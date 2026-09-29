@@ -31,6 +31,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { openGscStore, toDay, fromDay } from "./gscStore.mjs";
 import { createGscReader } from "./gscReader.mjs";
+import { createGscWriter } from "./gscWriter.mjs";
 import { backupPaced } from "./gscBackup.mjs";
 
 const HERE = fileURLToPath(import.meta.url);
@@ -257,11 +258,16 @@ export async function runSelfTest({ dir, sites = 60, big = 2, days = 486, writeM
     if (big > 0) {
       const grown = store2.sizeBytes();
       const t1 = performance.now();
-      const delTrace = [];
-      const dl = await withPauseMeter(() => store2.deleteSiteInSlices(siteUrl(sites), { trace: delTrace }));
+      // Through the write worker, as the server does it.
+      const writer = await createGscWriter(store2);
+      check("the write worker is running", writer.status().running);
+      const dl = await withPauseMeter(() => writer.deleteSiteInSlices(siteUrl(sites), { wantTrace: true }));
       const del = performance.now() - t1;
-      const cTrace = [];
-      const c = await withPauseMeter(() => store2.compactInSlices({ minBytes: 0, trace: cTrace }));
+      const delTrace = dl.value?.trace ?? [];
+      const cRaw = await withPauseMeter(() => writer.compactInSlices({ minBytes: 0, wantTrace: true }));
+      const c = { value: { compacted: cRaw.value?.compacted, pagesFreed: cRaw.value?.pagesFreed }, maxPauseMs: cRaw.maxPauseMs };
+      const cTrace = cRaw.value?.trace ?? [];
+      await writer.close();
       const slowest = (t, k) => [...t].sort((a, b) => b.ms - a.ms).slice(0, k);
       report.deleteBig = {
         deleteMs: Math.round(del),
@@ -274,8 +280,8 @@ export async function runSelfTest({ dir, sites = 60, big = 2, days = 486, writeM
         fromMB: +(grown / 1e6).toFixed(1),
         toMB: +(store2.sizeBytes() / 1e6).toFixed(1),
       };
-      check("deleting a large property never paused the main thread for more than 250 ms", dl.maxPauseMs < 250, `${dl.maxPauseMs} ms over ${Math.round(del)} ms`);
-      check("compaction after a delete never paused the main thread for more than 150 ms", c.maxPauseMs < 150, `${c.maxPauseMs} ms`);
+      check("deleting a large property never paused the main thread for more than 100 ms", dl.maxPauseMs < 100, `${dl.maxPauseMs} ms over ${Math.round(del)} ms`);
+      check("compaction after a delete never paused the main thread for more than 100 ms", c.maxPauseMs < 100, `${c.maxPauseMs} ms`);
       check("and gave the space back", store2.sizeBytes() < grown * 0.9, report.deleteBig);
     }
     store2.close();

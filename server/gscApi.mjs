@@ -47,7 +47,7 @@ const isDate = (s) => ISO.test(s) && Number.isFinite(Date.parse(`${s}T00:00:00Z`
  *   sendJson: (res:any, code:number, obj:any) => void,
  * }} deps
  */
-export function createGscApi({ store, reader, selfTest, unavailableReason, ingest, getClients, sendJson: plainJson }) {
+export function createGscApi({ store, reader, writer, selfTest, unavailableReason, ingest, getClients, sendJson: plainJson }) {
   // Range reads go to the read worker (gscReader.mjs) when there is one, so a
   // big read never holds the event loop; else here, as before.
   const read = reader ? reader.read : async (fn, ...args) => store[fn](...args);
@@ -153,6 +153,7 @@ export function createGscApi({ store, reader, selfTest, unavailableReason, inges
             sizeBytes: store.sizeBytes(),
             fetcher: ingest?.status() ?? null,
             reader: reader?.status?.() ?? null,
+            writer: writer?.status?.() ?? null,
             // What this host can do: the paced online backup needs Node 22.16+ (else VACUUM INTO, off the main thread).
             runtime: { node: process.version, pacedBackup: typeof (await import("node:sqlite")).backup === "function", incremental: store.freeState?.().incremental ?? null },
             properties: bySite,
@@ -260,12 +261,12 @@ export function createGscApi({ store, reader, selfTest, unavailableReason, inges
         // Several clients can share one property; deleting it removes their history too.
         const sharing = clients.filter((c) => c.gscProperty === site && c.clientId !== client.clientId).map((c) => c.name);
         // In slices, so a large property's delete never stalls every other request.
-        const days = await store.deleteSiteInSlices(site);
+        const days = await (writer ?? store).deleteSiteInSlices(site);
         // The delete is done either way. Giving the space back is housekeeping:
         // it runs after the answer, a slice at a time (audit item 13), and a
         // failure there must not report a delete that happened as an error.
         setImmediate(() =>
-          store.compactInSlices().catch((e) => console.warn(`[gsc] compaction after delete skipped: ${e?.message || e}`)),
+          (writer ?? store).compactInSlices().catch((e) => console.warn(`[gsc] compaction after delete skipped: ${e?.message || e}`)),
         );
         return sendJson(res, 200, { ok: true, client: client.name, property: site, deletedDays: days, sharedWith: sharing }), true;
       }
