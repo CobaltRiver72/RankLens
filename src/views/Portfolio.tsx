@@ -21,6 +21,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { FillView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
+import { GscPropertyMatcher } from "@/components/GscPropertyMatcher";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
 
@@ -473,6 +474,7 @@ export function Portfolio() {
       <PageHeader title="Portfolio" subtitle={`Every client's Search Console, ${cur.start} to ${cur.end} against the 28 days before. Open a client to see its details.`} />
       {status && !status.available && <div className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">The Search Console store isn't available on this server: {status.reason}</div>}
       {status?.available && <TrackAllCard status={status} onChanged={reloadStatus} />}
+      {status?.available && projects && <GscPropertyMatcher projects={projects} onApplied={reloadStatus} />}
       {alerts && (
         <AlertsPanel
           alerts={alerts.alerts}
