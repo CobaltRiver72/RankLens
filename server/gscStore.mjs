@@ -495,12 +495,21 @@ function createStore(db, file, DatabaseSync) {
    * property is simply shorter, untracked, and a second delete finishes it.
    * @returns {Promise<number>} days held before the delete
    */
-  async function deleteSiteInSlices(siteUrl, { daysPerSlice = 7, pauseMs = 10, targetSliceMs = 50 } = {}) {
+  async function deleteSiteInSlices(siteUrl, { daysPerSlice = 2, pauseMs = 10, targetSliceMs = 50 } = {}) {
     setTracked(siteUrl, false);
     const site = siteId(siteUrl);
     if (site === null) return 0;
     const days = prep("SELECT COUNT(*) n FROM fetched WHERE site = ?").get(site).n;
-    const span = prep("SELECT MIN(day) a, MAX(day) b FROM (SELECT day FROM fetched WHERE site = ? UNION ALL SELECT day FROM d_total WHERE site = ? UNION ALL SELECT day FROM d_query WHERE site = ?)").get(site, site, site);
+    // The first and last day, one row each off the (site, day, …) key per
+    // table. SQLite only takes that shortcut for a lone MIN or MAX: asked for
+    // both at once, or through a UNION, it read every one of the property's
+    // rows — 3.4 s on Hostinger for a large property, before any delete.
+    let span = { a: null, b: null };
+    for (const t of ["fetched", "d_total", "d_query", "d_qp"]) {
+      const a = prep(`SELECT day FROM ${t} WHERE site = ? ORDER BY day ASC LIMIT 1`).get(site)?.day;
+      const b = prep(`SELECT day FROM ${t} WHERE site = ? ORDER BY day DESC LIMIT 1`).get(site)?.day;
+      if (a != null) span = { a: span.a == null ? a : Math.min(span.a, a), b: span.b == null ? b : Math.max(span.b, b) };
+    }
     if (span?.a != null) {
       // The slice adapts to the disk: halved after a slow one, doubled after a quick one.
       let n = Math.max(1, Math.floor(daysPerSlice));
@@ -588,7 +597,7 @@ function createStore(db, file, DatabaseSync) {
    * @param {{ minBytes?: number, pagesPerSlice?: number, pauseMs?: number }} [o]
    * @returns {Promise<{compacted:boolean, pagesFreed:number}>}
    */
-  async function compactInSlices({ minBytes = 8 * 1024 * 1024, pagesPerSlice = 256, pauseMs = 25, targetSliceMs = 40 } = {}) {
+  async function compactInSlices({ minBytes = 8 * 1024 * 1024, pagesPerSlice = 64, pauseMs = 25, targetSliceMs = 40 } = {}) {
     const st = freeState();
     if (!sparse(st, minBytes)) return { compacted: false, pagesFreed: 0 };
     if (!st.incremental) return { compacted: compactIfSparse({ minBytes }), pagesFreed: st.free };
@@ -597,6 +606,7 @@ function createStore(db, file, DatabaseSync) {
     // targetSliceMs, grown when it was quick. A fixed 1,024 pages paused
     // Hostinger's slower disk for 0.4 s a slice.
     let n = Math.max(1, Math.floor(pagesPerSlice));
+    let slices = 0;
     for (;;) {
       const before = prep("PRAGMA freelist_count").get().freelist_count;
       if (before === 0) break;
@@ -608,6 +618,9 @@ function createStore(db, file, DatabaseSync) {
       if (after >= before) break; // nothing moved: done, or something holds it
       if (took > targetSliceMs) n = Math.max(16, Math.floor(n / 2));
       else if (took < targetSliceMs / 4) n = Math.min(4096, n * 2);
+      // Write the log back a little at a time, so the final TRUNCATE has
+      // almost nothing left to do (one big checkpoint at the end was 0.2 s).
+      if (++slices % 8 === 0) db.exec("PRAGMA wal_checkpoint(PASSIVE)");
       await new Promise((r) => setTimeout(r, pauseMs));
     }
     db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
