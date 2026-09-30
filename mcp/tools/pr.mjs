@@ -397,6 +397,8 @@ export function registerPrTools(server) {
             const row = c && !c.skipped ? rowFromCheck(c, ctx, cur) : uncheckedRow(url, ctx, cur);
             // A re-add with a new partner or date updates those too.
             if (cur && (partner || organic || when)) Object.assign(row, clean({ distributionPartner: partner, organic: organic || undefined, publishedAt: when }));
+            if (cur && organic) delete row.distributionPartner; // organic means no partner: the old one goes
+            if (cur && partner && !organic) delete row.organic; // a partner means it was distributed
             if (JSON.stringify({ ...row, updatedAt: 0, updatedBy: 0 }) !== JSON.stringify({ ...(cur ?? {}), updatedAt: 0, updatedBy: 0 })) changed.set(id, row);
             existing.set(id, row);
           }

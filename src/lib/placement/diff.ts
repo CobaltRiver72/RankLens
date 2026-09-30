@@ -22,6 +22,7 @@ import { normalizeDomain } from "../projectDomain.ts";
 import { pageKey } from "../rank/trackedPositions.ts";
 import { registrableDomain } from "../pr/syndication.ts";
 import type { LinkPlanItem, PlacementCheck } from "../linkplan/model.ts";
+import { isoDay, liveAtPatch } from "./results.ts";
 import type { FileRef, PlacementKit, PlacementVersion, VersionLink } from "./types.ts";
 
 type Diff = NonNullable<PlacementVersion["diff"]>;
@@ -518,6 +519,9 @@ export function placementAlerts(o: {
 
 // --- the plan item after a check ---------------------------------------------
 
+/** Did this check give the item its live date (so the "link live" annotation is due)? */
+export const newLiveAt = (before: Pick<LinkPlanItem, "liveAt">, after: Pick<LinkPlanItem, "liveAt">): boolean => !before.liveAt && !!after.liveAt;
+
 /**
  * The link plan item after a check: lastCheck, and the status the check proves
  * (verified / wrong-target / lost; an unreachable page changes nothing, and the
@@ -531,5 +535,8 @@ export function itemAfterCheck<T extends LinkPlanItem>(item: T, check: Placement
   if (check.outcome === "verified" && !item.verifiedAt) row.verifiedAt = check.checkedAt;
   if (check.outcome === "lost" && item.status !== "lost") row.lostAt = o.lostAt ?? check.checkedAt;
   if (check.outcome !== "lost" && item.lostAt !== undefined) delete row.lostAt;
+  // Its live date, the first time it is found live or verified (never moved after): the day it was first verified if that is
+  // known, else the day of this check. The caller writes the "link live" annotation for a row that gained one (see newLiveAt).
+  Object.assign(row, liveAtPatch(item, row, isoDay(item.verifiedAt ?? check.checkedAt)));
   return row;
 }

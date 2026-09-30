@@ -20,7 +20,7 @@ import { scanAnchors } from "../src/lib/placement/checkPlacement.ts";
 import { normalizeDomain } from "../src/lib/projectDomain.ts";
 
 /** The placement monitor's guarded fetch, loaded when needed (it imports this file for assertPublicUrl). */
-async function guardedFetchFor({ fetchImpl, guard }) {
+async function guardedFetchFor({ fetchImpl, guard = assertPublicUrl } = {}) {
   const { createGuardedFetch } = await import("./placementMonitor.mjs");
   return createGuardedFetch({ assertPublic: guard, fetchImpl: fetchImpl ?? fetch });
 }
@@ -251,7 +251,7 @@ export async function checkSyndicationBatch(urls, { clientDomain, targetPage, an
     const statusCode = res?.statusCode ?? null;
     const linkPresent = !!res?.found;
     const finalUrl = res?.finalUrl ?? url;
-    const judged = judgeSyndication({ statusCode, linkPresent, control, finalUrl });
+    const judged = judgeSyndication({ statusCode, linkPresent, control, finalUrl, url });
     return {
       url,
       host,

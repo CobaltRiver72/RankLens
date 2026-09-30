@@ -11,6 +11,7 @@ import {
   diffFlags,
   diffVersions,
   itemAfterCheck,
+  newLiveAt,
   jaccard,
   linkContext,
   mainBlock,
@@ -224,6 +225,21 @@ const page = (anchor, href, extra = "") => `<!doctype html><html><head><title>Wh
   assert.equal(back.verifiedAt, 5, "verifiedAt is the first day it was verified; a re-check does not move it");
   assert.ok(!("lostAt" in back), "cleared when it is back");
   assert.equal(item.status, "verified", "the input is not changed");
+
+  // The live date: the first day it was verified (or this check's day), set once, never moved; newLiveAt says an annotation is due.
+  const ordered = { id: "l2", projectId: "p1", status: "ordered", createdAt: 1, updatedAt: 1 };
+  const DAY = 86_400_000;
+  const t0 = Date.UTC(2026, 9, 1, 12);
+  const live1 = itemAfterCheck(ordered, { checkedAt: t0, statusCode: 200, found: true, outcome: "verified", rel: "dofollow" }, { now: t0 });
+  assert.equal(live1.liveAt, "2026-10-01");
+  assert.equal(newLiveAt(ordered, live1), true);
+  const live2 = itemAfterCheck(live1, { checkedAt: t0 + 7 * DAY, statusCode: 200, found: true, outcome: "verified", rel: "dofollow" }, { now: t0 + 7 * DAY });
+  assert.equal(live2.liveAt, "2026-10-01", "never moved");
+  assert.equal(newLiveAt(live1, live2), false, "the annotation is written once");
+  const old = itemAfterCheck({ ...ordered, status: "live", verifiedAt: Date.UTC(2026, 8, 20) }, { checkedAt: t0, statusCode: 200, found: true, outcome: "verified", rel: "dofollow" }, { now: t0 });
+  assert.equal(old.liveAt, "2026-09-20", "an item verified before takes the day it was first verified");
+  const lostFirst = itemAfterCheck(ordered, { checkedAt: t0, statusCode: 200, found: false, outcome: "lost" }, { now: t0 });
+  assert.equal(lostFirst.liveAt, undefined, "a link that is not live has no live date");
   ok("what counts as a changed result; the plan item after a check (lostAt)");
 }
 

@@ -1018,6 +1018,13 @@ in; it stays off until the main session signs it off.
    checked within a scan of verification: verified placements with no indexed
    status are asked about on the next scan without re-fetching, and
    `record_live_version` asks the server at once (`POST /api/placement/index`).
+- *Live date.* When `record_live_version` or the monitor finds a link live or
+  verified for the first time, the item gets `liveAt` (`liveAtPatch`, from
+  `results.ts`: the day it was first verified if known, else the check's day;
+  never moved) and the "link live" annotation (`linkLiveAnnotation`) is written as
+  an INSERT with its fixed id, once, as `update_link_plan_item` does. The
+  annotation is only sent on the check that gave the item its `liveAt`
+  (`newLiveAt` in `diff.ts`). The actor is `claude` or `monitor`.
 - *Minor.* Nothing is read from the vault when nothing is due (`nextScanAt`, at
   most 6 hours between looks). `verifiedAt` stays the first verified date.
   Patches go in pieces of about 1 MB.
@@ -1220,3 +1227,12 @@ Tests:
   live on 2026-05-19 gets its annotation, once, with the date kept, and
   `placement_report` shows its 28-day before/after with the May 2026 core
   update listed, as indicative, not proof.
+
+### Session C, second review (2026-09-30)
+
+- **Control URL for a URL ending in "/".** The folder is taken from the path without its trailing slash, so `/press/story/` gets its invented page in `/press/` (beside the article), not under it. A host that sends unknown sub-paths back to their parent no longer makes a live placement "gone" or sets `lostAt`.
+- **"Gone" by redirect** now needs all of these: the syndicated URL itself redirected (not just a trailing slash), it landed where the invented page landed, and the invented page did not land on the syndicated URL. `judgeSyndication` takes `url` for this.
+- **Template fingerprint is linear.** One pass of `indexOf` calls, no regex over the page; attributes are read up to 2,000 characters and the page up to 2 MB. Unclosed `<script`, `<div`, `<!--`, `<div class="` and a lone `>` at the end of 5 MB all cost milliseconds (the test asserts under 1.5 s for each; they measure 0 to 30 ms).
+- **Re-adding with `organic: true` clears the old `distributionPartner`**, and re-adding with a partner clears `organic`.
+- **Control tests keep the SSRF guard** in every entry point: `guardedFetchFor` defaults to `assertPublicUrl`, so `RANKLENS_ALLOW_PRIVATE_FETCH=1` no longer switches it off for `controlTests` or the batch (the test sets the variable and checks nothing private is fetched).
+- **A link on a host whose control test was blocked, errored or unreachable** is `live-unverified`, not `live`. (A host that was never tested still counts as live on the link.)
