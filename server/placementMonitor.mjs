@@ -330,7 +330,11 @@ export function createPlacementMonitor({ vault, files = null, indexer = null, st
   async function runOnce({ force = false, id = null } = {}) {
     await load();
     const ranAt = now();
-    const snap = await vault.read(NAMES);
+    const snap = await vault.read(NAMES).catch((e) => {
+      state.lastError = { at: ranAt, message: String(e?.message || e), cause: e?.cause ? String(e.cause?.message || e.cause) : undefined };
+      throw e;
+    });
+    delete state.lastError;
     if (!snap) return { ranAt, due: 0, checked: 0, unreachable: 0, changed: 0, alerts: 0, indexed: 0, wrote: false, skipped: "no vault yet" };
     const all = targetsOf(snap.tables);
     // A placement that is no longer watched (cancelled, its client gone) keeps no alert.
@@ -489,7 +493,7 @@ export function createPlacementMonitor({ vault, files = null, indexer = null, st
     },
     async status() {
       await load();
-      return { lastRunAt: state.lastRunAt ?? null, lastRun: state.lastRun ?? null, dueAfterDays: DUE_AFTER_MS / DAY, indexer: !!indexer, snapshots: !!files?.configured };
+      return { lastRunAt: state.lastRunAt ?? null, lastRun: state.lastRun ?? null, lastError: state.lastError ?? null, dueAfterDays: DUE_AFTER_MS / DAY, indexer: !!indexer, snapshots: !!files?.configured };
     },
     /** Hourly; each placement is due by its own last check, so a restart loses nothing. */
     start({ firstAfterMs = 5 * 60_000, everyMs = 60 * 60_000 } = {}) {
@@ -520,7 +524,12 @@ export function createPlacementApi({ monitor, sendJson }) {
     if (p === "/api/placement/status" && req.method === "GET") return sendJson(res, 200, { ok: true, ...(await monitor.status()) }), true;
     if (p === "/api/placement/recheck" && req.method === "POST") {
       const id = url.searchParams.get("id");
-      return sendJson(res, 200, { ok: true, ...(await monitor.run({ force: !!id || url.searchParams.get("all") === "1", id })) }), true;
+      try {
+        return sendJson(res, 200, { ok: true, ...(await monitor.run({ force: !!id || url.searchParams.get("all") === "1", id })) }), true;
+      } catch (e) {
+        // Signed-in only, and the reason is what anyone running this needs to see.
+        return sendJson(res, 502, { ok: false, code: "recheck-failed", message: String(e?.message || e), cause: e?.cause ? String(e.cause?.message || e.cause) : undefined }), true;
+      }
     }
     return sendJson(res, 404, { ok: false, code: "not-found" }), true;
   };
