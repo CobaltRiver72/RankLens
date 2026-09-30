@@ -18,7 +18,7 @@ import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { hashPassword } from "../server/auth.mjs";
-import { CONFIRM_GAP_MS, PATCH_CHUNK_BYTES, createIndexer, createPlacementMonitor, runInWorker } from "../server/placementMonitor.mjs";
+import { CONFIRM_GAP_MS, PATCH_CHUNK_BYTES, createGuardedFetch, createIndexer, createPlacementMonitor, runInWorker } from "../server/placementMonitor.mjs";
 import { createPageFetch, performCheck } from "../server/placementWorker.mjs";
 import { mainText, looksUnreadable } from "../src/lib/placement/diff.ts";
 import { pageSaysNofollow } from "../src/lib/placement/checkPlacement.ts";
@@ -44,7 +44,12 @@ const HOUR = 3_600_000;
   assert.equal(asked.method, "GET");
   assert.equal(asked.textOpts.truncate, true);
   assert.ok(asked.textOpts.maxBytes >= 5 * 1024 * 1024 && asked.maxBytes === asked.textOpts.maxBytes);
-  ok("page fetch: private and file addresses refused at connect (including a name that resolves to loopback), body capped");
+  // Session C's syndication checks use createGuardedFetch: with the real network the connection is pinned too,
+  // even when the caller's own check says yes (a DNS answer that changed after it).
+  const lenient = createGuardedFetch({ assertPublic: async () => {} });
+  await assert.rejects(lenient("http://localhost:9/x"), /not a public address/, "the check passed, the connect still refused");
+  await assert.rejects(createGuardedFetch()("http://127.0.0.1:9/x"), /private address refused/);
+  ok("page fetch: private and file addresses refused at connect (including a name that resolves to loopback), body capped; createGuardedFetch pins the real connection");
 
   // Hostile HTML: each of these was quadratic or worse in a regex. None may take more than a moment.
   const hostile = {

@@ -46,6 +46,8 @@ import { Worker } from "node:worker_threads";
 import { itemAfterCheck, placementAlerts } from "../src/lib/placement/diff.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { rowFromCheck, stateOfRow } from "../src/lib/pr/syndicationRows.ts";
+import { assertPublicUrl } from "./syndication.mjs";
+import { createPageFetch } from "./placementWorker.mjs";
 
 export const MONITOR_ACTOR = "monitor";
 const HOUR = 3_600_000;
@@ -68,6 +70,63 @@ export const CHECK_LIMIT_MS = 60_000;
 export const PATCH_CHUNK_BYTES = 1024 * 1024;
 const CHECKED_STATUSES = new Set(["live", "verified", "wrong-target", "lost"]);
 const NAMES = ["linkPlanItem", "placementKit", "placementVersion", "syndication", "prRelease", "project"];
+
+// --- a fetch for Session C's syndication checks ---------------------------------
+
+const MAX_BODY_BYTES = 5 * 1024 * 1024 + 1024;
+
+/**
+ * The guarded fetch server/syndication.mjs uses (its guardedFetchFor): manual
+ * redirects, `assertPublic` on the first request and on each hop, bodies
+ * capped at 5 MB. With the REAL network (no fetchImpl, or the global fetch) the
+ * connection itself is pinned: the request goes through companion/net.mjs's
+ * safeFetch, which checks the address inside the DNS lookup of the socket that
+ * connects, so the answer can't change between the check and the connect. A
+ * fetchImpl that is not the global fetch (a test's) is used as it is.
+ * RANKLENS_ALLOW_PRIVATE_FETCH=1 turns the address checks off.
+ */
+export function createGuardedFetch({ assertPublic = (u) => (process.env.RANKLENS_ALLOW_PRIVATE_FETCH === "1" ? undefined : assertPublicUrl(u)), fetchImpl = globalThis.fetch, maxHops = 5 } = {}) {
+  const doFetch = fetchImpl === globalThis.fetch ? createPageFetch() : fetchImpl;
+  return async function guardedFetch(url, init = {}) {
+    let current = url;
+    for (let hop = 0; hop <= maxHops; hop++) {
+      await assertPublic(current);
+      const r = await doFetch(current, { ...init, redirect: "manual" });
+      const loc = r.headers?.get?.("location");
+      if (r.status >= 300 && r.status < 400 && loc) {
+        r.body?.cancel?.().catch?.(() => {});
+        r.cancel?.();
+        current = new URL(loc, current).href;
+        continue;
+      }
+      return {
+        status: r.status,
+        url: current,
+        headers: r.headers,
+        body: r.body,
+        cancel: () => r.cancel?.(),
+        async text() {
+          const reader = r.body?.getReader?.();
+          if (!reader) return r.text();
+          const chunks = [];
+          let n = 0;
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            n += value.length;
+            if (n > MAX_BODY_BYTES) {
+              reader.cancel().catch(() => {});
+              break;
+            }
+          }
+          return Buffer.concat(chunks).toString("utf8");
+        },
+      };
+    }
+    throw new Error("too many redirects");
+  };
+}
 
 // --- the check, in a worker -----------------------------------------------------
 
