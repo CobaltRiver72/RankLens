@@ -72,6 +72,10 @@ export interface LinkPlanItem extends Provenance {
   liveUrl?: string;
   verifiedAt?: number;
   lastCheck?: PlacementCheck;
+  /** When the weekly re-check first found the link missing or not dofollow (ms). Cleared when it is back. */
+  lostAt?: number;
+  /** Is the live page in Google: a DataForSEO site: query at verification, then monthly. unknown when it could not be checked. */
+  indexed?: { status: "indexed" | "not-indexed" | "unknown"; method?: string; checkedAt: number };
   /** The work item that tracks this purchase in the Work Plan. */
   workItemId?: string;
   notes?: string;

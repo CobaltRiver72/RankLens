@@ -20,6 +20,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { hashPassword } from "../server/auth.mjs";
 import { openGscStore, toDay, fromDay } from "../server/gscStore.mjs";
+import { startFakeR2 } from "./lib/fakeR2.mjs";
 
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const PASSWORD = "mcp write check";
@@ -70,6 +71,9 @@ const fixture = http.createServer((req, res) => {
   res.end("nope");
 });
 
+// The file store (round 7): a fake R2, so record_live_version can store its HTML snapshot.
+const fakeR2 = await startFakeR2({ bucket: "ranklens-files", accessKeyId: "mcp-files-key", secretAccessKey: "mcp-files-secret" });
+
 // --- server -----------------------------------------------------------------------
 
 let child;
@@ -87,6 +91,12 @@ async function startServer() {
       RANKLENS_DATA_DIR: path.join(stateDir, "companion"),
       PUBLIC_BASE_URL: "",
       RANKLENS_TRUSTED_PROXIES: "0",
+      RANKLENS_R2_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+      RANKLENS_R2_ACCESS_KEY_ID: "mcp-files-key",
+      RANKLENS_R2_SECRET_ACCESS_KEY: "mcp-files-secret",
+      RANKLENS_R2_BUCKET: "ranklens-backups",
+      RANKLENS_R2_ENDPOINT: fakeR2.endpoint,
+      RANKLENS_PLACEMENT_MONITOR: "0",
       GOOGLE_OAUTH_CLIENT_ID: "",
       GOOGLE_OAUTH_CLIENT_SECRET: "",
     },
@@ -391,6 +401,21 @@ async function main() {
   assert.equal(vp.check.anchorMatch, "exact");
   assert.equal(vp.check.pointsToTarget, true);
   assert.equal(vp.item.status, "verified");
+  // The live version: the page's link context and a snapshot in the file store (round 7, session D).
+  const rlvDry = await call("record_live_version", { planItemId: lp.item.id, dryRun: true });
+  assert.match(rlvDry.summary, /^Would record/);
+  assert.equal(fakeR2.objects.size, 0, "a dry run stores no snapshot");
+  const rlv = await call("record_live_version", { planItemId: lp.item.id, evidence: "mcp_write_check", dedupeKey: "first" });
+  assert.match(rlv.summary, /^Recorded the live version: the page links to the target page, dofollow/);
+  assert.match(rlv.summary, /No Sent version to compare with/);
+  assert.equal(rlv.version.linkContext.anchor, "ceramic coating in Test City");
+  assert.equal(rlv.version.linkContext.sentence, "Read ceramic coating in Test City today.");
+  assert.equal(rlv.version.linkContext.rel, "dofollow");
+  assert.equal(rlv.version.links, 1);
+  assert.equal(rlv.version.snapshot.size, [...fakeR2.objects.values()][0].body.length, "the gzipped page is in the file store");
+  assert.match(rlv.snapshotLink.url, /X-Amz-Signature/, "a short-lived link, never the bytes");
+  assert.equal((await call("record_live_version", { planItemId: lp.item.id, dedupeKey: "first" })).changes.find((c) => c.table === "placementVersion").status, "exists", "the same dedupeKey adds nothing");
+  assert.equal(fakeR2.objects.size, 1, "the same page is stored once");
   const apc = await call("anchor_plan_check", { project: P1.id, targetPage: "https://test-detailer.invalid/ceramic-coating/" });
   assert.deepEqual(apc.planned.map((i) => i.id), [lp.item.id], "a verified plan item still counts until a backlink import picks it up");
   const wrong = await call("create_link_plan_item", { project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/paint-protection-film/", anchorType: "partial", anchorText: "paint protection film in Test City", status: "live", liveUrl: `${fixtureBase}/homepage-link` });
@@ -541,6 +566,7 @@ try {
 } finally {
   child?.kill();
   fixture.close();
+  await fakeR2.close();
   await client?.close().catch(() => {});
   fs.rmSync(stateDir, { recursive: true, force: true });
   setTimeout(() => process.exit(process.exitCode ?? 0), 100).unref();
