@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 84 tools: 65 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 86 tools: 67 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -425,6 +425,18 @@ Create or update one of a client's author profiles: a real person (usually the o
 | `dedupeKey` | string |  | Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
+### `add_google_update`
+
+Record a Google ranking update announced after RankLens's built-in list, or correct one (same name: a later end date). The source must be Google's own page (status.search.google.com or developers.google.com/search) — never a third-party report, never a guess. Use dryRun first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | As Google names it, e.g. "October 2026 core update". |
+| `date` | string | yes | Rollout start, as Google reported it. |
+| `endDate` | string |  | Rollout complete, when Google has said so. |
+| `sourceUrl` | string | yes |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
 ### `set_project_domain`
 
 Set the canonical domain a client is resolved by (any form accepted; stored as a bare host like acme.com).
@@ -772,6 +784,15 @@ Fetch the page a placement is live on and record what it says: the article text 
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dedupeKey` | string |  | Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `list_google_updates`
+
+Google's ranking updates (core, spam, Discover…) with their rollout start and end, each with its Google Search Status Dashboard page. Fleet-wide. With start/end, only those whose rollout overlaps the window — what to list beside a before/after as 'what else happened'.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `start` | string |  | yyyy-mm-dd |
+| `end` | string |  | yyyy-mm-dd |
 
 ### `list_site_pages`
 

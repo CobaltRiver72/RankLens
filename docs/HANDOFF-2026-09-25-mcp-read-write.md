@@ -1053,3 +1053,24 @@ All of the main session's review items, in its order. Tests: `test/pr_syndicatio
 **For the main session**
 - The row fields this adds beyond `types.ts`: `organic`, `pageFinalUrl`, `controlTest.finalUrl` and `controlTest.clientLinkOnControl` on `Syndication`; `approvedVia`, `approvalEvidence`, `sentVia`, `sentEvidence`, `publishedVia` and `publishedEvidence` on `PrRelease`. Please add them to `types.ts` with the three from the earlier note.
 - Session D's monitor skips rows with `verifiable === false`, so `live-unverified` rows are not re-checked weekly. Its `syndicationAfter` doesn't know the new states; it sets `lostAt` from the link alone.
+
+## 24. Google updates list (main session, 2026-09-30)
+
+`src/lib/placement/googleUpdates.ts` holds Google's ranking updates from 2024
+onwards, with rollout start and end.
+- **Source:** read from Google's Search Status Dashboard ranking history on
+  2026-09-30. Each update has its incident URL. The two end dates the page
+  summaries disagreed on were checked on their incident pages.
+- **Outages** ("ongoing issue") are left out.
+- **Functions:** `allGoogleUpdates(tableRows)` merges the built-in list with
+  the `googleUpdate` table, where a table row with the same name corrects it.
+  `googleUpdatesInRange(updates, start, end)` returns the updates whose
+  rollout overlaps the window; one still rolling out runs to today.
+- **MCP tools:** `list_google_updates` (start/end) and `add_google_update`. The
+  second takes Google's own page as the source only
+  (status.search.google.com or developers.google.com/search) and has a
+  dryRun.
+- **Session E:** use `googleUpdatesInRange` for the "what else happened"
+  list.
+
+Tests: `test/google_updates_check.mjs`, plus a section in `mcp_write_check`.
