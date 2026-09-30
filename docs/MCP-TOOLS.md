@@ -885,7 +885,7 @@ Referring domains the app quarantines as spam for this client, and why: the oper
 
 ### `alerts`
 
-What needs attention, across every tracked client or one: clicks or impressions down last week against the four weeks before, top-10 keywords that slipped 5+ places or vanished, pages that lost half their clicks, clicks up 30%+ (a win to tell the client), and Search Console syncs that are failing or stale. Worst first. Worked out on the server from the lifetime GSC store; cached 30 minutes unless fresh.
+What needs attention, across every tracked client or one: clicks or impressions down last week against the four weeks before, top-10 keywords that slipped 5+ places or vanished, pages that lost half their clicks, clicks up 30%+ (a win to tell the client), and Search Console syncs that are failing or stale. Also the paid links and PR placements that need a look (source "placement"): a link that is gone or no longer dofollow, pointing somewhere else, or with a changed anchor, from the server's weekly re-check (a missing link is confirmed by a second look before it is raised). Worst first. Search Console alerts are worked out on the server from the lifetime GSC store, cached 30 minutes unless fresh.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
