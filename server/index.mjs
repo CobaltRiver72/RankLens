@@ -494,7 +494,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname.startsWith("/api/placement/")) {
       if (!placementApi) return json(res, 503, { ok: false, code: "placement-monitor-starting" });
       if (req.method === "POST") {
-        const retryS = overLimit(`${ip}:placement`, 6, 60 * 1000);
+        const retryS = overLimit(`${ip}:placement`, 30, 60 * 1000);
         if (retryS) return rateLimited(res, retryS);
       }
       if (await placementApi(req, res, url)) return;
@@ -552,10 +552,12 @@ async function startPlacementMonitor() {
   try {
     const M = await import("./placementMonitor.mjs");
     const monitor = M.createPlacementMonitor({
-      vault: M.createLoopbackVault({ port: PORT, secret: SESSION_SECRET, epoch: SESSION_EPOCH }),
+      vault: M.createInProcessVault(vault.handle),
       files,
       indexer: M.createIndexer({ spend: companion.spend }),
       stateFile: path.join(STATE_DIR, "placement", "monitor.json"),
+      // How long after a first miss the confirming re-fetch runs (4 h); tests set it to 0.
+      ...(process.env.RANKLENS_PLACEMENT_CONFIRM_GAP_MS ? { confirmGapMs: Number(process.env.RANKLENS_PLACEMENT_CONFIRM_GAP_MS) } : {}),
     });
     placementApi = M.createPlacementApi({ monitor, sendJson: json });
     monitor.start();

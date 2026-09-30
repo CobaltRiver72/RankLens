@@ -16,10 +16,11 @@
 // load it by Node's type stripping.
 // ---------------------------------------------------------------------------
 
-import { decodeEntities, normAnchor, relOf, scanAnchors } from "./checkPlacement.ts";
+import { decodeEntities, metaTags, normAnchor, relOf, scanAnchors, stripTags } from "./checkPlacement.ts";
 import type { DetailedCheck, AnchorTag } from "./checkPlacement.ts";
 import { normalizeDomain } from "../projectDomain.ts";
 import { pageKey } from "../rank/trackedPositions.ts";
+import { registrableDomain } from "../pr/syndication.ts";
 import type { LinkPlanItem, PlacementCheck } from "../linkplan/model.ts";
 import type { FileRef, PlacementKit, PlacementVersion, VersionLink } from "./types.ts";
 
@@ -66,17 +67,75 @@ const BLOCK_CLOSE = /<\/(?:p|div|li|h[1-6]|tr|td|blockquote|section|article|ul|o
 
 /** Readable text of an HTML fragment: block ends are line breaks, tags gone, entities decoded. */
 export function textOf(fragment: string): string {
-  return decodeEntities(fragment.replace(BLOCK_CLOSE, "\n").replace(/<[^>]*>/g, " "))
+  return decodeEntities(stripTags(fragment.replace(BLOCK_CLOSE, "\n")))
     .split("\n")
     .map((l) => l.replace(/\s+/g, " ").trim())
     .filter(Boolean)
     .join("\n");
 }
 
+/**
+ * Remove comments and every <tag …>…</tag> element of the given names, in one
+ * pass (no regex over the page: a hostile page of unclosed tags would make a
+ * lazy `[\s\S]*?` quadratic). An element that never closes runs to the end,
+ * as a browser reads it.
+ */
+function dropElements(html: string, tags: readonly string[]): string {
+  const lower = html.toLowerCase();
+  const n = html.length;
+  const parts: string[] = [];
+  let keepFrom = 0; // everything from here is kept until the next dropped element
+  let i = 0;
+  while (i < n) {
+    const lt = lower.indexOf("<", i);
+    if (lt === -1) break;
+    if (lower.startsWith("<!--", lt)) {
+      parts.push(html.slice(keepFrom, lt));
+      const e = lower.indexOf("-->", lt + 4);
+      if (e === -1) return parts.join("");
+      i = keepFrom = e + 3;
+      continue;
+    }
+    // The tag's name, read by hand from the characters after '<'.
+    let j = lt + 1;
+    while (j < n && j - lt < 20) {
+      const c = lower.charCodeAt(j);
+      if ((c >= 97 && c <= 122) || (j > lt + 1 && c >= 48 && c <= 57)) j++;
+      else break;
+    }
+    const name = j > lt + 1 ? lower.slice(lt + 1, j) : "";
+    if (name && tags.includes(name)) {
+      parts.push(html.slice(keepFrom, lt));
+      const close = lower.indexOf(`</${name}`, j);
+      if (close === -1) return parts.join("");
+      const gt = lower.indexOf(">", close);
+      i = keepFrom = gt === -1 ? n : gt + 1;
+      continue;
+    }
+    i = lt + 1;
+  }
+  parts.push(html.slice(keepFrom));
+  return parts.join("");
+}
+
+/** The biggest <tag>…</tag> element, found in one pass. */
 function largest(html: string, tag: string): string | null {
-  const re = new RegExp(`<${tag}\\b[\\s\\S]*?</${tag}>`, "gi");
+  const lower = html.toLowerCase();
   let best: string | null = null;
-  for (const m of html.matchAll(re)) if (!best || m[0].length > best.length) best = m[0];
+  let i = 0;
+  while ((i = lower.indexOf(`<${tag}`, i)) !== -1) {
+    const c = lower[i + tag.length + 1];
+    if (c !== ">" && c !== " " && c !== "\n" && c !== "\t" && c !== "\r" && c !== "/") {
+      i += tag.length + 1;
+      continue;
+    }
+    const close = lower.indexOf(`</${tag}`, i);
+    if (close === -1) break;
+    const gt = lower.indexOf(">", close);
+    const end = gt === -1 ? html.length : gt + 1;
+    if (!best || end - i > best.length) best = html.slice(i, end);
+    i = end;
+  }
   return best;
 }
 
@@ -87,12 +146,12 @@ function largest(html: string, tag: string): string | null {
  * article and find its links; it is not a readability engine.
  */
 export function mainBlock(html: string): string {
-  const clean = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style|noscript|svg|template)\b[\s\S]*?<\/\1>/gi, "");
-  const inner = (s: string) => s.replace(/<(nav|aside|form)\b[\s\S]*?<\/\1>/gi, "");
+  const clean = dropElements(html, ["script", "style", "noscript", "svg", "template"]);
   const picked = largest(clean, "article") ?? largest(clean, "main");
-  if (picked) return inner(picked);
-  const body = /<body\b[\s\S]*<\/body>/i.exec(clean)?.[0] ?? clean;
-  return inner(body).replace(/<(header|footer)\b[\s\S]*?<\/\1>/gi, "");
+  if (picked) return dropElements(picked, ["nav", "aside", "form"]);
+  const start = clean.toLowerCase().indexOf("<body");
+  const body = start === -1 ? clean : clean.slice(start);
+  return dropElements(body, ["nav", "aside", "form", "header", "footer"]);
 }
 
 /** The article text, approximately, capped. */
@@ -101,10 +160,32 @@ export function mainText(html: string): string {
 }
 
 export function pageTitle(html: string): string | undefined {
-  const og = /<meta[^>]+property\s*=\s*["']og:title["'][^>]*content\s*=\s*["']([^"']*)["']/i.exec(html)?.[1];
-  const t = og ?? /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1];
+  let t = metaTags(html).find((m) => (m.property || "").toLowerCase() === "og:title")?.content;
+  if (!t) {
+    const lower = html.toLowerCase();
+    const at = lower.indexOf("<title");
+    const gt = at === -1 ? -1 : lower.indexOf(">", at);
+    const end = gt === -1 ? -1 : lower.indexOf("</title", gt);
+    if (gt !== -1 && end !== -1 && end - gt < 2000) t = html.slice(gt + 1, end);
+  }
   const s = t ? decodeEntities(t).replace(/\s+/g, " ").trim() : "";
   return s ? s.slice(0, 200) : undefined;
+}
+
+const WALLS = ["cf-browser-verification", "just a moment...", "enable javascript and cookies", "attention required! | cloudflare", "onetrust", "cookiebot", "we value your privacy", "accept all cookies", "manage consent", "before you continue to", "are you a robot", "verify you are human", "captcha"];
+
+/**
+ * A 200 page with no link may be a page the check could not read, not a page
+ * that dropped the link: a cookie-consent or bot wall, or a page that renders
+ * everything with JavaScript. Says which (a reason), or null when the page
+ * reads like a page. Such a page proves nothing either way.
+ */
+export function looksUnreadable(html: string): string | null {
+  const visible = mainText(html).length;
+  const lower = html.slice(0, 300_000).toLowerCase();
+  if (visible < 800 && WALLS.some((w) => lower.includes(w))) return "it looks like a consent or bot-check wall";
+  if (visible < 200 && lower.includes("<script")) return "it looks like a page that renders with JavaScript";
+  return null;
 }
 
 // --- links --------------------------------------------------------------------
@@ -122,13 +203,28 @@ export function isClientUrl(u: string | undefined, clientDomain: string | undefi
 }
 
 /**
- * Every link in the article block, exactly (not just the ones to the client):
- * what the Sent version's links are compared with. `resolved` is filled for the
+ * Every link the writer put in the article block, exactly (not just the ones to
+ * the client; not the publisher's own links or share buttons): what the Sent
+ * version's links are compared with. `resolved` is filled for the
  * links the check followed through redirects.
  */
-export function versionLinks(html: string, pageUrl: string, resolvedByAbs: Map<string, string> = new Map(), cap = 60): VersionLink[] {
+const SHARE_HOSTS = /^(?:www\.)?(?:facebook\.com|twitter\.com|x\.com|linkedin\.com|pinterest\.[a-z.]+|reddit\.com|t\.me|wa\.me|api\.whatsapp\.com|web\.whatsapp\.com|telegram\.me|tumblr\.com|buffer\.com|getpocket\.com|flipboard\.com)$/i;
+const SHARE_PATH = /(?:sharer|share|intent\/(?:tweet|post)|pin\/create|submit|shareArticle|send)/i;
+
+/** A share-this-page link (Facebook sharer, X intent, LinkedIn shareArticle, WhatsApp, …). */
+export function isShareLink(abs: string): boolean {
+  try {
+    const u = new URL(abs);
+    return SHARE_HOSTS.test(u.hostname) && (SHARE_PATH.test(u.pathname) || SHARE_PATH.test(u.search) || /^(?:t\.me|wa\.me|api\.whatsapp\.com)$/i.test(u.hostname.replace(/^www\./, "")));
+  } catch {
+    return false;
+  }
+}
+
+export function versionLinks(html: string, pageUrl: string, resolvedByAbs: Map<string, string> = new Map(), cap = 60, clientDomain?: string): VersionLink[] {
   const out: VersionLink[] = [];
   const seen = new Set<string>();
+  const publisher = registrableDomain(pageUrl);
   for (const a of scanAnchors(mainBlock(html))) {
     let abs: string;
     try {
@@ -137,6 +233,10 @@ export function versionLinks(html: string, pageUrl: string, resolvedByAbs: Map<s
       continue;
     }
     if (!/^https?:/i.test(abs)) continue;
+    // Only what the writer put in: not the publisher's own author, category, tag
+    // and menu links, and not share buttons (a WordPress page carries dozens).
+    // A link to the client is always kept.
+    if (!isClientUrl(abs, clientDomain) && (registrableDomain(abs) === publisher || isShareLink(abs))) continue;
     const dedupe = `${abs}\u0000${normAnchor(a.text)}`;
     if (seen.has(dedupe)) continue;
     seen.add(dedupe);
@@ -271,7 +371,7 @@ export interface LiveVersionInput {
 export function buildLiveVersion(i: LiveVersionInput): PlacementVersion {
   const { detailed: d } = i;
   const resolved = new Map(d.matches.filter((m) => m.resolvedUrl).map((m) => [m.abs, m.resolvedUrl as string]));
-  const links = versionLinks(d.html, d.pageUrl, resolved);
+  const links = versionLinks(d.html, d.pageUrl, resolved, 60, i.clientDomain);
   const copyText = mainText(d.html);
   const sent: SideOfDiff | null = i.sent
     ? { copyText: i.sent.copyText, links: i.sent.links }
@@ -349,6 +449,8 @@ export function placementAlerts(o: {
   existing?: PlacementAlert[];
   plannedTarget?: string;
   unreachableStreak?: number;
+  /** false for a PR syndication, which is nofollow by nature: nofollow is raised only when the link WAS dofollow. */
+  expectFollow?: boolean;
   now: number;
 }): PlacementAlert[] {
   const { prev, next, now } = o;
@@ -376,10 +478,10 @@ export function placementAlerts(o: {
       since: old("link-lost")?.since ?? now,
     });
   } else {
-    if (next.rel && next.rel !== "dofollow") {
+    if (next.rel && next.rel !== "dofollow" && (o.expectFollow !== false || prev?.rel === "dofollow" || !!old("link-nofollow"))) {
       out.push({
         kind: "link-nofollow",
-        severity: wasGood || !prev ? "high" : "medium",
+        severity: old("link-nofollow")?.severity ?? (wasGood || !prev ? "high" : "medium"),
         title: `The link is ${next.rel} now`,
         detail: `${(next as { pageNofollow?: boolean }).pageNofollow ? "The page carries a robots nofollow. " : ""}It no longer passes authority (rel: ${next.relRaw || next.rel}).`,
         since: old("link-nofollow")?.since ?? now,
@@ -422,11 +524,12 @@ export function placementAlerts(o: {
  * previous lastCheck stays the baseline). `lostAt` is the day the link was
  * first found missing; it is cleared when the link is back.
  */
-export function itemAfterCheck<T extends LinkPlanItem>(item: T, check: PlacementCheck, o: { now: number; actor?: string }): T | null {
+export function itemAfterCheck<T extends LinkPlanItem>(item: T, check: PlacementCheck, o: { now: number; actor?: string; lostAt?: number }): T | null {
   if (check.outcome === "unreachable" || !check.outcome) return null;
   const row: T = { ...item, lastCheck: check, status: check.outcome, updatedAt: o.now, ...(o.actor ? { updatedBy: o.actor } : {}) };
-  if (check.outcome === "verified") row.verifiedAt = check.checkedAt;
-  if (check.outcome === "lost" && item.status !== "lost") row.lostAt = check.checkedAt;
+  // verifiedAt is the FIRST day it was verified: the live date Session E reads. A weekly re-check does not move it.
+  if (check.outcome === "verified" && !item.verifiedAt) row.verifiedAt = check.checkedAt;
+  if (check.outcome === "lost" && item.status !== "lost") row.lostAt = o.lostAt ?? check.checkedAt;
   if (check.outcome !== "lost" && item.lostAt !== undefined) delete row.lostAt;
   return row;
 }

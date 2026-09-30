@@ -416,6 +416,15 @@ async function main() {
   assert.match(rlv.snapshotLink.url, /X-Amz-Signature/, "a short-lived link, never the bytes");
   assert.equal((await call("record_live_version", { planItemId: lp.item.id, dedupeKey: "first" })).changes.find((c) => c.table === "placementVersion").status, "exists", "the same dedupeKey adds nothing");
   assert.equal(fakeR2.objects.size, 1, "the same page is stored once");
+  assert.equal(rlv.indexed.status, "not-checked", "asked at verification; the server's monitor is off here, so it says so");
+  // A full or missing file store must not lose the version: saved without the snapshot.
+  fakeR2.faults.failWhen = () => true;
+  const noSnap = await call("record_live_version", { planItemId: lp.item.id, dedupeKey: "no-store" });
+  fakeR2.faults.failWhen = null;
+  assert.match(noSnap.summary, /^Recorded the live version/);
+  assert.match(noSnap.summary, /No snapshot stored/);
+  assert.equal(noSnap.version.snapshot, null);
+  assert.equal(noSnap.version.linkContext.anchor, "ceramic coating in Test City", "the link context is still kept");
   const apc = await call("anchor_plan_check", { project: P1.id, targetPage: "https://test-detailer.invalid/ceramic-coating/" });
   assert.deepEqual(apc.planned.map((i) => i.id), [lp.item.id], "a verified plan item still counts until a backlink import picks it up");
   const wrong = await call("create_link_plan_item", { project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/paint-protection-film/", anchorType: "partial", anchorText: "paint protection film in Test City", status: "live", liveUrl: `${fixtureBase}/homepage-link` });
