@@ -4,6 +4,8 @@
 
 import { db, uid } from "@/lib/db";
 import { linkBudgetId, linkPlanItemId, type LinkPlanItem, type LinkPlanStatus, type PlanAnchorType } from "./model";
+import { isoDay, liveAtPatch, linkLiveAnnotation } from "@/lib/placement/results";
+import type { Annotation } from "@/lib/db";
 
 export async function setLinkBudget(projectId: string, month: string, amount: number, currency = "USD"): Promise<void> {
   const id = linkBudgetId(projectId, month);
@@ -19,7 +21,17 @@ export async function setLinkBudget(projectId: string, month: string, amount: nu
 }
 
 export async function updateLinkPlanItem(id: string, patch: Partial<LinkPlanItem>): Promise<void> {
-  await db.linkPlanItem.update(id, { ...patch, updatedAt: Date.now(), updatedBy: "operator" });
+  const now = Date.now();
+  await db.transaction("rw", db.linkPlanItem, db.annotation, async () => {
+    const cur = await db.linkPlanItem.get(id);
+    if (!cur) return;
+    // Its live date the first time it goes live, and that date on the client's
+    // timeline (placement/results.ts) — the same as the MCP's tools do.
+    const live = liveAtPatch(cur, { ...cur, ...patch }, isoDay(now));
+    await db.linkPlanItem.update(id, { ...patch, ...live, updatedAt: now, updatedBy: "operator" });
+    const ann = linkLiveAnnotation({ ...cur, ...patch, ...live }, "operator", now);
+    if (ann && !(await db.annotation.get(ann.id))) await db.annotation.put(ann as Annotation);
+  });
 }
 
 export interface NewPlanInput {

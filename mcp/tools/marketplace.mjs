@@ -1,6 +1,7 @@
 // Link Marketplace (vendors) and the link plan (links bought per client per
 // month, against a budget), plus checking that a bought link is really there.
 import { z } from "zod";
+import { liveAtPatch, linkLiveAnnotation, isoDay } from "../../src/lib/placement/results.ts";
 import { LINK_PLAN_STATUSES, PLAN_ANCHOR_TYPES, linkBudgetId, linkPlanItemId, linkPlanTotals } from "../../src/lib/linkplan/model.ts";
 import { normalizeDomain, projectDomain } from "../../src/lib/projectDomain.ts";
 import { loadFromVault } from "../vaultSource.mjs";
@@ -88,6 +89,15 @@ export const showPlanItem = (i) => ({
   notes: i.notes ?? null,
   createdBy: i.createdBy ?? "operator",
 });
+
+/**
+ * The "link went live" annotation. An insert, so writing it twice changes
+ * nothing (its id is fixed per item); a put when the live date was corrected.
+ */
+function withLiveAnnotation(ops, item, now, { replace = false } = {}) {
+  const a = linkLiveAnnotation(item, CLAUDE, now);
+  return a ? [...ops, { op: replace ? "put" : "insert", table: "annotation", row: a }] : ops;
+}
 
 export function registerMarketplaceTools(server) {
   server.registerTool(
@@ -212,7 +222,7 @@ export function registerMarketplaceTools(server) {
     guarded(async ({ project, month, dryRun, vendor, createWorkItem, ...a }) => {
       const p = await resolveProject(project);
       const out = await writeTables(
-        ["linkPlanItem", "linkVendor", "workItem"],
+        ["linkPlanItem", "linkVendor", "workItem", "annotation"],
         (t) => {
           const prior = a.dedupeKey && (t.linkPlanItem || []).find((i) => i.projectId === p.id && i.dedupeKey === a.dedupeKey);
           if (prior) return { ops: [{ op: "insert", table: "linkPlanItem", row: prior }] };
@@ -252,8 +262,9 @@ export function registerMarketplaceTools(server) {
             createdAt: now,
             updatedAt: now,
           };
+          Object.assign(row, liveAtPatch(null, row, isoDay(now)));
           ops.unshift({ op: "insert", table: "linkPlanItem", row });
-          return { ops };
+          return { ops: withLiveAnnotation(ops, row, now) };
         },
         { dryRun },
       );
@@ -276,6 +287,7 @@ export function registerMarketplaceTools(server) {
         anchorText: z.string().max(300).optional(),
         targetPage: z.string().max(2000).optional(),
         notes: z.string().max(4000).optional(),
+        liveAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("The day it went live, when known and not today (a link recorded after the fact). Otherwise set the first time the status becomes live or verified."),
         evidence: EVIDENCE,
         dryRun: DRY_RUN,
       },
@@ -283,11 +295,15 @@ export function registerMarketplaceTools(server) {
     guarded(async ({ id, dryRun, ...patch }) => {
       const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
       const out = await writeTables(
-        ["linkPlanItem"],
+        ["linkPlanItem", "annotation"],
         (t) => {
           const cur = (t.linkPlanItem || []).find((i) => i.id === id);
           if (!cur) throw new Error(`No planned link with id ${id}.`);
-          return { ops: [{ op: "put", table: "linkPlanItem", row: { ...cur, ...clean, updatedBy: CLAUDE, updatedAt: clock().now } }] };
+          const { now } = clock();
+          const row = { ...cur, ...clean, updatedBy: CLAUDE, updatedAt: now };
+          // Its live date the first time it goes live (or the day given), and that date on the client's timeline.
+          if (!clean.liveAt) Object.assign(row, liveAtPatch(cur, row, isoDay(now)));
+          return { ops: withLiveAnnotation([{ op: "put", table: "linkPlanItem", row }], row, now, { replace: !!clean.liveAt }) };
         },
         { dryRun },
       );
@@ -377,14 +393,16 @@ export function registerMarketplaceTools(server) {
       const check = await checkPlacement(liveUrl, domain, { targetPage: item?.targetPage, anchorText: item?.anchorText });
       if (!item) return json({ project: projectRef(p), liveUrl, check, saved: false, note: "No plan item matched; nothing was saved." });
       const out = await writeTables(
-        ["linkPlanItem"],
+        ["linkPlanItem", "annotation"],
         (t) => {
           const cur = (t.linkPlanItem || []).find((i) => i.id === item.id);
           // An unreachable page proves nothing either way: the status stays.
           const status = check.outcome === "unreachable" ? cur.status : check.outcome;
-          const row = { ...cur, liveUrl, lastCheck: check, status, updatedBy: CLAUDE, updatedAt: clock().now };
+          const { now } = clock();
+          const row = { ...cur, liveUrl, lastCheck: check, status, updatedBy: CLAUDE, updatedAt: now };
           if (check.outcome === "verified") row.verifiedAt = check.checkedAt;
-          return { ops: [{ op: "put", table: "linkPlanItem", row }] };
+          Object.assign(row, liveAtPatch(cur, row, isoDay(check.checkedAt ?? now)));
+          return { ops: withLiveAnnotation([{ op: "put", table: "linkPlanItem", row }], row, now) };
         },
         { dryRun },
       );

@@ -79,6 +79,8 @@ export interface LinkPlanItem extends Provenance {
   /** The work item that tracks this purchase in the Work Plan. */
   workItemId?: string;
   notes?: string;
+  /** yyyy-mm-dd: the first day it was seen live (status live or verified). Set once, never moved (placement/results.ts). */
+  liveAt?: string;
   // round 7 costs (lib/placement/types.ts PlacementCostFields). Never card or bank details.
   fees?: number;
   /** yyyy-mm-dd */

@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 86 tools: 67 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 88 tools: 69 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -337,6 +337,7 @@ Change a planned link's status (planned, ordered, live, verified, lost, cancelle
 | `anchorText` | string |  |  |
 | `targetPage` | string |  |  |
 | `notes` | string |  |  |
+| `liveAt` | string |  | The day it went live, when known and not today (a link recorded after the fact). Otherwise set the first time the status becomes live or verified. |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
@@ -435,6 +436,22 @@ Record a Google ranking update announced after RankLens's built-in list, or corr
 | `date` | string | yes | Rollout start, as Google reported it. |
 | `endDate` | string |  | Rollout complete, when Google has said so. |
 | `sourceUrl` | string | yes |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `record_cost`
+
+Price, fees, currency, paid date and the vendor's invoice/receipt reference on a planned link, and optionally the invoice file (a local PDF or image, stored in the RankLens file store; only its reference goes on the record). Never a card number or bank account: an invoice reference that looks like one is refused. Use dryRun first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | The link plan item. |
+| `price` | number |  |  |
+| `fees` | number |  |  |
+| `currency` | string |  |  |
+| `paidAt` | string |  |  |
+| `invoiceRef` | string |  |  |
+| `invoicePath` | string |  | A local file: .pdf, .png, .jpg, .webp (10 MB max). |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `set_project_domain`
@@ -793,6 +810,18 @@ Google's ranking updates (core, spam, Discover…) with their rollout start and 
 |---|---|---|---|
 | `start` | string |  | yyyy-mm-dd |
 | `end` | string |  | yyyy-mm-dd |
+
+### `placement_report`
+
+What a client's links and press releases cost and did, for a month or a range of months: spend (committed, paid, unpaid) against the budget, by vendor; links verified now; cost per verified link (all-in: every committed dollar ÷ verified links; and verified-only); PR distribution spend with total placements beside independent sources; and for each link live in the range, the target page's (and its tracked keywords') clicks, impressions and position 28/56/90 days before vs after going live, with every Google update, annotation and piece of work on the same page in that window — labelled 'indicative, not proof' when anything overlaps.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `month` | string |  |  |
+| `from` | string |  | First month of a range. |
+| `to` | string |  | Last month of a range. |
+| `results` | boolean |  | Include before/after results (default true). |
 
 ### `list_site_pages`
 

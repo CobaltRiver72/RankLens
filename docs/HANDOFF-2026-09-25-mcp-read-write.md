@@ -1074,3 +1074,63 @@ onwards, with rollout start and end.
   list.
 
 Tests: `test/google_updates_check.mjs`, plus a section in `mcp_write_check`.
+
+## 25. Round 7, Session E: costs and results (main session, 2026-09-30)
+
+Session E never ran on its own, so the main session built it.
+
+- **`src/lib/placement/costs.ts`** (pure):
+  - `spendSummary` gives committed (ordered or later), paid, unpaid,
+    verified now, and lost or wrong-target. It also gives the **cost per
+    verified link two ways**: all-in (every committed dollar ÷ verified
+    links) and verified-only.
+  - `budgetByMonth`, `spendBy(vendor|project)` and `prSpend` (releases sent
+    or published).
+  - Money is kept per currency and never summed across currencies.
+  - `looksLikePaymentDetails` refuses a Luhn-valid card number or an IBAN
+    as an invoice reference.
+- **`src/lib/placement/results.ts`** (pure):
+  - **`liveAt`** is a new field on `LinkPlanItem`: the first day the link
+    was seen live or verified, set once and never moved.
+    `liveAtPatch()`.
+  - `linkLiveAnnotation()` makes the kind-`links` annotation with the fixed
+    id `ann|link-live|<itemId>`, so writing it twice changes nothing.
+  - `windowResult()` gives the 28/56/90-day before/after around the live
+    date. The live day is in neither side. A window whose after-side isn't
+    settled yet (3-day lag) is **not ready**, never a result.
+  - `overlapsFor()` lists the Google updates (googleUpdates.ts), the
+    client's other annotations, and work done on the same page.
+  - `resultLabel()` returns `indicative-not-proof` when anything overlaps.
+- **Hooks** set `liveAt` and write the annotation in the same write:
+  - MCP `create_link_plan_item`, `update_link_plan_item` (which also takes
+    an explicit `liveAt` for a link recorded after the fact) and
+    `verify_link_placement`;
+  - the app's `updateLinkPlanItem` (one Dexie transaction).
+- **MCP tools** (`mcp/tools/placementReport.mjs`):
+  - **`record_cost`**: price, fees, currency, paid date, invoice reference,
+    and optionally an invoice file from a local path, which goes to the file
+    store. Card numbers and IBANs are refused.
+  - **`placement_report`** (month, or from/to): spend against budget and by
+    vendor, verified links, cost per verified link, PR spend with the month's
+    syndication summary (independent sources), and each live link's
+    before/after for its target page and up to 5 tracked keywords, with the
+    overlaps and the label.
+- **`src/views/LinkSpend.tsx`** is the fleet "Link spend" screen, By client
+  or By vendor, with This month / 3 / 12 months / All. It's in the sidebar
+  and the command bar. It was checked at 1024 and 375 px on a throwaway
+  local vault.
+
+**Left for after Session B's fixes:** the Costs and Results tabs on the Link
+Plan item. They go in B's kit panel, and use the same pure modules plus
+`/api/gsc/series`.
+
+**Session D:** have `record_live_version` and the server monitor set
+`liveAt` and write the annotation the same way (`liveAtPatch` +
+`linkLiveAnnotation`, insert).
+
+Tests:
+- `test/placement_results_check.mjs`;
+- a section in `mcp_write_check`, which is **acceptance 7**: a link marked
+  live on 2026-05-19 gets its annotation, once, with the date kept, and
+  `placement_report` shows its 28-day before/after with the May 2026 core
+  update listed, as indicative, not proof.

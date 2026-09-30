@@ -542,6 +542,34 @@ async function main() {
   const addGu = await call("add_google_update", { name: "October 2026 core update", date: "2026-10-07", sourceUrl: "https://status.search.google.com/incidents/test123", dryRun: true });
   assert.equal(addGu.dryRun, true);
   log("  ok: list_google_updates (built-in + window), add_google_update refuses a third-party source");
+
+  // Acceptance 7: a link marked live on a date → an annotation, and placement_report's
+  // 28-day before/after with the overlapping Google update listed.
+  const a7 = await call("create_link_plan_item", { project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/ceramic-coating/", anchorType: "branded", status: "ordered", price: 250, dedupeKey: "a7-link" });
+  const a7id = a7.item.id;
+  await call("update_link_plan_item", { id: a7id, status: "live", liveAt: "2026-05-19", liveUrl: "https://goodblog.example/a7" });
+  const annRows = (await readTables(["annotation"])).tables.annotation.filter((x) => x.id === `ann|link-live|${a7id}`);
+  assert.equal(annRows.length, 1, "annotation created");
+  assert.equal(annRows[0].date, "2026-05-19");
+  assert.equal(annRows[0].kind, "links");
+  await call("update_link_plan_item", { id: a7id, status: "verified" });
+  assert.equal((await readTables(["linkPlanItem"])).tables.linkPlanItem.find((x) => x.id === a7id).liveAt, "2026-05-19", "live date never moved");
+  assert.equal((await readTables(["annotation"])).tables.annotation.filter((x) => x.id === `ann|link-live|${a7id}`).length, 1, "not added twice");
+  // Costs: a card number is refused; a receipt number goes on.
+  assert.match(JSON.stringify(await call("record_cost", { id: a7id, invoiceRef: "4111 1111 1111 1111" }, { expectError: true })), /card number/);
+  await call("record_cost", { id: a7id, fees: 25, paidAt: "2026-05-18", invoiceRef: "INV-A7" });
+  const rep = await call("placement_report", { project: P1.id, month: PLAYBOOK_MONTH });
+  const r7 = rep.results.find((x) => x.item.id === a7id);
+  assert.ok(r7, "the live link has a result");
+  const w28 = r7.windows.find((w) => w.days === 28);
+  assert.equal(w28.ready, true);
+  assert.ok(w28.before.clicks > 0, "clicks before, from the lifetime store");
+  assert.ok(r7.overlaps.googleUpdates.some((u) => u.name === "May 2026 core update"), "the overlapping Google update is listed");
+  assert.equal(r7.label, "indicative-not-proof");
+  assert.match(r7.labelText, /Indicative, not proof/);
+  assert.ok(rep.spend.verifiedLinks >= 1);
+  assert.match(rep.spend.committed, /\$/);
+  log("  ok: acceptance 7 — live on a date → annotation (once, date kept), record_cost (no card numbers), placement_report 28-day before/after with the May 2026 core update listed, indicative not proof");
   const kinds = await call("list_work_kinds");
   assert.ok(!JSON.stringify(kinds).toLowerCase().includes("disavow"), "no disavow anywhere in the kinds");
   log("  ok: fleet overview ranks by attention; domain backfill dry run; no disavow in outputs");

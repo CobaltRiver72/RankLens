@@ -49,6 +49,7 @@ const VIEWS: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "activity", label: "Claude activity", icon: Bot },
   { key: "imports", label: "Imports", icon: Upload },
   { key: "portfolio", label: "Portfolio · all clients", icon: Briefcase },
+  { key: "linkspend", label: "Link spend · all clients", icon: Coins },
   { key: "campaigns", label: "Campaigns", icon: Megaphone },
   { key: "marketplace", label: "Link Marketplace", icon: Store },
   { key: "fleetissues", label: "Issues · all clients", icon: ShieldAlert },

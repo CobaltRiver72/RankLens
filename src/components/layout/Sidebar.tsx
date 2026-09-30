@@ -65,6 +65,7 @@ const NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
 // (below a divider) so that distinction is visible, not just conceptual.
 const GLOBAL_NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "portfolio", label: "Portfolio", icon: Briefcase },
+  { key: "linkspend", label: "Link spend", icon: Coins },
   { key: "campaigns", label: "Campaigns", icon: Megaphone },
   { key: "fleetissues", label: "Issues · all clients", icon: ShieldAlert },
   { key: "marketplace", label: "Link Marketplace", icon: Store },
