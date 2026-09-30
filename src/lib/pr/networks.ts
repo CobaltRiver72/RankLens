@@ -5,15 +5,21 @@
 // and the report shows UNIQUE INDEPENDENT SOURCES next to TOTAL PLACEMENTS.
 //
 // Two placements join the same network when any of these holds:
-//   same-domain    they are on the same registrable domain (one site)
-//   partner+week   the same distribution partner, published within a week
-//   template+week  the same page template, published within a week
+//   same-domain      they are on the same registrable domain (one site)
+//   same-partner     the same distribution partner: ONE network, whatever the
+//                    dates (a distributor's pickups trickle in for weeks, and a
+//                    date from when we first checked says nothing about it)
+//   partner-unknown  no partner recorded and not marked organic: we don't know
+//                    where it came from, so these are ONE network until someone
+//                    says, rather than each counting as an independent source
+//   template+week    the same page template, published within a week of each
+//                    other (only the day the piece was PUBLISHED counts)
 // Links chain: A~B and B~C put all three in one network. A placement that
 // joins nothing is a network of one, i.e. an independent source.
 //
-// A missing date counts as "within a week": when we cannot tell, we do not
-// claim independence. The week is a rolling window (WINDOW_DAYS), not a
-// calendar week, so a wave over a weekend is not split.
+// A missing publish date counts as "within a week" for the template rule:
+// when we cannot tell, we do not claim independence. The week is a rolling
+// window (WINDOW_DAYS), not a calendar week.
 //
 // Pure: the server, the MCP and the app import it.
 // ---------------------------------------------------------------------------
@@ -29,11 +35,13 @@ export interface NetworkInput {
   publishedAt?: number | string | null;
   /** The distributor: "EIN Presswire", "OpenPR"… compared case-insensitively. */
   distributionPartner?: string | null;
+  /** Picked up on its own, not distributed: a missing partner is then expected, not unknown. */
+  organic?: boolean | null;
   /** From templateFingerprint(). */
   templateFingerprint?: string | null;
 }
 
-export type NetworkReason = "same-domain" | "partner+week" | "template+week";
+export type NetworkReason = "same-domain" | "same-partner" | "partner-unknown" | "template+week";
 
 export interface Network {
   /** Derived from the lowest member id, so it is stable while the members are. */
@@ -56,6 +64,8 @@ export interface NetworkGrouping {
   independentSources: number;
   /** Distinct registrable domains (a coarser count than independentSources only when one wave spans domains). */
   uniqueDomains: number;
+  /** Placements with no partner recorded that aren't marked organic: grouped as one network until someone says where they came from. */
+  unassigned: number;
 }
 
 function toMs(v: number | string | null | undefined): number | null {
@@ -65,6 +75,7 @@ function toMs(v: number | string | null | undefined): number | null {
 }
 
 const normPartner = (p?: string | null) => (p ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+const UNASSIGNED = "\u0000unassigned";
 
 export function groupIntoNetworks(placements: NetworkInput[], opts: { windowDays?: number } = {}): NetworkGrouping {
   const windowMs = (opts.windowDays ?? WINDOW_DAYS) * DAY;
@@ -74,7 +85,10 @@ export function groupIntoNetworks(placements: NetworkInput[], opts: { windowDays
   const edgeReasons = new Map<number, Set<NetworkReason>>(); // by union-find root after the fact: collected per pair, folded later
   const pairs: [number, number, NetworkReason][] = [];
 
-  const info = ps.map((p) => ({ domain: registrableDomain(p.url), t: toMs(p.publishedAt), partner: normPartner(p.distributionPartner), tpl: p.templateFingerprint || "" }));
+  const info = ps.map((p) => {
+    const named = normPartner(p.distributionPartner);
+    return { domain: registrableDomain(p.url), t: toMs(p.publishedAt), partner: named || (p.organic ? "" : UNASSIGNED), tpl: p.templateFingerprint || "" };
+  });
   const near = (a: number | null, b: number | null) => a == null || b == null || Math.abs(a - b) <= windowMs;
 
   for (let i = 0; i < ps.length; i++) {
@@ -82,7 +96,7 @@ export function groupIntoNetworks(placements: NetworkInput[], opts: { windowDays
       const a = info[i];
       const b = info[j];
       if (a.domain && a.domain === b.domain) pairs.push([i, j, "same-domain"]);
-      if (a.partner && a.partner === b.partner && near(a.t, b.t)) pairs.push([i, j, "partner+week"]);
+      if (a.partner && a.partner === b.partner) pairs.push([i, j, a.partner === UNASSIGNED ? "partner-unknown" : "same-partner"]);
       if (a.tpl && a.tpl === b.tpl && near(a.t, b.t)) pairs.push([i, j, "template+week"]);
     }
   }
@@ -129,5 +143,6 @@ export function groupIntoNetworks(placements: NetworkInput[], opts: { windowDays
     totalPlacements: ps.length,
     independentSources: networks.length,
     uniqueDomains: new Set(info.map((x) => x.domain).filter(Boolean)).size,
+    unassigned: info.filter((x) => x.partner === UNASSIGNED).length,
   };
 }
