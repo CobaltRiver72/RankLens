@@ -923,6 +923,19 @@ Built on Session A's tables, file store and server guard.
   `PlacementVersion` in `types.ts` doesn't declare them, **main session: add them there if you want them typed**). The image licence
   has its own copy button and field.
 
+### Re-review fixes (2026-09-30)
+
+- **Service terms match from the start of a word** (as `enrich.ts` does): "window tint" is in "window tinting".
+- **`save()` / `advance()` catch errors** and show them as a red message; a rejected image upload ("Upload failed (HTTP 404)" in
+  the preview) is seen, not swallowed. After a save the stored image refs replace the picked files, so a second Save can't re-upload.
+- **Session E's sections are mounted** in the kit sheet below the editor: `<LinkCosts item={item} />` and `<LinkResults item={item} />`
+  (both files untouched; nothing needed from them). The sheet opens with Costs and Results headings in the preview.
+- **`planPressure`** no longer counts an item's own live backlink as a second exact link in its month.
+- **Postcodes** are found after a state, "zip", or one of the client's cities, not after any capitalised word ("Today, 50000 drivers" is fine).
+- **`footprint` says "not checked"** (with the reason) when nothing was compared, instead of "passed".
+- The `storageBlocks` comment is current (a byline mismatch also blocks storage; only "no author yet" is storable).
+- Left to the main session: the no-kit warning in `update_link_plan_item` (MCP).
+
 ## 24. Round 7, Session D: verification and monitoring (2026-09-30)
 
 Built on Session A (tables, file store, guards). No screenshots: a gzipped

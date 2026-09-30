@@ -417,11 +417,11 @@ function businessFacts(input: PlacementCheckInput, r: Acc, text: string): void {
     const wrong = found.filter((a) => normStreet(a) !== want);
     if (wrong.length) warn(`The copy has an address that is not the client's ("${wrong.join('", "')}"); on file: ${b.streetAddress}.`, { found: wrong, onFile: b.streetAddress });
   }
-  // Postcode, with or without a state in front of it: after a state, "zip", a comma, or one of the client's cities.
+  // Postcode, with or without a state in front of it: after a state, "zip", or one of the client's cities.
   if (b.postalCode) {
     checked++;
     const cities = [b.addressLocality, ...(client.cities ?? [])].filter((c): c is string => !!c?.trim()).map((c) => c.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    const before = ["\\b[A-Z]{2}", "\\b[A-Z][a-z]+,", "\\b(?:zip|postal)(?:\\s+code)?:?", ...cities.map((c) => `\\b${c},?`)].join("|");
+    const before = ["\\b[A-Z]{2}", "\\b(?:zip|postal)(?:\\s+code)?:?", ...cities.map((c) => `\\b${c},?`)].join("|");
     const re = new RegExp(`(?:${before})\\s+(\\d{5})(?:-\\d{4})?\\b`, "g");
     const wrong = [...new Set([...text.matchAll(re)].map((m) => m[1]))].filter((z) => z !== b.postalCode!.slice(0, 5));
     if (wrong.length) warn(`The copy has a postcode that is not the client's (${wrong.join(", ")}); on file: ${b.postalCode}.`, { found: wrong, onFile: b.postalCode });
@@ -487,7 +487,8 @@ function factStatement(input: PlacementCheckInput, r: Acc, text: string): void {
     const what = (client.serviceTerms ?? []).map(norm).filter(Boolean);
     if (brand.length && where.length && what.length) {
       ran = true;
-      const has = (n: string, list: string[]) => list.some((w) => n.includes(` ${w} `));
+      // Matches from the start of a word, so "window tint" is in "window tinting" (as enrich.ts matches terms).
+      const has = (n: string, list: string[]) => list.some((w) => n.includes(` ${w}`));
       const candidates = [...sentencesOf(text), ...(kit.link?.sentence ? [kit.link.sentence] : [])];
       const ok = candidates.some((s) => {
         const n = ` ${norm(s)} `;
@@ -511,6 +512,7 @@ function footprint(input: PlacementCheckInput, r: Acc, text: string): void {
   const { kit, others, planItem, peers } = input;
   if (!others && !peers) return r.skip("footprint", "no other kits, releases or placements to compare with");
   let clean = true;
+  let compared = 0;
   const mine = shingles(text);
   if (others) {
     if (!mine.size) r.skip("footprint", `the copy is under ${SHINGLE_SIZE} words`);
@@ -518,7 +520,10 @@ function footprint(input: PlacementCheckInput, r: Acc, text: string): void {
       const hits: { id: string; kind: string; label?: string; similarity: number; sameClient: boolean; sameVendor: boolean }[] = [];
       for (const o of others) {
         if (o.id === kit.id) continue;
-        const s = jaccard(mine, shingles(o.text));
+        const theirs = shingles(o.text);
+        if (!theirs.size) continue;
+        compared++;
+        const s = jaccard(mine, theirs);
         if (s >= SIMILAR_AT) {
           hits.push({
             id: o.id,
@@ -545,13 +550,18 @@ function footprint(input: PlacementCheckInput, r: Acc, text: string): void {
   }
   // Three or more placements a month from one seller, marketplace or network is a pattern.
   if (peers && planItem?.network) {
+    compared++;
     const same = peers.filter((p) => p.id !== planItem.id && p.projectId === kit.projectId && p.month === planItem.month && p.network === planItem.network);
     if (same.length + 1 >= NETWORK_WARN_AT) {
       clean = false;
       r.warn("footprint", `${same.length + 1} of this client's placements in ${planItem.month} are on one network (${planItem.network}). Spread them across unrelated sellers.`, { network: planItem.network, month: planItem.month, count: same.length + 1, limit: NETWORK_WARN_AT - 1 });
     }
   }
-  if (clean && !r.notChecked.some((n) => n.check === "footprint")) r.done("footprint");
+  if (!compared) {
+    if (!r.notChecked.some((n) => n.check === "footprint")) r.skip("footprint", "no other kits or releases in the vault to compare with, and no vendor network on this link");
+    return;
+  }
+  if (clean) r.done("footprint");
 }
 
 // ---- the run -----------------------------------------------------------------
@@ -604,8 +614,9 @@ export function runPlacementChecks(input: PlacementCheckInput): PlacementCheckRe
 
 /**
  * The blocks the SERVER refuses to store at all (agency name, disavow, an author
- * who isn't saved, a byline that isn't the author). A kit with one of these can't even be saved as a draft; the
- * others (no author yet, a byline that isn't the author) only stop the order.
+ * who isn't saved, a byline that isn't the author, a byline with no author behind
+ * it). A kit with one of these can't even be saved as a draft. The only block
+ * that is still storable is "no author yet", which just stops the order.
  */
 export function storageBlocks(res: Pick<PlacementCheckResult, "blocks">): CheckFinding[] {
   return res.blocks.filter((b) => ["agency-name", "disavow", "author-not-saved", "byline-mismatch"].includes(String(b.detail?.code)));

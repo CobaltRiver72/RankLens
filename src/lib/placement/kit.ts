@@ -309,13 +309,14 @@ export interface BacklinkContext {
  * planned links from one vendor are one domain. Exact-match links in the item's
  * month are the plan's plus any backlink first seen that month the plan doesn't hold.
  */
-export function planPressure(items: readonly PlanRow[], item: Pick<PlanRow, "id" | "projectId" | "month" | "targetPage" | "vendorDomain">, ctx: BacklinkContext = {}) {
+export function planPressure(items: readonly PlanRow[], item: Pick<PlanRow, "id" | "projectId" | "month" | "targetPage" | "vendorDomain" | "liveUrl">, ctx: BacklinkContext = {}) {
   const page = pageId(item.targetPage);
   const imported = ctx.imported ?? new Set<string>();
   const referring = ctx.referring ?? new Set<string>();
   const newDomains = new Set<string>();
   const newExact = new Set<string>();
-  const planLive = new Set<string>();
+  // The item's own live link is in the backlinks too: it is not a second exact link this month.
+  const planLive = new Set<string>(item.liveUrl ? [pageId(item.liveUrl)] : []);
   let exactThisMonth = 0;
   for (const i of items) {
     if (i.id === item.id || i.projectId !== item.projectId || pageId(i.targetPage) !== page || !COUNTING.has(i.status)) continue;

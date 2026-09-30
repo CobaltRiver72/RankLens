@@ -42,12 +42,17 @@ assert.ok(bylineMatches("By Jane Doe", "Jane Doe") && bylineMatches("Jane Doe, O
   assert.equal(k.link.paragraph, 2);
   assert.match(k.link.sentence, /For a quote on window tint/);
   assert.equal(k.status, "draft");
-  const r = run(k, { anchors: { referringDomains: 40, exactDomains: 2, plannedNewDomains: 0, plannedNewExact: 0, exactThisMonth: 0 }, others: [], knownPages: ["/window-tint/"] });
+  const unrelated = { id: "kit|other", kind: "kit", projectId: "p2", text: "Something else entirely about paint protection film pricing, scheduling and aftercare for new owners in the area." };
+  const r = run(k, { anchors: { referringDomains: 40, exactDomains: 2, plannedNewDomains: 0, plannedNewExact: 0, exactThisMonth: 0 }, others: [unrelated], knownPages: ["/window-tint/"] });
   assert.deepEqual(r.blocks, []);
   assert.deepEqual(r.warnings, [], JSON.stringify(r.warnings));
   assert.equal(r.canOrder, true);
   assert.ok(r.passed.includes("anchor-mix") && r.passed.includes("footprint") && r.passed.includes("target-page"));
   assert.deepEqual(r.notChecked, []);
+  // Nothing to compare with is "not checked", never "passed".
+  const alone = run(k, { others: [{ ...unrelated, id: k.id }] });
+  assert.ok(!alone.passed.includes("footprint") && alone.notChecked.some((n) => n.check === "footprint"));
+  assert.ok(run(k, { others: [] }).notChecked.some((n) => n.check === "footprint"));
 }
 
 // ---- acceptance 1: the agency name is a hard block anywhere ----
@@ -155,7 +160,7 @@ assert.equal(run(mk({ byline: "By Jane Doe" })).canOrder, true);
   // A postcode is found with or without a state in front of it.
   assert.ok(ws(`<p>Acme Tint ${link} Naples 33999.</p>`).some((m) => /postcode/.test(m)));
   assert.ok(ws(`<p>Acme Tint ${link} Naples, zip 33999.</p>`).some((m) => /postcode/.test(m)));
-  assert.deepEqual(ws(`<p>Acme Tint ${link} Naples 34102. Over 10000 cars tinted.</p>`), []);
+  assert.deepEqual(ws(`<p>Acme Tint ${link} Naples 34102. Over 10000 cars tinted. Today, 50000 drivers stopped by.</p>`), []);
   const none = runPlacementChecks({ kit: mk(), profiles: [profile], client: { domain: "acmetint.com" } });
   assert.ok(none.notChecked.some((n) => n.check === "business-facts"), "no facts on file is stated, not passed");
 }
@@ -180,6 +185,8 @@ assert.equal(run(mk({ byline: "By Jane Doe" })).canOrder, true);
   assert.ok(ws(`<p>Acme Tint is in Naples. Come by the ${link} page.</p>`).some((m) => /who the business is/.test(m)), "name + city, but no service");
   assert.ok(ws(`<p>Acme Tint does window tint. Naples is a city. See ${link}.</p>`).some((m) => /who the business is/.test(m)), "name + service, but no place");
   assert.deepEqual(ws(`<p>Acme Tint does window tint in Naples. See ${link}.</p>`), []);
+  // A term matches from the start of a word: "window tint" is in "window tinting", "Naples" in "Naples's".
+  assert.deepEqual(ws(`<p>Acme Tint offers window tinting across Naples. See ${link}.</p>`), []);
 }
 
 // ---- acceptance 3: reusing an article is flagged ----
@@ -256,6 +263,8 @@ assert.equal(run(mk({ byline: "By Jane Doe" })).canOrder, true);
   assert.equal(planPressure(items, { ...items[0], vendorDomain: "g.example" }, { referring: new Set(["g.example"]), referringExact: new Set(["g.example"]) }).thisDomain, "existing-exact");
   // Exact backlinks first seen this month that the plan doesn't hold count toward the month; ones the plan holds don't count twice.
   assert.equal(planPressure(items, items[0], { exactFirstSeenThisMonth: new Set(["x.example/a", "y.example/b"]) }).exactThisMonth, 3);
+  // The item's own live link is in the backlinks too: not a second exact link.
+  assert.equal(planPressure(items, { ...items[0], liveUrl: "https://x.example/a" }, { exactFirstSeenThisMonth: new Set(["x.example/a"]) }).exactThisMonth, 1);
   const withLive = [...items, row("lp8", { vendorDomain: "x.example", liveUrl: "https://x.example/a" })];
   assert.equal(planPressure(withLive, items[0], { exactFirstSeenThisMonth: new Set(["x.example/a"]) }).exactThisMonth, 2, "lp8 and the backlink are one link");
   // The anchor rule with those numbers: a vendor already linking adds no domain.

@@ -18,6 +18,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useClassifier, useReportLinks } from "@/views/backlinks/Anchors";
 import { ChecksList } from "./ChecksList";
+import { LinkCosts } from "./LinkCosts";
+import { LinkResults } from "./LinkResults";
 import { KitAuthors, AuthorForm, useAuthors } from "./KitAuthors";
 import { KitCopyFields } from "./KitCopy";
 import { advanceKit, blankKit, fileUrl, loadCheckInput, pendingImage, saveKit, type DraftImage } from "./KitData";
@@ -28,6 +30,10 @@ export function KitPanel({ item, onClose }: { item: LinkPlanItem; onClose: () =>
       <SheetContent width="max-w-2xl" aria-describedby={undefined}>
         <div className="flex-1 overflow-y-auto p-5">
           <KitEditor item={item} />
+          <div className="mt-6 space-y-6 border-t pr-4 pt-5">
+            <LinkCosts item={item} />
+            <LinkResults item={item} />
+          </div>
         </div>
       </SheetContent>
     </Sheet>
@@ -126,20 +132,30 @@ function KitEditor({ item }: { item: LinkPlanItem }) {
   const save = async () => {
     setMsg(null);
     const patch = { title, copyHtml: html, anchorText: anchor, anchorType, targetUrl: target, images, authorProfileId: authorId || null, byline: byline || null };
-    const out = await saveKit(
-      stored,
-      { projectId: item.projectId, linkPlanItemId: item.id, title, copyHtml: html, anchorText: anchor, anchorType, targetUrl: target, authorProfileId: authorId || undefined, byline: byline || undefined, images },
-      patch,
-      ctxFor,
-    );
-    setMsg(out.refused ? { tone: "bad", text: `Not saved: ${out.refused.join(" ")}` } : { tone: "ok", text: "Saved, with the checks." });
+    try {
+      const out = await saveKit(
+        stored,
+        { projectId: item.projectId, linkPlanItemId: item.id, title, copyHtml: html, anchorText: anchor, anchorType, targetUrl: target, authorProfileId: authorId || undefined, byline: byline || undefined, images },
+        patch,
+        ctxFor,
+      );
+      if (out.kit) setImages(out.kit.images);
+      setMsg(out.refused ? { tone: "bad", text: `Not saved: ${out.refused.join(" ")}` } : { tone: "ok", text: "Saved, with the checks." });
+    } catch (e) {
+      // A rejected image (too large, store full, no network) must be seen, not swallowed.
+      setMsg({ tone: "bad", text: `Not saved: ${e instanceof Error ? e.message : String(e)}` });
+    }
   };
 
   const advance = async (status: "ready" | "sent") => {
     setMsg(null);
     if (!stored) return setMsg({ tone: "bad", text: "Save the kit first." });
-    const out = await advanceKit(stored, status, ctxFor);
-    setMsg(out.refused ? { tone: "bad", text: `Can't mark it ${status}: ${out.refused.join(" ")}` } : { tone: "ok", text: status === "sent" ? "Marked sent. What was sent is now a record." : "Marked ready." });
+    try {
+      const out = await advanceKit(stored, status, ctxFor);
+      setMsg(out.refused ? { tone: "bad", text: `Can't mark it ${status}: ${out.refused.join(" ")}` } : { tone: "ok", text: status === "sent" ? "Marked sent. What was sent is now a record." : "Marked ready." });
+    } catch (e) {
+      setMsg({ tone: "bad", text: `Can't mark it ${status}: ${e instanceof Error ? e.message : String(e)}` });
+    }
   };
 
   const fields = React.useMemo(() => copyFields(draft, profile), [draft, profile]);
