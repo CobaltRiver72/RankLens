@@ -768,6 +768,98 @@ tables patching and reading.
 **For B–E:** use these tables and types as they are. If one needs a field,
 ask the main session rather than changing `db.ts` or `types.ts`.
 
+## 25. Round 7, Session B: placement kit and pre-order checks (2026-09-30)
+
+Built on Session A's tables and guards, unchanged. Files: `src/lib/placement/checks.ts`,
+`src/lib/placement/kit.ts`, `mcp/tools/placement.mjs`, `src/views/linkplan/*`.
+
+### The six checks (`checks.ts`, one pure module for the app, the MCP and the server)
+
+`runPlacementChecks(input)` returns `{findings, blocks, warnings, passed, notChecked, canOrder}`.
+A check that lacks its data goes in `notChecked` with the reason; it never reads as passed.
+
+| Check | Level | What it does |
+|---|---|---|
+| `agency-name` | **block** | `shop positioner` in any case, spacing or dots, in the copy, byline, title, link text or URL, alt text, caption or source. Uses `guards.ts`, so it is the server's rule. |
+| `author` | **block** | No author; not one of the client's saved, non-archived profiles; or a byline that isn't that person ("By Jane Doe" and "Jane Doe, Owner" pass). |
+| `disavow` | **block** | The word anywhere in what goes out. |
+| `anchor-mix` | warning | Exact-match: from **5+ referring domains**, warns when `(exact + planned exact + 1) / (domains + planned + 1)` is **over 20%**; below 5, warns when this would be **more than 1 exact-match link per page per month**. The message and `detail` carry the numbers. Also warns when the kit's anchor isn't the planned anchor. |
+| `target-page` | warning | Target is https, has no utm/gclid parameters, is on the client's own site, is the page the plan says, is one of the known site pages, and the copy really links to it with that anchor. |
+| `business-facts` | warning | NAP against `Project.business` and `owner`: phone numbers, street address, postcode, and the business name spelled as on record. |
+| `fact-statement` | warning | "Founded in / since / N years in business" against `foundingDate`; superlatives that need evidence ("best", "#1", "award-winning"…); and at least one sentence naming the business with a city or service. |
+| `footprint` | warning | Jaccard of 5-word shingles ≥ **0.8** against every other kit and PR release in the vault; says whether it is another client's, another of this client's, or the same vendor's. |
+
+`storageBlocks()` is the subset the server refuses to *store* (agency name, disavow, unsaved author). The app and
+the MCP refuse those before writing; "no author yet" and "byline isn't the author" only stop the order.
+
+### Decisions I made that the main session should confirm
+
+The original plan §1 isn't in the repo, so the wording of the five warnings comes from the names Session A put in
+`CheckFinding["check"]` (`anchor-mix`, `target-page`, `business-facts`, `fact-statement`, `footprint`) and from the
+Decisions table. **If §1 means something different by `target-page`, `business-facts` or `fact-statement`, tell me
+and only `checks.ts` changes.**
+1. **Exact = domains.** The 20% rule counts referring *domains*, as the Decisions table says. The older
+   `anchor_plan_check` counts anchors per domain and type; it is untouched and can disagree by a point or two.
+2. A link still in the plan but not yet in the backlink data counts on both sides of the share. One already in the
+   backlinks (by live URL) is not counted twice.
+3. The "per month" rule counts planned, ordered, live and verified exact links to the same page in the kit's month.
+4. `fact-statement` and `business-facts` only ever warn, and only on what the client's record contradicts or lacks.
+5. One kit per planned link (`kit|<linkPlanItemId>`). A **sent** kit can't be edited; the change goes in a new kit.
+6. Marking a kit **sent** freezes `pv|sent|<kitId>` (a `placementVersion`, kind `sent`, with every link in the copy
+   and its rel). Session D diffs the Live version against it.
+
+### MCP tools (`mcp/tools/placement.mjs`; 84 tools on the server now, with Sessions C and D merged, `docs/MCP-TOOLS.md` regenerated)
+
+- `create_placement_kit`: article (HTML or text), anchor/target default from the plan item, `author` (saved id or
+  name), byline, images (a local `path` is uploaded to the file store, or a stored `file` ref), extra links. Runs the
+  checks and stores them. Idempotent (a planned link with a kit returns it). dryRun supported.
+- `update_placement_kit`: edit, re-check (no changes = re-check), `status: ready | sent`. Any edit puts the kit back to draft.
+- `list_author_profiles`, `upsert_author_profile`: a social profile **requires evidence**; nothing is guessed.
+  Profiles are archived, not deleted. Same name = same profile.
+- Hard blocks are refused in the tool with the rule's words (nothing written) and the server refuses them again.
+
+### App (`src/views/linkplan/`)
+
+- **Link Plan** has an "Open kit" column (a sheet): title, article, anchor/target, author picker, byline, images
+  (uploaded to the file store, alt text required), the checks (blocks red, warnings amber with numbers, "not checked"
+  grey), Save / Mark ready / Mark sent, **a copy button on every field**, and the author profiles list (add, edit,
+  archive). The app refuses to save what the server would refuse, so nothing sits in the browser database retrying forever.
+- The status dropdown refuses ordered/live/… for a link whose kit has a hard block (same rule the server enforces).
+- **Edits outside my files, for the main session to review:** `src/views/LinkPlan.tsx` (the Kit column, the status gate,
+  the sheet; ~35 lines), `mcp/server.mjs` (one import, one register call), `mcp/list-tools.mjs` (three names in `WRITE`),
+  `docs/MCP-TOOLS.md` (regenerated).
+
+### Acceptance
+
+| # | Result |
+|---|---|
+| 1 | Agency name in byline, copy, alt text, caption or a link is refused: by the tool (nothing written), by the app (Save disabled), and by the server on a browser save (409 `placement-rule`). |
+| 2 | Warned, with the numbers; never blocks. Both rules, the 5-domain boundary, and exactly 20% passing are tested. |
+| 3 | A second client's copy at ≥ 0.8 is flagged ("82% … another client's kit"); a release counts too. |
+| 9 | Two kits use the same saved profile (same name and bio); an author outside the client's list is refused. |
+
+### Tests
+
+- `test/placement_checks_check.mjs`: the checks and the kit/author builders (pure).
+- `test/placement_kit_db_check.ts`: the app's writes against a fake database, including what is refused and the order gate.
+- `test/placement_kit_mcp_check.mjs`: a real server + MCP client: profiles, refusals, the anchor rule, reuse across clients,
+  ready → sent, the edit lock, and a browser save refused by the server.
+- All 62 `test/*_check.*` suites pass and `npx tsc -b --noEmit` is clean. The kit sheet was checked in the browser on a
+  throwaway vault (blocks, copy fields, sent lock, no sideways scroll).
+
+### Left / for others
+
+- **Anchor counts in the app** use the reconciled backlink data the Anchors tab uses (`useReportLinks`, `useClassifier`),
+  so the 20% rule needs a backlink import to run; without one it says "not checked" or falls to the per-month rule.
+  The MCP reads the same through the vault snapshot.
+- **Pre-order check on Session C's releases:** `footprint` already compares against `prRelease` copy. A release-side
+  check (agency name and lock) is the server guard's; I didn't build a release checker.
+- **Session D:** `placementVersion` Sent rows are created by `update_placement_kit status=sent` and the app's Mark sent.
+- **Not built:** an "order" button. Ordering is still the status change on the link plan row (gated by the kit).
+- In a fresh worktree run `npm ci` at the root and in `mcp/` before the suites (same note as Session C).
+
+
+
 ### Session C, finished (2026-09-30)
 
 Built on Session A's tables, file store and server guard.

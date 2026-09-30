@@ -37,6 +37,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { useOpenLinksToPage } from "@/views/backlinks/openLinksToPage";
+import { KitPanel } from "@/views/linkplan/KitPanel";
+import { orderBlockReason } from "@/views/linkplan/KitData";
 
 const STATUS_LABEL: Record<LinkPlanStatus, string> = {
   planned: "Planned",
@@ -105,6 +107,9 @@ export function LinkPlan() {
   const [by, setBy] = React.useState<ByFilter>("all");
   const [showCancelled, setShowCancelled] = React.useState(false);
   const [adding, setAdding] = React.useState(false);
+  // Round 7: the placement kit for one planned link, and a refusal to order without a clean kit.
+  const [kitFor, setKitFor] = React.useState<string | null>(null);
+  const [orderMsg, setOrderMsg] = React.useState<string | null>(null);
 
   const items = useLiveQuery<LinkPlanItem[]>(() => (projectId ? db.linkPlanItem.where("projectId").equals(projectId).toArray() : []), [projectId]);
   const budget = useLiveQuery(() => (projectId ? db.linkBudget.get(linkBudgetId(projectId, month)) : undefined), [projectId, month]);
@@ -208,7 +213,16 @@ export function LinkPlan() {
           <select
             value={row.original.status}
             onClick={(e) => e.stopPropagation()}
-            onChange={(e) => void updateLinkPlanItem(row.original.id, { status: e.target.value as LinkPlanStatus })}
+            onChange={async (e) => {
+              const next = e.target.value as LinkPlanStatus;
+              const why = await orderBlockReason(row.original, next);
+              if (why) {
+                setOrderMsg(why);
+                return;
+              }
+              setOrderMsg(null);
+              void updateLinkPlanItem(row.original.id, { status: next });
+            }}
             aria-label="Status"
             className={cn("h-7 rounded-md border px-1.5 text-xs font-medium", STATUS_TONE[row.original.status])}
           >
@@ -246,6 +260,24 @@ export function LinkPlan() {
         accessorFn: (r) => r.lastCheck?.checkedAt ?? 0,
         cell: ({ row }) => <LastCheck item={row.original} />,
         meta: { label: "Last check" } satisfies ColumnMetaRL,
+      },
+      {
+        id: "kit",
+        header: "Kit",
+        size: 90,
+        accessorFn: (r) => r.id,
+        cell: ({ row }) => (
+          <button
+            className="text-xs text-primary hover:underline"
+            onClick={(e) => {
+              e.stopPropagation();
+              setKitFor(row.original.id);
+            }}
+          >
+            Open kit
+          </button>
+        ),
+        meta: { label: "Placement kit" } satisfies ColumnMetaRL,
       },
       {
         id: "work",
@@ -319,6 +351,15 @@ export function LinkPlan() {
         highlight={isFocus(linkBudgetId(projectId, month))}
       />
 
+      {orderMsg && (
+        <div role="alert" className="flex items-start justify-between gap-3 rounded-md border border-rose-300 bg-rose-50 p-2 text-xs text-rose-900 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-100">
+          <span>{orderMsg}</span>
+          <button className="underline" onClick={() => setOrderMsg(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {adding && <AddLinkForm projectId={projectId} month={month} onDone={() => setAdding(false)} />}
 
       <div className="flex flex-wrap items-center gap-3">
@@ -350,6 +391,7 @@ export function LinkPlan() {
           />
         )}
       </div>
+      {kitFor && items?.find((i) => i.id === kitFor) && <KitPanel item={items.find((i) => i.id === kitFor)!} onClose={() => setKitFor(null)} />}
     </FillView>
   );
 }

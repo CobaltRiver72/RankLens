@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 79 tools: 60 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 84 tools: 65 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -364,6 +364,67 @@ Fetch a live URL and check its link to the client: HTTP status, the link's rel (
 | `planItemId` | string |  |  |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
+### `create_placement_kit`
+
+Write the kit for one planned link: the article (HTML or text), the anchor and target (default: the plan item's), images with alt text, and the author, which must be one of the client's saved profiles (list_author_profiles / upsert_author_profile) so every placement shows the same name and bio. One kit per planned link. The pre-order checks run and are stored with it: warnings (anchor mix, target page, business facts, fact statement, reused copy) are shown and never stop an order; the agency's name, an unsaved author or disavow anywhere is refused. Idempotent: a planned link that already has a kit returns it (use update_placement_kit).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `linkPlanItemId` | string | yes | The planned link (from link_plan). |
+| `title` | string | yes |  |
+| `copyHtml` | string |  | The article as HTML, with the link in it. Give this or copyText. |
+| `copyText` | string |  |  |
+| `anchorText` | string |  | Default: the planned anchor. |
+| `anchorType` | `branded` \| `partial` \| `exact` \| `naked` \| `generic` |  | Default: the planned anchor type. |
+| `targetUrl` | string |  | Default: the planned target page. |
+| `author` | string |  | Saved author profile: id or exact name. |
+| `byline` | string |  | Only when it differs from the profile's name; it must still be that person. |
+| `images` | { path?: string, file?: { key: string, sha256: string, contentType: string, size: number, createdAt: number, name?: string }, alt: string, caption?: string, source?: string, license?: string }[] |  |  |
+| `extraLinks` | { url: string, anchor: string, rel?: string }[] |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dedupeKey` | string |  | Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `update_placement_kit`
+
+Change a kit's article, link, images, author or byline, re-run the checks, or move it on: status "ready" (needs no hard block) or "sent" (what goes to the vendor is frozen as the Sent version; a sent kit can't be edited). Any edit re-runs the checks and puts the kit back to draft. Warnings never stop status ready or sent; hard blocks do. With no changes it just re-checks (dryRun: true shows the result without saving).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | The kit id (kit\|<linkPlanItemId>) or the planned link's id. |
+| `title` | string |  |  |
+| `copyHtml` | string |  |  |
+| `copyText` | string |  |  |
+| `anchorText` | string |  |  |
+| `anchorType` | `branded` \| `partial` \| `exact` \| `naked` \| `generic` |  |  |
+| `targetUrl` | string |  |  |
+| `author` | string,null |  | Saved author profile (id or exact name); null removes the author. |
+| `byline` | string \| null |  | null clears it (the profile's name is used). |
+| `images` | { path?: string, file?: { key: string, sha256: string, contentType: string, size: number, createdAt: number, name?: string }, alt: string, caption?: string, source?: string, license?: string }[] |  | Replaces the kit's images. |
+| `extraLinks` | { url: string, anchor: string, rel?: string }[] |  |  |
+| `status` | `draft` \| `ready` \| `sent` |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `upsert_author_profile`
+
+Create or update one of a client's author profiles: a real person (usually the owner or an expert the client confirms), with a bio that is used word for word on every placement. Match by id, or by name (same name = same profile). A social profile needs evidence that it is the person's own (e.g. the client's site links to it); profiles are never guessed or invented. Profiles are archived, not deleted. Can't contain the agency's name.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `id` | string |  | Edit this profile (lets you rename). Omit to match by name. |
+| `name` | string | yes |  |
+| `bio` | string |  | Required for a new profile. |
+| `headshot` | { path?: string, file?: { key: string, sha256: string, contentType: string, size: number, createdAt: number, name?: string } } \| null |  | A local image (path) or a stored file; null removes it. |
+| `socials` | { url: string, network?: string, evidence: string }[] |  | Replaces the list. Each needs evidence. |
+| `profileEvidence` | string |  | Where this person was confirmed as the client's owner or expert. |
+| `archived` | boolean |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dedupeKey` | string |  | Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
 ### `set_project_domain`
 
 Set the canonical domain a client is resolved by (any form accepted; stored as a bare host like acme.com).
@@ -686,6 +747,28 @@ For a target page: its current anchor mix (live, non-spam backlinks, the app's c
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `targetPage` | string | yes |  |
 | `maxExactPct` | number |  |  |
+
+### `list_author_profiles`
+
+A client's saved author profiles: the real people its placements are written as (name, bio, headshot, confirmed social profiles with their evidence), and how many kits use each. Placements pick from this list, so the same person always shows the same name and bio.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `includeArchived` | boolean |  |  |
+
+### `record_live_version`
+
+Fetch the page a placement is live on and record what it says: the article text (approximate: the main-content block), every link in it (exact), and the link context (the anchor, the sentence around it, rel, href, where it resolves). A gzipped HTML snapshot of the page is stored in the file store (no screenshots). The live version is compared with the Sent version and the diff says what changed: anchor changed, target changed, a link added or removed (all exact), and how much of the copy is left (approximate). Also marks the plan item verified / wrong-target / lost like verify_link_placement. An unreachable page records nothing. The server re-checks every live placement weekly and records a new live version only when the result changes.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `planItemId` | string | yes |  |
+| `liveUrl` | string |  | The page the link is on. Defaults to the plan item's liveUrl. |
+| `snapshot` | boolean |  | Store the HTML snapshot (default true). |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dedupeKey` | string |  | Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `list_site_pages`
 
