@@ -4,7 +4,7 @@ import { summarizeIssues } from "../../src/lib/issues/model.ts";
 import { linkBudgetId, linkPlanTotals } from "../../src/lib/linkplan/model.ts";
 import { isOverdue } from "../../src/lib/work/model.ts";
 import { normalizeDomain, projectDomain, projectDomainSource } from "../../src/lib/projectDomain.ts";
-import { gsc, gscStoreAvailable } from "../gscSource.mjs";
+import { gsc, gscClients, gscStoreAvailable } from "../gscSource.mjs";
 import { loadFromVault } from "../vaultSource.mjs";
 import { linksWithQuarantine } from "../anchors.mjs";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
@@ -175,6 +175,64 @@ export function registerSiteTools(server) {
   );
 
   server.registerTool(
+    "connect_gsc_property",
+    {
+      title: "Connect a client to its Search Console property",
+      description:
+        "ONLY when the user has asked for it, and ONLY with their explicit permission. Without confirm (the default) it changes nothing: it shows the client, its current property, the proposed one, whether the connected Google login can read it and whether another client already uses it — and, with no property given, the properties in the Google account that match the client's domain. Show that to the user and ask. Only after they say yes, call again with confirm: true: it sets the property and the client then syncs in the background (its 16-month history first). Refused while Google is not connected, for a property the login cannot read, or one another client uses.",
+      inputSchema: {
+        project: PROJECT,
+        property: z.string().min(3).max(300).optional().describe("sc-domain:acme.com or https://www.acme.com/ — exactly as Search Console lists it. Omit to see the candidates."),
+        confirm: z.boolean().optional().describe("true only after the user said yes to this exact client and property. Default false: preview only."),
+      },
+    },
+    guarded(async ({ project, property, confirm }) => {
+      const p = await resolveProject(project);
+      if (!(await gscStoreAvailable())) throw new Error("The Search Console store is not available on the server.");
+      const client = (await gscClients()).find((c) => c.projectId === p.id);
+      if (!client) throw new Error(`${p.name} is not registered on the server yet: open RankLens once so the browser sends the client list.`);
+      if (!property) {
+        const { properties } = await gsc.googleProperties();
+        const host = (u) => String(u).toLowerCase().replace(/^sc-domain:/, "").replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/^www\./, "");
+        const d = projectDomain(p);
+        return json({
+          project: projectRef(p),
+          current: p.gscProperty ?? null,
+          domain: d ?? null,
+          candidates: properties.filter((x) => d && host(x.property) === host(d) && x.permission !== "siteUnverifiedUser"),
+          note: "Nothing was changed. Pick the property with the user, then call again with property (and confirm: true only after their yes).",
+        });
+      }
+      const pre = await gsc.connectPreview(client.clientId, property);
+      if (!confirm) {
+        return json({
+          project: projectRef(p),
+          ...pre,
+          changed: false,
+          note: pre.ok ? "Nothing was changed. Ask the user: connect this client to this property? Only after a yes, call again with confirm: true." : `Cannot connect: ${pre.problem?.message}`,
+        });
+      }
+      if (!pre.ok) throw new Error(pre.problem?.message ?? "Cannot connect.");
+      // The project first (what the app shows and pushes), then the server's
+      // registry; if the server refuses, the project goes back as it was.
+      const before = p.gscProperty ?? null;
+      const put = async (value) =>
+        writeTables(["project"], (t) => {
+          const cur = (t.project || []).find((x) => x.id === p.id);
+          return { ops: [{ op: "put", table: "project", row: { ...cur, gscProperty: value ?? undefined, updatedAt: clock().now, updatedBy: CLAUDE } }] };
+        });
+      await put(property);
+      try {
+        const r = await gsc.connect(client.clientId, property);
+        return json({ project: projectRef(p), connected: true, previous: before, property, preview: r.preview, note: "Connected. It syncs in the background: its 16-month history first, then daily." });
+      } catch (e) {
+        await put(before).catch(() => {});
+        throw e;
+      }
+    }),
+  );
+
+  server.registerTool(
     "backfill_project_domains",
     {
       title: "Backfill project domains",
@@ -284,7 +342,9 @@ export function registerSiteTools(server) {
           project: p.name,
           projectId: p.id,
           domain: projectDomain(p) ?? null,
-          gsc: a
+          // Numbers only for a client being synced (the user connected it; it
+          // then syncs in the background): stale stored days would read as a fall.
+          gsc: a && g.tracked
             ? {
                 synced: !!g.tracked,
                 clicks: a.clicks,
@@ -295,7 +355,14 @@ export function registerSiteTools(server) {
                 position: +a.position.toFixed(1),
                 positionPrev: b ? +b.position.toFixed(1) : null,
               }
-            : { synced: !!g?.tracked, note: g?.gscProperty ? "no stored days in this window" : "no Search Console property" },
+            : {
+                synced: !!g?.tracked,
+                note: !g?.gscProperty
+                  ? "not connected to Search Console (the user connects it on Imports)"
+                  : !g.tracked
+                    ? "connected; its sync starts in the background (numbers once its history is in)"
+                    : "no stored days in this window",
+              },
           issues: { open: sum.open, ...sum.bySeverity },
           work: {
             open: work.filter((w) => w.status === "planned" || w.status === "doing").length,

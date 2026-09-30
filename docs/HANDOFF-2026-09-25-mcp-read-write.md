@@ -553,3 +553,147 @@ shows as "Needs attention" on Portfolio, with wins apart, and as the MCP tool
     for the user to get access to.
 
 Tests: `test/gsc_match_properties_check.ts`.
+
+## 21. HARD RULES: Search Console is connected and synced by the user only (2026-09-29)
+
+These are the user's rules, and they replace §18's "Track all" and §20's
+Apply buttons:
+
+- **Only the user connects a client to Search Console**, by hand, on
+  Imports. Portfolio's card is now a read-only "Search Console connection
+  check" (`GscConnectionCheck.tsx`). For each client it shows connected and
+  synced, connected but never synced, or not connected. "Check my Google
+  account" says whether the property is in the Google login's list, and only
+  reads. "Open in Imports" goes to that client's connection.
+  `GscPropertyMatcher.tsx` is deleted.
+- **Nothing syncs automatically.** "Track all" is removed: `gscTrackAll.mjs`,
+  the `/api/gsc/track-all` route and its UI. A property is tracked only by
+  the user's own sync (`/api/gsc/refresh` from Imports).
+  `server/gscTrackAllRetire.mjs` runs once at boot while
+  `gsc/track-all.json` exists. It untracks exactly the properties the switch
+  added (tracked within a minute of its `since`), then renames the file to
+  `.retired`. The user chose "stop syncing, keep data" for those 19.
+- **No Google connection, no sync.** `canSync` is the companion's
+  `status().connected`:
+  - `gscIngest` runs and refreshes do nothing without it (no request, no
+    write) and report `fetcher.blocked`;
+  - `/api/gsc/refresh` and `/api/gsc/track?on=1` answer 409
+    `gsc-not-connected` before anything is marked;
+  - `/api/gsc/status` reports `google: {connected, reason}`, and Portfolio
+    shows a red "nothing is syncing" banner.
+- **Claude's MCP** has no tool that connects a property or starts a sync.
+  If one is ever added, it only proposes, and it waits for the user's yes.
+- **Accuracy:** Portfolio and `fleet_overview` show 28-day numbers only for
+  clients being synced. A stopped client's data is kept but not shown as
+  current, because it would read as a false drop.
+
+Tests: `test/gsc_sync_rules_check.mjs`, which replaces `gsc_track_all_check`.
+
+## 22. Connected clients sync in the background; connecting through the MCP asks first (2026-09-30)
+
+The user refined §21:
+- **The user connects** each client's property: on Imports, or through the
+  MCP when they ask for it.
+- **Once a client is connected, it syncs in the background**, with no
+  buttons.
+- The hard rules stay: nothing syncs while Google is disconnected, and
+  nothing ever connects a client except the user.
+
+- **`server/gscAutoSync.mjs`** checks every 2 minutes. While Google is
+  connected, every registered client that has a property and isn't tracked
+  yet gets tracked, and its sync is queued with the fetcher (the 16-month
+  backfill first). Clients with no property are never touched. Under this
+  rule, the clients §21 stopped resume syncing, because their properties are
+  set.
+- **The MCP tool `connect_gsc_property`** takes project, property and
+  confirm:
+  - Without a property, it lists the Google account's properties that match
+    the client's domain.
+  - Without `confirm`, it previews only: the current property, the proposed
+    one, whether the login can read it, and whether another client uses it.
+  - With `confirm: true`, which goes only after the user's yes, it writes
+    `project.gscProperty` into the vault, then calls
+    `POST /api/gsc/connect?confirm=<property>`. That call updates the registry
+    entry and starts the sync. If the server refuses, the vault write is
+    rolled back.
+- **New server routes:**
+  - `GET /api/gsc/google-properties` (read-only);
+  - `GET /api/gsc/connect` (preview);
+  - `POST /api/gsc/connect`, which needs `confirm` to equal the property and
+    refuses when Google isn't connected, when the login can't read the
+    property, or when another client already uses it.
+- **Portfolio's connection check** lists only the clients that are not
+  connected. It stays read-only; "Open in Imports" takes you to the client.
+
+Tests: `test/gsc_sync_rules_check.mjs` §6 and §7, and `mcp_write_check`.
+
+## Round 7, Session C: monthly PR — pure parts only (2026-09-30)
+
+**Status: partial, on purpose.** Session A (the tables, file store and the
+approved-release lock) was not on `main` when this session ran, so everything
+that needs it is **not built**. What is built touches only files Session C owns
+and imports nothing from Session A. Nothing is wired into `server/index.mjs`,
+the MCP or the app, so this deploys inert.
+
+### Built
+
+| File | What it does |
+|---|---|
+| `src/lib/pr/syndication.ts` | `parseUrlList` (pasted text → clean, de-duplicated URLs, refused lines listed), `normalizeSyndicationUrl`, `controlUrl` (a made-up page on the same host), `classifyControl`, `judgeSyndication`, `registrableDomain`. |
+| `src/lib/pr/template.ts` | `templateFingerprint(html)`: a hash of the page skeleton, from the top and bottom of the page, so the article length doesn't change it. `""` when there's too little structure. |
+| `src/lib/pr/networks.ts` | `groupIntoNetworks`: placements that share a site, a distribution partner in the same week, or a template in the same week are one network. Gives total placements, independent sources and unique domains. |
+| `src/lib/pr/report.ts` | `summarizeSyndication`: live, link-missing, gone, unverified, **independent live sources next to total placements**, dofollow count, hosts whose status codes can't be trusted, and a one-line headline. |
+| `server/syndication.mjs` | `controlTest`, `controlTests` (one per host), `checkSyndicationBatch`. Every hop is checked so a pasted private address, or a redirect into one, is refused (`assertPublicUrl`). |
+| `test/pr_syndication_check.mjs` | Covers all of the above, including a local test server with an honest-404 host, a 200-for-everything host and a redirect-to-home host. |
+
+### The control test, as built
+
+- One made-up address per **host**, not per registrable domain, because
+  subdomains on blog platforms behave differently.
+- Verdicts: `honest-404`, `soft-200`, `soft-redirect`, `blocked`, `error`,
+  `unreachable`.
+- A link found in the page counts as live whatever the host says. A 200 with
+  **no** link on a soft host is `suspect-soft-404`, never "live". `statusTrusted`
+  is true only for an honest-404 host.
+
+### Decisions I made that the main session should confirm
+
+The original §3 text isn't in the repo, so these come from the Session C list in `ROUND-7-PLAN.md`:
+1. **Network rule:** `same-domain`, or `partner+week`, or `template+week`, chained.
+   A rolling 7-day window (`WINDOW_DAYS`), not a calendar week. A placement with
+   **no date** counts as inside the window, so the report never claims
+   independence it can't show.
+2. **"Independent sources"** counts networks. "Independent live" counts networks
+   with at least one live, linked placement.
+3. **Template fingerprint** is a hint only; it never groups placements without
+   the same week.
+
+### Not built (waiting on Session A)
+
+- `create_pr_release`, `approve_pr_release`, `add_syndication_urls` in `mcp/tools/pr.mjs`.
+- `src/views/PrReleases.tsx`.
+- Versioned releases, the approval lock and the stored fact-check result. These
+  need `prRelease` and the vault patch guard.
+- Saving syndication rows to the `syndication` table, including the network group.
+- Acceptance 6 end to end. **It needs SFSC's August 2026 syndication URLs.**
+  SFSC's August link plan and annotations are empty, and I didn't page its 9,417
+  backlinks for first-seen dates in August.
+
+### For the main session / other sessions
+
+- `checkSyndicationBatch` takes `checkLink(url, clientDomain, {targetPage, anchorText})`.
+  Pass Session D's shared `checkPlacement` once it has moved out of
+  `mcp/tools/marketplace.mjs`. Ask D to also return a hash of the page HTML, or
+  the HTML itself, so `templateFingerprint` can run without a second fetch.
+- **Node and `.ts` imports.** `server/syndication.mjs` imports
+  `src/lib/pr/syndication.ts`. No server file imports a `.ts` file today. Hostinger is
+  set to "Node 22.x"; before wiring it into `server/index.mjs`, check
+  that the live Node strips types without a flag (22.18 or later), or this import will crash the boot.
+  Session D's shared-module plan has the same dependency.
+- My worktree's `node_modules` was stale (no `fake-indexeddb`, no `mcp/node_modules`),
+  so 19 suites failed to start. `npm ci` in the root and in `mcp/` fixed it.
+
+### Tests
+
+All 58 `test/*_check.*` suites pass, including the ones that used to fail
+(after `npm ci`), and `npx tsc -b --noEmit` is clean.

@@ -54,6 +54,9 @@ async function seedGsc() {
     rows.page.push({ day: d, keys: [page], clicks, impressions: clicks * 20, position: after ? 9 : 4 });
   }
   store.replaceDays("sc-domain:test-detailer.invalid", from, to, rows, () => true);
+  // As the user's own sync on Imports would leave it: tracked. Numbers are
+  // shown only for a client being synced.
+  store.setTracked("sc-domain:test-detailer.invalid", true);
   store.close();
 }
 
@@ -493,6 +496,18 @@ async function main() {
   await call("intake_answers", { project: P1.id });
   const backfill = await call("backfill_project_domains", { dryRun: true });
   assert.equal(backfill.changes.length, 2);
+
+  // connect_gsc_property: without confirm it only previews; with Google not
+  // connected (this test server has none) even a confirmed call is refused,
+  // and the project is left exactly as it was.
+  const propBefore = (await readTables(["project"])).tables.project.find((x) => x.id === P2.id)?.gscProperty ?? null;
+  const preview = await call("connect_gsc_property", { project: P2.id, property: "sc-domain:p2-test.invalid" });
+  assert.equal(preview.changed, false);
+  assert.equal(preview.ok, false);
+  assert.equal(preview.problem.code, "gsc-not-connected");
+  assert.match(JSON.stringify(await call("connect_gsc_property", { project: P2.id, property: "sc-domain:p2-test.invalid", confirm: true }, { expectError: true })), /not connected/i);
+  assert.equal((await readTables(["project"])).tables.project.find((x) => x.id === P2.id)?.gscProperty ?? null, propBefore, "nothing written");
+  log("  ok: connect_gsc_property previews without confirm, and refuses while Google is not connected, writing nothing");
   const kinds = await call("list_work_kinds");
   assert.ok(!JSON.stringify(kinds).toLowerCase().includes("disavow"), "no disavow anywhere in the kinds");
   log("  ok: fleet overview ranks by attention; domain backfill dry run; no disavow in outputs");

@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 72 tools: 53 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 73 tools: 54 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -373,6 +373,16 @@ Set the canonical domain a client is resolved by (any form accepted; stored as a
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `domain` | string | yes |  |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `connect_gsc_property`
+
+ONLY when the user has asked for it, and ONLY with their explicit permission. Without confirm (the default) it changes nothing: it shows the client, its current property, the proposed one, whether the connected Google login can read it and whether another client already uses it — and, with no property given, the properties in the Google account that match the client's domain. Show that to the user and ask. Only after they say yes, call again with confirm: true: it sets the property and the client then syncs in the background (its 16-month history first). Refused while Google is not connected, for a property the login cannot read, or one another client uses.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `property` | string |  | sc-domain:acme.com or https://www.acme.com/ — exactly as Search Console lists it. Omit to see the candidates. |
+| `confirm` | boolean |  | true only after the user said yes to this exact client and property. Default false: preview only. |
 
 ### `backfill_project_domains`
 
