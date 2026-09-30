@@ -4,7 +4,8 @@ import zlib from "node:zlib";
 import { z } from "zod";
 import { projectDomain } from "../../src/lib/projectDomain.ts";
 import { checkPlacementDetailed } from "../../src/lib/placement/checkPlacement.ts";
-import { buildLiveVersion, diffFlags, itemAfterCheck } from "../../src/lib/placement/diff.ts";
+import { buildLiveVersion, diffFlags, itemAfterCheck, newLiveAt } from "../../src/lib/placement/diff.ts";
+import { linkLiveAnnotation } from "../../src/lib/placement/results.ts";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { fileLink, uploadFile } from "../filesSource.mjs";
 import { authedFetch } from "../vaultSource.mjs";
@@ -84,7 +85,7 @@ export function registerPlacementVerifyTools(server) {
       }
 
       const out = await writeTables(
-        ["linkPlanItem", "placementKit", "placementVersion"],
+        ["linkPlanItem", "placementKit", "placementVersion", "annotation"],
         (t) => {
           const cur = (t.linkPlanItem || []).find((i) => i.id === item.id);
           const { now } = clock();
@@ -93,10 +94,13 @@ export function registerPlacementVerifyTools(server) {
           const version = buildLiveVersion({ item: { ...cur, liveUrl: url }, kit, sent, detailed, clientDomain: domain, snapshot: ref, now, actor: CLAUDE, evidence });
           const id = dedupeKey ? `pv|live|${item.id}|${dedupeKey}` : version.id;
           const row = { ...(itemAfterCheck(cur, check, { now, actor: CLAUDE }) ?? cur), liveUrl: url };
+          // Its live date on the client's timeline, once (an insert, as update_link_plan_item does it).
+          const ann = newLiveAt(cur, row) ? linkLiveAnnotation(row, CLAUDE, now) : null;
           return {
             ops: [
               { op: dedupeKey ? "insert" : "put", table: "placementVersion", row: { ...version, id, ...(dedupeKey ? { dedupeKey } : {}) } },
               { op: "put", table: "linkPlanItem", row },
+              ...(ann ? [{ op: "insert", table: "annotation", row: ann }] : []),
             ],
             result: { version: { ...version, id } },
           };

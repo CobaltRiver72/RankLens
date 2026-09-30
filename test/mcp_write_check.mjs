@@ -425,6 +425,17 @@ async function main() {
   assert.match(noSnap.summary, /No snapshot stored/);
   assert.equal(noSnap.version.snapshot, null);
   assert.equal(noSnap.version.linkContext.anchor, "ceramic coating in Test City", "the link context is still kept");
+  // An ordered link that record_live_version finds live gets its live date and the "link live" annotation, once.
+  const ordered = await call("create_link_plan_item", { project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/ceramic-coating/", anchorType: "partial", anchorText: "ceramic coating in Test City", status: "ordered", liveUrl: `${fixtureBase}/guest-post`, dedupeKey: "rlv-live-date" });
+  const liveRun = await call("record_live_version", { planItemId: ordered.item.id, dedupeKey: "live-1" });
+  assert.equal(liveRun.item.status, "verified");
+  const linkAnn = async () => (await call("list_annotations", { project: P1.id, kind: "links" })).annotations.filter((a) => a.evidence === `${fixtureBase}/guest-post` && a.label.startsWith("Link live:"));
+  assert.equal((await linkAnn()).length >= 1, true, "the link-live annotation is on the timeline");
+  assert.ok((await linkAnn()).some((a) => a.date === new Date().toISOString().slice(0, 10) && a.createdBy === "claude"), "dated the day it was found live");
+  const annBefore = (await linkAnn()).length;
+  await call("record_live_version", { planItemId: ordered.item.id, dedupeKey: "live-2" });
+  assert.equal((await linkAnn()).length, annBefore, "written once");
+  await call("update_link_plan_item", { id: ordered.item.id, status: "cancelled" }); // out of the way of the totals below
   const apc = await call("anchor_plan_check", { project: P1.id, targetPage: "https://test-detailer.invalid/ceramic-coating/" });
   assert.deepEqual(apc.planned.map((i) => i.id), [lp.item.id], "a verified plan item still counts until a backlink import picks it up");
   const wrong = await call("create_link_plan_item", { project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/paint-protection-film/", anchorType: "partial", anchorText: "paint protection film in Test City", status: "live", liveUrl: `${fixtureBase}/homepage-link` });

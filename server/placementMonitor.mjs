@@ -43,7 +43,8 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import zlib from "node:zlib";
 import { Worker } from "node:worker_threads";
-import { itemAfterCheck, placementAlerts } from "../src/lib/placement/diff.ts";
+import { itemAfterCheck, newLiveAt, placementAlerts } from "../src/lib/placement/diff.ts";
+import { linkLiveAnnotation } from "../src/lib/placement/results.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { rowFromCheck, stateOfRow } from "../src/lib/pr/syndicationRows.ts";
 import { assertPublicUrl } from "./syndication.mjs";
@@ -603,6 +604,9 @@ export function createPlacementMonitor({ vault, files = null, indexer = null, ch
           if (!row) continue;
           if (r.version) ops.push({ op: "put", table: "placementVersion", keyPath: "id", row: { ...r.version, ...(r.snapshot ? { snapshot: r.snapshot } : {}) } });
           ops.push({ op: "put", table: "linkPlanItem", keyPath: "id", row: withIndex(row, r.indexed) });
+          // The live date on the client's timeline, once (an insert: its id is fixed per item, so a second write changes nothing).
+          const ann = newLiveAt(cur, row) ? linkLiveAnnotation(row, MONITOR_ACTOR, ranAt) : null;
+          if (ann) ops.push({ op: "insert", table: "annotation", keyPath: "id", row: ann });
         } else {
           const cur = syn.get(r.t.id);
           if (!cur) continue;

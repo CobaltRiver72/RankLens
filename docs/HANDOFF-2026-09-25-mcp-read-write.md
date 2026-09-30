@@ -1005,6 +1005,13 @@ in; it stays off until the main session signs it off.
    checked within a scan of verification: verified placements with no indexed
    status are asked about on the next scan without re-fetching, and
    `record_live_version` asks the server at once (`POST /api/placement/index`).
+- *Live date.* When `record_live_version` or the monitor finds a link live or
+  verified for the first time, the item gets `liveAt` (`liveAtPatch`, from
+  `results.ts`: the day it was first verified if known, else the check's day;
+  never moved) and the "link live" annotation (`linkLiveAnnotation`) is written as
+  an INSERT with its fixed id, once, as `update_link_plan_item` does. The
+  annotation is only sent on the check that gave the item its `liveAt`
+  (`newLiveAt` in `diff.ts`). The actor is `claude` or `monitor`.
 - *Minor.* Nothing is read from the vault when nothing is due (`nextScanAt`, at
   most 6 hours between looks). `verifiedAt` stays the first verified date.
   Patches go in pieces of about 1 MB.

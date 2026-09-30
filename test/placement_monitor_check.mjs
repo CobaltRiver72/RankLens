@@ -102,11 +102,12 @@ function world({ items = 1, extra = {}, page, vaultPatch } = {}) {
   let mtime = 1;
   const tables = {
     project: [{ id: "p1", name: "Client", domain: "client.example" }],
-    linkPlanItem: Array.from({ length: items }, (_, i) => ({ id: `l${i + 1}`, projectId: "p1", month: "2026-10", targetPage: "https://client.example/ppf/", anchorType: "partial", anchorText: "ppf", status: "verified", verifiedAt: 1000, liveUrl: `https://blog${i + 1}.example/post`, createdAt: 1, updatedAt: 1 })),
+    linkPlanItem: Array.from({ length: items }, (_, i) => ({ id: `l${i + 1}`, projectId: "p1", month: "2026-10", targetPage: "https://client.example/ppf/", anchorType: "partial", anchorText: "ppf", status: "verified", verifiedAt: Date.UTC(2026, 8, 20), liveUrl: `https://blog${i + 1}.example/post`, createdAt: 1, updatedAt: 1 })),
     placementKit: [],
     placementVersion: [],
     syndication: [],
     prRelease: [],
+    annotation: [],
     ...extra,
   };
   const stats = { reads: 0, patches: [], checks: [], fetches: 0 };
@@ -126,7 +127,7 @@ function world({ items = 1, extra = {}, page, vaultPatch } = {}) {
         const rows = tables[o.table];
         const i = rows.findIndex((r) => r.id === o.row.id);
         if (i === -1) rows.push(o.row);
-        else rows[i] = o.row;
+        else if (o.op !== "insert") rows[i] = o.row; // an insert leaves an existing row alone
       }
       mtime++;
       return { ok: true, status: 200, body: { ok: true, mtimeMs: mtime } };
@@ -160,7 +161,12 @@ const stateFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ranklen
   assert.equal(s.indexed, 2, "capped per run: the ceiling is a dollar figure, not a goal");
   assert.deepEqual(indexedOf(), ["indexed", "indexed", null]);
   assert.equal(w.tables.placementVersion.length, 3, "each got its first live version");
-  assert.ok(w.tables.linkPlanItem.every((i) => i.verifiedAt === 1000), "verifiedAt stays the FIRST verified date, not this week's check");
+  const annIds = w.tables.annotation.map((a) => a.id).sort();
+  assert.ok(w.tables.linkPlanItem.every((i) => i.verifiedAt === Date.UTC(2026, 8, 20)), "verifiedAt stays the FIRST verified date, not this week's check");
+  assert.ok(w.tables.linkPlanItem.every((i) => i.liveAt === "2026-09-20"), "the live date is the first verified day");
+  assert.equal(w.tables.annotation.length, 3, "the link-live annotation, one per link");
+  assert.deepEqual([...new Set(w.tables.annotation.map((a) => a.kind))], ["links"]);
+  assert.ok(w.tables.annotation.every((a) => a.date === "2026-09-20" && a.createdBy === "monitor" && /^Link live: /.test(a.label)));
 
   // The next scan (hours later): the third is verified and not yet asked about — asked now, WITHOUT fetching its page again.
   t += 6 * HOUR;
@@ -170,6 +176,9 @@ const stateFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ranklen
   assert.equal(w.stats.fetches, fetches, "no page re-fetched");
   assert.equal(s.indexed, 1);
   assert.deepEqual(indexedOf(), ["indexed", "indexed", "indexed"], "indexed within a scan of verification, not a week on");
+  t += 7 * DAY;
+  await monitor.run();
+  assert.deepEqual(w.tables.annotation.map((a) => a.id).sort(), annIds, "the annotation is written once, not every week");
 
   // A month on: all three again. The provider fails for some: unknown, never "indexed".
   t += 31 * DAY;
@@ -485,6 +494,9 @@ try {
   assert.ok(t.linkPlanItem.every((i) => i.lastCheck.checkedAt > old), "lastCheck moved on");
   assert.ok(t.linkPlanItem.filter((i) => i.id !== "l2").every((i) => i.verifiedAt === old), "verifiedAt stays the first verified date");
   assert.ok(t.syndication[0].lastCheckedAt > old);
+  const ann1 = (await tables(["annotation"])).annotation ?? [];
+  assert.equal(ann1.filter((a) => a.kind === "links").length, 3, "a link-live annotation for each link that went live, written by the monitor");
+  assert.ok(ann1.every((a) => a.createdBy === "monitor" && a.projectId === "p1"));
   const size1 = fake.objects.size;
   const vaultFile = path.join(stateDir, "vault", "ranklens-vault.json");
 
@@ -495,6 +507,7 @@ try {
   t = await tables(["placementVersion"]);
   assert.equal(t.placementVersion.filter((v) => v.kind === "live").length, 3);
   assert.equal(fake.objects.size, size1, "never a snapshot on an unchanged week");
+  assert.equal(((await tables(["annotation"])).annotation ?? []).length, 3, "and never a second annotation");
 
   // The week the vendor edits things: l1's anchor, l3's link removed, the syndication goes nofollow.
   pages["/post-a"] = article("click here", `${SITE}/ceramic/`);
