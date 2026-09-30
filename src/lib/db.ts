@@ -28,6 +28,7 @@ import type { IntakeAnswer } from "@/lib/client/intake";
 import type { BusinessFacts, OwnerIdentity } from "@/lib/client/types";
 import type { Issue } from "@/lib/issues/model";
 import type { LinkBudget, LinkPlanItem } from "@/lib/linkplan/model";
+import type { AuthorProfile, GoogleUpdate, PlacementKit, PlacementVersion, PrRelease, Syndication } from "@/lib/placement/types";
 import type { Provenance } from "@/lib/provenance";
 
 // Re-export the backlink record types so consumers can import them from either
@@ -49,6 +50,7 @@ export type { RankFact, TrackedKeyword } from "@/lib/rank/types";
 export type { WorkItem, WorkArea, WorkStatus, WorkPriority, WorkSubjectKind } from "@/lib/work/types";
 export type { Issue } from "@/lib/issues/model";
 export type { LinkBudget, LinkPlanItem } from "@/lib/linkplan/model";
+export type { AuthorProfile, FileRef, GoogleUpdate, PlacementKit, PlacementVersion, PrRelease, Syndication } from "@/lib/placement/types";
 
 // ---------------------------------------------------------------------------
 // Domain types
@@ -343,6 +345,13 @@ export class RankLensDB extends Dexie {
   issue!: EntityTable<Issue, "id">;
   linkPlanItem!: EntityTable<LinkPlanItem, "id">;
   linkBudget!: EntityTable<LinkBudget, "id">;
+  // v25 — round 7: every link and PR placement on record (lib/placement/types.ts).
+  placementKit!: EntityTable<PlacementKit, "id">;
+  placementVersion!: EntityTable<PlacementVersion, "id">;
+  authorProfile!: EntityTable<AuthorProfile, "id">;
+  prRelease!: EntityTable<PrRelease, "id">;
+  syndication!: EntityTable<Syndication, "id">;
+  googleUpdate!: EntityTable<GoogleUpdate, "id">;
 
   constructor() {
     super("ranklens");
@@ -639,6 +648,24 @@ export class RankLensDB extends Dexie {
       issue: "id, projectId, status, severity",
       linkPlanItem: "id, projectId, month, [projectId+month]",
       linkBudget: "id, projectId",
+    });
+
+    // v25 — round 7 (docs/ROUND-7-PLAN.md), every new store at once so the
+    // sessions building on them never change this schema in parallel.
+    //
+    // placementKit / placementVersion: what went out for a link plan item and
+    // what was found live; authorProfile: the client's real people;
+    // prRelease / syndication: the monthly press release and where it landed;
+    // googleUpdate: fleet-wide Google update dates (GLOBAL, no projectId).
+    // No files here: a FileRef points at the file store (server/filesStore.mjs).
+    // Written by the MCP too, so they exist before anything writes them.
+    this.version(25).stores({
+      placementKit: "id, projectId, linkPlanItemId",
+      placementVersion: "id, projectId, kitId, linkPlanItemId",
+      authorProfile: "id, projectId",
+      prRelease: "id, projectId, month, [projectId+month]",
+      syndication: "id, projectId, prReleaseId",
+      googleUpdate: "id, date",
     });
   }
 }

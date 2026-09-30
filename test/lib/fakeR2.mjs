@@ -2,7 +2,7 @@
 // buckets, objects, multipart uploads, list-type=2 with pagination. Every
 // request's SigV4 signature is checked by re-signing what arrived.
 import http from "node:http";
-import { signRequest } from "../../server/r2Client.mjs";
+import { presignQuery, signRequest } from "../../server/r2Client.mjs";
 
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -38,6 +38,25 @@ export async function startFakeR2({ bucket, accessKeyId, secretAccessKey, pageSi
       res.writeHead(code, { "content-type": "application/xml", ...headers });
       res.end(xml);
     };
+
+    // A presigned GET (query auth): re-sign the query, and honour its expiry.
+    if (q["X-Amz-Signature"]) {
+      const amzQ = q["X-Amz-Date"];
+      const when = new Date(`${amzQ.slice(0, 4)}-${amzQ.slice(4, 6)}-${amzQ.slice(6, 8)}T${amzQ.slice(9, 11)}:${amzQ.slice(11, 13)}:${amzQ.slice(13, 15)}Z`);
+      const extra = Object.fromEntries(Object.entries(q).filter(([k]) => !k.startsWith("X-Amz-")));
+      const expect = presignQuery({ method: req.method, host: req.headers.host, path: decodeURIComponent(url.pathname), accessKeyId, secretAccessKey, expiresS: Number(q["X-Amz-Expires"]), now: when, extra });
+      if (!expect.endsWith(`X-Amz-Signature=${q["X-Amz-Signature"]}`) || !String(q["X-Amz-Credential"]).startsWith(`${accessKeyId}/`)) {
+        stats.badSignatures++;
+        return send(403, "<Error><Code>SignatureDoesNotMatch</Code></Error>");
+      }
+      if (Date.now() > when.getTime() + Number(q["X-Amz-Expires"]) * 1000) return send(403, "<Error><Code>AccessDenied</Code><Message>Request has expired</Message></Error>");
+      const [, b2, ...rest2] = decodeURIComponent(url.pathname).split("/");
+      const o = b2 === bucket ? objects.get(rest2.join("/")) : null;
+      if (!o) return send(404, "<Error><Code>NoSuchKey</Code></Error>");
+      stats.classB++;
+      res.writeHead(200, { "content-length": o.body.length, ...(o.contentType ? { "content-type": o.contentType } : {}), ...(o.contentEncoding ? { "content-encoding": o.contentEncoding } : {}) });
+      return res.end(o.body);
+    }
 
     // Signature: re-sign with the headers that were signed, compare.
     const auth = String(req.headers.authorization || "");
@@ -117,7 +136,7 @@ export async function startFakeR2({ bucket, accessKeyId, secretAccessKey, pageSi
     }
     if (req.method === "PUT") {
       const meta = Object.fromEntries(Object.entries(req.headers).filter(([k]) => k.startsWith("x-amz-meta-")));
-      objects.set(key, { body, meta, lastModified: Date.now() });
+      objects.set(key, { body, meta, lastModified: Date.now(), contentType: req.headers["content-type"], contentEncoding: req.headers["content-encoding"] });
       note();
       return send(200, "", { etag: '"x"' });
     }

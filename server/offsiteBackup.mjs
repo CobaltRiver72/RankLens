@@ -39,26 +39,29 @@ import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { createR2Client } from "./r2Client.mjs";
 
-export const DEFAULT_CAP_BYTES = 8e9;
-/** Never above this, whatever the environment says: the free tier is 10 GB. */
-export const MAX_CAP_BYTES = 9.5e9;
+// R2's free 10 GB is for the whole account, every bucket together. Backups get
+// 5 GB and the files bucket (filesStore.mjs) 4 GB: 9 GB in all, and neither
+// can be raised past its share by the environment (decided 2026-09-30).
+export const DEFAULT_CAP_BYTES = 5e9;
+/** Never above this, whatever the environment says: with the files bucket's 4 GB, under the free 10 GB. */
+export const MAX_CAP_BYTES = 5.5e9;
 export const PART_BYTES = 16 * 1024 * 1024;
 export const BUCKET_RE = /^ranklens[a-z0-9-]{0,55}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** R2 settings from the environment, or why there are none. */
-export function r2ConfigFromEnv(env = process.env) {
+export function r2ConfigFromEnv(env = process.env, { bucketVar = "RANKLENS_R2_BUCKET", defaultBucket = "ranklens-backups", capVar = "RANKLENS_R2_MAX_GB", defaultCap = DEFAULT_CAP_BYTES, maxCap = MAX_CAP_BYTES } = {}) {
   // The id alone, or pasted as the whole endpoint (https://<id>.r2.cloudflarestorage.com),
   // quoted or in capitals: the 32 hex characters are what counts.
   const rawAccount = (env.RANKLENS_R2_ACCOUNT_ID || "").trim();
   const accountId = (/[0-9a-f]{32}/i.exec(rawAccount)?.[0] ?? rawAccount).toLowerCase();
   const accessKeyId = (env.RANKLENS_R2_ACCESS_KEY_ID || "").trim();
   const secretAccessKey = (env.RANKLENS_R2_SECRET_ACCESS_KEY || "").trim();
-  const bucket = (env.RANKLENS_R2_BUCKET || "ranklens-backups").trim();
+  const bucket = (env[bucketVar] || defaultBucket).trim();
   const endpoint = (env.RANKLENS_R2_ENDPOINT || "").trim() || undefined;
-  const gb = Number(env.RANKLENS_R2_MAX_GB);
-  const capBytes = Math.min(MAX_CAP_BYTES, Number.isFinite(gb) && gb > 0 ? gb * 1e9 : DEFAULT_CAP_BYTES);
+  const gb = Number(env[capVar]);
+  const capBytes = Math.min(maxCap, Number.isFinite(gb) && gb > 0 ? gb * 1e9 : defaultCap);
   const missing = [
     !accountId && "RANKLENS_R2_ACCOUNT_ID",
     !accessKeyId && "RANKLENS_R2_ACCESS_KEY_ID",

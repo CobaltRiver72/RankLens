@@ -39,6 +39,7 @@ import { promisify } from "node:util";
 import { applyPatch, isTableName, tablesBody, validateOps } from "./vaultPatch.mjs";
 import { hashesOffThread } from "./vaultHashes.mjs";
 import { actorOf, createActivityLog, cursorOf } from "./activityLog.mjs";
+import { checkGuards, guardSlices, guardSlicesOfFile, refusal } from "./vaultGuards.mjs";
 
 const gzip = promisify(zlib.gzip);
 const gunzip = promisify(zlib.gunzip);
@@ -923,6 +924,18 @@ export function createVaultRoutes(opts) {
     res.end(suffix);
   }
 
+  // The live file's placement-rule tables (vaultGuards.mjs), from the last
+  // write, so a save compares against them without re-reading the file.
+  let guardCache = null; // { mtimeMs, slices }
+  async function liveGuardSlices() {
+    const m = await mtime();
+    if (m === null) return null;
+    if (guardCache?.mtimeMs === m) return guardCache.slices;
+    const slices = await guardSlicesOfFile(file);
+    guardCache = { mtimeMs: m, slices };
+    return slices;
+  }
+
   async function putSnapshot(req, res) {
     // GATE 1 — read-only. The migration-window shield.
     if (isReadOnly()) return sendJson(res, 503, { ok: false, code: "readonly" });
@@ -1048,9 +1061,24 @@ export function createVaultRoutes(opts) {
           }
         }
 
+        // GATE 5 — round 7's hard rules (vaultGuards.mjs): the agency's name,
+        // an unsaved author, disavow, an approved release's locked copy.
+        // Off the event loop when the upload is staged on disk (the usual path).
+        // (The legacy envelope's payload is a string: judged as bytes too, never skipped.)
+        const payloadBuf = Buffer.isBuffer(payload) ? payload : Buffer.from(payload, "utf8");
+        const nextSlices = (stagedTmp ? await guardSlicesOfFile(stagedTmp) : null) ?? guardSlices(payloadBuf);
+        if (nextSlices) {
+          const violations = await checkGuards(await liveGuardSlices(), nextSlices);
+          if (violations.length) {
+            console.warn(`[vault] REFUSED a write breaking a placement rule: ${violations.map((v) => `${v.table}/${v.id} ${v.code}`).join(", ")}`);
+            return sendJson(res, 409, refusal(violations));
+          }
+        }
+
         const staged = stagedTmp;
         stagedTmp = null; // publish owns it from here: renamed into place, not unlinked
         const m = await publish(payload, nextCounts, { stagedPath: staged, prevCounts: prev });
+        if (nextSlices) guardCache = { mtimeMs: m, slices: nextSlices };
         // Once a real snapshot exists the vault is no longer virgin.
         await fs.unlink(virginSentinel).catch(() => {});
         return sendJson(res, 200, { ok: true, mtimeMs: m });
@@ -1167,9 +1195,16 @@ export function createVaultRoutes(opts) {
         return sendJson(res, 500, { ok: false, code: e?.code || "patch-failed" });
       }
       if (!out.buf) return sendJson(res, 200, { ok: true, mtimeMs: live, changed: 0, results: out.results });
+      // Round 7's hard rules, for the MCP's writes too.
+      const nextSlices = guardSlices(out.buf);
+      if (nextSlices) {
+        const violations = await checkGuards(guardSlices(current), nextSlices);
+        if (violations.length) return sendJson(res, 409, refusal(violations));
+      }
       const counts = countsOf(out.buf);
       if (!counts) return sendJson(res, 500, { ok: false, code: "patch-produced-unreadable-vault" });
       const m = await publish(out.buf, counts);
+      if (nextSlices) guardCache = { mtimeMs: m, slices: nextSlices };
       const actor = actorOf(req.headers["x-vault-actor"]);
       if (actor) void activity.append(actor, out.results);
       const changed = out.results.filter((r) => r.status === "inserted" || r.status === "updated").length;

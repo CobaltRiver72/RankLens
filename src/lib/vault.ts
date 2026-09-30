@@ -403,7 +403,7 @@ let outdated = false;
 let outdatedReason: string | null = null;
 let signedOut = false;
 /** Why saving is on hold until someone decides. Pending changes stay in the log. */
-let blockedBy: null | "shrink" | "too-large" | "schema" = null;
+let blockedBy: null | "shrink" | "too-large" | "schema" | "placement-rule" = null;
 let blockDetail: string | null = null;
 let consecutiveFailures = 0;
 let pullFailures = 0;
@@ -1366,6 +1366,19 @@ function failed(e: unknown): void {
       lastBlock = e.detail;
       blockDetail = `The server refused this save because it lacks ${missing.join(", ")}, which this browser deliberately never uploads. Nothing was overwritten.`;
       setStatus("blocked", blockDetail);
+      return;
+    }
+    // Round 7's hard rules (server/vaultGuards.mjs): the agency's name in a
+    // placement, an unsaved author, disavow, an approved release edited. The
+    // app checks before it writes, so this is the backstop. Kept pending and
+    // retried each minute, so fixing the record lets it save.
+    if (e.status === 409 && e.code === "placement-rule") {
+      blockedBy = "placement-rule";
+      lastBlock = e.detail;
+      const msg = isRecord(e.detail) && typeof e.detail.message === "string" ? e.detail.message : "A placement rule refused this save.";
+      blockDetail = `${msg} Nothing was overwritten; fix that record and it will save.`;
+      setStatus("blocked", blockDetail);
+      scheduleRetry(60 * 1000);
       return;
     }
     if (e.status === 413) {

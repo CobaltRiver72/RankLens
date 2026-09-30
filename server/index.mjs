@@ -61,6 +61,8 @@ import { createPlacesApi } from "./placesApi.mjs";
 import { createOffsiteBackup, r2ConfigFromEnv } from "./offsiteBackup.mjs";
 import { retireTrackAll } from "./gscTrackAllRetire.mjs";
 import { createAutoSync } from "./gscAutoSync.mjs";
+import { createFilesStore } from "./filesStore.mjs";
+import { createFilesApi } from "./filesApi.mjs";
 import {
   clearCookie,
   clearLoginFailures,
@@ -148,6 +150,10 @@ const GSC_DIR = path.join(STATE_DIR, "gsc");
 let gscApi = null;
 let placesApi = null;
 let gscStoreOpen = false;
+
+// The file store: its own R2 bucket, ranklens-files, capped at 4 GB.
+const files = createFilesStore();
+const filesApi = createFilesApi({ files, sendJson: json });
 
 // The daily off-server copy to RankLens's own Cloudflare R2 bucket
 // (offsiteBackup.mjs). Off until the RANKLENS_R2_* variables are set; capped
@@ -470,6 +476,15 @@ const server = http.createServer(async (req, res) => {
       return json(res, 503, { ok: false, code: "places-store-starting" });
     }
 
+    // Files for placement kits and PR releases (filesStore.mjs): never the vault.
+    if (pathname === "/api/files" || pathname.startsWith("/api/files/")) {
+      if (req.method === "POST") {
+        const retryS = overLimit(`${ip}:files`, 60, 60 * 1000);
+        if (retryS) return rateLimited(res, retryS);
+      }
+      if (await filesApi(req, res, url)) return;
+    }
+
     // The off-server backup: its state, a run now, a read-back check.
     if (pathname === "/api/backup/offsite" && req.method === "GET") return json(res, 200, { ok: true, ...offsite.status() });
     if (pathname.startsWith("/api/backup/offsite/") && req.method === "POST") {
@@ -562,6 +577,7 @@ async function main() {
 
   // After the GSC store's own daily backup has had its chance (10 min in):
   // hourly, a no-op once today's set is in R2.
+  console.log(`[ranklens] files      ${files.configured ? `R2 bucket ${files.bucket}, capped at ${Math.round(files.capBytes / 1e9)} GB` : `off (${files.reason})`}`);
   if (offsite.configured) {
     const st = offsite.status();
     console.log(`[ranklens] offsite    R2 bucket ${st.bucket}, capped at ${Math.round(st.capBytes / 1e9)} GB (last set ${st.lastSetDate ?? "none yet"})`);

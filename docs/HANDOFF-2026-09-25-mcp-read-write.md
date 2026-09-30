@@ -626,3 +626,73 @@ The user refined §21:
   connected. It stays read-only; "Open in Imports" takes you to the client.
 
 Tests: `test/gsc_sync_rules_check.mjs` §6 and §7, and `mcp_write_check`.
+
+## 23. Round 7, Session A: the foundation (2026-09-30)
+
+See `docs/ROUND-7-PLAN.md`. This is what Sessions B–E build on.
+
+**The file store.** `server/filesStore.mjs` and `server/filesApi.mjs` use the
+R2 bucket `ranklens-files`, with the same R2 account and token as backups.
+- **Keys:** content-addressed, `f/<2>/<sha256>`, so an upload is stored and
+  counted once.
+- **Size:** at most 10 MB per file. The bucket has a **hard 4 GB cap**
+  (`RANKLENS_R2_FILES_MAX_GB`, clamped at 4). The backup cap drops 8 → 5 GB
+  (max 5.5), so 9 GB in all, under R2's free 10 GB.
+- **Types, judged by the bytes:** PNG, JPEG, WebP, GIF, PDF, and gzipped HTML
+  (declared `text/html`, stored with `Content-Encoding: gzip`). No SVG, since
+  it can carry script.
+- **No deletes.**
+- **Routes,** signed-in only; POST is same-site and 60/min:
+  - `POST /api/files` (raw body + `Content-Type`, optional `X-File-Name`)
+    → 201 `{ref}`, or 200 `{ref: {…, deduped}}` when it's already there;
+  - `GET /api/files/usage`;
+  - `GET /api/files/<sha256>` → 302 to a 5-minute presigned R2 link, so an
+    `<img src>` works;
+  - `?json=1` → `{url, expiresAt}`.
+- `r2Client.mjs` gains `presignQuery`, tested against AWS's worked example,
+  and `presignGet`.
+- Client helpers: `src/lib/files/files.ts` (`uploadFile`, `fileUrl`,
+  `filesUsage`) and `mcp/filesSource.mjs` (`uploadFile`, `fileLink`).
+
+**The tables** (Dexie v25; `src/lib/placement/types.ts`, all at once):
+- `placementKit`, `placementVersion`, `authorProfile`, `prRelease` and
+  `syndication` are project-scoped.
+- `googleUpdate` is global.
+- `FileRef`, `CheckFinding`, `PR_LOCKED_FIELDS` and `PR_LOCKED_STATUSES` are
+  defined there too.
+- Cost fields go on `LinkPlanItem` itself: `fees`, `paidAt`, `invoiceRef`,
+  `invoice`.
+- All of them are registered in vaultPatch's `PRIMARY_KEY` and
+  `PROJECT_SCOPED`, in the MCP's `KEY_PATH`, and in vaultSource's map.
+
+**The hard rules on the server** (`src/lib/placement/guards.ts`, pure, and
+the same code in the app, the MCP and the server; `server/vaultGuards.mjs`):
+- The agency name (`/shop[\s._-]*positioner/i`) is refused anywhere in a
+  kit, release or author profile: copy, byline, alt text or caption, links.
+- "Disavow" is refused anywhere in them.
+- A kit's `authorProfileId` must be one of the same client's non-archived
+  profiles.
+- A link plan item moving to ordered (or beyond) whose kit has no author, or
+  breaks a rule, is refused.
+- An approved (or later) release's locked fields can't change, even if the
+  status is set back.
+
+How it runs:
+- It checks both the patch path and the whole-vault PUT, the legacy envelope
+  included.
+- Only new or changed rows are judged.
+- It refuses with 409 `placement-rule` and `{violations}`.
+- It fails closed if the rules can't load.
+- The PUT walks the upload on a worker thread (about 90 ms off the event loop
+  for a 78 MB vault), and the live slices are cached from the last write.
+- The browser shows the refusal as "blocked" with the rule's message and
+  retries each minute. The MCP surfaces the message as it is.
+
+Tests: `test/placement_foundation_check.mjs`. It covers the hard rules, the
+file store against the fake R2 (which now also checks presigned links and
+their expiry), and a real server: upload, 302, "the vault grew by the
+reference only" (acceptance 5), refusals on both write paths, and the new
+tables patching and reading.
+
+**For B–E:** use these tables and types as they are. If one needs a field,
+ask the main session rather than changing `db.ts` or `types.ts`.

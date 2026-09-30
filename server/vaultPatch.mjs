@@ -51,11 +51,18 @@ export const PRIMARY_KEY = new Map([
   ["linkPlanItem", "id"],
   ["linkBudget", "id"],
   ["serpCheck", "id"],
+  // round 7 (src/lib/placement/types.ts)
+  ["placementKit", "id"],
+  ["placementVersion", "id"],
+  ["authorProfile", "id"],
+  ["prRelease", "id"],
+  ["syndication", "id"],
+  ["googleUpdate", "id"],
 ]);
 export const PATCHABLE_TABLES = new Set(PRIMARY_KEY.keys());
 
 /** Tables whose rows belong to a client through `projectId`, so a deleted client's tombstone covers them. */
-const PROJECT_SCOPED = new Set(["workItem", "gamePlanItem", "annotation", "trackedKeyword", "issue", "linkPlanItem", "linkBudget", "serpCheck"]);
+const PROJECT_SCOPED = new Set(["workItem", "gamePlanItem", "annotation", "trackedKeyword", "issue", "linkPlanItem", "linkBudget", "serpCheck", "placementKit", "placementVersion", "authorProfile", "prRelease", "syndication"]);
 
 const NAME_RE = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 export const isTableName = (s) => typeof s === "string" && NAME_RE.test(s);

@@ -11,6 +11,7 @@
 // ---------------------------------------------------------------------------
 
 import type { Provenance } from "../provenance.ts";
+import type { FileRef } from "../placement/types.ts";
 
 /** The anchor types of the Anchors tab, minus the ones nobody plans (empty, other). */
 export const PLAN_ANCHOR_TYPES = ["branded", "partial", "exact", "naked", "generic"] as const;
@@ -74,6 +75,12 @@ export interface LinkPlanItem extends Provenance {
   /** The work item that tracks this purchase in the Work Plan. */
   workItemId?: string;
   notes?: string;
+  // round 7 costs (lib/placement/types.ts PlacementCostFields). Never card or bank details.
+  fees?: number;
+  /** yyyy-mm-dd */
+  paidAt?: string;
+  invoiceRef?: string;
+  invoice?: FileRef;
   createdAt: number;
   updatedAt: number;
 }
