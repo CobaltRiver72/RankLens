@@ -54,6 +54,33 @@ export function signRequest({ method, host, path, query = {}, headers = {}, payl
   };
 }
 
+/**
+ * The query string of a presigned URL (SigV4, query auth, UNSIGNED-PAYLOAD).
+ * Exported for the test against AWS's worked example.
+ */
+export function presignQuery({ method = "GET", host, path, accessKeyId, secretAccessKey, region = "auto", service = "s3", expiresS = 300, now = new Date(), extra = {} }) {
+  const amzDate = now.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  const date = amzDate.slice(0, 8);
+  const scope = `${date}/${region}/${service}/aws4_request`;
+  const query = {
+    "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
+    "X-Amz-Credential": `${accessKeyId}/${scope}`,
+    "X-Amz-Date": amzDate,
+    "X-Amz-Expires": String(Math.max(1, Math.min(604800, Math.floor(expiresS)))),
+    "X-Amz-SignedHeaders": "host",
+    ...extra,
+  };
+  const canonicalQuery = Object.keys(query)
+    .sort()
+    .map((k) => `${uriEncode(k, false)}=${uriEncode(query[k], false)}`)
+    .join("&");
+  const canonicalRequest = [method, uriEncode(path, true), canonicalQuery, `host:${host}\n`, "host", "UNSIGNED-PAYLOAD"].join("\n");
+  const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, sha256hex(canonicalRequest)].join("\n");
+  const kSigning = hmac(hmac(hmac(hmac(`AWS4${secretAccessKey}`, date), region), service), "aws4_request");
+  const signature = createHmac("sha256", kSigning).update(stringToSign).digest("hex");
+  return `${canonicalQuery}&X-Amz-Signature=${signature}`;
+}
+
 export class R2Error extends Error {
   constructor(message, status, body) {
     super(message);
@@ -97,11 +124,18 @@ export function createR2Client(cfg) {
     throw new R2Error(`${what}: HTTP ${res.status} ${xmlOne(text, "Code") ?? ""} ${xmlOne(text, "Message") ?? ""}`.trim(), res.status, text);
   }
 
+  /** A GET URL anyone holding it can use for `expiresS` seconds: how a signed-in page gets a private file without the server streaming it. */
+  function presignGet(key, { expiresS = 300, now = new Date(), responseContentType } = {}) {
+    const q = presignQuery({ method: "GET", host, path: `/${cfg.bucket}/${key}`, accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey, expiresS, now, extra: responseContentType ? { "response-content-type": responseContentType } : {} });
+    return `${base}${uriEncode(`/${cfg.bucket}/${key}`, true)}?${q}`;
+  }
+
   return {
     bucket: cfg.bucket,
+    presignGet,
 
-    async putObject(key, body, { contentType = "application/octet-stream", meta = {} } = {}) {
-      const headers = { "content-type": contentType, ...Object.fromEntries(Object.entries(meta).map(([k, v]) => [`x-amz-meta-${k}`, String(v)])) };
+    async putObject(key, body, { contentType = "application/octet-stream", contentEncoding, meta = {} } = {}) {
+      const headers = { "content-type": contentType, ...(contentEncoding ? { "content-encoding": contentEncoding } : {}), ...Object.fromEntries(Object.entries(meta).map(([k, v]) => [`x-amz-meta-${k}`, String(v)])) };
       await ok(await request("PUT", key, { headers, body }), `put ${key}`);
     },
 

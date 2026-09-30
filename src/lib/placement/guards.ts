@@ -1,0 +1,161 @@
+// ---------------------------------------------------------------------------
+// Round 7's HARD rules — nothing can override them (docs/ROUND-7-PLAN.md):
+//   1. the agency's name or domain (Shop Positioner, shoppositioner.com, any
+//      case or spacing) never appears in a placement or release: not in the
+//      copy, the byline, an image's alt text or caption, or a link;
+//   2. a kit's author is one of the client's saved AuthorProfiles, and a link
+//      cannot be ordered without one;
+//   3. no disavow, anywhere;
+//   4. an approved press release's copy never changes (a change is a new
+//      version with its own approval).
+//
+// Pure and dependency-free: the app runs it before saving, the MCP before
+// writing, and the SERVER on every vault write (patch and whole-vault save),
+// so no path skips it. The other pre-order checks (anchor mix, NAP, fact
+// statement, footprint) are warnings and live in checks.ts (Session B).
+// ---------------------------------------------------------------------------
+
+import type { AuthorProfile, PlacementKit, PrRelease } from "./types.ts";
+import { PR_LOCKED_FIELDS, PR_LOCKED_STATUSES } from "./types.ts";
+
+/** "shoppositioner", "Shop Positioner", "shop-positioner", "shoppositioner.com", "SHOP.POSITIONER". */
+export const AGENCY_RE = /shop[\s._-]*positioner/i;
+export const DISAVOW_RE = /disavow/i;
+
+export interface GuardViolation {
+  table: "placementKit" | "prRelease" | "authorProfile" | "linkPlanItem";
+  id: string;
+  code: "agency-name" | "disavow" | "author-not-saved" | "author-required" | "pr-locked";
+  message: string;
+  /** Where it was found, when it is a text rule. */
+  field?: string;
+}
+
+type Row = Record<string, unknown>;
+const str = (v: unknown): string => (typeof v === "string" ? v : "");
+
+/** Every piece of text in a kit that goes out, with where it came from. */
+function kitTexts(k: Partial<PlacementKit>): [string, string][] {
+  const out: [string, string][] = [
+    ["title", str(k.title)],
+    ["copyText", str(k.copyText)],
+    ["copyHtml", str(k.copyHtml)],
+    ["byline", str(k.byline)],
+    ["link.anchorText", str(k.link?.anchorText)],
+    ["link.targetUrl", str(k.link?.targetUrl)],
+    ["link.sentence", str(k.link?.sentence)],
+  ];
+  (k.extraLinks ?? []).forEach((l, i) => out.push([`extraLinks[${i}].url`, str(l?.url)], [`extraLinks[${i}].anchor`, str(l?.anchor)]));
+  (k.images ?? []).forEach((im, i) => out.push([`images[${i}].alt`, str(im?.alt)], [`images[${i}].caption`, str(im?.caption)], [`images[${i}].source`, str(im?.source)]));
+  return out;
+}
+
+function prTexts(r: Partial<PrRelease>): [string, string][] {
+  const out: [string, string][] = [
+    ["headline", str(r.headline)],
+    ["subheadline", str(r.subheadline)],
+    ["dateline", str(r.dateline)],
+    ["body", str(r.body)],
+    ["boilerplate", str(r.boilerplate)],
+    ["contact", str(r.contact)],
+  ];
+  (r.links ?? []).forEach((l, i) => out.push([`links[${i}].url`, str(l?.url)], [`links[${i}].anchor`, str(l?.anchor)]));
+  (r.images ?? []).forEach((im, i) => out.push([`images[${i}].alt`, str(im?.alt)], [`images[${i}].caption`, str(im?.caption)]));
+  return out;
+}
+
+function profileTexts(p: Partial<AuthorProfile>): [string, string][] {
+  const out: [string, string][] = [
+    ["name", str(p.name)],
+    ["bio", str(p.bio)],
+  ];
+  (p.socials ?? []).forEach((s, i) => out.push([`socials[${i}].url`, str(s?.url)]));
+  return out;
+}
+
+function textRules(table: GuardViolation["table"], id: string, texts: [string, string][]): GuardViolation[] {
+  const out: GuardViolation[] = [];
+  const agency = texts.find(([, t]) => AGENCY_RE.test(t));
+  if (agency) out.push({ table, id, code: "agency-name", field: agency[0], message: `The agency's name can never appear in a placement (found in ${agency[0]}). Remove it.` });
+  const disavow = texts.find(([, t]) => DISAVOW_RE.test(t));
+  if (disavow) out.push({ table, id, code: "disavow", field: disavow[0], message: `"Disavow" is not used anywhere (found in ${disavow[0]}).` });
+  return out;
+}
+
+/** The hard rules for one kit, against the client's saved author profiles. */
+export function kitViolations(kit: Partial<PlacementKit>, profiles: readonly Partial<AuthorProfile>[]): GuardViolation[] {
+  const id = str(kit.id);
+  const out = textRules("placementKit", id, kitTexts(kit));
+  if (kit.authorProfileId) {
+    const p = profiles.find((x) => x.id === kit.authorProfileId);
+    if (!p || p.projectId !== kit.projectId || p.archived) {
+      out.push({ table: "placementKit", id, code: "author-not-saved", message: "The author must be one of this client's saved author profiles." });
+    }
+  }
+  return out;
+}
+
+export function prViolations(r: Partial<PrRelease>): GuardViolation[] {
+  return textRules("prRelease", str(r.id), prTexts(r));
+}
+
+export function profileViolations(p: Partial<AuthorProfile>): GuardViolation[] {
+  return textRules("authorProfile", str(p.id), profileTexts(p));
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** An approved (or later) release whose locked copy changed. */
+export function prLockViolation(before: Partial<PrRelease> | null | undefined, after: Partial<PrRelease>): GuardViolation | null {
+  if (!before || !PR_LOCKED_STATUSES.includes(before.status as never)) return null;
+  const changed = PR_LOCKED_FIELDS.filter((f) => !same(before[f], after[f]));
+  if (!changed.length) return null;
+  return { table: "prRelease", id: str(after.id), code: "pr-locked", field: changed[0], message: `This release was approved; its copy is locked (${changed.join(", ")} changed). Make a new version and approve that.` };
+}
+
+/** Link plan statuses that mean "gone to the vendor or beyond". */
+const ORDERED = new Set(["ordered", "live", "verified", "wrong-target", "lost"]);
+
+export interface GuardTables {
+  placementKit?: Row[];
+  prRelease?: Row[];
+  authorProfile?: Row[];
+  linkPlanItem?: Row[];
+}
+
+/**
+ * Every hard-rule violation a write would introduce. Only rows that are new or
+ * changed are judged, so a rule added later never locks up saving over rows
+ * that were already there.
+ */
+export function guardViolations(prev: GuardTables, next: GuardTables): GuardViolation[] {
+  const byId = (rows: Row[] | undefined) => new Map((rows ?? []).map((r) => [str(r.id), r]));
+  const changed = (table: keyof GuardTables) => {
+    const before = byId(prev[table]);
+    return (next[table] ?? []).filter((r) => !same(before.get(str(r.id)), r)).map((r) => ({ row: r, before: before.get(str(r.id)) ?? null }));
+  };
+  const profiles = (next.authorProfile ?? []) as Partial<AuthorProfile>[];
+  const kits = (next.placementKit ?? []) as Partial<PlacementKit>[];
+  const out: GuardViolation[] = [];
+  for (const { row } of changed("authorProfile")) out.push(...profileViolations(row as Partial<AuthorProfile>));
+  for (const { row } of changed("placementKit")) out.push(...kitViolations(row as Partial<PlacementKit>, profiles));
+  for (const { row, before } of changed("prRelease")) {
+    out.push(...prViolations(row as Partial<PrRelease>));
+    const lock = prLockViolation(before as Partial<PrRelease> | null, row as Partial<PrRelease>);
+    if (lock) out.push(lock);
+  }
+  // Ordering a link that has a kit: the kit must pass the hard rules and name a saved author.
+  for (const { row, before } of changed("linkPlanItem")) {
+    if (!ORDERED.has(str(row.status)) || ORDERED.has(str(before?.status))) continue;
+    const kit = kits.find((k) => k.linkPlanItemId === row.id);
+    if (!kit) continue;
+    const id = str(row.id);
+    if (!kit.authorProfileId) {
+      out.push({ table: "linkPlanItem", id, code: "author-required", message: "This link's kit has no author: pick one of the client's saved author profiles before ordering." });
+    }
+    for (const v of kitViolations(kit, profiles)) out.push({ ...v, table: "linkPlanItem", id, message: `Can't order: ${v.message}` });
+  }
+  return out;
+}
+
+export const GUARDED_TABLES = ["placementKit", "prRelease", "authorProfile", "linkPlanItem"] as const;

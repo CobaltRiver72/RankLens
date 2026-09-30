@@ -47,8 +47,8 @@ const ok = (name) => {
   const c = r2ConfigFromEnv(base);
   assert.equal(c.ok, true);
   assert.equal(c.bucket, "ranklens-backups");
-  assert.equal(c.capBytes, 8e9);
-  assert.equal(r2ConfigFromEnv({ ...base, RANKLENS_R2_MAX_GB: "50" }).capBytes, MAX_CAP_BYTES, "cap clamped to 9.5 GB");
+  assert.equal(c.capBytes, 5e9, "5 GB: the files bucket has the other 4 of the free 10");
+  assert.equal(r2ConfigFromEnv({ ...base, RANKLENS_R2_MAX_GB: "50" }).capBytes, MAX_CAP_BYTES, "cap clamped to 5.5 GB");
   assert.equal(r2ConfigFromEnv({ ...base, RANKLENS_R2_MAX_GB: "2" }).capBytes, 2e9);
   for (const other of ["cloudpush", "setup-kit-assets", "nvscustoms-media", "Ranklens"]) {
     const r = r2ConfigFromEnv({ ...base, RANKLENS_R2_BUCKET: other });
@@ -61,7 +61,7 @@ const ok = (name) => {
     const r = r2ConfigFromEnv({ ...base, RANKLENS_R2_ACCOUNT_ID: pasted });
     assert.equal(r.accountId, "0123456789abcdef0123456789abcdef", `from ${pasted}`);
   }
-  ok("only a ranklens* bucket is accepted; cap ≤ 9.5 GB whatever the env says");
+  ok("only a ranklens* bucket is accepted; cap ≤ 5.5 GB whatever the env says");
 }
 
 // 3. Retention: 7 daily + 4 weekly + 6 monthly, newest always kept.

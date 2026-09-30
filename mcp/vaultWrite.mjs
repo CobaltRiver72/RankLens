@@ -42,6 +42,12 @@ export const KEY_PATH = {
   linkPlanItem: "id",
   linkBudget: "id",
   serpCheck: "id",
+  placementKit: "id",
+  placementVersion: "id",
+  authorProfile: "id",
+  prRelease: "id",
+  syndication: "id",
+  googleUpdate: "id",
 };
 
 export const CLAUDE = "claude";
@@ -64,6 +70,10 @@ function httpError(what, res, body) {
   }
   if (res.status === 503 && body?.code === "readonly") {
     return new RankLensWriteError("RankLens is in read-only mode (RANKLENS_VAULT_READONLY). Nothing was written.");
+  }
+  // A placement rule (server/vaultGuards.mjs) says which rule and which record: pass that on as it is.
+  if (res.status === 409 && body?.code === "placement-rule") {
+    return new RankLensWriteError(`Refused by a placement rule: ${(body.violations ?? []).map((v) => `${v.message}${v.table ? ` [${v.table}${v.id ? ` ${v.id}` : ""}]` : ""}`).join(" ") || body.message}. Nothing was written.`, body);
   }
   return new RankLensWriteError(`${what} failed: HTTP ${res.status}${body?.code ? ` (${body.code})` : ""}${body?.error ? ` — ${body.error}` : ""}`, body);
 }

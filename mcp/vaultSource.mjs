@@ -72,6 +72,12 @@ const KEEP = {
   issue: "issues",
   linkPlanItem: "linkPlanItems",
   linkBudget: "linkBudgets",
+  placementKit: "placementKits",
+  placementVersion: "placementVersions",
+  authorProfile: "authorProfiles",
+  prRelease: "prReleases",
+  syndication: "syndications",
+  googleUpdate: "googleUpdates",
 };
 
 const DEFAULT_TTL_MS = 5 * 60 * 1000;

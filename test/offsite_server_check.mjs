@@ -59,7 +59,7 @@ try {
     if (await fetch(`${base}/healthz`).then((r) => r.ok, () => false)) break;
     await sleep(100);
   }
-  assert.match(log, /offsite\s+R2 bucket ranklens-backups, capped at 8 GB/);
+  assert.match(log, /offsite\s+R2 bucket ranklens-backups, capped at 5 GB/);
 
   const res = await fetch(`${base}/auth/login`, {
     method: "POST",
@@ -74,9 +74,9 @@ try {
   const s0 = await (await fetch(`${base}/api/backup/offsite`, { headers: H })).json();
   assert.equal(s0.configured, true);
   assert.equal(s0.lastSetDate, null);
-  assert.equal(s0.capBytes, 8e9);
+  assert.equal(s0.capBytes, 5e9);
   for (const k of ["accessKeyId", "secretAccessKey", "accountId"]) assert.ok(!JSON.stringify(s0).includes(creds[k] ?? "0123456789abcdef"), `status never shows ${k}`);
-  console.log("  ✓ status: on, 8 GB cap, no credentials in it");
+  console.log("  ✓ status: on, 5 GB cap, no credentials in it");
 
   assert.equal((await fetch(`${base}/api/backup/offsite/run`, { method: "POST", headers: H })).status, 400, "run needs confirm");
 
