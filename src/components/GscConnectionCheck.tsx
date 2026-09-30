@@ -1,14 +1,13 @@
 // ---------------------------------------------------------------------------
 // Portfolio's Search Console connection check. READ-ONLY by rule: connecting
-// a client to Search Console is the user's own step on the Imports page, and
-// nothing here sets a property or starts a sync.
+// a client to Search Console is the user's own step — on Imports, or through
+// the MCP's connect_gsc_property after the user's yes. Nothing here sets a
+// property or starts a sync.
 //
-// Per client it says which of three it is:
-//   synced         a property is set and the user synced it (the server tracks it)
-//   not synced     a property is set, never synced — sync it on Imports
-//   not connected  no property — and, on asking, whether the connected Google
-//                  login can see one for its domain (lib/gsc/matchProperties.ts)
-// "Open in Imports" takes the user to that client's connection.
+// It lists the clients that are NOT connected (a connected one syncs in the
+// background by itself, server/gscAutoSync.mjs) and, on asking, whether the
+// connected Google login can see a property for each one's domain
+// (lib/gsc/matchProperties.ts). "Open in Imports" goes to that client.
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
@@ -19,16 +18,15 @@ import { matchProperties, type PropertyMatch } from "@/lib/gsc/matchProperties";
 import { projectDomain } from "@/lib/projectDomain";
 import { Button } from "@/components/ui/button";
 
-export function GscConnectionCheck({ projects, tracked, onOpen }: { projects: Project[]; tracked: Set<string>; onOpen: (projectId: string) => void }) {
+export function GscConnectionCheck({ projects, onOpen }: { projects: Project[]; onOpen: (projectId: string) => void }) {
   const live = projects.filter((p) => !p.trashedAt);
-  const notSynced = live.filter((p) => p.gscProperty && !tracked.has(p.gscProperty));
   const notConnected = live.filter((p) => !p.gscProperty);
   const [found, setFound] = React.useState<Map<string, PropertyMatch> | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [open, setOpen] = React.useState(false);
 
-  if (!notSynced.length && !notConnected.length) return null;
+  if (!notConnected.length) return null;
 
   const look = async () => {
     setLoading(true);
@@ -67,7 +65,7 @@ export function GscConnectionCheck({ projects, tracked, onOpen }: { projects: Pr
         <div className="min-w-[14rem] flex-1">
           <div className="text-sm font-semibold">Search Console connection check</div>
           <div className="mt-0.5 text-xs text-muted-foreground">
-            {notConnected.length} not connected · {notSynced.length} connected but never synced. Nothing syncs until you connect and sync a client on Imports.
+            {notConnected.length} client{notConnected.length === 1 ? "" : "s"} not connected to Search Console, so no history, trend or alerts. Connect each on Imports; it then syncs by itself.
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -85,16 +83,6 @@ export function GscConnectionCheck({ projects, tracked, onOpen }: { projects: Pr
       {error && <div className="mt-2 text-xs text-rose-600">{error}</div>}
       {open && (
         <div className="mt-3 space-y-3">
-          {notSynced.length > 0 && (
-            <div>
-              <div className="text-xs font-semibold">Connected, never synced</div>
-              <div className="mt-1 divide-y rounded-md border">
-                {notSynced.map((p) => (
-                  <Row key={p.id} p={p} note={p.gscProperty} />
-                ))}
-              </div>
-            </div>
-          )}
           {notConnected.length > 0 && (
             <div>
               <div className="text-xs font-semibold">Not connected</div>

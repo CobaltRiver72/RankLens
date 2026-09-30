@@ -3,10 +3,10 @@
 // impressions for the last 28 days against the 28 before, and how far each
 // client's lifetime history is (/api/gsc/status).
 //
-// READ-ONLY for Search Console by rule: this screen never connects a client
-// and never starts a sync. Connecting and the first sync are the user's own
-// steps on the Imports page; the server keeps only those clients current, and
-// nothing at all while Google is not connected. Status polls every 5 s while
+// READ-ONLY for Search Console by rule: this screen never connects a client.
+// Connecting is the user's own step (Imports, or the MCP after their yes); a
+// connected client then syncs in the background by itself (gscAutoSync.mjs),
+// and nothing at all syncs while Google is not connected. Status polls every 5 s while
 // the fetcher runs, every minute otherwise, never while the tab is hidden.
 // ---------------------------------------------------------------------------
 
@@ -103,7 +103,7 @@ const HISTORY_LABEL: Record<HistoryState, string> = {
   syncing: "Syncing now",
   queued: "Queued",
   error: "Error",
-  untracked: "Connected, not synced",
+  untracked: "Starting sync…",
   "no-property": "Not connected",
   unregistered: "Not on the server yet",
 };
@@ -233,7 +233,7 @@ function HistoryCard({ status, onImports }: { status: GscStatus; onImports: () =
         <div className="min-w-[14rem] flex-1">
           <div className="text-sm font-semibold">Search Console history</div>
           <div className="mt-0.5 text-xs text-muted-foreground">
-            {b ? `${b.complete} of ${b.tracked} synced client${b.tracked === 1 ? "" : "s"} have their full 16 months` : "—"}. Only clients you connected and synced on Imports are kept current.
+            {b ? `${b.complete} of ${b.tracked} synced client${b.tracked === 1 ? "" : "s"} have their full 16 months` : "—"}. Every client you connect on Imports is kept synced in the background.
           </div>
         </div>
       </div>
@@ -448,7 +448,6 @@ export function Portfolio() {
       {status?.available && projects && (
         <GscConnectionCheck
           projects={projects}
-          tracked={new Set(Object.entries(status.properties).filter(([, v]) => v.tracked).map(([u]) => u))}
           onOpen={(id) => {
             setProjectId(id);
             setView("imports");

@@ -60,6 +60,7 @@ import { openPlacesStore } from "./placesStore.mjs";
 import { createPlacesApi } from "./placesApi.mjs";
 import { createOffsiteBackup, r2ConfigFromEnv } from "./offsiteBackup.mjs";
 import { retireTrackAll } from "./gscTrackAllRetire.mjs";
+import { createAutoSync } from "./gscAutoSync.mjs";
 import {
   clearCookie,
   clearLoginFailures,
@@ -618,7 +619,7 @@ async function openGsc() {
     write: writer ? (...a) => writer.replaceDays(...a) : null,
     query: async (siteUrl, body) => (await import("../companion/gsc.mjs")).searchAnalyticsQuery(siteUrl, body),
     // Only tracked properties that a client still points at. A property is
-    // tracked only by the user's own sync (Imports → Sync), never automatically.
+    // tracked once the user has connected it (gscAutoSync.mjs), never before.
     listSites: async () => {
       const registered = new Set((await getClients()).map((c) => c.gscProperty).filter(Boolean));
       return store.trackedSites().filter((u) => registered.has(u));
@@ -630,10 +631,31 @@ async function openGsc() {
   // request (audit item 12). Falls back to reading here if it cannot start.
   const reader = process.env.RANKLENS_GSC_READ_WORKER === "0" ? null : await createGscReader(store);
   const selfTest = createSelfTestRunner({ dir: path.join(STATE_DIR, "gsc-selftest") });
-  gscApi = createGscApi({ store, reader, writer, selfTest, ingest, getClients, sendJson: json, backupDir: path.join(GSC_DIR, "backups"), canSync: googleConnected });
+  gscApi = createGscApi({
+    store,
+    reader,
+    writer,
+    selfTest,
+    ingest,
+    getClients,
+    sendJson: json,
+    backupDir: path.join(GSC_DIR, "backups"),
+    canSync: googleConnected,
+    listGoogleProperties: async () => (await import("../companion/gsc.mjs")).listSites(),
+    // The registry entry only; the MCP writes the project's gscProperty into
+    // the vault itself, and the browser's next push carries the same value.
+    setClientProperty: async (clientId, property) => {
+      const reg = await import("../companion/registry.mjs");
+      reg.saveClients(reg.getClients().map((c) => (c.clientId === clientId ? { ...c, gscProperty: property } : c)));
+    },
+  });
   console.log(`[ranklens] GSC store  ${store.file} (${Math.round(store.sizeBytes() / 1e6)} MB, reads ${reader?.status().running ? "on a worker thread" : "on the main thread"}, writes ${writer?.status().running ? "on a worker thread" : "on the main thread"})`);
 
-  if (process.env.RANKLENS_GSC_INGEST !== "0") ingest.start();
+  if (process.env.RANKLENS_GSC_INGEST !== "0") {
+    ingest.start();
+    // A client the user connected (Imports, or the MCP after asking) syncs in the background.
+    createAutoSync({ store, getClients, canSync: googleConnected, ingest }).start();
+  }
 
   // A daily copy, seven kept. This store keeps days Google itself has deleted,
   // so the file on this disk is the only copy of them anywhere.

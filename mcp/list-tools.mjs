@@ -16,7 +16,7 @@ const WRITE = new Set([
   "create_playbook", "update_playbook", "apply_playbook",
   "create_issue", "bulk_create_issues", "update_issue", "verify_issue", "link_issue_to_work_item",
   "add_annotation",
-  "add_tracked_keyword", "update_tracked_keyword", "set_target_page",
+  "add_tracked_keyword", "update_tracked_keyword", "set_target_page", "connect_gsc_property",
   "update_vendor_status", "create_link_plan_item", "update_link_plan_item", "set_link_budget", "verify_link_placement",
   "set_project_domain", "backfill_project_domains", "run_serp_check",
 ]);

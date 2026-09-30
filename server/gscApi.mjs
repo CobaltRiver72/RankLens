@@ -21,6 +21,9 @@
 //   GET  /api/gsc/countries?client=&start=&end=
 //   POST /api/gsc/refresh?client=                 start syncing this client and fetch now
 //   POST /api/gsc/track?client=&on=0|1            keep this client synced, or stop (data kept)
+//   GET  /api/gsc/google-properties               the properties the connected Google login can see (reads only)
+//   GET  /api/gsc/connect?client=&property=       what connecting would do (reads only)
+//   POST /api/gsc/connect?client=&property=&confirm=<property>  connect it (the MCP, after the user's yes)
 //   DELETE /api/gsc/data?client=&confirm=<clientId>  delete this client's stored days
 //
 // Syncing is opt-in per client: the fetcher only keeps TRACKED properties
@@ -53,7 +56,7 @@ const isDate = (s) => ISO.test(s) && Number.isFinite(Date.parse(`${s}T00:00:00Z`
  *   sendJson: (res:any, code:number, obj:any) => void,
  * }} deps
  */
-export function createGscApi({ store, reader, writer, selfTest, unavailableReason, ingest, getClients, sendJson: plainJson, backupDir, canSync = async () => ({ ok: true }) }) {
+export function createGscApi({ store, reader, writer, selfTest, unavailableReason, ingest, getClients, sendJson: plainJson, backupDir, canSync = async () => ({ ok: true }), listGoogleProperties = null, setClientProperty = null }) {
   // Range reads go to the read worker (gscReader.mjs) when there is one, so a
   // big read never holds the event loop; else here, as before.
   const read = reader ? reader.read : async (fn, ...args) => store[fn](...args);
@@ -245,6 +248,15 @@ export function createGscApi({ store, reader, writer, selfTest, unavailableReaso
         return sendJson(res, 200, { ok: true, at: new Date(r.at).toISOString(), windows: r.windows, alerts: list }), true;
       }
 
+      if (p === "/api/gsc/google-properties" && req.method === "GET") {
+        const g = await canSync();
+        if (!g.ok) return sendJson(res, 409, { ok: false, code: "gsc-not-connected", message: `${g.reason}. Connect Google on the Imports page first.` }), true;
+        if (!listGoogleProperties) return sendJson(res, 503, { ok: false, code: "unavailable" }), true;
+        const props = await listGoogleProperties();
+        const owner = new Map(clients.filter((c) => c.gscProperty).map((c) => [c.gscProperty, c.name]));
+        return sendJson(res, 200, { ok: true, properties: props.map((x) => ({ property: x.siteUrl, permission: x.permissionLevel, client: owner.get(x.siteUrl) ?? null })) }), true;
+      }
+
       const needle = url.searchParams.get("client");
       const client = resolve(clients, needle);
       if (!client) {
@@ -258,6 +270,46 @@ export function createGscApi({ store, reader, writer, selfTest, unavailableReaso
           true
         );
       }
+      // Connecting a client to a Search Console property: the user's own step.
+      // This route exists for the MCP's connect_gsc_property, which must ask
+      // the user first; the POST needs confirm to repeat the property exactly.
+      if (p === "/api/gsc/connect" && (req.method === "GET" || req.method === "POST")) {
+        const property = (url.searchParams.get("property") || "").trim();
+        if (!property) return sendJson(res, 400, { ok: false, code: "property-required", message: "Pass ?property= (e.g. sc-domain:acme.com or https://www.acme.com/)." }), true;
+        const g = await canSync();
+        const props = g.ok && listGoogleProperties ? await listGoogleProperties().catch(() => null) : null;
+        const entry = props?.find((x) => x.siteUrl === property) ?? null;
+        const readable = !!entry && entry.permissionLevel !== "siteUnverifiedUser";
+        const usedBy = clients.filter((c) => c.gscProperty === property && c.clientId !== client.clientId).map((c) => c.name);
+        const preview = {
+          client: client.name,
+          current: client.gscProperty ?? null,
+          property,
+          googleConnected: !!g.ok,
+          inGoogleAccount: readable,
+          permission: entry?.permissionLevel ?? null,
+          usedByOtherClients: usedBy,
+        };
+        const problem = !g.ok
+          ? { code: "gsc-not-connected", message: `${g.reason}. Connect Google on the Imports page first.` }
+          : !readable
+            ? { code: "not-in-google-account", message: `${property} is not a property the connected Google login can read.` }
+            : usedBy.length
+              ? { code: "property-in-use", message: `${property} is already ${usedBy.join(", ")}'s.` }
+              : null;
+        if (req.method === "GET") return sendJson(res, 200, { ok: !problem, preview, problem }), true;
+        if (url.searchParams.get("confirm") !== property) {
+          return sendJson(res, 400, { ok: false, code: "confirm-required", message: "Connecting needs the user's yes: pass confirm= repeating the property exactly.", preview }), true;
+        }
+        if (problem) return sendJson(res, 409, { ok: false, ...problem, preview }), true;
+        if (!setClientProperty) return sendJson(res, 503, { ok: false, code: "connect-unavailable" }), true;
+        await setClientProperty(client.clientId, property);
+        // Connected: it syncs in the background from here, like one connected on Imports.
+        store.setTracked(property, true);
+        if (ingest) void ingest.refresh(property);
+        return sendJson(res, 200, { ok: true, connected: true, preview }), true;
+      }
+
       if (!client.gscProperty) {
         return sendJson(res, 409, { ok: false, code: "no-gsc-property", message: `${client.name} has no Search Console property set.` }), true;
       }

@@ -12,6 +12,7 @@ import { createGscIngest, isRetryable, earliestAvailableDay } from "../server/gs
 import { createGscApi } from "../server/gscApi.mjs";
 import { prunePurgeCopies } from "../server/gscBackup.mjs";
 import { retireTrackAll } from "../server/gscTrackAllRetire.mjs";
+import { createAutoSync } from "../server/gscAutoSync.mjs";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gsc-trackall-"));
 const quiet = { log() {}, warn() {} };
@@ -193,6 +194,92 @@ const getClients = async () => clients;
   assert.ok(!fs.existsSync(f) && fs.existsSync(`${f}.retired`), "renamed so it runs once");
   assert.equal(retireTrackAll(f, fake, quiet), null, "second boot: nothing to do");
   ok("track-all retired: only its own 3 stop; the user's syncs before and after stay; runs once");
+}
+
+// 6. A client the user connected syncs in the background; a client not connected is never touched; no Google, nothing.
+{
+  const rows = new Set(["https://nvs.example/"]);
+  const fake = { trackedSites: () => [...rows], setTracked: (u, on) => (on ? rows.add(u) : rows.delete(u)) };
+  let reg = [
+    { name: "NVS", gscProperty: "https://nvs.example/" },
+    { name: "New", gscProperty: "sc-domain:new.example" },
+    { name: "Unconnected", gscProperty: null },
+  ];
+  const refreshed = [];
+  let connected = false;
+  const auto = createAutoSync({ store: fake, getClients: async () => reg, canSync: async () => (connected ? { ok: true } : { ok: false, reason: "not connected" }), ingest: { refresh: (u) => refreshed.push(u) }, log: quiet });
+  let r = await auto.tick();
+  assert.equal(r.blocked, "not connected");
+  assert.deepEqual([...rows], ["https://nvs.example/"], "Google not connected: nothing starts");
+  connected = true;
+  r = await auto.tick();
+  assert.deepEqual(r.started, ["sc-domain:new.example"]);
+  assert.deepEqual(refreshed, ["sc-domain:new.example"], "queued with the fetcher");
+  assert.equal([...rows].length, 2, "the unconnected client is never tracked");
+  r = await auto.tick();
+  assert.deepEqual(r.started, [], "nothing twice");
+  reg = [...reg, { name: "Later", gscProperty: "https://later.example/" }];
+  r = await auto.tick();
+  assert.deepEqual(r.started, ["https://later.example/"], "a client connected later is picked up");
+  ok("background sync: only connected clients, each once, a later one too; nothing while Google is not connected");
+}
+
+// 7. Connecting through the MCP's route: a preview that changes nothing, then only with confirm = the property.
+{
+  const sendJson = (r, code, body) => Object.assign(r, { code, body });
+  let reg = [
+    { clientId: "fd", projectId: "p-fd", name: "FD Window Tint", gscProperty: null },
+    { clientId: "nvs", projectId: "p-nvs", name: "NVS", gscProperty: "https://nvs.example/" },
+  ];
+  const props = [
+    { siteUrl: "https://www.fd.example/", permissionLevel: "siteFullUser" },
+    { siteUrl: "https://nvs.example/", permissionLevel: "siteOwner" },
+    { siteUrl: "sc-domain:locked.example", permissionLevel: "siteUnverifiedUser" },
+  ];
+  let connected = true;
+  const set = [];
+  const refreshed = [];
+  const api = createGscApi({
+    store,
+    ingest: { refresh: (u) => refreshed.push(u), status: () => ({ running: false, sites: {} }) },
+    getClients: async () => reg,
+    sendJson,
+    canSync: async () => (connected ? { ok: true } : { ok: false, reason: "Google Search Console is not connected" }),
+    listGoogleProperties: async () => props,
+    setClientProperty: async (id, prop) => {
+      set.push([id, prop]);
+      reg = reg.map((c) => (c.clientId === id ? { ...c, gscProperty: prop } : c));
+    },
+  });
+  const call = async (method, u) => {
+    const r = {};
+    await api.handle({ method }, r, new URL(u, "http://x"));
+    return r;
+  };
+  let r = await call("GET", "/api/gsc/google-properties");
+  assert.deepEqual(r.body.properties.map((x) => [x.property, x.client]), [["https://www.fd.example/", null], ["https://nvs.example/", "NVS"], ["sc-domain:locked.example", null]]);
+  r = await call("GET", "/api/gsc/connect?client=p-fd&property=https://www.fd.example/");
+  assert.equal(r.body.ok, true);
+  assert.equal(r.body.preview.inGoogleAccount, true);
+  assert.deepEqual(set, [], "a preview changes nothing");
+  r = await call("POST", "/api/gsc/connect?client=p-fd&property=https://www.fd.example/");
+  assert.equal(r.code, 400, "no confirm, no connect");
+  r = await call("POST", "/api/gsc/connect?client=p-fd&property=https://www.fd.example/&confirm=https://www.other.example/");
+  assert.equal(r.code, 400, "confirm must repeat the property");
+  r = await call("POST", "/api/gsc/connect?client=p-fd&property=https://nvs.example/&confirm=https://nvs.example/");
+  assert.equal(r.body.code, "property-in-use", "another client's property");
+  r = await call("POST", "/api/gsc/connect?client=p-fd&property=sc-domain:locked.example&confirm=sc-domain:locked.example");
+  assert.equal(r.body.code, "not-in-google-account");
+  connected = false;
+  r = await call("POST", "/api/gsc/connect?client=p-fd&property=https://www.fd.example/&confirm=https://www.fd.example/");
+  assert.equal(r.body.code, "gsc-not-connected");
+  assert.deepEqual(set, [], "nothing set by any refused call");
+  connected = true;
+  r = await call("POST", "/api/gsc/connect?client=p-fd&property=https://www.fd.example/&confirm=https://www.fd.example/");
+  assert.equal(r.code, 200);
+  assert.deepEqual(set, [["fd", "https://www.fd.example/"]]);
+  assert.deepEqual(refreshed, ["https://www.fd.example/"], "connected: it syncs");
+  ok("connect route: preview changes nothing; needs confirm = the property; refuses in-use, unreadable, and no Google; then connects and syncs");
 }
 
 store.close();

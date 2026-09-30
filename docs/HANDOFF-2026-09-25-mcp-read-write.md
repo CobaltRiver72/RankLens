@@ -588,3 +588,41 @@ Apply buttons:
   current, because it would read as a false drop.
 
 Tests: `test/gsc_sync_rules_check.mjs`, which replaces `gsc_track_all_check`.
+
+## 22. Connected clients sync in the background; connecting through the MCP asks first (2026-09-30)
+
+The user refined §21:
+- **The user connects** each client's property: on Imports, or through the
+  MCP when they ask for it.
+- **Once a client is connected, it syncs in the background**, with no
+  buttons.
+- The hard rules stay: nothing syncs while Google is disconnected, and
+  nothing ever connects a client except the user.
+
+- **`server/gscAutoSync.mjs`** checks every 2 minutes. While Google is
+  connected, every registered client that has a property and isn't tracked
+  yet gets tracked, and its sync is queued with the fetcher (the 16-month
+  backfill first). Clients with no property are never touched. Under this
+  rule, the clients §21 stopped resume syncing, because their properties are
+  set.
+- **The MCP tool `connect_gsc_property`** takes project, property and
+  confirm:
+  - Without a property, it lists the Google account's properties that match
+    the client's domain.
+  - Without `confirm`, it previews only: the current property, the proposed
+    one, whether the login can read it, and whether another client uses it.
+  - With `confirm: true`, which goes only after the user's yes, it writes
+    `project.gscProperty` into the vault, then calls
+    `POST /api/gsc/connect?confirm=<property>`. That call updates the registry
+    entry and starts the sync. If the server refuses, the vault write is
+    rolled back.
+- **New server routes:**
+  - `GET /api/gsc/google-properties` (read-only);
+  - `GET /api/gsc/connect` (preview);
+  - `POST /api/gsc/connect`, which needs `confirm` to equal the property and
+    refuses when Google isn't connected, when the login can't read the
+    property, or when another client already uses it.
+- **Portfolio's connection check** lists only the clients that are not
+  connected. It stays read-only; "Open in Imports" takes you to the client.
+
+Tests: `test/gsc_sync_rules_check.mjs` §6 and §7, and `mcp_write_check`.

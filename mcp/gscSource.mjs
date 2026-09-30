@@ -20,9 +20,9 @@ const CLIENTS_TTL_MS = 5 * 60 * 1000;
 let clientsCache = null; // { at, clients }
 let availability = null; // { at, ok, reason }
 
-async function api(path, params = {}) {
+async function api(path, params = {}, init = undefined) {
   const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== ""));
-  const res = await authedFetch(`/api/gsc/${path}${qs.size ? `?${qs}` : ""}`);
+  const res = await authedFetch(`/api/gsc/${path}${qs.size ? `?${qs}` : ""}`, init);
   const body = await res.json().catch(() => null);
   if (!res.ok) {
     const msg = body?.message || body?.reason || body?.error || body?.code || `HTTP ${res.status}`;
@@ -88,6 +88,9 @@ export const gsc = {
   queryUrls: (client, start, end, query) => api("query-urls", { client: client.clientId, start, end, query }),
   fleet: (start, end) => api("fleet", { start, end }),
   alerts: (o = {}) => api("alerts", { client: o.client?.clientId, fresh: o.fresh ? "1" : undefined }),
+  googleProperties: () => api("google-properties"),
+  connectPreview: (clientId, property) => api("connect", { client: clientId, property }),
+  connect: (clientId, property) => api("connect", { client: clientId, property, confirm: property }, { method: "POST" }),
 };
 
 /** The GSC-store client for a project row (matched by project id), or null when it has no property/store. */
