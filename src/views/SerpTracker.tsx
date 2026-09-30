@@ -542,12 +542,12 @@ function RunPanel({
         <div className="flex items-center justify-between gap-3 rounded-md border bg-muted/30 px-3 py-2">
           <span className="min-w-0 text-xs text-muted-foreground">
             {estimate.cost.count === 0
-              ? `Nothing to check — every keyword was checked at ${estimate.scopes.length === 1 ? "this location" : "these locations"} in the last 12 hours. Tick "Re-check" to run them anyway.`
+              ? `Nothing to check — every keyword already has a check from the last 12 hours at ${estimate.scopes.length === 1 ? "this location" : "these locations"} at least as deep as top ${estimate.depth} — picking a shallower depth doesn't force a new one. Tick "Re-check" to run them anyway.`
               : `${estimate.scopes
                   .map(
                     (s) =>
                       `${s.scope === "local" ? "Local" : "State"}: ${s.keywords.length} keyword${s.keywords.length === 1 ? "" : "s"}${
-                        s.fresh ? ` (${s.fresh} checked in the last 12 h, skipped)` : ""
+                        s.fresh ? ` (${s.fresh} already at least top ${estimate.depth} in the last 12h, skipped)` : ""
                       }`,
                   )
                   .join(" · ")} = ${estimate.cost.count} check${estimate.cost.count === 1 ? "" : "s"} of the top ${estimate.depth} · est. $${estimate.cost.estUsd.toFixed(4)}`}
