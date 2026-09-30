@@ -12,6 +12,7 @@
 import dns from "node:dns/promises";
 import net from "node:net";
 import { classifyControl, controlUrl, hostOf, judgeSyndication } from "../src/lib/pr/syndication.ts";
+import { templateFingerprint } from "../src/lib/pr/template.ts";
 
 const UA = "Mozilla/5.0 (compatible; RankLens link check)";
 const MAX_HOPS = 4;
@@ -144,6 +145,7 @@ export async function checkSyndicationBatch(urls, { clientDomain, targetPage, an
       host,
       statusCode,
       linkPresent,
+      templateFingerprint: res?.templateFingerprint,
       rel: res?.rel ?? null,
       anchor: res?.anchor ?? null,
       target: res?.resolvedUrl ?? res?.linkUrl ?? null,
@@ -153,4 +155,27 @@ export async function checkSyndicationBatch(urls, { clientDomain, targetPage, an
       ...(error || res?.error ? { error: error ?? res.error } : {}),
     };
   });
+}
+
+/**
+ * The page check for checkSyndicationBatch, built on checkPlacement (the link
+ * check the Link Plan uses, in mcp/tools/marketplace.mjs). It asks the same
+ * question and also reads the page it fetched, for its template fingerprint,
+ * without a second request. Every fetch goes through the public-address guard.
+ *
+ * @param {Function} checkPlacement
+ */
+export function makeCheckLink(checkPlacement, { fetchImpl = fetch, guard = assertPublicUrl } = {}) {
+  return async (url, clientDomain, opts) => {
+    let pageHtml = null;
+    const capturing = async (u, init) => {
+      await guard(u);
+      const r = await fetchImpl(u, init);
+      if (pageHtml === null && u === url) pageHtml = r.clone().text().catch(() => "");
+      return r;
+    };
+    const res = await checkPlacement(url, clientDomain, { ...opts, fetchImpl: capturing });
+    const html = pageHtml ? (await pageHtml).slice(0, 2 * 1024 * 1024) : "";
+    return { ...res, templateFingerprint: templateFingerprint(html) || undefined };
+  };
 }
