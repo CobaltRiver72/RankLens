@@ -17,6 +17,7 @@ import {
   Megaphone,
   ShieldAlert,
   Coins,
+  Newspaper,
   Bot,
   Briefcase,
 } from "lucide-react";
@@ -43,6 +44,7 @@ const VIEWS: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "issues", label: "Issues", icon: ShieldAlert },
   { key: "workplan", label: "Work Plan", icon: ClipboardList },
   { key: "linkplan", label: "Link Plan", icon: Coins },
+  { key: "pr", label: "Monthly PR", icon: Newspaper },
   { key: "gameplan", label: "Game Plan", icon: ListChecks },
   { key: "activity", label: "Claude activity", icon: Bot },
   { key: "imports", label: "Imports", icon: Upload },

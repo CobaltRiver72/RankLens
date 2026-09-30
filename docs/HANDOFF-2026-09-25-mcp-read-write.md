@@ -627,7 +627,7 @@ The user refined §21:
 
 Tests: `test/gsc_sync_rules_check.mjs` §6 and §7, and `mcp_write_check`.
 
-## Round 7, Session C: monthly PR — pure parts only (2026-09-30)
+## Round 7, Session C: monthly PR (2026-09-30; pure parts first, the rest after Session A landed, see "Session C, finished" below)
 
 **Status: partial, on purpose.** Session A (the tables, file store and the
 approved-release lock) was not on `main` when this session ran, so everything
@@ -767,6 +767,40 @@ tables patching and reading.
 
 **For B–E:** use these tables and types as they are. If one needs a field,
 ask the main session rather than changing `db.ts` or `types.ts`.
+
+### Session C, finished (2026-09-30)
+
+Built on Session A's tables, file store and server guard.
+
+**MCP tools** (`mcp/tools/pr.mjs`, listed in `docs/MCP-TOOLS.md`):
+
+| Tool | What it does |
+|---|---|
+| `create_pr_release` | A month's release as a draft (headline and body required). When the month's release is locked (approved, sent or published) it starts the **next version** as a draft: the copy carries over, pass only what changes, and there's no fact check or approval yet. A month with a draft already is refused (edit it). Images are local files, stored in the file store; the release keeps only the reference. |
+| `update_pr_release` | Edit a draft's copy. Record the **fact check** (`facts`: each pass/fail with evidence; the result is pass only if every fact passes). Record the distribution (service, cost, send date). Mark `sent`/`published`. |
+| `approve_pr_release` | Without `confirm`, it **previews** (what locks, warnings, which versions it supersedes) and writes nothing. With `confirm: true`, only after the user's yes, it locks the copy, stamps `approvedBy` (never "Claude") and supersedes earlier draft/approved versions of the month. |
+| `add_syndication_urls` | Bulk URLs (`urls` and/or pasted `text`, up to 300). Each gets a **404 control test** on its host and a link check. Rows carry status, link present, rel, anchor, target, control test, `verifiable`, network group, first seen and, once a link that was there is gone, `lostAt`. Re-adding a URL re-checks it. `organic: true` marks pickups not distributed by the release's service. `check: false` records without fetching. |
+| `list_pr_releases`, `pr_syndication_report` | The versions, and **total placements beside independent sources** (live, dofollow, link-missing, gone, unverified, networks, hosts whose status codes can't be trusted). |
+
+**App:** `src/views/PrReleases.tsx`, sidebar item "Monthly PR". It shows the versions, the draft editor, the copy locked once approved, the fact-check panel, approval with an "approved by" name and a confirm, distribution and cost, and the placements table with the control-test result and network. The browser can't fetch other sites, so placements added there are recorded **unchecked**; `add_syndication_urls` checks them. Store and rules: `src/lib/pr/store.ts`, `release.ts`, `syndicationRows.ts`.
+
+**Rules built in:**
+- A stored fact check always belongs to the copy as it is now. A copy edit drops it, and a new version starts without one.
+- A **failed** fact check blocks approval. A **missing** one is allowed and recorded on the release as a `fact-statement` warning. This is my call; the plan doesn't say. It is one line in `reviewForApproval` if you want "missing" to block too.
+- Status only moves forward (draft → approved → sent → published). A version that has already gone out is history, not "superseded".
+- The agency-name and disavow refusals are checked in the tools and the app first, so the message is plain. The server enforces them anyway.
+
+**Tests:** `test/pr_mcp_check.mjs` (real server, real MCP client, fake network; covers acceptance 6 end to end, including a raw patch to an approved release being refused 409 `placement-rule`), `test/pr_store_check.ts` (Dexie and the pure rules), and `test/pr_syndication_check.mjs`. I checked the view in a browser against a throwaway vault, at 1024 and 375 wide.
+
+**Acceptance 6:** the machinery works on throwaway data. SFSC's August 2026 list isn't entered: SFSC's August link plan and annotations are empty, and the user hasn't sent the URLs. Once they do, run `add_syndication_urls` with the release's `distributionPartner`, then `pr_syndication_report`. Approve the August release first (the tools won't approve for the user).
+
+**For the main session:**
+1. **A hole in Session A's PR lock** (`src/lib/placement/guards.ts`): the guard compares the stored status with the new one. A write that sets an approved release back to `draft` with its copy unchanged passes. The next write, from `draft`, can then change the copy. I verified both steps against `guardViolations`. The fix is to refuse any move from a locked status back to `draft`. My tools and the app never rewind, but a raw patch can. I did not edit `guards.ts` (Session A's file).
+2. **Syndication columns.** The `Syndication` type has no field for the distribution partner, the published day or the page-template fingerprint, which the network grouping needs. Rows carry them as extra fields (`SyndicationRecord` in `syndicationRows.ts`). Please move them into `types.ts` when convenient: `distributionPartner?: string`, `publishedAt?: number`, `templateFingerprint?: string`.
+3. **Shared files I touched** (one line each, in case of merge conflicts): `src/App.tsx`, `src/components/layout/Sidebar.tsx`, `src/components/CommandBar.tsx`, `src/store/appState.tsx` (new view key `"pr"`), `src/lib/recordNav.tsx`, `mcp/server.mjs` (`registerPrTools`), `mcp/list-tools.mjs`, `docs/MCP-TOOLS.md` (regenerated).
+4. **Session D:** `add_syndication_urls` calls `checkPlacement` from `mcp/tools/marketplace.mjs`, through `makeCheckLink` in `server/syndication.mjs`. It keeps working when D moves it, because that file re-exports it. `makeCheckLink` reads the page the check fetched, without a second request, for the template fingerprint. A weekly server re-check of PR placements can call `checkSyndicationBatch` and `rowFromCheck` directly: they set `lostAt` the first time a link that was there is gone.
+5. **Node and `.ts`** (my earlier question): settled. The server already imports `guards.ts` (`server/vaultGuards.mjs`) and boots live, so `server/syndication.mjs` importing `.ts` is fine.
+6. **A server route to check from the app** isn't built. The app records placements unchecked, and Claude checks them. A route would need `server/index.mjs` (not mine) and the `assertPublicUrl` guard is already in `server/syndication.mjs` for it.
 
 ## 24. Round 7, Session D: verification and monitoring (2026-09-30)
 

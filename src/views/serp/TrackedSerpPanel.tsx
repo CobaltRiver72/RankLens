@@ -16,6 +16,7 @@ import { Loader2, Search } from "lucide-react";
 import { db, type SerpCheck, type SerpDevice, type TrackedKeyword } from "@/lib/db";
 import { DepthPicker, useSerpDepth } from "@/views/serp/DepthPicker";
 import { estimateSerpRun, freshSerpKeywords, localPackLabel, matchDomainInItems, organicLabel, runSerpChecks, type ListingIdentity } from "@/lib/serp/serpCheck";
+import { LEGACY_SERP_DEPTH } from "@/lib/serp/depth";
 import { toSerpLocation, type SerpLocation } from "@/lib/serp/location";
 import { rosterKey } from "@/lib/rank/types";
 import { ClaudeBadge } from "@/components/Provenance";
@@ -174,7 +175,19 @@ export function TrackedSerpPanel({ projectId, projectDomain, identity }: { proje
                   {r.loc ? r.k.location : r.k.location ? `can't read "${r.k.location}"` : "no location saved"}
                 </td>
                 <td className="px-2 py-1.5 text-xs">{r.device}</td>
-                <td className="px-2 py-1.5 text-xs">{r.last ? new Date(r.last.checkedAt).toLocaleDateString() : <span className="font-medium text-amber-700">never checked</span>}</td>
+                <td className="px-2 py-1.5 text-xs">
+                  {r.last ? (
+                    <span>
+                      {new Date(r.last.checkedAt).toLocaleDateString()}
+                      {/* The depth THAT check actually ran at — picking a shallower depth above does nothing to a
+                          keyword whose displayed numbers still come from an older, deeper check (see the
+                          "fresh, skipped" note below the table): this is the one place that stays honest about it. */}
+                      <span className="text-muted-foreground"> · top {r.last.depth ?? LEGACY_SERP_DEPTH}</span>
+                    </span>
+                  ) : (
+                    <span className="font-medium text-amber-700">never checked</span>
+                  )}
+                </td>
                 {/* The same words as the history table: "Not in top N" / "Not in pack" when the client was
                     looked for and not found, so "not ranking" never reads as "no data". */}
                 <td className={cn("px-2 py-1.5 text-right text-xs tabular-nums", r.last && r.match?.organicPosition == null && "text-amber-700")}>
@@ -210,10 +223,13 @@ export function TrackedSerpPanel({ projectId, projectDomain, identity }: { proje
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
           <span className="min-w-0">
             {plan.count === 0
-              ? "Nothing to check: every selected keyword was checked at its location in the last 12 hours."
+              ? `Nothing to check: every selected keyword already has a check from the last 12 hours at least as deep as top ${plan.depth} — picking a shallower depth doesn't force a new one. Tick "Re-check" to run them anyway.`
               : `${plan.groups
                   .filter((g) => g.keywords.length || g.fresh)
-                  .map((g) => `${g.loc.locationName} · ${g.device}: ${g.keywords.length}${g.fresh ? ` (${g.fresh} fresh, skipped)` : ""}`)
+                  .map(
+                    (g) =>
+                      `${g.loc.locationName} · ${g.device}: ${g.keywords.length}${g.fresh ? ` (${g.fresh} already at least top ${plan.depth} in the last 12h, skipped)` : ""}`,
+                  )
                   .join(" · ")} = ${plan.count} check${plan.count === 1 ? "" : "s"} of the top ${plan.depth} · est. $${plan.usd.toFixed(4)}`}
           </span>
           <span className="flex shrink-0 items-center gap-2">

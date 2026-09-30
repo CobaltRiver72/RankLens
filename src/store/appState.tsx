@@ -27,6 +27,7 @@ export type ViewKey =
   | "issues"
   | "fleetissues"
   | "linkplan"
+  | "pr"
   | "activity"
   | "fleetactivity"
   | "portfolio";
