@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 73 tools: 54 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 77 tools: 58 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -364,6 +364,67 @@ Fetch a live URL and check its link to the client: HTTP status, the link's rel (
 | `planItemId` | string |  |  |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
+### `create_placement_kit`
+
+Write the kit for one planned link: the article (HTML or text), the anchor and target (default: the plan item's), images with alt text, and the author, which must be one of the client's saved profiles (list_author_profiles / upsert_author_profile) so every placement shows the same name and bio. One kit per planned link. The pre-order checks run and are stored with it: warnings (anchor mix, target page, business facts, fact statement, reused copy) are shown and never stop an order; the agency's name, an unsaved author or disavow anywhere is refused. Idempotent: a planned link that already has a kit returns it (use update_placement_kit).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `linkPlanItemId` | string | yes | The planned link (from link_plan). |
+| `title` | string | yes |  |
+| `copyHtml` | string |  | The article as HTML, with the link in it. Give this or copyText. |
+| `copyText` | string |  |  |
+| `anchorText` | string |  | Default: the planned anchor. |
+| `anchorType` | `branded` \| `partial` \| `exact` \| `naked` \| `generic` |  | Default: the planned anchor type. |
+| `targetUrl` | string |  | Default: the planned target page. |
+| `author` | string |  | Saved author profile: id or exact name. |
+| `byline` | string |  | Only when it differs from the profile's name; it must still be that person. |
+| `images` | { path?: string, file?: { key: string, sha256: string, contentType: string, size: number, createdAt: number, name?: string }, alt: string, caption?: string, source?: string, license?: string }[] |  |  |
+| `extraLinks` | { url: string, anchor: string, rel?: string }[] |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dedupeKey` | string |  | Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `update_placement_kit`
+
+Change a kit's article, link, images, author or byline, re-run the checks, or move it on: status "ready" (needs no hard block) or "sent" (what goes to the vendor is frozen as the Sent version; a sent kit can't be edited). Any edit re-runs the checks and puts the kit back to draft. Warnings never stop status ready or sent; hard blocks do. With no changes it just re-checks (dryRun: true shows the result without saving).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | The kit id (kit\|<linkPlanItemId>) or the planned link's id. |
+| `title` | string |  |  |
+| `copyHtml` | string |  |  |
+| `copyText` | string |  |  |
+| `anchorText` | string |  |  |
+| `anchorType` | `branded` \| `partial` \| `exact` \| `naked` \| `generic` |  |  |
+| `targetUrl` | string |  |  |
+| `author` | string,null |  | Saved author profile (id or exact name); null removes the author. |
+| `byline` | string \| null |  | null clears it (the profile's name is used). |
+| `images` | { path?: string, file?: { key: string, sha256: string, contentType: string, size: number, createdAt: number, name?: string }, alt: string, caption?: string, source?: string, license?: string }[] |  | Replaces the kit's images. |
+| `extraLinks` | { url: string, anchor: string, rel?: string }[] |  |  |
+| `status` | `draft` \| `ready` \| `sent` |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `upsert_author_profile`
+
+Create or update one of a client's author profiles: a real person (usually the owner or an expert the client confirms), with a bio that is used word for word on every placement. Match by id, or by name (same name = same profile). A social profile needs evidence that it is the person's own (e.g. the client's site links to it); profiles are never guessed or invented. Profiles are archived, not deleted. Can't contain the agency's name.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `id` | string |  | Edit this profile (lets you rename). Omit to match by name. |
+| `name` | string | yes |  |
+| `bio` | string |  | Required for a new profile. |
+| `headshot` | { path?: string, file?: { key: string, sha256: string, contentType: string, size: number, createdAt: number, name?: string } } \| null |  | A local image (path) or a stored file; null removes it. |
+| `socials` | { url: string, network?: string, evidence: string }[] |  | Replaces the list. Each needs evidence. |
+| `profileEvidence` | string |  | Where this person was confirmed as the client's owner or expert. |
+| `archived` | boolean |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dedupeKey` | string |  | Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
 ### `set_project_domain`
 
 Set the canonical domain a client is resolved by (any form accepted; stored as a bare host like acme.com).
@@ -552,7 +613,7 @@ Keywords where two or more of a client's pages compete for the same search, from
 
 ### `local_grid`
 
-Every place×service cell for a client: demand (impressions/clicks, current vs previous window), impression-weighted and best position, the page Google actually shows vs. the page that should win, and flags (demand-no-page, page-no-demand, wrong-page, cannibalised, close-to-page1) with a priority score and the numbers behind it. "near me"/"nearby"/"close to me"/"open now" queries appear under place "Implicit local", never merged into a named place. A real place (matched against the US Census gazetteer) that isn't on the client's own curated list yet still gets a normal cell (marked outsideServiceArea) — it's real, actionable demand, not dropped. Competitor-business-name and branded queries are excluded from demand entirely. To act on a flagged cell, use create_issue with dedupeKey "local:<place>|<service>|<flag>" (see each cell's issueDedupeKey), or create_work_item.
+Every place×service cell for a client: demand (impressions/clicks, current vs previous window), impression-weighted and best position, the page Google actually shows vs. the page that should win, and flags (demand-no-page, page-no-demand, wrong-page, cannibalised, close-to-page1) with a priority score and the numbers behind it. "near me"/"nearby"/"close to me"/"open now" queries appear under place "Implicit local", never merged into a named place. A real place (matched against the US Census gazetteer) that isn't on the client's own curated list yet still gets a normal cell (marked outsideServiceArea) — it's real, actionable demand, not dropped. Competitor-business-name and branded queries are excluded from demand entirely. Services are also zero-setup: every real service page the crawl found becomes a service (an operator-confirmed ServicePage always wins on a name collision), enriched with a niche synonym pack (auto detailing/tint/PPF, tattoo studio) when the client's own pages and queries fit one. If "Other" still holds more than 30% of local demand, otherOverflow lists the top individual queries that need a service added. To act on a flagged cell, use create_issue with dedupeKey "local:<place>|<service>|<flag>" (see each cell's issueDedupeKey), or create_work_item.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -613,6 +674,15 @@ For a target page: its current anchor mix (live, non-spam backlinks, the app's c
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `targetPage` | string | yes |  |
 | `maxExactPct` | number |  |  |
+
+### `list_author_profiles`
+
+A client's saved author profiles: the real people its placements are written as (name, bio, headshot, confirmed social profiles with their evidence), and how many kits use each. Placements pick from this list, so the same person always shows the same name and bio.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `includeArchived` | boolean |  |  |
 
 ### `list_site_pages`
 
@@ -767,18 +837,6 @@ All keywords a page ranks for (real query×page data from a GSC API sync).
 | `start` | string |  | YYYY-MM-DD. Default: 28 days before end. |
 | `end` | string |  | YYYY-MM-DD. Default: the last day with data. |
 
-### `keywords_by_city`
-
-Local keywords grouped by detected city (geo) — the OLDER, end-anchored-only place detection (a query is only recognized when it ends '<city> <state>'), kept for the unverified/near-me/zip workflow this tool already has. For the round-5 Local rebuild's real place-anywhere matching, service synonym grouping, competitor filtering and demand-no-page/wrong-page/cannibalised flags, use local_grid instead. Each city here is checked against a real place list — the client's service-area cities and the places RankLens has resolved (Wikidata) — and anything unconfirmed is listed separately under unverified instead of as a city. Pass city to filter to one.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `project` | string |  |  |
-| `city` | string |  |  |
-| `includeUnverified` | boolean |  | Mix unverified geos into cities. |
-| `start` | string |  | YYYY-MM-DD. Default: 28 days before end. |
-| `end` | string |  | YYYY-MM-DD. Default: the last day with data. |
-
 ### `game_plan`
 
 The project's game-plan items. Archived (removed) items are left out unless includeArchived.
@@ -908,3 +966,14 @@ Pages by clicks (or impressions) for a date range, with excluded URLs hidden. Ne
 Drop the cached copy of the hosted vault and fetch it again now. If the host is rate-limiting, says so with how long to wait instead of failing on the next call. No effect on file-based setups.
 
 _No input._
+
+### `keywords_by_city`
+
+Local keywords grouped by place, on local_grid's own engine (round-6 rebuild — this used to be an older, end-anchored-only matcher that missed a place named anywhere but the end of a query, e.g. "estero ceramic coating"). A place is a real US Census/curated match, never a guess — there is no more "unverified" bucket. Groups: a real place (marked "in service area"/"outside service area"), "near me", or a 5-digit ZIP code; a query with no geo signal at all is left out entirely. Competitor-business-name and branded queries are excluded from demand, same as local_grid. Pass city to see the raw keyword list for one place instead of the grouped summary.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  |  |
+| `city` | string |  | Filter to one place (substring match on its name). |
+| `start` | string |  | yyyy-mm-dd |
+| `end` | string |  | Default: the last 28 days to yesterday. |

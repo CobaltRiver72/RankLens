@@ -22,6 +22,7 @@ import { registerIssueTools } from "./tools/issues.mjs";
 import { registerRankTools } from "./tools/rank.mjs";
 import { registerLocalTools } from "./tools/local.mjs";
 import { registerMarketplaceTools } from "./tools/marketplace.mjs";
+import { registerPlacementTools } from "./tools/placement.mjs";
 import { registerSiteTools } from "./tools/site.mjs";
 import { registerActivityTools } from "./tools/activity.mjs";
 
@@ -989,6 +990,7 @@ registerAnnotationTools(server);
 registerRankTools(server);
 registerLocalTools(server);
 registerMarketplaceTools(server);
+registerPlacementTools(server);
 registerSiteTools(server);
 registerActivityTools(server);
 
