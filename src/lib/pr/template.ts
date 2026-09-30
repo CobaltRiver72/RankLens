@@ -44,20 +44,71 @@ function layoutClasses(attrs: string): string {
     .join(".");
 }
 
+/** A page is read up to here; a hostile one can't cost more. */
+const MAX_HTML = 2 * 1024 * 1024;
+/** A tag's attributes are read up to here. */
+const MAX_ATTRS = 2000;
+const RAW_TEXT = ["script", "style", "noscript", "svg"];
+
+/**
+ * The page's structural tags, in order, with its generator. ONE linear pass of
+ * indexOf calls — no regex runs over the page — so unclosed tags (a hostile
+ * "<script " repeated for megabytes) cost the same as closed ones. Comments and
+ * script/style/noscript/svg bodies are skipped; an unclosed one ends the page.
+ */
+function scan(html: string): { tokens: string[]; generator: string } {
+  const src = html.length > MAX_HTML ? html.slice(0, MAX_HTML) : html;
+  const lower = src.toLowerCase();
+  const tokens: string[] = [];
+  let generator = "";
+  let inBody = false;
+  let gt = -2; // the next ">" at or after i, found once and reused
+  let i = 0;
+  while ((i = lower.indexOf("<", i)) !== -1) {
+    if (lower.startsWith("<!--", i)) {
+      const end = lower.indexOf("-->", i + 4);
+      if (end === -1) break;
+      i = end + 3;
+      continue;
+    }
+    let j = i + 1;
+    while (j < lower.length && j - i <= 16 && /[a-z0-9]/.test(lower[j])) j++;
+    const tag = lower.slice(i + 1, j);
+    if (!tag || !/[a-z]/.test(tag[0])) {
+      i++;
+      continue;
+    }
+    if (gt < i) {
+      gt = lower.indexOf(">", i);
+      if (gt === -1) break; // no tag ends after this point
+    }
+    const attrs = src.slice(j, Math.min(gt, j + MAX_ATTRS));
+    const next = gt + 1;
+    if (RAW_TEXT.includes(tag)) {
+      const close = lower.indexOf(`</${tag}`, next);
+      if (close === -1) break;
+      i = close + tag.length + 2;
+      continue;
+    }
+    if (tag === "meta" && !generator) {
+      const name = /\bname\s*=\s*["']?generator\b/i.test(attrs);
+      const content = name ? /\bcontent\s*=\s*("([^"]*)"|'([^']*)')/i.exec(attrs) : null;
+      if (content) generator = (content[2] ?? content[3] ?? "").replace(/[\d.]+/g, "").trim().toLowerCase();
+    }
+    if (tag === "body") inBody = true;
+    if (inBody && STRUCTURAL.has(tag)) {
+      const cls = layoutClasses(attrs);
+      const token = cls ? `${tag}.${cls}` : tag;
+      if (tokens[tokens.length - 1] !== token) tokens.push(token); // a run of identical blocks is one
+    }
+    i = next;
+  }
+  return { tokens, generator };
+}
+
 export function templateFingerprint(html: string): string {
   if (!html) return "";
-  const src = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style|noscript|svg)\b[\s\S]*?<\/\1>/gi, "");
-  const generator = /<meta[^>]+name\s*=\s*["']generator["'][^>]*content\s*=\s*["']([^"']*)["']/i.exec(src)?.[1]?.replace(/[\d.]+/g, "").trim().toLowerCase() ?? "";
-  const body = src.slice(Math.max(0, src.search(/<body\b/i)));
-  const tokens: string[] = [];
-  const re = /<([a-z][a-z0-9]*)\b([^>]*)>/gi;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(body))) {
-    const tag = m[1].toLowerCase();
-    if (!STRUCTURAL.has(tag)) continue;
-    const token = `${tag}${layoutClasses(m[2]) ? "." + layoutClasses(m[2]) : ""}`;
-    if (tokens[tokens.length - 1] !== token) tokens.push(token); // a run of identical blocks is one
-  }
+  const { tokens, generator } = scan(html);
   if (tokens.length < MIN_TOKENS) return "";
   const edges = tokens.length <= EDGE * 2 ? tokens : [...tokens.slice(0, EDGE), "…", ...tokens.slice(-EDGE)];
   return hash53(`${generator}|${edges.join(">")}`);

@@ -1214,3 +1214,12 @@ Tests:
   live on 2026-05-19 gets its annotation, once, with the date kept, and
   `placement_report` shows its 28-day before/after with the May 2026 core
   update listed, as indicative, not proof.
+
+### Session C, second review (2026-09-30)
+
+- **Control URL for a URL ending in "/".** The folder is taken from the path without its trailing slash, so `/press/story/` gets its invented page in `/press/` (beside the article), not under it. A host that sends unknown sub-paths back to their parent no longer makes a live placement "gone" or sets `lostAt`.
+- **"Gone" by redirect** now needs all of these: the syndicated URL itself redirected (not just a trailing slash), it landed where the invented page landed, and the invented page did not land on the syndicated URL. `judgeSyndication` takes `url` for this.
+- **Template fingerprint is linear.** One pass of `indexOf` calls, no regex over the page; attributes are read up to 2,000 characters and the page up to 2 MB. Unclosed `<script`, `<div`, `<!--`, `<div class="` and a lone `>` at the end of 5 MB all cost milliseconds (the test asserts under 1.5 s for each; they measure 0 to 30 ms).
+- **Re-adding with `organic: true` clears the old `distributionPartner`**, and re-adding with a partner clears `organic`.
+- **Control tests keep the SSRF guard** in every entry point: `guardedFetchFor` defaults to `assertPublicUrl`, so `RANKLENS_ALLOW_PRIVATE_FETCH=1` no longer switches it off for `controlTests` or the batch (the test sets the variable and checks nothing private is fetched).
+- **A link on a host whose control test was blocked, errored or unreachable** is `live-unverified`, not `live`. (A host that was never tested still counts as live on the link.)

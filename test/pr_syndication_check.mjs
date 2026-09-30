@@ -39,7 +39,12 @@ assert.match(c1, /^https:\/\/news\.example\.com\/ranklens-control-[0-9a-f]{8}-no
 const cDeep = controlUrl("https://news.example.com/press/2026/08/story.html?x=1");
 assert.match(cDeep, /^https:\/\/news\.example\.com\/press\/2026\/08\/ranklens-control-[0-9a-f]{8}-not-a-page$/, "the invented page is in the same folder as the syndicated one");
 assert.notEqual(cDeep, controlUrl("https://news.example.com/press/2026/09/story.html"), "another folder is another question");
-assert.equal(controlUrl("https://news.example.com/press/"), controlUrl("https://news.example.com/press/a"));
+// A trailing slash is part of the page: "/press/story/" is a page IN /press/, so the invented page is beside it, never under it.
+assert.equal(controlUrl("https://news.example.com/press/story/"), controlUrl("https://news.example.com/press/story"));
+assert.equal(controlUrl("https://news.example.com/press/story/"), controlUrl("https://news.example.com/press/other"));
+assert.match(controlUrl("https://news.example.com/press/story/"), /^https:\/\/news\.example\.com\/press\/ranklens-control-/);
+assert.match(controlUrl("https://news.example.com/"), /^https:\/\/news\.example\.com\/ranklens-control-/);
+assert.match(controlUrl("https://news.example.com/story"), /^https:\/\/news\.example\.com\/ranklens-control-/);
 assert.ok(sameUrl("https://www.x.com/a/?q=1#f", "http://x.com/a"));
 
 const cls = (statusCode, extra = {}) => classifyControl({ host: "h", controlUrl: c1, statusCode, checkedAt: 1, ...extra });
@@ -62,9 +67,25 @@ assert.equal(judgeSyndication({ statusCode: 200, linkPresent: true, control: sof
 assert.equal(judgeSyndication({ statusCode: 200, linkPresent: true, control: soft }).statusTrusted, false);
 assert.match(judgeSyndication({ statusCode: 200, linkPresent: true, control: { ...soft, clientLinkOnControl: true } }).reason, /every page/, "a link the invented page carries too is boilerplate");
 const redirecting = cls(200, { finalUrl: "https://news.example.com/", hops: 1 });
-assert.equal(judgeSyndication({ statusCode: 200, linkPresent: true, control: redirecting, finalUrl: "https://news.example.com/" }).state, "gone", "it ended up where a page that does not exist ended up");
-assert.equal(judgeSyndication({ statusCode: 200, linkPresent: true, control: redirecting, finalUrl: "https://news.example.com/story" }).state, "live-unverified");
+const SYN = "https://news.example.com/press/story/";
+assert.equal(judgeSyndication({ statusCode: 200, linkPresent: true, control: redirecting, finalUrl: "https://news.example.com/", url: SYN }).state, "gone", "the page itself was redirected, to where a page that does not exist ended up");
+assert.equal(judgeSyndication({ statusCode: 200, linkPresent: true, control: redirecting, finalUrl: "https://news.example.com/press/story", url: SYN }).state, "live-unverified", "a trailing-slash redirect is not a move");
+assert.equal(judgeSyndication({ statusCode: 200, linkPresent: true, control: redirecting, finalUrl: SYN, url: SYN }).state, "live-unverified", "the page did not redirect: it is not gone");
+// a host that sends unknown sub-paths back to their parent: the invented page "lands on" the article
+const toParent = cls(200, { finalUrl: SYN, hops: 1 });
+assert.equal(toParent.verdict, "soft-redirect");
+assert.equal(judgeSyndication({ statusCode: 200, linkPresent: true, control: toParent, finalUrl: SYN, url: SYN }).state, "live-unverified", "a live placement is not gone, and is not given a lostAt");
+assert.notEqual(judgeSyndication({ statusCode: 200, linkPresent: true, control: toParent, finalUrl: SYN, url: SYN }).state, "gone");
+assert.notEqual(judgeSyndication({ statusCode: 200, linkPresent: true, control: { ...toParent, finalUrl: "https://news.example.com/press/story" }, finalUrl: "https://news.example.com/press/story", url: SYN }).state, "gone", "neither when the control landed on the syndicated URL up to a slash");
 assert.equal(judgeSyndication({ statusCode: 200, linkPresent: true, control: null }).state, "live", "an untested host is judged on the link");
+for (const code of [403, 429, 500, null]) {
+  const control = cls(code);
+  assert.ok(["blocked", "error", "unreachable"].includes(control.verdict));
+  const j = judgeSyndication({ statusCode: 200, linkPresent: true, control });
+  assert.equal(j.state, "live-unverified", `a link on a host whose control test came back ${control.verdict} is not fully live`);
+  assert.equal(j.statusTrusted, false);
+  assert.equal(judgeSyndication({ statusCode: 200, linkPresent: false, control }).state, "suspect-soft-404");
+}
 assert.equal(judgeSyndication({ statusCode: 200, linkPresent: false, control: honest }).state, "link-missing");
 assert.equal(judgeSyndication({ statusCode: 200, linkPresent: false, control: soft }).state, "suspect-soft-404", "a 200 without the link, on a host that 200s everything, is not a live page");
 assert.equal(judgeSyndication({ statusCode: 200, linkPresent: false, control: null }).state, "suspect-soft-404", "untested host: not claimed alive");
@@ -88,6 +109,21 @@ assert.notEqual(a, other, "a different skeleton is a different template");
 assert.equal(templateFingerprint("<html><body><p>hi</p></body></html>"), "", "too little structure to say");
 assert.equal(templateFingerprint(`<html><body><header class="h"><nav></nav></header><main><article></article><aside></aside></main><footer><div></div><ul></ul></footer></body></html>`), "", "a short skeleton is every theme's: it says nothing");
 assert.equal(templateFingerprint(""), "");
+// hostile pages cost the same as closed ones: no quadratic scan, whatever the tags do
+for (const [name, bad] of [
+  ["unclosed <script", "<script ".repeat(80_000)],
+  ["unclosed <div", "<div ".repeat(130_000)],
+  ["unclosed comments", "<!-- ".repeat(130_000)],
+  ["unclosed attributes", '<div class="'.repeat(60_000)],
+  ["'>' only at the very end", "<a <b <c ".repeat(60_000) + ">"],
+  ["a 5 MB page of tags", "<div><p></p></div>".repeat(280_000)],
+]) {
+  const t0 = performance.now();
+  templateFingerprint(`<html><body>${bad}`);
+  const ms = performance.now() - t0;
+  assert.ok(ms < 1500, `${name}: ${ms.toFixed(0)} ms`);
+}
+assert.equal(templateFingerprint(page(3, "x") + "<script ".repeat(50_000)), a, "an unclosed script at the end ends the page, it does not change what came before");
 
 // --- networks ----------------------------------------------------------------------
 const D = (d) => Date.parse(d);
@@ -248,6 +284,19 @@ try {
   assert.match(guarded.note, /private address refused/);
   const mapped = await controlTest("http://[::ffff:7f00:1]/x", { fetchImpl: async () => { throw new Error("must not be fetched"); } });
   assert.match(mapped.note, /private address refused/, "the default guard refuses the mapped form");
+  // RANKLENS_ALLOW_PRIVATE_FETCH turns the placement monitor's guard off; it must not turn this one off, in any entry point
+  process.env.RANKLENS_ALLOW_PRIVATE_FETCH = "1";
+  try {
+    let fetched = 0;
+    const spy = async () => { fetched++; return new Response("", { status: 404 }); };
+    assert.match((await controlTest("http://169.254.169.254/x", { fetchImpl: spy })).note, /private address refused/);
+    assert.equal((await controlTests(["http://169.254.169.254/x", "http://[::ffff:7f00:1]/y"], { fetchImpl: spy })).size, 2);
+    const batch = await checkSyndicationBatch(["http://10.0.0.5/story"], { clientDomain: "client.example", checkLink: async () => ({ statusCode: 200, found: true, checkedAt: 1 }), fetchImpl: spy });
+    assert.equal(batch[0].control.verdict, "unreachable", "the batch's control test refused the private address too");
+    assert.equal(fetched, 0, "nothing private was fetched with the environment switch on");
+  } finally {
+    delete process.env.RANKLENS_ALLOW_PRIVATE_FETCH;
+  }
 
   // One control test per host FOLDER, however many URLs share it.
   seen.length = 0;
