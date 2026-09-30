@@ -22,6 +22,8 @@ export interface FetchedPage {
   headers: { get(name: string): string | null };
   text(): Promise<string>;
   body?: { cancel?: () => Promise<unknown> } | null;
+  /** Drop an unread body now (companion/net.mjs's safeFetch has this instead of a stream). */
+  cancel?: () => void;
 }
 export type PageFetcher = (url: string, init?: RequestInit) => Promise<FetchedPage>;
 
@@ -55,6 +57,65 @@ export function decodeEntities(s: unknown): string {
   });
 }
 
+/**
+ * The text of an HTML fragment with its tags removed. One pass: a '<' with no
+ * '>' after it is text to the end, never a rescan (the regex /<[^>]*>/g is
+ * quadratic on a page of unclosed '<').
+ */
+export function stripTags(s: string, sep = " "): string {
+  const parts: string[] = [];
+  let i = 0;
+  let gt = -2; // the next '>' at or after the last '<', found once: with none left, never searched for again
+  for (;;) {
+    const lt = s.indexOf("<", i);
+    if (lt === -1) break;
+    if (gt !== -1 && gt <= lt) gt = s.indexOf(">", lt + 1);
+    if (gt === -1) break;
+    parts.push(s.slice(i, lt), sep);
+    i = gt + 1;
+  }
+  parts.push(s.slice(i));
+  return parts.join("");
+}
+
+const MAX_TAG = 4000;
+
+/**
+ * Every <meta …> tag as its attributes, scanned linearly: each '<meta' is read
+ * up to its '>' (or MAX_TAG characters), and the attributes are read from that
+ * slice only. The page is never re-scanned from each candidate.
+ */
+export function metaTags(html: string): Record<string, string>[] {
+  const out: Record<string, string>[] = [];
+  const lower = html.toLowerCase();
+  let i = 0;
+  // The next '>' at or after i, found once and reused: with none left it stays -1 and is never searched for again.
+  let gt = -2;
+  while ((i = lower.indexOf("<meta", i)) !== -1) {
+    const c = lower[i + 5];
+    if (c !== " " && c !== "\n" && c !== "\t" && c !== "\r" && c !== "/") {
+      i += 5;
+      continue;
+    }
+    if (gt !== -1 && gt < i) gt = lower.indexOf(">", i);
+    let end = gt;
+    if (end === -1 || end - i > MAX_TAG) end = Math.min(html.length - 1, i + MAX_TAG);
+    const tag = html.slice(i + 5, end);
+    const attrs: Record<string, string> = {};
+    const re = /([a-z][a-z0-9:_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi;
+    for (let m = re.exec(tag); m; m = re.exec(tag)) attrs[m[1].toLowerCase()] = m[2] ?? m[3] ?? m[4] ?? "";
+    out.push(attrs);
+    i = end + 1;
+  }
+  return out;
+}
+
+/** Does the page (or its headers) tell robots not to follow its links. */
+export function pageSaysNofollow(html: string, xRobotsTag: string | null): boolean {
+  if (/nofollow/i.test(xRobotsTag || "")) return true;
+  return metaTags(html).some((m) => (m.name || "").toLowerCase() === "robots" && /nofollow/i.test(m.content || ""));
+}
+
 /** Every <a …href…>…</a> on a page with where it sits, entities decoded. Linear scan; no regex over the whole tag body. */
 export function scanAnchors(html: string): AnchorTag[] {
   const out: AnchorTag[] = [];
@@ -79,7 +140,7 @@ export function scanAnchors(html: string): AnchorTag[] {
     const after = close === -1 ? end + 1 : close + 3;
     if (href !== null) {
       const alt = /<img[^>]*\salt\s*=\s*("([^"]*)"|'([^']*)')/i.exec(inner);
-      const text = decodeEntities(inner.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+      const text = decodeEntities(stripTags(inner)).replace(/\s+/g, " ").trim();
       out.push({
         href: decodeEntities(href).trim(),
         rel: decodeEntities(attr("rel") ?? ""),
@@ -128,7 +189,10 @@ async function resolveLink(href: string, fetchImpl: PageFetcher, timeoutMs: numb
         signal: AbortSignal.timeout(timeoutMs),
         headers: { "user-agent": "Mozilla/5.0 (compatible; RankLens link check)" },
       });
-      if (method === "GET") r.body?.cancel?.()?.catch?.(() => {});
+      if (method === "GET") {
+        r.body?.cancel?.()?.catch?.(() => {});
+        r.cancel?.();
+      }
       if (r.status === 405 && method === "HEAD") continue;
       return { url: r.url || href, status: r.status };
     } catch {
@@ -178,8 +242,7 @@ export async function checkPlacementDetailed(liveUrl: string, clientDomain: stri
   }
   const raw = await res.text().catch(() => "");
   const html = raw.slice(0, 5 * 1024 * 1024);
-  const pageNofollow =
-    /<meta[^>]+name\s*=\s*["']robots["'][^>]*content\s*=\s*["'][^"']*nofollow/i.test(html) || /nofollow/i.test(res.headers.get("x-robots-tag") || "");
+  const pageNofollow = pageSaysNofollow(html, res.headers.get("x-robots-tag"));
   const base = res.url || liveUrl;
   const isClient = (u: string) => {
     const d = normalizeDomain(new URL(u).hostname);

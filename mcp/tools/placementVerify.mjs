@@ -7,6 +7,7 @@ import { checkPlacementDetailed } from "../../src/lib/placement/checkPlacement.t
 import { buildLiveVersion, diffFlags, itemAfterCheck } from "../../src/lib/placement/diff.ts";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { fileLink, uploadFile } from "../filesSource.mjs";
+import { authedFetch } from "../vaultSource.mjs";
 import { DEDUPE, DRY_RUN, EVIDENCE, allProjects, guarded, json, matchProject, projectRef, writeReport } from "../toolkit.mjs";
 import { showPlanItem } from "./marketplace.mjs";
 
@@ -72,8 +73,13 @@ export function registerPlacementVerifyTools(server) {
         const gz = zlib.gzipSync(Buffer.from(detailed.html, "utf8"), { level: 9 });
         if (dryRun) snapshotNote = `Would store a ${Math.round(gz.length / 1024)} KB snapshot.`;
         else {
-          const { deduped: _d, ...r } = await uploadFile(gz, "text/html", `${hostPath(url)}.html.gz`);
-          ref = r;
+          // A full or missing file store must not lose the version: it is saved without the snapshot, and says so.
+          try {
+            const { deduped: _d, ...r } = await uploadFile(gz, "text/html", `${hostPath(url)}.html.gz`);
+            ref = r;
+          } catch (e) {
+            snapshotNote = `No snapshot stored (${String(e?.message || e).replace(/\. Nothing was stored\.?$/, "")}); the live version is saved without it.`;
+          }
         }
       }
 
@@ -105,6 +111,13 @@ export function registerPlacementVerifyTools(server) {
         lost: check.found ? `the only link to the client is ${check.rel}` : "no link to the client on that page",
       }[check.outcome];
       const link = ref && !dryRun ? await fileLink(ref.sha256).catch(() => null) : null;
+      // Is the page in Google? Asked now, at verification, not at next week's re-check: one paid query through the server's ceiling.
+      let indexed = null;
+      if (!dryRun && check.outcome === "verified") {
+        indexed = await authedFetch(`/api/placement/index?id=${encodeURIComponent(item.id)}`, { method: "POST" })
+          .then(async (r) => (r.ok ? (await r.json()).indexed ?? null : { status: "not-checked", reason: r.status === 503 ? "the server's placement monitor is off" : `HTTP ${r.status}` }))
+          .catch((e) => ({ status: "not-checked", reason: String(e?.message || e) }));
+      }
       return json({
         project: projectRef(p),
         liveUrl: url,
@@ -112,6 +125,7 @@ export function registerPlacementVerifyTools(server) {
         ...writeReport(`${dryRun ? "Would record" : "Recorded"} the live version: ${said}. ${flags.length ? `Against what was sent: ${flags.join(", ")}.` : version.diff ? "Nothing changed against what was sent." : "No Sent version to compare with."}${snapshotNote ? ` ${snapshotNote}` : ""}`, out),
         version: showLiveVersion(version),
         ...(link ? { snapshotLink: link } : {}),
+        ...(indexed ? { indexed } : {}),
         item: showPlanItem(out.changes.find((c) => c.table === "linkPlanItem").after),
       });
     }),

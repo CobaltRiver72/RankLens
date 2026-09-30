@@ -24,6 +24,7 @@ import { PerformanceChart } from "@/components/PerformanceChart";
 import { Card } from "@/components/ui/card";
 import { ScrollView } from "@/components/ViewContainer";
 import { SiteIntegrityCard } from "@/components/SiteIntegrityCard";
+import { PlacementAlertsCard } from "@/components/PlacementAlertsCard";
 import { fmtInt, fmtPos, fmtPct } from "@/lib/utils";
 
 export function TodaysFocus() {
@@ -144,6 +145,9 @@ export function TodaysFocus() {
           months while these same cards were being read every week. Renders
           nothing at all when there is nothing to say. */}
       {projectId && <SiteIntegrityCard projectId={projectId} snapshotId={activeSnapshotId ?? undefined} />}
+
+      {/* Paid links and PR placements the weekly re-check says need a look. Nothing when there is nothing. */}
+      {projectId && <PlacementAlertsCard projectId={projectId} />}
 
       {/* KPI cards */}
       {/* CTR is a KPI like the other three, with its own trend and change —

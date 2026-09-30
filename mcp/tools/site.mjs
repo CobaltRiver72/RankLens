@@ -5,7 +5,7 @@ import { linkBudgetId, linkPlanTotals } from "../../src/lib/linkplan/model.ts";
 import { isOverdue } from "../../src/lib/work/model.ts";
 import { normalizeDomain, projectDomain, projectDomainSource } from "../../src/lib/projectDomain.ts";
 import { gsc, gscClients, gscStoreAvailable } from "../gscSource.mjs";
-import { loadFromVault } from "../vaultSource.mjs";
+import { authedFetch, loadFromVault } from "../vaultSource.mjs";
 import { linksWithQuarantine } from "../anchors.mjs";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { CURSOR, DRY_RUN, PAGE_SIZE, PROJECT, allProjects, guarded, json, paginate, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
@@ -269,7 +269,7 @@ export function registerSiteTools(server) {
     {
       title: "Alerts",
       description:
-        "What needs attention, across every tracked client or one: clicks or impressions down last week against the four weeks before, top-10 keywords that slipped 5+ places or vanished, pages that lost half their clicks, clicks up 30%+ (a win to tell the client), and Search Console syncs that are failing or stale. Worst first. Worked out on the server from the lifetime GSC store; cached 30 minutes unless fresh.",
+        "What needs attention, across every tracked client or one: clicks or impressions down last week against the four weeks before, top-10 keywords that slipped 5+ places or vanished, pages that lost half their clicks, clicks up 30%+ (a win to tell the client), and Search Console syncs that are failing or stale. Also the paid links and PR placements that need a look (source \"placement\"): a link that is gone or no longer dofollow, pointing somewhere else, or with a changed anchor, from the server's weekly re-check (a missing link is confirmed by a second look before it is raised). Worst first. Search Console alerts are worked out on the server from the lifetime GSC store, cached 30 minutes unless fresh.",
       inputSchema: {
         project: PROJECT.optional().describe("One client; omit for all."),
         severity: z.enum(["high", "medium", "low", "good"]).optional().describe("Only this severity. good = wins."),
@@ -277,19 +277,33 @@ export function registerSiteTools(server) {
       },
     },
     guarded(async ({ project, severity, fresh }) => {
-      if (!(await gscStoreAvailable())) throw new Error("The lifetime GSC store is not available on the server.");
-      let client;
-      if (project) {
-        const p = await resolveProject(project);
-        const { gscClientForProject } = await import("../gscSource.mjs");
-        client = await gscClientForProject(p.id);
-        if (!client) throw new Error(`${p.name} has no Search Console property in the lifetime store.`);
+      const p = project ? await resolveProject(project) : null;
+      // The paid links and PR placements (server/placementMonitor.mjs). Absent when the monitor is off: nothing to add.
+      const placement = await authedFetch(`/api/placement/alerts${p ? `?project=${encodeURIComponent(p.id)}` : ""}`)
+        .then(async (res) => (res.ok ? (await res.json()).alerts ?? [] : []))
+        .catch(() => []);
+      let r = { at: null, windows: null, alerts: [] };
+      let note;
+      if (!(await gscStoreAvailable())) {
+        if (!placement.length) throw new Error("The lifetime GSC store is not available on the server.");
+        note = "The lifetime GSC store is not available on the server; these are the link and PR placement alerts only.";
+      } else {
+        let client;
+        if (p) {
+          const { gscClientForProject } = await import("../gscSource.mjs");
+          client = await gscClientForProject(p.id);
+          if (!client && !placement.length) throw new Error(`${p.name} has no Search Console property in the lifetime store.`);
+        }
+        if (!p || client) r = await gsc.alerts({ client, fresh });
+        else note = `${p.name} has no Search Console property in the lifetime store; these are the link and PR placement alerts only.`;
       }
-      const r = await gsc.alerts({ client, fresh });
-      const list = severity ? r.alerts.filter((a) => a.severity === severity) : r.alerts;
-      const count = (s) => list.filter((a) => a.severity === s).length;
+      const rank = { high: 0, medium: 1, low: 2, good: 3 };
+      const merged = [...r.alerts, ...placement].sort((a, b) => rank[a.severity] - rank[b.severity]);
+      const list = severity ? merged.filter((a) => a.severity === severity) : merged;
+      const count = (x) => list.filter((a) => a.severity === x).length;
       return json({
-        summary: `${list.length} alert(s): ${count("high")} high, ${count("medium")} medium, ${count("good")} win(s). Last week ${r.windows.recent.start}…${r.windows.recent.end} against ${r.windows.base.start}…${r.windows.base.end}.`,
+        summary: `${list.length} alert(s): ${count("high")} high, ${count("medium")} medium, ${count("good")} win(s)${placement.length ? `, ${placement.length} of them on paid links and PR placements` : ""}.${r.windows ? ` Last week ${r.windows.recent.start}…${r.windows.recent.end} against ${r.windows.base.start}…${r.windows.base.end}.` : ""}`,
+        ...(note ? { note } : {}),
         builtAt: r.at,
         windows: r.windows,
         alerts: list,

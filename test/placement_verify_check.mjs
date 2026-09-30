@@ -118,6 +118,16 @@ const page = (anchor, href, extra = "") => `<!doctype html><html><head><title>Wh
   assert.ok(d.copySimilarity < 0.3, `rewritten: ${d.copySimilarity}`);
   assert.match(diffFlags(d).join(), /copy rewritten/);
 
+  // A normal WordPress page: author, category, tag, related-post and share links. None of them is "added".
+  const wp = page("So Fresh So Clean", "https://sfsc.example/ceramic/", ' See <a href="https://www.iihs.org/">IIHS</a>.').replace("</article>", `<p class="meta">By <a href="https://blog.example/author/jess/">Jess</a> in <a href="https://blog.example/category/detailing/">Detailing</a>, tagged <a href="/tag/ceramic/">ceramic</a> <a href="https://www.blog.example/2024/05/older-post/">Older post</a></p><div class="share"><a href="https://www.facebook.com/sharer/sharer.php?u=x">Share</a> <a href="https://twitter.com/intent/tweet?text=x">Tweet</a> <a href="https://www.linkedin.com/shareArticle?mini=true&url=x">Post</a> <a href="https://wa.me/?text=x">WhatsApp</a></div></article>`);
+  d = diffOf(wp);
+  assert.equal(d.linksAdded, undefined, "the publisher's own links and share buttons are not added links");
+  assert.equal(d.linksRemoved, undefined);
+  assert.deepEqual(versionLinks(wp, "https://blog.example/post").map((l) => l.href).sort(), ["https://sfsc.example/ceramic/", "https://www.iihs.org/"], "only what the writer put in");
+  assert.ok(versionLinks(wp, "https://blog.example/post", new Map(), 60, "facebook.com").some((l) => l.href.includes("facebook.com")), "a link to the client is kept even if it looks like a share link");
+  // A real extra link (a casino) is still caught.
+  assert.deepEqual(diffOf(wp.replace("</article>", '<p><a href="https://casino.example/">best casino</a></p></article>')).linksAdded.map((l) => l.href), ["https://casino.example/"]);
+
   // Nothing to compare with: no diff, but the version and context are still kept.
   const v = buildLiveVersion({ item, detailed: fake(same), clientDomain: CLIENT, now: 5, actor: "monitor" });
   assert.equal(v.diff, undefined);
@@ -211,7 +221,7 @@ const page = (anchor, href, extra = "") => `<!doctype html><html><head><title>Wh
   assert.equal(stillLost.lostAt, 9, "kept while it stays lost");
   const back = itemAfterCheck(stillLost, { checkedAt: 120, statusCode: 200, found: true, outcome: "verified", rel: "dofollow" }, { now: 120 });
   assert.equal(back.status, "verified");
-  assert.equal(back.verifiedAt, 120);
+  assert.equal(back.verifiedAt, 5, "verifiedAt is the first day it was verified; a re-check does not move it");
   assert.ok(!("lostAt" in back), "cleared when it is back");
   assert.equal(item.status, "verified", "the input is not changed");
   ok("what counts as a changed result; the plan item after a check (lostAt)");
