@@ -38,7 +38,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { useOpenLinksToPage } from "@/views/backlinks/openLinksToPage";
 import { KitPanel } from "@/views/linkplan/KitPanel";
-import { orderBlockReason } from "@/views/linkplan/KitData";
+import { orderBlockReason, orderWarning } from "@/views/linkplan/KitData";
 
 const STATUS_LABEL: Record<LinkPlanStatus, string> = {
   planned: "Planned",
@@ -109,7 +109,7 @@ export function LinkPlan() {
   const [adding, setAdding] = React.useState(false);
   // Round 7: the placement kit for one planned link, and a refusal to order without a clean kit.
   const [kitFor, setKitFor] = React.useState<string | null>(null);
-  const [orderMsg, setOrderMsg] = React.useState<string | null>(null);
+  const [orderMsg, setOrderMsg] = React.useState<{ tone: "block" | "warn"; text: string } | null>(null);
 
   const items = useLiveQuery<LinkPlanItem[]>(() => (projectId ? db.linkPlanItem.where("projectId").equals(projectId).toArray() : []), [projectId]);
   const budget = useLiveQuery(() => (projectId ? db.linkBudget.get(linkBudgetId(projectId, month)) : undefined), [projectId, month]);
@@ -217,10 +217,12 @@ export function LinkPlan() {
               const next = e.target.value as LinkPlanStatus;
               const why = await orderBlockReason(row.original, next);
               if (why) {
-                setOrderMsg(why);
+                setOrderMsg({ tone: "block", text: why });
                 return;
               }
-              setOrderMsg(null);
+              // Vendor-written links exist, so a missing kit is a warning, not a block.
+              const warn = await orderWarning(row.original, next);
+              setOrderMsg(warn ? { tone: "warn", text: warn } : null);
               void updateLinkPlanItem(row.original.id, { status: next });
             }}
             aria-label="Status"
@@ -352,8 +354,8 @@ export function LinkPlan() {
       />
 
       {orderMsg && (
-        <div role="alert" className="flex items-start justify-between gap-3 rounded-md border border-rose-300 bg-rose-50 p-2 text-xs text-rose-900 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-100">
-          <span>{orderMsg}</span>
+        <div role="alert" className={cn("flex items-start justify-between gap-3 rounded-md border p-2 text-xs", orderMsg.tone === "block" ? "border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-100" : "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100")}>
+          <span>{orderMsg.text}</span>
           <button className="underline" onClick={() => setOrderMsg(null)}>
             Dismiss
           </button>

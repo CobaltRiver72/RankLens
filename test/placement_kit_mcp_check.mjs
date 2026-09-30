@@ -146,8 +146,9 @@ async function main() {
   log("\n1. Author profiles");
   assert.equal((await call("list_author_profiles", { project: P1.id })).count, 0);
   await call("upsert_author_profile", { project: P1.id, name: "Sam Owner", bio: "Sam owns Test Detailer.", socials: [{ url: "https://linkedin.com/in/samowner", network: "linkedin", evidence: "" }] }, { expectError: true });
-  await call("upsert_author_profile", { project: P1.id, name: "Shop Positioner Staff", bio: "x" }, { expectError: true });
-  const dry = await call("upsert_author_profile", { project: P1.id, name: "Sam Owner", bio: "Sam owns Test Detailer.", dryRun: true });
+  await call("upsert_author_profile", { project: P1.id, name: "Shop Positioner Staff", bio: "x", profileEvidence: "made up" }, { expectError: true });
+  await call("upsert_author_profile", { project: P1.id, name: "Sam Owner", bio: "Sam owns Test Detailer." }, { expectError: true });
+  const dry = await call("upsert_author_profile", { project: P1.id, name: "Sam Owner", bio: "Sam owns Test Detailer.", profileEvidence: "Named as the owner on the intake form", dryRun: true });
   assert.equal(dry.wrote, false);
   const sam = await call("upsert_author_profile", { project: P1.id, name: "Sam Owner", bio: "Sam owns Test Detailer.", socials: [{ url: "https://linkedin.com/in/samowner", network: "linkedin", evidence: "Linked from test-detailer.invalid/about" }], profileEvidence: "Named as owner on the intake form" });
   assert.equal(sam.profile.id, "ap|p-test-1|sam-owner");
@@ -170,6 +171,10 @@ async function main() {
     assert.match(JSON.stringify(e), /Nothing was written/i, what);
   }
   await call("create_placement_kit", { ...base1, author: "Nobody Real" }, { expectError: true });
+  // A refused kit uploads nothing: the rule is reported, not a file-store error (this server has no file store).
+  const imgRefusal = await call("create_placement_kit", { ...base1, images: [{ path: "/nonexistent/logo.png", alt: "Shop Positioner logo" }] }, { expectError: true });
+  assert.match(JSON.stringify(imgRefusal), /agency/i);
+  assert.doesNotMatch(JSON.stringify(imgRefusal), /file store|ENOENT/i);
   assert.equal((await browserGet()).data.placementKit.length, 0, "a refused kit wrote nothing");
   const k1 = await call("create_placement_kit", base1);
   assert.equal(k1.kit.id, "kit|lp1");

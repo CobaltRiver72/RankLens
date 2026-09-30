@@ -145,10 +145,13 @@ export interface AnchorStats {
   referringDomains: number;
   /** Of those, domains whose anchor is exact-match. */
   exactDomains: number;
-  /** Other links still on their way to the page (planned, ordered, live, verified), not yet in the backlinks. */
-  plannedTotal: number;
-  plannedExact: number;
-  /** Other exact-match links planned or bought for this page in this kit's month. */
+  /** Other links still on their way to the page (planned, ordered, live, verified), not yet in the backlinks: distinct domains that are not linking yet. */
+  plannedNewDomains: number;
+  /** Of those, the ones with an exact-match anchor. */
+  plannedNewExact: number;
+  /** This kit's vendor domain: not linking yet (the default), linking with another anchor, or already linking exact. */
+  thisDomain?: "new" | "existing" | "existing-exact";
+  /** Other exact-match links to this page in this kit's month: planned or bought, plus backlinks first seen that month that the plan doesn't hold. */
   exactThisMonth: number;
 }
 
@@ -172,6 +175,29 @@ export interface PlanItemFacts {
   anchorText?: string;
   vendorId?: string;
   vendorDomain?: string;
+  /** The vendor's network key (see networkOf). */
+  network?: string;
+}
+
+/** Another placement for the same client, for the vendor-network rule. */
+export interface PeerPlacement {
+  id: string;
+  projectId: string;
+  month: string;
+  network: string;
+}
+
+/**
+ * The network a placement belongs to. RankLens has no seller or marketplace
+ * field, so a vendor is tagged `network:<name>`, `seller:<name>` or
+ * `marketplace:<name>` (Link Marketplace tags); a PR syndication carries its
+ * networkGroup; otherwise the vendor's own domain is its network.
+ */
+export function networkOf(v: { vendorDomain?: string; tags?: readonly string[]; networkGroup?: string }): string | undefined {
+  const tag = (v.tags ?? []).map((t) => t.trim().toLowerCase()).find((t) => /^(network|seller|marketplace):\S/.test(t));
+  if (tag) return tag;
+  if (v.networkGroup) return `network:${v.networkGroup.trim().toLowerCase()}`;
+  return v.vendorDomain ? bareHost(v.vendorDomain) : undefined;
 }
 
 export interface PlacementCheckInput {
@@ -184,6 +210,8 @@ export interface PlacementCheckInput {
   /** Paths or URLs of the client's known pages; when given, the target should be one of them. */
   knownPages?: readonly string[];
   others?: readonly OtherCopy[];
+  /** The client's other placements, for the vendor-network rule. */
+  peers?: readonly PeerPlacement[];
   /** For "N years in business" claims. Default: now. */
   now?: number;
 }
@@ -206,33 +234,17 @@ export interface PlacementCheckResult {
 
 const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
-/** The byline as printed must still be the saved person: "Jane Doe", "By Jane Doe", "Jane Doe, Owner" all pass. */
-export function bylineMatches(byline: string, profileName: string): boolean {
-  const b = norm(byline).replace(/^(by|written by|words by|author)\s+/, "");
-  const n = norm(profileName);
-  if (!b || !n) return false;
-  return b === n || b.startsWith(`${n} `);
-}
-
 function hardBlocks(input: PlacementCheckInput): CheckFinding[] {
   const { kit, profiles } = input;
   const out: CheckFinding[] = [];
+  // The server's own rules (guards.ts): the agency name, disavow, an author who isn't saved,
+  // and a byline that isn't that author.
   for (const v of kitViolations(kit, profiles)) {
     const check: CheckName = v.code === "agency-name" ? "agency-name" : v.code === "disavow" ? "disavow" : "author";
     out.push({ check, level: "block", message: v.message, detail: { code: v.code, ...(v.field ? { field: v.field } : {}) } });
   }
-  if (!kit.authorProfileId) {
+  if (!kit.authorProfileId && !out.some((b) => b.detail?.code === "author-not-saved")) {
     out.push({ check: "author", level: "block", message: "No author: pick one of this client's saved author profiles. A link can't be ordered without one.", detail: { code: "author-required" } });
-  } else {
-    const p = profiles.find((x) => x.id === kit.authorProfileId);
-    if (p && kit.byline && p.name && !bylineMatches(kit.byline, p.name)) {
-      out.push({
-        check: "author",
-        level: "block",
-        message: `The byline "${kit.byline}" is not ${p.name}. A byline must be the saved author, or left empty to use the profile's name.`,
-        detail: { code: "byline-mismatch", byline: kit.byline, author: p.name },
-      });
-    }
   }
   return out;
 }
@@ -250,30 +262,38 @@ function anchorMix(input: PlacementCheckInput, r: Acc): void {
   const { kit, planItem, anchors } = input;
   const type = kit.link?.anchorType ?? planItem?.anchorType;
   if (!type) return r.skip("anchor-mix", "the kit has no anchor type");
+  let clean = true;
   // A kit anchor that drifts from the plan is worth saying, whatever its type.
   const planned = planItem?.anchorText?.trim();
   const anchor = kit.link?.anchorText?.trim();
   if (planned && anchor && norm(planned) !== norm(anchor)) {
+    clean = false;
     r.warn("anchor-mix", `The kit's anchor "${anchor}" is not the planned anchor "${planned}".`, { planned, anchor });
   }
-  if (type !== "exact") return r.done("anchor-mix");
+  if (type !== "exact") return void (clean && r.done("anchor-mix"));
   if (!anchors) return r.skip("anchor-mix", "no backlink counts for the target page (the exact-match rule needs them)");
   const domainsNow = anchors.referringDomains;
   if (domainsNow >= SHARE_RULE_FROM) {
-    const exactAfter = anchors.exactDomains + anchors.plannedExact + 1;
-    const domainsAfter = domainsNow + anchors.plannedTotal + 1;
+    // Only a domain that isn't linking yet adds to the denominator; a domain that already links with
+    // another anchor adds an exact-match domain without adding a domain.
+    const add = anchors.thisDomain === "existing-exact" ? { d: 0, e: 0 } : anchors.thisDomain === "existing" ? { d: 0, e: 1 } : { d: 1, e: 1 };
+    const exactAfter = anchors.exactDomains + anchors.plannedNewExact + add.e;
+    const domainsAfter = domainsNow + anchors.plannedNewDomains + add.d;
     const share = exactAfter / domainsAfter;
-    const detail = { rule: "share", referringDomains: domainsNow, exactNow: anchors.exactDomains, plannedExact: anchors.plannedExact, plannedTotal: anchors.plannedTotal, exactAfter, domainsAfter, exactPctAfter: pct(exactAfter, domainsAfter), limitPct: MAX_EXACT_SHARE * 100 };
+    const detail = { rule: "share", referringDomains: domainsNow, exactNow: anchors.exactDomains, plannedNewDomains: anchors.plannedNewDomains, plannedNewExact: anchors.plannedNewExact, thisDomain: anchors.thisDomain ?? "new", exactAfter, domainsAfter, exactPctAfter: pct(exactAfter, domainsAfter), limitPct: MAX_EXACT_SHARE * 100 };
     if (share > MAX_EXACT_SHARE) {
+      clean = false;
       r.warn("anchor-mix", `Exact-match would be ${detail.exactPctAfter}% of this page's referring domains (${exactAfter} of ${domainsAfter}), over the ${detail.limitPct}% limit. The page has ${domainsNow} referring domains now. Use a branded, partial or naked anchor.`, detail);
-    } else r.done("anchor-mix");
+    }
   } else {
     const inMonth = anchors.exactThisMonth + 1;
     const detail = { rule: "per-month", referringDomains: domainsNow, exactThisMonth: inMonth, limit: MAX_EXACT_PER_MONTH, belowDomains: SHARE_RULE_FROM };
     if (inMonth > MAX_EXACT_PER_MONTH) {
+      clean = false;
       r.warn("anchor-mix", `This would be exact-match link ${inMonth} to this page this month (limit ${MAX_EXACT_PER_MONTH}). The page has only ${domainsNow} referring domains, so the limit is per month until it has ${SHARE_RULE_FROM}.`, detail);
-    } else r.done("anchor-mix");
+    }
   }
+  if (clean) r.done("anchor-mix");
 }
 
 /** The links in an HTML fragment: href, visible text and rel (dofollow unless the rel says otherwise). */
@@ -331,13 +351,44 @@ function targetPage(input: PlacementCheckInput, r: Acc): void {
   if (clean) r.done("target-page");
 }
 
+// ---- name, phone, address -------------------------------------------------------
+
 const digits = (s: string) => s.replace(/\D/g, "");
 const PHONE_RE = /(?:\+?1[\s.-]*)?\(?\b\d{3}\)?[\s.-]*\d{3}[\s.-]*\d{4}\b/g;
-const STREET_RE = /\b\d{1,6}\s+(?:[NSEW]\.?\s+)?[A-Z][\w.'-]*(?:\s+[A-Z][\w.'-]*){0,3}\s+(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Way|Hwy|Highway|Ct|Court|Pkwy|Parkway|Pl|Place|Cir|Circle)\b\.?/g;
 
-function knownNames(client: ClientFacts): string[] {
+const STREET_TYPES = "St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Way|Hwy|Highway|Ct|Court|Pkwy|Parkway|Pl|Place|Cir|Circle|Trl|Trail|Ter|Terrace";
+const DIRECTIONS = "N|S|E|W|NE|NW|SE|SW|North|South|East|West|Northeast|Northwest|Southeast|Southwest";
+const UNIT = "(?:#|Suite|Ste\\.?|Unit|Apt\\.?|Bldg\\.?|Building|Floor|Fl\\.?|Room|Rm\\.?)";
+const STREET_RE = new RegExp(`\\b\\d{1,6}\\s+(?:(?:${DIRECTIONS})\\.?\\s+)?[A-Z][\\w.'-]*(?:\\s+[A-Z][\\w.'-]*){0,3}\\s+(?:${STREET_TYPES})\\b\\.?(?:\\s*,?\\s*${UNIT}\\s*[\\w-]+)?`, "g");
+const UNIT_RE = new RegExp(`\\s*,?\\s*${UNIT}\\s*[\\w-]+\\s*$`, "i");
+
+const EXPAND: Record<string, string> = {
+  n: "north", s: "south", e: "east", w: "west", ne: "northeast", nw: "northwest", se: "southeast", sw: "southwest",
+  st: "street", ave: "avenue", av: "avenue", rd: "road", blvd: "boulevard", dr: "drive", ln: "lane", ct: "court", pkwy: "parkway",
+  pl: "place", cir: "circle", hwy: "highway", trl: "trail", ter: "terrace",
+};
+
+/** "12 N. Main St., Suite 4" and "12 North Main Street" are the same street address. */
+export function normStreet(a: string): string {
+  return a
+    .replace(UNIT_RE, "")
+    .toLowerCase()
+    .replace(/[.,]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => EXPAND[w] ?? w)
+    .join(" ");
+}
+
+/** Names as the record spells them. brandTerms are lower-case keyword matchers, not spellings, so they are left out. */
+function recordNames(client: ClientFacts): string[] {
   const b = client.business;
-  return [...new Set([b?.legalName, b?.gmbName, ...(b?.alternateNames ?? []), client.name, ...(client.brandTerms ?? [])].map((s) => s?.trim()).filter((s): s is string => !!s && s.length > 2))];
+  return [...new Set([b?.legalName, b?.gmbName, ...(b?.alternateNames ?? []), client.name].map((s) => s?.trim()).filter((s): s is string => !!s && s.length > 2))];
+}
+
+/** Names and terms the business is referred to by, for finding the sentence that says who it is. */
+function nameMatchers(client: ClientFacts): string[] {
+  return [...new Set([...recordNames(client), ...(client.brandTerms ?? [])].map(norm).filter(Boolean))];
 }
 
 function businessFacts(input: PlacementCheckInput, r: Acc, text: string): void {
@@ -358,28 +409,31 @@ function businessFacts(input: PlacementCheckInput, r: Acc, text: string): void {
     const wrong = found.filter((p) => !phones.includes(p));
     if (wrong.length) warn(`The copy has a phone number that is not the client's (${wrong.join(", ")}); on file: ${phones[0]}.`, { found: wrong, onFile: phones });
   }
-  // Street address and postcode.
+  // Street address: directions, street types and suite numbers don't make a different address.
   if (b.streetAddress) {
     checked++;
-    const want = norm(b.streetAddress).split(" ").slice(0, 2).join(" ");
+    const want = normStreet(b.streetAddress);
     const found = [...new Set((text.match(STREET_RE) ?? []).map((a) => a.trim()))];
-    const wrong = found.filter((a) => norm(a).split(" ").slice(0, 2).join(" ") !== want);
+    const wrong = found.filter((a) => normStreet(a) !== want);
     if (wrong.length) warn(`The copy has an address that is not the client's ("${wrong.join('", "')}"); on file: ${b.streetAddress}.`, { found: wrong, onFile: b.streetAddress });
   }
+  // Postcode, with or without a state in front of it: after a state, "zip", a comma, or one of the client's cities.
   if (b.postalCode) {
     checked++;
-    const wrong = [...new Set([...text.matchAll(/\b[A-Z]{2}\s+(\d{5})(?:-\d{4})?\b/g)].map((m) => m[1]))].filter((z) => z !== b.postalCode!.slice(0, 5));
+    const cities = [b.addressLocality, ...(client.cities ?? [])].filter((c): c is string => !!c?.trim()).map((c) => c.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const before = ["\\b[A-Z]{2}", "\\b[A-Z][a-z]+,", "\\b(?:zip|postal)(?:\\s+code)?:?", ...cities.map((c) => `\\b${c},?`)].join("|");
+    const re = new RegExp(`(?:${before})\\s+(\\d{5})(?:-\\d{4})?\\b`, "g");
+    const wrong = [...new Set([...text.matchAll(re)].map((m) => m[1]))].filter((z) => z !== b.postalCode!.slice(0, 5));
     if (wrong.length) warn(`The copy has a postcode that is not the client's (${wrong.join(", ")}); on file: ${b.postalCode}.`, { found: wrong, onFile: b.postalCode });
   }
   // The name, spelled the way the record spells it.
-  const names = knownNames(client);
+  const names = recordNames(client);
   if (names.length) {
     checked++;
     const exact = new Set(names);
-    const low = text;
     for (const n of names) {
       const re = new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+"), "gi");
-      const variants = [...new Set((low.match(re) ?? []).map((v) => v.replace(/\s+/g, " ")))].filter((v) => !exact.has(v));
+      const variants = [...new Set((text.match(re) ?? []).map((v) => v.replace(/\s+/g, " ")))].filter((v) => !exact.has(v));
       if (variants.length) warn(`The business name is spelled "${variants.join('", "')}" in the copy; the record has "${n}".`, { found: variants, onFile: n });
     }
   }
@@ -387,16 +441,20 @@ function businessFacts(input: PlacementCheckInput, r: Acc, text: string): void {
   if (clean) r.done("business-facts");
 }
 
-const SUPERLATIVE = /\b(best|#\s?1|number one|no\.\s?1|top[- ]rated|award[- ]winning|leading|largest|fastest|only|premier|world[- ]class|guaranteed)\b/gi;
-const SINCE_RE = /\b(?:founded|established|opened|started|since|serving[^.]{0,20}since)\s+(?:in\s+)?((?:19|20)\d{2})\b/gi;
-const YEARS_RE = /\b(?:over|more than|nearly|almost)?\s*(\d{1,3})\+?\s+years?\s+(?:in business|of experience|of service|serving|in the industry|experience)\b/gi;
+// ---- claims and the plain statement -------------------------------------------
+
+// "only" is left out on purpose ("only takes an hour"); so is "since" on its own ("since 2020, prices rose").
+const SUPERLATIVE = /\b(best|#\s?1|number one|no\.\s?1|top[- ]rated|award[- ]winning|leading|largest|fastest|premier|world[- ]class|guaranteed)\b/gi;
+const SINCE_RE = /\b(?:founded|established|opened|in business|serving[^.]{0,40})\s+(?:in\s+|since\s+)((?:19|20)\d{2})\b/gi;
+// Years of trading, not anybody's experience: "10 years of experience" is about a person or a job.
+const YEARS_RE = /\b(\d{1,3})\+?\s+years?\s+in\s+business\b|\bin\s+business\s+for\s+(?:over\s+|more\s+than\s+|nearly\s+)?(\d{1,3})\s+years?\b|\bserving\b[^.]{0,40}?\bfor\s+(?:over\s+|more\s+than\s+|nearly\s+)?(\d{1,3})\s+years?\b/gi;
 
 function sentencesOf(text: string): string[] {
   return text.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
 }
 
 function factStatement(input: PlacementCheckInput, r: Acc, text: string): void {
-  const { client } = input;
+  const { client, kit } = input;
   const now = new Date(input.now ?? Date.now()).getUTCFullYear();
   let clean = true;
   const warn = (m: string, d?: Record<string, unknown>) => {
@@ -406,7 +464,7 @@ function factStatement(input: PlacementCheckInput, r: Acc, text: string): void {
   let ran = false;
   // Dates and years in business against the record.
   const claimed = [...text.matchAll(SINCE_RE)].map((m) => Number(m[1]));
-  const years = [...text.matchAll(YEARS_RE)].map((m) => Number(m[1]));
+  const years = [...text.matchAll(YEARS_RE)].map((m) => Number(m[1] ?? m[2] ?? m[3]));
   const founded = client?.business?.foundingDate ? Number(client.business.foundingDate.slice(0, 4)) : NaN;
   if (claimed.length || years.length) {
     ran = true;
@@ -422,52 +480,78 @@ function factStatement(input: PlacementCheckInput, r: Acc, text: string): void {
     ran = true;
     warn(`The copy makes claims that need evidence ("${sup.join('", "')}"). Keep each one only if it can be shown.`, { claims: sup });
   }
-  // A plain statement of who and where.
+  // A plain statement of who the business is: its name with WHAT it does and WHERE, in one sentence.
   if (client) {
-    const brand = [...knownNames(client)].map(norm).filter(Boolean);
+    const brand = nameMatchers(client);
     const where = [client.business?.addressLocality, ...(client.cities ?? [])].map((c) => norm(c ?? "")).filter(Boolean);
     const what = (client.serviceTerms ?? []).map(norm).filter(Boolean);
-    if (brand.length && (where.length || what.length)) {
+    if (brand.length && where.length && what.length) {
       ran = true;
-      const ok = sentencesOf(text).some((s) => {
+      const has = (n: string, list: string[]) => list.some((w) => n.includes(` ${w} `));
+      const candidates = [...sentencesOf(text), ...(kit.link?.sentence ? [kit.link.sentence] : [])];
+      const ok = candidates.some((s) => {
         const n = ` ${norm(s)} `;
-        return brand.some((b) => n.includes(` ${b} `)) && [...where, ...what].some((w) => n.includes(` ${w} `));
+        return has(n, brand) && has(n, what) && has(n, where);
       });
-      if (!ok) warn("No sentence says plainly who the business is and where or what (its name with a city or service). Add one.", { names: brand.slice(0, 3) });
-    } else if (!ran) r.skip("fact-statement", "the client has no name, city or service terms on file");
+      if (!ok) warn("No sentence says plainly who the business is: its name with what it does and where (for example “Acme Tint is a window tint shop in Naples”). Add one.", { names: brand.slice(0, 3) });
+    } else if (!ran) {
+      const missing = [!brand.length && "a name", !what.length && "service terms", !where.length && "a city"].filter(Boolean).join(", ");
+      r.skip("fact-statement", `the client record lacks ${missing}`);
+    }
   } else if (!ran) r.skip("fact-statement", "no client facts given");
   if (ran && clean) r.done("fact-statement");
 }
 
+// ---- reused copy and vendor networks -------------------------------------------
+
+/** Placements for one client on the same vendor network in one month, from this many. */
+export const NETWORK_WARN_AT = 3;
+
 function footprint(input: PlacementCheckInput, r: Acc, text: string): void {
-  const { kit, others, planItem } = input;
-  if (!others) return r.skip("footprint", "no other kits or releases to compare with");
+  const { kit, others, planItem, peers } = input;
+  if (!others && !peers) return r.skip("footprint", "no other kits, releases or placements to compare with");
+  let clean = true;
   const mine = shingles(text);
-  if (!mine.size) return r.skip("footprint", `the copy is under ${SHINGLE_SIZE} words`);
-  const hits: { id: string; kind: string; label?: string; similarity: number; sameClient: boolean; sameVendor: boolean }[] = [];
-  for (const o of others) {
-    if (o.id === kit.id) continue;
-    const s = jaccard(mine, shingles(o.text));
-    if (s >= SIMILAR_AT) {
-      hits.push({
-        id: o.id,
-        kind: o.kind,
-        label: o.label,
-        similarity: Math.round(s * 1000) / 1000,
-        sameClient: o.projectId === kit.projectId,
-        sameVendor: !!(planItem?.vendorId && o.vendorId === planItem.vendorId) || !!(planItem?.vendorDomain && o.vendorDomain === planItem.vendorDomain),
-      });
+  if (others) {
+    if (!mine.size) r.skip("footprint", `the copy is under ${SHINGLE_SIZE} words`);
+    else {
+      const hits: { id: string; kind: string; label?: string; similarity: number; sameClient: boolean; sameVendor: boolean }[] = [];
+      for (const o of others) {
+        if (o.id === kit.id) continue;
+        const s = jaccard(mine, shingles(o.text));
+        if (s >= SIMILAR_AT) {
+          hits.push({
+            id: o.id,
+            kind: o.kind,
+            label: o.label,
+            similarity: Math.round(s * 1000) / 1000,
+            sameClient: o.projectId === kit.projectId,
+            sameVendor: !!(planItem?.vendorId && o.vendorId === planItem.vendorId) || !!(planItem?.vendorDomain && o.vendorDomain === planItem.vendorDomain),
+          });
+        }
+      }
+      if (hits.length) {
+        clean = false;
+        hits.sort((a, b) => b.similarity - a.similarity);
+        const top = hits[0];
+        const where = !top.sameClient ? "another client's" : top.sameVendor ? "an earlier article for the same vendor" : "another of this client's";
+        r.warn(
+          "footprint",
+          `${Math.round(top.similarity * 100)}% of this copy matches ${where} ${top.kind}${top.label ? ` (${top.label})` : ""}${hits.length > 1 ? `, and ${hits.length - 1} more` : ""}. Reusing an article leaves a footprint; write this one fresh.`,
+          { threshold: SIMILAR_AT, matches: hits.slice(0, 10) },
+        );
+      }
     }
   }
-  if (!hits.length) return r.done("footprint");
-  hits.sort((a, b) => b.similarity - a.similarity);
-  const top = hits[0];
-  const where = !top.sameClient ? "another client's" : top.sameVendor ? "an earlier article for the same vendor" : "another of this client's";
-  r.warn(
-    "footprint",
-    `${Math.round(top.similarity * 100)}% of this copy matches ${where} ${top.kind}${top.label ? ` (${top.label})` : ""}${hits.length > 1 ? `, and ${hits.length - 1} more` : ""}. Reusing an article leaves a footprint; write this one fresh.`,
-    { threshold: SIMILAR_AT, matches: hits.slice(0, 10) },
-  );
+  // Three or more placements a month from one seller, marketplace or network is a pattern.
+  if (peers && planItem?.network) {
+    const same = peers.filter((p) => p.id !== planItem.id && p.projectId === kit.projectId && p.month === planItem.month && p.network === planItem.network);
+    if (same.length + 1 >= NETWORK_WARN_AT) {
+      clean = false;
+      r.warn("footprint", `${same.length + 1} of this client's placements in ${planItem.month} are on one network (${planItem.network}). Spread them across unrelated sellers.`, { network: planItem.network, month: planItem.month, count: same.length + 1, limit: NETWORK_WARN_AT - 1 });
+    }
+  }
+  if (clean && !r.notChecked.some((n) => n.check === "footprint")) r.done("footprint");
 }
 
 // ---- the run -----------------------------------------------------------------
@@ -487,9 +571,10 @@ class Acc {
   }
 }
 
-/** The text that goes out, as plain text: the stored copyText, else the HTML's. */
+/** The text that goes out, as plain text: read from the HTML when there is one, else the stored copyText. */
 export function kitCopy(kit: Partial<PlacementKit>): string {
-  return (kit.copyText && kit.copyText.trim()) || htmlToText(kit.copyHtml ?? "");
+  // The HTML is what goes to the vendor, so the text judged is always read from it.
+  return kit.copyHtml?.trim() ? htmlToText(kit.copyHtml) : (kit.copyText ?? "").trim();
 }
 
 /**
@@ -519,11 +604,11 @@ export function runPlacementChecks(input: PlacementCheckInput): PlacementCheckRe
 
 /**
  * The blocks the SERVER refuses to store at all (agency name, disavow, an author
- * who isn't saved). A kit with one of these can't even be saved as a draft; the
+ * who isn't saved, a byline that isn't the author). A kit with one of these can't even be saved as a draft; the
  * others (no author yet, a byline that isn't the author) only stop the order.
  */
 export function storageBlocks(res: Pick<PlacementCheckResult, "blocks">): CheckFinding[] {
-  return res.blocks.filter((b) => ["agency-name", "disavow", "author-not-saved"].includes(String(b.detail?.code)));
+  return res.blocks.filter((b) => ["agency-name", "disavow", "author-not-saved", "byline-mismatch"].includes(String(b.detail?.code)));
 }
 
 /** Headline for a result, for lists. */

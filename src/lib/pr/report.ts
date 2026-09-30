@@ -17,12 +17,18 @@ export interface SyndicationReportRow extends NetworkInput {
 
 export interface SyndicationSummary {
   totalPlacements: number;
-  /** Placements whose page is up and carries the link. */
+  /** Placements whose page is up and carries the link, on a host whose status codes can be trusted. */
   live: number;
+  /** A link is in the page, but the host answers 200 to anything: kept out of live and of the independent counts. */
+  liveUnverified: number;
   linkMissing: number;
   gone: number;
   /** Suspect soft 404, blocked, unreachable, or not checked yet: nothing concluded. */
   unverified: number;
+  /** Placements with no distribution partner that aren't marked organic (counted as one network until someone says). */
+  unassignedPlacements: number;
+  /** Things to read before quoting the numbers. */
+  warnings: string[];
   /** Networks with at least one live placement: the honest "how many sites linked to us". */
   independentLive: number;
   /** All networks, live or not. */
@@ -39,12 +45,13 @@ export interface SyndicationSummary {
 export function summarizeSyndication(rows: SyndicationReportRow[]): SyndicationSummary {
   const g = groupIntoNetworks(rows);
   const byId = new Map(rows.map((r) => [r.id, r]));
-  let live = 0, linkMissing = 0, gone = 0, unverified = 0, liveDofollow = 0;
+  let live = 0, liveUnverified = 0, linkMissing = 0, gone = 0, unverified = 0, liveDofollow = 0;
   for (const r of rows) {
     if (r.state === "live") {
       live++;
       if (!r.rel || /^dofollow$/i.test(r.rel)) liveDofollow++;
-    } else if (r.state === "link-missing") linkMissing++;
+    } else if (r.state === "live-unverified") liveUnverified++;
+    else if (r.state === "link-missing") linkMissing++;
     else if (r.state === "gone") gone++;
     else unverified++;
   }
@@ -54,17 +61,23 @@ export function summarizeSyndication(rows: SyndicationReportRow[]): SyndicationS
     ...new Set(rows.filter((r) => r.controlVerdict === "soft-200" || r.controlVerdict === "soft-redirect").map((r) => registrableDomain(r.url))),
   ].sort();
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const warnings: string[] = [];
+  if (g.unassigned) warnings.push(`${plural(g.unassigned, "placement")} ${g.unassigned === 1 ? "has" : "have"} no distribution partner recorded and ${g.unassigned === 1 ? "isn't" : "aren't"} marked organic, so ${g.unassigned === 1 ? "it counts" : "they count"} as ONE source. Say where they came from: re-add ${g.unassigned === 1 ? "it" : "them"} with a partner, or with organic: true.`);
+  if (liveUnverified) warnings.push(`${plural(liveUnverified, "placement")} ${liveUnverified === 1 ? "is" : "are"} on hosts that answer 200 to pages that don't exist, so they are not counted as live.`);
   return {
     totalPlacements: rows.length,
     live,
+    liveUnverified,
     linkMissing,
     gone,
     unverified,
     independentLive,
     independentSources: g.independentSources,
     liveDofollow,
+    unassignedPlacements: g.unassigned,
+    warnings,
     networks,
     unreliableHosts,
-    headline: `${plural(rows.length, "placement")}, ${live} live, from ${plural(independentLive, "independent source")}.`,
+    headline: `${plural(rows.length, "placement")}, ${live} live, from ${plural(independentLive, "independent source")}.${liveUnverified ? ` (${liveUnverified} more can't be verified.)` : ""}`,
   };
 }

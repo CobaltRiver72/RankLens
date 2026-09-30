@@ -12,7 +12,7 @@ import { hashPassword } from "../server/auth.mjs";
 import { createFilesStore, filesConfigFromEnv, sniff, FILES_MAX_CAP } from "../server/filesStore.mjs";
 import { createR2Client } from "../server/r2Client.mjs";
 import { r2ConfigFromEnv } from "../server/offsiteBackup.mjs";
-import { guardViolations, kitViolations, prLockViolation, AGENCY_RE } from "../src/lib/placement/guards.ts";
+import { guardViolations, kitViolations, prLockViolation, AGENCY_RE, bylineMatches, readable } from "../src/lib/placement/guards.ts";
 import { startFakeR2 } from "./lib/fakeR2.mjs";
 
 const ok = (m) => console.log(`  ✓ ${m}`);
@@ -37,7 +37,7 @@ const HTML_GZ = zlib.gzipSync("<html><body><p>Hi <a href='https://x.example/'>x<
   const kit = (over = {}) => ({ id: "k1", projectId: "p1", linkPlanItemId: "l1", title: "Ceramic coating in San Diego", copyText: "SFSC applies ceramic coating in San Diego.", copyHtml: "<p>…</p>", link: { anchorText: "ceramic coating", targetUrl: "https://sfsc.example/ceramic/" }, images: [], authorProfileId: "a1", status: "draft", ...over });
   assert.deepEqual(kitViolations(kit(), profiles), []);
   const code = (k) => kitViolations(k, profiles).map((v) => v.code);
-  assert.deepEqual(code(kit({ byline: "Shop Positioner" })), ["agency-name"], "byline");
+  assert.deepEqual(code(kit({ byline: "Shop Positioner" })), ["agency-name", "byline-mismatch"], "byline");
   assert.deepEqual(code(kit({ images: [{ file: {}, alt: "photo by shoppositioner" }] })), ["agency-name"], "alt text");
   assert.deepEqual(code(kit({ extraLinks: [{ url: "https://shoppositioner.com/", anchor: "agency" }] })), ["agency-name"], "a link");
   assert.deepEqual(code(kit({ copyText: "We disavow nothing." })), ["disavow"]);
@@ -68,6 +68,22 @@ const HTML_GZ = zlib.gzipSync("<html><body><p>Hi <a href='https://x.example/'>x<
   assert.equal(prLockViolation({ ...rel, factCheck: { checkedAt: 1, result: "pass", facts: [] } }, { ...rel, factCheck: { checkedAt: 2, result: "pass", facts: [{ fact: "x", pass: true }] } })?.field, "factCheck", "the fact check it was approved on is frozen");
   assert.equal(prLockViolation(rel, { ...rel, status: "superseded" }), null, "superseding is allowed");
   assert.deepEqual(code(kit({ images: [{ file: {}, alt: "a", license: "© Shop Positioner" }] })), ["agency-name"], "image license");
+  // Markup can't hide it (Session B review B1).
+  for (const html of ["<p>By Shop<b></b>Positioner</p>", "<p>shop&shy;positioner</p>", "<a href='https://shop%70ositioner.com'>x</a>", "<p>Shop&#8203;Positioner</p>", "<p>shop&amp;shy;positioner</p>", "<p>Shop\u200bPositioner</p>", "<p>Shop&#x50;ositioner</p>"]) {
+    assert.deepEqual(code(kit({ copyHtml: html })), ["agency-name"], html);
+  }
+  assert.deepEqual(code(kit({ copyHtml: "<p>We dis&#97;vow nothing</p>" })), ["disavow"]);
+  assert.equal(readable("A &amp; B <i>x</i>"), "A & B x");
+  // The byline is the saved author, and only them (review S1/S2).
+  assert.equal(bylineMatches("By Jess Carter", "Jess Carter"), true);
+  assert.equal(bylineMatches("Jess Carter, Owner", "Jess Carter"), true);
+  assert.equal(bylineMatches("Jess Carter and John Roe", "Jess Carter"), false);
+  assert.equal(bylineMatches("Jess Carter, Owner & team", "Jess Carter"), false);
+  assert.equal(bylineMatches("Jess Carterson", "Jess Carter"), false);
+  assert.deepEqual(code(kit({ byline: "John Roe" })), ["byline-mismatch"]);
+  assert.deepEqual(code(kit({ byline: "Jess Carter and John Roe" })), ["byline-mismatch"]);
+  assert.deepEqual(code(kit({ byline: "Jess Carter, Owner" })), []);
+  assert.deepEqual(code(kit({ authorProfileId: undefined, byline: "Jess Carter" })), ["author-not-saved"], "a byline with no saved author");
   ok("hard rules: the agency name (6 spellings, byline/alt/link), disavow, saved authors only, no ordering without one, PR lock");
 }
 

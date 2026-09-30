@@ -13,8 +13,8 @@
 // ---------------------------------------------------------------------------
 
 import type { AuthorProfile, CheckFinding, FileRef, KitImage, PlacementKit, PlacementVersion } from "./types.ts";
-import { checksSummary, decodeEntities, htmlLinks, htmlToText, pageId, runPlacementChecks, wordsOf } from "./checks.ts";
-import type { PlacementCheckInput, PlacementCheckResult } from "./checks.ts";
+import { checksSummary, decodeEntities, htmlLinks, htmlToText, networkOf, pageId, runPlacementChecks, wordsOf } from "./checks.ts";
+import type { PeerPlacement, PlacementCheckInput, PlacementCheckResult } from "./checks.ts";
 
 /** "claude" for rows written through the MCP, "operator" for the app (see provenance.ts). */
 type Actor = string;
@@ -97,11 +97,15 @@ export interface KitInput {
   dedupeKey?: string;
 }
 
-/** Text from whichever of HTML / text was given; the HTML from the text when only that was given. */
+/**
+ * The HTML and the text of the article. When HTML is given, the text is ALWAYS
+ * read from it (a separately supplied text is ignored): the HTML is what goes to
+ * the vendor, so every check must judge what it says. Text alone is turned into HTML.
+ */
 export function copyBoth(copyHtml?: string, copyText?: string): { copyHtml: string; copyText: string } {
   const html = copyHtml?.trim() ?? "";
+  if (html) return { copyHtml: html, copyText: htmlToText(html) };
   const text = copyText?.trim() ?? "";
-  if (html) return { copyHtml: html, copyText: text || htmlToText(html) };
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   return { copyHtml: text ? text.split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("\n") : "", copyText: text };
 }
@@ -238,11 +242,18 @@ export function readiness(kit: PlacementKit, result: PlacementCheckResult): { ok
 
 export const sentVersionId = (kitId: string) => `pv|sent|${kitId}`;
 
+/** A Sent version also keeps who it was written as and what the images said, so a later bio edit or a replaced picture can't rewrite what went out. */
+export type SentVersion = PlacementVersion & {
+  author?: { profileId: string; name: string; bio: string; byline?: string };
+  images?: KitImage[];
+};
+
 /**
- * The record of what went to the vendor: the copy and every link in it, as they
- * were. Session D diffs the Live version against this one.
+ * The record of what went to the vendor: the copy, every link in it, the byline,
+ * the author's name and bio as they were, and the images. Session D diffs the
+ * Live version against this one.
  */
-export function sentVersionFor(kit: PlacementKit, now: number, actor: Actor): PlacementVersion {
+export function sentVersionFor(kit: PlacementKit, now: number, actor: Actor, profile?: Pick<AuthorProfile, "id" | "name" | "bio"> | null): SentVersion {
   return {
     id: sentVersionId(kit.id),
     projectId: kit.projectId,
@@ -254,6 +265,8 @@ export function sentVersionFor(kit: PlacementKit, now: number, actor: Actor): Pl
     copyText: kit.copyText,
     copyHtml: kit.copyHtml,
     links: htmlLinks(kit.copyHtml).map((l) => ({ href: l.href, anchor: l.text, rel: l.rel })),
+    ...(profile ? { author: { profileId: profile.id, name: profile.name, bio: profile.bio, ...(kit.byline ? { byline: kit.byline } : {}) } } : kit.byline ? { author: { profileId: kit.authorProfileId ?? "", name: "", bio: "", byline: kit.byline } } : {}),
+    images: kit.images,
     createdBy: actor,
     updatedBy: actor,
     createdAt: now,
@@ -273,29 +286,65 @@ export interface PlanRow {
   targetPage: string;
   anchorType?: string;
   status: string;
+  vendorDomain?: string;
+  vendorId?: string;
   liveUrl?: string;
 }
 
+const hostOf = (u: string | undefined) => pageId(u).split("/")[0];
+
+export interface BacklinkContext {
+  /** Page ids (host/path) of the source pages already in the backlink data. A plan item whose live URL is one of these is not counted again. */
+  imported?: ReadonlySet<string>;
+  /** Bare hosts of the domains already linking to the page, and of those the ones linking with an exact-match anchor. */
+  referring?: ReadonlySet<string>;
+  referringExact?: ReadonlySet<string>;
+  /** Source page ids of exact-match backlinks to the page first seen in the item's month. */
+  exactFirstSeenThisMonth?: ReadonlySet<string>;
+}
+
 /**
- * The plan's other links to the same page: how many are on their way (and how
- * many of those are exact), and how many exact ones are in this item's month.
- * `imported` are page ids of live URLs already in the backlink data, so a link
- * the backlinks already carry is not counted twice.
+ * The plan's other links to the same page, for the anchor rule. A planned link
+ * only adds a referring domain if its vendor isn't linking already, and two
+ * planned links from one vendor are one domain. Exact-match links in the item's
+ * month are the plan's plus any backlink first seen that month the plan doesn't hold.
  */
-export function planPressure(items: readonly PlanRow[], item: Pick<PlanRow, "id" | "projectId" | "month" | "targetPage">, imported: ReadonlySet<string> = new Set()) {
+export function planPressure(items: readonly PlanRow[], item: Pick<PlanRow, "id" | "projectId" | "month" | "targetPage" | "vendorDomain">, ctx: BacklinkContext = {}) {
   const page = pageId(item.targetPage);
-  let plannedTotal = 0;
-  let plannedExact = 0;
+  const imported = ctx.imported ?? new Set<string>();
+  const referring = ctx.referring ?? new Set<string>();
+  const newDomains = new Set<string>();
+  const newExact = new Set<string>();
+  const planLive = new Set<string>();
   let exactThisMonth = 0;
   for (const i of items) {
     if (i.id === item.id || i.projectId !== item.projectId || pageId(i.targetPage) !== page || !COUNTING.has(i.status)) continue;
     const exact = i.anchorType === "exact";
-    if (exact && i.month === item.month) exactThisMonth++;
+    if (exact && i.month === item.month) {
+      exactThisMonth++;
+      if (i.liveUrl) planLive.add(pageId(i.liveUrl));
+    }
     if (i.liveUrl && imported.has(pageId(i.liveUrl))) continue;
-    plannedTotal++;
-    if (exact) plannedExact++;
+    const host = i.vendorDomain ? pageId(i.vendorDomain).split("/")[0] : i.liveUrl ? hostOf(i.liveUrl) : "";
+    if (!host || referring.has(host)) continue;
+    newDomains.add(host);
+    if (exact) newExact.add(host);
   }
-  return { plannedTotal, plannedExact, exactThisMonth };
+  for (const u of ctx.exactFirstSeenThisMonth ?? []) if (!planLive.has(u)) exactThisMonth++;
+  const mine = item.vendorDomain ? pageId(item.vendorDomain).split("/")[0] : "";
+  const thisDomain: "new" | "existing" | "existing-exact" = mine && ctx.referringExact?.has(mine) ? "existing-exact" : mine && referring.has(mine) ? "existing" : "new";
+  return { plannedNewDomains: newDomains.size, plannedNewExact: newExact.size, exactThisMonth, thisDomain };
+}
+
+/** Every other placement of a client, with the network it is on, for the vendor-network rule. `vendorTags` maps a vendor id to its Marketplace tags. */
+export function placementPeers(items: readonly (PlanRow & { id: string })[], vendorTags: ReadonlyMap<string, readonly string[] | undefined> = new Map()): PeerPlacement[] {
+  const out: PeerPlacement[] = [];
+  for (const i of items) {
+    if (!COUNTING.has(i.status)) continue;
+    const network = networkOf({ vendorDomain: i.vendorDomain, tags: i.vendorId ? vendorTags.get(i.vendorId) : undefined });
+    if (network) out.push({ id: i.id, projectId: i.projectId, month: i.month, network });
+  }
+  return out;
 }
 
 // ---- the copy buttons --------------------------------------------------------
@@ -329,6 +378,7 @@ export function copyFields(kit: PlacementKit, profile?: Pick<AuthorProfile, "nam
     out.push({ key: `image${i}Alt`, label: `Image ${i + 1} alt text`, value: im.alt });
     if (im.caption) out.push({ key: `image${i}Caption`, label: `Image ${i + 1} caption`, value: im.caption });
     if (im.source) out.push({ key: `image${i}Source`, label: `Image ${i + 1} source`, value: im.source });
+    if (im.license) out.push({ key: `image${i}License`, label: `Image ${i + 1} licence`, value: im.license });
   });
   (kit.extraLinks ?? []).forEach((l, i) => out.push({ key: `extra${i}`, label: `Other link ${i + 1}`, value: `${l.anchor} → ${l.url}` }));
   return out.filter((f) => f.value.trim());

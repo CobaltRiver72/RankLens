@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 84 tools: 65 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 86 tools: 67 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -409,7 +409,7 @@ Change a kit's article, link, images, author or byline, re-run the checks, or mo
 
 ### `upsert_author_profile`
 
-Create or update one of a client's author profiles: a real person (usually the owner or an expert the client confirms), with a bio that is used word for word on every placement. Match by id, or by name (same name = same profile). A social profile needs evidence that it is the person's own (e.g. the client's site links to it); profiles are never guessed or invented. Profiles are archived, not deleted. Can't contain the agency's name.
+Create or update one of a client's author profiles: a REAL person the client has confirmed (usually the owner or an expert), with a bio used word for word on every placement. NEVER invent a person, a bio or a social profile: only save someone the user has confirmed is real and is the client's owner or expert, and say where they confirmed it (profileEvidence, required when creating). A social profile needs evidence that it is the person's own (e.g. the client's site links to it). Match by id, or by name (same name = same profile). Profiles are archived, not deleted. Can't contain the agency's name.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -419,10 +419,22 @@ Create or update one of a client's author profiles: a real person (usually the o
 | `bio` | string |  | Required for a new profile. |
 | `headshot` | { path?: string, file?: { key: string, sha256: string, contentType: string, size: number, createdAt: number, name?: string } } \| null |  | A local image (path) or a stored file; null removes it. |
 | `socials` | { url: string, network?: string, evidence: string }[] |  | Replaces the list. Each needs evidence. |
-| `profileEvidence` | string |  | Where this person was confirmed as the client's owner or expert. |
+| `profileEvidence` | string |  | Where the user confirmed this person is real and is the client's owner or expert (the intake form, the About page, the user's word in chat). Required when creating a profile. |
 | `archived` | boolean |  |  |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dedupeKey` | string |  | Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `add_google_update`
+
+Record a Google ranking update announced after RankLens's built-in list, or correct one (same name: a later end date). The source must be Google's own page (status.search.google.com or developers.google.com/search) — never a third-party report, never a guess. Use dryRun first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | As Google names it, e.g. "October 2026 core update". |
+| `date` | string | yes | Rollout start, as Google reported it. |
+| `endDate` | string |  | Rollout complete, when Google has said so. |
+| `sourceUrl` | string | yes |  |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `set_project_domain`
@@ -476,7 +488,7 @@ Write a client's press release for a month as a DRAFT. With no release yet for t
 
 ### `update_pr_release`
 
-Edit a DRAFT's copy (any change to the copy drops its fact check, so run it again), record the FACT CHECK result (facts, each pass or fail with its evidence; result is pass only when every fact passes), record the distribution (service, cost, send date) and mark a release sent or published. Once approved, the copy is locked: make a new version with create_pr_release. Status only moves forward; there is no way back to draft.
+Edit a DRAFT's copy (any change to the copy drops its fact check, so run it again), record the FACT CHECK result (facts, each pass or fail with its evidence; result is pass only when every fact passes), record the distribution (service, cost, send date) and mark a release sent or published. Once approved, the copy is locked: make a new version with create_pr_release. Status only moves forward; there is no way back to draft. Marking it sent or published needs confirm: true and the user's yes quoted in evidence. Every passing fact needs an http(s) evidence URL. An empty string clears an optional text field (boilerplate, subheadline, dateline, contact).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -491,24 +503,26 @@ Edit a DRAFT's copy (any change to the copy drops its fact check, so run it agai
 | `images` | { path: string, alt: string, caption?: string, source?: string, license?: string }[] |  |  |
 | `facts` | { fact: string, pass: boolean, evidenceUrl?: string, note?: string }[] |  | The fact check: every fact in the release, checked, pass or fail. Stored with the release. |
 | `distribution` | { service?: string, cost?: number, currency?: string, sentAt?: string } |  | Service, cost and send date. Never card or bank details. |
-| `status` | `sent` \| `published` |  |  |
-| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `status` | `sent` \| `published` |  | Marking a release sent or published is the operator's call: it needs confirm: true and evidence (the user's yes, quoted). |
+| `confirm` | boolean |  | true only after the user has said yes to the status change. |
+| `evidence` | string |  | What this is based on. For a status change: the user's yes, quoted. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `approve_pr_release`
 
-Approve a draft. THE COPY IS LOCKED from then on, on the server, and any earlier draft or approved-but-unsent version of the month is superseded. Approval is the operator's decision: call WITHOUT confirm first to see what would lock and any warnings, tell the user, and only pass confirm: true after they say yes. approvedBy is the person who approved it (the user), never Claude. A failed fact check blocks approval; no fact check at all is allowed and is recorded on the release as a warning.
+Approve a draft. THE COPY IS LOCKED from then on, on the server, and any earlier draft or approved-but-unsent version of the month is superseded. Approval is the operator's decision: call WITHOUT confirm first to see what would lock and any warnings, tell the user, and only pass confirm: true, with their yes quoted in evidence, after they say yes. approvedBy is the person who approved it (the user), never Claude. A failed fact check blocks approval; no fact check at all is allowed and is recorded on the release as a warning.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `releaseId` | string | yes |  |
 | `approvedBy` | string | yes | Who approved it: the user's name. |
 | `confirm` | boolean |  | true only after the user has said yes. Without it, this is a preview and writes nothing. |
+| `evidence` | string |  | Required with confirm: the user's yes, quoted. Stored on the release with approvedVia "mcp". |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `add_syndication_urls`
 
-Record the URLs a release was published at, in bulk (up to 300): pass urls and/or text (one per line). Each URL gets a 404 CONTROL TEST on its host (an invented page: does the host say 404?) and is fetched for a link to the client. A host that answers 200 to anything is marked unverifiable: a 200 there proves nothing, and a page with no link there is "suspect-soft-404", never live. Unless organic:true, placements are taken to come through the release's distribution service (or distributionPartner). They are grouped into NETWORKS (same site; same distribution partner or same page template within a week) so the report shows independent sources beside total placements. The release must be approved or later. Re-adding a URL re-checks it and records the date a link was lost. check:false records URLs without fetching anything. dryRun still fetches (reads only) and writes nothing.
+Record the URLs a release was published at, in bulk (up to 300): pass urls and/or text (one per line). Each URL gets a 404 CONTROL TEST (an invented page in the same folder on the same host: does it say 404?) and is fetched for a link to the client. A host that answers 200 to anything can't show a page exists: a link there is "live-unverified", never live; no link there is "suspect-soft-404"; a page that lands where the invented page landed is gone. Unless organic:true, placements are taken to come through the release's distribution service (or distributionPartner); the SAME partner is ONE network whatever the dates, and placements with no partner that aren't organic count as ONE source until you say where they came from. The report shows independent sources beside total placements. The release must be approved or later. Re-adding a URL re-checks it and records the date a link was lost. URLs are checked and saved in chunks of 25; after deadlineSeconds (default 240) no new check starts, the rest are recorded UNCHECKED and listed in remainingUrls: call again with those. check:false records URLs without fetching. dryRun still fetches (reads only) and writes nothing.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -519,10 +533,11 @@ Record the URLs a release was published at, in bulk (up to 300): pass urls and/o
 | `text` | string |  | Pasted URLs, one per line (or separated by spaces or commas). |
 | `distributionPartner` | string |  | Who distributed these. Default: the release's distribution service. |
 | `organic` | boolean |  | true: these were picked up on their own, not distributed by the release's service (no partner, so they are not grouped with its wave). |
-| `publishedAt` | string |  | The day they were published, for the same-week grouping. Default: the day they were first seen. |
+| `publishedAt` | string |  | The day they were published (used for the same-template-same-week grouping). Not the day we looked. |
 | `targetPage` | string |  | Only a link to this page counts. Default: any link to the client. |
 | `anchorText` | string |  |  |
 | `check` | boolean |  | Default true. false: record without fetching. |
+| `deadlineSeconds` | integer |  | Stop starting new checks after this long (default 240). |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
@@ -770,6 +785,15 @@ Fetch the page a placement is live on and record what it says: the article text 
 | `dedupeKey` | string |  | Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
+### `list_google_updates`
+
+Google's ranking updates (core, spam, Discover…) with their rollout start and end, each with its Google Search Status Dashboard page. Fleet-wide. With start/end, only those whose rollout overlaps the window — what to list beside a before/after as 'what else happened'.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `start` | string |  | yyyy-mm-dd |
+| `end` | string |  | yyyy-mm-dd |
+
 ### `list_site_pages`
 
 A client's pages: the sitemap inventory (with page kind: home, service, location, blog, blogpost …, and whether the kind was confirmed) and the Services mapping (service → page URL, target keywords). Filter by kind.
@@ -871,7 +895,7 @@ A client's press releases, version by version: status, headline, fact check, app
 
 ### `pr_syndication_report`
 
-Where a client's month of press release was published: TOTAL placements beside INDEPENDENT SOURCES (placements grouped into networks: same site, or same distribution partner or page template within a week). Live = the page is up and carries the link; 'suspect-soft-404' = no link on a host that answers 200 to anything (the control test), so not counted live. Lists each placement with its control-test result and network, and the hosts whose status codes can't be trusted.
+Where a client's month of press release was published: TOTAL placements beside INDEPENDENT SOURCES (placements grouped into networks: same site; the same distribution partner, whatever the dates; the same page template in the same week; placements with no partner that aren't organic count as one source). Live = the page is up and carries the link on a host whose status codes can be trusted; 'live-unverified' = the link is there but the host answers 200 to anything (the control test), so it is not counted live; 'suspect-soft-404' = no link on such a host. Lists each placement with status code, control test, target, indexed status ("unknown" unless a check said otherwise), first seen, last checked and network, and warns about placements with no recorded partner.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

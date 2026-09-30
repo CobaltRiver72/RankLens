@@ -542,6 +542,15 @@ async function main() {
   assert.match(JSON.stringify(await call("connect_gsc_property", { project: P2.id, property: "sc-domain:p2-test.invalid", confirm: true }, { expectError: true })), /not connected/i);
   assert.equal((await readTables(["project"])).tables.project.find((x) => x.id === P2.id)?.gscProperty ?? null, propBefore, "nothing written");
   log("  ok: connect_gsc_property previews without confirm, and refuses while Google is not connected, writing nothing");
+
+  // Google updates: the built-in list, a window, and adding one only from Google's own page.
+  const gu = await call("list_google_updates", { start: "2026-04-01", end: "2026-04-30" });
+  assert.deepEqual(gu.updates.map((u) => u.name), ["March 2026 core update"]);
+  assert.ok((await call("list_google_updates")).total >= 18);
+  assert.match(JSON.stringify(await call("add_google_update", { name: "October 2026 core update", date: "2026-10-07", sourceUrl: "https://searchengineland.com/x" }, { expectError: true })), /Google's own page/);
+  const addGu = await call("add_google_update", { name: "October 2026 core update", date: "2026-10-07", sourceUrl: "https://status.search.google.com/incidents/test123", dryRun: true });
+  assert.equal(addGu.dryRun, true);
+  log("  ok: list_google_updates (built-in + window), add_google_update refuses a third-party source");
   const kinds = await call("list_work_kinds");
   assert.ok(!JSON.stringify(kinds).toLowerCase().includes("disavow"), "no disavow anywhere in the kinds");
   log("  ok: fleet overview ranks by attention; domain backfill dry run; no disavow in outputs");

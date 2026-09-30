@@ -397,6 +397,7 @@ const child = spawn(process.execPath, [path.resolve("server/index.mjs")], {
     PUBLIC_BASE_URL: "",
     RANKLENS_TRUSTED_PROXIES: "0",
     RANKLENS_GSC_INGEST: "0",
+    RANKLENS_PLACEMENT_MONITOR: "1", // off by default on production until signed off
     RANKLENS_ALLOW_PRIVATE_FETCH: "1",
     RANKLENS_PLACEMENT_MONITOR: "1",
     RANKLENS_PLACEMENT_CONFIRM_GAP_MS: "0",

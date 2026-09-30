@@ -6,7 +6,7 @@
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/placement_kit_db_check.ts
 import "fake-indexeddb/auto";
 import { db } from "@/lib/db";
-import { advanceKit, blankKit, check, loadCheckInput, orderBlockReason, saveAuthor, saveKit, setAuthorArchived } from "@/views/linkplan/KitData";
+import { advanceKit, blankKit, check, loadCheckInput, orderBlockReason, orderWarning, pendingImage, saveAuthor, saveKit, setAuthorArchived } from "@/views/linkplan/KitData";
 import type { LinkPlanItem } from "@/lib/linkplan/model";
 import type { PlacementCheckInput } from "@/lib/placement/checks";
 
@@ -54,12 +54,26 @@ out = await saveKit(undefined, input({ authorProfileId: "ap|p1|nobody" }), {}, c
 assert(!!out.refused?.length, "an author who is not saved: not saved");
 assert((await db.placementKit.count()) === 0, "nothing refused was stored");
 
+// A refused kit uploads nothing: a picked image is only uploaded after the hard-block check passes.
+let fetched = 0;
+const realFetch = globalThis.fetch;
+globalThis.fetch = (async (...a: Parameters<typeof fetch>) => {
+  fetched++;
+  return realFetch(...a);
+}) as typeof fetch;
+const pic = pendingImage(new File([new Uint8Array([1, 2, 3])], "x.png", { type: "image/png" }));
+out = await saveKit(undefined, input({ authorProfileId: jane.id, images: [{ ...pic, alt: "Shop Positioner crew" }] }), {}, ctx);
+assert(!!out.refused?.length && fetched === 0, "agency name in alt text: refused before any upload");
+globalThis.fetch = realFetch;
+
 // No author is a draft that can't be ordered.
 out = await saveKit(undefined, input(), {}, ctx);
 assert(!!out.kit && out.kit.status === "draft", "a kit with no author saves as a draft");
 assert(check({ ...(await ctx(out.kit!)) }).canOrder === false, "…and can't be ordered");
 assert((await orderBlockReason(item, "ordered"))?.includes("No author") === true, "the link can't move to ordered");
 assert((await orderBlockReason(item, "cancelled")) === null, "moving to cancelled is never blocked");
+assert((await orderWarning({ ...item, id: "no-kit" }, "ordered"))?.startsWith("No placement kit") === true, "a link with no kit can be ordered, with a warning");
+assert((await orderWarning(item, "ordered")) === null, "…but no warning when it has a kit");
 assert((await orderBlockReason({ ...item, status: "ordered" }, "live")) === null, "already ordered: not judged again");
 let adv = await advanceKit(out.kit!, "ready", ctx);
 assert(!!adv.refused?.length, "can't be marked ready without an author");
@@ -74,6 +88,7 @@ adv = await advanceKit(adv.kit!, "sent", ctx);
 assert(adv.kit?.status === "sent" && adv.kit.sentVersionId === "pv|sent|kit|lp1", "sent");
 const v = await db.placementVersion.get("pv|sent|kit|lp1");
 assert(v?.kind === "sent" && v.links.length === 1 && v.links[0].anchor === "window tint", "the Sent version records the link");
+assert((v as { author?: { name: string; bio: string } } | undefined)?.author?.bio === "Jane owns Acme.", "…and the author's bio as it was");
 let edit = false;
 try {
   await saveKit(adv.kit, input(), { title: "changed" }, ctx);
