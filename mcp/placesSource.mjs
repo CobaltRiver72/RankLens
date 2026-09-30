@@ -25,7 +25,7 @@ async function placesFor(query) {
 function toMap(places) {
   const map = new Map();
   for (const p of places) {
-    const entry = { name: p.name, state: p.state };
+    const entry = { name: p.name, state: p.state, population: p.population ?? undefined };
     const list = map.get(p.name_norm);
     if (list) list.push(entry);
     else map.set(p.name_norm, [entry]);

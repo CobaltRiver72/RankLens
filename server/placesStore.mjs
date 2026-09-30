@@ -24,10 +24,10 @@ export async function openPlacesStore(file) {
   } catch (e) {
     return { ok: false, reason: `could not open ${file}: ${e?.message || e}` };
   }
-  const byStateStmt = db.prepare("SELECT name, name_norm, state, lat, lon FROM place WHERE state = ? ORDER BY name_norm");
-  const allStmt = db.prepare("SELECT name, name_norm, state, lat, lon FROM place ORDER BY state, name_norm");
+  const byStateStmt = db.prepare("SELECT name, name_norm, state, lat, lon, population FROM place WHERE state = ? ORDER BY name_norm");
+  const allStmt = db.prepare("SELECT name, name_norm, state, lat, lon, population FROM place ORDER BY state, name_norm");
   const searchStmt = db.prepare(
-    "SELECT name, name_norm, state, lat, lon FROM place WHERE name_norm = ? AND state IN (SELECT value FROM json_each(?)) ORDER BY name_norm",
+    "SELECT name, name_norm, state, lat, lon, population FROM place WHERE name_norm = ? AND state IN (SELECT value FROM json_each(?)) ORDER BY name_norm",
   );
 
   return {

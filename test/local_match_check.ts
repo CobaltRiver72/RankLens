@@ -25,13 +25,17 @@ function assert(cond: boolean, msg: string): void {
 // A fixture standing in for the Census gazetteer slice fetched for a Florida
 // client (see the plan's §B2 /api/places/for-client) — deliberately including
 // the real-world collisions the spec calls out.
+// Real 2025 Census population estimates, where a test needs a match to clear
+// the population floor (round-5 rule 3) — Marine (MN/IL) deliberately has
+// none: it's real but tiny either way, and every test using it expects it to
+// stay unmatched regardless (state mismatch or ambiguity, not the floor).
 const GAZETTEER = new Map<string, GazetteerPlace[]>([
-  ["naples", [{ name: "Naples", state: "FL" }, { name: "Naples", state: "NY" }]],
-  ["mobile", [{ name: "Mobile", state: "AL" }]],
+  ["naples", [{ name: "Naples", state: "FL", population: 20114 }, { name: "Naples", state: "NY", population: 1000 }]],
+  ["mobile", [{ name: "Mobile", state: "AL", population: 185149 }]],
   ["marine", [{ name: "Marine", state: "MN" }, { name: "Marine", state: "IL" }]],
-  ["fort myers", [{ name: "Fort Myers", state: "FL" }]],
-  ["west palm beach", [{ name: "West Palm Beach", state: "FL" }]],
-  ["clearwater", [{ name: "Clearwater", state: "FL" }]],
+  ["fort myers", [{ name: "Fort Myers", state: "FL", population: 101581 }]],
+  ["west palm beach", [{ name: "West Palm Beach", state: "FL", population: 117415 }]],
+  ["clearwater", [{ name: "Clearwater", state: "FL", population: 117292 }]],
 ]);
 
 // SFSC's own curated place list (Step 1) — a subset of its real service-area
@@ -132,7 +136,7 @@ console.log("one place per query unless two are both state-qualified (real produ
 
   // Two EXPLICITLY state-qualified places in one query both count.
   const gazetteerWithEstero = new Map(GAZETTEER);
-  gazetteerWithEstero.set("estero", [{ name: "Estero", state: "FL" }]);
+  gazetteerWithEstero.set("estero", [{ name: "Estero", state: "FL", population: 38365 }]);
   const two = matchPlace("estero fl and naples fl detailing", { ...opts, curated: [], gazetteer: gazetteerWithEstero });
   assert(two.length === 2, `expected 2 explicitly state-qualified places, got ${two.length}: ${JSON.stringify(two)}`);
   assert(two.some((p) => p.name === "Estero") && two.some((p) => p.name === "Naples"), `expected Estero and Naples, got ${JSON.stringify(two.map((p) => p.name))}`);
@@ -171,7 +175,7 @@ console.log("common English words that are also gazetteer place names never reso
 
 console.log("ft/st/mt abbreviations expand to Census's full spelling (real production bug: 'ft myers' matched Myers, MO instead of Fort Myers)");
 {
-  const abbrGazetteer = new Map<string, GazetteerPlace[]>([["fort myers", [{ name: "Fort Myers", state: "FL" }]]]);
+  const abbrGazetteer = new Map<string, GazetteerPlace[]>([["fort myers", [{ name: "Fort Myers", state: "FL", population: 101581 }]]]);
   const zeroSetup: MatchPlaceOptions = { ...opts, curated: [], gazetteer: abbrGazetteer, clientState: undefined };
   const m = matchPlace("boat detailing in ft myers", zeroSetup)[0];
   assert(m?.name === "Fort Myers" && m?.region === "FL", `'ft myers' -> Fort Myers, FL, got ${JSON.stringify(m)}`);
@@ -183,7 +187,7 @@ console.log("zero manual setup: no curated list, no known client state (round-5 
   // gazetteer directly (nationally unambiguous: FL only), the way the real
   // Census data actually has it, so this exercises the gazetteer path.
   const nationalGazetteer = new Map(GAZETTEER);
-  nationalGazetteer.set("estero", [{ name: "Estero", state: "FL" }]);
+  nationalGazetteer.set("estero", [{ name: "Estero", state: "FL", population: 38365 }]);
   const zeroSetup: MatchPlaceOptions = { ...opts, curated: [], gazetteer: nationalGazetteer, clientState: undefined };
   // A name that exists in exactly one state nationwide still resolves — no
   // ambiguity to have a client-state opinion about.
@@ -195,6 +199,38 @@ console.log("zero manual setup: no curated list, no known client state (round-5 
   // A name that exists in several states, with no state given and no known
   // client state, stays unmatched — under-detect, not a guess.
   assert(matchPlace("marine detailing", zeroSetup).length === 0, "'marine' (MN/IL) with zero setup still finds no place — nothing to disambiguate with");
+}
+
+console.log("population floor (round-5 rule 3): a nationwide-unique or in-state/neighbor-state match still needs real size, real production false positives on real query data");
+{
+  // Hull, GA (pop. 248) — real real gazetteer entry, no state qualifier, no
+  // clientState: nationwide-unique but tiny, must not resolve.
+  const tinyNationwide = new Map<string, GazetteerPlace[]>([["hull", [{ name: "Hull", state: "GA", population: 248 }]]]);
+  const zeroSetup: MatchPlaceOptions = { ...opts, curated: [], gazetteer: tinyNationwide, clientState: undefined };
+  assert(matchPlace("hull cleaning near me", zeroSetup).length === 0, "tiny nationwide-unique 'Hull, GA' (pop. 248) does not resolve");
+
+  // A real, ~38k city with no state qualifier and no clientState still resolves.
+  const realNationwide = new Map<string, GazetteerPlace[]>([["estero", [{ name: "Estero", state: "FL", population: 38365 }]]]);
+  const estero = matchPlace("estero ceramic coating", { ...opts, curated: [], gazetteer: realNationwide, clientState: undefined })[0];
+  assert(estero?.name === "Estero", `a real ~38k city with no state still resolves nationwide-unique, got ${JSON.stringify(estero)}`);
+
+  // Clay, AL (pop. 10,198 — just over the floor) reaches Alabama, FL's
+  // neighbor, via the bare word "clay" — the floor alone lets it through, so
+  // it needs the commonWords guard too (see commonWords.ts's own note).
+  const clayGazetteer = new Map<string, GazetteerPlace[]>([["clay", [{ name: "Clay", state: "AL", population: 10198 }]]]);
+  assert(matchPlace("clay bar detailing", { ...opts, curated: [], gazetteer: clayGazetteer }).length === 0, "'clay' (a common word, and barely over the floor) still never resolves on its own");
+
+  // A CDP (no annual population estimate at all — population undefined) is
+  // treated as failing the floor, not passing it.
+  const cdpNoPop = new Map<string, GazetteerPlace[]>([["day", [{ name: "Day", state: "FL" }]]]);
+  assert(matchPlace("same day window tinting near me", { ...opts, curated: [], gazetteer: cdpNoPop, clientState: undefined }).length === 0, "a place with no population estimate (a CDP) fails the floor by default");
+
+  // The floor never applies to curated or explicit-state matches.
+  const curatedTiny: CuratedPlace[] = [{ name: "Hull", region: "GA" }];
+  const curatedHull = matchPlace("hull cleaning", { ...opts, curated: curatedTiny, gazetteer: tinyNationwide })[0];
+  assert(curatedHull?.name === "Hull", `a curated place always wins regardless of population, got ${JSON.stringify(curatedHull)}`);
+  const explicitHull = matchPlace("hull ga cleaning", { ...opts, curated: [], gazetteer: tinyNationwide })[0];
+  assert(explicitHull?.name === "Hull" && explicitHull?.region === "GA", `an explicit state always wins regardless of population, got ${JSON.stringify(explicitHull)}`);
 }
 
 if (failures) {

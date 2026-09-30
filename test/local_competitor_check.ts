@@ -64,7 +64,7 @@ console.log("PPF synonyms roll into one service cell (acceptance criterion 3)");
 {
   const services = [{ name: "PPF", synonyms: ["ppf", "clear bra", "paint protection film", "paint protection"] }];
   const curated = [{ name: "Naples", region: "FL" }];
-  const gazetteer = new Map<string, GazetteerPlace[]>([["naples", [{ name: "Naples", state: "FL" }]]]);
+  const gazetteer = new Map<string, GazetteerPlace[]>([["naples", [{ name: "Naples", state: "FL", population: 20114 }]]]);
   const opts = {
     curatedPlaces: curated,
     gazetteer,
@@ -84,7 +84,7 @@ console.log("modifiers are recognized as metadata, and never mistaken for a serv
 {
   const services = [{ name: "Detailing", synonyms: ["detailing", "detail"] }];
   const curated = [{ name: "Naples", region: "FL" }];
-  const gazetteer = new Map<string, GazetteerPlace[]>([["naples", [{ name: "Naples", state: "FL" }]]]);
+  const gazetteer = new Map<string, GazetteerPlace[]>([["naples", [{ name: "Naples", state: "FL", population: 20114 }]]]);
   const e = enrichLocal("mobile detailing naples fl", {
     curatedPlaces: curated,
     gazetteer,

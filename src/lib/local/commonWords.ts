@@ -24,10 +24,17 @@
 // risking new collateral damage the report never asked for. The curated
 // place list (rule c, unconditional) is the escape hatch for any real city
 // this guard is too strict for.
+//
+// A second real-data pass (after adding the population floor, rule 3) found
+// one more: "clay bar detailing"/"clay bar" losing impressions to Clay, AL —
+// a real town, but at 10,198 people it clears the 10,000 floor by so little
+// that it isn't worth raising the floor over. Everything else that pass found
+// (Hull, GA at 248; Manor and Day, both unincorporated CDPs with no Census
+// population estimate at all) is already excluded by the floor itself.
 // ---------------------------------------------------------------------------
 
 export const COMMON_PLACE_WORDS: Set<string> = new Set([
   "protection", "marine", "how", "jet", "standard", "range", "drain", "between",
   "marks", "commercial", "sun", "house", "springs", "will", "winter", "spray",
-  "dash", "shade", "island", "armour",
+  "dash", "shade", "island", "armour", "clay",
 ]);
