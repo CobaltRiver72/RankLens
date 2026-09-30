@@ -540,9 +540,15 @@ const server = http.createServer(async (req, res) => {
 server.requestTimeout = 5 * 60 * 1000;
 server.headersTimeout = 60 * 1000;
 
-/** Weekly re-check of every live paid link and PR placement; off with RANKLENS_PLACEMENT_MONITOR=0. */
+/**
+ * Weekly re-check of every live paid link and PR placement. OFF unless
+ * RANKLENS_PLACEMENT_MONITOR=1 (2026-09-30): the review of Session D found it
+ * could re-fetch failing pages hourly, mark a link lost on one miss, and be
+ * stalled by hostile HTML on this production server. It stays off until those
+ * are fixed and the main session signs it off.
+ */
 async function startPlacementMonitor() {
-  if (process.env.RANKLENS_PLACEMENT_MONITOR === "0") return console.log("[ranklens] placement  re-check off (RANKLENS_PLACEMENT_MONITOR=0)");
+  if (process.env.RANKLENS_PLACEMENT_MONITOR !== "1") return console.log("[ranklens] placement  re-check off (not yet signed off; RANKLENS_PLACEMENT_MONITOR=1 turns it on)");
   try {
     const M = await import("./placementMonitor.mjs");
     const monitor = M.createPlacementMonitor({
