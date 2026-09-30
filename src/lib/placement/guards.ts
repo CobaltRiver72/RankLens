@@ -25,7 +25,7 @@ export const DISAVOW_RE = /disavow/i;
 export interface GuardViolation {
   table: "placementKit" | "prRelease" | "authorProfile" | "linkPlanItem";
   id: string;
-  code: "agency-name" | "disavow" | "author-not-saved" | "author-required" | "pr-locked";
+  code: "agency-name" | "disavow" | "author-not-saved" | "author-required" | "byline-mismatch" | "pr-locked";
   message: string;
   /** Where it was found, when it is a text rule. */
   field?: string;
@@ -73,8 +73,42 @@ function profileTexts(p: Partial<AuthorProfile>): [string, string][] {
   return out;
 }
 
+const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", shy: "", zwj: "", zwnj: "", ensp: " ", emsp: " ", thinsp: " ", hyphen: "-", dash: "-", ndash: "-", mdash: "-", period: ".", lowbar: "_", sol: "/", colon: ":" };
+
+/**
+ * The text as a reader (or a crawler) would see it, so markup can't hide a
+ * banned word: tags out ("Shop<b></b>Positioner"), entities decoded
+ * ("shop&shy;positioner", "dis&#97;vow"), percent-escapes decoded
+ * ("shop%70ositioner.com"), invisible characters (soft hyphen, zero-width,
+ * BOM, word joiner) removed. Decoded twice, for double-encoding.
+ */
+export function readable(text: string): string {
+  let t = text;
+  for (let pass = 0; pass < 2; pass++) {
+    t = t
+      // A tag goes, but its attribute values (href, src, alt, title) stay as text.
+      .replace(/<[^>]*>/g, (tag) => {
+        const vals = [...tag.matchAll(/=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? "");
+        return vals.length ? ` ${vals.join(" ")} ` : "";
+      })
+      .replace(/&#x([0-9a-f]{1,6});?/gi, (_, h) => safeChar(parseInt(h, 16)))
+      .replace(/&#(\d{1,7});?/g, (_, d) => safeChar(parseInt(d, 10)))
+      .replace(/&([a-z]+);?/gi, (m, n) => NAMED[n.toLowerCase()] ?? m)
+      .replace(/%([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  }
+  return t.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "");
+}
+function safeChar(cp: number): string {
+  return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+}
+
 function textRules(table: GuardViolation["table"], id: string, texts: [string, string][]): GuardViolation[] {
   const out: GuardViolation[] = [];
+  // Raw and as read: either one containing the word is enough.
+  texts = texts.flatMap(([f, t]) => {
+    const r = readable(t);
+    return r === t ? [[f, t] as [string, string]] : [[f, t] as [string, string], [f, r] as [string, string]];
+  });
   const agency = texts.find(([, t]) => AGENCY_RE.test(t));
   if (agency) out.push({ table, id, code: "agency-name", field: agency[0], message: `The agency's name can never appear in a placement (found in ${agency[0]}). Remove it.` });
   const disavow = texts.find(([, t]) => DISAVOW_RE.test(t));
@@ -90,9 +124,30 @@ export function kitViolations(kit: Partial<PlacementKit>, profiles: readonly Par
     const p = profiles.find((x) => x.id === kit.authorProfileId);
     if (!p || p.projectId !== kit.projectId || p.archived) {
       out.push({ table: "placementKit", id, code: "author-not-saved", message: "The author must be one of this client's saved author profiles." });
+    } else if (kit.byline && p.name && !bylineMatches(kit.byline, p.name)) {
+      out.push({ table: "placementKit", id, code: "byline-mismatch", field: "byline", message: `The byline "${kit.byline}" is not ${p.name}. A byline must be the saved author (optionally ", Role"), or left empty to use the profile's name.` });
     }
+  } else if (kit.byline) {
+    out.push({ table: "placementKit", id, code: "author-not-saved", field: "byline", message: "A byline needs a saved author profile behind it: pick the client's author." });
   }
   return out;
+}
+
+const normName = (s: string) => readable(s).toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N},&+\s]/gu, " ").replace(/\s+/g, " ").trim();
+
+/**
+ * Whether a printed byline names the saved author — and only them: the name
+ * exactly, optionally "By …" before it and ", Role" after it. "Jane Doe and
+ * John Roe", "Jane Doe & team", "Jane Doe with …" are not Jane Doe.
+ */
+export function bylineMatches(byline: string, profileName: string): boolean {
+  const b = normName(byline).replace(/^(by|written by|words by|author)\s+/, "");
+  const n = normName(profileName);
+  if (!b || !n) return false;
+  if (b === n) return true;
+  if (!b.startsWith(`${n},`)) return false;
+  const role = b.slice(n.length + 1).trim();
+  return !!role && !/\b(and|with|plus)\b|[&+]/.test(role);
 }
 
 export function prViolations(r: Partial<PrRelease>): GuardViolation[] {
