@@ -781,13 +781,13 @@ A check that lacks its data goes in `notChecked` with the reason; it never reads
 | Check | Level | What it does |
 |---|---|---|
 | `agency-name` | **block** | `shop positioner` in any case, spacing or dots, in the copy, byline, title, link text or URL, alt text, caption or source. Uses `guards.ts`, so it is the server's rule. |
-| `author` | **block** | No author; not one of the client's saved, non-archived profiles; or a byline that isn't that person ("By Jane Doe" and "Jane Doe, Owner" pass). |
+| `author` | **block** | No author; not one of the client's saved, non-archived profiles; or a byline that isn't that person (`bylineMatches` in `guards.ts`: "Name", "By Name", "Name, Role" only; never "and", "&", "with"). The server's rule, imported, not copied. |
 | `disavow` | **block** | The word anywhere in what goes out. |
-| `anchor-mix` | warning | Exact-match: from **5+ referring domains**, warns when `(exact + planned exact + 1) / (domains + planned + 1)` is **over 20%**; below 5, warns when this would be **more than 1 exact-match link per page per month**. The message and `detail` carry the numbers. Also warns when the kit's anchor isn't the planned anchor. |
+| `anchor-mix` | warning | Exact-match: from **5+ referring domains**, warns when `(exact + planned new-domain exact + this one) / (domains + planned new domains + this one)` is **over 20%**; below 5, warns when this would be **more than 1 exact-match link per page per month** (the plan's, plus backlinks first seen that month outside the plan). A planned link only adds a domain if its vendor isn't linking already. The message and `detail` carry the numbers. Also warns when the kit's anchor isn't the planned anchor (and then is not listed as passed). |
 | `target-page` | warning | Target is https, has no utm/gclid parameters, is on the client's own site, is the page the plan says, is one of the known site pages, and the copy really links to it with that anchor. |
 | `business-facts` | warning | NAP against `Project.business` and `owner`: phone numbers, street address, postcode, and the business name spelled as on record. |
-| `fact-statement` | warning | "Founded in / since / N years in business" against `foundingDate`; superlatives that need evidence ("best", "#1", "award-winning"…); and at least one sentence naming the business with a city or service. |
-| `footprint` | warning | Jaccard of 5-word shingles ≥ **0.8** against every other kit and PR release in the vault; says whether it is another client's, another of this client's, or the same vendor's. |
+| `fact-statement` | warning | "Founded/established/opened in YYYY", "N years in business", "serving … for N years" against `foundingDate` (not a bare "since" or anyone's "years of experience"); superlatives that need evidence ("best", "#1", "award-winning"; not "only"); and at least one sentence with the business's name, what it does AND where. |
+| `footprint` | warning | Jaccard of 5-word shingles ≥ **0.8** against every other kit and PR release in the vault (says whose); and **3+ of one client's placements in a month on one vendor network**. |
 
 `storageBlocks()` is the subset the server refuses to *store* (agency name, disavow, unsaved author). The app and
 the MCP refuse those before writing; "no author yet" and "byline isn't the author" only stop the order.
@@ -893,6 +893,35 @@ Built on Session A's tables, file store and server guard.
 4. **Session D:** `add_syndication_urls` calls `checkPlacement` from `mcp/tools/marketplace.mjs`, through `makeCheckLink` in `server/syndication.mjs`. It keeps working when D moves it, because that file re-exports it. `makeCheckLink` reads the page the check fetched, without a second request, for the template fingerprint. A weekly server re-check of PR placements can call `checkSyndicationBatch` and `rowFromCheck` directly: they set `lostAt` the first time a link that was there is gone.
 5. **Node and `.ts`** (my earlier question): settled. The server already imports `guards.ts` (`server/vaultGuards.mjs`) and boots live, so `server/syndication.mjs` importing `.ts` is fine.
 6. **A server route to check from the app** isn't built. The app records placements unchecked, and Claude checks them. A route would need `server/index.mjs` (not mine) and the `assertPublicUrl` guard is already in `server/syndication.mjs` for it.
+
+### Review fixes (main session's review, 2026-09-30)
+
+- **B1.** When HTML is given, `copyText` is always read from it (`copyBoth`, `patchKit`); `kitCopy()` does the same for rows
+  written elsewhere. A separately supplied text is ignored, so NAP, facts and footprint judge what the vendor receives.
+- **S1.** The duplicate `bylineMatches` is gone; `checks.ts` uses the server's `kitViolations`, and `byline-mismatch` (and
+  "byline with no author") map to the `author` check. `storageBlocks()` now includes `byline-mismatch`.
+- **S3.** A link with no kit can be ordered; the Link Plan shows the amber warning "No placement kit: no author, copy or checks on
+  record." (`orderWarning`, `LinkPlan.tsx`). Not done in the MCP: `update_link_plan_item` is `marketplace.mjs`, not mine. **For the
+  main session:** add the same one-line warning to its result when a link with no kit moves to ordered or later.
+- **S4.** Vendor-network rule in `footprint`: warns at 3+ of one client's placements in the same month on one network.
+  **There is no seller, marketplace or networkGroup field on `linkPlanItem` or `linkVendor`**, so the network key is
+  `networkOf()`: a Link Marketplace vendor tag `network:<name>`, `seller:<name>` or `marketplace:<name>`; else a syndication's
+  `networkGroup`; else the vendor's own domain. Tag the vendors that share a seller to make it bite. A real field would be better:
+  ask the main session if you want one on `linkVendor` (owned by Session A).
+- **S5.** The statement needs name + what it does + where in one sentence ("Acme Auto is in Austin" warns); `kit.link.sentence`
+  is tested too. False positives fixed: "only" is not a claim; a bare "since 2020"; "10 years of experience" (a person's, not the business's).
+- **S6.** `brandTerms` are out of the name-spelling check (they still help find the statement sentence).
+- **S7.** Addresses compare after normalising directions (N/North…), street types (St/Street…) and dropping suite/unit; postcodes
+  are found after a state, "zip", a comma, or one of the client's cities (not after any capitalised word).
+- **S8.** `upsert_author_profile` requires `profileEvidence` to create a profile, and its description tells Claude to save only a
+  person the user has confirmed is real.
+- **Minor.** The anchor rule's per-month count includes exact backlinks first seen that month that the plan doesn't hold, and
+  planned links only count as new domains when their vendor isn't linking (distinct, so two from one vendor are one). A drift
+  warning isn't also "passed". `KitPanel` keeps a kit's own anchor type (there is a selector now). Images are uploaded only after
+  the hard-block check passes, in the MCP (placeholders first) and the app (a picked image is held in memory until Save). The Sent
+  version keeps the author's name and bio, the byline and the images (as extra fields on the row: `SentVersion` in `kit.ts`;
+  `PlacementVersion` in `types.ts` doesn't declare them, **main session: add them there if you want them typed**). The image licence
+  has its own copy button and field.
 
 ## 24. Round 7, Session D: verification and monitoring (2026-09-30)
 

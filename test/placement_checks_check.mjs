@@ -1,8 +1,9 @@
 // Round 7 Session B: the pre-order checks and the kit builders (pure).
 // Run: node test/placement_checks_check.mjs
 import assert from "node:assert/strict";
-import { SIMILAR_AT, bylineMatches, htmlToText, jaccard, runPlacementChecks, shingles, similarity } from "../src/lib/placement/checks.ts";
-import { authorBlock, authorProfileId, buildAuthorProfile, buildKit, checkKit, copyFields, kitId, locateLink, patchKit, planPressure, readiness } from "../src/lib/placement/kit.ts";
+import { SIMILAR_AT, htmlToText, jaccard, networkOf, normStreet, runPlacementChecks, shingles, similarity, storageBlocks } from "../src/lib/placement/checks.ts";
+import { bylineMatches } from "../src/lib/placement/guards.ts";
+import { authorBlock, authorProfileId, buildAuthorProfile, buildKit, checkKit, copyFields, kitId, locateLink, patchKit, planPressure, readiness, sentVersionFor } from "../src/lib/placement/kit.ts";
 
 const T = 1_700_000_000_000;
 const PROJECT = "p1";
@@ -41,7 +42,7 @@ assert.ok(bylineMatches("By Jane Doe", "Jane Doe") && bylineMatches("Jane Doe, O
   assert.equal(k.link.paragraph, 2);
   assert.match(k.link.sentence, /For a quote on window tint/);
   assert.equal(k.status, "draft");
-  const r = run(k, { anchors: { referringDomains: 40, exactDomains: 2, plannedTotal: 0, plannedExact: 0, exactThisMonth: 0 }, others: [], knownPages: ["/window-tint/"] });
+  const r = run(k, { anchors: { referringDomains: 40, exactDomains: 2, plannedNewDomains: 0, plannedNewExact: 0, exactThisMonth: 0 }, others: [], knownPages: ["/window-tint/"] });
   assert.deepEqual(r.blocks, []);
   assert.deepEqual(r.warnings, [], JSON.stringify(r.warnings));
   assert.equal(r.canOrder, true);
@@ -86,7 +87,7 @@ assert.equal(run(mk({ byline: "By Jane Doe" })).canOrder, true);
   const exact = mk({ anchorType: "exact" });
   const planExact = { ...plan, anchorType: "exact" };
   // 5+ referring domains: share rule. 10 domains, 2 exact -> (2+1)/(10+1) = 27% > 20%.
-  let r = run(exact, { planItem: planExact, anchors: { referringDomains: 10, exactDomains: 2, plannedTotal: 0, plannedExact: 0, exactThisMonth: 0 } });
+  let r = run(exact, { planItem: planExact, anchors: { referringDomains: 10, exactDomains: 2, plannedNewDomains: 0, plannedNewExact: 0, exactThisMonth: 0 } });
   let w = r.warnings.find((f) => f.check === "anchor-mix");
   assert.ok(w, "over 20% warns");
   assert.equal(w.detail.rule, "share");
@@ -96,26 +97,26 @@ assert.equal(run(mk({ byline: "By Jane Doe" })).canOrder, true);
   assert.match(w.message, /27\.3%/);
   assert.equal(r.canOrder, true, "a warning never blocks");
   // Exactly 20% does not pass it: 19 domains, 3 exact -> 4/20 = 20%.
-  r = run(exact, { planItem: planExact, anchors: { referringDomains: 19, exactDomains: 3, plannedTotal: 0, plannedExact: 0, exactThisMonth: 0 } });
+  r = run(exact, { planItem: planExact, anchors: { referringDomains: 19, exactDomains: 3, plannedNewDomains: 0, plannedNewExact: 0, exactThisMonth: 0 } });
   assert.ok(!r.warnings.some((f) => f.check === "anchor-mix"));
   // Planned links count on both sides.
-  r = run(exact, { planItem: planExact, anchors: { referringDomains: 19, exactDomains: 3, plannedTotal: 1, plannedExact: 1, exactThisMonth: 0 } });
+  r = run(exact, { planItem: planExact, anchors: { referringDomains: 19, exactDomains: 3, plannedNewDomains: 1, plannedNewExact: 1, exactThisMonth: 0 } });
   assert.ok(r.warnings.some((f) => f.check === "anchor-mix"), "5/21 > 20%");
   // Under 5 referring domains: per month.
-  r = run(exact, { planItem: planExact, anchors: { referringDomains: 4, exactDomains: 0, plannedTotal: 0, plannedExact: 0, exactThisMonth: 0 } });
+  r = run(exact, { planItem: planExact, anchors: { referringDomains: 4, exactDomains: 0, plannedNewDomains: 0, plannedNewExact: 0, exactThisMonth: 0 } });
   assert.ok(!r.warnings.some((f) => f.check === "anchor-mix"), "first exact of the month is fine");
-  r = run(exact, { planItem: planExact, anchors: { referringDomains: 4, exactDomains: 0, plannedTotal: 1, plannedExact: 1, exactThisMonth: 1 } });
+  r = run(exact, { planItem: planExact, anchors: { referringDomains: 4, exactDomains: 0, plannedNewDomains: 1, plannedNewExact: 1, exactThisMonth: 1 } });
   w = r.warnings.find((f) => f.check === "anchor-mix");
   assert.ok(w && w.detail.rule === "per-month" && w.detail.exactThisMonth === 2, "a second exact in the month warns");
   // The 5-domain boundary uses the share rule.
-  r = run(exact, { planItem: planExact, anchors: { referringDomains: 5, exactDomains: 0, plannedTotal: 0, plannedExact: 0, exactThisMonth: 3 } });
+  r = run(exact, { planItem: planExact, anchors: { referringDomains: 5, exactDomains: 0, plannedNewDomains: 0, plannedNewExact: 0, exactThisMonth: 3 } });
   assert.ok(!r.warnings.some((f) => f.check === "anchor-mix"), "1/6 = 16.7% passes at 5 domains; per-month no longer applies");
   // Not exact: never warns. Missing counts: says so, never "passed".
-  assert.ok(!run(mk(), { anchors: { referringDomains: 4, exactDomains: 4, plannedTotal: 0, plannedExact: 0, exactThisMonth: 9 } }).warnings.some((f) => f.check === "anchor-mix"));
+  assert.ok(!run(mk(), { anchors: { referringDomains: 4, exactDomains: 4, plannedNewDomains: 0, plannedNewExact: 0, exactThisMonth: 9 } }).warnings.some((f) => f.check === "anchor-mix"));
   r = run(exact, { planItem: planExact });
   assert.ok(r.notChecked.some((n) => n.check === "anchor-mix") && !r.passed.includes("anchor-mix"));
   // A kit anchor that drifted from the plan.
-  r = run(mk({ anchorText: "tint", copyHtml: html.replace(">window tint<", ">tint<") }), { anchors: { referringDomains: 40, exactDomains: 0, plannedTotal: 0, plannedExact: 0, exactThisMonth: 0 } });
+  r = run(mk({ anchorText: "tint", copyHtml: html.replace(">window tint<", ">tint<") }), { anchors: { referringDomains: 40, exactDomains: 0, plannedNewDomains: 0, plannedNewExact: 0, exactThisMonth: 0 } });
   assert.ok(r.warnings.some((f) => f.check === "anchor-mix" && /planned anchor/.test(f.message)));
 }
 
@@ -142,6 +143,19 @@ assert.equal(run(mk({ byline: "By Jane Doe" })).canOrder, true);
   assert.deepEqual(ws(`<p>Acme Tint ${link} Naples at 12 Main Street.</p>`), []);
   assert.ok(ws(`<p>Acme Tint ${link} Naples, FL 33999.</p>`).some((m) => /postcode/.test(m)));
   assert.ok(ws(`<p>ACME TINT ${link} Naples.</p>`).some((m) => /spelled/.test(m)));
+  // brandTerms are lower-case keyword matchers, not spellings: they never make a spelling warning.
+  assert.deepEqual(runPlacementChecks({ kit: mk({ copyHtml: `<p>Acme Tint is a ${link} shop in Naples.</p>` }), profiles: [profile], client: { ...client, name: undefined, brandTerms: ["acme tint"], business: { ...client.business, legalName: undefined } } }).warnings.filter((f) => f.check === "business-facts"), []);
+  // Directions, street types and suites are the same address; a different number or street is not.
+  assert.equal(normStreet("12 N. Main St., Suite 4"), normStreet("12 North Main Street"));
+  assert.deepEqual(ws(`<p>Acme Tint ${link} Naples at 12 Main St, Suite 200.</p>`), []);
+  assert.deepEqual(ws(`<p>Acme Tint ${link} Naples at 12 Main St.</p>`), []);
+  assert.ok(ws(`<p>Acme Tint ${link} Naples at 14 Main Street.</p>`).some((m) => /address/.test(m)));
+  const north = (copy) => runPlacementChecks({ kit: mk({ copyHtml: copy }), profiles: [profile], client: { ...client, business: { ...client.business, streetAddress: "12 North Main Street" } } }).warnings.filter((f) => f.check === "business-facts");
+  assert.deepEqual(north(`<p>Acme Tint ${link} Naples at 12 N Main St.</p>`), []);
+  // A postcode is found with or without a state in front of it.
+  assert.ok(ws(`<p>Acme Tint ${link} Naples 33999.</p>`).some((m) => /postcode/.test(m)));
+  assert.ok(ws(`<p>Acme Tint ${link} Naples, zip 33999.</p>`).some((m) => /postcode/.test(m)));
+  assert.deepEqual(ws(`<p>Acme Tint ${link} Naples 34102. Over 10000 cars tinted.</p>`), []);
   const none = runPlacementChecks({ kit: mk(), profiles: [profile], client: { domain: "acmetint.com" } });
   assert.ok(none.notChecked.some((n) => n.check === "business-facts"), "no facts on file is stated, not passed");
 }
@@ -153,10 +167,19 @@ assert.equal(run(mk({ byline: "By Jane Doe" })).canOrder, true);
   assert.deepEqual(ws(`<p>Acme Tint is a ${link} shop in Naples, founded in 2010.</p>`), []);
   assert.ok(ws(`<p>Acme Tint is a ${link} shop in Naples, founded in 2005.</p>`).some((m) => /2005/.test(m) && /2010/.test(m)));
   assert.ok(ws(`<p>Acme Tint is a ${link} shop in Naples with 30 years in business.</p>`).some((m) => /30 years/.test(m)));
-  assert.deepEqual(ws(`<p>Acme Tint is a ${link} shop in Naples with 16 years of experience.</p>`), []);
-  assert.ok(ws(`<p>Acme Tint is a ${link} shop in Naples since 2010.</p>`, { ...client, business: { ...client.business, foundingDate: undefined } }).some((m) => /no founding date/.test(m)));
+  assert.deepEqual(ws(`<p>Acme Tint is a ${link} shop in Naples with 16 years in business.</p>`), []);
+  assert.ok(ws(`<p>Acme Tint is a ${link} shop in Naples, serving drivers for 30 years.</p>`).some((m) => /30 years/.test(m)));
+  assert.ok(ws(`<p>Acme Tint is a ${link} shop in Naples, established in 2010.</p>`, { ...client, business: { ...client.business, foundingDate: undefined } }).some((m) => /no founding date/.test(m)));
+  // Not claims about the business: a bare "since", "only", or a person's experience.
+  assert.deepEqual(ws(`<p>Acme Tint is a ${link} shop in Naples. Prices rose since 2020. The job only takes an hour. Jane has 10 years of experience.</p>`), []);
   assert.ok(ws(`<p>Acme Tint is the best ${link} shop in Naples.</p>`).some((m) => /best/.test(m)));
+  // With no service terms or city on record, it says what it could not check.
+  assert.ok(runPlacementChecks({ kit: mk(), profiles: [profile], client: { ...client, serviceTerms: [], cities: [], business: { ...client.business, addressLocality: undefined } } }).notChecked.some((n) => n.check === "fact-statement"));
   assert.ok(ws(`<p>Tinting matters. ${link} helps. Acme Tint exists. Naples is warm.</p>`).some((m) => /who the business is/.test(m)));
+  // The statement needs its name, what it does AND where, together.
+  assert.ok(ws(`<p>Acme Tint is in Naples. Come by the ${link} page.</p>`).some((m) => /who the business is/.test(m)), "name + city, but no service");
+  assert.ok(ws(`<p>Acme Tint does window tint. Naples is a city. See ${link}.</p>`).some((m) => /who the business is/.test(m)), "name + service, but no place");
+  assert.deepEqual(ws(`<p>Acme Tint does window tint in Naples. See ${link}.</p>`), []);
 }
 
 // ---- acceptance 3: reusing an article is flagged ----
@@ -211,17 +234,80 @@ assert.equal(run(mk({ byline: "By Jane Doe" })).canOrder, true);
   assert.equal(readiness(blocked, run(blocked)).ok, false);
   // A blocked kit can't keep "ready".
   assert.equal(checkKit({ ...blocked, status: "ready" }, { profiles: [profile] }, T).kit.status, "draft");
-  // Plan pressure.
+  // Plan pressure: a planned link adds a domain only if its vendor isn't linking yet; two from one vendor are one domain.
+  const row = (id, over) => ({ id, projectId: PROJECT, month: "2026-10", targetPage: "https://acmetint.com/window-tint/", anchorType: "exact", status: "planned", ...over });
   const items = [
-    { id: "lp1", projectId: PROJECT, month: "2026-10", targetPage: "https://acmetint.com/window-tint/", anchorType: "exact", status: "planned" },
-    { id: "lp2", projectId: PROJECT, month: "2026-10", targetPage: "https://www.acmetint.com/window-tint", anchorType: "exact", status: "ordered" },
-    { id: "lp3", projectId: PROJECT, month: "2026-09", targetPage: "https://acmetint.com/window-tint/", anchorType: "exact", status: "live", liveUrl: "https://blog.example/a" },
-    { id: "lp4", projectId: PROJECT, month: "2026-10", targetPage: "https://acmetint.com/window-tint/", anchorType: "exact", status: "cancelled" },
-    { id: "lp5", projectId: "p2", month: "2026-10", targetPage: "https://acmetint.com/window-tint/", anchorType: "exact", status: "planned" },
-    { id: "lp6", projectId: PROJECT, month: "2026-10", targetPage: "https://acmetint.com/ppf/", anchorType: "exact", status: "planned" },
+    row("lp1", { vendorDomain: "a.example" }),
+    row("lp2", { vendorDomain: "b.example", status: "ordered", targetPage: "https://www.acmetint.com/window-tint" }),
+    row("lp3", { vendorDomain: "b.example", month: "2026-09", status: "live", liveUrl: "https://b.example/post" }),
+    row("lp4", { vendorDomain: "c.example", status: "cancelled" }),
+    row("lp5", { vendorDomain: "d.example", projectId: "p2" }),
+    row("lp6", { vendorDomain: "e.example", targetPage: "https://acmetint.com/ppf/" }),
+    row("lp7", { vendorDomain: "f.example", anchorType: "partial" }),
   ];
-  assert.deepEqual(planPressure(items, items[0], new Set()), { plannedTotal: 2, plannedExact: 2, exactThisMonth: 1 });
-  assert.deepEqual(planPressure(items, items[0], new Set(["blog.example/a"])), { plannedTotal: 1, plannedExact: 1, exactThisMonth: 1 }, "a link already in the backlinks is not counted twice");
+  let pr = planPressure(items, items[0]);
+  assert.deepEqual(pr, { plannedNewDomains: 2, plannedNewExact: 1, exactThisMonth: 1, thisDomain: "new" }, "b.example twice is one domain; f.example is planned but not exact");
+  pr = planPressure(items, items[0], { referring: new Set(["b.example"]), referringExact: new Set() });
+  assert.deepEqual([pr.plannedNewDomains, pr.plannedNewExact], [1, 0], "a vendor already linking adds no domain");
+  const live = [row("lp1", { vendorDomain: "a.example" }), row("lp3", { vendorDomain: "b.example", status: "live", liveUrl: "https://b.example/post" })];
+  assert.equal(planPressure(live, live[0]).plannedNewDomains, 1);
+  assert.equal(planPressure(live, live[0], { imported: new Set(["b.example/post"]) }).plannedNewDomains, 0, "a link already in the backlinks is not counted again");
+  assert.equal(planPressure(items, { ...items[0], vendorDomain: "g.example" }, { referring: new Set(["g.example"]) }).thisDomain, "existing");
+  assert.equal(planPressure(items, { ...items[0], vendorDomain: "g.example" }, { referring: new Set(["g.example"]), referringExact: new Set(["g.example"]) }).thisDomain, "existing-exact");
+  // Exact backlinks first seen this month that the plan doesn't hold count toward the month; ones the plan holds don't count twice.
+  assert.equal(planPressure(items, items[0], { exactFirstSeenThisMonth: new Set(["x.example/a", "y.example/b"]) }).exactThisMonth, 3);
+  const withLive = [...items, row("lp8", { vendorDomain: "x.example", liveUrl: "https://x.example/a" })];
+  assert.equal(planPressure(withLive, items[0], { exactFirstSeenThisMonth: new Set(["x.example/a"]) }).exactThisMonth, 2, "lp8 and the backlink are one link");
+  // The anchor rule with those numbers: a vendor already linking adds no domain.
+  {
+    const exactKit = mk({ anchorType: "exact" });
+    const p2 = { ...plan, anchorType: "exact" };
+    const base = { referringDomains: 10, exactDomains: 2, plannedNewDomains: 0, plannedNewExact: 0, exactThisMonth: 0 };
+    assert.ok(run(exactKit, { planItem: p2, anchors: { ...base, thisDomain: "new" } }).warnings.some((f) => f.check === "anchor-mix"), "3/11 = 27%");
+    const existing = run(exactKit, { planItem: p2, anchors: { ...base, exactDomains: 1, thisDomain: "existing" } });
+    assert.ok(!existing.warnings.some((f) => f.check === "anchor-mix"), "2/10 = 20% passes: the vendor was already a domain");
+    assert.ok(!run(exactKit, { planItem: p2, anchors: { ...base, thisDomain: "existing-exact" } }).warnings.some((f) => f.check === "anchor-mix"), "no change when that domain is already exact (2/10)");
+    // A drift warning is not also listed as passed.
+    const drift = run(mk({ anchorText: "tint", copyHtml: html.replace(">window tint<", ">tint<") }), { anchors: { ...base } });
+    assert.ok(drift.warnings.some((f) => f.check === "anchor-mix") && !drift.passed.includes("anchor-mix"));
+  }
+}
+
+// ---- vendor networks: 3+ a month on one network ----
+{
+  assert.equal(networkOf({ vendorDomain: "www.Blog.example" }), "blog.example");
+  assert.equal(networkOf({ vendorDomain: "blog.example", tags: ["PPF", "Seller:Acme Media"] }), "seller:acme media");
+  assert.equal(networkOf({ vendorDomain: "blog.example", networkGroup: "Wave 1" }), "network:wave 1");
+  assert.equal(networkOf({}), undefined);
+  const peer = (id, over = {}) => ({ id, projectId: PROJECT, month: "2026-10", network: "seller:acme media", ...over });
+  const net = { ...plan, network: "seller:acme media" };
+  const warns = (peers) => run(mk(), { planItem: net, peers, others: [] }).warnings.filter((f) => f.check === "footprint");
+  assert.equal(warns([peer("x1")]).length, 0, "two on a network is fine");
+  const w = warns([peer("x1"), peer("x2")]);
+  assert.equal(w.length, 1, "this one and two others: three");
+  assert.equal(w[0].detail.count, 3);
+  assert.equal(warns([peer("x1"), peer("x2", { month: "2026-11" }), peer("x3", { projectId: "p2" }), peer("x4", { network: "other.example" })]).length, 0, "another month, client or network doesn't count");
+  assert.equal(warns([peer("lp1"), peer("x1")]).length, 0, "the item is not its own peer");
+}
+
+// ---- B1: the checks judge the HTML that goes out ----
+{
+  const k = { ...mk(), copyText: "Harmless text that is not what is in the HTML." };
+  assert.match(runPlacementChecks({ kit: { ...k, copyHtml: html + "<p>Call 239-555-9999.</p>" }, profiles: [profile], planItem: plan, client }).warnings.find((f) => f.check === "business-facts")?.message ?? "", /phone number/, "a stale copyText can't hide what the HTML says");
+  assert.equal(buildKit({ projectId: PROJECT, linkPlanItemId: "lpz", title: "t", copyHtml: "<p>From the html.</p>", copyText: "Supplied separately", anchorText: "a", targetUrl: "https://acmetint.com/" }, T, "claude").copyText, "From the html.");
+  assert.equal(patchKit(mk(), { copyHtml: "<p>New.</p>", copyText: "Other" }, T, "claude").copyText, "New.");
+  // storageBlocks: what the server refuses to store.
+  const codes = (kit) => storageBlocks(run(kit)).map((b) => b.detail.code).sort();
+  assert.deepEqual(codes(mk({ byline: "Jane Doe and John Roe" })), ["byline-mismatch"]);
+  assert.deepEqual(codes(mk({ authorProfileId: undefined, byline: "Jane Doe" })), ["author-not-saved"], "a byline with no author behind it");
+  assert.deepEqual(codes(mk({ authorProfileId: undefined })), [], "no author yet is a draft, not a refusal");
+  // The Sent version keeps the author as they were.
+  const sv = sentVersionFor(mk({ byline: "By Jane Doe" }), T, "claude", profile);
+  assert.deepEqual(sv.author, { profileId: profile.id, name: "Jane Doe", bio: profile.bio, byline: "By Jane Doe" });
+  assert.equal(sv.images.length, 0);
+  // Image licence has its own copy button.
+  const withLicense = mk({ images: [{ file: { key: "k", sha256: "a".repeat(64), contentType: "image/png", size: 1, createdAt: T }, alt: "x", license: "CC BY 4.0" }] });
+  assert.equal(copyFields(withLicense, profile).find((f) => f.key === "image0License").value, "CC BY 4.0");
 }
 
 // ---- author profiles: never invented ----

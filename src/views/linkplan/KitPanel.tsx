@@ -10,8 +10,9 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { ImagePlus } from "lucide-react";
 import { db, type LinkPlanItem } from "@/lib/db";
 import { pageId, runPlacementChecks, storageBlocks, type PlacementCheckInput, type PlacementCheckResult } from "@/lib/placement/checks";
-import { buildKit, copyBoth, copyFields, kitId, patchKit, planPressure, type KitPatch } from "@/lib/placement/kit";
-import type { KitImage, PlacementKit } from "@/lib/placement/types";
+import { copyBoth, copyFields, kitId, patchKit, planPressure } from "@/lib/placement/kit";
+import { PLAN_ANCHOR_TYPES } from "@/lib/linkplan/model";
+import type { PlacementKit } from "@/lib/placement/types";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,7 +20,7 @@ import { useClassifier, useReportLinks } from "@/views/backlinks/Anchors";
 import { ChecksList } from "./ChecksList";
 import { KitAuthors, AuthorForm, useAuthors } from "./KitAuthors";
 import { KitCopyFields } from "./KitCopy";
-import { advanceKit, blankKit, fileUrl, loadCheckInput, saveKit, uploadFile } from "./KitData";
+import { advanceKit, blankKit, fileUrl, loadCheckInput, pendingImage, saveKit, type DraftImage } from "./KitData";
 
 export function KitPanel({ item, onClose }: { item: LinkPlanItem; onClose: () => void }) {
   return (
@@ -48,7 +49,8 @@ function KitEditor({ item }: { item: LinkPlanItem }) {
   const [target, setTarget] = React.useState(item.targetPage);
   const [authorId, setAuthorId] = React.useState(NONE);
   const [byline, setByline] = React.useState("");
-  const [images, setImages] = React.useState<KitImage[]>([]);
+  const [images, setImages] = React.useState<DraftImage[]>([]);
+  const [anchorType, setAnchorType] = React.useState<string>(item.anchorType);
   const [msg, setMsg] = React.useState<{ tone: "ok" | "bad"; text: string } | null>(null);
   const seeded = React.useRef<string | null>(null);
 
@@ -65,21 +67,26 @@ function KitEditor({ item }: { item: LinkPlanItem }) {
     setAuthorId(stored?.authorProfileId ?? NONE);
     setByline(stored?.byline ?? "");
     setImages(stored?.images ?? []);
-  }, [stored, loaded, item.anchorText, item.targetPage]);
+    // A kit can carry its own anchor type; save must not overwrite it with the plan's.
+    setAnchorType(stored?.link.anchorType ?? item.anchorType);
+  }, [stored, loaded, item.anchorText, item.targetPage, item.anchorType]);
 
   const locked = stored?.status === "sent";
-  const anchorType = item.anchorType;
 
   // The draft as a kit, for the live checks.
   const draft = React.useMemo<PlacementKit>(() => {
     const base = stored ?? blankKit(item);
     const { copyHtml, copyText } = copyBoth(html, undefined);
     try {
-      return { ...patchKit({ ...base, status: "draft" }, { title, copyHtml: html, anchorText: anchor, anchorType, targetUrl: target, images, authorProfileId: authorId || null, byline: byline || null }, base.updatedAt, "operator"), copyHtml, copyText, updatedAt: base.updatedAt };
+      return { ...patchKit({ ...base, status: "draft" }, { title, copyHtml: html, anchorText: anchor, anchorType, targetUrl: target, images: images.map(({ pending: _p, ...im }) => im), authorProfileId: authorId || null, byline: byline || null }, base.updatedAt, "operator"), copyHtml, copyText, updatedAt: base.updatedAt };
     } catch {
       return base;
     }
   }, [stored, item, title, html, anchor, anchorType, target, images, authorId, byline]);
+
+  // Picked files are previewed from memory until the kit is saved.
+  const previews = React.useMemo(() => new Map(images.filter((i) => i.pending).map((i) => [i, URL.createObjectURL(i.pending!)])), [images]);
+  React.useEffect(() => () => previews.forEach((u) => URL.revokeObjectURL(u)), [previews]);
 
   // Backlink picture of the target page, for the exact-match rule.
   const links = useReportLinks(item.projectId);
@@ -88,11 +95,14 @@ function KitEditor({ item }: { item: LinkPlanItem }) {
   const anchors = React.useMemo(() => {
     if (!links || !ready || !otherItems) return undefined;
     const key = pageId(target);
+    const hostKey = (k: string) => pageId(k).split("/")[0];
     const current = links.filter((l) => !l.quarantined && l.linkLive !== "lost" && pageId(l.targetUrlKey ?? l.targetDisplayUrl ?? "") === key);
-    const domains = new Set(current.map((l) => l.sourceDomainKey));
-    const exact = new Set(current.filter((l) => classify(l.anchor) === "exact").map((l) => l.sourceDomainKey));
+    const referring = new Set(current.map((l) => hostKey(l.sourceDomainKey)));
+    const exactLinks = current.filter((l) => classify(l.anchor) === "exact");
+    const referringExact = new Set(exactLinks.map((l) => hostKey(l.sourceDomainKey)));
+    const exactFirstSeenThisMonth = new Set(exactLinks.filter((l) => String(l.firstSeen ?? "").slice(0, 7) === item.month).map((l) => pageId(l.displayUrl || l.sourceUrlKey)));
     const imported = new Set(current.map((l) => pageId(l.displayUrl || l.sourceUrlKey)));
-    return { referringDomains: domains.size, exactDomains: exact.size, ...planPressure(otherItems, { ...item, targetPage: target }, imported) };
+    return { referringDomains: referring.size, exactDomains: referringExact.size, ...planPressure(otherItems, { ...item, targetPage: target }, { imported, referring, referringExact, exactFirstSeenThisMonth }) };
   }, [links, ready, otherItems, classify, target, item]);
 
   // Everything else the checks read comes from tables; reloaded as the draft or the vault changes.
@@ -115,7 +125,7 @@ function KitEditor({ item }: { item: LinkPlanItem }) {
 
   const save = async () => {
     setMsg(null);
-    const patch: KitPatch = { title, copyHtml: html, anchorText: anchor, anchorType, targetUrl: target, images, authorProfileId: authorId || null, byline: byline || null };
+    const patch = { title, copyHtml: html, anchorText: anchor, anchorType, targetUrl: target, images, authorProfileId: authorId || null, byline: byline || null };
     const out = await saveKit(
       stored,
       { projectId: item.projectId, linkPlanItemId: item.id, title, copyHtml: html, anchorText: anchor, anchorType, targetUrl: target, authorProfileId: authorId || undefined, byline: byline || undefined, images },
@@ -156,7 +166,17 @@ function KitEditor({ item }: { item: LinkPlanItem }) {
           <span className="text-xs font-medium text-muted-foreground">Article (HTML, with the link in it)</span>
           <textarea value={html} onChange={(e) => setHtml(e.target.value)} disabled={locked} rows={10} className="w-full rounded-md border bg-background p-2 font-mono text-xs" spellCheck={false} />
         </label>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="block space-y-1">
+            <span className="text-xs font-medium text-muted-foreground">Anchor type</span>
+            <select value={anchorType} onChange={(e) => setAnchorType(e.target.value)} disabled={locked} className="h-9 w-full rounded-md border bg-background px-2 text-sm" aria-label="Anchor type">
+              {PLAN_ANCHOR_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </label>
           <label className="block space-y-1">
             <span className="text-xs font-medium text-muted-foreground">Anchor text</span>
             <Input value={anchor} onChange={(e) => setAnchor(e.target.value)} disabled={locked} />
@@ -212,11 +232,12 @@ function KitEditor({ item }: { item: LinkPlanItem }) {
         <h3 className="text-sm font-semibold">Images</h3>
         {images.map((im, i) => (
           <div key={im.file.sha256 + i} className="grid gap-1.5 rounded-md border p-2 sm:grid-cols-[4rem_1fr_auto]">
-            {im.file.contentType.startsWith("image/") ? <img src={fileUrl(im.file)} alt="" className="h-16 w-16 rounded object-cover" /> : <div className="h-16 w-16" />}
+            {im.file.contentType.startsWith("image/") ? <img src={previews.get(im) ?? fileUrl(im.file)} alt="" className="h-16 w-16 rounded object-cover" /> : <div className="h-16 w-16" />}
             <div className="space-y-1">
               <Input value={im.alt} onChange={(e) => setImages(images.map((x, j) => (j === i ? { ...x, alt: e.target.value } : x)))} placeholder="Alt text (required)" aria-label="Alt text" disabled={locked} />
               <Input value={im.caption ?? ""} onChange={(e) => setImages(images.map((x, j) => (j === i ? { ...x, caption: e.target.value || undefined } : x)))} placeholder="Caption" aria-label="Caption" disabled={locked} />
-              <Input value={im.source ?? ""} onChange={(e) => setImages(images.map((x, j) => (j === i ? { ...x, source: e.target.value || undefined } : x)))} placeholder="Source or credit, and licence" aria-label="Source" disabled={locked} />
+              <Input value={im.source ?? ""} onChange={(e) => setImages(images.map((x, j) => (j === i ? { ...x, source: e.target.value || undefined } : x)))} placeholder="Source or credit" aria-label="Source" disabled={locked} />
+              <Input value={im.license ?? ""} onChange={(e) => setImages(images.map((x, j) => (j === i ? { ...x, license: e.target.value || undefined } : x)))} placeholder="Licence" aria-label="Licence" disabled={locked} />
             </div>
             <Button size="sm" variant="outline" disabled={locked} onClick={() => setImages(images.filter((_, j) => j !== i))}>
               Remove
@@ -234,12 +255,7 @@ function KitEditor({ item }: { item: LinkPlanItem }) {
               const f = e.target.files?.[0];
               e.target.value = "";
               if (!f) return;
-              try {
-                const file = await uploadFile(f);
-                setImages((cur) => [...cur, { file, alt: "" }]);
-              } catch (x) {
-                setMsg({ tone: "bad", text: x instanceof Error ? x.message : String(x) });
-              }
+              setImages((cur) => [...cur, pendingImage(f)]);
             }}
           />
         </label>
@@ -271,4 +287,3 @@ function KitEditor({ item }: { item: LinkPlanItem }) {
   );
 }
 
-export { buildKit };
