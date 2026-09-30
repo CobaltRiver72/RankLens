@@ -768,7 +768,7 @@ tables patching and reading.
 **For B–E:** use these tables and types as they are. If one needs a field,
 ask the main session rather than changing `db.ts` or `types.ts`.
 
-## 24. Round 7, Session B: placement kit and pre-order checks (2026-09-30)
+## 25. Round 7, Session B: placement kit and pre-order checks (2026-09-30)
 
 Built on Session A's tables and guards, unchanged. Files: `src/lib/placement/checks.ts`,
 `src/lib/placement/kit.ts`, `mcp/tools/placement.mjs`, `src/views/linkplan/*`.
@@ -808,7 +808,7 @@ and only `checks.ts` changes.**
 6. Marking a kit **sent** freezes `pv|sent|<kitId>` (a `placementVersion`, kind `sent`, with every link in the copy
    and its rel). Session D diffs the Live version against it.
 
-### MCP tools (`mcp/tools/placement.mjs`; 83 tools on the server now with Session C merged, `docs/MCP-TOOLS.md` regenerated)
+### MCP tools (`mcp/tools/placement.mjs`; 84 tools on the server now, with Sessions C and D merged, `docs/MCP-TOOLS.md` regenerated)
 
 - `create_placement_kit`: article (HTML or text), anchor/target default from the plan item, `author` (saved id or
   name), byline, images (a local `path` is uploaded to the file store, or a stored `file` ref), extra links. Runs the
@@ -859,6 +859,7 @@ and only `checks.ts` changes.**
 - In a fresh worktree run `npm ci` at the root and in `mcp/` before the suites (same note as Session C).
 
 
+
 ### Session C, finished (2026-09-30)
 
 Built on Session A's tables, file store and server guard.
@@ -892,3 +893,123 @@ Built on Session A's tables, file store and server guard.
 4. **Session D:** `add_syndication_urls` calls `checkPlacement` from `mcp/tools/marketplace.mjs`, through `makeCheckLink` in `server/syndication.mjs`. It keeps working when D moves it, because that file re-exports it. `makeCheckLink` reads the page the check fetched, without a second request, for the template fingerprint. A weekly server re-check of PR placements can call `checkSyndicationBatch` and `rowFromCheck` directly: they set `lostAt` the first time a link that was there is gone.
 5. **Node and `.ts`** (my earlier question): settled. The server already imports `guards.ts` (`server/vaultGuards.mjs`) and boots live, so `server/syndication.mjs` importing `.ts` is fine.
 6. **A server route to check from the app** isn't built. The app records placements unchecked, and Claude checks them. A route would need `server/index.mjs` (not mine) and the `assertPublicUrl` guard is already in `server/syndication.mjs` for it.
+
+## 24. Round 7, Session D: verification and monitoring (2026-09-30)
+
+Built on Session A (tables, file store, guards). No screenshots: a gzipped
+HTML snapshot plus the link context.
+
+**What was built**
+- `src/lib/placement/checkPlacement.ts`: `checkPlacement`, `extractLinks`,
+  `anchorMatch` and `decodeEntities` moved out of `mcp/tools/marketplace.mjs`,
+  which re-exports them. `checkPlacement` returns exactly what it did. New
+  beside it: `checkPlacementDetailed` (the same check, plus the page and every
+  link it read) and `scanAnchors` (links with their position).
+- `src/lib/placement/diff.ts` (pure):
+  - The live version: article text (approximate: the biggest `<article>`, else
+    `<main>`, else the body without nav, header and footer; capped at 8,000
+    characters), every link in it (exact), and the link context (anchor,
+    sentence, rel, href, resolved URL).
+  - `diffVersions` against Sent: anchor changed, target changed, links added
+    and removed (all exact), and `copySimilarity` (approximate: the share of the
+    sent copy's 5-word shingles still on the page). `diffFlags` names the four
+    flags. "Copy rewritten" is below 0.7 (`COPY_REWRITTEN_BELOW`).
+  - `placementAlerts` (what to raise), `resultSignature` (what counts as a
+    changed result), `itemAfterCheck` (status, `verifiedAt`, `lostAt`).
+  - `shingles`, `jaccard` and `containment`.
+- `server/placementMonitor.mjs`: the weekly re-check, on the Hostinger server.
+  - A placement is due 6½ days after its own last check. The timer runs
+    hourly, first 5 minutes after boot, so a restart resets nothing.
+  - It covers every `linkPlanItem` with a `liveUrl` and status live, verified,
+    wrong-target or lost, and every `syndication` row (not one whose control
+    test says the domain answers everything).
+  - One vault patch per run, through the vault's own routes over loopback, so
+    the guards, the lock and 412 all apply. The actor is `monitor`.
+  - A live `placementVersion`, with its diff against Sent and a snapshot in R2,
+    is written only when the result changed or the item has none yet. Never on
+    an unchanged week.
+  - Pages are fetched by `createGuardedFetch`: public addresses only, every
+    redirect hop checked, one request at a time per host, 5 MB at most.
+  - A page that can't be fetched, or answers 401/403/429/5xx with no link,
+    concludes nothing: nothing is written and the last good check stays the
+    baseline. Three weeks running raises a low `page-unreachable`. 404 and 410
+    are an answer, so the link is lost.
+  - Indexed status: one DataForSEO `site:` query (about $0.002) through the
+    companion's daily spend ceiling, at verification and then every 30 days, at
+    most 25 a run. Saved on `linkPlanItem.indexed` and `syndication.indexed`.
+    It says `unknown` (retried after 7 days), never `indexed`, when there is no
+    DataForSEO key, the ceiling is reached or the provider fails.
+- `mcp/tools/placementVerify.mjs`: the MCP tool `record_live_version` (below).
+
+**Routes and tools**
+- `GET /api/placement/alerts[?project=]`: the active alerts. They have the
+  shape of the Search Console alerts (`projectId`, `name`, `kind`, `severity`,
+  `title`, `detail`, `since`) plus `url`, `placementTable`, `placementId`.
+- `GET /api/placement/status`: the last run, and whether snapshots and the
+  indexer are on.
+- `POST /api/placement/recheck[?all=1|?id=]`: run now. The timer path needs
+  nothing; this is for checking it and for the main session.
+- MCP `record_live_version { planItemId, liveUrl?, snapshot?, evidence?, dedupeKey?, dryRun? }`:
+  - Fetches the page, stores the snapshot, and writes the live `placementVersion`
+    with its diff and link context.
+  - Marks the item verified, wrong-target or lost like `verify_link_placement`,
+    and sets `liveUrl`.
+  - Answers with the flags and a 5-minute link to the snapshot, never the bytes.
+  - An unreachable page records nothing.
+
+**Alert kinds** (severity): `link-lost` (high; medium when it was only ever
+marked live), `link-nofollow` (high or medium), `link-moved` (high or medium),
+`anchor-changed` (medium, 14 days), `link-restored` (good, 14 days),
+`page-unreachable` (low). Lost, nofollow and moved stay raised while they hold,
+dated from the first miss. `linkPlanItem.lostAt` and `syndication.lostAt` hold
+that date, and it clears when the link is back.
+
+**Tests** (all `test/*_check.*` pass, with `fake-indexeddb` installed; `npx tsc -b --noEmit` is clean)
+- `test/placement_verify_check.mjs`: pure. The move is unchanged, the article
+  block and link context, the diff (acceptance 4), shingles, the alerts, the
+  signature and `lostAt`.
+- `test/placement_monitor_check.mjs`:
+  - The guarded fetch refuses private addresses on every hop.
+  - Indexed at verification, monthly, unknown, capped, and inside the ceiling.
+  - Blocked pages are inconclusive.
+  - A real server process: first versions and snapshots in R2, a quiet week
+    stores nothing, a changed anchor shows its diff, and a removed link raises
+    an alert and records the day it was lost (acceptance 8). It also covers a
+    nofollow PR placement, the link coming back, a 404, and the activity log
+    saying `monitor`.
+- `test/mcp_write_check.mjs` has a `record_live_version` scenario: dry run,
+  link context, snapshot in a fake R2, the same dedupeKey adds nothing.
+
+**For the main session (files D doesn't own)**
+1. Today's Focus and the MCP `alerts` tool: merge `GET /api/placement/alerts`
+   (or add the kinds to `server/gscAlerts.mjs`). Nothing shows them yet.
+2. Small edits outside D's files, to keep or move:
+   - `server/index.mjs`: the monitor is imported after `listen()`, never at the
+     top, so a failed TypeScript import can't stop boot. It has the route block
+     and `RANKLENS_PLACEMENT_MONITOR=0` to turn it off.
+   - `mcp/server.mjs`: registers the tool.
+   - `src/lib/linkplan/model.ts`: two optional fields on `LinkPlanItem`,
+     `lostAt` and `indexed`. No Dexie version change (neither is indexed).
+   - `test/mcp_write_check.mjs`: the fake R2 and the new scenario.
+3. The plan's alert note said to add a kind to `gscAlerts.mjs` through the main
+   session. It wasn't done there.
+4. No screen shows a live version, its diff, the snapshot (`/api/files/<sha256>`
+   serves it), `lostAt` or `indexed` yet. Session E's Results tab and Session
+   B's kit view are the natural places.
+5. Session B's "80%+ similar" check needs Jaccard on 5-word shingles. `diff.ts`
+   exports `shingles` and `jaccard` if B wants to reuse them.
+6. Environment: `DATAFORSEO_LOGIN` and `DATAFORSEO_PASSWORD` must be set on the
+   server for indexed status (otherwise `unknown`). `RANKLENS_ALLOW_PRIVATE_FETCH=1`
+   lets the monitor fetch private addresses, as it does for the companion (tests
+   only).
+7. The first real run is about 5 minutes after the deploy, over every live link
+   already in the vault. It writes `lastCheck` and status on those rows, stores
+   snapshots in R2 and spends at most $0.05 on indexed checks.
+
+**Left**
+- A placement whose page renders its links with JavaScript reads as lost. Same
+  as `verify_link_placement`; no browser rendering.
+- The live article text is approximate on odd templates. The links diff is
+  exact, and the flags rest on it.
+- Indexed is a `site:` query: "not-indexed" for a very new page can change in a
+  few days. The monthly recheck (or a week, when unknown) corrects it.

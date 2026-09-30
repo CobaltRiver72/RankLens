@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 83 tools: 64 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 84 tools: 65 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -756,6 +756,19 @@ A client's saved author profiles: the real people its placements are written as 
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `includeArchived` | boolean |  |  |
+
+### `record_live_version`
+
+Fetch the page a placement is live on and record what it says: the article text (approximate: the main-content block), every link in it (exact), and the link context (the anchor, the sentence around it, rel, href, where it resolves). A gzipped HTML snapshot of the page is stored in the file store (no screenshots). The live version is compared with the Sent version and the diff says what changed: anchor changed, target changed, a link added or removed (all exact), and how much of the copy is left (approximate). Also marks the plan item verified / wrong-target / lost like verify_link_placement. An unreachable page records nothing. The server re-checks every live placement weekly and records a new live version only when the result changes.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `planItemId` | string | yes |  |
+| `liveUrl` | string |  | The page the link is on. Defaults to the plan item's liveUrl. |
+| `snapshot` | boolean |  | Store the HTML snapshot (default true). |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dedupeKey` | string |  | Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `list_site_pages`
 

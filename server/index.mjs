@@ -155,6 +155,11 @@ let gscStoreOpen = false;
 const files = createFilesStore();
 const filesApi = createFilesApi({ files, sendJson: json });
 
+// The weekly re-check of live links and PR placements (placementMonitor.mjs).
+// Loaded after listen() and never at the top: it imports TypeScript by Node's
+// type stripping, and if that cannot load here the rest of the app must still boot.
+let placementApi = null;
+
 // The daily off-server copy to RankLens's own Cloudflare R2 bucket
 // (offsiteBackup.mjs). Off until the RANKLENS_R2_* variables are set; capped
 // so the bucket stays inside R2's free tier.
@@ -485,6 +490,16 @@ const server = http.createServer(async (req, res) => {
       if (await filesApi(req, res, url)) return;
     }
 
+    // Placement alerts and the weekly re-check (placementMonitor.mjs).
+    if (pathname.startsWith("/api/placement/")) {
+      if (!placementApi) return json(res, 503, { ok: false, code: "placement-monitor-starting" });
+      if (req.method === "POST") {
+        const retryS = overLimit(`${ip}:placement`, 6, 60 * 1000);
+        if (retryS) return rateLimited(res, retryS);
+      }
+      if (await placementApi(req, res, url)) return;
+    }
+
     // The off-server backup: its state, a run now, a read-back check.
     if (pathname === "/api/backup/offsite" && req.method === "GET") return json(res, 200, { ok: true, ...offsite.status() });
     if (pathname.startsWith("/api/backup/offsite/") && req.method === "POST") {
@@ -524,6 +539,25 @@ const server = http.createServer(async (req, res) => {
 // proxy may still impose its own shorter limit, which Ship 1 measures.
 server.requestTimeout = 5 * 60 * 1000;
 server.headersTimeout = 60 * 1000;
+
+/** Weekly re-check of every live paid link and PR placement; off with RANKLENS_PLACEMENT_MONITOR=0. */
+async function startPlacementMonitor() {
+  if (process.env.RANKLENS_PLACEMENT_MONITOR === "0") return console.log("[ranklens] placement  re-check off (RANKLENS_PLACEMENT_MONITOR=0)");
+  try {
+    const M = await import("./placementMonitor.mjs");
+    const monitor = M.createPlacementMonitor({
+      vault: M.createLoopbackVault({ port: PORT, secret: SESSION_SECRET, epoch: SESSION_EPOCH }),
+      files,
+      indexer: M.createIndexer({ spend: companion.spend }),
+      stateFile: path.join(STATE_DIR, "placement", "monitor.json"),
+    });
+    placementApi = M.createPlacementApi({ monitor, sendJson: json });
+    monitor.start();
+    console.log("[ranklens] placement  weekly re-check of live links and PR placements on");
+  } catch (e) {
+    console.error("[ranklens] placement monitor failed to start:", e);
+  }
+}
 
 async function main() {
   await fs.mkdir(VAULT_DIR, { recursive: true });
@@ -597,6 +631,7 @@ async function main() {
     // After listening, so a slow provider import delays nobody's first page load
     // — it only means the companion is ready before anyone asks it anything.
     companion.warm();
+    void startPlacementMonitor();
   });
 }
 
