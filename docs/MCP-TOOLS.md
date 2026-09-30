@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 77 tools: 58 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 83 tools: 64 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -453,6 +453,79 @@ Write the canonical domain onto every project that has none, derived from its cl
 |---|---|---|---|
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
+### `create_pr_release`
+
+Write a client's press release for a month as a DRAFT. With no release yet for the month, headline and body are required. When the month's release is already approved (or sent, or published) its copy is locked, so this starts the NEXT VERSION as a new draft: the copy carries over, pass only what changes. The new version needs its own fact check and its own approval; earlier versions are superseded when it is approved. A month that has a draft already is edited with update_pr_release. The agency's name and "disavow" are refused anywhere in the copy, links, alt text or captions.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `month` | string | yes | yyyy-mm |
+| `headline` | string |  |  |
+| `subheadline` | string |  |  |
+| `dateline` | string |  |  |
+| `body` | string |  |  |
+| `boilerplate` | string |  |  |
+| `contact` | string |  |  |
+| `links` | { url: string, anchor: string }[] |  | The links in the release: url + anchor. |
+| `images` | { path: string, alt: string, caption?: string, source?: string, license?: string }[] |  |  |
+| `distributionService` | string |  | The distribution service (e.g. EIN Presswire). Used to group its placements into one network. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dedupeKey` | string |  | Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `update_pr_release`
+
+Edit a DRAFT's copy (any change to the copy drops its fact check, so run it again), record the FACT CHECK result (facts, each pass or fail with its evidence; result is pass only when every fact passes), record the distribution (service, cost, send date) and mark a release sent or published. Once approved, the copy is locked: make a new version with create_pr_release. Status only moves forward; there is no way back to draft.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `releaseId` | string | yes |  |
+| `headline` | string |  |  |
+| `subheadline` | string |  |  |
+| `dateline` | string |  |  |
+| `body` | string |  |  |
+| `boilerplate` | string |  |  |
+| `contact` | string |  |  |
+| `links` | { url: string, anchor: string }[] |  |  |
+| `images` | { path: string, alt: string, caption?: string, source?: string, license?: string }[] |  |  |
+| `facts` | { fact: string, pass: boolean, evidenceUrl?: string, note?: string }[] |  | The fact check: every fact in the release, checked, pass or fail. Stored with the release. |
+| `distribution` | { service?: string, cost?: number, currency?: string, sentAt?: string } |  | Service, cost and send date. Never card or bank details. |
+| `status` | `sent` \| `published` |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `approve_pr_release`
+
+Approve a draft. THE COPY IS LOCKED from then on, on the server, and any earlier draft or approved-but-unsent version of the month is superseded. Approval is the operator's decision: call WITHOUT confirm first to see what would lock and any warnings, tell the user, and only pass confirm: true after they say yes. approvedBy is the person who approved it (the user), never Claude. A failed fact check blocks approval; no fact check at all is allowed and is recorded on the release as a warning.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `releaseId` | string | yes |  |
+| `approvedBy` | string | yes | Who approved it: the user's name. |
+| `confirm` | boolean |  | true only after the user has said yes. Without it, this is a preview and writes nothing. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `add_syndication_urls`
+
+Record the URLs a release was published at, in bulk (up to 300): pass urls and/or text (one per line). Each URL gets a 404 CONTROL TEST on its host (an invented page: does the host say 404?) and is fetched for a link to the client. A host that answers 200 to anything is marked unverifiable: a 200 there proves nothing, and a page with no link there is "suspect-soft-404", never live. Unless organic:true, placements are taken to come through the release's distribution service (or distributionPartner). They are grouped into NETWORKS (same site; same distribution partner or same page template within a week) so the report shows independent sources beside total placements. The release must be approved or later. Re-adding a URL re-checks it and records the date a link was lost. check:false records URLs without fetching anything. dryRun still fetches (reads only) and writes nothing.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `releaseId` | string |  | Which release. Default: the release for month, else the client's latest approved, sent or published one. |
+| `month` | string |  | yyyy-mm |
+| `urls` | string[] |  |  |
+| `text` | string |  | Pasted URLs, one per line (or separated by spaces or commas). |
+| `distributionPartner` | string |  | Who distributed these. Default: the release's distribution service. |
+| `organic` | boolean |  | true: these were picked up on their own, not distributed by the release's service (no partner, so they are not grouped with its wave). |
+| `publishedAt` | string |  | The day they were published, for the same-week grouping. Default: the day they were first seen. |
+| `targetPage` | string |  | Only a link to this page counts. Default: any link to the client. |
+| `anchorText` | string |  |  |
+| `check` | boolean |  | Default true. false: record without fetching. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
 ## Read tools (new)
 
 ### `links_to_page`
@@ -773,6 +846,24 @@ Every record Claude created or changed through this MCP: when, the record, what 
 | `since` | string |  | YYYY-MM-DD or an ISO date-time: only activity at or after it. |
 | `type` | `workItem` \| `issue` \| `gamePlanItem` \| `trackedKeyword` \| `serpCheck` \| `linkPlanItem` \| `linkBudget` \| `playbook` \| `annotation` \| `linkVendor` \| `project` |  | Only one kind of record. |
 | `limit` | integer |  | Default 100. |
+
+### `list_pr_releases`
+
+A client's press releases, version by version: status, headline, fact check, approval, distribution and how many placements each has. Newest month first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `month` | string |  | yyyy-mm |
+
+### `pr_syndication_report`
+
+Where a client's month of press release was published: TOTAL placements beside INDEPENDENT SOURCES (placements grouped into networks: same site, or same distribution partner or page template within a week). Live = the page is up and carries the link; 'suspect-soft-404' = no link on a host that answers 200 to anything (the control test), so not counted live. Lists each placement with its control-test result and network, and the hosts whose status codes can't be trusted.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `month` | string |  | Default: the client's latest month with placements. |
 
 ## Read tools (existing, some extended)
 

@@ -20,6 +20,7 @@ const WRITE = new Set([
   "create_placement_kit", "update_placement_kit", "upsert_author_profile",
   "update_vendor_status", "create_link_plan_item", "update_link_plan_item", "set_link_budget", "verify_link_placement",
   "set_project_domain", "backfill_project_domains", "run_serp_check",
+  "create_pr_release", "update_pr_release", "approve_pr_release", "add_syndication_urls",
 ]);
 const EXISTING = new Set([
   "list_projects", "list_snapshots", "search_keywords", "top_opportunities", "pages_for_keyword", "keywords_for_page",

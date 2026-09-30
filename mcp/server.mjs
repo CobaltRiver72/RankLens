@@ -25,6 +25,7 @@ import { registerMarketplaceTools } from "./tools/marketplace.mjs";
 import { registerPlacementTools } from "./tools/placement.mjs";
 import { registerSiteTools } from "./tools/site.mjs";
 import { registerActivityTools } from "./tools/activity.mjs";
+import { registerPrTools } from "./tools/pr.mjs";
 
 const DATA_DIR = process.argv[2] || process.env.RANKLENS_DATA_DIR;
 if (!DATA_DIR && !vaultConfigured()) {
@@ -993,6 +994,7 @@ registerMarketplaceTools(server);
 registerPlacementTools(server);
 registerSiteTools(server);
 registerActivityTools(server);
+registerPrTools(server);
 
 export { server };
 

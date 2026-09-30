@@ -34,6 +34,7 @@ const Cannibalisation = React.lazy(() => import("@/views/Cannibalisation").then(
 const Issues = React.lazy(() => import("@/views/Issues").then((m) => ({ default: m.Issues })));
 const FleetIssues = React.lazy(() => import("@/views/Issues").then((m) => ({ default: m.FleetIssues })));
 const LinkPlan = React.lazy(() => import("@/views/LinkPlan").then((m) => ({ default: m.LinkPlan })));
+const PrReleases = React.lazy(() => import("@/views/PrReleases").then((m) => ({ default: m.PrReleases })));
 const Activity = React.lazy(() => import("@/views/Activity").then((m) => ({ default: m.Activity })));
 const FleetActivity = React.lazy(() => import("@/views/Activity").then((m) => ({ default: m.FleetActivity })));
 const Portfolio = React.lazy(() => import("@/views/Portfolio").then((m) => ({ default: m.Portfolio })));
@@ -62,6 +63,7 @@ const VIEW_MODULES = [
   () => import("@/views/Issues"),
   () => import("@/views/Cannibalisation"),
   () => import("@/views/LinkPlan"),
+  () => import("@/views/PrReleases"),
   () => import("@/views/Activity"),
   () => import("@/views/Portfolio"),
 ];
@@ -259,6 +261,7 @@ export default function App() {
               {view === "issues" && <Issues />}
               {view === "fleetissues" && <FleetIssues />}
               {view === "linkplan" && <LinkPlan />}
+              {view === "pr" && <PrReleases />}
               {view === "activity" && <Activity />}
               {view === "fleetactivity" && <FleetActivity />}
               {view === "portfolio" && <Portfolio />}
