@@ -16,7 +16,7 @@ import { Check, ExternalLink, Lock, Newspaper, Plus } from "lucide-react";
 import { db } from "@/lib/db";
 import type { PrRelease } from "@/lib/placement/types";
 import { addPlacements, approve, createRelease, markStatus, recordFactCheck, saveRelease } from "@/lib/pr/store";
-import { currentRelease, isLocked, releasesOfMonth, reviewForApproval } from "@/lib/pr/release";
+import { currentRelease, isHttpUrl, isLocked, releasesOfMonth, reviewForApproval } from "@/lib/pr/release";
 import { monthSyndicationReport, type SyndicationRecord } from "@/lib/pr/syndicationRows";
 import type { ControlVerdict } from "@/lib/pr/syndication";
 import { horizonMonths, monthKey, monthLabel } from "@/lib/work/store";
@@ -39,6 +39,7 @@ const STATUS_TONE: Record<PrRelease["status"], string> = {
 
 const STATE_LABEL: Record<string, { text: string; tone: string }> = {
   live: { text: "Live", tone: "text-emerald-700" },
+  "live-unverified": { text: "Link there · host can't be verified", tone: "text-amber-700" },
   "link-missing": { text: "Page up, no link", tone: "text-rose-700" },
   "suspect-soft-404": { text: "No link · may be gone", tone: "text-amber-700" },
   gone: { text: "Gone (404)", tone: "text-rose-700" },
@@ -239,7 +240,21 @@ function ReleaseCard({ release }: { release: PrRelease }) {
 
       {!locked && dirty && (
         <div className="flex items-center gap-3">
-          <Button onClick={() => void run(saveRelease(release.id, { headline, body, boilerplate: boilerplate || undefined, links: linesToLinks(links) }))}>Save draft</Button>
+          <Button
+            onClick={() =>
+              void run(
+                saveRelease(release.id, {
+                  // Only what changed, so saving one field never counts as editing the rest (which would drop the fact check).
+                  ...(headline !== release.headline ? { headline } : {}),
+                  ...(body !== release.body ? { body } : {}),
+                  ...(boilerplate !== (release.boilerplate ?? "") ? { boilerplate } : {}), // "" clears it
+                  ...(links !== linksToLines(release.links) ? { links: linesToLinks(links) } : {}),
+                }),
+              )
+            }
+          >
+            Save draft
+          </Button>
           {release.factCheck && <span className="text-xs text-amber-700">Saving changes the copy: its fact check is dropped.</span>}
         </div>
       )}
@@ -279,9 +294,12 @@ function ReleaseCard({ release }: { release: PrRelease }) {
 function FactCheck({ release, onError }: { release: PrRelease; onError: (m: string | null) => void }) {
   const [rows, setRows] = React.useState(release.factCheck?.facts ?? []);
   const [draft, setDraft] = React.useState("");
+  const [evidence, setEvidence] = React.useState("");
+  const [pass, setPass] = React.useState(true);
   React.useEffect(() => setRows(release.factCheck?.facts ?? []), [release.factCheck]);
   const locked = isLocked(release.status);
   const fc = release.factCheck;
+  const evidenceOk = !pass || isHttpUrl(evidence.trim());
   return (
     <div className="space-y-2 border-t pt-3">
       <div className="flex items-center gap-2">
@@ -298,18 +316,39 @@ function FactCheck({ release, onError }: { release: PrRelease; onError: (m: stri
         <div key={i} className="flex flex-wrap items-center gap-2 text-sm">
           <input type="checkbox" checked={f.pass} disabled={locked} onChange={(e) => setRows(rows.map((r, j) => (j === i ? { ...r, pass: e.target.checked } : r)))} className="h-4 w-4" aria-label={`${f.fact}: passes`} />
           <span className={f.pass ? "" : "text-rose-700"}>{f.fact}</span>
-          {f.evidenceUrl && safeHref(f.evidenceUrl) && (
+          {f.evidenceUrl && safeHref(f.evidenceUrl) ? (
             <a href={safeHref(f.evidenceUrl)!} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-primary hover:underline">
               evidence <ExternalLink className="h-3 w-3" />
             </a>
+          ) : (
+            f.pass && <span className="text-xs text-rose-700">no evidence URL</span>
           )}
           {f.note && <span className="text-xs text-muted-foreground">{f.note}</span>}
+          {!locked && (
+            <button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={() => setRows(rows.filter((_, j) => j !== i))}>
+              remove
+            </button>
+          )}
         </div>
       ))}
       {!locked && (
         <div className="flex flex-wrap items-center gap-2">
-          <Input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="A fact in the release (name, address, year, claim…)" className="max-w-md" />
-          <Button variant="outline" size="sm" disabled={!draft.trim()} onClick={() => { setRows([...rows, { fact: draft.trim(), pass: true }]); setDraft(""); }}>
+          <Input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="A fact in the release (name, address, year, claim…)" className="max-w-xs" />
+          <Input value={evidence} onChange={(e) => setEvidence(e.target.value)} placeholder="Evidence URL: where you checked it" className="max-w-xs" aria-label="Evidence URL" />
+          <label className="flex items-center gap-1 text-xs text-muted-foreground">
+            <input type="checkbox" checked={pass} onChange={(e) => setPass(e.target.checked)} className="h-3.5 w-3.5" /> passes
+          </label>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!draft.trim() || !evidenceOk}
+            title={evidenceOk ? undefined : "A passing fact needs an http(s) evidence URL."}
+            onClick={() => {
+              setRows([...rows, { fact: draft.trim(), pass, ...(evidence.trim() ? { evidenceUrl: evidence.trim() } : {}) }]);
+              setDraft("");
+              setEvidence("");
+            }}
+          >
             Add fact
           </Button>
           <Button size="sm" disabled={!rows.length} onClick={() => recordFactCheck(release.id, rows).then(() => onError(null)).catch((e) => onError(String(e?.message ?? e)))}>
@@ -371,21 +410,30 @@ function Placements({ release, report }: { release: PrRelease; report: ReturnTyp
         <span className="text-sm">
           <b>{s.totalPlacements}</b> placements · <b>{s.live}</b> live · <b>{s.independentSources}</b> independent {s.independentSources === 1 ? "source" : "sources"}
           {s.independentLive !== s.independentSources ? ` (${s.independentLive} with a live link)` : ""}
+          {s.liveUnverified ? ` · ${s.liveUnverified} can't be verified` : ""}
         </span>
       </div>
-      {s.unreliableHosts.length > 0 && (
-        <p className="text-xs text-amber-700">These hosts answer 200 to pages that don't exist, so a "live" status there is only as good as the link in the page: {s.unreliableHosts.join(", ")}.</p>
-      )}
+      {s.warnings.map((w) => (
+        <p key={w} className="text-xs text-amber-700">
+          {w}
+        </p>
+      ))}
+      {s.unreliableHosts.length > 0 && <p className="text-xs text-amber-700">These hosts answer 200 to pages that don't exist, so nothing on them counts as live: {s.unreliableHosts.join(", ")}.</p>}
 
       {report.rows.length > 0 && (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[46rem] text-left text-sm">
+          <table className="w-full min-w-[64rem] text-left text-sm">
             <thead className="text-xs text-muted-foreground">
               <tr>
                 <th className="py-1 pr-3 font-medium">Page</th>
                 <th className="pr-3 font-medium">Status</th>
+                <th className="pr-3 font-medium">HTTP</th>
                 <th className="pr-3 font-medium">Link</th>
+                <th className="pr-3 font-medium">Target</th>
                 <th className="pr-3 font-medium">Control test</th>
+                <th className="pr-3 font-medium">Indexed</th>
+                <th className="pr-3 font-medium">First seen</th>
+                <th className="pr-3 font-medium">Last checked</th>
                 <th className="font-medium">Network</th>
               </tr>
             </thead>
@@ -409,8 +457,13 @@ function Placements({ release, report }: { release: PrRelease; report: ReturnTyp
                       {st.text}
                       {r.lostAt ? <div className="text-xs">lost {new Date(r.lostAt).toLocaleDateString()}</div> : null}
                     </td>
-                    <td className="pr-3 text-xs">{r.state === "live" ? `${r.rel ?? "link"}${r.anchor ? ` · “${r.anchor}”` : ""}` : "—"}</td>
+                    <td className="pr-3 text-xs">{r.statusCode ?? "—"}</td>
+                    <td className="pr-3 text-xs">{r.state === "live" || r.state === "live-unverified" ? `${r.rel ?? "link"}${r.anchor ? ` · “${r.anchor}”` : ""}` : "—"}</td>
+                    <td className="max-w-[12rem] truncate pr-3 text-xs" title={r.target ?? undefined}>{r.target ? r.target.replace(/^https?:\/\//, "") : "—"}</td>
                     <td className={cn("pr-3 text-xs", r.control === "soft-200" || r.control === "soft-redirect" ? "text-amber-700" : "text-muted-foreground")}>{r.control ? CONTROL_LABEL[r.control] : "not run"}</td>
+                    <td className={cn("pr-3 text-xs", r.indexed === "indexed" ? "text-emerald-700" : "text-muted-foreground")}>{r.indexed}</td>
+                    <td className="pr-3 text-xs text-muted-foreground">{r.firstSeenAt ? new Date(r.firstSeenAt).toLocaleDateString() : "—"}</td>
+                    <td className="pr-3 text-xs text-muted-foreground">{r.lastCheckedAt ? new Date(r.lastCheckedAt).toLocaleDateString() : "—"}</td>
                     <td className="text-xs text-muted-foreground">{r.networkSize > 1 ? `${r.networkSize} in one network` : "independent"}</td>
                   </tr>
                 );
@@ -437,7 +490,7 @@ function Placements({ release, report }: { release: PrRelease; report: ReturnTyp
               onClick={() =>
                 addPlacements(release, text, { organic, publishedAt: publishedAt || undefined })
                   .then((r) => {
-                    setNote(`Recorded ${r.added} URL${r.added === 1 ? "" : "s"}${r.existing ? `, ${r.existing} already there` : ""}${r.rejected.length ? `, ${r.rejected.length} not web addresses` : ""}. Not checked yet: ask Claude to run add_syndication_urls for the control test and link check.`);
+                    setNote(`Recorded ${r.added} URL${r.added === 1 ? "" : "s"}${r.existing ? `, ${r.existing} already there` : ""}${r.rejected.length ? `, ${r.rejected.length} not web addresses` : ""}. Not checked yet: ask Claude to run add_syndication_urls for the control test and link check.${r.noPartner ? " No distribution partner is recorded and these aren't marked organic, so they count as ONE source until you say where they came from." : ""}`);
                     setText("");
                   })
                   .catch((e) => setNote(String(e?.message ?? e)))

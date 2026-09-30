@@ -13,9 +13,25 @@
 //   with an explicit confirm plus who approved. A fact check that FAILED blocks
 //   it; a missing one is allowed, and recorded on the release as a warning.
 // * Status only moves forward. Nothing here sets a release back to draft.
+// * Who did it is on the record: approval, sent and published each store
+//   whether they came from the app or the MCP, and — from the MCP — the
+//   user's yes, quoted. Claude does not approve or mark a release sent on its own.
 // ---------------------------------------------------------------------------
 import { PR_LOCKED_FIELDS, PR_LOCKED_STATUSES, type CheckFinding, type PrRelease, type PrStatus } from "../placement/types.ts";
 import { prViolations } from "../placement/guards.ts";
+
+/** The fields the tools add to a release beyond the shared type: who approved it, how, and on what word. */
+export type PrReleaseRecord = PrRelease & {
+  approvedVia?: "app" | "mcp";
+  /** From the MCP: the user's yes, quoted. */
+  approvalEvidence?: string;
+  sentVia?: "app" | "mcp";
+  sentEvidence?: string;
+  publishedVia?: "app" | "mcp";
+  publishedEvidence?: string;
+};
+
+export type Via = { via: "app" | "mcp"; evidence?: string };
 
 export type ReleaseCopy = Pick<PrRelease, "headline" | "subheadline" | "dateline" | "body" | "boilerplate" | "contact" | "links" | "images">;
 export type FactCheck = NonNullable<PrRelease["factCheck"]>;
@@ -33,16 +49,44 @@ export function currentRelease<T extends Pick<PrRelease, "status" | "version">>(
   return sorted.find((r) => r.status !== "superseded") ?? sorted[0];
 }
 
-/** What a fact check says, from its facts: pass only when every fact passes and there is at least one. */
+export const isHttpUrl = (s: unknown): boolean => {
+  try {
+    const u = new URL(String(s));
+    return u.protocol === "http:" || u.protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
+/** Every fact marked as passing has to point at where it was checked: an http(s) evidence URL. */
+export function factsWithoutEvidence(facts: FactCheck["facts"]): string[] {
+  return facts.filter((f) => f.pass && !isHttpUrl(f.evidenceUrl)).map((f) => f.fact);
+}
+
+/**
+ * What a fact check says, from its facts: pass only when every fact passes and
+ * there is at least one. A passing fact without an http(s) evidence URL is
+ * refused: "checked" with nothing to show for it is not a check.
+ */
 export function factCheckFrom(facts: FactCheck["facts"], now: number): FactCheck {
+  const bare = factsWithoutEvidence(facts);
+  if (bare.length) throw new Error(`Every passing fact needs an evidence URL (http or https) showing where it was checked. Missing for: ${bare.join("; ")}.`);
   return { checkedAt: now, result: facts.length > 0 && facts.every((f) => f.pass) ? "pass" : "fail", facts };
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
-/** Which locked copy fields a patch would change on this release. */
+/** The optional text fields: "" clears one (and equals not having it). */
+const OPTIONAL_TEXT = new Set<string>(["subheadline", "dateline", "boilerplate", "contact"]);
+const norm = (f: string, v: unknown) => (OPTIONAL_TEXT.has(f) && v === "" ? undefined : v);
+
+/**
+ * Which locked copy fields a patch would change on this release. A field that
+ * is absent or undefined in the patch is not being changed, and "" on an
+ * optional text field is the same as not having it.
+ */
 export function copyFieldsChanged(release: Partial<PrRelease>, patch: Partial<ReleaseCopy>): string[] {
-  return PR_LOCKED_FIELDS.filter((f) => f in patch && !same(release[f], patch[f]));
+  return PR_LOCKED_FIELDS.filter((f) => patch[f] !== undefined && !same(norm(f, release[f]), norm(f, patch[f])));
 }
 
 export interface PrPatch extends Partial<ReleaseCopy> {
@@ -62,7 +106,12 @@ export function applyPrPatch(release: PrRelease, patch: PrPatch, now: number, ac
     throw new Error(`Version ${release.version} is ${release.status}: its copy is locked (${changed.join(", ")}). Start a new version with create_pr_release and approve that.`);
   }
   const next: PrRelease = { ...release, updatedAt: now, updatedBy: actor };
-  for (const f of PR_LOCKED_FIELDS) if (f in patch && patch[f] !== undefined) (next as unknown as Record<string, unknown>)[f] = patch[f];
+  for (const f of PR_LOCKED_FIELDS) {
+    if (patch[f] === undefined) continue;
+    const rec = next as unknown as Record<string, unknown>;
+    if (norm(f, patch[f]) === undefined) delete rec[f]; // "" clears an optional field
+    else rec[f] = patch[f];
+  }
   if (patch.factCheck) next.factCheck = patch.factCheck;
   else if (changed.length && release.factCheck) delete next.factCheck;
   if (patch.distribution) next.distribution = { ...release.distribution, ...patch.distribution };
@@ -110,20 +159,35 @@ export function reviewForApproval(release: PrRelease): ApprovalReview {
     const bad = release.factCheck.facts.filter((f) => !f.pass).map((f) => f.fact);
     blockers.push(`The fact check failed${bad.length ? `: ${bad.join("; ")}` : ""}. Fix the copy (a new fact check is needed) before approving.`);
   }
+  if (release.factCheck) {
+    const bare = factsWithoutEvidence(release.factCheck.facts);
+    if (bare.length) blockers.push(`These passing facts have no evidence URL: ${bare.join("; ")}. Record the fact check again with evidence.`);
+  }
   if (!release.factCheck) warnings.push("Approved without a recorded fact check (SOP-Press-Release-Verification).");
   if (!release.links?.length) warnings.push("The release has no link to the client.");
   return { ok: blockers.length === 0, blockers, warnings };
 }
 
 /** The approved row: locked from here on. Warnings become findings on the release. */
-export function approveRelease(release: PrRelease, approvedBy: string, now: number, actor: string): PrRelease {
+export function approveRelease(release: PrRelease, approvedBy: string, now: number, actor: string, how: Via): PrReleaseRecord {
+  if (how.via === "mcp" && !how.evidence?.trim()) throw new Error("Approving through the MCP needs the user's yes, quoted, as evidence.");
   const review = reviewForApproval(release);
   if (!review.ok) throw new Error(review.blockers.join(" "));
   const findings: CheckFinding[] = [
     ...(release.findings ?? []).filter((f) => f.check !== "fact-statement"),
     ...review.warnings.filter((w) => /fact check/.test(w)).map((message): CheckFinding => ({ check: "fact-statement", level: "warning", message })),
   ];
-  return { ...release, status: "approved", approvedAt: now, approvedBy: approvedBy.trim(), ...(findings.length ? { findings } : {}), updatedAt: now, updatedBy: actor };
+  return {
+    ...release,
+    status: "approved",
+    approvedAt: now,
+    approvedBy: approvedBy.trim(),
+    approvedVia: how.via,
+    ...(how.evidence?.trim() ? { approvalEvidence: how.evidence.trim() } : {}),
+    ...(findings.length ? { findings } : {}),
+    updatedAt: now,
+    updatedBy: actor,
+  };
 }
 
 /** Earlier versions of the same month that a newly approved one replaces: drafts and approved-but-unsent. */
@@ -136,11 +200,12 @@ export function supersededBy<T extends PrRelease>(versions: readonly T[], approv
 const ORDER: PrStatus[] = ["draft", "approved", "sent", "published"];
 
 /** Sent and published: forward only, and only from an approved release. */
-export function advanceStatus(release: PrRelease, to: "sent" | "published", now: number, actor: string): PrRelease {
+export function advanceStatus(release: PrRelease, to: "sent" | "published", now: number, actor: string, how: Via): PrReleaseRecord {
+  if (how.via === "mcp" && !how.evidence?.trim()) throw new Error(`Marking a release ${to} through the MCP needs the user's yes, quoted, as evidence.`);
   if (release.status === "superseded") throw new Error(`Version ${release.version} was superseded by a later version.`);
   if (ORDER.indexOf(release.status) < ORDER.indexOf("approved")) throw new Error(`Version ${release.version} is a draft: approve it before marking it ${to}.`);
   if (ORDER.indexOf(to) <= ORDER.indexOf(release.status)) throw new Error(`Version ${release.version} is already ${release.status}; a release's status only moves forward.`);
-  return { ...release, status: to, updatedAt: now, updatedBy: actor };
+  return { ...release, status: to, [`${to}Via`]: how.via, ...(how.evidence?.trim() ? { [`${to}Evidence`]: how.evidence.trim() } : {}), updatedAt: now, updatedBy: actor };
 }
 
 /** What differs between two versions' copy, for the versions list. */

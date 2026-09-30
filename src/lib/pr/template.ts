@@ -7,14 +7,16 @@
 //
 // "Same template" is one of the signals that groups placements into a network
 // (networks.ts). It is a hint, never proof: a popular theme can collide, so
-// networks.ts only acts on it together with the same week.
+// networks.ts only acts on it together with the same week, and it takes at
+// least MIN_TOKENS blocks (a short skeleton is every theme's).
 //
 // Pure: no I/O. Returns "" when the page has too little structure to tell.
 // ---------------------------------------------------------------------------
 
 const STRUCTURAL = new Set(["header", "footer", "nav", "main", "aside", "article", "section", "div", "ul", "ol", "form", "figure", "table", "h1", "h2", "h3", "iframe", "button"]);
 const EDGE = 30;
-const MIN_TOKENS = 8;
+// Real pages carry dozens of structural blocks; a page with few shares its skeleton with any theme.
+const MIN_TOKENS = 20;
 
 /** cyrb53: a fast, well-spread 53-bit hash, as 14 hex digits. */
 function hash53(str: string, seed = 0): string {

@@ -80,36 +80,40 @@ export async function approve(id: string, approvedBy: string): Promise<void> {
   await db.transaction("rw", db.prRelease, async () => {
     const cur = await get(id);
     const now = Date.now();
-    const approved = approveRelease(cur, approvedBy, now, ACTOR);
+    const approved = approveRelease(cur, approvedBy, now, ACTOR, { via: "app" });
     const old = supersededBy(await db.prRelease.where("projectId").equals(cur.projectId).toArray(), approved, now, ACTOR);
     await db.prRelease.bulkPut([approved, ...old]);
   });
 }
 
 export async function markStatus(id: string, to: "sent" | "published"): Promise<void> {
-  await db.prRelease.put(advanceStatus(await get(id), to, Date.now(), ACTOR));
+  await db.prRelease.put(advanceStatus(await get(id), to, Date.now(), ACTOR, { via: "app" }));
 }
 
 /** Record placements UNCHECKED. A partner is the release's service unless organic. Existing URLs are left alone. */
-export async function addPlacements(release: PrRelease, text: string, o: { organic?: boolean; partner?: string; publishedAt?: string }): Promise<{ added: number; existing: number; rejected: string[] }> {
+export async function addPlacements(release: PrRelease, text: string, o: { organic?: boolean; partner?: string; publishedAt?: string }): Promise<{ added: number; existing: number; rejected: string[]; noPartner: boolean }> {
   if (release.status === "draft" || release.status === "superseded") throw new Error(`Version ${release.version} is ${release.status}: placements attach to an approved, sent or published release.`);
   const { urls, rejected } = parseUrlList(text);
   if (!urls.length) throw new Error("No usable URLs.");
   const now = Date.now();
   const partner = o.organic ? undefined : o.partner?.trim() || release.distribution?.service;
   const when = o.publishedAt ? Date.parse(`${o.publishedAt}T12:00:00Z`) : undefined;
-  return db.transaction("rw", db.syndication, async () => {
-    const have = new Map((await db.syndication.where("prReleaseId").equals(release.id).toArray()).map((r) => [r.id, r as SyndicationRecord]));
+  return db.transaction("rw", db.syndication, db.prRelease, async () => {
+    // Network groups are the month's, across its release versions: the report groups the same way.
+    const monthReleases = releasesOfMonth(await db.prRelease.where("projectId").equals(release.projectId).toArray(), release.projectId, release.month);
+    const ids = monthReleases.map((r) => r.id);
+    const monthRows = ((await db.syndication.where("projectId").equals(release.projectId).toArray()) as SyndicationRecord[]).filter((r) => ids.includes(r.prReleaseId));
+    const have = new Map(monthRows.map((r) => [r.id, r]));
     let added = 0;
     for (const url of urls) {
       const id = syndicationId(release.id, url);
       if (have.has(id)) continue;
-      const row = uncheckedRow(url, { projectId: release.projectId, prReleaseId: release.id, actor: ACTOR, now, distributionPartner: partner, publishedAt: when });
+      const row = uncheckedRow(url, { projectId: release.projectId, prReleaseId: release.id, actor: ACTOR, now, distributionPartner: partner, organic: o.organic, publishedAt: when });
       have.set(id, row);
       await db.syndication.put(row);
       added++;
     }
     await db.syndication.bulkPut(regroup([...have.values()], now, ACTOR));
-    return { added, existing: urls.length - added, rejected: rejected.map((r) => r.text) };
+    return { added, existing: urls.length - added, rejected: rejected.map((r) => r.text), noPartner: !partner && !o.organic };
   });
 }

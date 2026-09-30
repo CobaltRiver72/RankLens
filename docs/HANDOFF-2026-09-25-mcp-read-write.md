@@ -1014,6 +1014,46 @@ that date, and it clears when the link is back.
 - Indexed is a `site:` query: "not-indexed" for a very new page can change in a
   few days. The monthly recheck (or a week, when unknown) corrects it.
 
+### Session C, review fixes (2026-09-30)
+
+All of the main session's review items, in its order. Tests: `test/pr_syndication_check.mjs`, `test/pr_mcp_check.mjs`, `test/pr_store_check.ts`.
+
+**Blocker**
+1. **SSRF guard** (`server/syndication.mjs`). `isPrivateAddress` now reads an IPv6 address as its 16 bytes and judges any IPv4 inside it. Refused: `::`, `::1`, all of `::/96` (so `::7f00:1`), IPv4-mapped (`::ffff:127.0.0.1`, `::ffff:7f00:1`, `::ffff:a9fe:a9fe`), IPv4-translated, NAT64 `64:ff9b::/96` (embedded IPv4 judged) and `64:ff9b:1::/48`, 6to4 `2002::/16` (embedded IPv4 judged), Teredo and the rest of `2001::/23`, documentation ranges, and anything outside `2000::/3`. IPv4 now also covers 192.0.0/24, 192.0.2/24, 192.88.99/24, 198.18/15, 198.51.100/24 and 203.0.113/24. `localhost.` is refused. The tests cover each form, as a bare address and as it reaches the guard inside a URL, plus decimal and hex IPv4 hosts and a mapped answer from DNS.
+
+**Should fix**
+2. **One guarded fetch.** `makeCheckLink` and the control test use Session D's `createGuardedFetch` (manual redirects, each hop checked, 5 MB cap), loaded lazily because `placementMonitor.mjs` imports this file. The page body is read once, through the guarded fetch, for the template fingerprint. A test shows a redirect into `169.254.169.254` is refused.
+3. **Hosts that answer 200 to an invented URL.**
+   - The invented page is in the **same folder** as the syndicated URL (`/press/2026/08/ranklens-control-…`), and the control test is per host folder.
+   - When the host answers it with a page, that page is scanned for the client's link (`clientLinkOnControl`).
+   - A URL that ends where the invented one ended (same final URL) is `gone`.
+   - **New state `live-unverified`:** the link is there, but the host answers 200 to anything. It is kept out of `live`, `liveDofollow` and `independentLive`, and is counted separately (`liveUnverified`, with a warning).
+4. **Independence.**
+   - The same distribution partner is **one network whatever the dates**. `firstSeenAt` is no longer a date for grouping; only `publishedAt` is, and only for the template rule.
+   - A placement with no partner that isn't marked organic (`organic` is now stored on the row) is **"partner-unknown"**: those rows are one network until someone says where they came from. The report and the tool warn, with the fix (re-add with a partner, or `organic: true`).
+   - The template fingerprint needs at least 20 structural blocks (it was 8).
+5. **Fact check.**
+   - Every passing fact needs an http(s) `evidenceUrl`: `factCheckFrom` refuses otherwise, and approval is blocked for a stored check that lacks evidence.
+   - The app has an evidence input, a passes checkbox and remove.
+   - The server's freeze on the fact check is yours and is unchanged.
+6. **Approval and status need the user's yes.**
+   - `approve_pr_release` with `confirm` needs `evidence` (the user's yes, quoted). It stores `approvedVia` ("mcp" or "app") and `approvalEvidence`.
+   - `update_pr_release` with `status: sent|published` needs `confirm: true` and `evidence`. It stores `sentVia`/`sentEvidence` and `publishedVia`/`publishedEvidence`. The app stores `via: "app"`.
+   - With a status change, `evidence` is the user's yes, not the release's creation evidence.
+7. **Indexed, and the missing columns.** The report, the MCP output and the app table show `indexed` (`indexed?.status ?? "unknown"`), HTTP status, target, first seen and last checked.
+8. **Long batches.**
+   - `add_syndication_urls` checks and saves in chunks of 25, with an overall deadline (`deadlineSeconds`, default 240).
+   - After the deadline no new check starts. The rest are recorded unchecked and listed in `remainingUrls`, so nothing is lost.
+   - Control tests are cached across chunks, and the client's own link follows are cached for the whole call (59 pages made 1 fetch to the client site in the test).
+
+**Minor**
+- Stored `networkGroup` and the report now agree: both group over the client's whole month, across release versions (test: stored group == report network for every placement).
+- `PrReleases.tsx` saves only the fields that changed and clears the boilerplate with `""`. `undefined` no longer counts as a change, so saving one field doesn't drop the fact check.
+
+**For the main session**
+- The row fields this adds beyond `types.ts`: `organic`, `pageFinalUrl`, `controlTest.finalUrl` and `controlTest.clientLinkOnControl` on `Syndication`; `approvedVia`, `approvalEvidence`, `sentVia`, `sentEvidence`, `publishedVia` and `publishedEvidence` on `PrRelease`. Please add them to `types.ts` with the three from the earlier note.
+- Session D's monitor skips rows with `verifiable === false`, so `live-unverified` rows are not re-checked weekly. Its `syndicationAfter` doesn't know the new states; it sets `lostAt` from the link alone.
+
 ## 24. Google updates list (main session, 2026-09-30)
 
 `src/lib/placement/googleUpdates.ts` holds Google's ranking updates from 2024
