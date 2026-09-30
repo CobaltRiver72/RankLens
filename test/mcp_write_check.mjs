@@ -54,6 +54,9 @@ async function seedGsc() {
     rows.page.push({ day: d, keys: [page], clicks, impressions: clicks * 20, position: after ? 9 : 4 });
   }
   store.replaceDays("sc-domain:test-detailer.invalid", from, to, rows, () => true);
+  // As the user's own sync on Imports would leave it: tracked. Numbers are
+  // shown only for a client being synced.
+  store.setTracked("sc-domain:test-detailer.invalid", true);
   store.close();
 }
 
