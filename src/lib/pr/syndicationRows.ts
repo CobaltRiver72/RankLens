@@ -17,6 +17,10 @@ export type SyndicationRecord = Syndication & {
   distributionPartner?: string;
   /** The day the piece was published, when known (ms). */
   publishedAt?: number;
+  /** Picked up on its own, not distributed by the release's service: no partner is then expected. */
+  organic?: boolean;
+  /** Where the page ended up after redirects, when that was somewhere else. */
+  pageFinalUrl?: string;
   /** templateFingerprint() of the page. */
   templateFingerprint?: string;
 };
@@ -28,6 +32,7 @@ export interface CheckedUrl {
   url: string;
   host: string;
   statusCode: number | null;
+  finalUrl?: string;
   linkPresent: boolean;
   rel: string | null;
   anchor: string | null;
@@ -45,9 +50,11 @@ const RELS = new Set(["dofollow", "nofollow", "ugc", "sponsored"]);
 function controlOf(row: Pick<Syndication, "controlTest">): ControlResult | null {
   const c = row.controlTest;
   if (!c) return null;
-  const r = classifyControl({ host: "", controlUrl: c.url, statusCode: c.statusCode, checkedAt: c.checkedAt });
+  const x = c as typeof c & { finalUrl?: string; clientLinkOnControl?: boolean };
+  const r = classifyControl({ host: "", controlUrl: c.url, statusCode: c.statusCode, finalUrl: x.finalUrl, hops: x.finalUrl ? 1 : 0, checkedAt: c.checkedAt });
   // The stored flag wins: the host answered a made-up page with a page.
-  return c.answersEverything && r.verdict !== "soft-200" && r.verdict !== "soft-redirect" ? { ...r, verdict: "soft-200" } : r;
+  const v = c.answersEverything && r.verdict !== "soft-200" && r.verdict !== "soft-redirect" ? { ...r, verdict: "soft-200" as const } : r;
+  return x.clientLinkOnControl ? { ...v, clientLinkOnControl: true } : v;
 }
 
 export const controlVerdictOf = (row: Pick<Syndication, "controlTest">): ControlVerdict | null => controlOf(row)?.verdict ?? null;
@@ -55,7 +62,7 @@ export const controlVerdictOf = (row: Pick<Syndication, "controlTest">): Control
 /** unchecked until a check has run; then what can honestly be said. */
 export function stateOfRow(row: Syndication): SyndicationState | "unchecked" {
   if (!row.lastCheckedAt) return "unchecked";
-  return judgeSyndication({ statusCode: row.statusCode ?? null, linkPresent: !!row.linkPresent, control: controlOf(row) }).state;
+  return judgeSyndication({ statusCode: row.statusCode ?? null, linkPresent: !!row.linkPresent, control: controlOf(row), finalUrl: (row as SyndicationRecord).pageFinalUrl ?? row.url }).state;
 }
 
 interface RowContext {
@@ -66,6 +73,7 @@ interface RowContext {
   evidence?: string;
   dedupeKey?: string;
   distributionPartner?: string;
+  organic?: boolean;
   publishedAt?: number;
 }
 
@@ -79,6 +87,7 @@ export function uncheckedRow(url: string, ctx: RowContext, existing?: Syndicatio
     url,
     domain: registrableDomain(url),
     ...(ctx.distributionPartner ? { distributionPartner: ctx.distributionPartner } : {}),
+    ...(ctx.organic ? { organic: true } : {}),
     ...(ctx.publishedAt ? { publishedAt: ctx.publishedAt } : {}),
     createdBy: ctx.actor,
     updatedBy: ctx.actor,
@@ -104,7 +113,7 @@ export function rowFromCheck(check: CheckedUrl, ctx: RowContext, existing?: Synd
   const live = check.state === "live";
   const wasLinked = !!base.linkPresent && !base.lostAt;
   // The page answered and the link is not in it: gone, or the link was taken out.
-  const lost = wasLinked && !check.linkPresent;
+  const lost = wasLinked && (!check.linkPresent || check.state === "gone");
   const c = check.control;
   const { lostAt: _lost, ...rest } = base;
   const rel = check.rel && RELS.has(check.rel) ? (check.rel as Syndication["rel"]) : undefined;
@@ -117,11 +126,19 @@ export function rowFromCheck(check: CheckedUrl, ctx: RowContext, existing?: Synd
     target: check.target ?? undefined,
     ...(c
       ? {
-          controlTest: { checkedAt: c.checkedAt, url: c.controlUrl, statusCode: c.statusCode, answersEverything: c.verdict === "soft-200" || c.verdict === "soft-redirect" },
+          controlTest: {
+            checkedAt: c.checkedAt,
+            url: c.controlUrl,
+            statusCode: c.statusCode,
+            answersEverything: c.verdict === "soft-200" || c.verdict === "soft-redirect",
+            ...(c.finalUrl ? { finalUrl: c.finalUrl } : {}),
+            ...(c.clientLinkOnControl ? { clientLinkOnControl: true } : {}),
+          },
           verifiable: c.verdict === "honest-404" ? true : c.verdict === "soft-200" || c.verdict === "soft-redirect" ? false : undefined,
         }
       : {}),
     ...(check.templateFingerprint ? { templateFingerprint: check.templateFingerprint } : {}),
+    pageFinalUrl: check.finalUrl && check.finalUrl !== check.url ? check.finalUrl : undefined,
     ...(live && !base.firstSeenAt ? { firstSeenAt: check.checkedAt } : {}),
     lastCheckedAt: check.checkedAt,
     ...(lost ? { lostAt: check.checkedAt } : !live && base.lostAt ? { lostAt: base.lostAt } : {}),
@@ -139,8 +156,10 @@ export function toReportRow(row: SyndicationRecord): SyndicationReportRow {
   return {
     id: row.id,
     url: row.url,
-    publishedAt: row.publishedAt ?? row.firstSeenAt ?? null,
+    // Only the day it was PUBLISHED: when we first looked says nothing about when it went out.
+    publishedAt: row.publishedAt ?? null,
     distributionPartner: row.distributionPartner ?? null,
+    organic: !!row.organic,
     templateFingerprint: row.templateFingerprint ?? null,
     state: state === "unchecked" ? null : state,
     controlVerdict: controlVerdictOf(row),
@@ -159,8 +178,11 @@ export interface RowView {
   anchor: string | null;
   target: string | null;
   control: ControlVerdict | null;
+  /** indexed?.status ?? "unknown": never "indexed" unless a check said so. */
+  indexed: "indexed" | "not-indexed" | "unknown";
   network: string;
   networkSize: number;
+  firstSeenAt: number | null;
   lastCheckedAt: number | null;
   lostAt: number | null;
   releaseVersion: number | null;
@@ -198,8 +220,10 @@ export function monthSyndicationReport(releases: readonly PrRelease[], rows: rea
           anchor: r.anchor ?? null,
           target: r.target ?? null,
           control: controlVerdictOf(r),
+          indexed: r.indexed?.status ?? "unknown",
           network,
           networkSize: size.get(network) ?? 1,
+          firstSeenAt: r.firstSeenAt ?? null,
           lastCheckedAt: r.lastCheckedAt ?? null,
           lostAt: r.lostAt ?? null,
           releaseVersion: byRelease.get(r.prReleaseId)?.version ?? null,
@@ -209,7 +233,11 @@ export function monthSyndicationReport(releases: readonly PrRelease[], rows: rea
   };
 }
 
-/** The rows whose network group is not what the grouping now says (the rows to save after an add). */
+/**
+ * The rows whose network group is not what the grouping now says (the rows to
+ * save after an add). Pass EVERY placement of the client's month, across its
+ * release versions: the report groups by month, and the stored group must agree.
+ */
 export function regroup(rows: readonly SyndicationRecord[], now: number, actor: string): SyndicationRecord[] {
   const g = groupIntoNetworks(rows.map((r) => toReportRow(r)));
   return rows.filter((r) => r.networkGroup !== g.networkOf[r.id]).map((r) => ({ ...r, networkGroup: g.networkOf[r.id], updatedAt: now, updatedBy: actor }));

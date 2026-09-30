@@ -31,10 +31,11 @@ const P = { id: "p-sfsc", name: "SFSC Test Detailers", client: "https://www.sfsc
 // --- the fake network -----------------------------------------------------------
 const CLIENT = "https://www.sfsc-test.invalid/ceramic-coating/";
 const link = (rel = "") => `<p>Read about <a href="${CLIENT}"${rel ? ` rel="${rel}"` : ""}>ceramic coating</a> here.</p>`;
+const blocks = (n, kind) => Array.from({ length: n }, (_, i) => `<div class="${kind}-b${i % 2 ? "x" : "y"}"><ul class="${kind}-l"></ul></div><section class="${kind}-s${i}"></section>`).join("");
 const tpl = (kind, inner) =>
-  `<html><head><meta name="generator" content="${kind}"></head><body class="b"><header class="${kind}-head"><nav class="${kind}-nav"><ul class="menu"></ul></nav></header>
+  `<html><head><meta name="generator" content="${kind}"></head><body class="b"><header class="${kind}-head"><nav class="${kind}-nav"><ul class="menu"></ul></nav>${blocks(6, `${kind}-top`)}</header>
 <main class="${kind}-main"><article class="${kind}-post">${inner}</article><aside class="${kind}-side"><div class="w"></div><form class="s"></form></aside></main>
-<footer class="${kind}-foot"><div class="cols"><ul class="l"></ul></div><div class="c"></div></footer></body></html>`;
+<footer class="${kind}-foot"><div class="cols"><ul class="l"></ul></div><div class="c"></div>${blocks(6, `${kind}-bot`)}</footer></body></html>`;
 // host -> { soft?: true (answers 200 to anything), pages: { path: { html, status? } } }
 const SITES = {
   "a-news.test": { pages: { "/pr": { html: tpl("wire", link()) } } },
@@ -47,10 +48,18 @@ const SITES = {
   "blog-y.test": { pages: { "/post": { html: tpl("blogcms", link()) } } },
   "nofollow.test": { pages: { "/pr": { html: tpl("nof", link("nofollow")) } } },
 };
+// Each bulk site has a skeleton of its own (class names with digits are ignored by the fingerprint, so the kind is spelled in letters).
+const letters = (i) => String.fromCharCode(97 + Math.floor(i / 26), 97 + (i % 26));
+for (let i = 0; i < 60; i++) SITES[`bulk${i}.test`] = { pages: { "/pr": { html: tpl(`site${letters(i)}`, link()) } } };
+const counters = { client: 0, controls: 0 };
 const fakeFetch = async (url) => {
   const u = new URL(url);
   const html = { "content-type": "text/html" };
-  if (u.host.endsWith("sfsc-test.invalid")) return new Response("", { status: 200 });
+  if (u.host.endsWith("sfsc-test.invalid")) {
+    counters.client++;
+    return new Response("", { status: 200 });
+  }
+  if (u.pathname.includes("ranklens-control-")) counters.controls++;
   const site = SITES[u.host];
   if (!site) throw new Error(`ENOTFOUND ${u.host}`);
   const page = site.pages[u.pathname];
@@ -176,19 +185,26 @@ async function main() {
   assert.equal(pv.preview, true);
   assert.equal(pv.wrote, false);
   assert.ok(pv.warnings.some((w) => /fact check/i.test(w)), "no fact check is a warning, not a block");
-  await call("approve_pr_release", { releaseId: v1, approvedBy: "Claude", confirm: true }, { expectError: true });
+  await call("approve_pr_release", { releaseId: v1, approvedBy: "Claude", confirm: true, evidence: "yes" }, { expectError: true });
+  const noYes = await call("approve_pr_release", { releaseId: v1, approvedBy: "Kalraj", confirm: true }, { expectError: true });
+  assert.match(noYes.error, /yes, quoted/i, "approving through the MCP needs the user's yes as evidence");
+  const noEvidence = await call("update_pr_release", { releaseId: v1, facts: [{ fact: "Owner is Jess Carter", pass: true }] }, { expectError: true });
+  assert.match(noEvidence.error, /evidence URL/i, "a passing fact without evidence is refused");
+  await call("update_pr_release", { releaseId: v1, facts: [{ fact: "Owner is Jess Carter", pass: true, evidenceUrl: "not a url" }] }, { expectError: true });
   const failed = await call("update_pr_release", { releaseId: v1, facts: [{ fact: "Owner is Jess Carter", pass: true, evidenceUrl: "https://sfsc-test.invalid/about" }, { fact: "Coating lasts for years", pass: false, note: "the site says 5 years" }] });
   assert.equal(failed.release.factCheck.result, "fail");
-  const blocked = await call("approve_pr_release", { releaseId: v1, approvedBy: "Kalraj", confirm: true }, { expectError: true });
+  const blocked = await call("approve_pr_release", { releaseId: v1, approvedBy: "Kalraj", confirm: true, evidence: '"yes, approve it"' }, { expectError: true });
   assert.match(blocked.error, /fact check failed/i);
   const edited = await call("update_pr_release", { releaseId: v1, body: BODY.replace("for years", "for up to 5 years") });
   assert.equal(edited.release.factCheck, null, "a copy edit drops the fact check");
   assert.match(edited.summary, /fact check was dropped/);
   const passed = await call("update_pr_release", { releaseId: v1, facts: [{ fact: "Owner is Jess Carter", pass: true, evidenceUrl: "https://sfsc-test.invalid/about" }, { fact: "Coating lasts up to 5 years", pass: true, evidenceUrl: "https://sfsc-test.invalid/ceramic-coating/" }] });
   assert.equal(passed.release.factCheck.result, "pass");
-  const approved = await call("approve_pr_release", { releaseId: v1, approvedBy: "Kalraj", confirm: true });
+  const approved = await call("approve_pr_release", { releaseId: v1, approvedBy: "Kalraj", confirm: true, evidence: 'Kalraj in chat: "yes, approve the August release"' });
   assert.equal(approved.release.status, "approved");
   assert.equal(approved.release.approvedBy, "Kalraj");
+  assert.equal(approved.release.approvedVia, "mcp");
+  assert.equal((await vaultTable("prRelease")).find((r) => r.id === v1).approvalEvidence, 'Kalraj in chat: "yes, approve the August release"');
   assert.equal(approved.release.locked, true);
   log("  ok: preview writes nothing; Claude can't approve as itself; a failed fact check blocks; a copy edit drops the check; approved and locked");
 
@@ -221,17 +237,23 @@ async function main() {
   assert.equal(wave.checked, true);
   assert.equal(wave.release.id, v1);
   assert.equal(wave.newPlacements, 6);
+  assert.ok(!wave.warnings.some((w) => /No distribution partner/.test(w)), "the release has a distribution service");
+  assert.ok(wave.warnings.some((w) => /not counted as live/.test(w)));
+  assert.ok(wave.placements.every((p) => p.indexed === "unknown"), "indexed is unknown until a check says otherwise");
   assert.equal(wave.duplicatesInInput, 1, "www and a trailing slash are the same page");
   assert.deepEqual(wave.rejected.map((r) => r.text), ["not", "a", "url"]);
   const st = Object.fromEntries(wave.placements.map((p) => [p.url.replace("https://", ""), p]));
+  assert.equal(st["a-news.test/pr"].statusCode, 200);
   assert.equal(st["a-news.test/pr"].state, "live");
   assert.equal(st["a-news.test/pr"].control, "honest-404");
-  assert.equal(st["soft.test/pr"].state, "live", "a link in the page is live even on a soft host");
+  assert.equal(st["soft.test/pr"].state, "live-unverified", "a link on a host that 200s everything is not live");
   assert.equal(st["soft.test/pr"].control, "soft-200");
   assert.equal(st["soft.test/ghost"].state, "suspect-soft-404", "a 200 with no link on a host that 200s everything is not live");
   assert.equal(st["gone.test/pr"].state, "gone");
   const organic = await call("add_syndication_urls", { project: P.id, urls: ["https://indie.test/review", "https://blog-x.test/post", "https://blog-y.test/post", "https://nofollow.test/pr"], organic: true, publishedAt: "2026-08-20" });
   assert.equal(organic.newPlacements, 4);
+  assert.ok(st["a-news.test/pr"].target?.includes("sfsc-test.invalid"), "the target is reported");
+  assert.ok(st["a-news.test/pr"].firstSeenAt && st["a-news.test/pr"].lastCheckedAt);
   log(`  ok: ${wave.summary}`);
 
   // 5. The report: total beside independent.
@@ -239,19 +261,22 @@ async function main() {
   const rep = await call("pr_syndication_report", { project: P.id });
   assert.equal(rep.month, "2026-08");
   assert.equal(rep.totals.totalPlacements, 10);
-  assert.equal(rep.totals.live, 8);
-  assert.equal(rep.totals.liveDofollow, 7, "the nofollow page is live but not counted as dofollow");
+  assert.equal(rep.totals.live, 7);
+  assert.equal(rep.totals.liveUnverified, 1, "soft.test/pr: a link on a host that 200s everything");
+  assert.equal(rep.totals.liveDofollow, 6, "the nofollow page is live but not counted as dofollow");
   assert.equal(rep.totals.gone, 1);
   assert.equal(rep.totals.unverified, 1);
   assert.equal(rep.totals.independentSources, 4, "the EIN wave, the two blogs on one template, the indie page, the nofollow page");
   assert.equal(rep.totals.independentLive, 4);
-  assert.match(rep.headline, /10 placements, 8 live, from 4 independent sources\./);
+  assert.match(rep.headline, /10 placements, 7 live, from 4 independent sources\. \(1 more can't be verified\.\)/);
+  assert.ok(rep.placements.every((p) => p.indexed === "unknown" && "statusCode" in p && "firstSeenAt" in p && "lastCheckedAt" in p && "target" in p), "indexed, status code, target, first seen and last checked are all in the report");
   assert.ok(rep.placements.every((p) => p.control), "every placement has a control-test result");
   assert.deepEqual(rep.unreliableHosts, ["soft.test"]);
   const blog = rep.networks.find((n) => n.domains.includes("blog-x.test"));
   assert.deepEqual(blog.why, ["template+week"]);
   const wireNet = rep.networks.find((n) => n.domains.includes("a-news.test"));
   assert.equal(wireNet.placements, 6);
+  assert.deepEqual(wireNet.why.includes("same-partner"), true);
   assert.equal(wireNet.distributionPartner, "EIN Presswire", "the release's service is the partner");
   assert.equal(rep.placements.find((p) => p.url.includes("indie.test")).network !== wireNet.id, true);
   log(`  ok: ${rep.headline}`);
@@ -268,18 +293,22 @@ async function main() {
   assert.equal(syn.createdBy, "claude");
   assert.ok(syn.networkGroup && syn.templateFingerprint && syn.controlTest?.answersEverything === false);
   const rep2 = await call("pr_syndication_report", { project: P.id });
-  assert.equal(rep2.totals.live, 7);
+  assert.equal(rep2.totals.live, 6);
   assert.equal(rep2.totals.linkMissing, 1);
-  log("  ok: link-missing with a lostAt; report moves to 7 live");
+  log("  ok: link-missing with a lostAt; report moves to 6 live");
 
   // 7. A new version, and supersession.
   log("\n7. Version 2");
-  const v2 = await call("create_pr_release", { project: P.id, month: "2026-08", headline: "SFSC Test adds ceramic coating and PPF" });
+  const v2 = await call("create_pr_release", { project: P.id, month: "2026-08", headline: "SFSC Test adds ceramic coating and PPF", boilerplate: "About SFSC Test." });
   assert.equal(v2.release.version, 2);
   assert.equal(v2.release.previousId, v1);
   assert.equal(v2.release.factCheck, null, "a new version starts without a fact check");
   assert.match(v2.summary, /headline/);
-  const a2 = await call("approve_pr_release", { releaseId: v2.release.id, approvedBy: "Kalraj", confirm: true });
+  // an empty string clears an optional field
+  const cleared = await call("update_pr_release", { releaseId: v2.release.id, boilerplate: "" });
+  assert.equal((await vaultTable("prRelease")).find((r) => r.id === v2.release.id).boilerplate, undefined, "boilerplate can be cleared");
+  assert.ok(cleared.release);
+  const a2 = await call("approve_pr_release", { releaseId: v2.release.id, approvedBy: "Kalraj", confirm: true, evidence: '"go ahead with v2"' });
   assert.match(a2.summary, /Superseded: version 1/);
   assert.ok(a2.release.findings.some((f) => f.check === "fact-statement"), "approved without a fact check is recorded");
   const list = await call("list_pr_releases", { project: P.id });
@@ -287,11 +316,67 @@ async function main() {
   assert.equal(list.releases.find((r) => r.version === 1).placements, 10, "the placements stay with the version they were published under");
   const rep3 = await call("pr_syndication_report", { project: P.id });
   assert.equal(rep3.totals.totalPlacements, 10, "the month's report still counts them");
-  await call("update_pr_release", { releaseId: v1, status: "sent" }, { expectError: true });
-  const sent = await call("update_pr_release", { releaseId: a2.release.id, status: "sent", distribution: { sentAt: "2026-08-03" } });
+  await call("update_pr_release", { releaseId: v1, status: "sent", confirm: true, evidence: '"sent"' }, { expectError: true }); // superseded
+  // Claude does not mark a release sent on its own
+  const noConfirm = await call("update_pr_release", { releaseId: a2.release.id, status: "sent" }, { expectError: true });
+  assert.match(noConfirm.error, /user's decision/);
+  await call("update_pr_release", { releaseId: a2.release.id, status: "sent", confirm: true }, { expectError: true });
+  const sent = await call("update_pr_release", { releaseId: a2.release.id, status: "sent", confirm: true, evidence: 'Kalraj: "it went out this morning"', distribution: { sentAt: "2026-08-03" } });
   assert.equal(sent.release.status, "sent");
-  await call("update_pr_release", { releaseId: a2.release.id, status: "sent" }, { expectError: true });
-  log("  ok: v2 is a new draft, approval supersedes v1, status only moves forward");
+  const sentRow = (await vaultTable("prRelease")).find((r) => r.id === a2.release.id);
+  assert.equal(sentRow.sentVia, "mcp");
+  assert.match(sentRow.sentEvidence, /went out this morning/);
+  await call("update_pr_release", { releaseId: a2.release.id, status: "sent", confirm: true, evidence: "again" }, { expectError: true });
+  log("  ok: v2 is a new draft, approval supersedes v1, status only moves forward, sent needs the user's yes");
+
+  // 8. Placements of the later version join the month's networks; stored groups agree with the report.
+  log("\n8. The month, across versions");
+  const more = await call("add_syndication_urls", { project: P.id, releaseId: a2.release.id, urls: ["https://bulk0.test/pr"] });
+  assert.equal(more.release.id, a2.release.id);
+  const repM = await call("pr_syndication_report", { project: P.id });
+  assert.equal(repM.totals.totalPlacements, 11);
+  const netById = Object.fromEntries(repM.placements.map((p) => [p.url, p.network]));
+  const stored = await vaultTable("syndication");
+  for (const row of stored) assert.equal(row.networkGroup, netById[row.url], `the stored group of ${row.url} is the report's`);
+  assert.equal(netById["https://bulk0.test/pr"], netById["https://a-news.test/pr"], "v2 carries the same distributor: the same network as v1's wave");
+  log("  ok: stored networkGroup == the report's network for every placement, across versions");
+
+  // 9. A long batch: saved in chunks, control tests per folder, the client's links followed once.
+  log("\n9. A long batch");
+  counters.client = 0;
+  counters.controls = 0;
+  const bulk = Array.from({ length: 60 }, (_, i) => `https://bulk${i}.test/pr`).filter((u) => u !== "https://bulk0.test/pr");
+  const big = await call("add_syndication_urls", { project: P.id, releaseId: a2.release.id, urls: bulk, organic: true, publishedAt: "2026-08-25" });
+  assert.equal(big.newPlacements, 59);
+  assert.equal(big.remainingUrls, undefined, "everything was checked inside the deadline");
+  assert.ok(counters.client <= 2, `the client's link was followed ${counters.client} times for 59 pages (once per distinct request, not per page)`);
+  assert.equal(counters.controls, 59, "one control test per host folder");
+  assert.ok((await vaultTable("syndication")).length >= 70, "every chunk was saved");
+  assert.ok(big.warnings.every((w) => !/No distribution partner/.test(w)));
+  // each bulk host has its own template: they are organic, independent sources
+  const repB = await call("pr_syndication_report", { project: P.id });
+  assert.equal(repB.totals.totalPlacements, 70);
+  assert.ok(repB.totals.independentSources >= 60, "59 organic pickups on 59 sites are independent sources");
+  log(`  ok: 59 URLs in ${Math.ceil(59 / 25)} chunks; ${counters.controls} control tests, ${counters.client} client fetches`);
+
+  // 10. A release with no distribution service: placements not marked organic count as one source, with a warning.
+  log("\n10. Origin unknown");
+  const sep = await call("create_pr_release", { project: P.id, month: "2026-09", headline: "SFSC Test in September", body: BODY, links: [{ url: CLIENT, anchor: "ceramic coating" }] });
+  await call("update_pr_release", { releaseId: sep.release.id, facts: [{ fact: "Owner is Jess Carter", pass: true, evidenceUrl: "https://sfsc-test.invalid/about" }] });
+  await call("approve_pr_release", { releaseId: sep.release.id, approvedBy: "Kalraj", confirm: true, evidence: '"yes"' });
+  const unk = await call("add_syndication_urls", { project: P.id, releaseId: sep.release.id, urls: ["https://indie.test/review", "https://blog-x.test/post", "https://nofollow.test/pr"] });
+  assert.ok(unk.warnings.some((w) => /No distribution partner/.test(w)), "the tool warns");
+  const repU = await call("pr_syndication_report", { project: P.id, month: "2026-09" });
+  assert.equal(repU.totals.totalPlacements, 3);
+  assert.equal(repU.totals.independentSources, 1, "three placements of unknown origin are ONE source, not three");
+  assert.equal(repU.totals.unassignedPlacements, 3);
+  assert.ok(repU.warnings.some((w) => /no distribution partner/.test(w) && /organic: true/.test(w)));
+  const fixed = await call("add_syndication_urls", { project: P.id, releaseId: sep.release.id, urls: ["https://indie.test/review", "https://nofollow.test/pr"], organic: true });
+  assert.equal(fixed.newPlacements, 0);
+  const repF = await call("pr_syndication_report", { project: P.id, month: "2026-09" });
+  assert.equal(repF.totals.independentSources, 3, "marking two of them organic splits them out: each organic pickup, and the one of unknown origin");
+  assert.equal(repF.totals.unassignedPlacements, 1);
+  log("  ok: unknown origin is one source with a warning; saying organic splits it out");
 
   log("\nPR checks passed");
 }

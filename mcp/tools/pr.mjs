@@ -16,9 +16,8 @@ import { z } from "zod";
 import { PR_LOCKED_FIELDS } from "../../src/lib/placement/types.ts";
 import { prViolations } from "../../src/lib/placement/guards.ts";
 import { projectDomain } from "../../src/lib/projectDomain.ts";
-import { groupIntoNetworks } from "../../src/lib/pr/networks.ts";
 import { advanceStatus, applyPrPatch, approveRelease, currentRelease, factCheckFrom, nextVersion, releaseDiff, releasesOfMonth, reviewForApproval, supersededBy } from "../../src/lib/pr/release.ts";
-import { monthSyndicationReport, rowFromCheck, syndicationId, toReportRow, uncheckedRow } from "../../src/lib/pr/syndicationRows.ts";
+import { monthSyndicationReport, regroup, rowFromCheck, syndicationId, uncheckedRow } from "../../src/lib/pr/syndicationRows.ts";
 import { parseUrlList } from "../../src/lib/pr/syndication.ts";
 import { checkSyndicationBatch, makeCheckLink } from "../../server/syndication.mjs";
 import { uploadFile } from "../filesSource.mjs";
@@ -27,6 +26,8 @@ import { DAY, DEDUPE, DRY_RUN, EVIDENCE, MONTH, PROJECT, fail, guarded, json, pr
 import { checkPlacement } from "./marketplace.mjs";
 
 const MAX_URLS = 300;
+const CHUNK = 25;
+const DEFAULT_DEADLINE_S = 240;
 
 /** The checks' network. Tests swap in a fake fetch and guard; nothing else sets this. */
 export const checkNetwork = { fetchImpl: undefined, guard: undefined };
@@ -88,10 +89,41 @@ export const showRelease = (r, syndications = []) => ({
   factCheck: r.factCheck ? { checkedAt: iso(r.factCheck.checkedAt), result: r.factCheck.result, facts: r.factCheck.facts.length, failed: r.factCheck.facts.filter((f) => !f.pass).map((f) => f.fact) } : null,
   approvedAt: iso(r.approvedAt),
   approvedBy: r.approvedBy ?? null,
+  approvedVia: r.approvedVia ?? null,
   distribution: r.distribution ?? null,
   findings: r.findings ?? [],
   placements: syndications.filter((s) => s.prReleaseId === r.id).length,
   createdBy: r.createdBy ?? "operator",
+});
+
+/** A placement as the tools show it. */
+const placementOut = (r) => ({
+  url: r.url,
+  state: r.state,
+  statusCode: r.statusCode,
+  control: r.control,
+  rel: r.rel,
+  anchor: r.anchor,
+  target: r.target,
+  indexed: r.indexed, // "unknown" unless a check said otherwise
+  network: r.network,
+  firstSeenAt: iso(r.firstSeenAt),
+  lastCheckedAt: iso(r.lastCheckedAt),
+  lostAt: iso(r.lostAt),
+});
+
+const reportTotals = (sum) => ({
+  totalPlacements: sum.totalPlacements,
+  live: sum.live,
+  liveUnverified: sum.liveUnverified,
+  liveDofollow: sum.liveDofollow,
+  linkMissing: sum.linkMissing,
+  gone: sum.gone,
+  unverified: sum.unverified,
+  independentSources: sum.independentSources,
+  independentLive: sum.independentLive,
+  unassignedPlacements: sum.unassignedPlacements,
+  unreliableHosts: sum.unreliableHosts,
 });
 
 const violationText = (vs) => vs.map((v) => v.message).join(" ");
@@ -188,7 +220,7 @@ export function registerPrTools(server) {
     {
       title: "Update a press release",
       description:
-        "Edit a DRAFT's copy (any change to the copy drops its fact check, so run it again), record the FACT CHECK result (facts, each pass or fail with its evidence; result is pass only when every fact passes), record the distribution (service, cost, send date) and mark a release sent or published. Once approved, the copy is locked: make a new version with create_pr_release. Status only moves forward; there is no way back to draft.",
+        "Edit a DRAFT's copy (any change to the copy drops its fact check, so run it again), record the FACT CHECK result (facts, each pass or fail with its evidence; result is pass only when every fact passes), record the distribution (service, cost, send date) and mark a release sent or published. Once approved, the copy is locked: make a new version with create_pr_release. Status only moves forward; there is no way back to draft. Marking it sent or published needs confirm: true and the user's yes quoted in evidence. Every passing fact needs an http(s) evidence URL. An empty string clears an optional text field (boilerplate, subheadline, dateline, contact).",
       inputSchema: {
         releaseId: z.string().min(1),
         headline: z.string().min(1).max(300).optional(),
@@ -204,12 +236,14 @@ export function registerPrTools(server) {
           .object({ service: z.string().max(200).optional(), cost: z.number().min(0).max(1_000_000).optional(), currency: z.string().length(3).optional(), sentAt: DAY.optional() })
           .optional()
           .describe("Service, cost and send date. Never card or bank details."),
-        status: z.enum(["sent", "published"]).optional(),
-        evidence: EVIDENCE,
+        status: z.enum(["sent", "published"]).optional().describe("Marking a release sent or published is the operator's call: it needs confirm: true and evidence (the user's yes, quoted)."),
+        confirm: z.boolean().optional().describe("true only after the user has said yes to the status change."),
+        evidence: EVIDENCE.describe("What this is based on. For a status change: the user's yes, quoted."),
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ releaseId, images, facts, distribution, status, evidence, dryRun, ...copy }) => {
+    guarded(async ({ releaseId, images, facts, distribution, status, confirm, evidence, dryRun, ...copy }) => {
+      if (status && (!confirm || !evidence?.trim())) return fail(`Marking a release ${status} is the user's decision. Ask them, then pass confirm: true and evidence (their yes, quoted).`);
       const stored = images?.length && !dryRun ? await storeImages(images) : undefined;
       const out = await writeTables(["prRelease"], (t) => {
         const cur = (t.prRelease || []).find((r) => r.id === releaseId);
@@ -223,8 +257,8 @@ export function registerPrTools(server) {
         });
         if (!Object.keys(patch).length && !status) throw new Error("Nothing to change.");
         let row = applyPrPatch(cur, patch, now, CLAUDE);
-        if (status) row = advanceStatus(row, status, now, CLAUDE);
-        if (evidence) row.evidence = evidence;
+        if (status) row = advanceStatus(row, status, now, CLAUDE, { via: "mcp", evidence });
+        if (evidence && !status) row.evidence = evidence; // with a status change it is the user's yes, kept as sentEvidence / publishedEvidence
         const v = prViolations(row);
         if (v.length) throw new Error(`Refused: ${violationText(v)}`);
         return { ops: [{ op: "put", table: "prRelease", row }], result: { release: row, dropped: cur.factCheck && !row.factCheck } };
@@ -243,16 +277,18 @@ export function registerPrTools(server) {
     {
       title: "Approve a press release version (locks its copy)",
       description:
-        "Approve a draft. THE COPY IS LOCKED from then on, on the server, and any earlier draft or approved-but-unsent version of the month is superseded. Approval is the operator's decision: call WITHOUT confirm first to see what would lock and any warnings, tell the user, and only pass confirm: true after they say yes. approvedBy is the person who approved it (the user), never Claude. A failed fact check blocks approval; no fact check at all is allowed and is recorded on the release as a warning.",
+        "Approve a draft. THE COPY IS LOCKED from then on, on the server, and any earlier draft or approved-but-unsent version of the month is superseded. Approval is the operator's decision: call WITHOUT confirm first to see what would lock and any warnings, tell the user, and only pass confirm: true, with their yes quoted in evidence, after they say yes. approvedBy is the person who approved it (the user), never Claude. A failed fact check blocks approval; no fact check at all is allowed and is recorded on the release as a warning.",
       inputSchema: {
         releaseId: z.string().min(1),
         approvedBy: z.string().min(1).max(200).describe("Who approved it: the user's name."),
         confirm: z.boolean().optional().describe("true only after the user has said yes. Without it, this is a preview and writes nothing."),
+        evidence: EVIDENCE.describe("Required with confirm: the user's yes, quoted. Stored on the release with approvedVia \"mcp\"."),
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ releaseId, approvedBy, confirm, dryRun }) => {
+    guarded(async ({ releaseId, approvedBy, confirm, evidence, dryRun }) => {
       if (/^claude$/i.test(approvedBy.trim())) return fail("approvedBy must be the person who approved it, not Claude.");
+      if (confirm && !evidence?.trim()) return fail("Approving needs the user's yes, quoted, as evidence. Ask them, then pass confirm: true and evidence.");
       if (!confirm) {
         const { tables } = await readTables(["prRelease"]);
         const cur = (tables.prRelease || []).find((r) => r.id === releaseId);
@@ -277,7 +313,7 @@ export function registerPrTools(server) {
         const cur = rows.find((r) => r.id === releaseId);
         if (!cur) throw new Error(`No press release ${releaseId}. list_pr_releases shows the ids.`);
         const { now } = clock();
-        const approved = approveRelease(cur, approvedBy, now, CLAUDE);
+        const approved = approveRelease(cur, approvedBy, now, CLAUDE, { via: "mcp", evidence });
         const old = supersededBy(rows, approved, now, CLAUDE);
         return { ops: [approved, ...old].map((row) => ({ op: "put", table: "prRelease", row })), result: { approved, superseded: old.map((v) => v.version) } };
       }, { dryRun });
@@ -295,7 +331,7 @@ export function registerPrTools(server) {
     {
       title: "Add where a press release was published",
       description:
-        `Record the URLs a release was published at, in bulk (up to ${MAX_URLS}): pass urls and/or text (one per line). Each URL gets a 404 CONTROL TEST on its host (an invented page: does the host say 404?) and is fetched for a link to the client. A host that answers 200 to anything is marked unverifiable: a 200 there proves nothing, and a page with no link there is "suspect-soft-404", never live. Unless organic:true, placements are taken to come through the release's distribution service (or distributionPartner). They are grouped into NETWORKS (same site; same distribution partner or same page template within a week) so the report shows independent sources beside total placements. The release must be approved or later. Re-adding a URL re-checks it and records the date a link was lost. check:false records URLs without fetching anything. dryRun still fetches (reads only) and writes nothing.`,
+        `Record the URLs a release was published at, in bulk (up to ${MAX_URLS}): pass urls and/or text (one per line). Each URL gets a 404 CONTROL TEST (an invented page in the same folder on the same host: does it say 404?) and is fetched for a link to the client. A host that answers 200 to anything can't show a page exists: a link there is "live-unverified", never live; no link there is "suspect-soft-404"; a page that lands where the invented page landed is gone. Unless organic:true, placements are taken to come through the release's distribution service (or distributionPartner); the SAME partner is ONE network whatever the dates, and placements with no partner that aren't organic count as ONE source until you say where they came from. The report shows independent sources beside total placements. The release must be approved or later. Re-adding a URL re-checks it and records the date a link was lost. URLs are checked and saved in chunks of ${CHUNK}; after deadlineSeconds (default ${DEFAULT_DEADLINE_S}) no new check starts, the rest are recorded UNCHECKED and listed in remainingUrls: call again with those. check:false records URLs without fetching. dryRun still fetches (reads only) and writes nothing.`,
       inputSchema: {
         project: PROJECT,
         releaseId: z.string().optional().describe("Which release. Default: the release for month, else the client's latest approved, sent or published one."),
@@ -304,15 +340,16 @@ export function registerPrTools(server) {
         text: z.string().max(200_000).optional().describe("Pasted URLs, one per line (or separated by spaces or commas)."),
         distributionPartner: z.string().max(200).optional().describe("Who distributed these. Default: the release's distribution service."),
         organic: z.boolean().optional().describe("true: these were picked up on their own, not distributed by the release's service (no partner, so they are not grouped with its wave)."),
-        publishedAt: DAY.optional().describe("The day they were published, for the same-week grouping. Default: the day they were first seen."),
+        publishedAt: DAY.optional().describe("The day they were published (used for the same-template-same-week grouping). Not the day we looked."),
         targetPage: z.string().max(2000).optional().describe("Only a link to this page counts. Default: any link to the client."),
         anchorText: z.string().max(300).optional(),
         check: z.boolean().optional().describe("Default true. false: record without fetching."),
+        deadlineSeconds: z.number().int().min(10).max(540).optional().describe(`Stop starting new checks after this long (default ${DEFAULT_DEADLINE_S}).`),
         evidence: EVIDENCE,
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, releaseId, month, urls = [], text = "", distributionPartner, organic, publishedAt, targetPage, anchorText, check = true, evidence, dryRun }) => {
+    guarded(async ({ project, releaseId, month, urls = [], text = "", distributionPartner, organic, publishedAt, targetPage, anchorText, check = true, deadlineSeconds = DEFAULT_DEADLINE_S, evidence, dryRun }) => {
       const p = await resolveProject(project);
       const { urls: list, rejected, duplicates } = parseUrlList([...urls, text].join("\n"));
       if (!list.length) return fail("No usable URLs.", { rejected });
@@ -320,7 +357,7 @@ export function registerPrTools(server) {
       const clientDomain = projectDomain(p);
       if (check && !clientDomain) return fail(`${p.name} has no domain (set_project_domain), so there is no link to look for.`);
 
-      // Which release? (a first read; the write reads again)
+      // Which release? (a first read; each write reads again)
       const first = await readTables(["prRelease"]);
       const all = (first.tables.prRelease || []).filter((r) => r.projectId === p.id);
       const release = releaseId
@@ -331,66 +368,90 @@ export function registerPrTools(server) {
       if (!release) return fail(releaseId ? `No press release ${releaseId} for ${p.name}.` : "No approved release to attach these to. Approve one first (approve_pr_release), or pass releaseId.");
       if (release.status === "draft" || release.status === "superseded") return fail(`${release.month} version ${release.version} is ${release.status}: placements attach to an approved, sent or published release.`);
       const when = publishedAt ? Date.parse(`${publishedAt}T12:00:00Z`) : undefined;
+      const partner = organic ? undefined : (distributionPartner ?? release.distribution?.service);
+      const warnings = [];
+      if (!partner && !organic) warnings.push("No distribution partner: this release has no distribution service and none was passed, and these aren't marked organic. They count as ONE source until you say where they came from (re-add with distributionPartner, or organic: true).");
 
-      const checked = check
-        ? await checkSyndicationBatch(list, { clientDomain, targetPage, anchorText, checkLink: makeCheckLink(checkPlacement, netOpts()), ...netOpts() })
-        : null;
-      const byUrl = new Map((checked ?? []).map((c) => [c.url, c]));
+      const deadlineAt = Date.now() + deadlineSeconds * 1000;
+      const checkLink = check ? makeCheckLink(checkPlacement, netOpts()) : null;
+      const controlCache = new Map();
+      const byUrl = new Map();
+      const agg = { dryRun: !!dryRun, wrote: false, conflictsRetried: 0, changes: [], refused: [] };
+      let state = null; // the last compute's result (rows of the month after the write)
+      let fresh = 0;
 
-      const out = await writeTables(["prRelease", "syndication"], (t) => {
-        const { now } = clock();
-        const rel = (t.prRelease || []).find((r) => r.id === release.id) ?? release;
-        const existing = new Map((t.syndication || []).filter((s) => s.prReleaseId === rel.id).map((s) => [s.id, s]));
-        const partner = organic ? undefined : (distributionPartner ?? rel.distribution?.service);
-        const ctx = { projectId: p.id, prReleaseId: rel.id, actor: CLAUDE, now, evidence, distributionPartner: partner, publishedAt: when };
-        const changed = new Map();
-        const touched = [];
-        const fresh = list.filter((u) => !existing.has(syndicationId(rel.id, u))).length;
-        for (const url of list) {
-          const id = syndicationId(rel.id, url);
-          const cur = existing.get(id);
-          const row = byUrl.has(url) ? rowFromCheck(byUrl.get(url), ctx, cur) : uncheckedRow(url, ctx, cur);
-          // A re-add with a new partner or date updates those too.
-          if (cur && (partner || when)) Object.assign(row, clean({ distributionPartner: partner, publishedAt: when }));
-          touched.push(id);
-          if (JSON.stringify({ ...row, updatedAt: 0, updatedBy: 0 }) !== JSON.stringify({ ...(cur ?? {}), updatedAt: 0, updatedBy: 0 })) changed.set(id, row);
-          existing.set(id, row);
-        }
-        // Network groups across every placement of this release.
-        const rows = [...existing.values()];
-        const g = groupIntoNetworks(rows.map((r) => toReportRow(r)));
-        for (const r of rows) {
-          const net = g.networkOf[r.id];
-          if (r.networkGroup !== net) {
-            const withNet = { ...(changed.get(r.id) ?? r), networkGroup: net, ...(changed.has(r.id) ? {} : { updatedAt: now, updatedBy: CLAUDE }) };
-            changed.set(r.id, withNet);
-            existing.set(r.id, withNet);
+      const write = async (subset) => {
+        const out = await writeTables(["prRelease", "syndication"], (t) => {
+          const { now } = clock();
+          const rel = (t.prRelease || []).find((r) => r.id === release.id) ?? release;
+          const monthIds = new Set(releasesOfMonth((t.prRelease || []).filter((r) => r.projectId === p.id), p.id, rel.month).map((r) => r.id));
+          const existing = new Map((t.syndication || []).filter((s) => monthIds.has(s.prReleaseId)).map((s) => [s.id, s]));
+          const ctx = { projectId: p.id, prReleaseId: rel.id, actor: CLAUDE, now, evidence, distributionPartner: partner, organic, publishedAt: when };
+          const changed = new Map();
+          let isNew = 0;
+          for (const url of subset) {
+            const id = syndicationId(rel.id, url);
+            const cur = existing.get(id);
+            if (!cur) isNew++;
+            const c = byUrl.get(url);
+            const row = c && !c.skipped ? rowFromCheck(c, ctx, cur) : uncheckedRow(url, ctx, cur);
+            // A re-add with a new partner or date updates those too.
+            if (cur && (partner || organic || when)) Object.assign(row, clean({ distributionPartner: partner, organic: organic || undefined, publishedAt: when }));
+            if (JSON.stringify({ ...row, updatedAt: 0, updatedBy: 0 }) !== JSON.stringify({ ...(cur ?? {}), updatedAt: 0, updatedBy: 0 })) changed.set(id, row);
+            existing.set(id, row);
           }
-        }
-        return {
-          ops: [...changed.values()].map((row) => ({ op: "put", table: "syndication", row })),
-          result: { touched, fresh, allRows: [...existing.values()], release: rel },
-        };
-      }, { dryRun });
+          // Network groups across the client's whole month, as the report groups them.
+          for (const r of regroup([...existing.values()], now, CLAUDE)) {
+            const base = changed.get(r.id);
+            const row = base ? { ...base, networkGroup: r.networkGroup } : r;
+            changed.set(r.id, row);
+            existing.set(r.id, row);
+          }
+          return { ops: [...changed.values()].map((row) => ({ op: "put", table: "syndication", row })), result: { fresh: isNew, allRows: [...existing.values()], monthReleases: [...monthIds] } };
+        }, { dryRun });
+        agg.wrote ||= out.wrote;
+        agg.conflictsRetried += out.conflictsRetried ?? 0;
+        agg.changes.push(...out.changes);
+        agg.refused.push(...(out.refused ?? []));
+        fresh += out.result.fresh;
+        state = out.result;
+      };
 
-      const { touched, fresh, allRows, release: rel } = out.result;
-      const monthReleases = releasesOfMonth(all, p.id, rel.month);
-      const report = monthSyndicationReport(monthReleases.length ? monthReleases : [rel], allRows);
-      const inBatch = new Set(touched);
+      const skipped = [];
+      const chunks = Array.from({ length: Math.ceil(list.length / CHUNK) }, (_, i) => list.slice(i * CHUNK, (i + 1) * CHUNK));
+      for (const chunk of chunks) {
+        if (checkLink && Date.now() <= deadlineAt) {
+          const checked = await checkSyndicationBatch(chunk, { clientDomain, targetPage, anchorText, checkLink, deadlineAt, cache: controlCache, ...netOpts() });
+          for (const c of checked) {
+            byUrl.set(c.url, c);
+            if (c.skipped) skipped.push(c.url);
+          }
+        } else if (checkLink) skipped.push(...chunk);
+        if (!dryRun) await write(chunk); // each chunk is saved as soon as it is checked
+      }
+      if (dryRun) await write(list);
+
+      const rel = (state && all.find((r) => r.id === release.id)) || release;
+      const monthReleases = all.filter((r) => r.month === rel.month);
+      const report = monthSyndicationReport(monthReleases.length ? monthReleases : [rel], state?.allRows ?? []);
+      const inBatch = new Set(list.map((u) => syndicationId(rel.id, u)));
       const rowsOut = report.rows.filter((r) => inBatch.has(r.id));
       const counts = rowsOut.reduce((a, r) => ({ ...a, [r.state]: (a[r.state] ?? 0) + 1 }), {});
+      const out = { ...agg, refused: agg.refused.length ? agg.refused : undefined };
       return json({
         project: projectRef(p),
         ...writeReport(
-          `${dryRun ? "Would record" : "Recorded"} ${list.length} URL${list.length === 1 ? "" : "s"} for ${rel.month} version ${rel.version}: ${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ")}. ${report.summary.headline}`,
+          `${dryRun ? "Would record" : "Recorded"} ${list.length} URL${list.length === 1 ? "" : "s"} for ${rel.month} version ${rel.version}: ${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ")}. ${report.summary.headline}${skipped.length ? ` ${skipped.length} not checked before the time limit: recorded unchecked, call again with remainingUrls.` : ""}`,
           out,
         ),
         release: { id: rel.id, month: rel.month, version: rel.version, status: rel.status },
-        checked: !!checked,
+        checked: !!checkLink,
+        ...(skipped.length ? { remainingUrls: skipped } : {}),
         ...(rejected.length ? { rejected } : {}),
         ...(duplicates ? { duplicatesInInput: duplicates } : {}),
-        placements: rowsOut.map((r) => ({ url: r.url, state: r.state, control: r.control, statusCode: r.statusCode, rel: r.rel, anchor: r.anchor, target: r.target, network: r.network, lostAt: iso(r.lostAt) })),
-        report: { total: report.summary.totalPlacements, live: report.summary.live, independentSources: report.summary.independentSources, independentLive: report.summary.independentLive, unreliableHosts: report.summary.unreliableHosts },
+        warnings: [...warnings, ...report.summary.warnings],
+        placements: rowsOut.map(placementOut),
+        report: reportTotals(report.summary),
         newPlacements: fresh,
         alreadyRecorded: list.length - fresh,
       });
@@ -419,7 +480,7 @@ export function registerPrTools(server) {
     {
       title: "Press release placements: total vs independent",
       description:
-        "Where a client's month of press release was published: TOTAL placements beside INDEPENDENT SOURCES (placements grouped into networks: same site, or same distribution partner or page template within a week). Live = the page is up and carries the link; 'suspect-soft-404' = no link on a host that answers 200 to anything (the control test), so not counted live. Lists each placement with its control-test result and network, and the hosts whose status codes can't be trusted.",
+        "Where a client's month of press release was published: TOTAL placements beside INDEPENDENT SOURCES (placements grouped into networks: same site; the same distribution partner, whatever the dates; the same page template in the same week; placements with no partner that aren't organic count as one source). Live = the page is up and carries the link on a host whose status codes can be trusted; 'live-unverified' = the link is there but the host answers 200 to anything (the control test), so it is not counted live; 'suspect-soft-404' = no link on such a host. Lists each placement with status code, control test, target, indexed status (\"unknown\" unless a check said otherwise), first seen, last checked and network, and warns about placements with no recorded partner.",
       inputSchema: { project: PROJECT, month: MONTH.optional().describe("Default: the client's latest month with placements.") },
     },
     guarded(async ({ project, month }) => {
@@ -435,19 +496,11 @@ export function registerPrTools(server) {
         project: projectRef(p),
         month: target,
         headline: rep.summary.headline,
-        totals: {
-          totalPlacements: rep.summary.totalPlacements,
-          live: rep.summary.live,
-          liveDofollow: rep.summary.liveDofollow,
-          linkMissing: rep.summary.linkMissing,
-          gone: rep.summary.gone,
-          unverified: rep.summary.unverified,
-          independentSources: rep.summary.independentSources,
-          independentLive: rep.summary.independentLive,
-        },
+        warnings: rep.summary.warnings,
+        totals: reportTotals(rep.summary),
         unreliableHosts: rep.summary.unreliableHosts,
         networks: rep.summary.networks.filter((n) => n.size > 1).map((n) => ({ id: n.id, placements: n.size, live: n.live, domains: n.domains, why: n.reasons, distributionPartner: n.distributionPartner ?? null })),
-        placements: rep.rows.map((r) => ({ url: r.url, state: r.state, control: r.control, statusCode: r.statusCode, rel: r.rel, anchor: r.anchor, target: r.target, network: r.network, release: `v${r.releaseVersion}`, lastCheckedAt: iso(r.lastCheckedAt), lostAt: iso(r.lostAt) })),
+        placements: rep.rows.map((r) => ({ ...placementOut(r), release: `v${r.releaseVersion}` })),
       });
     }),
   );

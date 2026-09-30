@@ -40,12 +40,16 @@ export interface ControlResult {
   finalUrl?: string;
   checkedAt: number;
   note: string;
+  /** The made-up page, when the host answered it with a page, carried a link to the client (a box that appears on every page). */
+  clientLinkOnControl?: boolean;
 }
 
 /** What a syndicated URL turned out to be. */
 export type SyndicationState =
-  /** The page answered 2xx and carries a link to the client. */
+  /** The page answered 2xx and carries a link to the client, on a host whose status codes can be trusted. */
   | "live"
+  /** A link is in the page, but the host answers 200 to pages that do not exist, so the page itself can't be shown to exist. Never counted live. */
+  | "live-unverified"
   /** The page answered 2xx on a host with honest 404s, and has no link to the client. */
   | "link-missing"
   /** 2xx, no link, and the host answers 200 for anything: may be a soft 404. */
@@ -167,11 +171,20 @@ function shortHash(s: string): string {
   return h.toString(16).padStart(8, "0");
 }
 
-/** An address on the same origin that does not exist. Stable for a host, so a re-run asks the same question. */
+/**
+ * An address that does not exist, in the SAME FOLDER as the URL on the same
+ * origin (a host can 404 at its root and answer everything under /news/). Stable
+ * for a folder, so a re-run asks the same question.
+ */
 export function controlUrl(url: string): string {
   const u = new URL(url);
-  return `${u.protocol}//${u.host}/ranklens-control-${shortHash(u.host.toLowerCase())}-not-a-page`;
+  const folder = u.pathname.replace(/[^/]*$/, "");
+  return `${u.protocol}//${u.host}${folder}ranklens-control-${shortHash(`${u.host.toLowerCase()}${folder}`)}-not-a-page`;
 }
+
+const strip = (u: string) => u.replace(/[?#].*$/, "").replace(/\/+$/, "").replace(/^https?:\/\/(www\.)?/i, "").toLowerCase();
+/** The same page, ignoring scheme, www, a trailing slash, query and fragment. */
+export const sameUrl = (a: string, b: string): boolean => strip(a) === strip(b);
 
 const BLOCKED_STATUS = new Set([401, 403, 407, 429, 503, 999]);
 
@@ -185,9 +198,8 @@ export function classifyControl(input: { host: string; controlUrl: string; statu
   if (statusCode === 404 || statusCode === 410) return { ...base, verdict: "honest-404", note: "A page that does not exist returns 404: status codes here can be trusted." };
   if (BLOCKED_STATUS.has(statusCode)) return { ...base, verdict: "blocked", note: `The host answered ${statusCode} to the check: it may refuse robots, so status codes tell us nothing.` };
   if (statusCode >= 200 && statusCode < 300) {
-    const strip = (u: string) => u.replace(/[?#].*$/, "").replace(/\/+$/, "");
     // A redirect that only adds a trailing slash is still the same address.
-    const moved = (input.hops ?? 0) > 0 && finalUrl && strip(finalUrl) !== strip(input.controlUrl);
+    const moved = (input.hops ?? 0) > 0 && finalUrl && !sameUrl(finalUrl, input.controlUrl);
     return moved
       ? { ...base, verdict: "soft-redirect", note: `A page that does not exist was redirected to ${finalUrl}: a 200 here proves nothing.` }
       : { ...base, verdict: "soft-200", note: "A page that does not exist returned 200: a 200 here proves nothing." };
@@ -204,14 +216,28 @@ export function classifyControl(input: { host: string; controlUrl: string; statu
  * when there is NO link: a 200 without one may be a soft 404 on a host that
  * says 200 to everything.
  */
-export function judgeSyndication(input: { statusCode: number | null; linkPresent: boolean; control?: ControlResult | null }): SyndicationJudgement {
-  const { statusCode, linkPresent, control } = input;
+export function judgeSyndication(input: { statusCode: number | null; linkPresent: boolean; control?: ControlResult | null; finalUrl?: string | null }): SyndicationJudgement {
+  const { statusCode, linkPresent, control, finalUrl } = input;
   const statusTrusted = control?.verdict === "honest-404";
+  const soft = control?.verdict === "soft-200" || control?.verdict === "soft-redirect";
   if (statusCode == null) return { state: "unreachable", statusTrusted, reason: "The page could not be fetched; nothing concluded." };
   if (statusCode === 404 || statusCode === 410) return { state: "gone", statusTrusted, reason: `The page answered ${statusCode}.` };
   if (BLOCKED_STATUS.has(statusCode)) return { state: "blocked", statusTrusted, reason: `The page answered ${statusCode} to the check; nothing concluded.` };
   if (statusCode >= 200 && statusCode < 300) {
-    if (linkPresent) return { state: "live", statusTrusted, reason: statusTrusted ? "The page is up and carries the link." : "The page carries the link (this host's status codes are not reliable, but the link is in the page)." };
+    // It ended up where a page that does not exist ended up (the home page, say): it is gone.
+    if (control?.verdict === "soft-redirect" && control.finalUrl && finalUrl && sameUrl(finalUrl, control.finalUrl)) {
+      return { state: "gone", statusTrusted, reason: "The page redirects to the same place as a page that does not exist." };
+    }
+    if (linkPresent && soft) {
+      return {
+        state: "live-unverified",
+        statusTrusted,
+        reason: control?.clientLinkOnControl
+          ? "The link is on every page of this host (a page that does not exist carries it too), so it proves nothing."
+          : "This host answers 200 to pages that do not exist, so the page can't be shown to exist; the link is in it.",
+      };
+    }
+    if (linkPresent) return { state: "live", statusTrusted, reason: control ? "The page is up and carries the link." : "The page carries the link (this host's status codes were not tested)." };
     if (statusTrusted) return { state: "link-missing", statusTrusted, reason: "The page is up (this host returns 404 for missing pages) and does not link to the client." };
     return { state: "suspect-soft-404", statusTrusted, reason: control ? `No link, and this host answers 200 for pages that do not exist (${control.verdict}): the page may be gone.` : "No link, and the host's status codes were not tested: the page may be gone." };
   }
