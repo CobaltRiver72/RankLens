@@ -546,7 +546,7 @@ async function startPlacementMonitor() {
   try {
     const M = await import("./placementMonitor.mjs");
     const monitor = M.createPlacementMonitor({
-      vault: M.createLoopbackVault({ port: PORT, secret: SESSION_SECRET, epoch: SESSION_EPOCH }),
+      vault: M.createInProcessVault(vault.handle),
       files,
       indexer: M.createIndexer({ spend: companion.spend }),
       stateFile: path.join(STATE_DIR, "placement", "monitor.json"),

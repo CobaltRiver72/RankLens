@@ -923,7 +923,7 @@ HTML snapshot plus the link context.
   - It covers every `linkPlanItem` with a `liveUrl` and status live, verified,
     wrong-target or lost, and every `syndication` row (not one whose control
     test says the domain answers everything).
-  - One vault patch per run, through the vault's own routes over loopback, so
+  - One vault patch per run, through the vault's own handlers, in process (Hostinger refuses a loopback request to its own port: seen live), so
     the guards, the lock and 412 all apply. The actor is `monitor`.
   - A live `placementVersion`, with its diff against Sent and a snapshot in R2,
     is written only when the result changed or the item has none yet. Never on

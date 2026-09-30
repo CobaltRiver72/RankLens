@@ -32,8 +32,8 @@
 
 import fs from "node:fs/promises";
 import path from "node:path";
+import { Readable } from "node:stream";
 import zlib from "node:zlib";
-import { issueCookie } from "./auth.mjs";
 import { assertPublicUrl } from "./syndication.mjs";
 import { checkPlacementDetailed } from "../src/lib/placement/checkPlacement.ts";
 import { buildLiveVersion, itemAfterCheck, placementAlerts, resultSignature } from "../src/lib/placement/diff.ts";
@@ -103,31 +103,67 @@ export function createGuardedFetch({ assertPublic = (u) => (process.env.RANKLENS
 // --- the vault, from inside the server -----------------------------------------
 
 /**
- * The vault's own routes, called over loopback with a session the server mints
- * itself — the same read and patch paths (and so the same guards, locks and
- * 412 protection) every other writer goes through; no second way into the file.
+ * The vault's own routes, called in process: the same read and patch handlers
+ * (and so the same guards, write lock and 412 protection) every other writer
+ * goes through, with no second way into the file. No socket: on Hostinger the
+ * app's port belongs to the platform's proxy, and a request to 127.0.0.1 from
+ * inside the process is refused (ECONNREFUSED — seen live).
+ * @param {(req: any, res: any, url: string) => Promise<unknown>} handle  createVaultRoutes().handle
  */
-export function createLoopbackVault({ port, secret, epoch, fetchImpl = fetch }) {
-  const base = `http://127.0.0.1:${port}`;
-  const headers = (extra = {}) => ({ cookie: issueCookie(secret, epoch).split(";")[0], ...extra });
+export function createInProcessVault(handle) {
+  function call(method, url, headers = {}, body) {
+    return new Promise((resolve, reject) => {
+      const payload = body === undefined ? [] : [Buffer.from(JSON.stringify(body))];
+      const req = Readable.from(payload);
+      req.method = method;
+      req.url = url;
+      req.headers = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), String(v)]));
+      const chunks = [];
+      const out = { statusCode: 200, headers: {} };
+      const res = {
+        get statusCode() {
+          return out.statusCode;
+        },
+        set statusCode(v) {
+          out.statusCode = v;
+        },
+        setHeader: (k, v) => void (out.headers[String(k).toLowerCase()] = v),
+        getHeader: (k) => out.headers[String(k).toLowerCase()],
+        writeHead(code, h = {}) {
+          out.statusCode = code;
+          for (const [k, v] of Object.entries(h)) out.headers[k.toLowerCase()] = v;
+          return res;
+        },
+        write: (c) => (chunks.push(Buffer.from(c)), true),
+        end(c) {
+          if (c) chunks.push(Buffer.from(c));
+          let buf = Buffer.concat(chunks);
+          try {
+            if (String(out.headers["content-encoding"]).toLowerCase() === "gzip") buf = zlib.gunzipSync(buf);
+            resolve({ status: out.statusCode, body: buf.length ? JSON.parse(buf.toString("utf8")) : null });
+          } catch (e) {
+            reject(e);
+          }
+        },
+        on: () => res,
+        once: () => res,
+        emit: () => false,
+      };
+      Promise.resolve(handle(req, res, url)).catch(reject);
+    });
+  }
   return {
     /** @returns {Promise<{ mtimeMs: number, tables: Record<string, object[]> } | null>} null when there is no vault yet */
     async read(names) {
-      const r = await fetchImpl(`${base}/__vault/tables?names=${encodeURIComponent(names.join(","))}`, { headers: headers() });
+      const r = await call("GET", `/__vault/tables?names=${encodeURIComponent(names.join(","))}`);
       if (r.status === 404) return null;
-      const b = await r.json().catch(() => null);
-      if (!r.ok || !b?.tables) throw new Error(`vault read failed: HTTP ${r.status}${b?.code ? ` (${b.code})` : ""}`);
-      return { mtimeMs: b.mtimeMs, tables: b.tables };
+      if (r.status !== 200 || !r.body?.tables) throw new Error(`vault read failed: HTTP ${r.status}${r.body?.code ? ` (${r.body.code})` : ""}`);
+      return { mtimeMs: r.body.mtimeMs, tables: r.body.tables };
     },
     /** @returns {Promise<{ ok: boolean, status: number, body: any }>} */
     async patch(ops, baseMtime) {
-      const r = await fetchImpl(`${base}/__vault/patch`, {
-        method: "POST",
-        headers: headers({ "content-type": "application/json", "x-vault-base-mtime": String(baseMtime), "x-vault-actor": MONITOR_ACTOR }),
-        body: JSON.stringify({ ops }),
-      });
-      const body = await r.json().catch(() => null);
-      return { ok: r.ok && !!body?.ok, status: r.status, body };
+      const r = await call("POST", "/__vault/patch", { "content-type": "application/json", "x-vault-base-mtime": baseMtime, "x-vault-actor": MONITOR_ACTOR }, { ops });
+      return { ok: r.status === 200 && !!r.body?.ok, status: r.status, body: r.body };
     },
   };
 }

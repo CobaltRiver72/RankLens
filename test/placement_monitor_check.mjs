@@ -1,7 +1,7 @@
 // Round 7, Session D: the weekly re-check (server/placementMonitor.mjs).
 //   1. the guarded fetch refuses private addresses, on every redirect hop;
 //   2. indexed status: at verification, monthly, "unknown" when it can't be checked, inside the ceiling;
-//   3. through the REAL server: the timer's own path (loopback vault, guards, snapshots in R2),
+//   3. through the REAL server: the timer's own path (the in-process vault, guards, snapshots in R2),
 //      a removed link raises an alert and records the day it was lost (acceptance 8),
 //      a changed anchor shows its diff (acceptance 4), and an unchanged week stores nothing new.
 // Run: node test/placement_monitor_check.mjs
