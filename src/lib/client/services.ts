@@ -20,6 +20,9 @@
 import { db } from "@/lib/db";
 import { keysForUrl } from "@/lib/backlinks/canonical";
 import type { LinkEntity } from "@/lib/backlinks/types";
+import { proposeServiceName } from "@/lib/local/serviceName";
+
+export { proposeServiceName };
 
 /** One price point for a service — "Tier 2 / 5 year / $1,200". */
 export interface ServiceTier {
@@ -172,29 +175,6 @@ export async function createServicesFromPages(
   }
   if (rows.length > 0) await db.servicePage.bulkAdd(rows);
   return { created: rows.length, skipped };
-}
-
-/**
- * A readable starting point from a page's own path — a suggestion, never a fact.
- *
- * A trailing town and state are stripped, because "<Service> <Town> <State>"
- * is a page title and not the name of a service. Whatever survives is still the
- * operator's to correct, and nothing is published until they do.
- */
-export function proposeServiceName(url: string): string {
-  let seg: string;
-  try {
-    const parts = new URL(url).pathname.split("/").filter(Boolean);
-    seg = parts[parts.length - 1] ?? "";
-  } catch {
-    return "";
-  }
-  if (!seg) return "";
-  const words = seg.replace(/\.(html?|php)$/i, "").split("-").filter(Boolean);
-  // Drop a trailing two-letter state code and the town in front of it.
-  if (words.length > 2 && /^[a-z]{2}$/i.test(words[words.length - 1])) words.splice(-2);
-  if (words.length === 0) return "";
-  return words.map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(" ");
 }
 
 export async function deleteService(id: string): Promise<void> {

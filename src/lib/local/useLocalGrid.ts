@@ -17,6 +17,8 @@ import { buildLocalGrid, type LocalGridReport } from "@/lib/local/grid";
 import { deriveOurPages, deriveServiceAreaPlaces } from "@/lib/local/ourPages";
 import { inferClientState } from "@/lib/local/inferState";
 import { useGazetteer } from "@/lib/local/useGazetteer";
+import { pickNichePack } from "@/lib/local/nichePacks";
+import { deriveServicesFromPages } from "@/lib/local/deriveServices";
 
 export function useLocalGrid(
   projectId: string | null,
@@ -39,9 +41,18 @@ export function useLocalGrid(
 
   return React.useMemo(() => {
     if (!currentRows || !project) return null;
-    const services = servicePages.filter((s) => s.name).map((s) => ({ name: s.name, synonyms: s.synonyms?.length ? s.synonyms : [s.name] }));
-    const serviceSynonymWords = new Set(services.flatMap((s) => s.synonyms.flatMap((syn) => syn.toLowerCase().split(/\s+/).filter(Boolean))));
     const sitePageRows = sitePages.map((p) => ({ url: p.url, kind: p.kind }));
+
+    // Services: the operator's own confirmed ServicePage rows always win on a
+    // name collision; everything else is derived straight from the client's
+    // own service pages (round-6 rule: zero manual setup), each enriched with
+    // a matching niche pack's full synonym list.
+    const manualServices = servicePages.filter((s) => s.name).map((s) => ({ name: s.name, synonyms: s.synonyms?.length ? s.synonyms : [s.name] }));
+    const nichePack = pickNichePack(sitePageRows, currentRows);
+    const autoServices = deriveServicesFromPages(sitePageRows, nichePack);
+    const seenServiceNames = new Set(manualServices.map((s) => s.name.toLowerCase()));
+    const services = [...manualServices, ...autoServices.filter((s) => !seenServiceNames.has(s.name.toLowerCase()))];
+    const serviceSynonymWords = new Set(services.flatMap((s) => s.synonyms.flatMap((syn) => syn.toLowerCase().split(/\s+/).filter(Boolean))));
 
     // No address on file (the common case — round-5 report): infer the
     // client's own state from its city-page URLs, else from where its own

@@ -335,71 +335,9 @@ server.registerTool(
   },
 );
 
-server.registerTool(
-  "keywords_by_city",
-  {
-    title: "Keywords by city",
-    description:
-      "Local keywords grouped by detected city (geo) — the OLDER, end-anchored-only place detection (a query is only recognized when it ends '<city> <state>'), kept for the unverified/near-me/zip workflow this tool already has. For the round-5 Local rebuild's real place-anywhere matching, service synonym grouping, competitor filtering and demand-no-page/wrong-page/cannibalised flags, use local_grid instead. Each city here is checked against a real place list — the client's service-area cities and the places RankLens has resolved (Wikidata) — and anything unconfirmed is listed separately under unverified instead of as a city. Pass city to filter to one.",
-    inputSchema: { project: z.string().optional(), city: z.string().optional(), includeUnverified: z.boolean().optional().describe("Mix unverified geos into cities."), ...RANGE },
-  },
-  async ({ project, city, includeUnverified, start, end }) => {
-    const c = await liveClient(project);
-    let rows, name, rangeInfo = {}, serviceCities = [];
-    if (c) {
-      const live = await liveQueries(c, start, end);
-      rows = live.rows.filter((r) => r.geo);
-      name = c.name;
-      rangeInfo = rangeOf(live.res);
-      serviceCities = c.rules?.cities ?? [];
-    } else {
-      const p = await resolveProject(project);
-      const ex = makeExcluder(p.project);
-      const snapId = latestSnapshotId(p);
-      const excludedQ = excludedQueries(p, snapId, ex);
-      rows = rowsFor(p.queryRows, snapId).filter((r) => r.geo && !excludedQ.has(r.query));
-      name = p.project.name;
-      serviceCities = p.project.cities ?? [];
-    }
-    // The real place list: this client's service area plus every place resolved in RankLens.
-    const places = new Set(serviceCities.map((x) => x.trim().toLowerCase()));
-    const resolved = new Set();
-    if (vaultConfigured()) {
-      const { tables } = await readTables(["placeRef"]).catch(() => ({ tables: {} }));
-      for (const pl of tables.placeRef || []) if (pl.name) resolved.add(pl.name.trim().toLowerCase());
-    }
-    const verdict = (geo) => {
-      if (geo === "near me") return "near-me";
-      if (/^\d{5}$/.test(geo)) return "zip";
-      const cityPart = geo.split(",")[0].trim();
-      if (places.has(cityPart)) return "service-area city";
-      if (resolved.has(cityPart)) return "known place";
-      return "unverified";
-    };
-    if (city) {
-      const cc = city.toLowerCase();
-      const kws = rows.filter((r) => r.geo.toLowerCase().includes(cc)).map(fmtQuery);
-      return json({ project: name, ...rangeInfo, city, keywords: kws });
-    }
-    const byCity = {};
-    for (const r of rows) {
-      const g = (byCity[r.geo] ??= { geo: r.geo, place: verdict(r.geo), keywords: 0, clicks: 0, impressions: 0, examples: [] });
-      g.keywords++;
-      g.clicks += r.clicks;
-      g.impressions += r.impressions;
-      if (g.examples.length < 3) g.examples.push(r.query);
-    }
-    const all = Object.values(byCity).sort((a, b) => b.clicks - a.clicks);
-    const ok = (g) => includeUnverified || g.place !== "unverified";
-    return json({
-      project: name,
-      ...rangeInfo,
-      placeList: { serviceAreaCities: places.size, resolvedPlaces: resolved.size },
-      cities: all.filter(ok),
-      unverified: includeUnverified ? [] : all.filter((g) => g.place === "unverified"),
-    });
-  },
-);
+// keywords_by_city moved to mcp/tools/local.mjs (round-6 rebuild) — it now
+// runs on local_grid's own place-matching engine instead of the older,
+// end-anchored parseLocation()/.geo path above. See registerLocalTools().
 
 server.registerTool(
   "game_plan",

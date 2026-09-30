@@ -64,6 +64,8 @@ export interface LocalGridReport {
   outsideServiceArea: { place: string; region?: string; impressions: number }[];
   /** Total impressions of queries matched to a place/Implicit Local but no service (the "Other" bucket's cells are also in `cells`, this is a convenience total). */
   unmatchedServiceOther: number;
+  /** The individual queries behind unmatchedServiceOther, highest impressions first — round-6 spec point 5: when Other is too big a share of local demand, this is what to look at to decide what service is missing. */
+  topOtherQueries: { query: string; impressions: number }[];
 }
 
 export interface LocalGridOptions extends LocalEnrichOptions {
@@ -125,6 +127,7 @@ export function buildLocalGrid(
   const buckets = new Map<string, Bucket>();
   const outsideByPlace = new Map<string, { place: string; region?: string; impressions: number }>();
   let unmatchedServiceOther = 0;
+  const otherQueryImpressions = new Map<string, number>();
 
   for (const row of currentWindow) {
     const e = enrichLocal(row.query, opts);
@@ -145,7 +148,10 @@ export function buildLocalGrid(
     const place = e.place ? e.place.name : IMPLICIT_LOCAL_LABEL;
     const region = e.place?.region;
     const service = e.service ?? OTHER_SERVICE_LABEL;
-    if (service === OTHER_SERVICE_LABEL) unmatchedServiceOther += row.impressions;
+    if (service === OTHER_SERVICE_LABEL) {
+      unmatchedServiceOther += row.impressions;
+      otherQueryImpressions.set(row.query, (otherQueryImpressions.get(row.query) ?? 0) + row.impressions);
+    }
 
     const key = cellKey(place, region, service);
     const b = buckets.get(key) ?? {
@@ -269,8 +275,12 @@ export function buildLocalGrid(
 
   cells.sort((a, b) => b.score - a.score);
   const outsideServiceArea = [...outsideByPlace.values()].sort((a, b) => b.impressions - a.impressions);
+  const topOtherQueries = [...otherQueryImpressions.entries()]
+    .map(([query, impressions]) => ({ query, impressions }))
+    .sort((a, b) => b.impressions - a.impressions)
+    .slice(0, 10);
 
-  return { cells, outsideServiceArea, unmatchedServiceOther };
+  return { cells, outsideServiceArea, unmatchedServiceOther, topOtherQueries };
 }
 
 /** The dedupe key "Record as an issue" should use for a flagged cell — same convention cannibalIssueKey() sets for Cannibalisation, so the app and the MCP never double-record the same finding. */
