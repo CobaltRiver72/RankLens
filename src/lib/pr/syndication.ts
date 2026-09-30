@@ -178,7 +178,9 @@ function shortHash(s: string): string {
  */
 export function controlUrl(url: string): string {
   const u = new URL(url);
-  const folder = u.pathname.replace(/[^/]*$/, "");
+  // The folder the page is IN: a trailing slash is part of the page ("/press/story/" is a page in /press/, not a folder of its own), so a host that sends an unknown sub-path back up to its parent doesn't send the invented page to the article.
+  const path = u.pathname.replace(/\/+$/, "");
+  const folder = path.slice(0, path.lastIndexOf("/") + 1) || "/";
   return `${u.protocol}//${u.host}${folder}ranklens-control-${shortHash(`${u.host.toLowerCase()}${folder}`)}-not-a-page`;
 }
 
@@ -216,25 +218,38 @@ export function classifyControl(input: { host: string; controlUrl: string; statu
  * when there is NO link: a 200 without one may be a soft 404 on a host that
  * says 200 to everything.
  */
-export function judgeSyndication(input: { statusCode: number | null; linkPresent: boolean; control?: ControlResult | null; finalUrl?: string | null }): SyndicationJudgement {
-  const { statusCode, linkPresent, control, finalUrl } = input;
+export function judgeSyndication(input: { statusCode: number | null; linkPresent: boolean; control?: ControlResult | null; finalUrl?: string | null; url?: string | null }): SyndicationJudgement {
+  const { statusCode, linkPresent, control, finalUrl, url } = input;
   const statusTrusted = control?.verdict === "honest-404";
   const soft = control?.verdict === "soft-200" || control?.verdict === "soft-redirect";
+  // The control test said nothing (refused, errored, unreachable): the host is not shown to be honest either.
+  const untrusted = soft || control?.verdict === "blocked" || control?.verdict === "error" || control?.verdict === "unreachable";
   if (statusCode == null) return { state: "unreachable", statusTrusted, reason: "The page could not be fetched; nothing concluded." };
   if (statusCode === 404 || statusCode === 410) return { state: "gone", statusTrusted, reason: `The page answered ${statusCode}.` };
   if (BLOCKED_STATUS.has(statusCode)) return { state: "blocked", statusTrusted, reason: `The page answered ${statusCode} to the check; nothing concluded.` };
   if (statusCode >= 200 && statusCode < 300) {
-    // It ended up where a page that does not exist ended up (the home page, say): it is gone.
-    if (control?.verdict === "soft-redirect" && control.finalUrl && finalUrl && sameUrl(finalUrl, control.finalUrl)) {
+    // The page ITSELF was redirected, and to the same place as a page that does not exist (the home page, say): it is gone.
+    // (Not when the invented page was sent to the syndicated URL: that is a host that sends unknown paths to their parent.)
+    if (
+      control?.verdict === "soft-redirect" &&
+      control.finalUrl &&
+      finalUrl &&
+      url &&
+      !sameUrl(finalUrl, url) &&
+      sameUrl(finalUrl, control.finalUrl) &&
+      !sameUrl(control.finalUrl, url)
+    ) {
       return { state: "gone", statusTrusted, reason: "The page redirects to the same place as a page that does not exist." };
     }
-    if (linkPresent && soft) {
+    if (linkPresent && untrusted) {
       return {
         state: "live-unverified",
         statusTrusted,
         reason: control?.clientLinkOnControl
           ? "The link is on every page of this host (a page that does not exist carries it too), so it proves nothing."
-          : "This host answers 200 to pages that do not exist, so the page can't be shown to exist; the link is in it.",
+          : soft
+            ? "This host answers 200 to pages that do not exist, so the page can't be shown to exist; the link is in it."
+            : `The host's status codes could not be tested (${control?.verdict}), so the page can't be shown to exist; the link is in it.`,
       };
     }
     if (linkPresent) return { state: "live", statusTrusted, reason: control ? "The page is up and carries the link." : "The page carries the link (this host's status codes were not tested)." };

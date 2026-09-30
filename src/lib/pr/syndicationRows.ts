@@ -62,7 +62,7 @@ export const controlVerdictOf = (row: Pick<Syndication, "controlTest">): Control
 /** unchecked until a check has run; then what can honestly be said. */
 export function stateOfRow(row: Syndication): SyndicationState | "unchecked" {
   if (!row.lastCheckedAt) return "unchecked";
-  return judgeSyndication({ statusCode: row.statusCode ?? null, linkPresent: !!row.linkPresent, control: controlOf(row), finalUrl: (row as SyndicationRecord).pageFinalUrl ?? row.url }).state;
+  return judgeSyndication({ statusCode: row.statusCode ?? null, linkPresent: !!row.linkPresent, control: controlOf(row), finalUrl: (row as SyndicationRecord).pageFinalUrl ?? row.url, url: row.url }).state;
 }
 
 interface RowContext {

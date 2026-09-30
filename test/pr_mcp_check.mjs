@@ -378,6 +378,19 @@ async function main() {
   assert.equal(repF.totals.unassignedPlacements, 1);
   log("  ok: unknown origin is one source with a warning; saying organic splits it out");
 
+  // 11. Re-adding with organic clears the old partner, and a partner clears organic.
+  log("\n11. Organic and partner on a re-add");
+  const rowOf = async () => (await vaultTable("syndication")).find((r) => r.prReleaseId === a2.release.id && r.url === "https://a-news.test/pr");
+  await call("add_syndication_urls", { project: P.id, releaseId: a2.release.id, urls: ["https://a-news.test/pr"] });
+  assert.equal((await rowOf()).distributionPartner, "EIN Presswire", "the release's service by default");
+  await call("add_syndication_urls", { project: P.id, releaseId: a2.release.id, urls: ["https://a-news.test/pr"], organic: true });
+  assert.equal((await rowOf()).distributionPartner, undefined, "organic: the old partner is cleared");
+  assert.equal((await rowOf()).organic, true);
+  await call("add_syndication_urls", { project: P.id, releaseId: a2.release.id, urls: ["https://a-news.test/pr"], distributionPartner: "OpenPR" });
+  assert.equal((await rowOf()).distributionPartner, "OpenPR");
+  assert.equal((await rowOf()).organic, undefined, "a partner means it was distributed");
+  log("  ok");
+
   log("\nPR checks passed");
 }
 
