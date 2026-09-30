@@ -10,8 +10,9 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
-import { pageId, runPlacementChecks, checksSummary, storageBlocks } from "../../src/lib/placement/checks.ts";
-import { authorProfileId, buildAuthorProfile, buildKit, kitId, patchKit, pickableProfiles, planPressure, readiness, sentVersionFor, withChecks } from "../../src/lib/placement/kit.ts";
+import { networkOf, pageId, runPlacementChecks, checksSummary, storageBlocks } from "../../src/lib/placement/checks.ts";
+import { authorProfileId, buildAuthorProfile, buildKit, kitId, patchKit, pickableProfiles, placementPeers, planPressure, readiness, sentVersionFor, withChecks } from "../../src/lib/placement/kit.ts";
+import { profileViolations } from "../../src/lib/placement/guards.ts";
 import { projectDomain } from "../../src/lib/projectDomain.ts";
 import { loadFromVault } from "../vaultSource.mjs";
 import { anchorClassifier, linksWithQuarantine } from "../anchors.mjs";
@@ -86,17 +87,19 @@ export const showProfile = (p, kits = 0) => ({
 
 // --- context for the checks -------------------------------------------------------
 
-/** The client's backlink picture for one page: referring domains now, and how many are exact-match. */
-async function pageAnchorStats(p, targetPage) {
+/** The client's backlink picture for one page: who links now, who links exact, and which exact links were first seen in `month`. */
+async function pageAnchorStats(p, targetPage, month) {
   const exp = (await loadFromVault()).find((x) => x.project.id === p.id);
   if (!exp) return null;
   const [{ links }, cls] = await Promise.all([linksWithQuarantine(exp), anchorClassifier(exp)]);
   const key = pageId(targetPage);
   const current = links.filter((l) => !l.quarantined && l.linkLive !== "lost" && pageId(l.targetUrlKey) === key);
-  const domains = new Set(current.map((l) => l.sourceDomainKey));
-  const exact = new Set(current.filter((l) => cls.classify(l.anchor ?? "") === "exact").map((l) => l.sourceDomainKey));
+  const referring = new Set(current.map((l) => pageId(l.sourceDomainKey).split("/")[0]));
+  const exactLinks = current.filter((l) => cls.classify(l.anchor ?? "") === "exact");
+  const referringExact = new Set(exactLinks.map((l) => pageId(l.sourceDomainKey).split("/")[0]));
+  const exactFirstSeenThisMonth = new Set(exactLinks.filter((l) => String(l.firstSeen ?? "").slice(0, 7) === month).map((l) => pageId(l.displayUrl || l.sourceUrlKey)));
   const imported = new Set(current.map((l) => pageId(l.displayUrl || l.sourceUrlKey)));
-  return { referringDomains: domains.size, exactDomains: exact.size, imported };
+  return { referringDomains: referring.size, exactDomains: referringExact.size, imported, referring, referringExact, exactFirstSeenThisMonth };
 }
 
 async function sitePagesFor(p) {
@@ -128,26 +131,30 @@ const planFacts = (i) => (i ? { id: i.id, month: i.month, targetPage: i.targetPa
 /** Everything the checks need that isn't in the tables: fetched once, before the (retried) write. */
 async function checkContext(p, kit, item) {
   const needsStats = (kit.link.anchorType ?? item?.anchorType) === "exact";
-  const [stats, knownPages] = await Promise.all([needsStats ? pageAnchorStats(p, kit.link.targetUrl).catch(() => null) : null, sitePagesFor(p)]);
+  const [stats, knownPages] = await Promise.all([needsStats ? pageAnchorStats(p, kit.link.targetUrl, item?.month).catch(() => null) : null, sitePagesFor(p)]);
   return { stats, knownPages };
 }
 
 function runChecks({ p, kit, t, projects, ctx }) {
   const item = (t.linkPlanItem || []).find((i) => i.id === kit.linkPlanItemId);
   const profiles = (t.authorProfile || []).filter((a) => a.projectId === p.id);
+  const tags = new Map((t.linkVendor || []).map((v) => [v.id, v.tags]));
   let anchors;
   if (ctx.stats && item) {
-    const pressure = planPressure(t.linkPlanItem || [], item, ctx.stats.imported);
+    const pressure = planPressure(t.linkPlanItem || [], item, ctx.stats);
     anchors = { referringDomains: ctx.stats.referringDomains, exactDomains: ctx.stats.exactDomains, ...pressure };
   }
+  const plan = planFacts(item);
+  if (plan) plan.network = networkOf({ vendorDomain: item.vendorDomain, tags: item.vendorId ? tags.get(item.vendorId) : undefined });
   return runPlacementChecks({
     kit,
     profiles,
-    planItem: planFacts(item),
+    planItem: plan,
     client: { domain: projectDomain(p) ?? undefined, name: p.name, client: p.client, brandTerms: p.brandTerms, serviceTerms: p.serviceTerms, cities: p.cities, business: p.business, owner: p.owner },
     anchors,
     knownPages: ctx.knownPages,
     others: otherCopies(t, projects),
+    peers: placementPeers((t.linkPlanItem || []).filter((i) => i.projectId === p.id), tags),
   });
 }
 
@@ -211,7 +218,7 @@ export function registerPlacementTools(server) {
     guarded(async ({ project, linkPlanItemId, dryRun, author, images, ...a }) => {
       const p = await resolveProject(project);
       const projects = (await readTables(["project"])).tables.project || [];
-      const names = ["placementKit", "placementVersion", "authorProfile", "prRelease", "linkPlanItem"];
+      const names = ["placementKit", "placementVersion", "authorProfile", "prRelease", "linkPlanItem", "linkVendor"];
       const { tables: t0 } = await readTables(names);
       const item0 = (t0.linkPlanItem || []).find((i) => i.id === linkPlanItemId && i.projectId === p.id);
       if (!item0) throw new Error(`No planned link ${linkPlanItemId} for ${p.name}. Plan it first (create_link_plan_item).`);
@@ -221,7 +228,8 @@ export function registerPlacementTools(server) {
         return json({ project: projectRef(p), summary: "This planned link already has a kit (update_placement_kit changes it).", kit: showKit(prior0), checks: showCheck(runPlacementChecks({ kit: prior0, profiles: profs })) });
       }
       if (!a.copyHtml && !a.copyText) throw new Error("Give the article: copyHtml or copyText.");
-      const imgs = await storeImages(images, dryRun);
+      // Placeholders first: nothing goes to the file store until the hard-block check has passed.
+      const placeholders = await storeImages(images, true);
       const { now } = clock();
       let profile;
       if (author) profile = findProfile(t0.authorProfile || [], p.id, author);
@@ -237,7 +245,7 @@ export function registerPlacementTools(server) {
           targetUrl: a.targetUrl ?? item0.targetPage,
           authorProfileId: profile?.id,
           byline: a.byline,
-          images: imgs,
+          images: placeholders,
           extraLinks: a.extraLinks,
           evidence: a.evidence,
           dedupeKey: a.dedupeKey,
@@ -247,6 +255,8 @@ export function registerPlacementTools(server) {
       );
       if (!kit.link.anchorText) throw new Error("The plan has no anchor text: pass anchorText.");
       const ctx = await checkContext(p, kit, item0);
+      if (!dryRun) assertNoBlocks(runChecks({ p, kit, t: t0, projects, ctx }), "create this kit");
+      if (!dryRun && images?.length) kit.images = await storeImages(images, false);
       let checks;
       const out = await writeTables(
         names,
@@ -291,21 +301,28 @@ export function registerPlacementTools(server) {
       },
     },
     guarded(async ({ id, dryRun, author, images, status, ...patch }) => {
-      const names = ["placementKit", "placementVersion", "authorProfile", "prRelease", "linkPlanItem"];
+      const names = ["placementKit", "placementVersion", "authorProfile", "prRelease", "linkPlanItem", "linkVendor"];
       const { tables: t0 } = await readTables(names);
       const kit0 = (t0.placementKit || []).find((k) => k.id === id || k.linkPlanItemId === id);
       if (!kit0) throw new Error(`No kit ${id}. Create it with create_placement_kit.`);
       const p = await resolveProject(kit0.projectId);
       const projects = (await readTables(["project"])).tables.project || [];
-      const imgs = images ? await storeImages(images, dryRun) : undefined;
+      const placeholders = images ? await storeImages(images, true) : undefined;
       const { now } = clock();
       const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
       let checks;
       let ctx;
       let result;
       // The checks' outside data depends on the post-edit target; compute it from the patch first.
-      const preview = patchKit(kit0, { ...clean, ...(imgs ? { images: imgs } : {}) }, now, CLAUDE);
+      const preview = patchKit(kit0, { ...clean, ...(placeholders ? { images: placeholders } : {}) }, now, CLAUDE);
       ctx = await checkContext(p, preview, (t0.linkPlanItem || []).find((i) => i.id === kit0.linkPlanItemId));
+      // Nothing is uploaded until the edit has passed the hard rules.
+      if (!dryRun && (Object.keys(clean).length || placeholders)) {
+        const profs0 = (t0.authorProfile || []).filter((x) => x.projectId === kit0.projectId);
+        const pre = author === undefined ? preview : { ...preview, authorProfileId: author === null ? undefined : findProfile(profs0, kit0.projectId, author).id };
+        assertNoBlocks(runChecks({ p, kit: pre, t: t0, projects, ctx }), "save this kit");
+      }
+      const imgs = placeholders && !dryRun ? await storeImages(images, false) : placeholders;
       const out = await writeTables(
         names,
         (t) => {
@@ -329,7 +346,7 @@ export function registerPlacementTools(server) {
               if (!ready.ok) result = { notReady: ready.reasons };
               if (status === "sent") {
                 if (!next.checkedAt) throw new Error("Check the kit before sending it.");
-                const v = sentVersionFor(next, now, CLAUDE);
+                const v = sentVersionFor(next, now, CLAUDE, profs.find((x) => x.id === next.authorProfileId));
                 next.sentVersionId = v.id;
                 ops.push({ op: "insert", table: "placementVersion", row: v });
               }
@@ -377,7 +394,7 @@ export function registerPlacementTools(server) {
     {
       title: "Save an author profile",
       description:
-        "Create or update one of a client's author profiles: a real person (usually the owner or an expert the client confirms), with a bio that is used word for word on every placement. Match by id, or by name (same name = same profile). A social profile needs evidence that it is the person's own (e.g. the client's site links to it); profiles are never guessed or invented. Profiles are archived, not deleted. Can't contain the agency's name.",
+        "Create or update one of a client's author profiles: a REAL person the client has confirmed (usually the owner or an expert), with a bio used word for word on every placement. NEVER invent a person, a bio or a social profile: only save someone the user has confirmed is real and is the client's owner or expert, and say where they confirmed it (profileEvidence, required when creating). A social profile needs evidence that it is the person's own (e.g. the client's site links to it). Match by id, or by name (same name = same profile). Profiles are archived, not deleted. Can't contain the agency's name.",
       inputSchema: {
         project: PROJECT,
         id: z.string().optional().describe("Edit this profile (lets you rename). Omit to match by name."),
@@ -385,7 +402,7 @@ export function registerPlacementTools(server) {
         bio: z.string().max(4000).optional().describe("Required for a new profile."),
         headshot: z.object({ path: z.string().optional(), file: FILE_REF.optional() }).nullable().optional().describe("A local image (path) or a stored file; null removes it."),
         socials: z.array(z.object({ url: z.string().max(2000), network: z.string().max(50).optional(), evidence: z.string().min(3).max(1000) })).max(10).optional().describe("Replaces the list. Each needs evidence."),
-        profileEvidence: z.string().max(2000).optional().describe("Where this person was confirmed as the client's owner or expert."),
+        profileEvidence: z.string().min(3).max(2000).optional().describe("Where the user confirmed this person is real and is the client's owner or expert (the intake form, the About page, the user's word in chat). Required when creating a profile."),
         archived: z.boolean().optional(),
         evidence: EVIDENCE,
         dedupeKey: DEDUPE,
@@ -394,6 +411,15 @@ export function registerPlacementTools(server) {
     },
     guarded(async ({ project, id, name, bio, headshot, socials, profileEvidence, archived, evidence, dedupeKey, dryRun }) => {
       const p = await resolveProject(project);
+      // Refuse before anything is uploaded: the agency name (or disavow) in a profile never reaches the file store.
+      const bad = profileViolations({ name, bio: bio ?? "", socials: (socials ?? []).map((x) => ({ url: x.url, evidence: x.evidence })) });
+      if (bad.length) throw new Error(`Can't save this author: ${bad.map((b) => b.message).join(" ")} Nothing was written.`);
+      // The requirements that need no upload are checked first, so a refused save stores no file.
+      const existing = ((await readTables(["authorProfile"])).tables.authorProfile || []).filter((a) => a.projectId === p.id);
+      const known = id ? existing.find((a) => a.id === id) : existing.find((a) => a.id === authorProfileId(p.id, name) || a.name.toLowerCase() === name.trim().toLowerCase());
+      if (id && !known) throw new Error(`No author profile ${id} for ${p.name}.`);
+      if (!known && bio === undefined) throw new Error("A new author profile needs a bio.");
+      if (!known && !profileEvidence?.trim()) throw new Error("A new author profile needs profileEvidence: where the user confirmed this person is real and is the client's owner or expert. Authors are never invented.");
       let shot = headshot;
       if (headshot && !headshot.file) {
         if (!headshot.path) throw new Error("headshot needs `path` or `file`.");
@@ -407,7 +433,7 @@ export function registerPlacementTools(server) {
           const mine = (t.authorProfile || []).filter((a) => a.projectId === p.id);
           const cur = id ? mine.find((a) => a.id === id) : mine.find((a) => a.id === authorProfileId(p.id, name) || a.name.toLowerCase() === name.trim().toLowerCase());
           if (id && !cur) throw new Error(`No author profile ${id} for ${p.name}.`);
-          if (!cur && bio === undefined) throw new Error("A new author profile needs a bio.");
+          if (!cur && !profileEvidence?.trim()) throw new Error("A new author profile needs profileEvidence (see above).");
           const row = buildAuthorProfile({ projectId: p.id, name, bio: bio ?? cur?.bio ?? "", headshot: shot, socials, evidence: profileEvidence, archived }, cur, now, CLAUDE, { evidence, dedupeKey });
           if (!cur && mine.some((a) => a.id === row.id)) throw new Error("A profile with that name already exists.");
           return { ops: [{ op: cur ? "put" : "insert", table: "authorProfile", row }] };

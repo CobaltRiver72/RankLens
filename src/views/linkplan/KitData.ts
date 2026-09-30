@@ -7,9 +7,9 @@
 import { db, type LinkPlanItem } from "@/lib/db";
 import { fileUrl, uploadFile } from "@/lib/files/files";
 import { projectDomain } from "@/lib/projectDomain";
-import { runPlacementChecks, storageBlocks, type ClientFacts, type PlacementCheckInput, type PlacementCheckResult } from "@/lib/placement/checks";
-import { authorProfileId, buildAuthorProfile, buildKit, kitId, patchKit, readiness, sentVersionFor, withChecks, type AuthorInput, type KitInput, type KitPatch } from "@/lib/placement/kit";
-import type { AuthorProfile, FileRef, PlacementKit } from "@/lib/placement/types";
+import { networkOf, runPlacementChecks, storageBlocks, type ClientFacts, type PlacementCheckInput, type PlacementCheckResult } from "@/lib/placement/checks";
+import { authorProfileId, buildAuthorProfile, buildKit, kitId, patchKit, placementPeers, readiness, sentVersionFor, withChecks, type AuthorInput, type KitInput, type KitPatch } from "@/lib/placement/kit";
+import type { AuthorProfile, FileRef, KitImage, PlacementKit } from "@/lib/placement/types";
 
 const OPERATOR = "operator";
 /** Statuses from which a link counts as ordered (server/vaultGuards): the kit must be clean before any of these. */
@@ -19,14 +19,16 @@ export { fileUrl, uploadFile };
 
 /** Everything the checks need that lives in tables (the anchor counts come from the backlink hooks). */
 export async function loadCheckInput(projectId: string, item: LinkPlanItem, kit: PlacementKit): Promise<Omit<PlacementCheckInput, "anchors">> {
-  const [project, profiles, kits, releases, planItems, pages] = await Promise.all([
+  const [project, profiles, kits, releases, planItems, pages, vendors] = await Promise.all([
     db.project.get(projectId),
     db.authorProfile.where("projectId").equals(projectId).toArray(),
     db.placementKit.toArray(),
     db.prRelease.toArray(),
     db.linkPlanItem.toArray(),
     db.sitePage.where("projectId").equals(projectId).toArray(),
+    db.linkVendor.toArray(),
   ]);
+  const tags = new Map(vendors.map((v) => [v.id, v.tags]));
   const projects = new Map((await db.project.toArray()).map((p) => [p.id, p.name]));
   const plan = new Map(planItems.map((i) => [i.id, i]));
   const client: ClientFacts = {
@@ -42,7 +44,8 @@ export async function loadCheckInput(projectId: string, item: LinkPlanItem, kit:
   return {
     kit,
     profiles,
-    planItem: { id: item.id, month: item.month, targetPage: item.targetPage, anchorType: item.anchorType, anchorText: item.anchorText, vendorId: item.vendorId, vendorDomain: item.vendorDomain },
+    planItem: { id: item.id, month: item.month, targetPage: item.targetPage, anchorType: item.anchorType, anchorText: item.anchorText, vendorId: item.vendorId, vendorDomain: item.vendorDomain, network: networkOf({ vendorDomain: item.vendorDomain, tags: item.vendorId ? tags.get(item.vendorId) : undefined }) },
+    peers: placementPeers(planItems.filter((i) => i.projectId === projectId), tags),
     client,
     knownPages: pages.length ? pages.map((p) => p.url) : undefined,
     others: [
@@ -74,16 +77,32 @@ export interface SaveOutcome {
   refused?: string[];
 }
 
+/** An image in the editor: already stored, or a picked file that is only uploaded when the kit is saved. */
+export type DraftImage = KitImage & { pending?: File };
+
+/** A picked file, shown before it is uploaded. */
+export function pendingImage(f: File): DraftImage {
+  return { file: { key: "(not uploaded yet)", sha256: "0".repeat(64), contentType: f.type || "image/png", size: f.size, createdAt: Date.now(), name: f.name }, alt: "", pending: f };
+}
+
+const stripPending = (images: DraftImage[]): KitImage[] => images.map(({ pending: _p, ...im }) => im);
+
 /**
  * Save a kit (create or edit), with its checks stored. Refuses what the server
  * refuses, so a bad kit never enters the browser database to be retried forever.
+ * Picked images are uploaded only after the hard-block check has passed, so a
+ * refused kit leaves nothing in the file store.
  */
-export async function saveKit(base: PlacementKit | undefined, input: KitInput, patch: KitPatch, ctx: (kit: PlacementKit) => Promise<PlacementCheckInput>): Promise<SaveOutcome> {
+export async function saveKit(base: PlacementKit | undefined, input: Omit<KitInput, "images"> & { images?: DraftImage[] }, patch: Omit<KitPatch, "images"> & { images?: DraftImage[] }, ctx: (kit: PlacementKit) => Promise<PlacementCheckInput>): Promise<SaveOutcome> {
   const now = Date.now();
-  const next = base ? patchKit(base, patch, now, OPERATOR) : buildKit(input, now, OPERATOR);
+  const draftImages = (base ? patch.images : input.images) ?? [];
+  const next = base ? patchKit(base, { ...patch, images: stripPending(draftImages) }, now, OPERATOR) : buildKit({ ...input, images: stripPending(draftImages) }, now, OPERATOR);
   const res = runPlacementChecks(await ctx(next));
   const blocked = storageBlocks(res);
   if (blocked.length) return { refused: blocked.map((b) => b.message) };
+  if (draftImages.some((i) => i.pending)) {
+    next.images = await Promise.all(draftImages.map(async (i) => (i.pending ? { ...stripPending([i])[0], file: await uploadFile(i.pending) } : stripPending([i])[0])));
+  }
   const saved = withChecks(next, res, now);
   await db.placementKit.put(saved);
   return { kit: saved };
@@ -98,7 +117,7 @@ export async function advanceKit(kit: PlacementKit, status: "ready" | "sent", ct
   let next: PlacementKit = withChecks(kit, res, now);
   next = { ...next, status, updatedBy: OPERATOR };
   if (status === "sent") {
-    const v = sentVersionFor(next, now, OPERATOR);
+    const v = sentVersionFor(next, now, OPERATOR, next.authorProfileId ? await db.authorProfile.get(next.authorProfileId) : undefined);
     next.sentVersionId = v.id;
     await db.placementVersion.put(v);
   }
@@ -123,6 +142,15 @@ export async function orderBlockReason(item: LinkPlanItem, status: string): Prom
   const profiles = await db.authorProfile.where("projectId").equals(item.projectId).toArray();
   const res = runPlacementChecks({ kit, profiles });
   return res.blocks.length ? `Can't order yet: ${res.blocks.map((b) => b.message).join(" ")}` : null;
+}
+
+/**
+ * A warning (never a block) for ordering a link that has no kit: vendor-written
+ * links exist, but nothing is on record for this one.
+ */
+export async function orderWarning(item: LinkPlanItem, status: string): Promise<string | null> {
+  if (!ORDERED.has(status) || ORDERED.has(item.status)) return null;
+  return (await db.placementKit.get(kitId(item.id))) ? null : "No placement kit: no author, copy or checks on record.";
 }
 
 // ---- author profiles ---------------------------------------------------------
