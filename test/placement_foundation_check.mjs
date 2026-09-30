@@ -64,6 +64,10 @@ const HTML_GZ = zlib.gzipSync("<html><body><p>Hi <a href='https://x.example/'>x<
   assert.equal(prLockViolation(rel, { ...rel, status: "sent" }), null);
   assert.equal(prLockViolation({ ...rel, status: "draft" }, { ...rel, status: "draft", body: "Changed" }), null);
   assert.equal(prLockViolation(rel, { ...rel, status: "draft", body: "sneaky" })?.code, "pr-locked", "un-approving doesn't unlock");
+  assert.equal(prLockViolation(rel, { ...rel, status: "draft" })?.code, "pr-locked", "can't go back to draft even with the copy unchanged (the next write would then be free)");
+  assert.equal(prLockViolation({ ...rel, factCheck: { checkedAt: 1, result: "pass", facts: [] } }, { ...rel, factCheck: { checkedAt: 2, result: "pass", facts: [{ fact: "x", pass: true }] } })?.field, "factCheck", "the fact check it was approved on is frozen");
+  assert.equal(prLockViolation(rel, { ...rel, status: "superseded" }), null, "superseding is allowed");
+  assert.deepEqual(code(kit({ images: [{ file: {}, alt: "a", license: "© Shop Positioner" }] })), ["agency-name"], "image license");
   ok("hard rules: the agency name (6 spellings, byline/alt/link), disavow, saved authors only, no ordering without one, PR lock");
 }
 

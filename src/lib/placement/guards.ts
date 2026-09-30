@@ -46,7 +46,7 @@ function kitTexts(k: Partial<PlacementKit>): [string, string][] {
     ["link.sentence", str(k.link?.sentence)],
   ];
   (k.extraLinks ?? []).forEach((l, i) => out.push([`extraLinks[${i}].url`, str(l?.url)], [`extraLinks[${i}].anchor`, str(l?.anchor)]));
-  (k.images ?? []).forEach((im, i) => out.push([`images[${i}].alt`, str(im?.alt)], [`images[${i}].caption`, str(im?.caption)], [`images[${i}].source`, str(im?.source)]));
+  (k.images ?? []).forEach((im, i) => out.push([`images[${i}].alt`, str(im?.alt)], [`images[${i}].caption`, str(im?.caption)], [`images[${i}].source`, str(im?.source)], [`images[${i}].license`, str(im?.license)]));
   return out;
 }
 
@@ -60,7 +60,7 @@ function prTexts(r: Partial<PrRelease>): [string, string][] {
     ["contact", str(r.contact)],
   ];
   (r.links ?? []).forEach((l, i) => out.push([`links[${i}].url`, str(l?.url)], [`links[${i}].anchor`, str(l?.anchor)]));
-  (r.images ?? []).forEach((im, i) => out.push([`images[${i}].alt`, str(im?.alt)], [`images[${i}].caption`, str(im?.caption)]));
+  (r.images ?? []).forEach((im, i) => out.push([`images[${i}].alt`, str(im?.alt)], [`images[${i}].caption`, str(im?.caption)], [`images[${i}].source`, str(im?.source)], [`images[${i}].license`, str(im?.license)]));
   return out;
 }
 
@@ -105,12 +105,20 @@ export function profileViolations(p: Partial<AuthorProfile>): GuardViolation[] {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
-/** An approved (or later) release whose locked copy changed. */
+/**
+ * An approved (or later) release whose locked copy — or the fact check it was
+ * approved on — changed, or that was moved back to an unlocked status (which
+ * would let the next write change the copy).
+ */
 export function prLockViolation(before: Partial<PrRelease> | null | undefined, after: Partial<PrRelease>): GuardViolation | null {
   if (!before || !PR_LOCKED_STATUSES.includes(before.status as never)) return null;
-  const changed = PR_LOCKED_FIELDS.filter((f) => !same(before[f], after[f]));
+  const id = str(after.id);
+  if (!PR_LOCKED_STATUSES.includes(after.status as never)) {
+    return { table: "prRelease", id, code: "pr-locked", field: "status", message: `This release was approved; it can't go back to "${str(after.status)}". Make a new version and approve that.` };
+  }
+  const changed = [...PR_LOCKED_FIELDS, "factCheck" as const].filter((f) => !same(before[f], after[f]));
   if (!changed.length) return null;
-  return { table: "prRelease", id: str(after.id), code: "pr-locked", field: changed[0], message: `This release was approved; its copy is locked (${changed.join(", ")} changed). Make a new version and approve that.` };
+  return { table: "prRelease", id, code: "pr-locked", field: changed[0], message: `This release was approved; its copy and fact check are locked (${changed.join(", ")} changed). Make a new version and approve that.` };
 }
 
 /** Link plan statuses that mean "gone to the vendor or beyond". */
