@@ -462,6 +462,11 @@ function createStore(db, file, DatabaseSync) {
     return prep("SELECT url FROM tracked ORDER BY since").all().map((r) => r.url);
   }
 
+  /** Every tracked property with when it started being tracked (ms). */
+  function trackedRows() {
+    return prep("SELECT url, since FROM tracked ORDER BY since").all();
+  }
+
   function setTracked(siteUrl, on) {
     if (on) prep("INSERT INTO tracked(url, since) VALUES (?, ?) ON CONFLICT(url) DO NOTHING").run(siteUrl, Date.now());
     else prep("DELETE FROM tracked WHERE url = ?").run(siteUrl);
@@ -696,6 +701,7 @@ function createStore(db, file, DatabaseSync) {
     rankingUrls,
     fleetSummary,
     trackedSites,
+    trackedRows,
     setTracked,
     deleteSite,
     deleteSiteInSlices,

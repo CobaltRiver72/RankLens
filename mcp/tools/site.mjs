@@ -284,7 +284,9 @@ export function registerSiteTools(server) {
           project: p.name,
           projectId: p.id,
           domain: projectDomain(p) ?? null,
-          gsc: a
+          // Numbers only for a client being synced (connected and synced by the
+          // user on Imports): a stopped one's stored days would read as a fall.
+          gsc: a && g.tracked
             ? {
                 synced: !!g.tracked,
                 clicks: a.clicks,
@@ -295,7 +297,14 @@ export function registerSiteTools(server) {
                 position: +a.position.toFixed(1),
                 positionPrev: b ? +b.position.toFixed(1) : null,
               }
-            : { synced: !!g?.tracked, note: g?.gscProperty ? "no stored days in this window" : "no Search Console property" },
+            : {
+                synced: !!g?.tracked,
+                note: !g?.gscProperty
+                  ? "not connected to Search Console (the user connects it on Imports)"
+                  : !g.tracked
+                    ? "connected but not synced; numbers are not current (the user syncs it on Imports)"
+                    : "no stored days in this window",
+              },
           issues: { open: sum.open, ...sum.bySeverity },
           work: {
             open: work.filter((w) => w.status === "planned" || w.status === "doing").length,

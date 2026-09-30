@@ -1,13 +1,13 @@
 // ---------------------------------------------------------------------------
 // Portfolio — every client on one screen: Search Console clicks and
 // impressions for the last 28 days against the 28 before, and how far each
-// client's lifetime history is (server/gscTrackAll.mjs, /api/gsc/status).
+// client's lifetime history is (/api/gsc/status).
 //
-// "Track all clients" is here: it keeps every client with a Search Console
-// property synced, new ones too, and backfills the 16 months Google still has,
-// one property at a time. Progress polls while a backfill runs and slows to a
-// minute once everything is complete; nothing is fetched while the tab is
-// hidden.
+// READ-ONLY for Search Console by rule: this screen never connects a client
+// and never starts a sync. Connecting and the first sync are the user's own
+// steps on the Imports page; the server keeps only those clients current, and
+// nothing at all while Google is not connected. Status polls every 5 s while
+// the fetcher runs, every minute otherwise, never while the tab is hidden.
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
@@ -21,7 +21,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { FillView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
-import { GscPropertyMatcher } from "@/components/GscPropertyMatcher";
+import { GscConnectionCheck } from "@/components/GscConnectionCheck";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
 
@@ -48,10 +48,10 @@ interface PropertyStatus {
 interface GscStatus {
   available: boolean;
   reason?: string;
-  fetcher: { running: boolean; sites: Record<string, { running?: boolean; lastError?: string | null; lastRunAt?: number }> } | null;
+  fetcher: { running: boolean; blocked?: string | null; sites: Record<string, { running?: boolean; lastError?: string | null; lastRunAt?: number }> } | null;
   properties: Record<string, PropertyStatus>;
   backfill?: { tracked: number; complete: number; daysMissing: number; daysExpected: number };
-  trackAll?: { on: boolean; since: string | null; optedOut: string[] } | null;
+  google?: { connected: boolean; reason: string | null };
 }
 
 type HistoryState = "complete" | "syncing" | "queued" | "error" | "untracked" | "no-property" | "unregistered";
@@ -103,8 +103,8 @@ const HISTORY_LABEL: Record<HistoryState, string> = {
   syncing: "Syncing now",
   queued: "Queued",
   error: "Error",
-  untracked: "Not tracked",
-  "no-property": "No GSC property",
+  untracked: "Connected, not synced",
+  "no-property": "Not connected",
   unregistered: "Not on the server yet",
 };
 
@@ -219,34 +219,13 @@ function useGscStatus(): [GscStatus | null, string | null, () => void] {
   return [status, error, () => setTick((n) => n + 1)];
 }
 
-function TrackAllCard({ status, onChanged }: { status: GscStatus; onChanged: () => void }) {
-  const [confirming, setConfirming] = React.useState(false);
-  const [working, setWorking] = React.useState(false);
-  const [note, setNote] = React.useState<string | null>(null);
-  const on = !!status.trackAll?.on;
+/** How far the synced clients' history is — and, above all, whether anything can sync. Read-only. */
+function HistoryCard({ status, onImports }: { status: GscStatus; onImports: () => void }) {
   const b = status.backfill;
-  // Properties some client points at; one stored for nobody is not a client to track.
-  const clientProps = Object.values(status.properties).filter((p) => p.clients.length > 0);
-  const withProperty = clientProps.length;
-  const untracked = clientProps.filter((p) => !p.tracked).length;
   const pct = b && b.tracked ? ((b.tracked * b.daysExpected - b.daysMissing) / (b.tracked * b.daysExpected)) * 100 : 0;
   const syncing = Object.entries(status.fetcher?.sites ?? {}).find(([, s]) => s.running)?.[0] ?? null;
   const failing = Object.entries(status.fetcher?.sites ?? {}).filter(([u, s]) => s.lastError && status.properties[u]?.tracked && !status.properties[u]?.backfill?.complete).length;
-
-  const act = async (url: string) => {
-    setWorking(true);
-    setNote(null);
-    try {
-      const r = await getJson<{ added?: { client: string | null }[]; message?: string }>(url, { method: "POST" });
-      setNote(r.added ? (r.added.length ? `Added ${r.added.length} client${r.added.length === 1 ? "" : "s"}; their history is fetched one at a time.` : "Every client with a property was already tracked.") : (r.message ?? null));
-      onChanged();
-    } catch (e) {
-      setNote(e instanceof Error ? e.message : String(e));
-    } finally {
-      setWorking(false);
-      setConfirming(false);
-    }
-  };
+  const blocked = status.google && !status.google.connected ? status.google.reason : (status.fetcher?.blocked ?? null);
 
   return (
     <div className="rounded-lg border bg-card p-4">
@@ -254,33 +233,18 @@ function TrackAllCard({ status, onChanged }: { status: GscStatus; onChanged: () 
         <div className="min-w-[14rem] flex-1">
           <div className="text-sm font-semibold">Search Console history</div>
           <div className="mt-0.5 text-xs text-muted-foreground">
-            {b ? `${b.complete} of ${b.tracked} tracked client${b.tracked === 1 ? "" : "s"} have their full 16 months` : "—"}
-            {untracked ? ` · ${untracked} not tracked` : ""}
-            {on ? " · Track all is on: new clients are added automatically" : ""}
+            {b ? `${b.complete} of ${b.tracked} synced client${b.tracked === 1 ? "" : "s"} have their full 16 months` : "—"}. Only clients you connected and synced on Imports are kept current.
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {on ? (
-            <Button size="sm" variant="outline" disabled={working} onClick={() => void act("/api/gsc/track-all?on=0")}>
-              Stop adding new clients
-            </Button>
-          ) : confirming ? (
-            <>
-              <span className="text-xs text-muted-foreground">Fetch up to 16 months for {untracked} client{untracked === 1 ? "" : "s"}, one at a time?</span>
-              <Button size="sm" disabled={working} onClick={() => void act("/api/gsc/track-all?on=1&confirm=track-all")}>
-                {working && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Yes, track all
-              </Button>
-              <Button size="sm" variant="ghost" disabled={working} onClick={() => setConfirming(false)}>
-                Cancel
-              </Button>
-            </>
-          ) : (
-            <Button size="sm" onClick={() => setConfirming(true)}>
-              Track all clients
-            </Button>
-          )}
-        </div>
       </div>
+      {blocked && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200">
+          <span>{blocked}: nothing is syncing. Connect it on the Imports page.</span>
+          <Button size="sm" variant="outline" onClick={onImports}>
+            Open Imports
+          </Button>
+        </div>
+      )}
       {b && b.tracked > 0 && (
         <div className="mt-3">
           <Progress value={pct} />
@@ -298,8 +262,6 @@ function TrackAllCard({ status, onChanged }: { status: GscStatus; onChanged: () 
           </div>
         </div>
       )}
-      {note && <div className="mt-2 text-xs">{note}</div>}
-      {withProperty === 0 && <div className="mt-2 text-xs text-muted-foreground">No client has a Search Console property set yet.</div>}
     </div>
   );
 }
@@ -382,7 +344,7 @@ function AlertsPanel({ alerts, windows, onOpen }: { alerts: Alert[]; windows: { 
 export function Portfolio() {
   const { setProjectId, setView } = useAppState();
   const projects = useLiveQuery(() => db.project.toArray(), []);
-  const [status, statusError, reloadStatus] = useGscStatus();
+  const [status, statusError] = useGscStatus();
   const [fleet, setFleet] = React.useState<{ cur: FleetClient[]; prev: FleetClient[] } | null>(null);
   const [fleetError, setFleetError] = React.useState<string | null>(null);
   const complete = status?.backfill?.complete ?? 0;
@@ -434,8 +396,12 @@ export function Portfolio() {
         else if (f?.lastError && !ps.backfill?.complete) history = "error";
         else if (ps.backfill?.complete) history = "complete";
         else history = "queued";
-        const s = c?.summary ?? null;
-        const p = prev.get(project.id)?.summary ?? null;
+        // Numbers only for a client that is being synced: a stopped one's
+        // stored days end where it stopped, and its "last 28 days" would read
+        // as a fall that never happened. Its data is kept, just not shown as current.
+        const current = !!ps?.tracked;
+        const s = current ? (c?.summary ?? null) : null;
+        const p = current ? (prev.get(project.id)?.summary ?? null) : null;
         return {
           project,
           property,
@@ -473,8 +439,22 @@ export function Portfolio() {
     <FillView>
       <PageHeader title="Portfolio" subtitle={`Every client's Search Console, ${cur.start} to ${cur.end} against the 28 days before. Open a client to see its details.`} />
       {status && !status.available && <div className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">The Search Console store isn't available on this server: {status.reason}</div>}
-      {status?.available && <TrackAllCard status={status} onChanged={reloadStatus} />}
-      {status?.available && projects && <GscPropertyMatcher projects={projects} onApplied={reloadStatus} />}
+      {status?.available && (
+        <HistoryCard
+          status={status}
+          onImports={() => setView("imports")}
+        />
+      )}
+      {status?.available && projects && (
+        <GscConnectionCheck
+          projects={projects}
+          tracked={new Set(Object.entries(status.properties).filter(([, v]) => v.tracked).map(([u]) => u))}
+          onOpen={(id) => {
+            setProjectId(id);
+            setView("imports");
+          }}
+        />
+      )}
       {alerts && (
         <AlertsPanel
           alerts={alerts.alerts}

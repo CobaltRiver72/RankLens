@@ -553,3 +553,38 @@ shows as "Needs attention" on Portfolio, with wins apart, and as the MCP tool
     for the user to get access to.
 
 Tests: `test/gsc_match_properties_check.ts`.
+
+## 21. HARD RULES: Search Console is connected and synced by the user only (2026-09-29)
+
+These are the user's rules, and they replace §18's "Track all" and §20's
+Apply buttons:
+
+- **Only the user connects a client to Search Console**, by hand, on
+  Imports. Portfolio's card is now a read-only "Search Console connection
+  check" (`GscConnectionCheck.tsx`). For each client it shows connected and
+  synced, connected but never synced, or not connected. "Check my Google
+  account" says whether the property is in the Google login's list, and only
+  reads. "Open in Imports" goes to that client's connection.
+  `GscPropertyMatcher.tsx` is deleted.
+- **Nothing syncs automatically.** "Track all" is removed: `gscTrackAll.mjs`,
+  the `/api/gsc/track-all` route and its UI. A property is tracked only by
+  the user's own sync (`/api/gsc/refresh` from Imports).
+  `server/gscTrackAllRetire.mjs` runs once at boot while
+  `gsc/track-all.json` exists. It untracks exactly the properties the switch
+  added (tracked within a minute of its `since`), then renames the file to
+  `.retired`. The user chose "stop syncing, keep data" for those 19.
+- **No Google connection, no sync.** `canSync` is the companion's
+  `status().connected`:
+  - `gscIngest` runs and refreshes do nothing without it (no request, no
+    write) and report `fetcher.blocked`;
+  - `/api/gsc/refresh` and `/api/gsc/track?on=1` answer 409
+    `gsc-not-connected` before anything is marked;
+  - `/api/gsc/status` reports `google: {connected, reason}`, and Portfolio
+    shows a red "nothing is syncing" banner.
+- **Claude's MCP** has no tool that connects a property or starts a sync.
+  If one is ever added, it only proposes, and it waits for the user's yes.
+- **Accuracy:** Portfolio and `fleet_overview` show 28-day numbers only for
+  clients being synced. A stopped client's data is kept but not shown as
+  current, because it would read as a false drop.
+
+Tests: `test/gsc_sync_rules_check.mjs`, which replaces `gsc_track_all_check`.

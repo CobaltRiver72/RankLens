@@ -1,16 +1,17 @@
-// "Track all" (server/gscTrackAll.mjs + /api/gsc/track-all), the fetcher's
-// retry on Google's "too much", backfill progress in /api/gsc/status, and the
-// cleanup of pre-delete store copies.
-// Run: node test/gsc_track_all_check.mjs
+// The sync rules: nothing syncs while Google is not connected (a HARD rule,
+// for the timer, a refresh and the routes), a client is tracked only by the
+// user's own sync, "track all" is gone; the fetcher's retry on Google's "too
+// much"; backfill progress in /api/gsc/status; pre-delete copy cleanup.
+// Run: node test/gsc_sync_rules_check.mjs
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { openGscStore, toDay } from "../server/gscStore.mjs";
 import { createGscIngest, isRetryable, earliestAvailableDay } from "../server/gscIngest.mjs";
-import { createTrackAll } from "../server/gscTrackAll.mjs";
 import { createGscApi } from "../server/gscApi.mjs";
 import { prunePurgeCopies } from "../server/gscBackup.mjs";
+import { retireTrackAll } from "../server/gscTrackAllRetire.mjs";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gsc-trackall-"));
 const quiet = { log() {}, warn() {} };
@@ -25,33 +26,28 @@ let clients = [
 ];
 const getClients = async () => clients;
 
-// 1. The switch: everything with a property, opt-outs respected, new clients picked up.
+// 1. HARD RULE: Google not connected → the fetcher asks Google for nothing and writes nothing.
 {
-  const ta = createTrackAll({ file: path.join(dir, "track-all.json"), store, getClients });
-  assert.deepEqual(await ta.apply(), [], "off: adds nothing");
-  store.setTracked("https://alpha.example/", true);
-  const added = await ta.enable();
-  assert.deepEqual(added.sort(), ["https://charlie.example/", "sc-domain:bravo.example"]);
-  assert.deepEqual(store.trackedSites().sort(), ["https://alpha.example/", "https://charlie.example/", "sc-domain:bravo.example"]);
-
-  // Turned off by hand: stays off through later sweeps.
-  store.setTracked("https://charlie.example/", false);
-  await ta.noteManual("https://charlie.example/", false);
-  clients = [...clients, { clientId: "e", name: "Echo", gscProperty: "https://echo.example/" }];
-  assert.deepEqual(await ta.apply(), ["https://echo.example/"], "a client added later is tracked");
-  assert.ok(!store.trackedSites().includes("https://charlie.example/"), "opted out stays out");
-
-  // Survives a restart.
-  const again = createTrackAll({ file: path.join(dir, "track-all.json"), store, getClients });
-  assert.equal(again.status().on, true);
-  assert.deepEqual(again.status().optedOut, ["https://charlie.example/"]);
-
-  // Off: stops adding, removes nothing.
-  await again.disable();
-  clients = [...clients, { clientId: "f", name: "Fox", gscProperty: "https://fox.example/" }];
-  assert.deepEqual(await again.apply(), []);
-  assert.equal(store.trackedSites().length, 3, "nothing untracked by switching off");
-  ok("track all: every property, a later client too; hand opt-outs kept; off removes nothing");
+  const SITE = "https://blocked.example/";
+  store.setTracked(SITE, true);
+  let calls = 0;
+  const q = async () => {
+    calls++;
+    return [];
+  };
+  let connected = false;
+  const ing = createGscIngest({ store, query: q, listSites: async () => [SITE], pauseMs: 0, log: quiet, canSync: async () => (connected ? { ok: true } : { ok: false, reason: "Google Search Console is not connected" }) });
+  await ing.runAll();
+  await ing.refresh(SITE);
+  assert.equal(calls, 0, "no request to Google while not connected");
+  assert.equal(store.coverage(SITE).daysFetched, 0, "nothing written");
+  assert.match(ing.status().blocked, /not connected/);
+  connected = true;
+  await ing.refresh(SITE);
+  assert.ok(calls > 0, "connected: it syncs");
+  assert.equal(ing.status().blocked, null);
+  store.setTracked(SITE, false);
+  ok("hard rule: not connected → no request, no write, status says why; connected → syncs");
 }
 
 // 2. Retry: a 429 or quota message is waited out; a 403 is not.
@@ -102,12 +98,8 @@ const getClients = async () => clients;
   ok("fetcher: 429/5xx/quota waited out and retried (3×), 403 not; a lasting quota stops only that property");
 }
 
-// 3. The routes: confirm needed, the fetcher is handed each new property, progress in status.
+// 3. The routes: a sync needs Google connected, and only the user's sync tracks a client.
 {
-  const res = () => {
-    const r = { code: 0, body: null };
-    return r;
-  };
   const sendJson = (r, code, body) => {
     r.code = code;
     r.body = body;
@@ -115,53 +107,45 @@ const getClients = async () => clients;
   const refreshed = [];
   const ingest = { refresh: (u) => refreshed.push(u), status: () => ({ running: false, sites: {} }) };
   clients = [
-    { clientId: "a", name: "Alpha", gscProperty: "https://alpha.example/" },
     { clientId: "g", name: "Golf", gscProperty: "https://golf.example/" },
     { clientId: "h", name: "Hotel", gscProperty: "https://hotel.example/" },
-    { clientId: "d", name: "Delta", gscProperty: null },
   ];
-  const trackAll = createTrackAll({ file: path.join(dir, "track-all-2.json"), store, getClients });
-  const api = createGscApi({ store, ingest, getClients, sendJson, trackAll });
+  let connected = false;
+  const api = createGscApi({ store, ingest, getClients, sendJson, canSync: async () => (connected ? { ok: true } : { ok: false, reason: "Google Search Console is not connected" }) });
   const call = async (method, u) => {
-    const r = res();
+    const r = {};
     await api.handle({ method }, r, new URL(u, "http://x"));
     return r;
   };
-
-  let r = await call("POST", "/api/gsc/track-all?on=1");
-  assert.equal(r.code, 400, "needs confirm");
+  const before = store.trackedSites().length;
+  let r = await call("POST", "/api/gsc/refresh?client=Golf");
+  assert.equal(r.code, 409);
+  assert.equal(r.body.code, "gsc-not-connected");
+  assert.match(r.body.message, /Imports/);
+  r = await call("POST", "/api/gsc/track?client=Golf&on=1");
+  assert.equal(r.code, 409);
+  assert.equal(store.trackedSites().length, before, "not tracked while not connected");
   assert.deepEqual(refreshed, []);
 
   r = await call("POST", "/api/gsc/track-all?on=1&confirm=track-all");
-  assert.equal(r.code, 200);
-  assert.deepEqual(r.body.added.map((a) => a.client).sort(), ["Golf", "Hotel"]);
-  assert.deepEqual(r.body.withoutProperty, ["Delta"]);
-  assert.deepEqual(refreshed.sort(), ["https://golf.example/", "https://hotel.example/"], "each new one queued with the fetcher");
+  assert.notEqual(r.code, 200, "track-all is gone");
+  assert.ok(!store.trackedSites().includes("https://hotel.example/"));
+
+  connected = true;
+  r = await call("POST", "/api/gsc/refresh?client=Golf");
+  assert.equal(r.code, 202);
+  assert.deepEqual(refreshed, ["https://golf.example/"]);
+  assert.ok(store.trackedSites().includes("https://golf.example/"), "the user's sync tracks it");
+  assert.ok(!store.trackedSites().includes("https://hotel.example/"), "and only that client");
 
   r = await call("GET", "/api/gsc/status");
-  assert.equal(r.body.trackAll.on, true);
-  assert.ok(r.body.backfill.tracked >= 3);
   assert.equal(r.body.properties["https://golf.example/"].backfill.complete, false);
-  assert.equal(r.body.properties["https://golf.example/"].backfill.daysMissing, r.body.backfill.daysExpected, "nothing fetched yet");
-  assert.equal(r.body.properties["https://retry.example/"]?.backfill, undefined, "not a client's: not listed as tracked progress");
-
-  // Fill Golf completely: it reads complete.
-  const today = Math.floor(Date.now() / 86_400_000);
-  const from = earliestAvailableDay();
-  store.replaceDays("https://golf.example/", from, today, { total: [{ day: from, keys: [], clicks: 1, impressions: 1, position: 1 }] }, (d) => d <= today - 5);
+  assert.equal(r.body.trackAll, undefined);
+  assert.deepEqual(r.body.google, { connected: true, reason: null });
+  connected = false;
   r = await call("GET", "/api/gsc/status");
-  assert.equal(r.body.properties["https://golf.example/"].backfill.complete, true);
-  assert.ok(r.body.backfill.complete >= 1);
-
-  // Hand-off one, then "track all" again: a fresh "all" includes it again.
-  r = await call("POST", "/api/gsc/track?client=Hotel&on=0");
-  assert.deepEqual(trackAll.status().optedOut, ["https://hotel.example/"]);
-  r = await call("POST", "/api/gsc/track-all?on=0");
-  assert.equal(r.body.on, false);
-  assert.ok(store.trackedSites().includes("https://golf.example/"), "off keeps what is tracked");
-  r = await call("POST", "/api/gsc/track-all?on=1&confirm=track-all");
-  assert.deepEqual(r.body.added.map((a) => a.client), ["Hotel"]);
-  ok("routes: confirm required; new properties queued one by one; progress per property; off keeps data");
+  assert.equal(r.body.google.connected, false, "status says when nothing can sync");
+  ok("routes: sync refused (409) and nothing tracked while not connected; track-all gone; only the synced client is tracked");
   void toDay;
 }
 
@@ -186,6 +170,31 @@ const getClients = async () => clients;
   ok("pre-delete copies: newest 5 within 30 days kept; daily backups untouched");
 }
 
+// 5. Retiring "track all": exactly what it added stops syncing; the user's own stay; data kept; once.
+{
+  const T = Date.parse("2026-09-29T20:59:00Z");
+  const rows = new Map([
+    ["https://nvs.example/", T - 3 * 86_400_000], // synced by the user, days before
+    ["https://sfsc.example/", T - 86_400_000],
+    ["https://a.example/", T + 3], // the switch's own, in one request
+    ["https://b.example/", T + 9],
+    ["https://c.example/", T + 40],
+    ["https://fd.example/", T + 2 * 3_600_000], // synced by the user on Imports, after
+  ]);
+  const fake = {
+    trackedRows: () => [...rows].map(([url, since]) => ({ url, since })),
+    setTracked: (url, on) => (on ? rows.set(url, Date.now()) : rows.delete(url)),
+  };
+  const f = path.join(dir, "track-all-retire.json");
+  fs.writeFileSync(f, JSON.stringify({ on: true, since: new Date(T).toISOString(), optedOut: [] }));
+  const gone = retireTrackAll(f, fake, quiet);
+  assert.deepEqual(gone.sort(), ["https://a.example/", "https://b.example/", "https://c.example/"]);
+  assert.deepEqual([...rows.keys()].sort(), ["https://fd.example/", "https://nvs.example/", "https://sfsc.example/"]);
+  assert.ok(!fs.existsSync(f) && fs.existsSync(`${f}.retired`), "renamed so it runs once");
+  assert.equal(retireTrackAll(f, fake, quiet), null, "second boot: nothing to do");
+  ok("track-all retired: only its own 3 stop; the user's syncs before and after stay; runs once");
+}
+
 store.close();
 fs.rmSync(dir, { recursive: true, force: true });
-console.log("gsc_track_all_check: passed");
+console.log("gsc_sync_rules_check: passed");

@@ -83,7 +83,29 @@ export function isRetryable(e) {
   return /quota|rate limit|too many requests|backend error|try again/i.test(String(e?.message || e));
 }
 
-export function createGscIngest({ store, query, listSites, log = console, chunk = 10, pauseMs = 150, now = Date.now, stillWanted = () => true, write = null, retryDelaysMs = [30_000, 60_000, 120_000] }) {
+/**
+ * HARD RULE: nothing is fetched while Google Search Console is not connected
+ * (Imports → Connect Google Search Console). `canSync` says whether it is; a
+ * run or a refresh that finds it is not does nothing at all — no request to
+ * Google, no write — and says why in status().
+ */
+export function createGscIngest({ store, query, listSites, log = console, chunk = 10, pauseMs = 150, now = Date.now, stillWanted = () => true, write = null, retryDelaysMs = [30_000, 60_000, 120_000], canSync = async () => ({ ok: true }) }) {
+  let blocked = null; // why the last run did nothing, or null
+  async function allowed() {
+    let r;
+    try {
+      r = await canSync();
+    } catch (e) {
+      r = { ok: false, reason: String(e?.message || e) };
+    }
+    if (r.ok) {
+      blocked = null;
+      return true;
+    }
+    if (blocked !== r.reason) log.warn(`[gsc] not syncing: ${r.reason}`);
+    blocked = r.reason ?? "not allowed";
+    return false;
+  }
   // Where a fetched run's days are written: the write worker (gscWriter.mjs)
   // when the server has one, so a throttled disk never holds the event loop;
   // else the store directly, as before. finalUpTo is the last day Google will
@@ -178,6 +200,7 @@ export function createGscIngest({ store, query, listSites, log = console, chunk 
   async function runAll() {
     if (running) return running;
     running = (async () => {
+      if (!(await allowed())) return;
       const started = now();
       let sites = [];
       try {
@@ -206,6 +229,10 @@ export function createGscIngest({ store, query, listSites, log = console, chunk 
     if (!priority.includes(siteUrl)) priority.push(siteUrl);
     if (running) return running;
     running = (async () => {
+      if (!(await allowed())) {
+        priority.length = 0;
+        return;
+      }
       while (priority.length) await syncSite(priority.shift());
     })().finally(() => {
       running = null;
@@ -221,6 +248,7 @@ export function createGscIngest({ store, query, listSites, log = console, chunk 
   function status() {
     return {
       running: !!running,
+      blocked,
       sites: Object.fromEntries(perSite),
     };
   }

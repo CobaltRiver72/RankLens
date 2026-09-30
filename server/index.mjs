@@ -59,7 +59,7 @@ import { createSelfTestRunner } from "./gscSelfTestRunner.mjs";
 import { openPlacesStore } from "./placesStore.mjs";
 import { createPlacesApi } from "./placesApi.mjs";
 import { createOffsiteBackup, r2ConfigFromEnv } from "./offsiteBackup.mjs";
-import { createTrackAll } from "./gscTrackAll.mjs";
+import { retireTrackAll } from "./gscTrackAllRetire.mjs";
 import {
   clearCookie,
   clearLoginFailures,
@@ -600,29 +600,37 @@ async function openGsc() {
   }
   const store = opened.store;
   gscStoreOpen = true;
+  // "Track all" is gone: stop what it switched on (data kept), once.
+  retireTrackAll(path.join(GSC_DIR, "track-all.json"), store);
   // Heavy writes (the fetcher's days, deletes, compaction) on a worker thread
   // with its own connection: Hostinger's throttled disk can make one write
   // wait seconds, and that wait must never be the event loop's.
   const writer = process.env.RANKLENS_GSC_WRITE_WORKER === "0" ? null : await createGscWriter(store);
-  const trackAll = createTrackAll({ file: path.join(GSC_DIR, "track-all.json"), store, getClients });
+  // HARD RULE: no Google connection (Imports), no sync — for the timer, a
+  // refresh and the routes alike.
+  const googleConnected = async () => {
+    const st = (await import("../companion/gsc.mjs")).status();
+    if (st.connected) return { ok: true };
+    return { ok: false, reason: st.needsReconnect ? "Google Search Console needs reconnecting" : "Google Search Console is not connected" };
+  };
   const ingest = createGscIngest({
     store,
     write: writer ? (...a) => writer.replaceDays(...a) : null,
     query: async (siteUrl, body) => (await import("../companion/gsc.mjs")).searchAnalyticsQuery(siteUrl, body),
-    // Only tracked properties that a client still points at. With "track
-    // all" on, a client added since the last run is tracked first.
+    // Only tracked properties that a client still points at. A property is
+    // tracked only by the user's own sync (Imports → Sync), never automatically.
     listSites: async () => {
-      await trackAll.apply().catch((e) => console.warn(`[gsc] track-all: ${e?.message || e}`));
       const registered = new Set((await getClients()).map((c) => c.gscProperty).filter(Boolean));
       return store.trackedSites().filter((u) => registered.has(u));
     },
     stillWanted: (u) => store.trackedSites().includes(u),
+    canSync: googleConnected,
   });
   // Range reads on a worker thread, so a big one never holds every other
   // request (audit item 12). Falls back to reading here if it cannot start.
   const reader = process.env.RANKLENS_GSC_READ_WORKER === "0" ? null : await createGscReader(store);
   const selfTest = createSelfTestRunner({ dir: path.join(STATE_DIR, "gsc-selftest") });
-  gscApi = createGscApi({ store, reader, writer, selfTest, ingest, getClients, sendJson: json, backupDir: path.join(GSC_DIR, "backups"), trackAll });
+  gscApi = createGscApi({ store, reader, writer, selfTest, ingest, getClients, sendJson: json, backupDir: path.join(GSC_DIR, "backups"), canSync: googleConnected });
   console.log(`[ranklens] GSC store  ${store.file} (${Math.round(store.sizeBytes() / 1e6)} MB, reads ${reader?.status().running ? "on a worker thread" : "on the main thread"}, writes ${writer?.status().running ? "on a worker thread" : "on the main thread"})`);
 
   if (process.env.RANKLENS_GSC_INGEST !== "0") ingest.start();
