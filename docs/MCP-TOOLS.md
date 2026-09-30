@@ -409,7 +409,7 @@ Change a kit's article, link, images, author or byline, re-run the checks, or mo
 
 ### `upsert_author_profile`
 
-Create or update one of a client's author profiles: a real person (usually the owner or an expert the client confirms), with a bio that is used word for word on every placement. Match by id, or by name (same name = same profile). A social profile needs evidence that it is the person's own (e.g. the client's site links to it); profiles are never guessed or invented. Profiles are archived, not deleted. Can't contain the agency's name.
+Create or update one of a client's author profiles: a REAL person the client has confirmed (usually the owner or an expert), with a bio used word for word on every placement. NEVER invent a person, a bio or a social profile: only save someone the user has confirmed is real and is the client's owner or expert, and say where they confirmed it (profileEvidence, required when creating). A social profile needs evidence that it is the person's own (e.g. the client's site links to it). Match by id, or by name (same name = same profile). Profiles are archived, not deleted. Can't contain the agency's name.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -419,7 +419,7 @@ Create or update one of a client's author profiles: a real person (usually the o
 | `bio` | string |  | Required for a new profile. |
 | `headshot` | { path?: string, file?: { key: string, sha256: string, contentType: string, size: number, createdAt: number, name?: string } } \| null |  | A local image (path) or a stored file; null removes it. |
 | `socials` | { url: string, network?: string, evidence: string }[] |  | Replaces the list. Each needs evidence. |
-| `profileEvidence` | string |  | Where this person was confirmed as the client's owner or expert. |
+| `profileEvidence` | string |  | Where the user confirmed this person is real and is the client's owner or expert (the intake form, the About page, the user's word in chat). Required when creating a profile. |
 | `archived` | boolean |  |  |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dedupeKey` | string |  | Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate. |
