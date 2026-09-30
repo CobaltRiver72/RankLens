@@ -307,7 +307,15 @@ export function registerMarketplaceTools(server) {
         },
         { dryRun },
       );
-      return json({ ...writeReport(`${dryRun ? "Would set the planned link to" : "Planned link is now"} ${out.changes[0].after.status}.`, out), item: showPlanItem(out.changes[0].after) });
+      // Ordering with no placement kit is allowed (vendor-written links exist) but worth saying (round 7, S3).
+      const after = out.changes[0].after;
+      const ordering = ["ordered", "live", "verified"].includes(after.status) && !["ordered", "live", "verified", "wrong-target", "lost"].includes(out.changes[0].before?.status);
+      const hasKit = ordering ? ((await readTables(["placementKit"])).tables.placementKit || []).some((k) => k.linkPlanItemId === after.id) : true;
+      return json({
+        ...writeReport(`${dryRun ? "Would set the planned link to" : "Planned link is now"} ${after.status}.`, out),
+        item: showPlanItem(after),
+        ...(hasKit ? {} : { warnings: ["No placement kit: no author, copy or checks on record for this link."] }),
+      });
     }),
   );
 
