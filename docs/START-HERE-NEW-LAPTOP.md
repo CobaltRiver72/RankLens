@@ -1,6 +1,9 @@
 # Start here (new laptop, 2026-10-01)
 
-This is the handoff from the main session on the old laptop. Read this first,
+The whole project — goal, every screen, every tool, what's done, what's left
+and when it's finished — is in **`docs/PROJECT-OVERVIEW.md`**. Read that first.
+
+This is the handoff from the main session on the old laptop. Read this next,
 then `docs/ROUND-7-PLAN.md`, `docs/memory/*.md` (the old laptop's memory
 notes, which hold the user's HARD RULES), and the handoff log
 `docs/HANDOFF-2026-09-25-mcp-read-write.md` (§9–§25).
@@ -98,6 +101,8 @@ notes, which hold the user's HARD RULES), and the handoff log
    user's UI/UX list.
 
 ## Progress log
+
+- 2026-10-01 (old laptop): handoff written; R2 files verified live; Pristinedetailmn disconnected. Next: Stage 1 step 1 (re-review Session D).
 
 Newest entry last. Every entry: the date, what was done, what was verified and how, what's next. (The laptop that takes over mid-task starts from the last entry.)
 
