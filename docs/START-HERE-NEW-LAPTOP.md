@@ -125,3 +125,31 @@ Newest entry last. Every entry: the date, what was done, what was verified and h
 **Tests added:** `placement_inprocess_vault_check.mjs`, `placement_hostile_fixes_check.mjs`.
 
 **Next:** step 2, turn the monitor on by default (`server/index.mjs`) once the full suite is green and pushed; then watch the first runs.
+
+### 2026-10-01 (new laptop): step 2, the monitor is on
+
+- `server/index.mjs`: the placement monitor is now **on by default**. `RANKLENS_PLACEMENT_MONITOR=0` turns it off (hPanel env + restart); the old `=1` still works. Pushed to `main` and `claude/github-repo-push-84767e`; `/healthz` `startedAt` changed to 1790888517141 (14:02 PDT), so the deploy is live.
+- **What I could verify from outside** (I have no sign-in on the live site, so `/api/placement/status` answers 401 to me): I polled `/healthz` every 10 s for the first 7 minutes. No restart (one `startedAt`), and the answer time stayed at about 0.4 s through the first run (due about 5 minutes after boot, so around 14:07) — no slow server. One 7.5 s answer at 52 s after boot, before the monitor's first tick: not the monitor (start-up work).
+- **Not yet verified, needs the user's sign-in:** the first run's own result. Ask the user to open https://saddlebrown-horse-415982.hostingersite.com/api/placement/status while signed in and paste it. Expected after the first run: `lastRun` with `due` = every live link, `lastError` null, `awaitingSecondLook` = links that were missing once (these are NOT flagged), `wrote` true if any row changed. Then check `/api/placement/alerts` for any "link lost" (there should be none from a single look) and that `nextScanAt` is within 6 hours, not minutes (no hourly re-fetch loop).
+- First-run cost: indexed checks only if `DATAFORSEO_LOGIN`/`PASSWORD` are set on the server: at most 25 queries at about $0.002 (under $0.05), inside the companion's daily ceiling; otherwise "unknown".
+- To switch it off at once: set `RANKLENS_PLACEMENT_MONITOR=0` in hPanel and restart.
+
+### 2026-10-01 (new laptop): steps 3 and 4, acceptance 1–9 and the browser checks
+
+**Step 3: the acceptance list (ROUND-7-PLAN.md), every item run on throwaway data** (fresh temp state dirs, random ports, a fake network, a fake R2; no live data, nothing real fetched). All pass:
+1. *Agency name blocked, on the server too.* `placement_kit_mcp_check` (real server + real MCP client): the agency name in the byline, copy, alt text, a link URL and "disavow" are each refused with "Nothing was written"; a browser whole-vault save with it in a byline is 409 `placement-rule`; `placement_foundation_check` covers 6 spellings. Plus the new stray-`<` case (see step 1).
+2. *Exact-match past the limit is warned, with the numbers* (`placement_kit_mcp_check`, `placement_checks_check`): "This would be exact-match link 2 to this page this month (limit 1). The page has only 0 referring domains, so the limit is per month until it has 5." It is a warning; the kit can still be ordered.
+3. *Reusing an article is flagged*: "82% of this copy matches another client's kit (Test Detailer / blog-one.example). Reusing an article leaves a footprint; write this one fresh."
+4. *A live version with a changed anchor shows the diff*: `placement_verify_check` (pure) and `placement_monitor_check` through the real server (`diff.anchorChanged`).
+5. *An image upload lands in `ranklens-files`; the vault only holds the reference*: `placement_foundation_check`, real server + fake R2: upload 201, the vault file did not change by the upload, and after saving the reference it grew by < 1 KB for a 300 KB file; the bytes come back from R2 by the signed link; signed out gets 401.
+6. *SFSC's August 2026 wave*: new `test/pr_wave_fixture_check.mjs` loads the REAL fixture `test/fixtures/sfsc_pr_wave_2026_08.json` (24 URLs, one release, MarketersMedia), enters them through the MCP `add_syndication_urls` on a real server with a fake network laid out as the fixture says (23 on one `/article/<slug>/<id>` template, the financialcontent one apart). Result: **24 placements, 24 live (23 dofollow, the Holliston one nofollow), each with a control-test result, "24 placements, 24 live, from 1 independent source"**; entered twice it makes no duplicates. (The fixture had not been used by any test before.) With the distribution partner left off, rows count as one network until the user says where they came from (`pr_mcp_check` covers that).
+7. *A link marked live on a date makes an annotation; `placement_report` shows the 28-day before/after with the overlapping Google update*: `mcp_write_check` ("acceptance 7"): annotation once with the date kept, `record_cost` refuses a card number, 28-day window with the May 2026 core update listed as "Indicative, not proof".
+8. *A weekly re-check on a removed link raises an alert and records the day it was lost*: `placement_monitor_check` through a real server process (worker thread, in-process vault): held once, confirmed on the second look with `lostAt` = the first miss's day, and ended when the link came back.
+9. *Two kits, one saved author, same name and bio; an outsider is blocked*: `placement_kit_mcp_check` / `placement_checks_check`.
+
+**Step 4: the browser checks.** Built the app (`npm run build`), seeded a throwaway state dir through the real MCP tools (3 invented clients, one with a 120-character name; budgets; links in every state; two kits; costs; a live link with Search Console days; the 24-URL wave) and ran the real server on it. Checked in the browser at 1024 px and at 375 px (device emulation, 2x), with the recipe's detectors (page sideways scroll, scroll boxes, content past its card, squeezed text, long selects, the top bar): **no layout breaks**.
+- *Kit sheet* (Link Plan → Open kit): top, Costs (price, fees, paid on, invoice number, save, attach) and Results (window table, "Indicative, not proof" banner, overlap list) at both widths.
+- *Monthly PR*: release form (locked), fact check, the 24-row "Where it was published" table: its table scrolls inside its own box (1024 px wide; at 375 only the Page column shows until swiped, rows are tall because the Link column wraps). Not a break, but a candidate for the UI/UX list.
+- *Link spend*: By client and By vendor, at both widths.
+- *Portfolio*: at both widths.
+- *Link Plan* for the long-named client at 375.
