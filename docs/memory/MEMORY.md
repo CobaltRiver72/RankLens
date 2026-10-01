@@ -1,0 +1,6 @@
+- [Hostinger deploy](ranklens-hostinger-deploy.md) — Node app; live site builds from claude/github-repo-push-84767e (push main AND it); a push auto-deploys (~2 min, watch /healthz startedAt)
+- [GSC store and vault size](ranklens-hosted-vault-size.md) — GSC lives in server SQLite (/api/gsc, opt-in per client); vault kept small, never bulk GSC
+- [Parallel sessions](ranklens-parallel-sessions.md) — MCP session + audit/UI session share main; fetch+merge before every push, report behaviour changes in their code
+- [UI sweep recipe](ranklens-ui-sweep-recipe.md) — seed a throwaway vault via a copy of mcp_write_check, fresh port, check page-level sideways scroll + past-the-card
+- [GSC storage decision](ranklens-gsc-storage-decision.md) — stay on Hostinger SQLite; R2 backup built (ranklens-backups, 8 GB cap, $5/mo limit)
+- [GSC connect rules](ranklens-gsc-connect-rules.md) — HARD: only the user connects GSC (Imports, or MCP connect_gsc_property after their yes); connected clients then sync in BG; no Google = no sync

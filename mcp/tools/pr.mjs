@@ -369,6 +369,10 @@ export function registerPrTools(server) {
       if (release.status === "draft" || release.status === "superseded") return fail(`${release.month} version ${release.version} is ${release.status}: placements attach to an approved, sent or published release.`);
       const when = publishedAt ? Date.parse(`${publishedAt}T12:00:00Z`) : undefined;
       const partner = organic ? undefined : (distributionPartner ?? release.distribution?.service);
+      // Only a partner PASSED on this call changes an existing row; the release's
+      // own service is the default for new rows only (a plain re-add must not
+      // turn an organic pickup back into part of the wave).
+      const explicitPartner = organic ? undefined : distributionPartner;
       const warnings = [];
       if (!partner && !organic) warnings.push("No distribution partner: this release has no distribution service and none was passed, and these aren't marked organic. They count as ONE source until you say where they came from (re-add with distributionPartner, or organic: true).");
 
@@ -396,9 +400,9 @@ export function registerPrTools(server) {
             const c = byUrl.get(url);
             const row = c && !c.skipped ? rowFromCheck(c, ctx, cur) : uncheckedRow(url, ctx, cur);
             // A re-add with a new partner or date updates those too.
-            if (cur && (partner || organic || when)) Object.assign(row, clean({ distributionPartner: partner, organic: organic || undefined, publishedAt: when }));
+            if (cur && (explicitPartner || organic || when)) Object.assign(row, clean({ distributionPartner: explicitPartner, organic: organic || undefined, publishedAt: when }));
             if (cur && organic) delete row.distributionPartner; // organic means no partner: the old one goes
-            if (cur && partner && !organic) delete row.organic; // a partner means it was distributed
+            if (cur && explicitPartner && !organic) delete row.organic; // a partner named now means it was distributed
             if (JSON.stringify({ ...row, updatedAt: 0, updatedBy: 0 }) !== JSON.stringify({ ...(cur ?? {}), updatedAt: 0, updatedBy: 0 })) changed.set(id, row);
             existing.set(id, row);
           }

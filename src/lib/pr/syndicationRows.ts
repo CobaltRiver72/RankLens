@@ -141,7 +141,9 @@ export function rowFromCheck(check: CheckedUrl, ctx: RowContext, existing?: Synd
     pageFinalUrl: check.finalUrl && check.finalUrl !== check.url ? check.finalUrl : undefined,
     ...(live && !base.firstSeenAt ? { firstSeenAt: check.checkedAt } : {}),
     lastCheckedAt: check.checkedAt,
-    ...(lost ? { lostAt: check.checkedAt } : !live && base.lostAt ? { lostAt: base.lostAt } : {}),
+    // lostAt stays only while the link is still missing (or the page gone): a
+    // link found again, even on a host that can't be fully verified, clears it.
+    ...(lost ? { lostAt: check.checkedAt } : (!check.linkPresent || check.state === "gone") && base.lostAt ? { lostAt: base.lostAt } : {}),
     updatedBy: ctx.actor,
     updatedAt: ctx.now,
   };

@@ -60,6 +60,8 @@ function scan(html: string): { tokens: string[]; generator: string } {
   const src = html.length > MAX_HTML ? html.slice(0, MAX_HTML) : html;
   const lower = src.toLowerCase();
   const tokens: string[] = [];
+  // Every structural block, for a page with no <body> tag (the old reading).
+  const all: string[] = [];
   let generator = "";
   let inBody = false;
   let gt = -2; // the next ">" at or after i, found once and reused
@@ -96,14 +98,15 @@ function scan(html: string): { tokens: string[]; generator: string } {
       if (content) generator = (content[2] ?? content[3] ?? "").replace(/[\d.]+/g, "").trim().toLowerCase();
     }
     if (tag === "body") inBody = true;
-    if (inBody && STRUCTURAL.has(tag)) {
+    if (STRUCTURAL.has(tag)) {
       const cls = layoutClasses(attrs);
       const token = cls ? `${tag}.${cls}` : tag;
-      if (tokens[tokens.length - 1] !== token) tokens.push(token); // a run of identical blocks is one
+      if (inBody && tokens[tokens.length - 1] !== token) tokens.push(token); // a run of identical blocks is one
+      if (all[all.length - 1] !== token) all.push(token);
     }
     i = next;
   }
-  return { tokens, generator };
+  return { tokens: inBody ? tokens : all, generator };
 }
 
 export function templateFingerprint(html: string): string {
