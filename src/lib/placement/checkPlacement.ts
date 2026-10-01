@@ -14,6 +14,7 @@
 import { normalizeDomain } from "../projectDomain.ts";
 import { pageKey } from "../rank/trackedPositions.ts";
 import type { PlacementCheck } from "../linkplan/model.ts";
+import { lowerKeepLength } from "./lowerHtml.ts";
 
 /** The part of a fetch Response the check reads. The server hands in a guarded one. */
 export interface FetchedPage {
@@ -87,7 +88,7 @@ const MAX_TAG = 4000;
  */
 export function metaTags(html: string): Record<string, string>[] {
   const out: Record<string, string>[] = [];
-  const lower = html.toLowerCase();
+  const lower = lowerKeepLength(html);
   let i = 0;
   // The next '>' at or after i, found once and reused: with none left it stays -1 and is never searched for again.
   let gt = -2;
@@ -119,8 +120,11 @@ export function pageSaysNofollow(html: string, xRobotsTag: string | null): boole
 /** Every <a …href…>…</a> on a page with where it sits, entities decoded. Linear scan; no regex over the whole tag body. */
 export function scanAnchors(html: string): AnchorTag[] {
   const out: AnchorTag[] = [];
-  const lower = html.toLowerCase();
+  const lower = lowerKeepLength(html);
   let i = 0;
+  // The next "</a" at or after the last anchor's '>', found once and reused: with none left (-1) it is never searched for again.
+  // (Looking it up afresh for every anchor made a page of unclosed <a href> tags quadratic: 5 MB took minutes.)
+  let closeAt = -2;
   while ((i = lower.indexOf("<a", i)) !== -1) {
     const c = lower[i + 2];
     if (c !== " " && c !== "\n" && c !== "\t" && c !== "\r") {
@@ -130,7 +134,8 @@ export function scanAnchors(html: string): AnchorTag[] {
     const end = lower.indexOf(">", i);
     if (end === -1) break;
     const tag = html.slice(i, end + 1);
-    const close = lower.indexOf("</a", end);
+    if (closeAt !== -1 && closeAt < end) closeAt = lower.indexOf("</a", end);
+    const close = closeAt;
     const inner = close === -1 ? "" : html.slice(end + 1, close);
     const attr = (name: string): string | null => {
       const m = new RegExp(`\\s${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(tag);

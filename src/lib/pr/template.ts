@@ -13,6 +13,8 @@
 // Pure: no I/O. Returns "" when the page has too little structure to tell.
 // ---------------------------------------------------------------------------
 
+import { lowerKeepLength } from "../placement/lowerHtml.ts";
+
 const STRUCTURAL = new Set(["header", "footer", "nav", "main", "aside", "article", "section", "div", "ul", "ol", "form", "figure", "table", "h1", "h2", "h3", "iframe", "button"]);
 const EDGE = 30;
 // Real pages carry dozens of structural blocks; a page with few shares its skeleton with any theme.
@@ -58,7 +60,7 @@ const RAW_TEXT = ["script", "style", "noscript", "svg"];
  */
 function scan(html: string): { tokens: string[]; generator: string } {
   const src = html.length > MAX_HTML ? html.slice(0, MAX_HTML) : html;
-  const lower = src.toLowerCase();
+  const lower = lowerKeepLength(src);
   const tokens: string[] = [];
   // Every structural block, for a page with no <body> tag (the old reading).
   const all: string[] = [];

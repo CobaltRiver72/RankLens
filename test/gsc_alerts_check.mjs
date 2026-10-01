@@ -118,7 +118,7 @@ const base = (clicks, impressions) => ({ clicks, impressions });
   assert.ok(reads > first, "fresh rebuilds");
 
   // Over the route, filtered to one client.
-  const api = createGscApi({ store, ingest, getClients: async () => clients, sendJson: (res, code, body) => Object.assign(res, { code, body }) });
+  const api = createGscApi({ store, ingest, now: () => NOW, getClients: async () => clients, sendJson: (res, code, body) => Object.assign(res, { code, body }) });
   const res = {};
   await api.handle({ method: "GET" }, res, new URL("http://x/api/gsc/alerts?client=Drop%20Co"));
   assert.equal(res.code, 200);

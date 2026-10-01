@@ -23,6 +23,7 @@ import { pageKey } from "../rank/trackedPositions.ts";
 import { registrableDomain } from "../pr/syndication.ts";
 import type { LinkPlanItem, PlacementCheck } from "../linkplan/model.ts";
 import { isoDay, liveAtPatch } from "./results.ts";
+import { lowerKeepLength } from "./lowerHtml.ts";
 import type { FileRef, PlacementKit, PlacementVersion, VersionLink } from "./types.ts";
 
 type Diff = NonNullable<PlacementVersion["diff"]>;
@@ -82,7 +83,7 @@ export function textOf(fragment: string): string {
  * as a browser reads it.
  */
 function dropElements(html: string, tags: readonly string[]): string {
-  const lower = html.toLowerCase();
+  const lower = lowerKeepLength(html);
   const n = html.length;
   const parts: string[] = [];
   let keepFrom = 0; // everything from here is kept until the next dropped element
@@ -121,7 +122,7 @@ function dropElements(html: string, tags: readonly string[]): string {
 
 /** The biggest <tag>…</tag> element, found in one pass. */
 function largest(html: string, tag: string): string | null {
-  const lower = html.toLowerCase();
+  const lower = lowerKeepLength(html);
   let best: string | null = null;
   let i = 0;
   while ((i = lower.indexOf(`<${tag}`, i)) !== -1) {
@@ -150,7 +151,7 @@ export function mainBlock(html: string): string {
   const clean = dropElements(html, ["script", "style", "noscript", "svg", "template"]);
   const picked = largest(clean, "article") ?? largest(clean, "main");
   if (picked) return dropElements(picked, ["nav", "aside", "form"]);
-  const start = clean.toLowerCase().indexOf("<body");
+  const start = lowerKeepLength(clean).indexOf("<body");
   const body = start === -1 ? clean : clean.slice(start);
   return dropElements(body, ["nav", "aside", "form", "header", "footer"]);
 }
@@ -163,7 +164,7 @@ export function mainText(html: string): string {
 export function pageTitle(html: string): string | undefined {
   let t = metaTags(html).find((m) => (m.property || "").toLowerCase() === "og:title")?.content;
   if (!t) {
-    const lower = html.toLowerCase();
+    const lower = lowerKeepLength(html);
     const at = lower.indexOf("<title");
     const gt = at === -1 ? -1 : lower.indexOf(">", at);
     const end = gt === -1 ? -1 : lower.indexOf("</title", gt);

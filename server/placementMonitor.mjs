@@ -152,7 +152,7 @@ export function runInWorker(job, { timeoutMs = CHECK_LIMIT_MS } = {}) {
     };
     const timer = setTimeout(() => finish(nothingConcluded(`nothing concluded: the check ran past ${Math.round(timeoutMs / 1000)} s and was stopped`)), timeoutMs);
     try {
-      w = new Worker(new URL("./placementWorker.mjs", import.meta.url), { workerData: { placementJob: job } });
+      w = new Worker(new URL("./placementWorker.mjs", import.meta.url), { workerData: { placementJob: job }, resourceLimits: { maxOldGenerationSizeMb: 384 } }); // a runaway page costs this thread its memory, never the server's
     } catch (e) {
       return finish(nothingConcluded(`the check could not start: ${e?.message || e}`));
     }

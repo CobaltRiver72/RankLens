@@ -96,3 +96,27 @@ notes, which hold the user's HARD RULES), and the handoff log
      points at. Add one, with a backup first, a confirm and the user's yes.
 7. **After round 7, optional:** monthly plan drafts, client reports, and the
    user's UI/UX list.
+
+## Progress log
+
+Newest entry last. Every entry: the date, what was done, what was verified and how, what's next. (The laptop that takes over mid-task starts from the last entry.)
+
+### 2026-10-01 (new laptop, Claude Sonnet 5.5): setup and step 1, the Session D re-review
+
+**Setup.** `git pull` (up to date), `npm install` in the root, `mcp/` and `companion/`. This laptop pushes with a deploy key (`~/.ssh/buildseo_ranklens`, host alias `github-buildseo-ranklens`); push and pull were tested. Node here is v24.15 (Hostinger runs 22.x).
+
+**Baseline.** 66 of 68 suites passed and `npx tsc -b --noEmit` was clean. The 2 failures were **test clock bugs, not product bugs**: `test/placement_monitor_check.mjs` hard-coded its simulated clock to 2026-10-01 while a check stamps itself with the real `Date.now()`, so once the real date passed that day nothing was "due"; `test/gsc_alerts_check.mjs` built data around a fixed "now" but its route test used the real clock. Fixed: the monitor test starts its clock at `max(2026-10-01, Date.now())`; `createGscApi` takes an optional `now` (production unchanged) and the test passes it.
+
+**Step 1: what I checked**
+- *b83a441 (the monitor writes in process) — the critical check.* The monitor calls `vault.handle`, the same function the HTTP route calls after sign-in, so the sign-in and rate limit are skipped (the server is trusting itself) and everything after them applies. I read `patchRows` in `server/vaultCore.mjs` and wrote **`test/placement_inprocess_vault_check.mjs`** (new), which drives `createInProcessVault` against a real `createVaultRoutes` with `requirePrecondition: true` as `server/index.mjs` configures it. It proves: a stale or non-numeric base mtime is refused 412 and nothing is written; a fresh base writes and the activity log names `monitor`; two patches on one base are serialised by the write lock (one 200, one 412); the round-7 rules refuse the agency name hidden in an entity (409 `placement-rule`); an approved PR's copy can't be edited (409 `pr-locked`, so the guard sees what this path wrote); a tombstoned row is refused (`refused-deleted`) and stays deleted; read-only mode gives 503; a patch never creates a vault. Mutation-checked: with the precondition switched off the test fails on the 412 line.
+- *Earlier blockers*, read in the code and covered by `placement_monitor_check.mjs`: pinned DNS (`companion/net.mjs` guarded lookup on the agent and the request, literal IPs checked, one deadline, decoded-body cap); weekly attempts (due is 6.5 days after the later of last check and last attempt, kept in `monitor.json`); two misses before "lost" (4 h apart, `lostAt` = the first miss's day); PR nofollow only after dofollow (`expectFollow`); page HTML never leaves the worker; quieter diff; `record_live_version` without the file store; alerts in Today's Focus and the MCP `alerts` tool.
+- *Hostile pages.* I measured the whole check (fetch, scan, live version, gzip) on 34 shapes of 5 MB page (script in the session scratchpad; the shapes are in `test/placement_hostile_fixes_check.mjs`). It found **three real defects**, now fixed:
+  1. **Quadratic anchor scan.** `scanAnchors` looked up the next `</a` afresh for every `<a …>`; on 5 MB of unclosed `<a href="x">` (also `<a x>`, and unclosed client links) it ran **past 40 s** (killed by my harness). In production the 60 s worker limit would have turned that into "unreachable" for ever. Now the lookup is cached: **1.8 s** worst, 0.5 s typical.
+  2. **A false "lost" on pages with İ.** `toLowerCase()` turns the Turkish İ (U+0130) into two characters, which moved every offset after it; the page was sliced at the wrong places and the link was cut out (2,000 İ before the link: "lost"). New `src/lib/placement/lowerHtml.ts` (`lowerKeepLength`; İ is the only one-to-one exception over all code points) is used in `checkPlacement.ts`, `diff.ts` and `pr/template.ts`. A link on such a page is now found with its own anchor.
+  3. **`readable()` in `guards.ts` was quadratic on the server's event loop, on every vault write**: 100,000 `<` took 10 s, 200,000 took 40 s. Now one pass (`dropTags`).
+- *A hard-rule gap in the same function (Session A's guard).* `/<[^>]*>/` treated a stray `<` as a tag, so `"< Shop<b></b>Positioner"` lost "Shop" inside a made-up tag and **the agency name got through** (confirmed against the old code: no violation). `dropTags` now opens a tag only at `<` followed by a letter, `/`, `!` or `?`, as a browser does, so that text is refused. This can only reveal more text, never less. Tested, including a fuzz against the old regex with the same rule.
+- Also: each check's worker now has a 384 MB heap cap (`resourceLimits`), so a runaway page can only cost its own thread.
+
+**Tests added:** `placement_inprocess_vault_check.mjs`, `placement_hostile_fixes_check.mjs`.
+
+**Next:** step 2, turn the monitor on by default (`server/index.mjs`) once the full suite is green and pushed; then watch the first runs.

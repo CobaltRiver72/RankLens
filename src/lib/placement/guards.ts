@@ -76,6 +76,40 @@ function profileTexts(p: Partial<AuthorProfile>): [string, string][] {
 const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", shy: "", zwj: "", zwnj: "", ensp: " ", emsp: " ", thinsp: " ", hyphen: "-", dash: "-", ndash: "-", mdash: "-", period: ".", lowbar: "_", sol: "/", colon: ":" };
 
 /**
+ * Tags out, their attribute values (href, src, alt, title) kept as text, the way a
+ * browser reads them: a '<' opens a tag only when a letter, '/', '!' or '?' follows
+ * (otherwise it is plain text, as in "5 < 6"), and the tag runs to the next '>'.
+ * A stray '<' used to open a "tag" too, so "< Shop<b></b>Positioner" lost its
+ * "Shop" inside a made-up tag and the agency's name got through.
+ *
+ * One pass: replacing /<[^>]*>/g re-scans to the end of the text from every '<'
+ * that has no '>' after it, so a few hundred kilobytes of '<' held the server
+ * for minutes (this runs on every vault write).
+ */
+export function dropTags(t: string): string {
+  const out: string[] = [];
+  const opensTag = (at: number) => {
+    const c = t.charCodeAt(at + 1);
+    return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 47 || c === 33 || c === 63;
+  };
+  let i = 0;
+  let gt = -2; // the next '>' at or after the last tag's '<', found once: with none left, never searched for again
+  for (;;) {
+    let lt = t.indexOf("<", i);
+    while (lt !== -1 && !opensTag(lt)) lt = t.indexOf("<", lt + 1);
+    if (lt === -1) break;
+    if (gt !== -1 && gt <= lt) gt = t.indexOf(">", lt + 1);
+    if (gt === -1) break;
+    out.push(t.slice(i, lt));
+    const vals = [...t.slice(lt, gt + 1).matchAll(/=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? "");
+    if (vals.length) out.push(` ${vals.join(" ")} `);
+    i = gt + 1;
+  }
+  out.push(t.slice(i));
+  return out.join("");
+}
+
+/**
  * The text as a reader (or a crawler) would see it, so markup can't hide a
  * banned word: tags out ("Shop<b></b>Positioner"), entities decoded
  * ("shop&shy;positioner", "dis&#97;vow"), percent-escapes decoded
@@ -85,12 +119,7 @@ const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', a
 export function readable(text: string): string {
   let t = text;
   for (let pass = 0; pass < 2; pass++) {
-    t = t
-      // A tag goes, but its attribute values (href, src, alt, title) stay as text.
-      .replace(/<[^>]*>/g, (tag) => {
-        const vals = [...tag.matchAll(/=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? "");
-        return vals.length ? ` ${vals.join(" ")} ` : "";
-      })
+    t = dropTags(t)
       .replace(/&#x([0-9a-f]{1,6});?/gi, (_, h) => safeChar(parseInt(h, 16)))
       .replace(/&#(\d{1,7});?/g, (_, d) => safeChar(parseInt(d, 10)))
       .replace(/&([a-z]+);?/gi, (m, n) => NAMED[n.toLowerCase()] ?? m)

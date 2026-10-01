@@ -97,6 +97,10 @@ const HOUR = 3_600_000;
   ok("a check runs in a worker thread and is killed at its time limit; the page's HTML never comes back, only the gzipped snapshot");
 }
 
+// The simulated clock starts at the real one: a check stamps its own checkedAt with the real Date.now(), so a fixed
+// start date falls behind the real clock and the "due" arithmetic stops meaning what these tests say.
+const T0 = Math.max(Date.UTC(2026, 9, 1), Date.now());
+
 // A small in-memory vault, pages and helpers for the next blocks.
 function world({ items = 1, extra = {}, page, vaultPatch } = {}) {
   let mtime = 1;
@@ -146,7 +150,7 @@ const stateFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ranklen
 
 // 2. Indexed status.
 {
-  let t = Date.UTC(2026, 9, 1);
+  let t = T0;
   const w = world({ items: 3 });
   let answer = { status: "indexed", method: "dataforseo-site-query" };
   const indexer = async () => {
@@ -215,7 +219,7 @@ const stateFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ranklen
 // 3. Due-ness, attempts, failed patches, pieces.
 {
   // A page that can't be fetched is an attempt: not re-fetched hourly, only weekly; the streak counts weekly tries.
-  let t = Date.UTC(2026, 9, 1);
+  let t = T0;
   const w = world({ items: 1, page: () => ({ status: 503, html: "down" }) });
   const monitor = createPlacementMonitor({ vault: w.vault, check: w.check, stateFile: stateFile(), now: () => t, log: quiet });
   let s = await monitor.run();
@@ -238,7 +242,7 @@ const stateFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ranklen
   assert.equal(w.tables.linkPlanItem[0].lastCheck, undefined, "nothing was written for a page that could not be read");
 
   // A failed patch (409/413/500): neither an hourly re-fetch nor a second paid query.
-  t = Date.UTC(2026, 9, 1);
+  t = T0;
   const w2 = world({ items: 1, vaultPatch: () => ({ ok: false, status: 500, body: { code: "patch-failed" } }) });
   const indexed = [];
   const m2 = createPlacementMonitor({ vault: w2.vault, indexer: async (u) => (indexed.push(u), { status: "indexed", method: "x", checkedAt: t }), check: w2.check, stateFile: stateFile(), now: () => t, log: quiet });
@@ -254,7 +258,7 @@ const stateFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ranklen
   assert.equal(w2.stats.patches.length, 1);
 
   // Patches go in pieces, each well under the route's 8 MB.
-  t = Date.UTC(2026, 9, 1);
+  t = T0;
   const big = `<html><body><article><p>${"A long article about ceramic coating that goes on and on. ".repeat(200)} <a href="https://client.example/ppf/">ppf</a>.</p></article></body></html>`;
   const w3 = world({ items: 220, page: () => ({ status: 200, html: big }) });
   const m3 = createPlacementMonitor({ vault: w3.vault, check: w3.check, stateFile: stateFile(), now: () => t, log: quiet });
@@ -268,7 +272,7 @@ const stateFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ranklen
 
 // 4. One miss is not a loss.
 {
-  let t = Date.UTC(2026, 9, 1);
+  let t = T0;
   const FILL = "Filler words so the page reads like a page. ".repeat(10);
   const has = `<html><body><article><p>Read <a href="https://client.example/ppf/">ppf</a> here. ${FILL}</p></article></body></html>`;
   const gone = `<html><body><article><p>Some other paragraph. ${FILL}</p></article></body></html>`;
@@ -312,7 +316,7 @@ const stateFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ranklen
   // A blip: missing once, there on the second look. Nothing is ever raised.
   html = has;
   const w2 = world({ items: 1, page: () => ({ status: 200, html }) });
-  t = Date.UTC(2026, 9, 1);
+  t = T0;
   const m2 = createPlacementMonitor({ vault: w2.vault, check: w2.check, stateFile: stateFile(), now: () => t, log: quiet });
   await m2.run();
   t += 7 * DAY;
@@ -333,7 +337,7 @@ const stateFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ranklen
     `<html><body><div id="root"></div><script src="/app.js"></script></body></html>`,
   ]) {
     const w3 = world({ items: 1, page: () => ({ status: 200, html: wall }) });
-    t = Date.UTC(2026, 9, 1);
+    t = T0;
     const m3 = createPlacementMonitor({ vault: w3.vault, check: w3.check, stateFile: stateFile(), now: () => t, log: quiet });
     const r = await m3.run();
     assert.equal(r.unreachable, 1, wall.slice(0, 50));
@@ -344,7 +348,7 @@ const stateFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ranklen
   ok("one miss is held (no write, alert or version); a second look confirms it with lostAt = the first miss; a blip is nothing; consent and bot walls conclude nothing");
 
   // PR placements: nofollow by nature. Session C's rowFromCheck; the release's target, not the observed one.
-  t = Date.UTC(2026, 9, 1);
+  t = T0;
   const rel = { id: "pr1", projectId: "p1", month: "2026-10", version: 1, status: "sent", headline: "H", body: "b", links: [{ url: "https://client.example/ppf/", anchor: "ppf" }], images: [], createdAt: 1, updatedAt: 1 };
   const syn = (id, extra = {}) => ({ id, projectId: "p1", prReleaseId: "pr1", url: `https://news${id}.example/story`, domain: `news${id}.example`, target: "https://client.example/OLD/", createdAt: 1, updatedAt: 1, ...extra });
   const link = (relv) => `<html><body><article><p>Press. ${FILL} <a href="https://client.example/ppf/" ${relv ? `rel="${relv}"` : ""}>ppf</a></p></article></body></html>`;
@@ -411,7 +415,7 @@ const child = spawn(process.execPath, [path.resolve("server/index.mjs")], {
     PUBLIC_BASE_URL: "",
     RANKLENS_TRUSTED_PROXIES: "0",
     RANKLENS_GSC_INGEST: "0",
-    RANKLENS_PLACEMENT_MONITOR: "1", // off by default on production until signed off
+    RANKLENS_PLACEMENT_MONITOR: "1", // on by default since 2026-10-01; explicit here
     RANKLENS_ALLOW_PRIVATE_FETCH: "1",
     RANKLENS_PLACEMENT_MONITOR: "1",
     RANKLENS_PLACEMENT_CONFIRM_GAP_MS: "0",

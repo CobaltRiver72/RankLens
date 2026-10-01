@@ -56,11 +56,11 @@ const isDate = (s) => ISO.test(s) && Number.isFinite(Date.parse(`${s}T00:00:00Z`
  *   sendJson: (res:any, code:number, obj:any) => void,
  * }} deps
  */
-export function createGscApi({ store, reader, writer, selfTest, unavailableReason, ingest, getClients, sendJson: plainJson, backupDir, canSync = async () => ({ ok: true }), listGoogleProperties = null, setClientProperty = null }) {
+export function createGscApi({ store, reader, writer, selfTest, unavailableReason, ingest, getClients, sendJson: plainJson, backupDir, canSync = async () => ({ ok: true }), listGoogleProperties = null, setClientProperty = null, now = undefined }) {
   // Range reads go to the read worker (gscReader.mjs) when there is one, so a
   // big read never holds the event loop; else here, as before.
   const read = reader ? reader.read : async (fn, ...args) => store[fn](...args);
-  const alerts = store ? createGscAlerts({ store, read, getClients, ingest }) : null;
+  const alerts = store ? createGscAlerts({ store, read, getClients, ingest, ...(now ? { now } : {}) }) : null;
   // A full keyword list for a long range is a few MB of very repetitive JSON;
   // gzipped it is a tenth of that. Small answers go out as they are. Read off
   // this response's own request, never shared state: requests interleave.
