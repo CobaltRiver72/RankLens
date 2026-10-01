@@ -153,3 +153,11 @@ Newest entry last. Every entry: the date, what was done, what was verified and h
 - *Link spend*: By client and By vendor, at both widths.
 - *Portfolio*: at both widths.
 - *Link Plan* for the long-named client at 375.
+
+### 2026-10-01 (new laptop): step 5, round 7 sign-off — ONE check still open
+
+Round 7 is built, reviewed and live. Everything in steps 1–4 is done and verified as logged above (70+ suites and `tsc` green on this laptop before the last push; acceptance 1–9 run; kit sheet, Monthly PR, Link spend and Portfolio checked at 1024 and 375 px with no layout breaks).
+
+**The one open check: the monitor's first real run on the live site.** I cannot sign in there. Until the user pastes `/api/placement/status` (and `/api/placement/alerts`) and it shows `lastError: null`, a sensible `lastRun`, no "link lost" from a single look and `nextScanAt` hours (not minutes) away, round 7 is "done pending that check". If it shows anything else, set `RANKLENS_PLACEMENT_MONITOR=0` and read `placementMonitor.mjs` `runOnce`.
+
+Left for later, only on the user's ask: monthly plan drafts, client reports, the UI/UX list (one candidate: the 24-row PR placements table is one wide table in a scroll box, so on a phone only the Page column shows), and the orphaned `cornerstonetint.com` history (needs a new admin action, a backup first, and the user's yes).
