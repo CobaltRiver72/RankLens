@@ -74,8 +74,10 @@ notes, which hold the user's HARD RULES), and the handoff log
 2. **Turn the monitor on** only after that passes. It is OFF unless
    `RANKLENS_PLACEMENT_MONITOR=1` (`server/index.mjs`). Either set the env in
    hPanel (the user does it) or change the default. Watch the first runs.
-3. **The user** adds `ranklens-files` to the R2 API token, then a test upload
-   is checked live (`/api/files/usage`, an upload, the 302 link).
+3. **DONE 2026-10-01:** the R2 token covers `ranklens-files`. A test upload
+   was checked live: 1 file of 70 bytes, shown through `/api/files/<sha>`.
+   Note: the browser can't `fetch()` a signed R2 link (CORS). `<img src>`
+   and plain links work. Never read file bytes from page scripts.
 4. **Run the acceptance list** in docs/ROUND-7-PLAN.md (1–9) on throwaway
    data:
    - acceptance 6 uses `test/fixtures/sfsc_pr_wave_2026_08.json` (24 URLs, 1
@@ -83,7 +85,14 @@ notes, which hold the user's HARD RULES), and the handoff log
    - acceptance 7 is already covered in `test/mcp_write_check.mjs`.
 5. **Browser-check** the kit sheet's Costs and Results sections, and the
    Link spend screen, at 1024 and 375 px.
-6. **Then:** Pristinedetailmn is connected to a property for
-   cornerstonetint.com. Ask the user whether that's right.
+6. **Pristinedetailmn, DONE 2026-10-01:** the user confirmed
+   cornerstonetint.com is a different business. Its `gscProperty` was
+   removed from the vault project and the registry, and it is untracked, so
+   nothing syncs for it.
+   - **Left over:** 490 days of `sc-domain:cornerstonetint.com` history still
+     sit in the GSC store, belonging to no client and shown nowhere.
+   - The delete was blocked by the old session's safety settings.
+   - If the user wants it gone, there is no route yet for data no client
+     points at. Add one, with a backup first, a confirm and the user's yes.
 7. **After round 7, optional:** monthly plan drafts, client reports, and the
    user's UI/UX list.
