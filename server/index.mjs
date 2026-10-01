@@ -541,14 +541,13 @@ server.requestTimeout = 5 * 60 * 1000;
 server.headersTimeout = 60 * 1000;
 
 /**
- * Weekly re-check of every live paid link and PR placement. OFF unless
- * RANKLENS_PLACEMENT_MONITOR=1 (2026-09-30): the review of Session D found it
- * could re-fetch failing pages hourly, mark a link lost on one miss, and be
- * stalled by hostile HTML on this production server. It stays off until those
- * are fixed and the main session signs it off.
+ * Weekly re-check of every live paid link and PR placement. ON by default from
+ * 2026-10-01 (signed off after the Session D re-review: see the Progress log in
+ * docs/START-HERE-NEW-LAPTOP.md). RANKLENS_PLACEMENT_MONITOR=0 turns it off
+ * without a deploy (hPanel env + restart); the old opt-in value "1" still works.
  */
 async function startPlacementMonitor() {
-  if (process.env.RANKLENS_PLACEMENT_MONITOR !== "1") return console.log("[ranklens] placement  re-check off (not yet signed off; RANKLENS_PLACEMENT_MONITOR=1 turns it on)");
+  if (process.env.RANKLENS_PLACEMENT_MONITOR === "0") return console.log("[ranklens] placement  re-check off (RANKLENS_PLACEMENT_MONITOR=0)");
   try {
     const M = await import("./placementMonitor.mjs");
     const monitor = M.createPlacementMonitor({
