@@ -109,7 +109,7 @@ export function registerClientReportTools(server) {
       const { tables } = await readTables(TABLES);
       const m = month ?? lastMonth();
       const today = isoDay(Date.now());
-      const list = projects?.length ? await Promise.all(projects.map((q) => resolveProject(q))) : (tables.project || []).map((x) => ({ id: x.id, name: x.name, domain: x.domain }));
+      const list = projects?.length ? await Promise.all(projects.map((q) => resolveProject(q))) : (tables.project || []).filter((x) => !x.trashedAt).map((x) => ({ id: x.id, name: x.name, domain: x.domain }));
       if (outDir) await fs.mkdir(outDir, { recursive: true });
       const nameCounts = new Map();
       for (const p of list) nameCounts.set(slug(p.name), (nameCounts.get(slug(p.name)) ?? 0) + 1);

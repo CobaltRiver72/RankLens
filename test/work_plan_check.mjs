@@ -1,7 +1,7 @@
 // Draft a monthly Work Plan (src/lib/work/plan.ts), pure.
 // Run: node test/work_plan_check.mjs
 import assert from "node:assert/strict";
-import { draftPlan } from "../src/lib/work/plan.ts";
+import { draftPlan, needsPage } from "../src/lib/work/plan.ts";
 import { WORK_KIND_BY_KEY } from "../src/lib/work/types.ts";
 
 const ok = (m) => console.log(`  ✓ ${m}`);
@@ -56,6 +56,21 @@ const C = "https://c.example";
   assert.match(ctr.reason, /averages position 3\.1 but only 1\.2% click \(about 10% is typical there\)/);
   assert.equal(ctr.kind, "title-meta");
   ok("striking-distance keywords grouped by their page (brand searches and tiny volumes left out), and good rankings that don't get clicked");
+}
+
+// --- a keyword whose page wasn't looked up is not an orphan --------------------------------
+{
+  const q = { query: "ppf naples", clicks: 10, impressions: 400, position: 6.2 };
+  assert.equal(needsPage(q), true);
+  assert.equal(needsPage({ ...q, position: 2, impressions: 200 }), false, "position 2 with 200 impressions: too small for either signal");
+  assert.equal(needsPage({ ...q, position: 2, impressions: 400 }), true, "ranking well with 300+ impressions: the click-through rate matters, and that needs the page");
+  assert.equal(needsPage({ ...q, branded: true }), false);
+  assert.equal(needsPage({ ...q, position: 20 }), false);
+  const unknown = draftPlan({ ...base, queriesNow: [{ ...q, lookedUp: false }] });
+  assert.equal(unknown.drafts.some((d) => d.subjectKind === "keyword"), false, "no 'write new content' when we never asked which page ranks");
+  const asked = draftPlan({ ...base, queriesNow: [{ ...q, lookedUp: true }] });
+  assert.equal(asked.drafts.some((d) => d.subjectKind === "keyword"), true, "asked, and no page ranks: that is a real orphan");
+  ok("only keywords whose ranking page was actually looked up can be 'content for a keyword with no page'");
 }
 
 // --- issues, alerts, the monthly report ----------------------------------------------

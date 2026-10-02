@@ -27,7 +27,7 @@ import * as ahrefs from "./providers/ahrefs.mjs";
 import * as linkdetective from "./providers/linkdetective.mjs";
 import * as gsc from "./gsc.mjs";
 import * as registry from "./registry.mjs";
-import { lockedGscPropertyIn } from "../server/gscPropertyLocks.mjs";
+import { lockedGscPropertyIn } from "./gscPropertyLocks.mjs";
 
 const VERSION = "0.7.0";
 const CAPABILITIES = [

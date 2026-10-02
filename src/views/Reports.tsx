@@ -10,8 +10,7 @@ import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { FileText, Loader2, Printer } from "lucide-react";
 import { db, type Project } from "@/lib/db";
-import { deriveBrandTerms, makeBrandMatcher } from "@/lib/engine/enrich";
-import { rulesFor } from "@/lib/rules";
+import { clientSearchData } from "@/lib/gsc/clientSearchData";
 import { isoDay } from "@/lib/placement/results";
 import { gatherReport, type GscReaders } from "@/lib/report/gather";
 import { buildReport, monthLabel, prevMonth, renderReportHtml, type ClientReport } from "@/lib/report/monthly";
@@ -22,17 +21,9 @@ import { Button } from "@/components/ui/button";
 
 const PREPARED_KEY = "ranklens.report.preparedBy";
 
-function readersFor(projectId: string, isBrand: (q: string) => boolean): GscReaders {
-  const get = async <T,>(path: string, params: Record<string, string>): Promise<T> => {
-    const res = await fetch(`${path}?${new URLSearchParams({ client: projectId, ...params })}`, { cache: "no-store" });
-    if (!res.ok) throw new Error(res.status === 409 ? "not-connected" : `Search Console store: HTTP ${res.status}`);
-    return (await res.json()) as T;
-  };
-  return {
-    summary: async (start, end) => (await get<{ summary: { clicks: number; impressions: number; ctr: number; position: number | null } }>("/api/gsc/summary", { start, end })).summary,
-    pages: async (start, end) => (await get<{ rows: { page: string; clicks: number; impressions: number; position: number }[] }>("/api/gsc/pages", { start, end, limit: "500" })).rows,
-    queries: async (start, end) => (await get<{ rows: { query: string; clicks: number; impressions: number; position: number }[] }>("/api/gsc/queries", { start, end, limit: "1000" })).rows.map((r) => ({ ...r, branded: isBrand(r.query) })),
-  };
+function readersFor(project: Project): GscReaders {
+  const sc = clientSearchData(project);
+  return { summary: (start, end) => sc.summary(start, end), pages: (start, end) => sc.pages(start, end), queries: (start, end) => sc.queries(start, end) };
 }
 
 function lastMonths(n: number): string[] {
@@ -60,6 +51,8 @@ export function Reports() {
   const [busy, setBusy] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const frame = React.useRef<HTMLIFrameElement>(null);
+  // Only the latest request may show: a slow earlier one must not overwrite a later click or a changed month.
+  const request = React.useRef(0);
 
   const setPrepared = (v: string) => {
     setPreparedBy(v);
@@ -71,6 +64,7 @@ export function Reports() {
   };
 
   async function openReport(project: Project) {
+    const mine = ++request.current;
     setBusy(project.id);
     setError(null);
     try {
@@ -81,9 +75,7 @@ export function Reports() {
         db.syndication.where("projectId").equals(project.id).toArray(),
         db.issue.where("projectId").equals(project.id).toArray(),
       ]);
-      const rules = rulesFor(project);
-      const isBrand = makeBrandMatcher(rules.brandTerms.length ? rules.brandTerms : deriveBrandTerms(project.name, project.client));
-      let readers: GscReaders | null = readersFor(project.id, isBrand);
+      let readers: GscReaders | null = readersFor(project);
       let gscNote: string | undefined;
       let input;
       try {
@@ -95,15 +87,15 @@ export function Reports() {
         input = await gatherReport({ client: { id: project.id, name: project.name }, month, today: isoDay(Date.now()), preparedBy: preparedBy.trim() || undefined, readers, gscNote, tables: { workItem, linkPlanItem, prRelease, syndication, issue } });
       }
       const report = buildReport(input);
-      setOpen({ project, report, html: renderReportHtml(report) });
+      if (mine === request.current) setOpen({ project, report, html: renderReportHtml(report) });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (mine === request.current) setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy(null);
+      if (mine === request.current) setBusy(null);
     }
   }
 
-  const sorted = [...(projects ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+  const sorted = [...(projects ?? [])].filter((p) => !p.trashedAt).sort((a, b) => a.name.localeCompare(b.name));
 
   return (
     <FillView>
@@ -116,7 +108,7 @@ export function Reports() {
               <label htmlFor="rp-month" className="text-xs font-medium text-muted-foreground">
                 Month
               </label>
-              <select id="rp-month" value={month} onChange={(e) => (setMonth(e.target.value), setOpen(null))} className="h-9 rounded-md border bg-background px-2 text-sm">
+              <select id="rp-month" value={month} onChange={(e) => (request.current++, setBusy(null), setMonth(e.target.value), setOpen(null))} className="h-9 rounded-md border bg-background px-2 text-sm">
                 {months.map((m) => (
                   <option key={m} value={m}>
                     {monthLabel(m)}

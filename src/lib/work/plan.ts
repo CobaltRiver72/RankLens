@@ -16,6 +16,7 @@
 // ---------------------------------------------------------------------------
 
 import { pageKey } from "../rank/trackedPositions.ts";
+import { OPEN_ISSUE_STATUSES } from "../issues/model.ts";
 import { WORK_KIND_BY_KEY } from "./types.ts";
 
 export interface PageRow {
@@ -33,6 +34,8 @@ export interface QueryRow {
   page?: string;
   /** A brand search: never "striking distance". */
   branded?: boolean;
+  /** false: the caller did not look up which page ranks for it (so "no page" means unknown, not "no page"). */
+  lookedUp?: boolean;
 }
 export interface IssueLike {
   id: string;
@@ -156,6 +159,14 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(
 
 const OPEN_WORK = new Set(["planned", "doing"]);
 
+/** A keyword the draft could use a ranking page for: striking distance, or ranking well enough that its click-through rate matters. */
+export function needsPage(q: Pick<QueryRow, "branded" | "position" | "impressions">): boolean {
+  if (q.branded) return false;
+  const striking = q.position >= STRIKING_FROM && q.position <= STRIKING_TO && q.impressions >= STRIKING_MIN_IMPRESSIONS;
+  const lowCtr = q.position <= LOW_CTR_MAX_POSITION && q.impressions >= LOW_CTR_MIN_IMPRESSIONS;
+  return striking || lowCtr;
+}
+
 export function draftPlan(input: PlanInput): PlanDraft {
   const { month, today } = input;
   const max = input.maxItems ?? DEFAULT_MAX;
@@ -194,7 +205,9 @@ export function draftPlan(input: PlanInput): PlanDraft {
   const byPage = new Map<string, QueryRow[]>();
   const orphans: QueryRow[] = [];
   for (const q of strikers) {
-    if (!q.page) orphans.push(q);
+    if (!q.page) {
+      if (q.lookedUp !== false) orphans.push(q); // an unknown page is not a missing page
+    }
     else byPage.set(pageKey(q.page), [...(byPage.get(pageKey(q.page)) ?? []), q]);
   }
   const striking: DraftItem[] = [];
@@ -259,7 +272,7 @@ export function draftPlan(input: PlanInput): PlanDraft {
   // 4. Open issues no work item is fixing.
   const issues: DraftItem[] = [];
   for (const i of input.issues) {
-    if (!["open", "verified", "in-progress"].includes(i.status)) continue;
+    if (!(OPEN_ISSUE_STATUSES as readonly string[]).includes(i.status)) continue;
     if (i.linkedWorkItemIds?.length) continue;
     if (i.severity === "low") continue;
     const kind = i.category && WORK_KIND_BY_KEY.has(i.category) ? i.category : "audit";
@@ -333,7 +346,7 @@ export function draftPlan(input: PlanInput): PlanDraft {
       skipped.push({ title: d.title, signal: d.signal, why: `"${openSame.title}" is already ${openSame.status === "doing" ? "being done" : "planned"} for this.` });
       continue;
     }
-    const recent = input.work.find((w) => w.status === "done" && w.doneOn && w.kind === d.kind && sameSubject(w, d) && daysBetween(w.doneOn, today) <= RECENTLY_DONE_DAYS && (d.signal !== "recurring" || w.doneOn.startsWith(month)));
+    const recent = input.work.find((w) => w.status === "done" && w.doneOn && w.kind === d.kind && sameSubject(w, d) && daysBetween(w.doneOn, today) <= RECENTLY_DONE_DAYS);
     if (recent && d.signal !== "recurring") {
       skipped.push({ title: d.title, signal: d.signal, why: `"${recent.title}" was done on ${recent.doneOn}: give it time to show (see work_results).` });
       continue;
@@ -364,6 +377,6 @@ export function draftPlan(input: PlanInput): PlanDraft {
     drafts,
     skipped,
     notes,
-    read: { pages: input.pagesNow.length, queries: input.queriesNow.length, openIssues: input.issues.filter((i) => ["open", "verified", "in-progress"].includes(i.status)).length, alerts: input.alerts?.length ?? 0 },
+    read: { pages: input.pagesNow.length, queries: input.queriesNow.length, openIssues: input.issues.filter((i) => (OPEN_ISSUE_STATUSES as readonly string[]).includes(i.status)).length, alerts: input.alerts?.length ?? 0 },
   };
 }

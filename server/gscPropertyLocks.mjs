@@ -1,8 +1,3 @@
-// Shared by the app's GSC routes and the mounted companion registry route.
-// Both handlers run in the same Node process, so this small in-memory set
-// closes the check/write window while a property is being connected or purged.
-export const gscPropertyLocks = new Set();
-
-export function lockedGscPropertyIn(clients) {
-  return clients.find((client) => client?.gscProperty && gscPropertyLocks.has(client.gscProperty))?.gscProperty ?? null;
-}
+// The set of Search Console properties being connected or purged right now. The implementation lives in the
+// companion folder (see there); the app's routes import it from here.
+export { gscPropertyLocks, lockedGscPropertyIn } from "../companion/gscPropertyLocks.mjs";

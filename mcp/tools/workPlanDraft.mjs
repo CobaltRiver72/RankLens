@@ -6,17 +6,13 @@
 //                        once the user approves it.
 import { z } from "zod";
 import { addDays, isoDay } from "../../src/lib/placement/results.ts";
-import { draftPlan } from "../../src/lib/work/plan.ts";
+import { draftPlan, needsPage } from "../../src/lib/work/plan.ts";
+import { nextMonthOf } from "../../src/lib/report/monthly.ts";
 import { gsc, gscClientForProject, makeEnricher, excluderFor, excludedQueriesFor } from "../gscSource.mjs";
 import { readTables } from "../vaultWrite.mjs";
 import { PROJECT, guarded, json, projectRef, resolveProject } from "../toolkit.mjs";
 
 const MONTH = z.string().regex(/^\d{4}-\d{2}$/, "yyyy-mm");
-
-const nextMonth = (today) => {
-  const [y, m] = today.slice(0, 7).split("-").map(Number);
-  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
-};
 
 export function registerWorkPlanDraftTools(server) {
   server.registerTool(
@@ -34,7 +30,7 @@ export function registerWorkPlanDraftTools(server) {
     guarded(async ({ project, month, maxItems }) => {
       const p = await resolveProject(project);
       const today = isoDay(Date.now());
-      const planMonth = month ?? nextMonth(today);
+      const planMonth = month ?? nextMonthOf(today.slice(0, 7));
       const client = await gscClientForProject(p.id);
       const { tables } = await readTables(["workItem", "issue", "linkPlanItem", "linkBudget"]);
       const work = (tables.workItem || []).filter((w) => w.projectId === p.id);
@@ -59,8 +55,11 @@ export function registerWorkPlanDraftTools(server) {
         queriesNow = ((await gsc.queries(client, start, end, { limit: 1000, order: "impressions" })).rows || [])
           .filter((r) => !hidden.has(r.query))
           .map((r) => ({ query: r.query, clicks: r.clicks, impressions: r.impressions, position: r.position, branded: !!enrich(r).branded }));
-        // Which page ranks for each keyword that could become a draft (a few requests, not one per keyword).
-        const candidates = queriesNow.filter((q) => !q.branded && q.impressions >= 100 && q.position <= 15).slice(0, 15);
+        // Which page ranks for each keyword that could become a draft: striking distance or ranking well
+        // enough that its click-through rate matters (the same test the draft uses), most impressions first.
+        // The rest are marked as not looked up, so "no page" is never guessed for them.
+        const candidates = queriesNow.filter(needsPage).slice(0, 30);
+        for (const q of queriesNow) q.lookedUp = candidates.includes(q) || !needsPage(q);
         for (const q of candidates) {
           const qp = (await gsc.queryPages(client, start, end, { query: q.query })).rows || [];
           const top = [...qp].sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions)[0];

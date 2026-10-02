@@ -14,13 +14,15 @@
 
 import type { Provenance } from "../provenance.ts";
 import { WORK_KIND_BY_KEY } from "./types.ts";
-import type { WorkArea, WorkItem, WorkPriority, WorkStatus } from "./types.ts";
+import type { WorkArea, WorkItem, WorkPriority, WorkStatus, WorkSubjectKind } from "./types.ts";
 import type { Playbook, PlaybookStep } from "./playbook.ts";
 
 export interface NewWorkInput extends Provenance {
   projectId: string;
   kind: string;
   title?: string;
+  /** Overrides the kind's usual subject (e.g. an audit item about one page). */
+  subjectKind?: WorkSubjectKind;
   subjectValue?: string;
   plannedFor?: string;
   priority?: WorkPriority;
@@ -50,7 +52,7 @@ export function buildWorkItem(input: NewWorkInput, id: string, clock: Clock): Wo
     // Falling back to the kind's label means an item can be added in one click
     // and named later, rather than a required-field form blocking the capture.
     title: input.title?.trim() || def?.label || input.kind,
-    subjectKind: def?.subject ?? "site",
+    subjectKind: input.subjectKind ?? def?.subject ?? "site",
     subjectValue: input.subjectValue?.trim() || undefined,
     status,
     priority: input.priority ?? "medium",

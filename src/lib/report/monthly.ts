@@ -18,6 +18,7 @@ import { addDays } from "../placement/results.ts";
 import { monthSyndicationReport, type SyndicationRecord } from "../pr/syndicationRows.ts";
 import { pageKey } from "../rank/trackedPositions.ts";
 import type { LinkPlanItem, PrRelease } from "../db.ts";
+import { OPEN_ISSUE_STATUSES } from "../issues/model.ts";
 import { AREA_LABEL, AREA_ORDER, kindLabel, type WorkArea } from "../work/types.ts";
 import type { WorkVerdict } from "../work/results.ts";
 
@@ -65,13 +66,13 @@ export interface ReportWork {
   doneOn?: string;
   observed?: string;
   notes?: string;
+  /** Drafted items ("plan:…") keep their reason in notes; any other item's notes are internal and never printed. */
+  dedupeKey?: string;
 }
 export interface ReportIssue {
   status: string;
   severity: string;
   firstSeen?: string;
-  /** When it was marked fixed, if known. */
-  fixedOn?: string;
 }
 export interface ReportInput {
   client: { id: string; name: string; domain?: string };
@@ -130,7 +131,7 @@ export function reportPeriods(month: string, today: string) {
   // When the requested month is still in progress, compare the same elapsed
   // calendar days in the previous month and year. A partial current month
   // against a full previous month makes a plausible but misleading headline.
-  const elapsedDay = period ? Number(period.end.slice(-2)) : 0;
+  const elapsedDay = period && end < cur.end ? Number(period.end.slice(-2)) : 0;
   const previousMonth = prevMonth(month);
   const lastYearMonth = yearAgo(month);
   return {
@@ -188,7 +189,7 @@ export interface ClientReport {
     items: { vendor: string; status: string; target: string; anchor: string; liveUrl?: string; cost: string; liveAt?: string }[];
   };
   pr: null | { releases: { headline: string; status: string; placements: number; live: number; independentSources: number; cost?: string }[]; spend: string; summary: string };
-  issues: { open: number; openHighOrCritical: number; fixedThisMonth: number };
+  issues: { open: number; openHighOrCritical: number };
   next: { month: string; monthLabel: string; items: { title: string; why?: string }[]; more: number };
   notes: string[];
 }
@@ -201,7 +202,8 @@ const pathOf = (u: string) => {
     return u;
   }
 };
-const LIVEISH = new Set(["live", "verified", "wrong-target", "lost"]);
+/** Live to the client: the link is up. Lost and wrong-target links are counted apart, never as live. */
+const LIVEISH = new Set(["live", "verified"]);
 
 export function buildReport(i: ReportInput): ClientReport {
   const notes: string[] = [];
@@ -316,12 +318,12 @@ export function buildReport(i: ReportInput): ClientReport {
   }
 
   // --- issues ---
-  const open = i.issues.filter((x) => ["open", "verified", "in-progress"].includes(x.status));
-  const issues = { open: open.length, openHighOrCritical: open.filter((x) => x.severity === "high" || x.severity === "critical").length, fixedThisMonth: i.issues.filter((x) => x.status === "fixed" && x.fixedOn?.startsWith(i.month)).length };
+  const open = i.issues.filter((x) => (OPEN_ISSUE_STATUSES as readonly string[]).includes(x.status));
+  const issues = { open: open.length, openHighOrCritical: open.filter((x) => x.severity === "high" || x.severity === "critical").length };
 
   // --- next month ---
   const planned = i.work.filter((w) => (w.status === "planned" || w.status === "doing") && w.plannedFor === next);
-  const nextPlan = { month: next, monthLabel: monthLabel(next), items: planned.slice(0, 8).map((w) => ({ title: w.title, ...(w.notes && w.notes.length < 220 ? { why: w.notes } : {}) })), more: Math.max(0, planned.length - 8) };
+  const nextPlan = { month: next, monthLabel: monthLabel(next), items: planned.slice(0, 8).map((w) => ({ title: w.title, ...(w.dedupeKey?.startsWith("plan:") && w.notes && w.notes.length < 220 ? { why: w.notes } : {}) })), more: Math.max(0, planned.length - 8) };
 
   if (!headline.length) headline.push(`No traffic numbers, finished work or placements are on record for ${monthLabel(i.month)}.`);
   return { client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), headline, search, work: { total: done.length, byArea }, links, pr, issues, next: nextPlan, notes };
@@ -359,8 +361,8 @@ ${s.watch.pages.length ? `<h3>Watching</h3><p class="sub">Pages that lost clicks
   if (r.pr) {
     sections.push(`<section><h2>Press release</h2><p class="sub">${esc(r.pr.summary)}${r.pr.spend !== "—" ? ` · distribution ${esc(r.pr.spend)}` : ""}</p><div class="table-wrap"><table><thead><tr><th>Release</th><th>Status</th><th class="n">Placements</th><th class="n">Live</th><th class="n">Independent sources</th></tr></thead><tbody>${r.pr.releases.map((p) => `<tr><td>${esc(p.headline)}</td><td>${esc(p.status)}</td><td class="n">${p.placements}</td><td class="n">${p.live}</td><td class="n">${p.independentSources}</td></tr>`).join("")}</tbody></table></div></section>`);
   }
-  if (r.issues.open || r.issues.fixedThisMonth) {
-    sections.push(`<section><h2>Site issues</h2><p class="sub">${r.issues.open} open${r.issues.openHighOrCritical ? ` (${r.issues.openHighOrCritical} high priority)` : ""}; ${r.issues.fixedThisMonth} fixed this month.</p></section>`);
+  if (r.issues.open) {
+    sections.push(`<section><h2>Site issues</h2><p class="sub">${r.issues.open} open${r.issues.openHighOrCritical ? ` (${r.issues.openHighOrCritical} high priority)` : ""}.</p></section>`);
   }
   if (r.next.items.length) {
     sections.push(`<section><h2>Next month — ${esc(r.next.monthLabel)}</h2><ul class="work">${r.next.items.map((n) => `<li><strong>${esc(n.title)}</strong>${n.why ? `<div class="sub">${esc(n.why)}</div>` : ""}</li>`).join("")}</ul>${r.next.more ? `<p class="sub">…and ${r.next.more} more.</p>` : ""}</section>`);

@@ -52,7 +52,12 @@ try {
   assert.equal(ok.status, 200);
   assert.equal(ok.ok, true);
   assert.equal((await live()).linkPlanItem[0].status, "verified");
-  const act = await fs.readFile(path.join(dir, "activity.jsonl"), "utf8").catch(() => "");
+  // The route logs the write after answering (it is not awaited), so look for it for a moment.
+  let act = "";
+  for (let i = 0; i < 40 && !/"monitor"/.test(act); i++) {
+    act = await fs.readFile(path.join(dir, "activity.jsonl"), "utf8").catch(() => "");
+    if (!/"monitor"/.test(act)) await new Promise((r) => setTimeout(r, 50));
+  }
   assert.match(act, /"monitor"/, "the activity log names the monitor as the actor");
 
   // --- 3. the write lock: two patches on the same base, only one wins ------------

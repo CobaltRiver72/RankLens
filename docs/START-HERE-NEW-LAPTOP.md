@@ -204,3 +204,16 @@ MCP is now 92 tools (`docs/MCP-TOOLS.md` regenerated).
 
 ### 2026-10-02: Monthly PR placements on a phone
 Below 768 px (`md`) the placements table is now a list of cards (URL, status, then HTTP, link, target, control test, indexed, first seen, last checked, network); the wide table stays at `md` and up. Checked in the browser at 375 px (24 cards, no sideways scroll, table hidden) and 1024 px (table shown, cards hidden). `src/views/PrReleases.tsx`.
+
+### 2026-10-02: independent code review of Stage 2, and its fixes
+An independent review (`/code-review high`, commit range b4d135b..HEAD) found 10 issues; all addressed:
+- **Report comparisons used the wrong baseline for a finished month** (the previous month and the year-ago month were cut at the current month's last day, e.g. August 1–30). Elapsed-day comparison now applies only to a month still in progress; a finished month is compared with the whole of the month before. Tested incl. February.
+- **Plan drafts could say "write new content" for a keyword that already has a page**, because only the first 15 keywords got a ranking-page lookup. The lookup now covers the keywords the draft can use (`needsPage`: striking distance, or ranking well enough that CTR matters), top 30, and a keyword whose page wasn't looked up is never called an orphan (`lookedUp`). MCP and app.
+- **App-added drafted items lost their subject kind** (`audit` + a URL became sitewide). `NewWorkInput.subjectKind` added; the app passes the draft's.
+- **A client's report printed internal work-item notes** in "next month". Only drafted items' own reasons (`plan:` items) are shown; an operator's notes are never printed in a client report.
+- **The app's Reports and Draft screens ignored the client's URL exclusions and listed trashed clients**, unlike the MCP. New shared `src/lib/gsc/clientSearchData.ts` applies exclusions the same way (a page dropped; a keyword hidden when every page it ranks on is excluded); trashed clients are not listed (app and `client_reports`).
+- **The report counted lost and wrong-target links as "live".** Live now means live or verified; lost/wrong-target are counted apart.
+- **Reports could show a late answer for the wrong month/client.** A request counter now ignores stale results.
+- **"Fixed this month" for issues was derived from `updatedAt`**, which moves on any edit. Issues carry no fixed-on date, so the report now says only what is open.
+- **The companion imported a file outside its own folder** (`../server/gscPropertyLocks.mjs`). The lock now lives in `companion/gscPropertyLocks.mjs` (on `globalThis`, so every copy in one process shares it); `server/gscPropertyLocks.mjs` re-exports it. Honest limit, written there: it only covers handlers in the same Node process.
+- Tidying: one list of open issue statuses (`OPEN_ISSUE_STATUSES`), a dead clause removed, `nextMonthOf` reused.

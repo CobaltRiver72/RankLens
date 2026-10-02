@@ -11,20 +11,13 @@ import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Loader2 } from "lucide-react";
 import { db } from "@/lib/db";
-import { deriveBrandTerms, makeBrandMatcher } from "@/lib/engine/enrich";
-import { rulesFor } from "@/lib/rules";
+import { clientSearchData } from "@/lib/gsc/clientSearchData";
 import { addDays, isoDay } from "@/lib/placement/results";
 import { addWork, horizonMonths, monthLabel } from "@/lib/work/store";
-import { draftPlan, type DraftItem, type PlanDraft, type QueryRow } from "@/lib/work/plan";
+import { draftPlan, needsPage, type DraftItem, type PlanDraft, type QueryRow } from "@/lib/work/plan";
 import { kindLabel } from "@/lib/work/types";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-
-async function getRows<T>(path: string, params: Record<string, string>): Promise<T[]> {
-  const res = await fetch(`${path}?${new URLSearchParams(params)}`, { cache: "no-store" });
-  if (!res.ok) throw new Error(res.status === 409 ? "This client isn't connected to Search Console (connect it on Imports): only issues and the monthly report can be drafted." : `Search Console store: HTTP ${res.status}`);
-  return ((await res.json()) as { rows?: T[] }).rows ?? [];
-}
 
 const PRIORITY_TONE: Record<string, string> = {
   high: "bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-200",
@@ -56,29 +49,25 @@ export function DraftPlan({ projectId, onClose }: { projectId: string; onClose: 
       const start = addDays(end, -27);
       const prevEnd = addDays(start, -1);
       const prevStart = addDays(prevEnd, -27);
-      const q = (s: string, e: string, extra: Record<string, string> = {}) => ({ client: projectId, start: s, end: e, ...extra });
       let pagesNow: { page: string; clicks: number; impressions: number; position: number }[] = [];
       let pagesPrev: typeof pagesNow = [];
       let queries: QueryRow[] = [];
       let alerts: { kind: string; severity?: string; title: string; detail?: string }[] = [];
       let note: string | null = null;
       try {
-        pagesNow = await getRows("/api/gsc/pages", q(start, end, { limit: "500" }));
-        pagesPrev = await getRows("/api/gsc/pages", q(prevStart, prevEnd, { limit: "500" }));
-        const rules = rulesFor(project);
-        const isBrand = makeBrandMatcher(rules.brandTerms.length ? rules.brandTerms : deriveBrandTerms(project.name, project.client));
-        const raw = await getRows<{ query: string; clicks: number; impressions: number; position: number }>("/api/gsc/queries", q(start, end, { limit: "1000", order: "impressions" }));
-        queries = raw.map((r) => ({ query: r.query, clicks: r.clicks, impressions: r.impressions, position: r.position, branded: isBrand(r.query) }));
-        // Which page ranks for each keyword that could become a draft.
-        for (const k of queries.filter((r) => !r.branded && r.impressions >= 100 && r.position <= 15).slice(0, 15)) {
-          const qp = await getRows<{ page: string; clicks: number; impressions: number }>("/api/gsc/query-pages", q(start, end, { query: k.query }));
-          const top = [...qp].sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions)[0];
-          if (top) k.page = top.page;
-        }
+        const sc = clientSearchData(project);
+        pagesNow = await sc.pages(start, end);
+        pagesPrev = await sc.pages(prevStart, prevEnd);
+        queries = await sc.queries(start, end, "impressions");
+        // Which page ranks for each keyword that could become a draft (the same test the draft uses); the
+        // rest are marked as not looked up, so "no page" is never guessed for them.
+        const candidates = queries.filter(needsPage).slice(0, 30);
+        for (const k of queries) k.lookedUp = candidates.includes(k) || !needsPage(k);
+        for (const k of candidates) k.page = await sc.pageFor(start, end, k.query);
         const a = await fetch(`/api/gsc/alerts?client=${encodeURIComponent(projectId)}`, { cache: "no-store" });
         if (a.ok) alerts = ((await a.json()) as { alerts?: typeof alerts }).alerts ?? [];
       } catch (e) {
-        note = e instanceof Error ? e.message : String(e);
+        note = e instanceof Error && e.message === "not-connected" ? "This client isn't connected to Search Console (connect it on Imports): only issues and the monthly report can be drafted." : e instanceof Error ? e.message : String(e);
       }
       const result = draftPlan({
         month,
@@ -105,7 +94,7 @@ export function DraftPlan({ projectId, onClose }: { projectId: string; onClose: 
     if (!plan) return;
     const chosen = plan.drafts.filter((d) => picked.has(d.dedupeKey));
     for (const d of chosen) {
-      await addWork({ projectId, kind: d.kind, title: d.title, subjectValue: d.subjectValue, priority: d.priority, plannedFor: d.plannedFor, notes: d.reason, evidence: d.evidence, dedupeKey: d.dedupeKey });
+      await addWork({ projectId, kind: d.kind, title: d.title, subjectKind: d.subjectKind, subjectValue: d.subjectValue, priority: d.priority, plannedFor: d.plannedFor, notes: d.reason, evidence: d.evidence, dedupeKey: d.dedupeKey });
     }
     setAdded(chosen.length);
     setPlan(null);

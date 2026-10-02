@@ -18,7 +18,7 @@ export interface ReportTables {
   linkPlanItem?: readonly LinkPlanItem[];
   prRelease?: readonly PrRelease[];
   syndication?: readonly SyndicationRecord[];
-  issue?: readonly (ReportIssue & { projectId: string; fixedOn?: string; updatedAt?: number })[];
+  issue?: readonly (ReportIssue & { projectId: string })[];
 }
 
 const totalsOf = (s: { clicks: number; impressions: number; ctr: number; position: number | null }): Totals => ({ clicks: s.clicks, impressions: s.impressions, ctr: s.ctr, position: s.position === null || s.position === 0 ? null : Math.round(s.position * 10) / 10 });
@@ -77,7 +77,8 @@ export async function gatherReport(o: {
       }
     }
   }
-  const issues = mine(tables.issue).map((i) => ({ status: i.status, severity: i.severity, firstSeen: i.firstSeen, fixedOn: i.fixedOn ?? (i.status === "fixed" && i.updatedAt ? new Date(i.updatedAt).toISOString().slice(0, 10) : undefined) }));
+  // Issues carry no "fixed on" date, so the report counts what is open, never "fixed this month".
+  const issues = mine(tables.issue).map((i) => ({ status: i.status, severity: i.severity, firstSeen: i.firstSeen }));
   return {
     client,
     month,

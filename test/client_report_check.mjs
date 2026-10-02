@@ -21,6 +21,7 @@ assert.equal(yearAgo("2026-09"), "2025-09");
   const early = reportPeriods("2026-09", "2026-10-02");
   assert.equal(early.period.end, "2026-09-29", "Search Console lags 3 days: the last days of the month aren't settled");
   assert.equal(early.partial, true);
+  assert.deepEqual(early.prevPeriod, { start: "2026-08-01", end: "2026-08-29" }, "a month still in progress is compared with the same elapsed days");
   assert.deepEqual(early.prevPeriod, { start: "2026-08-01", end: "2026-08-29" }, "partial months compare the same elapsed days");
   assert.deepEqual(early.yoyPeriod, { start: "2025-09-01", end: "2025-09-29" });
   const noSettledDays = reportPeriods("2026-10", "2026-10-02");
@@ -66,7 +67,8 @@ const base = {
     { id: "w1", kind: "title-meta", title: "Rewrite the ceramic title", status: "done", area: "onpage", subjectKind: "page", subjectValue: `${C}/ceramic/`, doneOn: "2026-09-04", observed: "Looked better in the SERP" },
     { id: "w2", kind: "blog", title: "Blog: how long does ceramic coating last", status: "done", area: "content", doneOn: "2026-09-18" },
     { id: "w3", kind: "copy", title: "Done in August", status: "done", area: "onpage", doneOn: "2026-08-30" },
-    { id: "w4", kind: "copy", title: "Refresh /old/", status: "planned", area: "onpage", plannedFor: "2026-10", notes: "Clicks down 78% (90 → 20) on /old/." },
+    { id: "w4", kind: "copy", title: "Refresh /old/", status: "planned", area: "onpage", plannedFor: "2026-10", notes: "Clicks down 78% (90 → 20) on /old/.", dedupeKey: "plan:2026-10:decline:old" },
+    { id: "w7", kind: "outreach", title: "Chase the vendor", status: "planned", area: "offpage", plannedFor: "2026-10", notes: "Vendor wants 20% more; client is slow to approve" },
     { id: "w5", kind: "monthly-report", title: "Monthly SEO report for 2026-10", status: "planned", area: "reporting", plannedFor: "2026-10" },
     { id: "w6", kind: "copy", title: "Dropped idea", status: "dropped", area: "onpage", plannedFor: "2026-10" },
   ],
@@ -121,16 +123,18 @@ function pageKeyOf(u) { return new URL(u).pathname; }
 {
   const r = buildReport(base);
   assert.equal(r.links.planned, 3, "cancelled links aren't counted; other months aren't either");
-  assert.equal(r.links.live, 2);
+  assert.equal(r.links.live, 1, "a lost link is not live");
   assert.equal(r.links.verified, 1);
   assert.equal(r.links.lostOrWrong, 1);
   assert.equal(r.links.committed, "$300");
   assert.equal(r.links.paid, "$220");
-  assert.equal(r.links.items.length, 2);
+  assert.equal(r.links.items.length, 1, "only links that are up are listed");
   assert.equal(r.pr, null);
-  assert.deepEqual(r.issues, { open: 2, openHighOrCritical: 1, fixedThisMonth: 1 });
-  assert.deepEqual(r.next.items.map((n) => n.title), ["Refresh /old/", "Monthly SEO report for 2026-10"], "next month's planned items, not dropped ones");
-  assert.match(r.next.items[0].why, /Clicks down 78%/);
+  assert.deepEqual(r.issues, { open: 2, openHighOrCritical: 1 }, "issues carry no fixed-on date, so only what is open is reported");
+  assert.deepEqual(r.next.items.map((n) => n.title), ["Refresh /old/", "Chase the vendor", "Monthly SEO report for 2026-10"], "next month's planned items, not dropped ones");
+  assert.match(r.next.items[0].why, /Clicks down 78%/, "a drafted item's reason is shown");
+  assert.equal(r.next.items[1].why, undefined, "an operator's own notes are internal: never printed in a client's report");
+  assert.doesNotMatch(renderReportHtml(r), /slow to approve/);
   ok("links and spend for the month (cancelled left out), issues, and next month's plan");
 }
 
