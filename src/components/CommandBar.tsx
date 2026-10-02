@@ -50,6 +50,7 @@ const VIEWS: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "imports", label: "Imports", icon: Upload },
   { key: "portfolio", label: "Portfolio · all clients", icon: Briefcase },
   { key: "linkspend", label: "Link spend · all clients", icon: Coins },
+  { key: "reports", label: "Monthly reports · all clients", icon: FileText },
   { key: "campaigns", label: "Campaigns", icon: Megaphone },
   { key: "marketplace", label: "Link Marketplace", icon: Store },
   { key: "fleetissues", label: "Issues · all clients", icon: ShieldAlert },

@@ -1,0 +1,117 @@
+// Draft a client's monthly Work Plan (roadmap §3.4; src/lib/work/plan.ts).
+//   draft_monthly_plan   READ-ONLY. Proposes next month's work items, each with the reason and the numbers
+//                        behind it (pages losing clicks, striking-distance keywords, good rankings that don't
+//                        get clicks, open issues with no work item, drop alerts, the monthly report). It writes
+//                        nothing: each proposal comes with a `create` block that bulk_create_work_items takes
+//                        once the user approves it.
+import { z } from "zod";
+import { addDays, isoDay } from "../../src/lib/placement/results.ts";
+import { draftPlan } from "../../src/lib/work/plan.ts";
+import { gsc, gscClientForProject, makeEnricher, excluderFor, excludedQueriesFor } from "../gscSource.mjs";
+import { readTables } from "../vaultWrite.mjs";
+import { PROJECT, guarded, json, projectRef, resolveProject } from "../toolkit.mjs";
+
+const MONTH = z.string().regex(/^\d{4}-\d{2}$/, "yyyy-mm");
+
+const nextMonth = (today) => {
+  const [y, m] = today.slice(0, 7).split("-").map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+};
+
+export function registerWorkPlanDraftTools(server) {
+  server.registerTool(
+    "draft_monthly_plan",
+    {
+      title: "Draft a client's monthly Work Plan",
+      description:
+        "Read-only: proposes next month's Work Plan for a client, each item with the reason and the numbers behind it. It reads the last 28 settled days of Search Console against the 28 before, the open issues, and the drop alerts, and proposes: refresh a page that lost 25%+ of its clicks (with the before/after), push striking-distance keywords (positions 4-15, brand searches left out) to page 1 on the page that ranks, rewrite the title and description where a keyword ranks well but gets under half the typical clicks, fix open high/critical issues that no work item is fixing, investigate a drop alert, and the monthly report. It skips anything already planned, being done, drafted before, or done in the last 45 days (give it time to show: see work_results), and says why. Nothing is written: show the user the draft; once they approve (all or some), pass the chosen items' `create` blocks to bulk_create_work_items (use dryRun first). Never invents a number: with no Search Console data, only issues, alerts and the report can be drafted.",
+      inputSchema: {
+        project: PROJECT,
+        month: MONTH.optional().describe("The month the plan is for (default: next month)."),
+        maxItems: z.number().int().min(1).max(30).optional().describe("Most items in the draft (default 12)."),
+      },
+    },
+    guarded(async ({ project, month, maxItems }) => {
+      const p = await resolveProject(project);
+      const today = isoDay(Date.now());
+      const planMonth = month ?? nextMonth(today);
+      const client = await gscClientForProject(p.id);
+      const { tables } = await readTables(["workItem", "issue", "linkPlanItem", "linkBudget"]);
+      const work = (tables.workItem || []).filter((w) => w.projectId === p.id);
+      const issues = (tables.issue || []).filter((i) => i.projectId === p.id);
+
+      // The last 28 settled days against the 28 before them (Search Console lags about 3 days).
+      const end = addDays(today, -3);
+      const start = addDays(end, -27);
+      const prevEnd = addDays(start, -1);
+      const prevStart = addDays(prevEnd, -27);
+      let pagesNow = [];
+      let pagesPrev = [];
+      let queriesNow = [];
+      let alerts = [];
+      if (client) {
+        const ex = excluderFor(client);
+        const keep = (r) => !(ex && ex(r.page));
+        pagesNow = ((await gsc.pages(client, start, end, { limit: 500 })).rows || []).filter(keep);
+        pagesPrev = ((await gsc.pages(client, prevStart, prevEnd, { limit: 500 })).rows || []).filter(keep);
+        const enrich = await makeEnricher(client);
+        const hidden = await excludedQueriesFor(client, start, end);
+        queriesNow = ((await gsc.queries(client, start, end, { limit: 1000, order: "impressions" })).rows || [])
+          .filter((r) => !hidden.has(r.query))
+          .map((r) => ({ query: r.query, clicks: r.clicks, impressions: r.impressions, position: r.position, branded: !!enrich(r).branded }));
+        // Which page ranks for each keyword that could become a draft (a few requests, not one per keyword).
+        const candidates = queriesNow.filter((q) => !q.branded && q.impressions >= 100 && q.position <= 15).slice(0, 15);
+        for (const q of candidates) {
+          const qp = (await gsc.queryPages(client, start, end, { query: q.query })).rows || [];
+          const top = [...qp].sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions)[0];
+          if (top) q.page = top.page ?? top.url;
+        }
+        const a = await gsc.alerts({ client }).catch(() => null);
+        alerts = (a?.alerts || []).filter((x) => x.projectId === p.id || x.clientId === client.clientId).map((x) => ({ kind: x.kind, severity: x.severity, title: x.title, detail: x.detail }));
+      }
+      const budgetRow = (tables.linkBudget || []).find((b) => b.projectId === p.id && b.month === planMonth);
+      const committed = (tables.linkPlanItem || [])
+        .filter((i) => i.projectId === p.id && i.month === planMonth && ["ordered", "live", "verified", "wrong-target", "lost"].includes(i.status))
+        .reduce((n, i) => n + (i.price ?? 0) + (i.fees ?? 0), 0);
+
+      const plan = draftPlan({
+        month: planMonth,
+        today,
+        periodLabel: `${start} to ${end} vs the 28 days before (${prevStart} to ${prevEnd})`,
+        pagesNow,
+        pagesPrev,
+        queriesNow,
+        issues,
+        work,
+        alerts,
+        linkBudget: budgetRow ? { amount: budgetRow.amount, committed, currency: (budgetRow.currency || "USD").toUpperCase() } : null,
+        maxItems,
+      });
+
+      return json({
+        project: projectRef(p),
+        month: planMonth,
+        searchConsole: client ? { connected: true, period: { start, end }, previous: { start: prevStart, end: prevEnd } } : { connected: false, note: "This client isn't connected to Search Console (the user connects it on Imports): only issues, alerts and the monthly report can be drafted." },
+        drafts: plan.drafts.map((d) => ({
+          ...d,
+          create: {
+            project: p.id,
+            kind: d.kind,
+            title: d.title,
+            subjectKind: d.subjectKind,
+            ...(d.subjectValue ? { subjectValue: d.subjectValue } : {}),
+            priority: d.priority,
+            plannedFor: d.plannedFor,
+            notes: d.reason,
+            evidence: d.evidence,
+            dedupeKey: d.dedupeKey,
+          },
+        })),
+        skipped: plan.skipped,
+        notes: plan.notes,
+        read: plan.read,
+        next: plan.drafts.length ? "Nothing has been written. Show these to the user; for the ones they approve, call bulk_create_work_items with each item's `create` block (dryRun first)." : undefined,
+      });
+    }),
+  );
+}

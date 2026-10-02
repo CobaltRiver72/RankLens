@@ -25,6 +25,8 @@
 //   GET  /api/gsc/connect?client=&property=       what connecting would do (reads only)
 //   POST /api/gsc/connect?client=&property=&confirm=<property>  connect it (the MCP, after the user's yes)
 //   DELETE /api/gsc/data?client=&confirm=<clientId>  delete this client's stored days
+//   GET    /api/gsc/orphans                            stored properties no client uses
+//   DELETE /api/gsc/orphans?property=&confirm=<property>  remove one (backup first; refused if a client uses it or it is tracked)
 //
 // Syncing is opt-in per client: the fetcher only keeps TRACKED properties
 // current, so a client's data is fetched because someone asked for it.
@@ -42,6 +44,7 @@ import { toDay, fromDay } from "./gscStore.mjs";
 import { backupPaced } from "./gscBackup.mjs";
 import { earliestAvailableDay, FINAL_AFTER_DAYS } from "./gscIngest.mjs";
 import { createGscAlerts } from "./gscAlerts.mjs";
+import { gscPropertyLocks as propertyLocks } from "./gscPropertyLocks.mjs";
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const isDate = (s) => ISO.test(s) && Number.isFinite(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
@@ -57,6 +60,7 @@ const isDate = (s) => ISO.test(s) && Number.isFinite(Date.parse(`${s}T00:00:00Z`
  * }} deps
  */
 export function createGscApi({ store, reader, writer, selfTest, unavailableReason, ingest, getClients, sendJson: plainJson, backupDir, canSync = async () => ({ ok: true }), listGoogleProperties = null, setClientProperty = null, now = undefined }) {
+  // A shared reservation also blocks the mounted companion registry sync.
   // Range reads go to the read worker (gscReader.mjs) when there is one, so a
   // big read never holds the event loop; else here, as before.
   const read = reader ? reader.read : async (fn, ...args) => store[fn](...args);
@@ -143,6 +147,67 @@ export function createGscApi({ store, reader, writer, selfTest, unavailableReaso
     const p = url.pathname;
     if (!p.startsWith("/api/gsc/")) return false;
     try {
+      // Stored history that no client points at (a property that was disconnected or never belonged
+      // to a client). The ONLY way to remove it. Plain HTTP and signed-in only, like /api/gsc/data;
+      // never register a matching MCP tool: this deletes history for good (past Google's 16-month
+      // window), so the confirm value must repeat the property exactly, a whole-store backup is
+      // taken first (no backup, no delete), and it refuses anything a client still uses or that is
+      // still being synced.
+      if (p === "/api/gsc/orphans") {
+        if (!store) return sendJson(res, 503, { ok: false, code: "unavailable", message: unavailableReason ?? "The Search Console store isn't available." }), true;
+        if (req.method === "GET") {
+          const clients = await getClients();
+          const used = new Set(clients.map((c) => c.gscProperty).filter(Boolean));
+          const tracked = new Set(store.trackedSites());
+          const orphans = store.storedSites().filter((u) => !used.has(u)).map((u) => ({ property: u, tracked: tracked.has(u), stored: store.coverage(u) }));
+          return sendJson(res, 200, { ok: true, orphans }), true;
+        }
+        if (req.method === "DELETE") {
+          const property = url.searchParams.get("property") || "";
+          if (!property || url.searchParams.get("confirm") !== property) {
+            return sendJson(res, 400, { ok: false, code: "confirm-required", message: "Deleting stored Search Console days needs &property=<the property> and &confirm=<the same property>." }), true;
+          }
+          if (propertyLocks.has(property)) return sendJson(res, 409, { ok: false, code: "property-busy", message: `${property} is being connected or changed right now. Try again after that finishes.` }), true;
+          propertyLocks.add(property);
+          try {
+            const currentClients = await getClients();
+            const currentUsed = new Set(currentClients.map((c) => c.gscProperty).filter(Boolean));
+            const currentTracked = new Set(store.trackedSites());
+            if (!store.storedSites().includes(property)) return sendJson(res, 404, { ok: false, code: "not-stored", message: `Nothing is stored for ${property}.` }), true;
+            if (currentUsed.has(property)) {
+              const names = currentClients.filter((c) => c.gscProperty === property).map((c) => c.name);
+              return sendJson(res, 409, { ok: false, code: "in-use", message: `${property} belongs to ${names.join(", ")}: this only removes data no client uses.` }), true;
+            }
+            if (currentTracked.has(property)) return sendJson(res, 409, { ok: false, code: "tracked", message: `${property} is still being synced: stop that first.` }), true;
+            if (!backupDir) return sendJson(res, 500, { ok: false, code: "no-backup-dir", message: "No backup folder is set up, so nothing was deleted." }), true;
+            try {
+              await fs.mkdir(backupDir, { recursive: true });
+              const label = property.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").slice(0, 60) || "orphan";
+              const dest = path.join(backupDir, `purge-orphan-${label}-${new Date().toISOString().replace(/[:.]/g, "-")}.sqlite`);
+              await backupPaced(store.file, dest, { targetMBps: Number(process.env.RANKLENS_GSC_BACKUP_MBPS) || 5 });
+            } catch (e) {
+              return sendJson(res, 500, { ok: false, code: "backup-failed", message: `Could not back up before deleting ${property}: ${e?.message || e}. Nothing was deleted.` }), true;
+            }
+            // The registry can also be updated by a browser sync, outside this
+            // route's lock. Recheck both sources after the backup, immediately
+            // before handing the delete to the writer.
+            const finalClients = await getClients();
+            if (finalClients.some((c) => c.gscProperty === property)) {
+              const names = finalClients.filter((c) => c.gscProperty === property).map((c) => c.name);
+              return sendJson(res, 409, { ok: false, code: "in-use", message: `${property} was connected to ${names.join(", ")} while the backup was running. Nothing was deleted.` }), true;
+            }
+            if (store.trackedSites().includes(property)) return sendJson(res, 409, { ok: false, code: "tracked", message: `${property} started syncing while the backup was running. Nothing was deleted.` }), true;
+            if (!store.storedSites().includes(property)) return sendJson(res, 404, { ok: false, code: "not-stored", message: `Nothing is stored for ${property}.` }), true;
+            const days = await (writer ?? store).deleteSiteInSlices(property);
+            setImmediate(() => (writer ?? store).compactInSlices().catch((e) => console.warn(`[gsc] compaction after delete skipped: ${e?.message || e}`)));
+            return sendJson(res, 200, { ok: true, property, deletedDays: days }), true;
+          } finally {
+            propertyLocks.delete(property);
+          }
+        }
+        return sendJson(res, 405, { ok: false, code: "method-not-allowed" }), true;
+      }
+
       if (p === "/api/gsc/status") {
         if (!store) return sendJson(res, 200, { available: false, reason: unavailableReason ?? "not configured" }), true;
         const clients = await getClients();
@@ -303,22 +368,33 @@ export function createGscApi({ store, reader, writer, selfTest, unavailableReaso
         }
         if (problem) return sendJson(res, 409, { ok: false, ...problem, preview }), true;
         if (!setClientProperty) return sendJson(res, 503, { ok: false, code: "connect-unavailable" }), true;
-        await setClientProperty(client.clientId, property);
-        // Connected: it syncs in the background from here, like one connected on Imports.
-        store.setTracked(property, true);
-        if (ingest) void ingest.refresh(property);
-        return sendJson(res, 200, { ok: true, connected: true, preview }), true;
+        if (propertyLocks.has(property)) return sendJson(res, 409, { ok: false, code: "property-busy", message: `${property} is being removed or changed right now. Try again when it finishes.`, preview }), true;
+        propertyLocks.add(property);
+        try {
+          await setClientProperty(client.clientId, property);
+          // Connected: it syncs in the background from here, like one connected on Imports.
+          store.setTracked(property, true);
+          if (ingest) void ingest.refresh(property);
+          return sendJson(res, 200, { ok: true, connected: true, preview }), true;
+        } finally {
+          propertyLocks.delete(property);
+        }
       }
 
       if (!client.gscProperty) {
         return sendJson(res, 409, { ok: false, code: "no-gsc-property", message: `${client.name} has no Search Console property set.` }), true;
       }
       const site = client.gscProperty;
+      if (propertyLocks.has(site)) return sendJson(res, 409, { ok: false, code: "property-busy", message: `${site} is being removed or changed right now. Try again when it finishes.` }), true;
 
       // HARD RULE: starting a sync (and so tracking a client) needs Google
       // connected on Imports. Refused before anything is marked or fetched.
       if ((p === "/api/gsc/refresh" || (p === "/api/gsc/track" && url.searchParams.get("on") !== "0")) && req.method === "POST") {
         const g = await canSync();
+        // canSync may wait for OAuth state to settle. An orphan removal or
+        // connect operation can reserve the property during that await, so
+        // check again before this request changes tracking state.
+        if (propertyLocks.has(site)) return sendJson(res, 409, { ok: false, code: "property-busy", message: `${site} is being removed or changed right now. Try again when it finishes.` }), true;
         if (!g.ok) return sendJson(res, 409, { ok: false, code: "gsc-not-connected", message: `${g.reason}. Connect it on the Imports page, then sync.` }), true;
       }
 

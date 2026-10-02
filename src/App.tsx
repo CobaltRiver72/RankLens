@@ -39,6 +39,7 @@ const Activity = React.lazy(() => import("@/views/Activity").then((m) => ({ defa
 const FleetActivity = React.lazy(() => import("@/views/Activity").then((m) => ({ default: m.FleetActivity })));
 const Portfolio = React.lazy(() => import("@/views/Portfolio").then((m) => ({ default: m.Portfolio })));
 const LinkSpend = React.lazy(() => import("@/views/LinkSpend").then((m) => ({ default: m.LinkSpend })));
+const Reports = React.lazy(() => import("@/views/Reports").then((m) => ({ default: m.Reports })));
 /**
  * Every view's code, fetched in the background once the app is up, so a click
  * in the sidebar shows the screen at once instead of waiting on a download
@@ -68,6 +69,7 @@ const VIEW_MODULES = [
   () => import("@/views/Activity"),
   () => import("@/views/Portfolio"),
   () => import("@/views/LinkSpend"),
+  () => import("@/views/Reports"),
 ];
 const DetailDrawer = React.lazy(() => import("@/components/DetailDrawer").then((m) => ({ default: m.DetailDrawer })));
 const CommandBar = React.lazy(() => import("@/components/CommandBar").then((m) => ({ default: m.CommandBar })));
@@ -77,7 +79,7 @@ function ViewFallback() {
 }
 
 /** Views that belong to no one client, and so outlive a switch between them. */
-const ALL_CLIENT_VIEWS = new Set<ViewKey>(["campaigns", "marketplace", "fleetissues", "fleetactivity", "portfolio", "linkspend"]);
+const ALL_CLIENT_VIEWS = new Set<ViewKey>(["campaigns", "marketplace", "fleetissues", "fleetactivity", "portfolio", "linkspend", "reports"]);
 
 /**
  * The drawer outlives views, so it gets a boundary of its own; a crash in it
@@ -268,6 +270,7 @@ export default function App() {
               {view === "fleetactivity" && <FleetActivity />}
               {view === "portfolio" && <Portfolio />}
               {view === "linkspend" && <LinkSpend />}
+              {view === "reports" && <Reports />}
               {view === "pagekeywords" && <PageKeywords />}
               {view === "gameplan" && <GamePlan />}
               {view === "imports" && <Imports />}

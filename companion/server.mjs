@@ -27,6 +27,7 @@ import * as ahrefs from "./providers/ahrefs.mjs";
 import * as linkdetective from "./providers/linkdetective.mjs";
 import * as gsc from "./gsc.mjs";
 import * as registry from "./registry.mjs";
+import { lockedGscPropertyIn } from "../server/gscPropertyLocks.mjs";
 
 const VERSION = "0.7.0";
 const CAPABILITIES = [
@@ -1033,6 +1034,8 @@ async function handle(req, res) {
         gscProperty: typeof c.gscProperty === "string" ? c.gscProperty : undefined,
         rules: cleanRules(c.rules),
       }));
+    const busyProperty = lockedGscPropertyIn(clients);
+    if (busyProperty) return send(res, 409, { error: `${busyProperty} is being removed or changed right now. Try again when it finishes.` });
     registry.saveClients(clients);
     return send(res, 200, { saved: clients.length, skipped: raw.length - clients.length });
   }

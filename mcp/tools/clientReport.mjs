@@ -1,0 +1,135 @@
+// The monthly client report (roadmap §3.6; src/lib/report/monthly.ts).
+//   client_report    one client's report for a month: the data, and a self-contained printable HTML page.
+//   client_reports   every client's (or the chosen ones') at once, from the same numbers; optionally written to a
+//                    local folder as one HTML file each.
+// Read-only on RankLens. Nothing is invented: a client with no Search Console says so, a month that isn't settled
+// says so, and an "early read" on finished work is labelled indicative. `preparedBy` is whatever the user says (the
+// agency's name is never added on its own).
+import fs from "node:fs/promises";
+import path from "node:path";
+import { z } from "zod";
+import { isoDay } from "../../src/lib/placement/results.ts";
+import { measurable } from "../../src/lib/work/results.ts";
+import { gatherReport } from "../../src/lib/report/gather.ts";
+import { buildReport, nextMonthOf, prevMonth, renderReportHtml } from "../../src/lib/report/monthly.ts";
+import { gsc, gscClientForProject, makeEnricher, excluderFor } from "../gscSource.mjs";
+import { readTables } from "../vaultWrite.mjs";
+import { PROJECT, guarded, json, projectRef, resolveProject } from "../toolkit.mjs";
+import { computeWorkResults } from "./workResults.mjs";
+
+const MONTH = z.string().regex(/^\d{4}-\d{2}$/, "yyyy-mm").refine((s) => Number(s.slice(5, 7)) >= 1 && Number(s.slice(5, 7)) <= 12, "a real calendar month is required");
+const TABLES = ["project", "workItem", "linkPlanItem", "prRelease", "syndication", "issue", "annotation", "googleUpdate"];
+const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "client";
+const lastMonth = () => prevMonth(isoDay(Date.now()).slice(0, 7));
+const BATCH_CONCURRENCY = 4;
+
+async function mapLimit(items, limit, fn) {
+  const results = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (true) {
+      const index = next++;
+      if (index >= items.length) return;
+      results[index] = await fn(items[index], index);
+    }
+  }));
+  return results;
+}
+
+/** One client's report from the tables already read. */
+async function reportFor(p, { month, today, preparedBy, tables, withResults }) {
+  const gscClient = await gscClientForProject(p.id);
+  let readers = null;
+  let gscNote;
+  if (gscClient) {
+    const ex = excluderFor(gscClient);
+    const enrich = await makeEnricher(gscClient);
+    readers = {
+      summary: async (s, e) => (await gsc.summary(gscClient, s, e)).summary ?? {},
+      pages: async (s, e) => ((await gsc.pages(gscClient, s, e, { limit: 500 })).rows || []).filter((r) => !(ex && ex(r.page))),
+      queries: async (s, e) => ((await gsc.queries(gscClient, s, e, { limit: 1000 })).rows || []).map((r) => ({ query: r.query, clicks: r.clicks, impressions: r.impressions, position: r.position, branded: !!enrich(r).branded })),
+    };
+  } else {
+    gscNote = "This client isn't connected to Search Console (the user connects it on Imports), so the report has no traffic numbers.";
+  }
+  // "Did it work?" for the month's finished items: a few, read once each.
+  let workNotes;
+  if (gscClient && withResults) {
+    const all = (tables.workItem || []).filter((w) => w.projectId === p.id);
+    const picked = all.filter((w) => w.status === "done" && w.doneOn && w.doneOn.startsWith(month) && measurable(w).ok).slice(0, 10);
+    if (picked.length) {
+      const { raw } = await computeWorkResults({ client: gscClient, picked, tables, all, today });
+      workNotes = Object.fromEntries(raw.map((r) => [r.itemId, { verdict: r.verdict, note: r.note }]));
+    }
+  }
+  const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, readers, gscNote, tables, workNotes });
+  return buildReport(input);
+}
+
+export function registerClientReportTools(server) {
+  server.registerTool(
+    "client_report",
+    {
+      title: "Monthly client report",
+      description:
+        "One client's monthly report, built from the same numbers RankLens holds: Search Console for the month against the month before and the same month last year (clicks, impressions, click-through rate, average position), the pages that gained, the keywords that reached page 1, what to watch; the work finished in the month with the operator's own notes and, for the first ten, an early 'did it work?' read labelled indicative; the links (planned, live, verified, lost, spend, cost per verified link) and press release (placements and independent sources) for the month; open issues; and next month's plan. Returns the report as data and as one self-contained printable HTML page (`html`). A month that isn't settled yet, a missing previous month and a client without Search Console are said plainly in `notes`; nothing is invented. `preparedBy` is printed only if you pass it (the user's agency name: never added on its own). Read-only.",
+      inputSchema: {
+        project: PROJECT,
+        month: MONTH.optional().describe("The report month (default: last month)."),
+        preparedBy: z.string().max(120).optional().describe("Printed as 'prepared by …' (e.g. the agency's name). Omitted unless given."),
+        withResults: z.boolean().optional().describe("Add an early 'did it work?' read to the month's finished work (default true; reads Search Console)."),
+        includeHtml: z.boolean().optional().describe("Include the printable HTML page (default true)."),
+      },
+    },
+    guarded(async ({ project, month, preparedBy, withResults = true, includeHtml = true }) => {
+      const p = await resolveProject(project);
+      const { tables } = await readTables(TABLES);
+      const m = month ?? lastMonth();
+      const report = await reportFor(p, { month: m, today: isoDay(Date.now()), preparedBy, tables, withResults });
+      return json({ project: projectRef(p), report, ...(includeHtml ? { html: renderReportHtml(report) } : {}), next: "Nothing was written. To keep it: save `html` to a file and open it in a browser (print to PDF), or ask for client_reports with outDir." });
+    }),
+  );
+
+  server.registerTool(
+    "client_reports",
+    {
+      title: "Monthly client reports, all at once",
+      description:
+        "Builds the monthly report for every client (or the ones named) from the same numbers, in one go: returns one line per client (headline, whether it has Search Console, finished work, links, what's missing), and with `outDir` writes each client's report as a self-contained HTML file (`<client>-<yyyy-mm>.html`; if display names collide, the client id is added) to that LOCAL folder (absolute path; created if needed; existing files with the same name are replaced). Clients without Search Console still get a report (work, links, press, issues, plan) with a note saying why there are no traffic numbers. Read-only on RankLens; the only thing written is the HTML files in `outDir`, and only if you pass it.",
+      inputSchema: {
+        month: MONTH.optional().describe("The report month (default: last month)."),
+        projects: z.array(PROJECT).optional().describe("Only these clients (default: every client)."),
+        preparedBy: z.string().max(120).optional().describe("Printed as 'prepared by …'. Omitted unless given."),
+        outDir: z.string().max(1000).optional().describe("An absolute local folder to write the HTML files into."),
+        withResults: z.boolean().optional().describe("Add early 'did it work?' reads (default false for a batch: it reads Search Console once per finished item)."),
+      },
+    },
+    guarded(async ({ month, projects, preparedBy, outDir, withResults = false }) => {
+      if (outDir && !path.isAbsolute(outDir)) throw new Error("outDir must be an absolute path.");
+      const { tables } = await readTables(TABLES);
+      const m = month ?? lastMonth();
+      const today = isoDay(Date.now());
+      const list = projects?.length ? await Promise.all(projects.map((q) => resolveProject(q))) : (tables.project || []).map((x) => ({ id: x.id, name: x.name, domain: x.domain }));
+      if (outDir) await fs.mkdir(outDir, { recursive: true });
+      const nameCounts = new Map();
+      for (const p of list) nameCounts.set(slug(p.name), (nameCounts.get(slug(p.name)) ?? 0) + 1);
+      const rows = await mapLimit(list, BATCH_CONCURRENCY, async (p) => {
+        try {
+          const report = await reportFor(p, { month: m, today, preparedBy, tables, withResults });
+          let file;
+          if (outDir) {
+            // Several clients may share a business name; keep every report in
+            // the batch instead of silently replacing the previous file.
+            const sameName = (nameCounts.get(slug(p.name)) ?? 0) > 1;
+            file = path.join(outDir, `${slug(p.name)}${sameName ? `-${slug(p.id)}` : ""}-${m}.html`);
+            await fs.writeFile(file, renderReportHtml(report), "utf8");
+          }
+          return { project: { id: p.id, name: p.name }, headline: report.headline, searchConsole: !!report.search, clicks: report.search?.totals.clicks ?? null, clicksVsLastMonth: report.search?.vsPrevious?.clicks ?? null, workFinished: report.work.total, links: report.links ? { live: report.links.live, verified: report.links.verified } : null, press: report.pr?.summary ?? null, openIssues: report.issues.open, notes: report.notes, ...(file ? { file } : {}) };
+        } catch (e) {
+          return { project: { id: p.id, name: p.name }, error: String(e?.message || e) };
+        }
+      });
+      return json({ month: m, clients: rows.length, written: outDir ? rows.filter((r) => r.file).length : 0, outDir: outDir ?? null, reports: rows, next: nextMonthOf(m) ? "Open any file in a browser and print to PDF; or call client_report for one client to read the full data." : undefined });
+    }),
+  );
+}

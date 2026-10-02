@@ -29,6 +29,9 @@ import { registerActivityTools } from "./tools/activity.mjs";
 import { registerPrTools } from "./tools/pr.mjs";
 import { registerGoogleUpdateTools } from "./tools/googleUpdates.mjs";
 import { registerPlacementReportTools } from "./tools/placementReport.mjs";
+import { registerWorkResultsTools } from "./tools/workResults.mjs";
+import { registerWorkPlanDraftTools } from "./tools/workPlanDraft.mjs";
+import { registerClientReportTools } from "./tools/clientReport.mjs";
 
 const DATA_DIR = process.argv[2] || process.env.RANKLENS_DATA_DIR;
 if (!DATA_DIR && !vaultConfigured()) {
@@ -998,6 +1001,9 @@ registerPlacementTools(server);
 registerPlacementVerifyTools(server);
 registerGoogleUpdateTools(server);
 registerPlacementReportTools(server);
+registerWorkResultsTools(server);
+registerWorkPlanDraftTools(server);
+registerClientReportTools(server);
 registerSiteTools(server);
 registerActivityTools(server);
 registerPrTools(server);

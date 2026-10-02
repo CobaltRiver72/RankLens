@@ -16,7 +16,7 @@ import { pageKey } from "@/lib/rank/trackedPositions";
 import { cn } from "@/lib/utils";
 
 /** The spellings Search Console may have stored a page under. */
-function pageVariants(u: string): string[] {
+export function pageVariants(u: string): string[] {
   const out = new Set([u]);
   try {
     const x = new URL(u);
@@ -33,7 +33,7 @@ function pageVariants(u: string): string[] {
   return [...out];
 }
 
-async function series(projectId: string, start: string, end: string, filter: { page?: string; query?: string }): Promise<DayPoint[]> {
+export async function series(projectId: string, start: string, end: string, filter: { page?: string; query?: string }): Promise<DayPoint[]> {
   const q = new URLSearchParams({ client: projectId, start, end, ...filter });
   const res = await fetch(`/api/gsc/series?${q}`);
   if (!res.ok) throw new Error(res.status === 409 ? "This client isn't connected to Search Console (connect it on Imports)." : `Search Console store: HTTP ${res.status}`);
@@ -43,7 +43,7 @@ async function series(projectId: string, start: string, end: string, filter: { p
 const fmtPct = (v: number | null) => (v === null ? "—" : `${v > 0 ? "+" : ""}${v}%`);
 const fmtPos = (v: number | null) => (v === null ? "—" : `${v > 0 ? "+" : ""}${v}`);
 
-function WindowsTable({ windows }: { windows: WindowResult[] }) {
+export function WindowsTable({ windows }: { windows: WindowResult[] }) {
   return (
     <div className="overflow-x-auto rounded-md border">
       <table className="w-full text-xs">

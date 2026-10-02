@@ -14,6 +14,8 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
+import { DidItWork } from "@/views/work/DidItWork";
+import { DraftPlan } from "@/views/work/DraftPlan";
 import { useLiveQuery } from "dexie-react-hooks";
 import { ClipboardList, Plus, CalendarCheck, ListTodo } from "lucide-react";
 import { db } from "@/lib/db";
@@ -87,9 +89,16 @@ const RowCtx = React.createContext<RowContext>({ origin: () => null, isFocus: ()
 function RowMeta({ item }: { item: WorkItem }) {
   const { origin } = React.useContext(RowCtx);
   const o = origin(item);
-  if (!o && !item.evidence) return null;
+  // An item drafted from the data keeps its reason (and the numbers) in its notes.
+  const why = item.dedupeKey?.startsWith("plan:") && item.notes ? item.notes : null;
+  if (!o && !item.evidence && !why) return null;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
+      {why && (
+        <span className="min-w-0 basis-full text-[11px] text-muted-foreground">
+          <span className="font-medium text-foreground">Why:</span> {why}
+        </span>
+      )}
       {o && (
         <button className="truncate text-[11px] text-primary hover:underline" onClick={o.open} title={o.label}>
           {o.label}
@@ -104,6 +113,7 @@ export function WorkPlan() {
   const { projectId } = useAppState();
   const [tab, setTab] = React.useState<"plan" | "log">("plan");
   const [adding, setAdding] = React.useState(false);
+  const [drafting, setDrafting] = React.useState(false);
   const [newKind, setNewKind] = React.useState(WORK_KINDS[0].key);
   const [newTitle, setNewTitle] = React.useState("");
   const [newSubject, setNewSubject] = React.useState("");
@@ -215,12 +225,17 @@ export function WorkPlan() {
         actions={
           <>
             <ByFilterSwitch value={by} onChange={setBy} counts={{ claude: allItems.filter((i) => i.createdBy === "claude").length, total: allItems.length }} />
+            <Button variant="outline" onClick={() => setDrafting((v) => !v)}>
+              Draft a plan
+            </Button>
             <Button onClick={() => setAdding((v) => !v)}>
               <Plus className="h-4 w-4" /> Add work
             </Button>
           </>
         }
       />
+
+      {drafting && projectId && <DraftPlan projectId={projectId} onClose={() => setDrafting(false)} />}
 
       {/* ---- Add form ---- */}
       {adding && (
@@ -681,6 +696,7 @@ function LogRow({
           Reopen
         </Button>
       </div>
+      <DidItWork item={item} />
     </div>
   );
 }

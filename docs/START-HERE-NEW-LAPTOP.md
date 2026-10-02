@@ -94,11 +94,12 @@ notes, which hold the user's HARD RULES), and the handoff log
    nothing syncs for it.
    - **Left over:** 490 days of `sc-domain:cornerstonetint.com` history still
      sit in the GSC store, belonging to no client and shown nowhere.
-   - The delete was blocked by the old session's safety settings.
-   - If the user wants it gone, there is no route yet for data no client
-     points at. Add one, with a backup first, a confirm and the user's yes.
-7. **After round 7, optional:** monthly plan drafts, client reports, and the
-   user's UI/UX list.
+   - The admin cleanup action is now built: it backs up the whole store,
+     requires typing the property, and checks again that no client uses it.
+     Do not run it on live data without the user's explicit choice.
+7. **Stage 2:** monthly plan drafts, "Did it work?", monthly reports and the
+   orphan cleanup action are built; see the later progress log. The UI/UX list
+   is still awaited. LinkMap stays on hold.
 
 ## Progress log
 
@@ -160,4 +161,43 @@ Round 7 is built, reviewed and live. Everything in steps 1–4 is done and verif
 
 **The one open check: the monitor's first real run on the live site.** I cannot sign in there. Until the user pastes `/api/placement/status` (and `/api/placement/alerts`) and it shows `lastError: null`, a sensible `lastRun`, no "link lost" from a single look and `nextScanAt` hours (not minutes) away, round 7 is "done pending that check". If it shows anything else, set `RANKLENS_PLACEMENT_MONITOR=0` and read `placementMonitor.mjs` `runOnce`.
 
-Left for later, only on the user's ask: monthly plan drafts, client reports, the UI/UX list (one candidate: the 24-row PR placements table is one wide table in a scroll box, so on a phone only the Page column shows), and the orphaned `cornerstonetint.com` history (needs a new admin action, a backup first, and the user's yes).
+Stage 2 is now built below. The user's UI/UX list has not been supplied; one candidate from the completed browser check is the wide 24-row Monthly PR placements table on a phone. The orphaned `cornerstonetint.com` history has an admin action, but the user must choose and confirm any live deletion. LinkMap remains on hold.
+
+### 2026-10-01 (new laptop): Stage 2, built in this order. LinkMap stays on hold (the user's call).
+
+The user asked to keep building and report when everything is done, so these are logged as built; each has its own test. All are **read-only on the vault** until the operator approves something.
+
+**#6 "Did it work?" for finished work** (`src/lib/work/results.ts`, `mcp/tools/workResults.mjs`, `src/views/work/DidItWork.tsx`)
+- For a done work item with a page, keyword or the whole site as its subject: clicks, impressions and position 28/56/90 days before vs after `doneOn` (the day itself in neither; a window not settled yet, with the 3-day lag, is "too soon", never a result).
+- **Judged against the whole site's move in the same days** (clicks and position): a page that rose 72% in a month the whole site rose 72% is "no clear change". Fewer than 30 clicks is "too few to tell". Clicks up with position worse is "mixed".
+- Beside every result: Google updates, annotations and other finished work on the same subject (or sitewide) in the window; the label is "indicative, not proof" whenever anything overlaps, never stronger.
+- `byKind`: which kinds of work tend to move things (median site-adjusted clicks change); under 5 measured is "too few to say".
+- MCP `work_results {project, since?, until?, kind?, limit?}`. App: a "Did it work?" button on every row of the Work Log (reads on click, never on render).
+- Tests: `work_results_check.mjs` (pure), the end-to-end part of `work_plan_mcp_check.mjs`, a section in `mcp_write_check.mjs`.
+
+**#5 Draft the monthly plan** (`src/lib/work/plan.ts`, `mcp/tools/workPlanDraft.mjs`, `src/views/work/DraftPlan.tsx`)
+- Proposes next month's items, each with its reason and numbers: refresh a page that lost 25%+ of at least 30 clicks (28 days vs the 28 before), push striking-distance keywords (positions 4–15, brand searches left out, grouped by the page that ranks), rewrite title/description where a keyword ranks well but gets under half the typical clicks, fix open high/critical issues with no work item, investigate drop alerts, and the monthly report.
+- Skips (and says why) anything already planned or being done, drafted before (same `dedupeKey`), or done in the last 45 days (give it time to show). Never invents a number; with no Search Console only issues, alerts and the report are drafted.
+- **Nothing is written by the draft.** MCP `draft_monthly_plan {project, month?, maxItems?}` returns each proposal with a `create` block for `bulk_create_work_items` (after the user approves). App: Work Plan → "Draft a plan": tick what you want, Add; the reason is kept in the item's notes and shown as "Why:" on its row.
+- Tests: `work_plan_check.mjs` (pure), `work_plan_mcp_check.mjs` (real server, seeded Search Console days, approval writes planned items once and they are never proposed again).
+
+**#7 Monthly client reports** (`src/lib/report/monthly.ts` + `gather.ts`, `mcp/tools/clientReport.mjs`, `src/views/Reports.tsx`)
+- One report per client per month: Search Console for the month vs the month before and the same month last year (clicks, impressions, CTR, position), pages that gained, keywords that reached page 1, what to watch, top searches; work finished in the month by area (the operator's own notes; an "early read" only when there is one); links (planned, live, verified, lost, spend, cost per verified link) and press release (placements, independent sources); open issues; next month's plan; and a "Notes on these numbers" box (month not settled, no previous month stored, no Search Console).
+- Nothing invented. `preparedBy` (the agency's name) is printed only if passed in; it is never added on its own. Output is one self-contained printable HTML page, escaped, no scripts or external files.
+- MCP `client_report {project, month?, preparedBy?, withResults?, includeHtml?}` and `client_reports {month?, projects?, preparedBy?, outDir?}` (the batch: one line per client; with an absolute local `outDir` it writes `<client>-<yyyy-mm>.html` files, the only thing it writes). App: **Reports** (All clients): pick the month, open a client, Print / save as PDF.
+- **The old laptop's `seo-report-deck` skin was not available here**, so the page is a neutral, clean layout, not the Shop Positioner style. Restyle `renderReportHtml` (one function, the CSS block) when that style is at hand.
+- Tests: `client_report_check.mjs` (pure), the report section of `work_plan_mcp_check.mjs`.
+
+**Fleet scale and accuracy review (2026-10-01).** The batch runs at most four clients at once; independent Search Console reads for a report run in parallel. A throwaway 40-client MCP batch is the acceptance check, with unique files for duplicate client names. Partial-month traffic compares the same elapsed calendar days with the previous month and year; in the first three days of a new month it shows no settled Search Console data instead of sending a reversed date range.
+
+MCP is now 92 tools (`docs/MCP-TOOLS.md` regenerated).
+
+**Orphaned Search Console data (cornerstonetint.com): the admin action is built, NOT run.** `GET /api/gsc/orphans` lists stored properties no client uses; `DELETE /api/gsc/orphans?property=<p>&confirm=<p>` removes one. It refuses without the exact confirm, for a property a client uses, for one still being synced, or for one that isn't stored; it takes a whole-store backup first (`purge-orphan-<property>-<time>.sqlite`, kept apart from the daily rotation) and does nothing if the backup fails. There is **no MCP tool for it, by design.** App: Portfolio shows a "Search Console history no client uses" card (only when there is something) with "Remove…": type the property to confirm. Tested in `test/gsc_orphans_check.mjs` and end to end in the browser on throwaway data. **The user must press it themselves, on the live site, to remove the 490 days of `sc-domain:cornerstonetint.com`; nothing was removed from live data.**
+
+### 2026-10-02: 40-client acceptance and final concurrency review
+
+- Monthly batch report and plan MCP acceptance now exercise 40 throwaway clients (23 with Search Console, 17 without), including duplicate display names. Four reports run at a time; all 40 exports get distinct filenames.
+- Closed the orphan cleanup race across both app GSC routes and the companion's browser registry-sync route. A shared per-property reservation is held through backup/deletion; registry sync returns 409 without saving if it tries to connect a reserved property. The added companion handler check verifies the existing registry remains intact.
+- Independent code review found no remaining issue in that race.
+- All `test/*.ts` and `test/*.mjs` checks passed. `npm run build` passed (existing Vite warnings remain for mixed GSC imports and the 687.78 kB main chunk).
+- LinkMap remains on hold. The live monitor sign-off still needs the authenticated `/api/placement/status` and `/api/placement/alerts` values from the user; no live orphan data was removed.

@@ -20,7 +20,7 @@ const DAY = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "yyyy-mm-dd");
 const INVOICE_TYPES = { ".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
 
 /** A page's daily series from the lifetime store, trying the spellings Search Console may have stored it under. */
-async function pageSeries(client, targetPage, start, end) {
+export async function pageSeries(client, targetPage, start, end) {
   const u = String(targetPage || "").trim();
   if (!u) return { page: null, rows: [] };
   const variants = new Set([u]);

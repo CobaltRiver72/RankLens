@@ -414,6 +414,19 @@ async function main() {
       await callCompanion("POST", "/v1/clients/sync", {
         clients: [{ clientId: "acme", projectId: "p1", name: "Acme", gscProperty: "sc-domain:acme.example" }],
       });
+      const { gscPropertyLocks } = await import("../server/gscPropertyLocks.mjs");
+      const orphan = "sc-domain:reserved-during-delete.example";
+      gscPropertyLocks.add(orphan);
+      try {
+        const blockedSync = await callCompanion("POST", "/v1/clients/sync", {
+          clients: [{ clientId: "late-client", projectId: "late", name: "Late Client", gscProperty: orphan }],
+        });
+        assert(blockedSync.status === 409, `client registry cannot connect a property while its orphan delete holds the lock (${blockedSync.status})`);
+        const persisted = await callCompanion("GET", "/v1/clients");
+        assert(persisted.status === 200 && persisted.body.clients.some((c: any) => c.client_id === "acme"), "a blocked registry sync leaves the previous registry intact");
+      } finally {
+        gscPropertyLocks.delete(orphan);
+      }
       googleBodies.length = 0;
       const since = "2026-09-10";
       const ch = await callCompanion("GET", `/v1/changes?client=acme&since=${since}`);

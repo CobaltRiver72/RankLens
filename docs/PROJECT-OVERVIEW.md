@@ -40,7 +40,7 @@ without the user's say-so.
 | Web app | `src/` (React + Vite, IndexedDB via Dexie) | Every screen. The browser holds a copy of the data and syncs it to the server ("the vault"). |
 | Server | `server/index.mjs` (Node 22, on Hostinger) | Sign-in; the vault (one JSON store, saved by the browser or patched by record); the Search Console store (SQLite, the lifetime history); file store; backups; background jobs. |
 | Companion | `companion/` (mounted in the server) | Google OAuth + Search Console API, Ahrefs/LinkDetective/DataForSEO/Serper calls with spend ceilings, the client registry. |
-| MCP | `mcp/server.mjs` (runs on the user's laptop) | 88 tools that let Claude read and write RankLens (list in `docs/MCP-TOOLS.md`). |
+| MCP | `mcp/server.mjs` (runs on the user's laptop) | 92 tools that let Claude read and write RankLens (list in `docs/MCP-TOOLS.md`). |
 | Storage | Hostinger disk + Cloudflare R2 | Vault JSON; GSC SQLite (`gsc.sqlite`); R2 `ranklens-backups` (daily off-site sets, 5 GB cap) and `ranklens-files` (images/PDFs/HTML snapshots, 4 GB cap). R2 bill: $0. |
 | Live site | https://saddlebrown-horse-415982.hostingersite.com | Deploys from branch `claude/github-repo-push-84767e` about 2 minutes after a push. Always push `main` and that branch together. |
 
@@ -82,7 +82,7 @@ without the user's say-so.
 
 ---
 
-## 4. What Claude can do (MCP, 88 tools, full list in docs/MCP-TOOLS.md)
+## 4. What Claude can do (MCP, 92 tools, full list in docs/MCP-TOOLS.md)
 
 - **Read:**
   - clients and summaries;
@@ -134,7 +134,7 @@ without the user's say-so.
 
 ## 6. What is done (with dates)
 
-- **2026-09-25: MCP read and write.** 88 tools by now. Roadmap #1.
+- **2026-09-25: MCP read and write.** 92 tools by 2026-10-01. Roadmap #1.
 - **2026-09-28:**
   - Links to a page;
   - Cannibalisation;
@@ -181,19 +181,20 @@ Pristinedetailmn, Saints Auto Glass, Car Kulture and Pure Precision.
       checked at 1024 and 375 px.
 - [ ] "ROUND 7 DONE" written in the Progress log.
 
-### Stage 2: the rest of the roadmap (`docs/ROADMAP-2026-09-25-seo-suite.md` §3, about half a day each)
-- [ ] **#5 Draft monthly plan per client:** from alerts, opportunities,
+### Stage 2: the rest of the roadmap (`docs/ROADMAP-2026-09-25-seo-suite.md` §3)
+- [x] **#5 Draft monthly plan per client (built 2026-10-01):** from alerts, opportunities,
       issues, playbooks and the link budget, as draft work items the user
       approves.
-- [ ] **#6 "Did it work?" for every finished task:** before/after for the
+- [x] **#6 "Did it work?" for every finished task (built 2026-10-01):** before/after for the
       page or keyword at `doneOn`. Reuse `src/lib/placement/results.ts`. It
       shows on the Work Plan and in the MCP.
-- [ ] **#7 Monthly client reports:** one per client, in batch. Wins, work
+- [x] **#7 Monthly client reports (built 2026-10-01, neutral style: the Shop Positioner skin wasn't on this laptop):** one per client, in batch. Wins, work
       done, links/PR with costs and results. Use the existing
       `seo-report-deck` style (Shop Positioner skin).
-- [ ] The user's UI/UX list, whatever they bring.
-- [ ] A cleanup action for orphaned GSC data (cornerstonetint.com, 490
-      days): admin-only, backup first, the user's yes.
+- Batch export is bounded to four clients at a time and has been exercised against a 40-client throwaway fleet; duplicate display names receive distinct file names.
+- [ ] The user's UI/UX list (not supplied yet; current candidate: Monthly PR's wide placements table on a phone).
+- [x] A cleanup action for orphaned GSC data (cornerstonetint.com, 490
+      days): admin-only, backup first, the user's yes. **Built 2026-10-01, not run:** Portfolio → "Search Console history no client uses" → Remove…
 
 ### Stage 3: LinkMap integration (on hold until JEV works inside LinkMap; `docs/PLAN-2026-09-25-linkmap-integration.md`)
 - [ ] Phase 0 (RankLens side): read-only API tokens,
@@ -215,7 +216,7 @@ After that comes ongoing SEO work, with Stage 3 when LinkMap is ready.
 
 **Rough time:**
 - Stage 1: one working session, about 3–4 hours.
-- Stage 2: about 2 more days of sessions, depending on the UI/UX list.
+- Stage 2: core roadmap items are built; remaining work is UI/UX feedback and final checks.
 
 ---
 

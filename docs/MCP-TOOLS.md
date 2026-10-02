@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 88 tools: 69 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 92 tools: 73 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -822,6 +822,52 @@ What a client's links and press releases cost and did, for a month or a range of
 | `from` | string |  | First month of a range. |
 | `to` | string |  | Last month of a range. |
 | `results` | boolean |  | Include before/after results (default true). |
+
+### `work_results`
+
+For a client's finished work items: the page's (or keyword's, or the whole site's) clicks, impressions and average position 28, 56 and 90 days before vs after the day the work was done, from the stored Search Console history, judged against what the WHOLE SITE did in the same days (a page that rose with the site did not 'work'). Beside each result: the Google updates, annotations and other finished work on the same subject in that window, and the label 'indicative, not proof' whenever anything overlaps. A window that isn't settled yet (3-day lag) is 'too soon', never a result; fewer than 30 clicks is 'too few to tell'. Also a table of which KINDS of work tend to move things (fewer than 5 measured is 'too few to say'). Read-only; the client must be connected to Search Console (the user does that on Imports).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `since` | string |  | Only work done on or after this day. |
+| `until` | string |  | Only work done on or before this day. |
+| `kind` | string |  | Only this work kind (a key from list_work_kinds). |
+| `limit` | integer |  | Most items to read (default 40, newest first): each one reads the store. |
+
+### `draft_monthly_plan`
+
+Read-only: proposes next month's Work Plan for a client, each item with the reason and the numbers behind it. It reads the last 28 settled days of Search Console against the 28 before, the open issues, and the drop alerts, and proposes: refresh a page that lost 25%+ of its clicks (with the before/after), push striking-distance keywords (positions 4-15, brand searches left out) to page 1 on the page that ranks, rewrite the title and description where a keyword ranks well but gets under half the typical clicks, fix open high/critical issues that no work item is fixing, investigate a drop alert, and the monthly report. It skips anything already planned, being done, drafted before, or done in the last 45 days (give it time to show: see work_results), and says why. Nothing is written: show the user the draft; once they approve (all or some), pass the chosen items' `create` blocks to bulk_create_work_items (use dryRun first). Never invents a number: with no Search Console data, only issues, alerts and the report can be drafted.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `month` | string |  | The month the plan is for (default: next month). |
+| `maxItems` | integer |  | Most items in the draft (default 12). |
+
+### `client_report`
+
+One client's monthly report, built from the same numbers RankLens holds: Search Console for the month against the month before and the same month last year (clicks, impressions, click-through rate, average position), the pages that gained, the keywords that reached page 1, what to watch; the work finished in the month with the operator's own notes and, for the first ten, an early 'did it work?' read labelled indicative; the links (planned, live, verified, lost, spend, cost per verified link) and press release (placements and independent sources) for the month; open issues; and next month's plan. Returns the report as data and as one self-contained printable HTML page (`html`). A month that isn't settled yet, a missing previous month and a client without Search Console are said plainly in `notes`; nothing is invented. `preparedBy` is printed only if you pass it (the user's agency name: never added on its own). Read-only.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `month` | string |  | The report month (default: last month). |
+| `preparedBy` | string |  | Printed as 'prepared by …' (e.g. the agency's name). Omitted unless given. |
+| `withResults` | boolean |  | Add an early 'did it work?' read to the month's finished work (default true; reads Search Console). |
+| `includeHtml` | boolean |  | Include the printable HTML page (default true). |
+
+### `client_reports`
+
+Builds the monthly report for every client (or the ones named) from the same numbers, in one go: returns one line per client (headline, whether it has Search Console, finished work, links, what's missing), and with `outDir` writes each client's report as a self-contained HTML file (`<client>-<yyyy-mm>.html`) to that LOCAL folder (absolute path; created if needed; existing files with the same name are replaced). Clients without Search Console still get a report (work, links, press, issues, plan) with a note saying why there are no traffic numbers. Read-only on RankLens; the only thing written is the HTML files in `outDir`, and only if you pass it.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `month` | string |  | The report month (default: last month). |
+| `projects` | string[] |  | Only these clients (default: every client). |
+| `preparedBy` | string |  | Printed as 'prepared by …'. Omitted unless given. |
+| `outDir` | string |  | An absolute local folder to write the HTML files into. |
+| `withResults` | boolean |  | Add early 'did it work?' reads (default false for a batch: it reads Search Console once per finished item). |
 
 ### `list_site_pages`
 

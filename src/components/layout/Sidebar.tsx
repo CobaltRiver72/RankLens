@@ -66,6 +66,7 @@ const NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
 const GLOBAL_NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "portfolio", label: "Portfolio", icon: Briefcase },
   { key: "linkspend", label: "Link spend", icon: Coins },
+  { key: "reports", label: "Reports", icon: FileText },
   { key: "campaigns", label: "Campaigns", icon: Megaphone },
   { key: "fleetissues", label: "Issues · all clients", icon: ShieldAlert },
   { key: "marketplace", label: "Link Marketplace", icon: Store },

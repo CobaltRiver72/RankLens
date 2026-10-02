@@ -590,6 +590,28 @@ async function main() {
   assert.ok(rep.spend.verifiedLinks >= 1);
   assert.match(rep.spend.committed, /\$/);
   log("  ok: acceptance 7 — live on a date → annotation (once, date kept), record_cost (no card numbers), placement_report 28-day before/after with the May 2026 core update listed, indicative not proof");
+  // "Did it work?" (roadmap 3.5): a finished page item, read against the stored Search Console history.
+  {
+    const wr = await call("create_work_item", { project: P1.id, kind: "title-meta", subjectValue: "https://test-detailer.invalid/ceramic-coating/", title: "Rewrite the ceramic title (did-it-work test)", dedupeKey: "diw-1" });
+    await call("complete_work_item", { id: wr.item.id, doneOn: "2026-05-19" });
+    const open = await call("create_work_item", { project: P1.id, kind: "title-meta", subjectValue: "https://test-detailer.invalid/ceramic-coating/", title: "Still to do", dedupeKey: "diw-2" });
+    const res = await call("work_results", { project: P1.id, kind: "title-meta" });
+    assert.equal(res.searchConsole.connected, true);
+    const r = res.results.find((x) => x.id === wr.item.id);
+    assert.ok(r, "the finished item is read");
+    assert.equal(r.subject.kind, "page");
+    assert.equal(r.verdict, "declined", "the page lost its clicks when the ranking URL swapped on that day");
+    assert.equal(r.windows.length, 3);
+    assert.equal(r.windows[0].ready, true);
+    assert.ok(r.windows[0].siteChange, "the whole site's move in the same days is beside it");
+    assert.ok(!res.results.some((x) => x.id === open.item.id), "an item that isn't done has no result");
+    assert.ok(r.overlaps.googleUpdates.some((u) => /May 2026 core update/.test(u.name)), "the May update is listed beside it");
+    assert.equal(r.label, "indicative-not-proof");
+    assert.ok(res.byKind.some((k) => k.kind === "title-meta" && k.tooFewToSay === true));
+    const none = await call("work_results", { project: P2.id });
+    assert.equal(none.searchConsole.connected, false, "no Search Console connection: nothing is read, and it says so");
+    log("  ok: work_results — a finished page item judged against the site, with the May update beside it; unfinished items skipped; no Search Console, no result");
+  }
   const kinds = await call("list_work_kinds");
   assert.ok(!JSON.stringify(kinds).toLowerCase().includes("disavow"), "no disavow anywhere in the kinds");
   log("  ok: fleet overview ranks by attention; domain backfill dry run; no disavow in outputs");

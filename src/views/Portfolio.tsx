@@ -22,6 +22,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { FillView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
 import { GscConnectionCheck } from "@/components/GscConnectionCheck";
+import { OrphanGscData } from "@/components/OrphanGscData";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
 
@@ -454,6 +455,7 @@ export function Portfolio() {
           }}
         />
       )}
+      {status?.available && <OrphanGscData />}
       {alerts && (
         <AlertsPanel
           alerts={alerts.alerts}

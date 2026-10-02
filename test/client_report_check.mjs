@@ -1,0 +1,196 @@
+// The monthly client report (src/lib/report/monthly.ts), pure.
+// Run: node test/client_report_check.mjs
+import assert from "node:assert/strict";
+import { buildReport, monthRange, nextMonthOf, prevMonth, renderReportHtml, reportPeriods, yearAgo } from "../src/lib/report/monthly.ts";
+import { gatherReport } from "../src/lib/report/gather.ts";
+
+const ok = (m) => console.log(`  ✓ ${m}`);
+const C = "https://c.example";
+const T = (clicks, impressions, position) => ({ clicks, impressions, ctr: impressions ? clicks / impressions : 0, position });
+
+// --- the calendar ---------------------------------------------------------------------
+assert.deepEqual(monthRange("2026-02"), { start: "2026-02-01", end: "2026-02-28" });
+assert.deepEqual(monthRange("2028-02"), { start: "2028-02-01", end: "2028-02-29" });
+assert.equal(prevMonth("2026-01"), "2025-12");
+assert.equal(nextMonthOf("2026-12"), "2027-01");
+assert.equal(yearAgo("2026-09"), "2025-09");
+{
+  const settled = reportPeriods("2026-09", "2026-10-10");
+  assert.deepEqual(settled.period, { start: "2026-09-01", end: "2026-09-30" });
+  assert.equal(settled.partial, false);
+  const early = reportPeriods("2026-09", "2026-10-02");
+  assert.equal(early.period.end, "2026-09-29", "Search Console lags 3 days: the last days of the month aren't settled");
+  assert.equal(early.partial, true);
+  assert.deepEqual(early.prevPeriod, { start: "2026-08-01", end: "2026-08-29" }, "partial months compare the same elapsed days");
+  assert.deepEqual(early.yoyPeriod, { start: "2025-09-01", end: "2025-09-29" });
+  const noSettledDays = reportPeriods("2026-10", "2026-10-02");
+  assert.equal(noSettledDays.period, null, "there is no settled day in a brand-new month yet");
+  assert.deepEqual(noSettledDays.prevPeriod, { start: "2026-09-01", end: "2026-09-30" });
+}
+ok("month ranges, leap years, the 3-day Search Console lag, and fair partial-month comparisons");
+
+const base = {
+  client: { id: "p1", name: "Test Detailer", domain: "c.example" },
+  month: "2026-09",
+  today: "2026-10-10",
+  gsc: {
+    period: { start: "2026-09-01", end: "2026-09-30" },
+    prevPeriod: { start: "2026-08-01", end: "2026-08-31" },
+    yoyPeriod: { start: "2025-09-01", end: "2025-09-30" },
+    totals: T(1200, 24000, 5.5),
+    prevTotals: T(1000, 22000, 6.1),
+    yoyTotals: T(600, 15000, 8),
+    pagesNow: [
+      { page: `${C}/ceramic/`, clicks: 400, impressions: 7000, position: 4 },
+      { page: `${C}/ppf/`, clicks: 150, impressions: 3000, position: 6 },
+      { page: `${C}/old/`, clicks: 20, impressions: 900, position: 12 },
+      { page: `${C}/new/`, clicks: 60, impressions: 800, position: 9 },
+    ],
+    pagesPrev: [
+      { page: `${C}/ceramic/`, clicks: 300, impressions: 6000, position: 5 },
+      { page: `${C}/ppf/`, clicks: 148, impressions: 3000, position: 6 },
+      { page: `${C}/old/`, clicks: 90, impressions: 1500, position: 7 },
+    ],
+    queriesNow: [
+      { query: "ceramic coating test city", clicks: 300, impressions: 5000, position: 3.2 },
+      { query: "test detailer", clicks: 200, impressions: 400, position: 1, branded: true },
+      { query: "ppf test city", clicks: 30, impressions: 500, position: 8.4 },
+      { query: "window tint", clicks: 5, impressions: 300, position: 14 },
+    ],
+    queriesPrev: [
+      { query: "ceramic coating test city", clicks: 250, impressions: 4800, position: 3.4 },
+      { query: "ppf test city", clicks: 3, impressions: 200, position: 13.5 },
+    ],
+  },
+  work: [
+    { id: "w1", kind: "title-meta", title: "Rewrite the ceramic title", status: "done", area: "onpage", subjectKind: "page", subjectValue: `${C}/ceramic/`, doneOn: "2026-09-04", observed: "Looked better in the SERP" },
+    { id: "w2", kind: "blog", title: "Blog: how long does ceramic coating last", status: "done", area: "content", doneOn: "2026-09-18" },
+    { id: "w3", kind: "copy", title: "Done in August", status: "done", area: "onpage", doneOn: "2026-08-30" },
+    { id: "w4", kind: "copy", title: "Refresh /old/", status: "planned", area: "onpage", plannedFor: "2026-10", notes: "Clicks down 78% (90 → 20) on /old/." },
+    { id: "w5", kind: "monthly-report", title: "Monthly SEO report for 2026-10", status: "planned", area: "reporting", plannedFor: "2026-10" },
+    { id: "w6", kind: "copy", title: "Dropped idea", status: "dropped", area: "onpage", plannedFor: "2026-10" },
+  ],
+  workNotes: { w1: { verdict: "improved", note: "Up after the work (28 days; the whole site moved +5% in the same days). Indicative, not proof." }, w2: { verdict: "too-soon", note: "too soon" } },
+  links: [
+    { id: "l1", projectId: "p1", month: "2026-09", targetPage: `${C}/ceramic/`, anchorType: "partial", anchorText: "ceramic coating", vendorDomain: "newsy.example", status: "verified", price: 200, fees: 20, currency: "USD", paidAt: "2026-09-02", liveAt: "2026-09-05", liveUrl: "https://newsy.example/x", createdAt: 1, updatedAt: 1 },
+    { id: "l2", projectId: "p1", month: "2026-09", targetPage: `${C}/ppf/`, anchorType: "exact", anchorText: "ppf", vendorDomain: "blog.example", status: "lost", price: 80, currency: "USD", createdAt: 1, updatedAt: 1 },
+    { id: "l3", projectId: "p1", month: "2026-09", targetPage: `${C}/ppf/`, anchorType: "exact", status: "planned", createdAt: 1, updatedAt: 1 },
+    { id: "l4", projectId: "p1", month: "2026-09", targetPage: `${C}/ppf/`, anchorType: "exact", status: "cancelled", price: 999, createdAt: 1, updatedAt: 1 },
+    { id: "l5", projectId: "p1", month: "2026-08", targetPage: `${C}/`, anchorType: "branded", status: "verified", price: 50, createdAt: 1, updatedAt: 1 },
+  ],
+  prReleases: [],
+  syndication: [],
+  issues: [
+    { status: "open", severity: "high" },
+    { status: "open", severity: "low" },
+    { status: "fixed", severity: "medium", fixedOn: "2026-09-12" },
+    { status: "fixed", severity: "medium", fixedOn: "2026-07-01" },
+  ],
+};
+
+// --- the report as data ---------------------------------------------------------------
+{
+  const r = buildReport(base);
+  assert.equal(r.monthLabel, "September 2026");
+  assert.equal(r.search.vsPrevious.clicks, 20);
+  assert.equal(r.search.vsPrevious.position, -0.6, "position moved up 0.6 places");
+  assert.equal(r.search.vsLastYear.clicks, 100);
+  assert.deepEqual(r.search.wins.pages.map((p) => [pageKeyOf(p.page), p.gained]), [["/ceramic/", 100], ["/new/", 60]], "pages that gained 10+ clicks and 20%+; the steady one is left out");
+  assert.deepEqual(r.search.wins.reachedPageOne.map((k) => [k.query, k.before]), [["ppf test city", 13.5]], "keywords newly on page 1 (brand left out; one that was already there isn't a win; position 14 isn't page 1)");
+  assert.deepEqual(r.search.watch.pages.map((p) => [pageKeyOf(p.page), p.lost]), [["/old/", 70]]);
+  assert.equal(r.search.topQueries[0].query, "ceramic coating test city");
+  assert.equal(r.search.topQueries.find((q) => q.branded).query, "test detailer");
+  assert.equal(r.search.partial, false);
+  assert.match(r.headline[0], /1,200 clicks and 24,000 impressions .* up 20% on August 2026/);
+  assert.ok(r.headline.some((h) => /keyword reached page 1/.test(h)));
+  assert.ok(r.headline.some((h) => /2 pieces of work finished/.test(h)));
+  ok("traffic against last month and last year, pages that gained, keywords that reached page 1, what to watch");
+}
+function pageKeyOf(u) { return new URL(u).pathname; }
+{
+  const r = buildReport(base);
+  assert.equal(r.work.total, 2, "only work done in September; not August, not planned");
+  assert.deepEqual(r.work.byArea.map((a) => a.label), ["On-page", "Content"]);
+  const w = r.work.byArea[0].items[0];
+  assert.equal(w.subject, "/ceramic/");
+  assert.equal(w.observed, "Looked better in the SERP");
+  assert.match(w.earlyRead, /Indicative, not proof/);
+  assert.equal(r.work.byArea[1].items[0].earlyRead, undefined, "a 'too soon' reading is not shown");
+  ok("work done in the month by area, the operator's own words, and an early read only when there is one");
+}
+{
+  const r = buildReport(base);
+  assert.equal(r.links.planned, 3, "cancelled links aren't counted; other months aren't either");
+  assert.equal(r.links.live, 2);
+  assert.equal(r.links.verified, 1);
+  assert.equal(r.links.lostOrWrong, 1);
+  assert.equal(r.links.committed, "$300");
+  assert.equal(r.links.paid, "$220");
+  assert.equal(r.links.items.length, 2);
+  assert.equal(r.pr, null);
+  assert.deepEqual(r.issues, { open: 2, openHighOrCritical: 1, fixedThisMonth: 1 });
+  assert.deepEqual(r.next.items.map((n) => n.title), ["Refresh /old/", "Monthly SEO report for 2026-10"], "next month's planned items, not dropped ones");
+  assert.match(r.next.items[0].why, /Clicks down 78%/);
+  ok("links and spend for the month (cancelled left out), issues, and next month's plan");
+}
+
+// --- honesty -------------------------------------------------------------------------------
+{
+  const partial = buildReport({ ...base, today: "2026-10-02", gsc: { ...base.gsc, period: { start: "2026-09-01", end: "2026-09-29" } } });
+  assert.equal(partial.search.partial, true);
+  assert.ok(partial.notes.some((n) => /last days of September 2026 aren't settled/.test(n)));
+  const noPrev = buildReport({ ...base, gsc: { ...base.gsc, prevTotals: null, pagesPrev: [], queriesPrev: [] } });
+  assert.equal(noPrev.search.vsPrevious, null);
+  assert.ok(noPrev.notes.some((n) => /No Search Console data is stored for August 2026/.test(n)));
+  assert.doesNotMatch(noPrev.headline[0], /vs|on August/);
+  const none = buildReport({ ...base, gsc: null, gscNote: "This client isn't connected to Search Console (the user connects it on Imports).", work: [], links: [], issues: [] });
+  assert.equal(none.search, null);
+  assert.ok(none.notes[0].includes("isn't connected"));
+  assert.equal(none.work.total, 0);
+  assert.deepEqual(none.headline, ["No traffic numbers, finished work or placements are on record for September 2026."]);
+  ok("partial months, a missing previous month, and no Search Console are said plainly; nothing invented");
+}
+
+// --- the page --------------------------------------------------------------------------------
+{
+  const html = renderReportHtml(buildReport({ ...base, preparedBy: "Acme Agency" }));
+  assert.match(html, /^<!doctype html>/);
+  assert.match(html, /<title>Test Detailer — September 2026<\/title>/);
+  assert.match(html, /prepared by Acme Agency/);
+  assert.doesNotMatch(buildReport(base).preparedBy ?? "", /./, "no agency name is added by default");
+  assert.doesNotMatch(renderReportHtml(buildReport(base)), /prepared by/);
+  assert.doesNotMatch(html, /<script|https?:\/\/[^"' ]+\.(css|js|png)/, "one self-contained page: no scripts, no external files");
+  assert.match(html, /Pages that gained/);
+  assert.match(html, /Keywords that reached page 1/);
+  assert.match(html, /Work completed/);
+  assert.match(html, /Early read: Up after the work/);
+  assert.match(html, /@media print/);
+  const evil = renderReportHtml(buildReport({ ...base, client: { id: "p1", name: '<img src=x onerror=alert(1)> & "Co"' } }));
+  assert.doesNotMatch(evil, /<img src=x/, "client names are escaped");
+  assert.match(evil, /&lt;img src=x onerror=alert\(1\)&gt; &amp; &quot;Co&quot;/);
+  assert.doesNotMatch(renderReportHtml(buildReport(base)), /disavow/i, "no disavow anywhere");
+  ok("a self-contained printable page, escaped, with the agency name only when it is passed in");
+}
+
+// A requested current-month report has no settled GSC window during its first
+// three days. It must still build its non-GSC sections without an invalid range.
+{
+  let reads = 0;
+  const input = await gatherReport({
+    client: { id: "p1", name: "Test Detailer" },
+    month: "2026-10",
+    today: "2026-10-02",
+    readers: {
+      summary: async () => { reads++; return T(10, 100, 5); },
+      pages: async () => { reads++; return []; },
+      queries: async () => { reads++; return []; },
+    },
+    tables: {},
+  });
+  assert.equal(input.gsc, null);
+  assert.equal(reads, 0, "never sends a reversed or unsettled Search Console range");
+  assert.match(buildReport(input).notes[0], /No settled Search Console days/);
+  ok("current-month reports avoid invalid GSC ranges before the first settled day");
+}
+
+console.log("client report checks passed");
