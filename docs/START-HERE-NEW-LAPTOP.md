@@ -201,3 +201,6 @@ MCP is now 92 tools (`docs/MCP-TOOLS.md` regenerated).
 - Independent code review found no remaining issue in that race.
 - All `test/*.ts` and `test/*.mjs` checks passed. `npm run build` passed (existing Vite warnings remain for mixed GSC imports and the 687.78 kB main chunk).
 - LinkMap remains on hold. The live monitor sign-off still needs the authenticated `/api/placement/status` and `/api/placement/alerts` values from the user; no live orphan data was removed.
+
+### 2026-10-02: Monthly PR placements on a phone
+Below 768 px (`md`) the placements table is now a list of cards (URL, status, then HTTP, link, target, control test, indexed, first seen, last checked, network); the wide table stays at `md` and up. Checked in the browser at 375 px (24 cards, no sideways scroll, table hidden) and 1024 px (table shown, cards hidden). `src/views/PrReleases.tsx`.

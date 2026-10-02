@@ -421,7 +421,50 @@ function Placements({ release, report }: { release: PrRelease; report: ReturnTyp
       {s.unreliableHosts.length > 0 && <p className="text-xs text-amber-700">These hosts answer 200 to pages that don't exist, so nothing on them counts as live: {s.unreliableHosts.join(", ")}.</p>}
 
       {report.rows.length > 0 && (
-        <div className="overflow-x-auto">
+        <ul className="space-y-2 md:hidden" aria-label="Placements">
+          {report.rows.map((r) => {
+            const st = STATE_LABEL[r.state] ?? STATE_LABEL.unchecked;
+            const href = safeHref(r.url);
+            const dash = (v: string | number | null | undefined) => (v === null || v === undefined || v === "" ? "—" : v);
+            return (
+              <li key={r.id} className="rounded-md border bg-background p-2.5 text-sm">
+                {href ? (
+                  <a href={href} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 text-primary hover:underline">
+                    <span className="truncate">{r.url.replace(/^https?:\/\//, "")}</span>
+                    <ExternalLink className="h-3 w-3 shrink-0" />
+                  </a>
+                ) : (
+                  <span className="break-all">{r.url}</span>
+                )}
+                <div className={cn("mt-0.5 text-sm", st.tone)}>
+                  {st.text}
+                  {r.lostAt ? <span className="text-xs"> · lost {new Date(r.lostAt).toLocaleDateString()}</span> : null}
+                </div>
+                <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
+                  <dt className="text-muted-foreground">HTTP</dt>
+                  <dd>{dash(r.statusCode)}</dd>
+                  <dt className="text-muted-foreground">Link</dt>
+                  <dd className="min-w-0 break-words">{r.state === "live" || r.state === "live-unverified" ? `${r.rel ?? "link"}${r.anchor ? ` · “${r.anchor}”` : ""}` : "—"}</dd>
+                  <dt className="text-muted-foreground">Target</dt>
+                  <dd className="min-w-0 break-all">{r.target ? r.target.replace(/^https?:\/\//, "") : "—"}</dd>
+                  <dt className="text-muted-foreground">Control test</dt>
+                  <dd className={cn(r.control === "soft-200" || r.control === "soft-redirect" ? "text-amber-700" : "text-muted-foreground")}>{r.control ? CONTROL_LABEL[r.control] : "not run"}</dd>
+                  <dt className="text-muted-foreground">Indexed</dt>
+                  <dd className={cn(r.indexed === "indexed" ? "text-emerald-700" : "text-muted-foreground")}>{r.indexed}</dd>
+                  <dt className="text-muted-foreground">First seen</dt>
+                  <dd>{r.firstSeenAt ? new Date(r.firstSeenAt).toLocaleDateString() : "—"}</dd>
+                  <dt className="text-muted-foreground">Last checked</dt>
+                  <dd>{r.lastCheckedAt ? new Date(r.lastCheckedAt).toLocaleDateString() : "—"}</dd>
+                  <dt className="text-muted-foreground">Network</dt>
+                  <dd>{r.networkSize > 1 ? `${r.networkSize} in one network` : "independent"}</dd>
+                </dl>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {report.rows.length > 0 && (
+        <div className="hidden overflow-x-auto md:block">
           <table className="w-full min-w-[64rem] text-left text-sm">
             <thead className="text-xs text-muted-foreground">
               <tr>
