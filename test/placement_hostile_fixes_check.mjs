@@ -101,9 +101,11 @@ ok("a page with İ (Turkish) before the link: found, right anchor, right offsets
     assert.ok(ms < 3000, `${name}: ${Math.round(ms)} ms`); // was minutes
   }
   // the rules still catch the agency name hidden in markup, behind a lot of text
-  for (const sneaky of ["< Shop<b></b>Positioner", "x < Shop<i></i> Positioner", "Shop<!-- c -->Positioner", "shop&shy;positioner"]) {
+  for (const sneaky of ["< Shop<b></b>Positioner", "x < Shop<i></i> Positioner", "Shop<!-- c -->Positioner", "shop&shy;positioner", "Shop<</b>Positioner", "Shop< x>Positioner", "Shop<1>Positioner", "Shop<> Positioner", "https://shop%E2%80%8Bpositioner.com", "shop%C2%ADpositioner", "Shop — Positioner", "Shop·Positioner", "Shop/Positioner", "Shoр Positioner", "ｓｈｏｐ positioner"]) {
     assert.equal(guardViolations({}, { prRelease: [{ id: "r1", projectId: "p", status: "draft", body: sneaky }] })[0]?.code, "agency-name", sneaky);
   }
+  assert.equal(guardViolations({}, { prRelease: [{ id: "r1", projectId: "p", status: "draft", body: "dis<>avow" }] })[0]?.code, "disavow");
+  for (const fine of ["shopping positions", "5 < 6 and 7 > 3", "a shop, then a positive"]) assert.equal(guardViolations({}, { prRelease: [{ id: "r1", projectId: "p", status: "draft", body: fine }] }).length, 0, fine);
   const hidden = rep("<", 1024 * 1024) + " Shop<b></b>Positioner";
   const { v, ms } = timed(() => guardViolations({}, { prRelease: [{ id: "r1", projectId: "p", status: "draft", body: hidden }] }));
   assert.ok(ms < 5000, `${Math.round(ms)} ms`);

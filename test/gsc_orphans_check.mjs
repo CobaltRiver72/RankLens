@@ -68,6 +68,22 @@ const call = async (method, query = "") => {
   ok("refused without the exact confirm, for a client's property, for one still being synced, or for one that isn't stored");
 }
 
+// No client list on the server (never pushed, or unreadable) makes every property look orphaned:
+// nothing is listed and nothing is deleted.
+{
+  const emptyApi = createGscApi({ store, ingest: { status: () => ({ running: false, sites: {} }) }, getClients: async () => [], sendJson, backupDir });
+  const listed = {};
+  await emptyApi.handle({ method: "GET" }, listed, new URL("http://x/api/gsc/orphans"));
+  assert.equal(listed.code, 200);
+  assert.deepEqual(listed.body.orphans, [], "nothing offered without a client list");
+  const del = {};
+  await emptyApi.handle({ method: "DELETE" }, del, new URL(`http://x/api/gsc/orphans?property=${encodeURIComponent(ORPHAN)}&confirm=${encodeURIComponent(ORPHAN)}`));
+  assert.equal(del.code, 409);
+  assert.equal(del.body.code, "no-client-list");
+  assert.ok(store.storedSites().includes(ORPHAN), "the history stays");
+  ok("an empty client list lists nothing and deletes nothing");
+}
+
 // A property can become used while the paced whole-store backup is being made.
 // The route must re-read registry and tracking state after the backup and refuse.
 {
@@ -76,7 +92,7 @@ const call = async (method, query = "") => {
   const raceApi = createGscApi({
     store,
     ingest: { status: () => ({ running: false, sites: {} }) },
-    getClients: async () => ++reads === 1 ? [] : [{ clientId: "late", projectId: "late", name: "Late Client", gscProperty: CONNECTED_DURING_BACKUP }],
+    getClients: async () => ++reads === 1 ? clients : [{ clientId: "late", projectId: "late", name: "Late Client", gscProperty: CONNECTED_DURING_BACKUP }],
     sendJson,
     backupDir,
   });
@@ -123,7 +139,7 @@ const call = async (method, query = "") => {
   assert.equal(trackResponse.code, 409);
   assert.equal(trackResponse.body.code, "property-busy");
   assert.ok(!store.trackedSites().includes(BUSY), "the competing request never starts a sync");
-  releaseClients([]);
+  releaseClients(clients);
   await deleting;
   assert.equal(deleteResponse.code, 409, "the final registry check notices the client");
   assert.ok(store.storedSites().includes(BUSY), "the property remains intact");

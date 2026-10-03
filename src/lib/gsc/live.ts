@@ -124,6 +124,8 @@ export interface LiveClient {
   gscProperty: string | null;
   tracked: boolean;
   stored: StoredCoverage | null;
+  /** How much of the history is stored (server/gscApi.mjs historyOf; lib/gsc/coverage.ts). */
+  history?: { complete: boolean; from: string; through: string | null } | null;
 }
 
 interface LiveStatus {

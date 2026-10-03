@@ -5,6 +5,7 @@
 
 import type { LinkPlanItem, PrRelease } from "../db.ts";
 import type { SyndicationRecord } from "../pr/syndicationRows.ts";
+import { covers, type UsableRange } from "../gsc/coverage.ts";
 import { monthLabel, prevMonth, reportPeriods, type GscPart, type PageRow, type QueryRow, type ReportInput, type ReportIssue, type ReportWork, type Totals, yearAgo, monthRange } from "./monthly.ts";
 
 export interface GscReaders {
@@ -34,14 +35,20 @@ export async function gatherReport(o: {
   gscNote?: string;
   tables: ReportTables;
   workNotes?: ReportInput["workNotes"];
+  /** The days the stored, synced history covers (lib/gsc/coverage.ts). Without it, no traffic numbers. */
+  range?: UsableRange;
 }): Promise<ReportInput> {
   const { client, month, today, tables } = o;
   const mine = <T extends { projectId: string }>(rows: readonly T[] | undefined) => (rows ?? []).filter((r) => r.projectId === client.id);
   let gsc: GscPart | null = null;
   let gscNote = o.gscNote;
-  if (o.readers) {
+  if (o.readers && o.range && !o.range.ok) {
+    gscNote = o.range.reason;
+  } else if (o.readers) {
     const p = reportPeriods(month, today);
-    if (!p.period) {
+    if (p.period && o.range?.ok && !covers(o.range, p.period.start, p.period.end)) {
+      gscNote = `The stored Search Console history doesn't fully cover ${monthLabel(month)} (stored ${o.range.from} to ${o.range.to}), so the report shows no traffic numbers rather than partial ones.`;
+    } else if (!p.period) {
       gscNote = `No settled Search Console days are available yet for ${monthLabel(month)} (Google reports with a delay of about 3 days).`;
     } else {
       const [nowRaw, prevRaw, yoyRaw] = await Promise.all([
@@ -55,7 +62,10 @@ export async function gatherReport(o: {
       if (!hasData(now)) {
         gscNote = `Search Console has no stored data for ${client.name} in ${month}${gscNote ? ` (${gscNote})` : ""}.`;
       } else {
-        const hasPrev = hasData(prev);
+        // A comparison only against a period the stored history wholly covers: a half-stored month would read as a rise.
+        const prevCovered = !o.range?.ok || covers(o.range, p.prevPeriod.start, p.prevPeriod.end);
+        const yoyCovered = !o.range?.ok || covers(o.range, p.yoyPeriod.start, p.yoyPeriod.end);
+        const hasPrev = hasData(prev) && prevCovered;
         const [pagesNow, queriesNow, pagesPrev, queriesPrev] = await Promise.all([
           o.readers.pages(p.period.start, p.period.end),
           o.readers.queries(p.period.start, p.period.end),
@@ -68,7 +78,7 @@ export async function gatherReport(o: {
           yoyPeriod: p.yoyPeriod,
           totals: now,
           prevTotals: hasPrev ? prev : null,
-          yoyTotals: hasData(yoy) ? yoy : null,
+          yoyTotals: hasData(yoy) && yoyCovered ? yoy : null,
           pagesNow,
           pagesPrev,
           queriesNow,

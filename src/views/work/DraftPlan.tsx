@@ -12,6 +12,8 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Loader2 } from "lucide-react";
 import { db } from "@/lib/db";
 import { clientSearchData } from "@/lib/gsc/clientSearchData";
+import { liveStatus } from "@/lib/gsc/live";
+import { usableRange } from "@/lib/gsc/coverage";
 import { addDays, isoDay } from "@/lib/placement/results";
 import { addWork, horizonMonths, monthLabel } from "@/lib/work/store";
 import { draftPlan, needsPage, type DraftItem, type PlanDraft, type QueryRow } from "@/lib/work/plan";
@@ -45,7 +47,9 @@ export function DraftPlan({ projectId, onClose }: { projectId: string; onClose: 
     setAdded(null);
     try {
       const today = isoDay(Date.now());
-      const end = addDays(today, -3);
+      // The last 28 days the stored, synced history covers (lib/gsc/coverage.ts).
+      const range = usableRange((await liveStatus(true)).byProject.get(projectId), today);
+      const end = range.ok ? range.to : addDays(today, -3);
       const start = addDays(end, -27);
       const prevEnd = addDays(start, -1);
       const prevStart = addDays(prevEnd, -27);
@@ -55,6 +59,8 @@ export function DraftPlan({ projectId, onClose }: { projectId: string; onClose: 
       let alerts: { kind: string; severity?: string; title: string; detail?: string }[] = [];
       let note: string | null = null;
       try {
+        if (!range.ok) throw new Error(range.reason);
+        if (prevStart < range.from) throw new Error("The stored Search Console history doesn't cover the 56 days compared yet.");
         const sc = clientSearchData(project);
         pagesNow = await sc.pages(start, end);
         pagesPrev = await sc.pages(prevStart, prevEnd);
@@ -67,7 +73,10 @@ export function DraftPlan({ projectId, onClose }: { projectId: string; onClose: 
         const a = await fetch(`/api/gsc/alerts?client=${encodeURIComponent(projectId)}`, { cache: "no-store" });
         if (a.ok) alerts = ((await a.json()) as { alerts?: typeof alerts }).alerts ?? [];
       } catch (e) {
-        note = e instanceof Error && e.message === "not-connected" ? "This client isn't connected to Search Console (connect it on Imports): only issues and the monthly report can be drafted." : e instanceof Error ? e.message : String(e);
+        note = `${e instanceof Error && e.message === "not-connected" ? "This client isn't connected to Search Console (connect it on Imports)." : e instanceof Error ? e.message : String(e)} Only issues, alerts and the monthly report can be drafted.`;
+        pagesNow = [];
+        pagesPrev = [];
+        queries = [];
       }
       const result = draftPlan({
         month,
@@ -90,15 +99,33 @@ export function DraftPlan({ projectId, onClose }: { projectId: string; onClose: 
     }
   }
 
+  const [adding, setAdding] = React.useState(false);
   async function addPicked() {
-    if (!plan) return;
-    const chosen = plan.drafts.filter((d) => picked.has(d.dedupeKey));
-    for (const d of chosen) {
-      await addWork({ projectId, kind: d.kind, title: d.title, subjectKind: d.subjectKind, subjectValue: d.subjectValue, priority: d.priority, plannedFor: d.plannedFor, notes: d.reason, evidence: d.evidence, dedupeKey: d.dedupeKey });
+    if (!plan || adding) return;
+    setAdding(true);
+    setError(null);
+    let done = 0;
+    try {
+      const chosen = plan.drafts.filter((d) => picked.has(d.dedupeKey));
+      for (const d of chosen) {
+        // Once per draft, even after a double click or from another tab.
+        const exists = await db.workItem.where("projectId").equals(projectId).filter((w) => w.dedupeKey === d.dedupeKey).count();
+        if (!exists) await addWork({ projectId, kind: d.kind, title: d.title, subjectKind: d.subjectKind, subjectValue: d.subjectValue, priority: d.priority, plannedFor: plan.month, notes: d.reason, evidence: d.evidence, dedupeKey: d.dedupeKey });
+        done++;
+      }
+      setAdded(done);
+      setPlan(null);
+    } catch (e) {
+      setError(`Added ${done} before an error: ${e instanceof Error ? e.message : String(e)}. Press Add again to finish; nothing is added twice.`);
+    } finally {
+      setAdding(false);
     }
-    setAdded(chosen.length);
-    setPlan(null);
   }
+  // A draft is for the month it was drafted for: changing the month asks for a new draft.
+  React.useEffect(() => {
+    setPlan(null);
+    setAdded(null);
+  }, [month]);
 
   const toggle = (d: DraftItem) =>
     setPicked((s) => {
@@ -154,7 +181,7 @@ export function DraftPlan({ projectId, onClose }: { projectId: string; onClose: 
                     <input type="checkbox" className="mt-1 h-4 w-4" checked={picked.has(d.dedupeKey)} onChange={() => toggle(d)} aria-label={`Add: ${d.title}`} />
                     <span className="min-w-0 flex-1 space-y-1">
                       <span className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium">{d.title}</span>
+                        <span className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">{d.title}</span>
                         <span className={cn("rounded px-1.5 py-0.5 text-[11px] font-medium", PRIORITY_TONE[d.priority])}>{d.priority}</span>
                         <span className="text-[11px] text-muted-foreground">{kindLabel(d.kind)}</span>
                       </span>
@@ -167,8 +194,8 @@ export function DraftPlan({ projectId, onClose }: { projectId: string; onClose: 
             </ul>
           )}
           <div className="flex flex-wrap items-center gap-2">
-            <Button onClick={() => void addPicked()} disabled={picked.size === 0}>
-              Add {picked.size} to {monthLabel(month)}
+            <Button onClick={() => void addPicked()} disabled={picked.size === 0 || adding}>
+              {adding ? "Adding…" : `Add ${picked.size} to ${monthLabel(plan.month)}`}
             </Button>
             <span className="text-xs text-muted-foreground">
               Read {plan.read.pages} pages, {plan.read.queries} keywords, {plan.read.openIssues} open issues, {plan.read.alerts} alerts.

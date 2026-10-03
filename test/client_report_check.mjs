@@ -94,7 +94,8 @@ const base = {
 {
   const r = buildReport(base);
   assert.equal(r.monthLabel, "September 2026");
-  assert.equal(r.search.vsPrevious.clicks, 20);
+  assert.equal(r.search.vsPrevious.clicks, 24, "per day: 1,200 in 30 days vs 1,000 in 31 (968 for 30 days)");
+  assert.ok(r.notes.some((n) => /per day/.test(n)), "says the comparison is per day");
   assert.equal(r.search.vsPrevious.position, -0.6, "position moved up 0.6 places");
   assert.equal(r.search.vsLastYear.clicks, 100);
   assert.deepEqual(r.search.wins.pages.map((p) => [pageKeyOf(p.page), p.gained]), [["/ceramic/", 100], ["/new/", 60]], "pages that gained 10+ clicks and 20%+; the steady one is left out");
@@ -103,7 +104,7 @@ const base = {
   assert.equal(r.search.topQueries[0].query, "ceramic coating test city");
   assert.equal(r.search.topQueries.find((q) => q.branded).query, "test detailer");
   assert.equal(r.search.partial, false);
-  assert.match(r.headline[0], /1,200 clicks and 24,000 impressions .* up 20% on August 2026/);
+  assert.match(r.headline[0], /1,200 clicks and 24,000 impressions .* clicks per day up 24% on August 2026/);
   assert.ok(r.headline.some((h) => /keyword reached page 1/.test(h)));
   assert.ok(r.headline.some((h) => /2 pieces of work finished/.test(h)));
   ok("traffic against last month and last year, pages that gained, keywords that reached page 1, what to watch");
@@ -195,6 +196,35 @@ function pageKeyOf(u) { return new URL(u).pathname; }
   assert.equal(reads, 0, "never sends a reversed or unsettled Search Console range");
   assert.match(buildReport(input).notes[0], /No settled Search Console days/);
   ok("current-month reports avoid invalid GSC ranges before the first settled day");
+}
+
+// Only inside the stored, synced history (lib/gsc/coverage.ts): a stopped client shows no numbers, a
+// half-stored previous month is no comparison, and disavow work never reaches a client.
+{
+  let reads = 0;
+  const readers = {
+    summary: async () => { reads++; return T(100, 1000, 5); },
+    pages: async () => { reads++; return []; },
+    queries: async () => { reads++; return []; },
+  };
+  const stopped = await gatherReport({ client: { id: "p1", name: "Test Detailer" }, month: "2026-09", today: "2026-10-10", readers, tables: {}, range: { ok: false, reason: "This client's Search Console isn't being synced, so its stored numbers aren't current." } });
+  assert.equal(stopped.gsc, null);
+  assert.equal(reads, 0, "nothing read for a client that isn't synced");
+  assert.match(buildReport(stopped).notes[0], /isn't being synced/);
+  const ended = await gatherReport({ client: { id: "p1", name: "Test Detailer" }, month: "2026-09", today: "2026-10-10", readers, tables: {}, range: { ok: true, from: "2025-06-01", to: "2026-09-20" } });
+  assert.equal(ended.gsc, null, "history ends inside the month: no partial month");
+  assert.match(buildReport(ended).notes[0], /doesn't fully cover September 2026/);
+  const halfPrev = await gatherReport({ client: { id: "p1", name: "Test Detailer" }, month: "2026-09", today: "2026-10-10", readers, tables: {}, range: { ok: true, from: "2026-08-15", to: "2026-10-07" } });
+  assert.ok(halfPrev.gsc, "the month itself is covered");
+  assert.equal(halfPrev.gsc.prevTotals, null, "August is half stored: no comparison");
+  assert.equal(halfPrev.gsc.yoyTotals, null, "last September isn't stored");
+
+  const withDisavow = buildReport({ ...base, work: [...base.work, { id: "wd", kind: "disavow", title: "Disavow spam domains", status: "done", area: "links", doneOn: "2026-09-10" }, { id: "wd2", kind: "copy", title: "Prepare disavow file", status: "planned", plannedFor: "2026-10" }] });
+  assert.doesNotMatch(JSON.stringify(withDisavow), /disavow/i, "disavow work is never in a client report");
+  assert.doesNotMatch(renderReportHtml(withDisavow), /disavow/i);
+  const w = buildReport(base).search.watch.pages;
+  assert.ok(w.length && w.every((p) => typeof p.onNextPlan === "boolean"), "each watched page says whether it is on next month's plan");
+  ok("report numbers only inside the stored history; no disavow work; watched pages say if they're planned");
 }
 
 console.log("client report checks passed");

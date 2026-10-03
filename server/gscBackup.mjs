@@ -27,11 +27,36 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
  * @param {{ targetMBps?: number, pagesPerStep?: number, timeoutMs?: number }} [o]
  * @returns {Promise<{ method: "backup"|"vacuum-into", bytes: number, ms: number, steps: number }>}
  */
-export function backupPaced(file, dest, { targetMBps = 5, pagesPerStep = 256, timeoutMs = 30 * 60_000 } = {}) {
+export function backupPaced(file, dest, o = {}) {
+  // One copy at a time, whoever asks (the daily copy, a client delete, an orphan delete): two or three
+  // paced copies at once would take most of the plan's shared 20 MB/s disk.
+  const mine = backupQueue.then(() => backupOne(file, dest, o));
+  backupQueue = mine.catch(() => {});
+  return mine;
+}
+let backupQueue = Promise.resolve();
+
+/** Room for a full copy of the store plus a margin, or an error saying so (nothing is started). */
+export async function assertRoomFor(file, dest, { margin = 64 * 1024 * 1024 } = {}) {
+  if (typeof fsp.statfs !== "function") return;
+  const need = (await fsp.stat(file)).size + margin;
+  const fsInfo = await fsp.statfs(path.dirname(dest)).catch(() => null);
+  if (!fsInfo) return;
+  const free = Number(fsInfo.bavail) * Number(fsInfo.bsize);
+  if (free < need) {
+    const mb = (n) => Math.round(n / 1024 / 1024);
+    throw Object.assign(new Error(`not enough free disk space for a copy of the store (${mb(free)} MB free, ${mb(need)} MB needed)`), { code: "no-space" });
+  }
+}
+
+async function backupOne(file, dest, { targetMBps = 5, pagesPerStep = 256, timeoutMs = 30 * 60_000 } = {}) {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  await assertRoomFor(file, dest);
   return new Promise((resolve, reject) => {
     const w = new Worker(new URL(import.meta.url), { workerData: { file, dest, targetMBps, pagesPerStep } });
     const timer = setTimeout(() => {
-      void w.terminate();
+      // terminate() skips the worker's own clean-up: remove its half-written copy here.
+      void w.terminate().finally(() => removeTmp(`${dest}.partial`));
       reject(new Error(`backup did not finish in ${Math.round(timeoutMs / 60_000)} min`));
     }, timeoutMs);
     w.once("message", (m) => {
@@ -128,19 +153,26 @@ if (!isMainThread && workerData?.dest && parentPort) {
  * window a delete already sat through — and never more than the newest 5.
  */
 export async function prunePurgeCopies(dir, { now = Date.now(), keepDays = 30, keepMax = 5, log = console } = {}) {
-  let names;
+  let all;
   try {
-    names = (await fsp.readdir(dir)).filter((n) => /^purge-.+\.sqlite$/.test(n));
+    all = await fsp.readdir(dir);
   } catch {
     return [];
   }
+  const names = all.filter((n) => /^purge-.+\.sqlite$/.test(n));
   const withTime = [];
   for (const n of names) {
     const st = await fsp.stat(path.join(dir, n)).catch(() => null);
-    if (st) withTime.push({ n, t: st.mtimeMs });
+    if (st) withTime.push({ n, t: st.mtimeMs, orphan: n.startsWith("purge-orphan-") });
   }
   withTime.sort((a, b) => b.t - a.t);
-  const drop = withTime.filter((f, i) => i >= keepMax || now - f.t > keepDays * 86_400_000).map((f) => f.n);
+  // Counted apart: a run of orphan removals never pushes out a client delete's copy inside its undo window.
+  const drop = [false, true].flatMap((orphan) => withTime.filter((f) => f.orphan === orphan).filter((f, i) => i >= keepMax || now - f.t > keepDays * 86_400_000).map((f) => f.n));
+  // A copy cut short by a restart leaves its temporary file behind: gone after a day.
+  for (const n of all.filter((x) => /\.partial(-journal|-wal|-shm)?$/.test(x))) {
+    const st = await fsp.stat(path.join(dir, n)).catch(() => null);
+    if (st && now - st.mtimeMs > 86_400_000) drop.push(n);
+  }
   for (const n of drop) {
     await fsp.unlink(path.join(dir, n)).catch(() => {});
     log.log(`[ranklens] removed old pre-delete copy ${n}`);

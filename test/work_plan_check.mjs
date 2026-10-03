@@ -53,7 +53,7 @@ const C = "https://c.example";
   assert.equal(orphan.priority, "low");
   assert.equal(orphan.kind, "blog");
   const ctr = r.drafts.find((x) => x.signal === "low-ctr");
-  assert.match(ctr.reason, /averages position 3\.1 but only 1\.2% click \(about 10% is typical there\)/);
+  assert.match(ctr.reason, /averages position 3\.1 but only 1\.2% click \(a rough rule of thumb is about 10% at that position\)/);
   assert.equal(ctr.kind, "title-meta");
   ok("striking-distance keywords grouped by their page (brand searches and tiny volumes left out), and good rankings that don't get clicked");
 }
@@ -145,6 +145,22 @@ const C = "https://c.example";
   assert.deepEqual(e.drafts.map((x) => x.signal), ["recurring"], "with no data, only the recurring report");
   assert.deepEqual(e.read, { pages: 0, queries: 0, openIssues: 0, alerts: 0 });
   ok("a cap that keeps the most important, a link-budget note, and an honest empty draft");
+}
+
+// Draft keys: plain for short ASCII text, tagged when a slug would lose what tells two apart.
+{
+  const longA = `https://c.example/${"a".repeat(70)}/one/`;
+  const longB = `https://c.example/${"a".repeat(70)}/two/`;
+  const d = draftPlan({
+    month: "2026-11", today: "2026-10-02", periodLabel: "x",
+    pagesNow: [{ page: longA, clicks: 10, impressions: 500, position: 5 }, { page: longB, clicks: 10, impressions: 500, position: 5 }],
+    pagesPrev: [{ page: longA, clicks: 80, impressions: 600, position: 4 }, { page: longB, clicks: 80, impressions: 600, position: 4 }],
+    queriesNow: [], issues: [], work: [], alerts: [],
+  });
+  const keys = d.drafts.filter((x) => x.kind !== "report").map((x) => x.dedupeKey);
+  assert.equal(new Set(keys).size, keys.length, "two long URLs sharing their first 60 characters get two keys");
+  assert.ok(keys.filter((k) => k.includes(":decline:")).length === 2, keys.join(" "));
+  ok("draft keys never collide for long URLs");
 }
 
 console.log("work plan checks passed");

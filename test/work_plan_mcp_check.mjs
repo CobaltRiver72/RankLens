@@ -125,6 +125,11 @@ const ago = (n) => iso(Date.now() - n * DAY);
 // Search Console days, relative to today: 70 days, the last 28 settled ones against the 28 before.
 async function seedGsc() {
   const { openGscStore, toDay } = await import("../server/gscStore.mjs");
+  const { earliestAvailableDay, FINAL_AFTER_DAYS } = await import("../server/gscIngest.mjs");
+  // The whole 16-month history marked fetched (days outside the test's window hold nothing), as a finished
+  // download leaves it: numbers are read only from a complete, synced history (lib/gsc/coverage.ts).
+  const HISTORY_FROM = earliestAvailableDay();
+  const HISTORY_TO = Math.floor(Date.now() / 86_400_000) - FINAL_AFTER_DAYS - 1;
   fs.mkdirSync(path.join(stateDir, "gsc"), { recursive: true });
   const o = await openGscStore(path.join(stateDir, "gsc", "gsc.sqlite"));
   assert.ok(o.ok, o.reason);
@@ -150,17 +155,19 @@ async function seedGsc() {
     rows.query.push({ day: d, keys: ["plan test detailer"], clicks: 25, impressions: 120, position: 1 });
     rows.queryPage.push({ day: d, keys: ["plan test detailer", home], clicks: 25, impressions: 120, position: 1 });
   }
-  store.replaceDays("sc-domain:plan-test.invalid", from, to, rows, () => true);
+  store.replaceDays("sc-domain:plan-test.invalid", Math.min(from, HISTORY_FROM), Math.max(to, HISTORY_TO), rows, () => true);
   store.setTracked("sc-domain:plan-test.invalid", true);
   for (const p of EXTRA.filter((x) => x.gscProperty)) {
     const oldHost = "plan-test.invalid";
     const newHost = new URL(p.client).hostname;
     const withHost = (entry) => ({ ...entry, keys: entry.keys.map((key) => typeof key === "string" ? key.replace(oldHost, newHost) : key) });
-    store.replaceDays(p.gscProperty, from, to, {
+    store.replaceDays(p.gscProperty, Math.min(from, HISTORY_FROM), Math.max(to, HISTORY_TO), {
       ...rows,
       page: rows.page.map(withHost),
       queryPage: rows.queryPage.map(withHost),
     }, () => true);
+    // Connected clients are synced in the background (gscAutoSync): tracked, as live.
+    store.setTracked(p.gscProperty, true);
   }
   store.close();
 }
@@ -240,7 +247,7 @@ async function main() {
   assert.equal(r.windows[0].ready, true);
   assert.ok(r.windows[0].before.clicks > 0);
   assert.ok(["flat", "improved", "declined", "mixed", "too-little-data"].includes(r.verdict));
-  assert.ok(r.windows[0].siteChange, "the whole site's move is beside it");
+  assert.ok(r.windows[0].restOfSiteChange, "the rest of the site's move is beside it");
   assert.equal(res.byKind.find((k) => k.kind === "title-meta").tooFewToSay, true);
   log(`  ok: work_results — ${r.verdict}: ${r.note}`);
 

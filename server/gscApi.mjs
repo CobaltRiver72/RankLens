@@ -107,6 +107,19 @@ export function createGscApi({ store, reader, writer, selfTest, unavailableReaso
     );
   }
 
+  /**
+   * Whether a property's stored history can be read as complete: every day
+   * Google still has, up to the last final day, is stored. `from` is the first
+   * day that guarantee covers; `through` the last day stored at all. Callers
+   * (src/lib/gsc/coverage.ts) only compare windows inside [from, through].
+   */
+  function historyOf(site) {
+    const today = Math.floor(Date.now() / 86_400_000);
+    const from = earliestAvailableDay();
+    const complete = store.daysToFetch(site, from, today - FINAL_AFTER_DAYS - 1).length === 0;
+    return { complete, from: fromDay(from), through: store.coverage(site).fetchedThrough };
+  }
+
   function describe(c) {
     return {
       clientId: c.clientId,
@@ -117,6 +130,7 @@ export function createGscApi({ store, reader, writer, selfTest, unavailableReaso
       rules: c.rules ?? null,
       stored: c.gscProperty && store ? store.coverage(c.gscProperty) : null,
       tracked: !!(c.gscProperty && store && store.trackedSites().includes(c.gscProperty)),
+      history: c.gscProperty && store ? historyOf(c.gscProperty) : null,
     };
   }
 
@@ -157,6 +171,9 @@ export function createGscApi({ store, reader, writer, selfTest, unavailableReaso
         if (!store) return sendJson(res, 503, { ok: false, code: "unavailable", message: unavailableReason ?? "The Search Console store isn't available." }), true;
         if (req.method === "GET") {
           const clients = await getClients();
+          // No client list on the server (never pushed, missing or unreadable) would make every stored
+          // property look orphaned: list nothing rather than offer to delete a real client's history.
+          if (!clients.length) return sendJson(res, 200, { ok: true, orphans: [], note: "The server has no client list yet, so nothing is offered for removal." }), true;
           const used = new Set(clients.map((c) => c.gscProperty).filter(Boolean));
           const tracked = new Set(store.trackedSites());
           const orphans = store.storedSites().filter((u) => !used.has(u)).map((u) => ({ property: u, tracked: tracked.has(u), stored: store.coverage(u) }));
@@ -171,6 +188,7 @@ export function createGscApi({ store, reader, writer, selfTest, unavailableReaso
           propertyLocks.add(property);
           try {
             const currentClients = await getClients();
+            if (!currentClients.length) return sendJson(res, 409, { ok: false, code: "no-client-list", message: "The server has no client list yet, so it can't tell which history no client uses. Nothing was deleted." }), true;
             const currentUsed = new Set(currentClients.map((c) => c.gscProperty).filter(Boolean));
             const currentTracked = new Set(store.trackedSites());
             if (!store.storedSites().includes(property)) return sendJson(res, 404, { ok: false, code: "not-stored", message: `Nothing is stored for ${property}.` }), true;

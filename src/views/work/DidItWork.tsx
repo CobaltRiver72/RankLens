@@ -10,11 +10,13 @@
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Loader2 } from "lucide-react";
-import { db, type WorkItem } from "@/lib/db";
+import { db, type Annotation, type GoogleUpdate, type WorkItem } from "@/lib/db";
 import { allGoogleUpdates } from "@/lib/placement/googleUpdates";
 import { addDays, isoDay, type DayPoint } from "@/lib/placement/results";
 import { pageKey } from "@/lib/rank/trackedPositions";
 import { measurable, overlapsAround, seriesRange, workResult, VERDICT_TEXT, type WorkResult } from "@/lib/work/results";
+import { liveStatus } from "@/lib/gsc/live";
+import { usableRange } from "@/lib/gsc/coverage";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { WindowsTable, pageVariants, series } from "@/views/linkplan/LinkResults";
@@ -24,6 +26,28 @@ const TONE: Record<string, string> = {
   declined: "bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-200",
   mixed: "bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200",
 };
+
+/** One finished item's reading from the Search Console store (shared with the app's client report). */
+export async function readWorkResult(
+  item: WorkItem,
+  o: { range: { ok: true; from: string; to: string }; today: string; annotations: Annotation[]; workItems: WorkItem[]; updateRows: GoogleUpdate[] },
+): Promise<WorkResult> {
+  const { start, end } = seriesRange(item.doneOn ?? "");
+  const stop = end < o.today ? end : o.today;
+  const site: DayPoint[] = await series(item.projectId, start, stop, {});
+  let rows: DayPoint[] = site;
+  if (item.subjectKind === "page") {
+    rows = [];
+    for (const v of pageVariants(item.subjectValue ?? "")) {
+      rows = await series(item.projectId, start, stop, { page: v });
+      if (rows.length) break;
+    }
+  } else if (item.subjectKind === "keyword") {
+    rows = await series(item.projectId, start, stop, { query: item.subjectValue ?? "" });
+  }
+  const overlaps = overlapsAround({ item, start, end: stop, googleUpdates: allGoogleUpdates(o.updateRows), annotations: o.annotations, workItems: o.workItems, pageKey, today: o.today });
+  return workResult(item, { series: rows, siteSeries: site, today: o.today, overlaps, range: o.range });
+}
 
 export function DidItWork({ item }: { item: WorkItem }) {
   const m = measurable(item);
@@ -48,21 +72,13 @@ export function DidItWork({ item }: { item: WorkItem }) {
     setError(null);
     try {
       const today = isoDay(Date.now());
-      const { start, end } = seriesRange(item.doneOn);
-      const stop = end < today ? end : today;
-      const site: DayPoint[] = await series(item.projectId, start, stop, {});
-      let rows: DayPoint[] = site;
-      if (item.subjectKind === "page") {
-        rows = [];
-        for (const v of pageVariants(item.subjectValue ?? "")) {
-          rows = await series(item.projectId, start, stop, { page: v });
-          if (rows.length) break;
-        }
-      } else if (item.subjectKind === "keyword") {
-        rows = await series(item.projectId, start, stop, { query: item.subjectValue ?? "" });
+      // Numbers only inside the stored, synced, settled history (lib/gsc/coverage.ts).
+      const range = usableRange((await liveStatus(true)).byProject.get(item.projectId), today);
+      if (!range.ok) {
+        setError(range.reason);
+        return;
       }
-      const overlaps = overlapsAround({ item, start, end: stop, googleUpdates: allGoogleUpdates(updateRows), annotations, workItems, pageKey, today });
-      setResult(workResult(item, { series: rows, siteSeries: site, today, overlaps }));
+      setResult(await readWorkResult(item, { range, today, annotations, workItems, updateRows }));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -96,7 +112,7 @@ export function DidItWork({ item }: { item: WorkItem }) {
       {result.windows.length > 0 && <WindowsTable windows={result.windows} />}
       {vs && vs.site !== null && (
         <p className="text-xs">
-          Whole site in the same {result.basis} days: <span className="tabular-nums">{vs.site > 0 ? "+" : ""}{vs.site}%</span> clicks. This {result.subject === "site" ? "site" : result.subject}: <span className="tabular-nums">{vs.own !== null && vs.own > 0 ? "+" : ""}{vs.own}%</span>, judged against the site: <span className="tabular-nums">{vs.adjusted !== null && vs.adjusted > 0 ? "+" : ""}{vs.adjusted}%</span>.
+          The rest of the site in the same {result.basis} days: <span className="tabular-nums">{vs.site > 0 ? "+" : ""}{vs.site}%</span> clicks. This {result.subject === "site" ? "site" : result.subject}: <span className="tabular-nums">{vs.own !== null && vs.own > 0 ? "+" : ""}{vs.own}%</span>, judged against the site: <span className="tabular-nums">{vs.adjusted !== null && vs.adjusted > 0 ? "+" : ""}{vs.adjusted}%</span>.
         </p>
       )}
       {o && (

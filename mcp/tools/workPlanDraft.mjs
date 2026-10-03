@@ -10,6 +10,7 @@ import { draftPlan, needsPage } from "../../src/lib/work/plan.ts";
 import { nextMonthOf } from "../../src/lib/report/monthly.ts";
 import { gsc, gscClientForProject, makeEnricher, excluderFor, excludedQueriesFor } from "../gscSource.mjs";
 import { readTables } from "../vaultWrite.mjs";
+import { usableRange } from "../../src/lib/gsc/coverage.ts";
 import { PROJECT, guarded, json, projectRef, resolveProject } from "../toolkit.mjs";
 
 const MONTH = z.string().regex(/^\d{4}-\d{2}$/, "yyyy-mm");
@@ -36,16 +37,19 @@ export function registerWorkPlanDraftTools(server) {
       const work = (tables.workItem || []).filter((w) => w.projectId === p.id);
       const issues = (tables.issue || []).filter((i) => i.projectId === p.id);
 
-      // The last 28 settled days against the 28 before them (Search Console lags about 3 days).
-      const end = addDays(today, -3);
+      // The last 28 days the stored, synced history covers against the 28 before them
+      // (lib/gsc/coverage.ts): a stopped or half-downloaded client gives no Search Console proposals.
+      const range = usableRange(client, today);
+      const end = range.ok ? range.to : addDays(today, -3);
       const start = addDays(end, -27);
       const prevEnd = addDays(start, -1);
       const prevStart = addDays(prevEnd, -27);
+      const usable = range.ok && prevStart >= range.from;
       let pagesNow = [];
       let pagesPrev = [];
       let queriesNow = [];
       let alerts = [];
-      if (client) {
+      if (client && usable) {
         const ex = excluderFor(client);
         const keep = (r) => !(ex && ex(r.page));
         pagesNow = ((await gsc.pages(client, start, end, { limit: 500 })).rows || []).filter(keep);
@@ -90,7 +94,7 @@ export function registerWorkPlanDraftTools(server) {
       return json({
         project: projectRef(p),
         month: planMonth,
-        searchConsole: client ? { connected: true, period: { start, end }, previous: { start: prevStart, end: prevEnd } } : { connected: false, note: "This client isn't connected to Search Console (the user connects it on Imports): only issues, alerts and the monthly report can be drafted." },
+        searchConsole: client && usable ? { connected: true, period: { start, end }, previous: { start: prevStart, end: prevEnd } } : { connected: !!client, note: `${range.ok ? "The stored history doesn't cover the 56 days compared." : range.reason} Only issues, alerts and the monthly report can be drafted.` },
         drafts: plan.drafts.map((d) => ({
           ...d,
           create: {

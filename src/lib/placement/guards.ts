@@ -19,7 +19,8 @@ import type { AuthorProfile, PlacementKit, PrRelease } from "./types.ts";
 import { PR_LOCKED_FIELDS, PR_LOCKED_STATUSES } from "./types.ts";
 
 /** "shoppositioner", "Shop Positioner", "shop-positioner", "shoppositioner.com", "SHOP.POSITIONER". */
-export const AGENCY_RE = /shop[\s._-]*positioner/i;
+// Any run of up to 3 non-letters between the words: spaces, dots, dashes, em dashes, middle dots, slashes.
+export const AGENCY_RE = /shop[^\p{L}\p{N}]{0,3}positioner/iu;
 export const DISAVOW_RE = /disavow/i;
 
 export interface GuardViolation {
@@ -86,9 +87,10 @@ const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', a
  * that has no '>' after it, so a few hundred kilobytes of '<' held the server
  * for minutes (this runs on every vault write).
  */
-export function dropTags(t: string): string {
+export function dropTags(t: string, anyTag = false): string {
   const out: string[] = [];
   const opensTag = (at: number) => {
+    if (anyTag) return true;
     const c = t.charCodeAt(at + 1);
     return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 47 || c === 33 || c === 63;
   };
@@ -116,16 +118,31 @@ export function dropTags(t: string): string {
  * ("shop%70ositioner.com"), invisible characters (soft hyphen, zero-width,
  * BOM, word joiner) removed. Decoded twice, for double-encoding.
  */
-export function readable(text: string): string {
+export function readable(text: string, anyTag = false): string {
   let t = text;
   for (let pass = 0; pass < 2; pass++) {
-    t = dropTags(t)
+    t = dropTags(t, anyTag)
       .replace(/&#x([0-9a-f]{1,6});?/gi, (_, h) => safeChar(parseInt(h, 16)))
       .replace(/&#(\d{1,7});?/g, (_, d) => safeChar(parseInt(d, 10)))
       .replace(/&([a-z]+);?/gi, (m, n) => NAMED[n.toLowerCase()] ?? m)
-      .replace(/%([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+      // A run of escapes is UTF-8, as a browser reads a link ("%E2%80%8B" is one zero-width space).
+      .replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+        try {
+          return decodeURIComponent(run);
+        } catch {
+          return run.replace(/%([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+        }
+      });
   }
-  return t.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "");
+  return foldLookalikes(t.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, ""));
+}
+
+/** Cyrillic and Greek letters that look like the Latin ones in the banned words, read as those. */
+const LOOKALIKE: Record<string, string> = { "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "ѕ": "s", "і": "i", "һ": "h", "ν": "v", "ο": "o", "ρ": "p", "ι": "i", "α": "a", "ѡ": "w", "ԝ": "w", "А": "A", "Е": "E", "О": "O", "Р": "P", "С": "C", "Ѕ": "S", "І": "I", "Н": "H", "Ο": "O", "Ρ": "P", "Ι": "I", "Α": "A" };
+const LOOKALIKE_RE = new RegExp(`[${Object.keys(LOOKALIKE).join("")}]`, "g");
+function foldLookalikes(t: string): string {
+  // NFKC turns full-width and other compatibility forms ("ｓｈｏｐ") into plain letters.
+  return t.normalize("NFKC").replace(LOOKALIKE_RE, (c) => LOOKALIKE[c] ?? c);
 }
 function safeChar(cp: number): string {
   return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
@@ -134,9 +151,12 @@ function safeChar(cp: number): string {
 function textRules(table: GuardViolation["table"], id: string, texts: [string, string][]): GuardViolation[] {
   const out: GuardViolation[] = [];
   // Raw and as read: either one containing the word is enough.
+  // Read two ways: as a browser shows it (a '<' opens a tag only before a letter) and with every
+  // '<…>' dropped, so "Shop<1>Positioner" or "dis<>avow" can't slip between the two readings.
   texts = texts.flatMap(([f, t]) => {
-    const r = readable(t);
-    return r === t ? [[f, t] as [string, string]] : [[f, t] as [string, string], [f, r] as [string, string]];
+    const out: [string, string][] = [[f, t]];
+    for (const r of new Set(t.includes("<") ? [readable(t), readable(t, true)] : [readable(t)])) if (r !== t) out.push([f, r]);
+    return out;
   });
   const agency = texts.find(([, t]) => AGENCY_RE.test(t));
   if (agency) out.push({ table, id, code: "agency-name", field: agency[0], message: `The agency's name can never appear in a placement (found in ${agency[0]}). Remove it.` });

@@ -41,7 +41,7 @@ export const MIN_CLICKS_FOR_VERDICT = 30;
 export const FLAT_BELOW_PCT = 10;
 export const POSITION_MOVE = 1;
 
-export type WorkVerdict = "improved" | "declined" | "flat" | "mixed" | "too-little-data" | "too-soon" | "not-measurable" | "no-history";
+export type WorkVerdict = "improved" | "declined" | "flat" | "mixed" | "too-little-data" | "too-soon" | "incomplete-data" | "not-measurable" | "no-history";
 
 export const VERDICT_TEXT: Record<WorkVerdict, string> = {
   improved: "Up after the work",
@@ -50,6 +50,7 @@ export const VERDICT_TEXT: Record<WorkVerdict, string> = {
   mixed: "Mixed: clicks and position disagree",
   "too-little-data": "Too few clicks to tell",
   "too-soon": "Too soon: the first 28 days aren't settled yet",
+  "incomplete-data": "Search Console data doesn't fully cover this window (not synced, stopped or still downloading)",
   "not-measurable": "Not measurable from Search Console",
   "no-history": "No Search Console history for this",
 };
@@ -77,7 +78,10 @@ export interface SideBySide {
 
 export function againstSite(own: WindowResult, site: WindowResult | null): SideBySide {
   const o = own.change?.clicks ?? null;
-  const s = site?.ready ? (site.change?.clicks ?? null) : null;
+  // A site that lost every click (-100%) can't be divided by: nothing to judge against.
+  const sRaw = site?.ready ? (site.change?.clicks ?? null) : null;
+  const s = sRaw !== null && sRaw <= -100 ? null : sRaw;
+  if (sRaw !== null && sRaw <= -100) return { own: o, site: sRaw, adjusted: null, positionAdjusted: null };
   const op = own.change?.position ?? null;
   const sp = site?.ready ? (site.change?.position ?? null) : null;
   const positionAdjusted = op === null ? null : sp === null ? op : Math.round((op - sp) * 10) / 10;
@@ -169,27 +173,55 @@ const hasOverlap = (o: WorkOverlaps | null) => !!o && (o.googleUpdates.length > 
  * @param series      the subject's daily series (the page's, the keyword's, or the site's)
  * @param siteSeries  the whole site's daily series, to judge a page or keyword against (optional)
  */
+/**
+ * The rest of the site: the site's day minus the subject's own, so a page that
+ * is most of a small site isn't judged against itself. Position stays the
+ * site's (it can't be subtracted).
+ */
+export function restOfSite(site: readonly DayPoint[], own: readonly DayPoint[]): DayPoint[] {
+  const mine = new Map(own.map((d) => [d.date, d]));
+  return site.map((d) => {
+    const m = mine.get(d.date);
+    return m ? { date: d.date, clicks: Math.max(0, d.clicks - m.clicks), impressions: Math.max(0, d.impressions - m.impressions), position: d.position } : d;
+  });
+}
+
 export function workResult(
   item: WorkLike,
-  o: { series: readonly DayPoint[]; siteSeries?: readonly DayPoint[]; today: string; overlaps?: WorkOverlaps | null },
+  o: {
+    series: readonly DayPoint[];
+    siteSeries?: readonly DayPoint[];
+    today: string;
+    overlaps?: WorkOverlaps | null;
+    /** The days the stored history covers (lib/gsc/coverage.ts usableRange). A window outside it is never read. */
+    range?: { from: string; to: string } | null;
+  },
 ): WorkResult {
   const m = measurable(item);
   const base = { itemId: item.id, kind: item.kind, title: item.title, doneOn: item.doneOn ?? null };
   if (!m.ok) return { ...base, subject: null, verdict: m.verdict, basis: null, windows: [], siteWindows: [], versusSite: [], overlaps: null, label: "no-result", note: m.why };
   const doneOn = item.doneOn as string;
-  if (!o.series.length) return { ...base, subject: m.subject, verdict: "no-history", basis: null, windows: [], siteWindows: [], versusSite: [], overlaps: o.overlaps ?? null, label: "no-result", note: VERDICT_TEXT["no-history"] };
-  const windows = RESULT_WINDOWS.map((d) => windowResult(o.series, doneOn, d, o.today));
-  const siteWindows = m.subject === "site" || !o.siteSeries?.length ? [] : RESULT_WINDOWS.map((d) => windowResult(o.siteSeries as readonly DayPoint[], doneOn, d, o.today));
+  // No rows at all: for a page or keyword inside a history known to be complete, that is zero clicks
+  // (it fell out of Google); without that knowledge, or for the whole site, there is simply no history.
+  if (!o.series.length && (!o.range || (m.subject !== "page" && m.subject !== "keyword"))) return { ...base, subject: m.subject, verdict: "no-history", basis: null, windows: [], siteWindows: [], versusSite: [], overlaps: o.overlaps ?? null, label: "no-result", note: VERDICT_TEXT["no-history"] };
+  // A window counts only when its every day is inside the stored, settled history.
+  const inRange = (w: WindowResult) => !o.range || (w.before.start >= o.range.from && addDays(doneOn, w.days) <= o.range.to);
+  const readable = (w: WindowResult): WindowResult => (w.ready && !inRange(w) ? { ...w, ready: false, after: null, change: null } : w);
+  const windows = RESULT_WINDOWS.map((d) => readable(windowResult(o.series, doneOn, d, o.today)));
+  const rest = m.subject === "site" || !o.siteSeries?.length ? null : restOfSite(o.siteSeries, o.series);
+  const siteWindows = rest ? RESULT_WINDOWS.map((d) => readable(windowResult(rest, doneOn, d, o.today))) : [];
   const versusSite = windows.map((w, i) => againstSite(w, siteWindows[i] ?? null));
-  // The verdict rests on the first settled window, preferring the shortest: it is the least muddied by what comes later.
+  // The verdict rests on the first readable window, preferring the shortest: it is the least muddied by what comes later.
   const at = windows.findIndex((w) => w.ready);
-  const verdict = at === -1 ? "too-soon" : verdictOf(windows[at], versusSite[at]);
+  // Not readable: too soon if the 28-day window simply isn't settled; otherwise the data doesn't cover it.
+  const firstSettled = windowResult(o.series, doneOn, RESULT_WINDOWS[0], o.today).ready;
+  const verdict: WorkVerdict = at === -1 ? (firstSettled ? "incomplete-data" : "too-soon") : verdictOf(windows[at], versusSite[at]);
   const overlaps = o.overlaps ?? null;
-  const label = verdict === "too-soon" || verdict === "no-history" ? "no-result" : hasOverlap(overlaps) ? "indicative-not-proof" : "no-overlap-found";
+  const label = verdict === "too-soon" || verdict === "no-history" || verdict === "incomplete-data" ? "no-result" : hasOverlap(overlaps) ? "indicative-not-proof" : "no-overlap-found";
   const note =
-    verdict === "too-soon"
+    verdict === "too-soon" || verdict === "incomplete-data"
       ? VERDICT_TEXT[verdict]
-      : `${VERDICT_TEXT[verdict]} (${RESULT_WINDOWS[at]} days${versusSite[at].site !== null ? `; the whole site moved ${versusSite[at].site! > 0 ? "+" : ""}${versusSite[at].site}% in the same days` : ""}). ${label === "indicative-not-proof" ? "Indicative, not proof: other changes happened in the window (listed)." : "No other recorded change in the window — still a correlation, not proof."}`;
+      : `${VERDICT_TEXT[verdict]} (${RESULT_WINDOWS[at]} days${versusSite[at].site !== null ? `; the rest of the site moved ${versusSite[at].site! > 0 ? "+" : ""}${versusSite[at].site}% in the same days` : ""}). ${label === "indicative-not-proof" ? "Indicative, not proof: other changes happened in the window (listed)." : "No other recorded change in the window — still a correlation, not proof."}`;
   return { ...base, subject: m.subject, verdict, basis: at === -1 ? null : RESULT_WINDOWS[at], windows, siteWindows, versusSite, overlaps, label, note };
 }
 
@@ -224,6 +256,7 @@ export function byKind(results: readonly WorkResult[]): KindSummary[] {
   const out: KindSummary[] = [];
   for (const [kind, rs] of map) {
     const read = rs.filter((r) => r.verdict === "improved" || r.verdict === "declined" || r.verdict === "flat" || r.verdict === "mixed");
+    // (too soon, too few clicks, incomplete data and no history are "unreadable")
     const adj = read.map((r) => r.versusSite[r.windows.findIndex((w) => w.days === r.basis)]?.adjusted).filter((v): v is number => typeof v === "number").sort((a, b) => a - b);
     const med = adj.length ? (adj.length % 2 ? adj[(adj.length - 1) / 2] : Math.round(((adj[adj.length / 2 - 1] + adj[adj.length / 2]) / 2) * 10) / 10) : null;
     out.push({

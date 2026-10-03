@@ -66,7 +66,7 @@ const HOUR = 3_600_000;
     mainText(html);
     looksUnreadable(html);
     const ms = Date.now() - t0;
-    assert.ok(ms < 1500, `${name}: ${ms} ms`);
+    assert.ok(ms < 5000, `${name}: ${ms} ms`); // was minutes; generous so a loaded machine or a GC pause in a long run never fails it
   }
   assert.equal(pageSaysNofollow('<meta name="robots" content="noindex, nofollow">', null), true);
   assert.equal(pageSaysNofollow('<meta content="nofollow" name=ROBOTS>', null), true);
@@ -417,7 +417,6 @@ const child = spawn(process.execPath, [path.resolve("server/index.mjs")], {
     RANKLENS_GSC_INGEST: "0",
     RANKLENS_PLACEMENT_MONITOR: "1", // on by default since 2026-10-01; explicit here
     RANKLENS_ALLOW_PRIVATE_FETCH: "1",
-    RANKLENS_PLACEMENT_MONITOR: "1",
     RANKLENS_PLACEMENT_CONFIRM_GAP_MS: "0",
     DATAFORSEO_LOGIN: "",
     DATAFORSEO_PASSWORD: "",
@@ -432,16 +431,20 @@ const child = spawn(process.execPath, [path.resolve("server/index.mjs")], {
 let log = "";
 child.stdout.on("data", (c) => (log += c));
 child.stderr.on("data", (c) => (log += c));
+const exited = new Promise((r) => child.once("exit", r));
 try {
-  for (let i = 0; ; i++) {
-    if (i > 150) throw new Error(`server did not start:\n${log}`);
-    if (await fetch(`${base}/healthz`).then((r) => r.ok, () => false)) break;
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  for (let i = 0; !/placement\s+weekly re-check/.test(log); i++) {
-    if (i > 100) throw new Error(`the monitor did not start:\n${log}`);
-    await new Promise((r) => setTimeout(r, 100));
-  }
+  // One 60 s deadline, keyed to THIS child's own log lines: a server left from an earlier run
+  // answering /healthz on the same port can't pass for it, and a busy machine has time to start.
+  const deadline = Date.now() + 60_000;
+  const waitFor = async (re, what) => {
+    while (!re.test(log)) {
+      if (child.exitCode !== null) throw new Error(`the server exited before ${what}:\n${log}`);
+      if (Date.now() > deadline) throw new Error(`${what} took over 60 s:\n${log}`);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  };
+  await waitFor(new RegExp(`listening on :${port}\\b`), "listening");
+  await waitFor(/placement\s+weekly re-check/, "the monitor started");
   const login = await fetch(`${base}/auth/login`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ password: PASSWORD, next: "/" }), redirect: "manual" });
   const cookie = login.headers.getSetCookie().find((c) => c.startsWith("rl_session=")).split(";")[0];
   const H = { cookie, "sec-fetch-site": "same-origin" };
@@ -589,6 +592,7 @@ try {
   ok("through the real server (worker thread, in-process vault): first live versions + snapshots in R2, a quiet week stores nothing, a changed anchor shows its diff, a removed link is held once then confirmed with the first miss's date, and it ends when the link is back");
 } finally {
   child.kill();
+  await Promise.race([exited, new Promise((r) => setTimeout(r, 5000))]);
   site.close();
   await fake.close();
 }

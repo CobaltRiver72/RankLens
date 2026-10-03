@@ -252,8 +252,8 @@ function createStore(db, file, DatabaseSync) {
   /** What is stored for a property: first/last day with any data, and how many days are held. */
   function coverage(siteUrl) {
     const site = siteId(siteUrl);
-    if (site === null) return { firstDay: null, lastDay: null, daysFetched: 0, daysWithData: 0, lastFetchAt: null };
-    const f = prep("SELECT COUNT(*) n, MAX(at) at FROM fetched WHERE site = ?").get(site);
+    if (site === null) return { firstDay: null, lastDay: null, daysFetched: 0, daysWithData: 0, lastFetchAt: null, fetchedThrough: null };
+    const f = prep("SELECT COUNT(*) n, MAX(at) at, MAX(day) hi FROM fetched WHERE site = ?").get(site);
     const d = prep("SELECT MIN(day) lo, MAX(day) hi, COUNT(*) n FROM d_total WHERE site = ? AND impr > 0").get(site);
     return {
       firstDay: d.lo === null ? null : fromDay(d.lo),
@@ -261,6 +261,8 @@ function createStore(db, file, DatabaseSync) {
       daysFetched: f.n,
       daysWithData: d.n,
       lastFetchAt: f.at ?? null,
+      /** The last day fetched at all (with or without impressions): stored data ends here. */
+      fetchedThrough: f.hi === null || f.hi === undefined ? null : fromDay(f.hi),
     };
   }
 

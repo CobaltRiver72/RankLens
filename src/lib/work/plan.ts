@@ -155,7 +155,19 @@ function pathOf(u: string): string {
     return u;
   }
 }
-const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
+const plainSlug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+/** FNV-1a, 32-bit, base 36: a short tag for what a slug would lose. */
+const tag = (s: string) => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
+};
+// Plain for short ASCII text (the keys already drafted keep matching); with a tag when the slug would
+// cut the text short or drop its letters, so two long URLs or two non-Latin keywords never share a key.
+const slug = (s: string) => {
+  const p = plainSlug(s);
+  return s.length > 60 || p === "" || /[^\x00-\x7f]/.test(s) ? `${p.slice(0, 48)}-${tag(s)}` : p;
+};
 
 const OPEN_WORK = new Set(["planned", "doing"]);
 
@@ -175,11 +187,13 @@ export function draftPlan(input: PlanInput): PlanDraft {
   const mk = (d: Omit<DraftItem, "plannedFor" | "evidence">): DraftItem => ({ ...d, plannedFor: month, evidence });
 
   // 1. Pages losing traffic.
-  const prev = new Map(input.pagesPrev.map((p) => [pageKey(p.page), p]));
+  // Loop over the PREVIOUS period's pages: a page that fell to nothing (or out
+  // of the current top rows) is the biggest drop of all, and has no row now.
+  const now = new Map(input.pagesNow.map((p) => [pageKey(p.page), p]));
   const declines: DraftItem[] = [];
-  for (const p of input.pagesNow) {
-    const before = prev.get(pageKey(p.page));
-    if (!before || before.clicks < DECLINE_MIN_PREV_CLICKS) continue;
+  for (const before of input.pagesPrev) {
+    const p = now.get(pageKey(before.page)) ?? { page: before.page, clicks: 0, impressions: 0, position: 0 };
+    if (before.clicks < DECLINE_MIN_PREV_CLICKS) continue;
     const change = pctChange(p.clicks, before.clicks);
     if (change === null || change > -DECLINE_MIN_DROP_PCT) continue;
     const lost = before.clicks - p.clicks;
@@ -190,7 +204,7 @@ export function draftPlan(input: PlanInput): PlanDraft {
         subjectKind: "page",
         subjectValue: p.page,
         priority: change <= -50 || lost >= 100 ? "high" : "medium",
-        reason: `Clicks down ${Math.abs(change)}% (${before.clicks} → ${p.clicks}) on ${pathOf(p.page)}; average position ${round1(before.position)} → ${round1(p.position)}.`,
+        reason: `Clicks down ${Math.abs(change)}% (${before.clicks} → ${p.clicks}) on ${pathOf(p.page)}; average position ${round1(before.position)} → ${p.impressions ? round1(p.position) : "not shown"}.`,
         signal: "page-decline",
         dedupeKey: `plan:${month}:decline:${slug(pageKey(p.page))}`,
         score: lost,
@@ -260,7 +274,7 @@ export function draftPlan(input: PlanInput): PlanDraft {
         subjectKind: "page",
         subjectValue: q.page,
         priority: "medium",
-        reason: `"${q.query}" averages position ${round1(q.position)} but only ${round1(ctr)}% click (about ${typical}% is typical there): ${q.impressions} impressions, ${q.clicks} clicks.`,
+        reason: `"${q.query}" averages position ${round1(q.position)} but only ${round1(ctr)}% click (a rough rule of thumb is about ${typical}% at that position): ${q.impressions} impressions, ${q.clicks} clicks.`,
         signal: "low-ctr",
         dedupeKey: `plan:${month}:ctr:${slug(pageKey(q.page))}:${slug(q.query)}`,
         score: Math.round((typical / 100) * q.impressions - q.clicks),

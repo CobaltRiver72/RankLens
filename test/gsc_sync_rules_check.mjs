@@ -171,6 +171,30 @@ const getClients = async () => clients;
   ok("pre-delete copies: newest 5 within 30 days kept; daily backups untouched");
 }
 
+// 4b. Orphan-removal copies are counted apart from client-delete copies; stale .partial files go after a day.
+{
+  const b = path.join(dir, "backups-b");
+  fs.mkdirSync(b);
+  const now = Date.now();
+  const mk = (name, ageDays) => {
+    const f = path.join(b, name);
+    fs.writeFileSync(f, "x");
+    fs.utimesSync(f, (now - ageDays * 86_400_000) / 1000, (now - ageDays * 86_400_000) / 1000);
+  };
+  mk("purge-client-a-2026.sqlite", 10); // a client delete still inside its undo window
+  for (let i = 0; i < 6; i++) mk(`purge-orphan-o${i}-2026.sqlite`, i * 0.1); // a burst of orphan removals, all newer
+  mk("gsc-2026-10-01.sqlite.partial", 2); // left by a restart
+  mk("gsc-2026-10-02.sqlite.partial", 0); // a copy being made now
+  await prunePurgeCopies(b, { now, log: quiet });
+  const left = fs.readdirSync(b);
+  assert.ok(left.includes("purge-client-a-2026.sqlite"), "the client delete's copy stays");
+  assert.equal(left.filter((n) => n.startsWith("purge-orphan-")).length, 5, "orphan copies: newest 5");
+  assert.ok(!left.includes("purge-orphan-o5-2026.sqlite"));
+  assert.ok(!left.includes("gsc-2026-10-01.sqlite.partial"), "a day-old partial copy is removed");
+  assert.ok(left.includes("gsc-2026-10-02.sqlite.partial"), "one being written now is left alone");
+  ok("orphan copies never push out a client delete's copy; stale partial copies are removed");
+}
+
 // 5. Retiring "track all": exactly what it added stops syncing; the user's own stay; data kept; once.
 {
   const T = Date.parse("2026-09-29T20:59:00Z");

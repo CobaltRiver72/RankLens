@@ -20,6 +20,11 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { hashPassword } from "../server/auth.mjs";
 import { openGscStore, toDay, fromDay } from "../server/gscStore.mjs";
+import { earliestAvailableDay, FINAL_AFTER_DAYS } from "../server/gscIngest.mjs";
+// The whole 16-month history marked fetched (days outside the test's window hold nothing), as a
+// finished download leaves it: numbers are read only from a complete, synced history (lib/gsc/coverage.ts).
+const HISTORY_FROM = earliestAvailableDay();
+const HISTORY_TO = Math.floor(Date.now() / 86_400_000) - FINAL_AFTER_DAYS - 1;
 import { startFakeR2 } from "./lib/fakeR2.mjs";
 
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
@@ -54,7 +59,7 @@ async function seedGsc() {
     rows.queryPage.push({ day: d, keys: ["ceramic coating test city", page], clicks: clicks / 2, impressions: clicks * 10, position: after ? 11 : 3 });
     rows.page.push({ day: d, keys: [page], clicks, impressions: clicks * 20, position: after ? 9 : 4 });
   }
-  store.replaceDays("sc-domain:test-detailer.invalid", from, to, rows, () => true);
+  store.replaceDays("sc-domain:test-detailer.invalid", Math.min(from, HISTORY_FROM), Math.max(to, HISTORY_TO), rows, () => true);
   // As the user's own sync on Imports would leave it: tracked. Numbers are
   // shown only for a client being synced.
   store.setTracked("sc-domain:test-detailer.invalid", true);
@@ -603,7 +608,7 @@ async function main() {
     assert.equal(r.verdict, "declined", "the page lost its clicks when the ranking URL swapped on that day");
     assert.equal(r.windows.length, 3);
     assert.equal(r.windows[0].ready, true);
-    assert.ok(r.windows[0].siteChange, "the whole site's move in the same days is beside it");
+    assert.ok(r.windows[0].restOfSiteChange, "the rest of the site's move in the same days is beside it");
     assert.ok(!res.results.some((x) => x.id === open.item.id), "an item that isn't done has no result");
     assert.ok(r.overlaps.googleUpdates.some((u) => /May 2026 core update/.test(u.name)), "the May update is listed beside it");
     assert.equal(r.label, "indicative-not-proof");

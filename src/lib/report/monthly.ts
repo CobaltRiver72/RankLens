@@ -156,6 +156,17 @@ const changeOf = (a: Totals, b: Totals | null | undefined): Change | null =>
     ? { clicks: pct(a.clicks, b.clicks), impressions: pct(a.impressions, b.impressions), ctr: b.ctr ? pct(a.ctr, b.ctr) : null, position: a.position !== null && b.position !== null ? r1(a.position - b.position) : null }
     : null;
 
+const daysOf = (p: { start: string; end: string }) => Math.round((Date.parse(`${p.end}T00:00:00Z`) - Date.parse(`${p.start}T00:00:00Z`)) / 86_400_000) + 1;
+/** The other period's totals scaled to this period's length, so a 31-day month isn't "up 3%" on a 30-day one by the calendar alone. */
+const perDay = (t: Totals | null | undefined, from: { start: string; end: string } | null | undefined, to: { start: string; end: string }): Totals | null | undefined => {
+  if (!t || !from) return t;
+  const k = daysOf(to) / daysOf(from);
+  return k === 1 ? t : { ...t, clicks: t.clicks * k, impressions: t.impressions * k };
+};
+
+/** Work the client report never shows: disavowing links is not a service RankLens offers or reports. */
+export const isReportableWork = (w: { kind: string; title: string }) => w.kind !== "disavow" && !/disavow/i.test(w.title);
+
 export interface ClientReport {
   client: { id: string; name: string; domain?: string };
   month: string;
@@ -174,7 +185,7 @@ export interface ClientReport {
       pages: { page: string; clicks: number; before: number; gained: number; changePct: number | null }[];
       reachedPageOne: { query: string; position: number; before: number | null; impressions: number }[];
     };
-    watch: { pages: { page: string; clicks: number; before: number; lost: number; changePct: number | null }[] };
+    watch: { pages: { page: string; clicks: number; before: number; lost: number; changePct: number | null; onNextPlan: boolean }[] };
     topQueries: { query: string; clicks: number; impressions: number; position: number; branded: boolean }[];
   };
   work: { total: number; byArea: { area: string; label: string; items: { title: string; kind: string; doneOn: string; subject?: string; observed?: string; earlyRead?: string }[] }[] };
@@ -210,6 +221,9 @@ export function buildReport(i: ReportInput): ClientReport {
   const headline: string[] = [];
   const next = nextMonthOf(i.month);
 
+  const work = i.work.filter(isReportableWork);
+  const plannedNext = work.filter((w) => (w.status === "planned" || w.status === "doing") && w.plannedFor === next);
+
   // --- Search Console ---
   let search: ClientReport["search"] = null;
   if (i.gsc) {
@@ -240,17 +254,18 @@ export function buildReport(i: ReportInput): ClientReport {
       period: g.period,
       partial: periods.partial,
       totals: g.totals,
-      vsPrevious: changeOf(g.totals, g.prevTotals),
+      vsPrevious: changeOf(g.totals, perDay(g.prevTotals, g.prevPeriod, g.period)),
       previous: g.prevTotals,
-      vsLastYear: changeOf(g.totals, g.yoyTotals),
+      vsLastYear: changeOf(g.totals, perDay(g.yoyTotals, g.yoyPeriod, g.period)),
       lastYear: g.yoyTotals ?? null,
       wins: { pages: gains, reachedPageOne: reached },
-      watch: { pages: losses },
+      watch: { pages: losses.map((p) => ({ ...p, onNextPlan: plannedNext.some((w) => w.subjectKind === "page" && !!w.subjectValue && pageKey(w.subjectValue) === pageKey(p.page)) })) },
       topQueries: [...g.queriesNow].sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions).slice(0, 10).map((q) => ({ query: q.query, clicks: q.clicks, impressions: q.impressions, position: r1(q.position), branded: !!q.branded })),
     };
+    if (g.prevTotals && daysOf(g.prevPeriod) !== daysOf(g.period)) notes.push(`${monthLabel(i.month)} has ${daysOf(g.period)} days counted and ${monthLabel(prevMonth(i.month))} ${daysOf(g.prevPeriod)}, so the month-on-month changes are per day.`);
     if (periods.partial) notes.push(`Search Console numbers run to ${g.period.end}: the last days of ${monthLabel(i.month)} aren't settled yet (Google reports with a delay of about 3 days).`);
     const c = search.vsPrevious;
-    headline.push(`${fmt(g.totals.clicks)} clicks and ${fmt(g.totals.impressions)} impressions from Google in ${monthLabel(i.month)}${c?.clicks != null ? ` — clicks ${c.clicks >= 0 ? "up" : "down"} ${Math.abs(c.clicks)}% on ${monthLabel(prevMonth(i.month))}` : ""}.`);
+    headline.push(`${fmt(g.totals.clicks)} clicks and ${fmt(g.totals.impressions)} impressions from Google in ${monthLabel(i.month)}${c?.clicks != null ? ` — clicks${g.prevTotals && daysOf(g.prevPeriod) !== daysOf(g.period) ? " per day" : ""} ${c.clicks >= 0 ? "up" : "down"} ${Math.abs(c.clicks)}% on ${monthLabel(prevMonth(i.month))}` : ""}.`);
     if (!g.prevTotals || (!g.prevTotals.clicks && !g.prevTotals.impressions)) notes.push(`No Search Console data is stored for ${monthLabel(prevMonth(i.month))}, so there is no month-on-month comparison.`);
     if (search.wins.reachedPageOne.length) headline.push(`${search.wins.reachedPageOne.length} keyword${search.wins.reachedPageOne.length === 1 ? "" : "s"} reached page 1.`);
   } else {
@@ -258,7 +273,7 @@ export function buildReport(i: ReportInput): ClientReport {
   }
 
   // --- work done in the month ---
-  const done = i.work.filter((w) => w.status === "done" && w.doneOn && w.doneOn.startsWith(i.month));
+  const done = work.filter((w) => w.status === "done" && w.doneOn && w.doneOn.startsWith(i.month));
   const areaOf = (w: ReportWork) => (w.area as WorkArea | undefined) ?? "onpage";
   const byArea = AREA_ORDER.map((area) => ({
     area,
@@ -322,7 +337,7 @@ export function buildReport(i: ReportInput): ClientReport {
   const issues = { open: open.length, openHighOrCritical: open.filter((x) => x.severity === "high" || x.severity === "critical").length };
 
   // --- next month ---
-  const planned = i.work.filter((w) => (w.status === "planned" || w.status === "doing") && w.plannedFor === next);
+  const planned = plannedNext;
   const nextPlan = { month: next, monthLabel: monthLabel(next), items: planned.slice(0, 8).map((w) => ({ title: w.title, ...(w.dedupeKey?.startsWith("plan:") && w.notes && w.notes.length < 220 ? { why: w.notes } : {}) })), more: Math.max(0, planned.length - 8) };
 
   if (!headline.length) headline.push(`No traffic numbers, finished work or placements are on record for ${monthLabel(i.month)}.`);
@@ -332,6 +347,13 @@ export function buildReport(i: ReportInput): ClientReport {
 // --- HTML ----------------------------------------------------------------------------------
 
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
+/** A position change in words a client reads right: a lower number is higher on Google. */
+function placesText(delta: number): string {
+  if (delta === 0) return "no change vs last month";
+  const n = Math.abs(delta);
+  return `${delta < 0 ? "up" : "down"} ${n} place${n === 1 ? "" : "s"} vs last month`;
+}
+
 const sgn = (n: number | null, suffix = "%") => (n === null ? "—" : `${n > 0 ? "+" : ""}${n}${suffix}`);
 const tone = (n: number | null, invert = false) => (n === null || n === 0 ? "" : (n > 0) !== invert ? "good" : "bad");
 
@@ -345,12 +367,12 @@ export function renderReportHtml(r: ClientReport): string {
     const v = s.vsPrevious;
     const y = s.vsLastYear;
     sections.push(`<section><h2>Search traffic</h2><p class="sub">${esc(s.period.start)} to ${esc(s.period.end)}${s.partial ? " (the last days aren't settled yet)" : ""}</p>
-<div class="kpis">${kpi("Clicks", fmt(s.totals.clicks), v ? `${sgn(v.clicks)} vs last month` : "", tone(v?.clicks ?? null))}${kpi("Impressions", fmt(s.totals.impressions), v ? `${sgn(v.impressions)} vs last month` : "", tone(v?.impressions ?? null))}${kpi("Click-through rate", `${r1(s.totals.ctr * 100)}%`, v?.ctr != null ? `${sgn(v.ctr)} vs last month` : "", tone(v?.ctr ?? null))}${kpi("Average position", s.totals.position === null ? "—" : String(s.totals.position), v?.position != null ? `${v.position > 0 ? "+" : ""}${v.position} places vs last month` : "", tone(v?.position ?? null, true))}</div>
+<div class="kpis">${kpi("Clicks", fmt(s.totals.clicks), v ? `${sgn(v.clicks)} vs last month` : "", tone(v?.clicks ?? null))}${kpi("Impressions", fmt(s.totals.impressions), v ? `${sgn(v.impressions)} vs last month` : "", tone(v?.impressions ?? null))}${kpi("Click-through rate", `${r1(s.totals.ctr * 100)}%`, v?.ctr != null ? `${sgn(v.ctr)} vs last month` : "", tone(v?.ctr ?? null))}${kpi("Average position", s.totals.position === null ? "—" : String(s.totals.position), v?.position != null ? placesText(v.position) : "", tone(v?.position ?? null, true))}</div>
 ${y ? `<p class="sub">Against ${esc(monthLabel(yearAgo(r.month)))}: clicks ${esc(sgn(y.clicks))}, impressions ${esc(sgn(y.impressions))}.</p>` : ""}
 ${s.wins.pages.length ? `<h3>Pages that gained</h3><div class="table-wrap"><table><thead><tr><th>Page</th><th class="n">Clicks</th><th class="n">Last month</th><th class="n">Change</th></tr></thead><tbody>${s.wins.pages.map((p) => `<tr><td>${esc(pathOf(p.page))}</td><td class="n">${fmt(p.clicks)}</td><td class="n">${fmt(p.before)}</td><td class="n good">${p.changePct === null ? "new" : esc(sgn(p.changePct))}</td></tr>`).join("")}</tbody></table></div>` : ""}
 ${s.wins.reachedPageOne.length ? `<h3>Keywords that reached page 1</h3><div class="table-wrap"><table><thead><tr><th>Keyword</th><th class="n">Position</th><th class="n">Before</th><th class="n">Impressions</th></tr></thead><tbody>${s.wins.reachedPageOne.map((k) => `<tr><td>${esc(k.query)}</td><td class="n good">${k.position}</td><td class="n">${k.before ?? "not ranking"}</td><td class="n">${fmt(k.impressions)}</td></tr>`).join("")}</tbody></table></div>` : ""}
 ${s.topQueries.length ? `<h3>Top searches</h3><div class="table-wrap"><table><thead><tr><th>Search</th><th class="n">Clicks</th><th class="n">Impressions</th><th class="n">Position</th></tr></thead><tbody>${s.topQueries.map((q) => `<tr><td>${esc(q.query)}${q.branded ? ' <span class="tag">brand</span>' : ""}</td><td class="n">${fmt(q.clicks)}</td><td class="n">${fmt(q.impressions)}</td><td class="n">${q.position}</td></tr>`).join("")}</tbody></table></div>` : ""}
-${s.watch.pages.length ? `<h3>Watching</h3><p class="sub">Pages that lost clicks this month; they are on next month's plan if we have a fix.</p><div class="table-wrap"><table><thead><tr><th>Page</th><th class="n">Clicks</th><th class="n">Last month</th><th class="n">Change</th></tr></thead><tbody>${s.watch.pages.map((p) => `<tr><td>${esc(pathOf(p.page))}</td><td class="n">${fmt(p.clicks)}</td><td class="n">${fmt(p.before)}</td><td class="n bad">${esc(sgn(p.changePct))}</td></tr>`).join("")}</tbody></table></div>` : ""}</section>`);
+${s.watch.pages.length ? `<h3>Watching</h3><p class="sub">Pages that lost clicks this month.</p><div class="table-wrap"><table><thead><tr><th>Page</th><th class="n">Clicks</th><th class="n">Last month</th><th class="n">Change</th></tr></thead><tbody>${s.watch.pages.map((p) => `<tr><td>${esc(pathOf(p.page))}${p.onNextPlan ? ` <span class="sub">(on next month's plan)</span>` : ""}</td><td class="n">${fmt(p.clicks)}</td><td class="n">${fmt(p.before)}</td><td class="n bad">${esc(sgn(p.changePct))}</td></tr>`).join("")}</tbody></table></div>` : ""}</section>`);
   }
   if (r.work.total) {
     sections.push(`<section><h2>Work completed</h2><p class="sub">${r.work.total} item${r.work.total === 1 ? "" : "s"} finished in ${esc(r.monthLabel)}.</p>${r.work.byArea.map((a) => `<h3>${esc(a.label)}</h3><ul class="work">${a.items.map((w) => `<li><span class="d">${esc(w.doneOn)}</span> <strong>${esc(w.title)}</strong>${w.subject ? ` <span class="sub">${esc(w.subject)}</span>` : ""}${w.observed ? `<div class="sub">${esc(w.observed)}</div>` : ""}${w.earlyRead ? `<div class="sub early">Early read: ${esc(w.earlyRead)}</div>` : ""}</li>`).join("")}</ul>`).join("")}</section>`);

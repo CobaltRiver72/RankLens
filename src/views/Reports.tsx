@@ -13,7 +13,11 @@ import { db, type Project } from "@/lib/db";
 import { clientSearchData } from "@/lib/gsc/clientSearchData";
 import { isoDay } from "@/lib/placement/results";
 import { gatherReport, type GscReaders } from "@/lib/report/gather";
-import { buildReport, monthLabel, prevMonth, renderReportHtml, type ClientReport } from "@/lib/report/monthly";
+import { usableRange } from "@/lib/gsc/coverage";
+import { liveStatus } from "@/lib/gsc/live";
+import { measurable } from "@/lib/work/results";
+import { readWorkResult } from "@/views/work/DidItWork";
+import { buildReport, isReportableWork, monthLabel, prevMonth, renderReportHtml, type ClientReport, type ReportInput } from "@/lib/report/monthly";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { FillView } from "@/components/ViewContainer";
@@ -75,16 +79,35 @@ export function Reports() {
         db.syndication.where("projectId").equals(project.id).toArray(),
         db.issue.where("projectId").equals(project.id).toArray(),
       ]);
-      let readers: GscReaders | null = readersFor(project);
-      let gscNote: string | undefined;
+      const today = isoDay(Date.now());
+      const client = { id: project.id, name: project.name, ...(project.domain ? { domain: project.domain } : {}) };
+      const tables = { workItem, linkPlanItem, prRelease, syndication, issue };
+      // Numbers only inside the stored, synced, settled history (lib/gsc/coverage.ts), as in the MCP's report.
+      const range = usableRange((await liveStatus(true)).byProject.get(project.id), today);
+      // An early "did it work?" read for the month's first finished items, as the MCP's report gives.
+      let workNotes: ReportInput["workNotes"];
+      if (range.ok) {
+        const picked = workItem.filter((w) => w.status === "done" && w.doneOn?.startsWith(month) && measurable(w).ok && isReportableWork(w)).slice(0, 10);
+        if (picked.length) {
+          const [annotations, updateRows] = await Promise.all([db.annotation.where("projectId").equals(project.id).toArray(), db.googleUpdate.toArray()]);
+          workNotes = {};
+          for (const w of picked) {
+            try {
+              const r = await readWorkResult(w, { range, today, annotations, workItems: workItem, updateRows });
+              workNotes[w.id] = { verdict: r.verdict, note: r.note };
+            } catch {
+              /* an early read is optional; the report stands without it */
+            }
+          }
+        }
+      }
       let input;
       try {
-        input = await gatherReport({ client: { id: project.id, name: project.name }, month, today: isoDay(Date.now()), preparedBy: preparedBy.trim() || undefined, readers, tables: { workItem, linkPlanItem, prRelease, syndication, issue } });
+        input = await gatherReport({ client, month, today, preparedBy: preparedBy.trim() || undefined, readers: readersFor(project), tables, workNotes, range });
       } catch (e) {
-        // Not connected (or the store is down): the rest of the report is still real.
-        readers = null;
-        gscNote = e instanceof Error && e.message === "not-connected" ? "This client isn't connected to Search Console (connect it on Imports), so the report has no traffic numbers." : `Search Console couldn't be read (${e instanceof Error ? e.message : String(e)}), so the report has no traffic numbers.`;
-        input = await gatherReport({ client: { id: project.id, name: project.name }, month, today: isoDay(Date.now()), preparedBy: preparedBy.trim() || undefined, readers, gscNote, tables: { workItem, linkPlanItem, prRelease, syndication, issue } });
+        // The store is down: the rest of the report is still real.
+        const gscNote = e instanceof Error && e.message === "not-connected" ? "This client isn't connected to Search Console (connect it on Imports), so the report has no traffic numbers." : `Search Console couldn't be read (${e instanceof Error ? e.message : String(e)}), so the report has no traffic numbers.`;
+        input = await gatherReport({ client, month, today, preparedBy: preparedBy.trim() || undefined, readers: null, gscNote, tables, workNotes });
       }
       const report = buildReport(input);
       if (mine === request.current) setOpen({ project, report, html: renderReportHtml(report) });
@@ -130,7 +153,7 @@ export function Reports() {
         <EmptyState icon={FileText} title="No clients yet" description="Add a client project first." />
       ) : (
         <div className="grid min-h-0 flex-1 gap-4 xl:grid-cols-[16rem_1fr]">
-          <ul className="max-h-[40vh] space-y-1 overflow-auto rounded-lg border bg-card p-2 xl:max-h-none" aria-label="Clients">
+          <ul className="max-h-[45vh] min-h-[14rem] shrink-0 space-y-1 overflow-auto rounded-lg border bg-card p-2 xl:max-h-none xl:min-h-0" aria-label="Clients">
             {sorted.map((p) => (
               <li key={p.id}>
                 <button

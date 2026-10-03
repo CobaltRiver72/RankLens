@@ -9,6 +9,7 @@ import { addDays, isoDay } from "../../src/lib/placement/results.ts";
 import { allGoogleUpdates } from "../../src/lib/placement/googleUpdates.ts";
 import { pageKey } from "../../src/lib/rank/trackedPositions.ts";
 import { byKind, measurable, overlapsAround, seriesRange, workResult, VERDICT_TEXT } from "../../src/lib/work/results.ts";
+import { usableRange } from "../../src/lib/gsc/coverage.ts";
 import { gsc, gscClientForProject } from "../gscSource.mjs";
 import { readTables } from "../vaultWrite.mjs";
 import { PROJECT, guarded, json, projectRef, resolveProject } from "../toolkit.mjs";
@@ -22,6 +23,12 @@ const DAY = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "yyyy-mm-dd");
  */
 export async function computeWorkResults({ client, picked, tables, all, today }) {
   const updates = allGoogleUpdates(tables.googleUpdate || []);
+  // Numbers only inside the stored, synced, settled history (lib/gsc/coverage.ts).
+  const range = usableRange(client, today);
+  if (!range.ok) {
+    const raw = picked.map((w) => ({ itemId: w.id, kind: w.kind, title: w.title, subject: null, doneOn: w.doneOn, verdict: "incomplete-data", basis: null, windows: [], siteWindows: [], versusSite: [], overlaps: null, label: "no-result", note: range.reason }));
+    return { raw, results: picked.map((w) => ({ id: w.id, title: w.title, kind: w.kind, subject: { kind: w.subjectKind, value: w.subjectValue ?? null }, doneOn: w.doneOn, verdict: "incomplete-data", verdictText: VERDICT_TEXT["incomplete-data"], note: range.reason, label: "no-result", windows: [], overlaps: null })) };
+  }
   let siteSeries = [];
   if (picked.length) {
     const lo = picked.map((w) => seriesRange(w.doneOn).start).sort()[0];
@@ -46,7 +53,7 @@ export async function computeWorkResults({ client, picked, tables, all, today })
       rows = siteSeries.filter((d) => d.date >= start && d.date <= stop);
     }
     const overlaps = overlapsAround({ item: w, start, end: stop, googleUpdates: updates, annotations: tables.annotation || [], workItems: all, pageKey, today });
-    const r = workResult(w, { series: rows, siteSeries: siteSeries.filter((d) => d.date >= start && d.date <= stop), today, overlaps });
+    const r = workResult(w, { series: rows, siteSeries: siteSeries.filter((d) => d.date >= start && d.date <= stop), today, overlaps, range });
     raw.push(r);
     results.push({
       id: w.id,
@@ -59,7 +66,7 @@ export async function computeWorkResults({ client, picked, tables, all, today })
       basisDays: r.basis,
       note: r.note,
       label: r.label,
-      windows: r.windows.map((x, i) => ({ days: x.days, ready: x.ready, before: x.before, after: x.after, change: x.change, siteChange: r.siteWindows[i]?.change ?? null, versusSite: r.versusSite[i] })),
+      windows: r.windows.map((x, i) => ({ days: x.days, ready: x.ready, before: x.before, after: x.after, change: x.change, restOfSiteChange: r.siteWindows[i]?.change ?? null, versusSite: r.versusSite[i] })),
       overlaps: r.overlaps,
     });
   }

@@ -18,6 +18,11 @@ const series = (before, after, { posBefore = 8, posAfter = 8 } = {}) => {
   }
   return out;
 };
+// The whole site's series: this page's days plus the rest of the site's (the site includes the page).
+const withRest = (page, rest) => rest.map((r) => {
+  const own = page.find((p) => p.date === r.date);
+  return { date: r.date, clicks: r.clicks + (own?.clicks ?? 0), impressions: r.impressions + (own?.impressions ?? 0), position: r.position };
+});
 const item = (o = {}) => ({ id: "w1", projectId: "p1", kind: "title-meta", title: "Rewrite title", status: "done", subjectKind: "page", subjectValue: "https://c.example/ppf/", doneOn: DONE, ...o });
 
 // --- measurable ---------------------------------------------------------------------
@@ -31,18 +36,18 @@ ok("which items can be read: done, with a page, keyword or the site");
 
 // --- the verdict, judged against the site --------------------------------------------
 {
-  const up = workResult(item(), { series: series(20, 40), siteSeries: series(100, 100), today: TODAY });
+  const up = workResult(item(), { series: series(20, 40), siteSeries: withRest(series(20, 40), series(100, 100)), today: TODAY });
   assert.equal(up.verdict, "improved");
   assert.equal(up.basis, 28);
   assert.equal(up.versusSite[0].own, 100);
   assert.equal(up.versusSite[0].site, 0);
-  const rode = workResult(item(), { series: series(20, 40), siteSeries: series(100, 200), today: TODAY });
+  const rode = workResult(item(), { series: series(20, 40), siteSeries: withRest(series(20, 40), series(100, 200)), today: TODAY });
   assert.equal(rode.verdict, "flat", "the page doubled in a month the whole site doubled: it did not 'work'");
   assert.equal(rode.versusSite[0].adjusted, 0);
-  assert.match(rode.note, /whole site moved \+100%/);
-  const down = workResult(item(), { series: series(40, 20), siteSeries: series(100, 100), today: TODAY });
+  assert.match(rode.note, /rest of the site moved \+100%/);
+  const down = workResult(item(), { series: series(40, 20), siteSeries: withRest(series(40, 20), series(100, 100)), today: TODAY });
   assert.equal(down.verdict, "declined");
-  const bothUp = workResult(item(), { series: series(20, 20, { posBefore: 8, posAfter: 5 }), siteSeries: series(100, 100, { posBefore: 8, posAfter: 5 }), today: TODAY });
+  const bothUp = workResult(item(), { series: series(20, 20, { posBefore: 8, posAfter: 5 }), siteSeries: withRest(series(20, 20, { posBefore: 8, posAfter: 5 }), series(100, 100, { posBefore: 8, posAfter: 5 })), today: TODAY });
   assert.equal(bothUp.verdict, "flat", "the page moved up three places in a month the whole site did too: it did not 'work'");
   assert.equal(bothUp.versusSite[0].positionAdjusted, 0);
   const noSite = workResult(item(), { series: series(20, 40), today: TODAY });
@@ -51,11 +56,11 @@ ok("which items can be read: done, with a page, keyword or the site");
   ok("up, down, flat; judged against the whole site's move in the same days");
 }
 {
-  const mixed = workResult(item(), { series: series(20, 40, { posBefore: 5, posAfter: 8 }), siteSeries: series(100, 100), today: TODAY });
+  const mixed = workResult(item(), { series: series(20, 40, { posBefore: 5, posAfter: 8 }), siteSeries: withRest(series(20, 40, { posBefore: 5, posAfter: 8 }), series(100, 100)), today: TODAY });
   assert.equal(mixed.verdict, "mixed", "more clicks but worse position");
-  const posOnly = workResult(item(), { series: series(20, 20, { posBefore: 8, posAfter: 5 }), siteSeries: series(100, 100), today: TODAY });
+  const posOnly = workResult(item(), { series: series(20, 20, { posBefore: 8, posAfter: 5 }), siteSeries: withRest(series(20, 20, { posBefore: 8, posAfter: 5 }), series(100, 100)), today: TODAY });
   assert.equal(posOnly.verdict, "improved", "no click change but up three places");
-  const tiny = workResult(item(), { series: series(0.3, 0.6), siteSeries: series(100, 100), today: TODAY });
+  const tiny = workResult(item(), { series: series(0.3, 0.6), siteSeries: withRest(series(0.3, 0.6), series(100, 100)), today: TODAY });
   assert.equal(tiny.verdict, "too-little-data", "a percentage on a handful of clicks is noise");
   ok("mixed signals, a position-only move, and too few clicks to tell");
 }
@@ -85,6 +90,25 @@ ok("which items can be read: done, with a page, keyword or the site");
   ok("the 28-day window settles 3 days after it closes");
 }
 
+// --- only inside the stored, synced history (lib/gsc/coverage.ts) ----------------------
+{
+  const full = { from: addDays(DONE, -200), to: addDays(TODAY, -3) };
+  const inside = workResult(item(), { series: series(20, 40), siteSeries: withRest(series(20, 40), series(100, 100)), today: TODAY, range: full });
+  assert.equal(inside.verdict, "improved");
+  const stopped = workResult(item(), { series: series(20, 40), siteSeries: withRest(series(20, 40), series(100, 100)), today: TODAY, range: { from: full.from, to: addDays(DONE, 10) } });
+  assert.equal(stopped.verdict, "incomplete-data", "sync stopped 10 days after: the 28-day window isn't covered");
+  assert.equal(stopped.label, "no-result");
+  const lateStart = workResult(item(), { series: series(20, 40), today: TODAY, range: { from: addDays(DONE, -5), to: full.to } });
+  assert.equal(lateStart.verdict, "incomplete-data", "history starts after the before window opens");
+  // A page with no rows at all inside a complete history fell out of Google: zero clicks, never "no history".
+  const gone = workResult(item(), { series: series(40, 0), siteSeries: withRest(series(40, 0), series(100, 100)), today: TODAY, range: full });
+  assert.equal(gone.verdict, "declined");
+  // The whole rest of the site going to zero must not read as an infinite move.
+  const siteGone = workResult(item(), { series: series(20, 40), siteSeries: withRest(series(20, 40), series(100, 0)), today: TODAY, range: full });
+  assert.ok(siteGone.versusSite.every((v) => v.adjusted === null || Number.isFinite(v.adjusted)), "no Infinity");
+  ok("windows outside the stored history are 'incomplete data', a vanished page is a decline, never Infinity");
+}
+
 // --- what else happened ---------------------------------------------------------------
 {
   const gu = [{ id: "g1", name: "May 2026 core update", date: "2026-05-21", endDate: "2026-06-02", sourceUrl: "https://status.search.google.com/x", origin: "built-in" }, { id: "g2", name: "Far away", date: "2025-01-01", endDate: "2025-01-10", sourceUrl: "https://status.search.google.com/y", origin: "built-in" }];
@@ -106,10 +130,10 @@ ok("which items can be read: done, with a page, keyword or the site");
   assert.deepEqual(o.otherWork.map((w) => w.title), ["Same page, a week later", "Whole site"], "same page and site-wide work only; not another page, client or an unfinished item");
   assert.deepEqual(o.annotations.map((a) => a.label), ["Link live: newsy.example"], "a note about another page isn't an overlap; another client's isn't either");
   assert.deepEqual(o.googleUpdates.map((u) => u.name), ["May 2026 core update"], "the May update rolled out into the window; the 2025 one did not");
-  const r = workResult(item(), { series: series(20, 40), siteSeries: series(100, 100), today: TODAY, overlaps: o });
+  const r = workResult(item(), { series: series(20, 40), siteSeries: withRest(series(20, 40), series(100, 100)), today: TODAY, overlaps: o });
   assert.equal(r.label, "indicative-not-proof");
   assert.match(r.note, /Indicative, not proof/);
-  const clean = workResult(item(), { series: series(20, 40), siteSeries: series(100, 100), today: TODAY, overlaps: { googleUpdates: [], annotations: [], otherWork: [] } });
+  const clean = workResult(item(), { series: series(20, 40), siteSeries: withRest(series(20, 40), series(100, 100)), today: TODAY, overlaps: { googleUpdates: [], annotations: [], otherWork: [] } });
   assert.equal(clean.label, "no-overlap-found");
   assert.match(clean.note, /correlation, not proof/);
   ok("Google updates, annotations and other work on the same subject are listed; the label is never stronger than 'indicative'");
@@ -117,7 +141,7 @@ ok("which items can be read: done, with a page, keyword or the site");
 
 // --- by kind ------------------------------------------------------------------------------
 {
-  const mk = (id, kind, s, site = series(100, 100)) => workResult(item({ id, kind }), { series: s, siteSeries: site, today: TODAY });
+  const mk = (id, kind, s, site = series(100, 100)) => workResult(item({ id, kind }), { series: s, siteSeries: withRest(s, site), today: TODAY });
   const results = [
     mk("a", "title-meta", series(20, 40)),
     mk("b", "title-meta", series(20, 30)),

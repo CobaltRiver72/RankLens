@@ -144,12 +144,12 @@ export function scanAnchors(html: string): AnchorTag[] {
     const href = attr("href");
     const after = close === -1 ? end + 1 : close + 3;
     if (href !== null) {
-      const alt = /<img[^>]*\salt\s*=\s*("([^"]*)"|'([^']*)')/i.exec(inner);
       const text = decodeEntities(stripTags(inner)).replace(/\s+/g, " ").trim();
+      const alt = text ? null : imgAlt(inner);
       out.push({
         href: decodeEntities(href).trim(),
         rel: decodeEntities(attr("rel") ?? ""),
-        text: text || (alt ? `[img] ${decodeEntities(alt[2] ?? alt[3])}` : ""),
+        text: text || (alt !== null ? `[img] ${decodeEntities(alt)}` : ""),
         start: i,
         end: close === -1 ? end + 1 : Math.min(html.length, (lower.indexOf(">", close) + 1) || after),
       });
@@ -157,6 +157,23 @@ export function scanAnchors(html: string): AnchorTag[] {
     i = after;
   }
   return out;
+}
+
+/**
+ * The first <img>'s alt text in a link, or null. One pass, tag by tag: a regex over the whole
+ * link re-scanned from every "<img " with no ">" after it (12 s on 400 KB of hostile markup).
+ */
+function imgAlt(inner: string): string | null {
+  const lower = lowerKeepLength(inner);
+  let at = lower.indexOf("<img");
+  while (at !== -1) {
+    const end = inner.indexOf(">", at);
+    if (end === -1) return null;
+    const m = /\salt\s*=\s*("([^"]*)"|'([^']*)')/i.exec(inner.slice(at, end + 1));
+    if (m) return m[2] ?? m[3] ?? "";
+    at = lower.indexOf("<img", end);
+  }
+  return null;
 }
 
 /** Every <a …href…>…</a> on a page, as {href, rel, text}, entities decoded. */

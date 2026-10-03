@@ -6,13 +6,15 @@
 // says so, and an "early read" on finished work is labelled indicative. `preparedBy` is whatever the user says (the
 // agency's name is never added on its own).
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { isoDay } from "../../src/lib/placement/results.ts";
 import { measurable } from "../../src/lib/work/results.ts";
 import { gatherReport } from "../../src/lib/report/gather.ts";
-import { buildReport, nextMonthOf, prevMonth, renderReportHtml } from "../../src/lib/report/monthly.ts";
-import { gsc, gscClientForProject, makeEnricher, excluderFor } from "../gscSource.mjs";
+import { buildReport, isReportableWork, nextMonthOf, prevMonth, renderReportHtml } from "../../src/lib/report/monthly.ts";
+import { usableRange } from "../../src/lib/gsc/coverage.ts";
+import { gsc, gscClientForProject, makeEnricher, excluderFor, excludedQueriesFor } from "../gscSource.mjs";
 import { readTables } from "../vaultWrite.mjs";
 import { PROJECT, guarded, json, projectRef, resolveProject } from "../toolkit.mjs";
 import { computeWorkResults } from "./workResults.mjs";
@@ -21,7 +23,10 @@ const MONTH = z.string().regex(/^\d{4}-\d{2}$/, "yyyy-mm").refine((s) => Number(
 const TABLES = ["project", "workItem", "linkPlanItem", "prRelease", "syndication", "issue", "annotation", "googleUpdate"];
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "client";
 const lastMonth = () => prevMonth(isoDay(Date.now()).slice(0, 7));
-const BATCH_CONCURRENCY = 4;
+// Two clients at a time: each report is a handful of Search Console reads on the shared server.
+const BATCH_CONCURRENCY = 2;
+/** Most finished items given an early "did it work?" read per report (each is a series read). */
+const RESULTS_CAP = 10;
 
 async function mapLimit(items, limit, fn) {
   const results = new Array(items.length);
@@ -41,28 +46,34 @@ async function reportFor(p, { month, today, preparedBy, tables, withResults }) {
   const gscClient = await gscClientForProject(p.id);
   let readers = null;
   let gscNote;
+  // Numbers only inside the stored, synced, settled history (lib/gsc/coverage.ts).
+  const range = usableRange(gscClient, today);
   if (gscClient) {
     const ex = excluderFor(gscClient);
     const enrich = await makeEnricher(gscClient);
     readers = {
       summary: async (s, e) => (await gsc.summary(gscClient, s, e)).summary ?? {},
       pages: async (s, e) => ((await gsc.pages(gscClient, s, e, { limit: 500 })).rows || []).filter((r) => !(ex && ex(r.page))),
-      queries: async (s, e) => ((await gsc.queries(gscClient, s, e, { limit: 1000 })).rows || []).map((r) => ({ query: r.query, clicks: r.clicks, impressions: r.impressions, position: r.position, branded: !!enrich(r).branded })),
+      queries: async (s, e) => {
+        // A keyword whose every ranking page is excluded is hidden, as in the app (lib/gsc/clientSearchData.ts).
+        const hidden = await excludedQueriesFor(gscClient, s, e);
+        return ((await gsc.queries(gscClient, s, e, { limit: 1000 })).rows || []).filter((r) => !hidden.has(r.query)).map((r) => ({ query: r.query, clicks: r.clicks, impressions: r.impressions, position: r.position, branded: !!enrich(r).branded }));
+      },
     };
   } else {
     gscNote = "This client isn't connected to Search Console (the user connects it on Imports), so the report has no traffic numbers.";
   }
   // "Did it work?" for the month's finished items: a few, read once each.
   let workNotes;
-  if (gscClient && withResults) {
+  if (gscClient && withResults && range.ok) {
     const all = (tables.workItem || []).filter((w) => w.projectId === p.id);
-    const picked = all.filter((w) => w.status === "done" && w.doneOn && w.doneOn.startsWith(month) && measurable(w).ok).slice(0, 10);
+    const picked = all.filter((w) => w.status === "done" && w.doneOn && w.doneOn.startsWith(month) && measurable(w).ok && isReportableWork(w)).slice(0, RESULTS_CAP);
     if (picked.length) {
       const { raw } = await computeWorkResults({ client: gscClient, picked, tables, all, today });
       workNotes = Object.fromEntries(raw.map((r) => [r.itemId, { verdict: r.verdict, note: r.note }]));
     }
   }
-  const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, readers, gscNote, tables, workNotes });
+  const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, readers, gscNote, tables, workNotes, range });
   return buildReport(input);
 }
 
@@ -106,6 +117,13 @@ export function registerClientReportTools(server) {
     },
     guarded(async ({ month, projects, preparedBy, outDir, withResults = false }) => {
       if (outDir && !path.isAbsolute(outDir)) throw new Error("outDir must be an absolute path.");
+      // Report files go in the user's own folders or a temp folder, never over the system or the app's files.
+      if (outDir) {
+        const real = path.resolve(outDir);
+        const inside = (base) => real === base || real.startsWith(base + path.sep);
+        if (!inside(os.homedir()) && !inside(os.tmpdir()) && !inside("/tmp") && !inside("/private/tmp")) throw new Error("outDir must be inside your home folder or a temp folder.");
+        if (inside(path.resolve(import.meta.dirname, "../.."))) throw new Error("outDir must not be inside the RankLens app folder.");
+      }
       const { tables } = await readTables(TABLES);
       const m = month ?? lastMonth();
       const today = isoDay(Date.now());

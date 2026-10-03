@@ -472,6 +472,8 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname.startsWith("/api/gsc/")) {
       if (req.method === "POST" && overLimit(`${ip}:gscrefresh`, 10, 60 * 1000)) return rateLimited(res, 60);
+      // A delete takes a whole-store copy first: a few per 10 minutes is plenty.
+      if (req.method === "DELETE" && overLimit(`${ip}:gscdelete`, 5, 10 * 60 * 1000)) return rateLimited(res, 600);
       if (gscApi && (await gscApi.handle(req, res, url))) return;
       return json(res, 503, { ok: false, code: "gsc-store-starting" });
     }
@@ -543,11 +545,11 @@ server.headersTimeout = 60 * 1000;
 /**
  * Weekly re-check of every live paid link and PR placement. ON by default from
  * 2026-10-01 (signed off after the Session D re-review: see the Progress log in
- * docs/START-HERE-NEW-LAPTOP.md). RANKLENS_PLACEMENT_MONITOR=0 turns it off
+ * docs/START-HERE-NEW-LAPTOP.md). RANKLENS_PLACEMENT_MONITOR=0 (or false/off/no) turns it off
  * without a deploy (hPanel env + restart); the old opt-in value "1" still works.
  */
 async function startPlacementMonitor() {
-  if (process.env.RANKLENS_PLACEMENT_MONITOR === "0") return console.log("[ranklens] placement  re-check off (RANKLENS_PLACEMENT_MONITOR=0)");
+  if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_PLACEMENT_MONITOR ?? "").trim())) return console.log(`[ranklens] placement  re-check off (RANKLENS_PLACEMENT_MONITOR=${process.env.RANKLENS_PLACEMENT_MONITOR})`);
   try {
     const M = await import("./placementMonitor.mjs");
     const monitor = M.createPlacementMonitor({
