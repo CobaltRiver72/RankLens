@@ -1,0 +1,233 @@
+// Competitors per keyword and the rank schedule (docs/COMPETITOR-PLAN.md, Phase 1).
+//   suggest_competitors       READ. Per tracked keyword: who is in the latest stored top 10 (the client left out,
+//                             directories marked), the competitors already chosen, and the client's position.
+//   set_keyword_competitors   WRITE (dryRun first). Choose a keyword's competitors (the user and Claude decide).
+//   competitor_positions      READ. Our position and each chosen competitor's, check by check, from the market store.
+//   rank_schedule             READ. A client's schedule, its monthly cost, what is due now, the last runs.
+//   set_rank_schedule         WRITE. Switch a client's scheduled checks on/off, cadence, depth; a keyword's own cadence.
+//                             Switching on or making it more frequent SPENDS: without confirm it only shows the cost.
+import { z } from "zod";
+import { rosterKey } from "../../src/lib/rank/types.ts";
+import { normalizeDomain, projectDomain } from "../../src/lib/projectDomain.ts";
+import { positionOf, suggestCompetitors, topDomains, withCompetitors } from "../../src/lib/rank/competitors.ts";
+import { CADENCE_LABEL, effectiveSchedule, monthlyCost, normalizeSchedule, unschedulable } from "../../src/lib/rank/schedule.ts";
+import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
+import { authedFetch } from "../vaultSource.mjs";
+import { DRY_RUN, EVIDENCE, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
+
+const CADENCE = z.enum(["off", "daily", "weekly", "monthly", "custom"]);
+
+async function market(pathAndQuery, init) {
+  const res = await authedFetch(`/api/market/${pathAndQuery}`, init);
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body?.ok) throw new Error(`Market store: HTTP ${res.status}${body?.message ? ` — ${body.message}` : body?.code ? ` (${body.code})` : ""}`);
+  return body;
+}
+
+/** The client's row as it is now (resolveProject's list is cached for a while; a schedule just set must read back). */
+async function freshProject(project) {
+  const p = await resolveProject(project);
+  const { tables } = await readTables(["project", "trackedKeyword"]);
+  return { p: (tables.project || []).find((x) => x.id === p.id) ?? p, tables };
+}
+
+const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
+
+export function registerCompetitorTools(server) {
+  server.registerTool(
+    "suggest_competitors",
+    {
+      title: "Suggest competitors per keyword",
+      description:
+        "Read-only. For a client's tracked keywords (or one): who ranks in the latest stored Google check (top 10; the client's own site left out; directories and social sites marked and listed last), which competitors are already chosen, the client's own position, and the domains already chosen for the client's other keywords. Competitors are never assumed: show these to the user and choose with set_keyword_competitors. A keyword with no check yet says so (run_serp_check, or switch its schedule on).",
+      inputSchema: { project: PROJECT, keyword: z.string().optional().describe("One tracked keyword (default: all active ones).") },
+    },
+    guarded(async ({ project, keyword }) => {
+      const { p, tables } = await freshProject(project);
+      const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active" && (!keyword || rosterKey(k.query) === rosterKey(keyword)));
+      if (!roster.length) throw new Error(keyword ? `"${keyword}" is not an active tracked keyword for ${p.name}.` : `${p.name} has no active tracked keywords.`);
+      const { checks } = await market(`latest?client=${encodeURIComponent(p.id)}&items=20`);
+      const domain = projectDomain(p);
+      const out = roster.map((k) => {
+        const mine = checks.filter((c) => c.keyword === rosterKey(k.query)).sort((a, b) => b.checkedAt - a.checkedAt)[0];
+        if (!mine) return { keyword: k.query, checked: false, note: "No Google check stored for this keyword yet.", chosen: (k.competitors ?? []).map((c) => c.domain) };
+        return {
+          keyword: k.query,
+          checked: true,
+          checkedAt: iso(mine.checkedAt),
+          location: mine.location,
+          device: mine.device,
+          clientPosition: domain ? positionOf(mine.items, domain) : null,
+          chosen: (k.competitors ?? []).map((c) => ({ domain: c.domain, position: positionOf(mine.items, c.domain), chosenBy: c.chosenBy })),
+          suggestions: suggestCompetitors(mine.items, { clientDomain: domain, chosen: k.competitors, clientCompetitors: p.competitorDomains }),
+        };
+      });
+      return json({ project: projectRef(p), clientDomain: domain ?? null, alreadyChosenForClient: p.competitorDomains ?? [], keywords: out });
+    }),
+  );
+
+  server.registerTool(
+    "set_keyword_competitors",
+    {
+      title: "Choose a keyword's competitors",
+      description:
+        "Set exactly which competitor domains are tracked for one keyword (3–4 is what the plans read; at most 10). Replaces the keyword's list; a domain already on it keeps its date and who chose it. Each new domain is also added to the client's competitor list, so it is offered for its other keywords. The client's own domain is refused. Use suggest_competitors first and agree the choice with the user. dryRun first.",
+      inputSchema: {
+        project: PROJECT,
+        keyword: z.string(),
+        domains: z.array(z.string().min(3).max(300)).max(10).describe('Domains or URLs, e.g. ["rival.com", "https://other.com/"]. [] clears the list.'),
+        evidence: EVIDENCE,
+        dryRun: DRY_RUN,
+      },
+    },
+    guarded(async ({ project, keyword, domains, evidence, dryRun }) => {
+      const p0 = await resolveProject(project);
+      const out = await writeTables(
+        ["trackedKeyword", "project"],
+        (t) => {
+          const p = (t.project || []).find((x) => x.id === p0.id);
+          const cur = (t.trackedKeyword || []).find((k) => k.projectId === p0.id && rosterKey(k.query) === rosterKey(keyword));
+          if (!cur) throw new Error(`"${keyword}" is not tracked for ${p0.name}. Use add_tracked_keyword first.`);
+          const { now } = clock();
+          const competitors = withCompetitors(cur.competitors, domains, "claude", now, projectDomain(p ?? p0));
+          const ops = [{ op: "put", table: "trackedKeyword", row: { ...cur, competitors, ...(evidence ? { evidence } : {}), updatedAt: now, updatedBy: CLAUDE } }];
+          const known = new Set(p?.competitorDomains ?? []);
+          const added = competitors.map((c) => c.domain).filter((d) => !known.has(d));
+          if (p && added.length) ops.push({ op: "put", table: "project", row: { ...p, competitorDomains: [...known, ...added], updatedAt: now } });
+          return { ops, result: { competitors, addedToClient: added } };
+        },
+        { dryRun },
+      );
+      return json({
+        project: projectRef(p0),
+        ...writeReport(dryRun ? "Would set the keyword's competitors." : "Competitors set.", out),
+        keyword,
+        competitors: out.result.competitors.map((c) => ({ domain: c.domain, chosenBy: c.chosenBy, since: iso(c.since) })),
+        addedToClientList: out.result.addedToClient,
+      });
+    }),
+  );
+
+  server.registerTool(
+    "competitor_positions",
+    {
+      title: "Our position vs the chosen competitors, over time",
+      description:
+        "Read-only, from the market store (every Google check, by hand or scheduled): for one keyword, the client's position and each chosen competitor's (or the domains you name) in every check over the last `days`, plus who holds the top 4 in the latest check. null = not in the results read (a check reads its depth, e.g. the top 20).",
+      inputSchema: {
+        project: PROJECT,
+        keyword: z.string(),
+        domains: z.array(z.string()).max(10).optional().describe("Compare these instead of the chosen competitors."),
+        days: z.number().int().min(1).max(730).optional().describe("Default 90."),
+      },
+    },
+    guarded(async ({ project, keyword, domains, days = 90 }) => {
+      const p = await resolveProject(project);
+      const { tables } = await readTables(["trackedKeyword"]);
+      const k = (tables.trackedKeyword || []).find((x) => x.projectId === p.id && rosterKey(x.query) === rosterKey(keyword));
+      const own = projectDomain(p);
+      const rivals = (domains?.length ? domains.map((d) => normalizeDomain(d)).filter(Boolean) : (k?.competitors ?? []).map((c) => c.domain));
+      const list = [...new Set([own, ...rivals].filter(Boolean))];
+      if (!list.length) throw new Error("No client domain and no competitors to compare: choose competitors with set_keyword_competitors, or pass domains.");
+      const { points } = await market(`positions?client=${encodeURIComponent(p.id)}&keyword=${encodeURIComponent(rosterKey(keyword))}&domains=${encodeURIComponent(list.join(","))}&days=${days}`);
+      const { checks } = await market(`latest?client=${encodeURIComponent(p.id)}&items=10`);
+      const latest = checks.filter((c) => c.keyword === rosterKey(keyword)).sort((a, b) => b.checkedAt - a.checkedAt)[0];
+      return json({
+        project: projectRef(p),
+        keyword: rosterKey(keyword),
+        clientDomain: own ?? null,
+        compared: rivals,
+        ...(rivals.length ? {} : { note: "No competitors chosen for this keyword yet: suggest_competitors, then set_keyword_competitors." }),
+        checks: points.map((x) => ({ checkedAt: iso(x.checkedAt), location: x.location, device: x.device, depth: x.depth, positions: x.positions })),
+        topNow: latest ? { checkedAt: iso(latest.checkedAt), top: topDomains(latest.items, 4) } : null,
+      });
+    }),
+  );
+
+  server.registerTool(
+    "rank_schedule",
+    {
+      title: "A client's rank-check schedule",
+      description:
+        "Read-only: a client's schedule (off until switched on), the cost over 30 days, each keyword's effective cadence and why any can't be checked (no location), what is due right now and its cost, and the scheduler's last runs on the server.",
+      inputSchema: { project: PROJECT },
+    },
+    guarded(async ({ project }) => {
+      const { p, tables } = await freshProject(project);
+      const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active");
+      const [status, preview] = await Promise.all([market("status").catch((e) => ({ error: e.message })), market(`preview?client=${encodeURIComponent(p.id)}`).catch((e) => ({ error: e.message }))]);
+      return json({
+        project: projectRef(p),
+        schedule: p.rankSchedule ?? { cadence: "off" },
+        costOver30Days: monthlyCost(p, roster),
+        keywords: roster.map((k) => {
+          const e = effectiveSchedule(p, k);
+          return { keyword: k.query, everyDays: e?.everyDays ?? null, ...(k.schedule ? { ownCadence: k.schedule } : {}), ...(e && unschedulable(k) ? { cannotCheck: unschedulable(k) } : {}) };
+        }),
+        dueNow: preview.error ? { error: preview.error } : { keywords: preview.due, costUsd: preview.costUsd },
+        server: status.error ? { error: status.error } : { on: status.on, lastRunAt: iso(status.lastRunAt), lastRun: status.lastRun, lastError: status.lastError },
+      });
+    }),
+  );
+
+  server.registerTool(
+    "set_rank_schedule",
+    {
+      title: "Set a client's rank-check schedule",
+      description:
+        'Switch a client\'s scheduled Google checks on or off and set the cadence (daily / weekly / monthly / custom every N days) and depth (results read, 10–100; default 20). Or, with `keyword`, set one keyword\'s own cadence over the client\'s. The server then checks due keywords on its own, inside the daily DataForSEO spend ceiling. Switching on or checking more often SPENDS money: without confirm: true it returns only the plan and the cost over 30 days. Switching off needs no confirm. Keywords without a location are listed and not checked.',
+      inputSchema: {
+        project: PROJECT,
+        cadence: CADENCE,
+        everyDays: z.number().int().min(1).max(90).optional().describe('For "custom".'),
+        depth: z.number().int().min(10).max(100).optional().describe("Results read per check (client schedule only). Default 20."),
+        device: z.enum(["desktop", "mobile"]).optional().describe("For keywords with no device of their own (client schedule only)."),
+        keyword: z.string().optional().describe("Set this keyword's own cadence instead of the client's."),
+        confirm: z.boolean().optional().describe("Must be true to save a schedule that spends."),
+        dryRun: DRY_RUN,
+      },
+    },
+    guarded(async ({ project, cadence, everyDays, depth, device, keyword, confirm, dryRun }) => {
+      const { p: p0, tables } = await freshProject(project);
+      const sched = normalizeSchedule({ cadence, everyDays, depth, device });
+      const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p0.id && k.status === "active");
+      const beforeCost = monthlyCost(p0, roster);
+      let after;
+      if (keyword) {
+        const k = roster.find((x) => rosterKey(x.query) === rosterKey(keyword));
+        if (!k) throw new Error(`"${keyword}" is not an active tracked keyword for ${p0.name}.`);
+        const own = { cadence: sched.cadence, ...(sched.everyDays ? { everyDays: sched.everyDays } : {}) };
+        after = monthlyCost(p0, roster.map((x) => (x === k ? { ...x, schedule: own } : x)));
+      } else {
+        after = monthlyCost({ ...p0, rankSchedule: sched }, roster);
+      }
+      const spendsMore = after.usd > beforeCost.usd;
+      const plan = { before: beforeCost, after, ...(p0.rankSchedule || keyword ? {} : { note: "This client's schedule is off today." }) };
+      if (dryRun || (spendsMore && !confirm)) {
+        return json({
+          project: projectRef(p0),
+          dryRun: true,
+          wrote: false,
+          summary: `${keyword ? `"${keyword}"` : p0.name}: ${CADENCE_LABEL[sched.cadence]}${sched.cadence === "custom" ? ` (every ${sched.everyDays} days)` : ""}. About $${after.usd} over 30 days (now $${beforeCost.usd}).${spendsMore ? " This spends money: pass confirm: true to save it." : ""}`,
+          plan,
+        });
+      }
+      const out = await writeTables(
+        keyword ? ["trackedKeyword"] : ["project"],
+        (t) => {
+          const { now } = clock();
+          if (keyword) {
+            const cur = (t.trackedKeyword || []).find((k) => k.projectId === p0.id && rosterKey(k.query) === rosterKey(keyword));
+            if (!cur) throw new Error(`"${keyword}" is not tracked for ${p0.name}.`);
+            return { ops: [{ op: "put", table: "trackedKeyword", row: { ...cur, schedule: { cadence: sched.cadence, ...(sched.everyDays ? { everyDays: sched.everyDays } : {}) }, updatedAt: now, updatedBy: CLAUDE } }] };
+          }
+          const cur = (t.project || []).find((x) => x.id === p0.id);
+          if (!cur) throw new Error(`${p0.name} was not found.`);
+          return { ops: [{ op: "put", table: "project", row: { ...cur, rankSchedule: sched, updatedAt: now } }] };
+        },
+        {},
+      );
+      return json({ project: projectRef(p0), ...writeReport(keyword ? "The keyword's cadence is set." : `Schedule is ${sched.cadence === "off" ? "off" : "on"}.`, out), plan });
+    }),
+  );
+}

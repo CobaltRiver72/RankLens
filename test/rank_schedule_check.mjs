@@ -1,0 +1,218 @@
+// Scheduled rank checks, the market store and competitors per keyword (docs/COMPETITOR-PLAN.md, Phase 1).
+// Throwaway data only: a fake vault, a fake DataForSEO, a fake spend ceiling.
+// Run: node test/rank_schedule_check.mjs
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { cadenceDays, effectiveSchedule, isDue, monthlyCost, normalizeSchedule } from "../src/lib/rank/schedule.ts";
+import { positionOf, suggestCompetitors, topDomains, withCompetitors } from "../src/lib/rank/competitors.ts";
+import { openMarketStore } from "../server/marketStore.mjs";
+import { createRankScheduler, scheduledRowId } from "../server/rankScheduler.mjs";
+import { createMarketApi } from "../server/marketApi.mjs";
+
+const ok = (m) => console.log(`  ✓ ${m}`);
+const DAY = 86_400_000;
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ranklens-rank-"));
+
+// --- the rules --------------------------------------------------------------------------
+{
+  assert.equal(cadenceDays({ cadence: "daily" }), 1);
+  assert.equal(cadenceDays({ cadence: "weekly" }), 7);
+  assert.equal(cadenceDays({ cadence: "custom", everyDays: 3 }), 3);
+  assert.equal(cadenceDays({ cadence: "custom" }), null);
+  assert.equal(cadenceDays({ cadence: "off" }), null);
+  assert.equal(effectiveSchedule({}, {}), null, "no schedule: off, nothing spends");
+  assert.equal(effectiveSchedule({ rankSchedule: { cadence: "off" } }, {}), null);
+  assert.deepEqual(effectiveSchedule({ rankSchedule: { cadence: "daily", depth: 20 } }, {}), { everyDays: 1, depth: 20, device: "desktop" });
+  assert.equal(effectiveSchedule({ rankSchedule: { cadence: "daily" } }, { schedule: { cadence: "off" } }), null, "a keyword can opt out");
+  assert.equal(effectiveSchedule({ rankSchedule: { cadence: "weekly" } }, { schedule: { cadence: "daily" } }).everyDays, 1, "a money keyword daily on a weekly client");
+  assert.equal(effectiveSchedule({ rankSchedule: { cadence: "daily" } }, { status: "retired" }), null);
+  const t = Date.parse("2026-10-03T06:10:00Z");
+  assert.equal(isDue(t, 1, t + DAY - 3 * 3_600_000), false);
+  assert.equal(isDue(t, 1, t + DAY - 2 * 3_600_000), true, "two hours of slack so a daily check never drifts later");
+  assert.equal(isDue(null, 7, t), true);
+  const cost = monthlyCost({ rankSchedule: { cadence: "daily", depth: 20 } }, [{ location: "Naples, FL" }, { location: "Naples, FL", schedule: { cadence: "weekly" } }, {}]);
+  assert.equal(cost.keywords, 2);
+  assert.equal(cost.skipped, 1, "no location: can't be checked, counted apart");
+  assert.equal(cost.usd, +(30 * 0.0012 + (30 / 7) * 0.0012).toFixed(2));
+  assert.throws(() => normalizeSchedule({ cadence: "hourly" }), /cadence must be/);
+  assert.throws(() => normalizeSchedule({ cadence: "custom", everyDays: 0 }), /everyDays/);
+  assert.deepEqual(normalizeSchedule({ cadence: "daily" }), { cadence: "daily", depth: 20 }, "default depth: top 20");
+  ok("cadence, a keyword's override, due with slack, the monthly cost, and safe input");
+}
+{
+  const items = [
+    { type: "organic", rankGroup: 1, domain: "www.yelp.com", url: "https://www.yelp.com/x" },
+    { type: "organic", rankGroup: 2, domain: "rival.example", url: "https://rival.example/ceramic/" },
+    { type: "organic", rankGroup: 3, domain: "client.example", url: "https://client.example/ceramic/" },
+    { type: "organic", rankGroup: 4, domain: "rival.example", url: "https://rival.example/other/" },
+    { type: "organic", rankGroup: 5, domain: "shop.other.example" },
+    { type: "local_pack", title: "Rival Detailing", domain: "rival.example" },
+  ];
+  assert.deepEqual(topDomains(items, 3).map((d) => d.domain), ["yelp.com", "rival.example", "client.example"]);
+  assert.equal(positionOf(items, "rival.example"), 2);
+  assert.equal(positionOf(items, "other.example"), 5, "a subdomain counts for its domain");
+  assert.equal(positionOf(items, "absent.example"), null);
+  const s = suggestCompetitors(items, { clientDomain: "https://www.client.example/", clientCompetitors: ["rival.example"] });
+  assert.deepEqual(s.map((x) => x.domain), ["rival.example", "shop.other.example", "yelp.com"], "the client left out; directories last");
+  assert.equal(s[0].knownForClient, true);
+  assert.equal(s[2].directory, true);
+  const now = 1000;
+  const c1 = withCompetitors(undefined, ["https://Rival.example/", "rival.example", "b.example"], "user", now);
+  assert.deepEqual(c1.map((c) => c.domain), ["rival.example", "b.example"]);
+  const c2 = withCompetitors(c1, ["b.example", "c.example"], "claude", 2000);
+  assert.equal(c2[0].since, 1000, "a kept competitor keeps its date and who chose it");
+  assert.equal(c2[1].chosenBy, "claude");
+  assert.throws(() => withCompetitors([], ["client.example"], "user", 1, "client.example"), /client's own site/);
+  assert.throws(() => withCompetitors([], ["not a domain"], "user", 1), /not a domain/);
+  ok("competitor suggestions (own site out, directories marked), positions, and choosing");
+}
+
+// --- the store ------------------------------------------------------------------------------
+const opened = await openMarketStore(path.join(dir, "market.sqlite"));
+assert.ok(opened.ok, opened.reason);
+const store = opened.store;
+const serpItems = (order) => order.map((d, i) => ({ type: "organic", rankGroup: i + 1, domain: d, url: `https://${d}/page/`, title: `T ${d}` }));
+{
+  const base = { projectId: "p1", keyword: "Ceramic  Coating Naples", locationName: "Naples,Florida,United States", device: "desktop", depth: 20 };
+  assert.equal(store.addCheck({ ...base, id: "a", checkedAt: 1000, items: serpItems(["rival.example", "client.example", "b.example"]) }), true);
+  assert.equal(store.addCheck({ ...base, id: "a", checkedAt: 1000, items: [] }), false, "the same check twice is a no-op");
+  store.addCheck({ ...base, id: "b", checkedAt: 2000, items: serpItems(["client.example", "rival.example", "b.example"]) }, "schedule");
+  store.addCheck({ ...base, id: "e", checkedAt: 3000, error: "boom" }, "schedule");
+  const latest = store.latest("p1");
+  assert.equal(latest.length, 1);
+  assert.equal(latest[0].id, "b", "an error is never the latest");
+  assert.equal(latest[0].previous.id, "a");
+  assert.equal(latest[0].keyword, "ceramic coating naples", "keyed like the roster");
+  const pos = store.positions("p1", "ceramic coating naples", ["client.example", "rival.example", "gone.example"], { from: 0, to: 10_000 });
+  assert.deepEqual(pos.map((x) => x.positions), [
+    { "client.example": 2, "rival.example": 1, "gone.example": null },
+    { "client.example": 1, "rival.example": 2, "gone.example": null },
+  ]);
+  assert.equal(store.history("p1", "Ceramic coating naples", { from: 0, to: 10_000 }).length, 3);
+  assert.equal(store.lastChecked("p1").get("ceramic coating naples|naples,florida,united states|desktop").at, 2000);
+  ok("the market store: once per check, latest + previous, positions per domain, history");
+}
+
+// --- the scheduler ----------------------------------------------------------------------------
+function fakeVault(tables) {
+  let mtimeMs = 1;
+  const patches = [];
+  return {
+    tables,
+    patches,
+    async read(names) {
+      return { mtimeMs, tables: Object.fromEntries(names.map((n) => [n, JSON.parse(JSON.stringify(tables[n] || []))])) };
+    },
+    async patch(ops, base) {
+      if (base !== mtimeMs) return { ok: false, status: 412, body: {} };
+      for (const o of ops) {
+        const rows = (tables[o.table] ||= []);
+        const at = rows.findIndex((r) => r.id === o.row.id);
+        if (at >= 0) rows[at] = o.row;
+        else rows.push(o.row);
+      }
+      patches.push(ops);
+      mtimeMs++;
+      return { ok: true, status: 200, body: { ok: true, mtimeMs } };
+    },
+  };
+}
+{
+  let clock = Date.parse("2026-10-03T06:00:00Z");
+  const kw = (projectId, query, extra = {}) => ({ id: `${projectId}|${query}`, projectId, query, status: "active", location: "Naples, FL", ...extra });
+  const vault = fakeVault({
+    project: [
+      { id: "on", name: "On Co", client: "https://client.example/", rankSchedule: { cadence: "daily", depth: 20 } },
+      { id: "off", name: "Off Co", client: "https://off.example/" },
+      { id: "gone", name: "Trashed", client: "https://t.example/", trashedAt: 1, rankSchedule: { cadence: "daily" } },
+    ],
+    trackedKeyword: [
+      kw("on", "ceramic coating naples"),
+      kw("on", "ppf naples", { schedule: { cadence: "weekly" } }),
+      kw("on", "no place", { location: undefined }),
+      kw("on", "retired one", { status: "retired" }),
+      kw("off", "never checked"),
+      kw("gone", "trashed client"),
+    ],
+    serpCheck: [{ id: "manual-1", projectId: "on", keyword: "old manual", locationName: "Naples,Florida,United States", device: "desktop", depth: 10, checkedAt: clock - 5 * DAY, items: serpItems(["client.example"]) }],
+  });
+  let spent = 0;
+  let ceiling = 1;
+  const spend = { async reserve({ dataforseoUsd }) { if (spent + dataforseoUsd > ceiling) return { ok: false, reason: "spend-ceiling" }; spent += dataforseoUsd; return { ok: true }; } };
+  const asked = [];
+  const serp = async (items) => {
+    asked.push(...items);
+    return items.map((it) => ({ id: it.id, keyword: it.keyword, checkedAt: clock, items: serpItems(["rival.example", "client.example", "b.example"]), itemTypes: ["organic"] }));
+  };
+  const sched = createRankScheduler({ vault, store, spend, serp, stateFile: path.join(dir, "schedule.json"), now: () => clock });
+
+  const preview = await sched.preview();
+  assert.equal(preview.due, 2, "only the switched-on client's active keywords with a location");
+  assert.equal(preview.costUsd, +(2 * 0.0012).toFixed(4));
+  assert.ok(preview.skipped.some((s) => s.keyword === "no place"));
+
+  const r1 = await sched.run();
+  assert.equal(r1.checked, 2);
+  assert.equal(r1.mirrored, 1, "the hand-made check was copied into the store");
+  assert.ok(store.has("manual-1"));
+  assert.deepEqual(asked.map((a) => [a.keyword, a.depth, a.locationName, a.device]), [
+    ["ceramic coating naples", 20, "Naples,Florida,United States", "desktop"],
+    ["ppf naples", 20, "Naples,Florida,United States", "desktop"],
+  ]);
+  assert.equal(spent, +(2 * 0.0012).toFixed(6), "spent only through the ceiling, before the call");
+  const rowId = scheduledRowId("on", "ceramic coating naples", "Naples,Florida,United States", "desktop");
+  const latestRow = vault.tables.serpCheck.find((r) => r.id === rowId);
+  assert.ok(latestRow, "the latest scheduled check is in the vault for the SERP Tracker");
+  assert.equal(latestRow.createdBy, "rank-schedule");
+  assert.ok(!vault.tables.serpCheck.some((r) => r.projectId === "off"), "a client switched off never spends");
+
+  // A day later: only the daily one is due; the weekly one waits. The vault still has ONE row per keyword.
+  clock += DAY;
+  asked.length = 0;
+  const r2 = await sched.run();
+  assert.equal(r2.checked, 1);
+  assert.deepEqual(asked.map((a) => a.keyword), ["ceramic coating naples"]);
+  assert.equal(vault.tables.serpCheck.filter((r) => r.id === rowId).length, 1, "the vault keeps one row per keyword, however many days");
+  assert.equal(store.history("on", "ceramic coating naples", { from: 0, to: clock + 1 }).length, 2, "the store keeps every day");
+
+  // The ceiling: nothing is called once it is reached, and the run says why.
+  clock += DAY;
+  ceiling = spent; // no room left
+  asked.length = 0;
+  const r3 = await sched.run();
+  assert.equal(asked.length, 0);
+  assert.equal(r3.stopped, "spend-ceiling");
+  assert.equal((await sched.status()).lastError.message, "spend-ceiling");
+
+  // A 412 from a browser save in between: the scheduler re-reads and puts its rows again.
+  ceiling = 10;
+  const realPatch = vault.patch;
+  let once = true;
+  vault.patch = async (ops, base) => (once ? ((once = false), { ok: false, status: 412, body: {} }) : realPatch(ops, base));
+  const r4 = await sched.run({ projectId: "on", force: true });
+  assert.equal(r4.checked, 2, "force: every scheduled keyword of that client, due or not");
+  assert.equal(r4.vault, undefined, "written after the retry");
+  vault.patch = realPatch;
+
+  // The API over the same store.
+  const sendJson = (res, code, body) => Object.assign(res, { code, body });
+  const api = createMarketApi({ store, scheduler: sched, sendJson, now: () => clock });
+  const call = async (method, q) => {
+    const res = {};
+    assert.equal(await api({ method }, res, new URL(`http://x${q}`)), true);
+    return res;
+  };
+  const latest = await call("GET", "/api/market/latest?client=on");
+  assert.equal(latest.code, 200);
+  assert.ok(latest.body.checks.some((c) => c.keyword === "ceramic coating naples" && c.previous));
+  const pts = await call("GET", "/api/market/positions?client=on&keyword=ceramic%20coating%20naples&domains=rival.example,client.example");
+  assert.ok(pts.body.points.length >= 3 && pts.body.points.every((p) => p.positions["rival.example"] === 1));
+  assert.equal((await call("GET", "/api/market/latest")).code, 400);
+  assert.equal((await call("GET", "/api/market/status")).body.store.checks > 0, true);
+  ok("the schedule: only switched-on clients, due by cadence, through the spend ceiling, one vault row per keyword, every check in the store, API");
+}
+
+store.close();
+console.log("rank schedule checks passed");

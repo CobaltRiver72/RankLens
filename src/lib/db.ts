@@ -1,3 +1,4 @@
+import type { RankSchedule } from "./rank/schedule";
 import Dexie, { type EntityTable } from "dexie";
 import type {
   BacklinkImport,
@@ -112,6 +113,14 @@ export interface Project {
    * operator always confirms.
    */
   competitorNames?: string[];
+  /**
+   * Competitor DOMAINS chosen for any of this client's keywords (the union of
+   * trackedKeyword.competitors), so a domain chosen once is offered for every
+   * keyword. Small; the positions themselves live in the server's market store.
+   */
+  competitorDomains?: string[];
+  /** When this client's tracked keywords are checked on Google (lib/rank/schedule.ts). Absent = off: nothing spends until it is switched on. */
+  rankSchedule?: RankSchedule;
   // Spam/unwanted URL exclusions (non-destructive; hide from all views).
   excludedPages?: string[]; // exact page URLs
   excludedPatterns?: string[]; // substring patterns, e.g. "/commodity/"

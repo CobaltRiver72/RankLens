@@ -42,7 +42,26 @@ Claude uses both through the MCP to make the decisions. **No new pages where an 
 | Ahrefs API | `companion/providers/ahrefs.mjs` | DR / traffic only, no backlinks |
 | Background jobs | `gscAutoSync.mjs`, `placementMonitor.mjs` | The pattern a schedule follows |
 
-## Phase 1 — the keyword hub (Rank Tracker)
+## Phase 1 — the keyword hub (Rank Tracker) — BUILT 2026-10-03
+
+**Status:** built and tested on throwaway data; deployed with the schedule OFF for every client (nothing spends
+until a client's schedule is switched on). Not yet run on SFSC (the user's go). What was built:
+- `server/marketStore.mjs` (`STATE_DIR/market/market.sqlite`): every check, by hand or scheduled; hand-made and
+  Claude's checks in the vault are copied in hourly. `server/rankScheduler.mjs`: every 15 min, due by cadence,
+  through the spend ceiling; the latest scheduled check per keyword is ONE vault row (`sched|…`), history stays
+  in the store. `RANKLENS_RANK_SCHEDULER=0` turns the timer off. `server/marketApi.mjs`: `/api/market/*`.
+- Rules: `src/lib/rank/schedule.ts`, `src/lib/rank/competitors.ts`. Fields: `project.rankSchedule`,
+  `project.competitorDomains`, `trackedKeyword.competitors`, `trackedKeyword.schedule`.
+- Rank Tracker → Tracked keywords: the schedule control (cost over 30 days, a second click to confirm more
+  spend, "Check now" shows what is due and its cost first), a Google column (position and move since the last
+  check), a Competitors column, and the Competitors panel (top 4 now, suggestions to tick, the keyword's own
+  cadence, you vs each competitor check by check).
+- MCP: `suggest_competitors`, `set_keyword_competitors`, `competitor_positions`, `rank_schedule`, `set_rank_schedule`.
+- Tests: `test/rank_schedule_check.mjs`, `test/competitors_mcp_check.mjs`.
+- Phase 1 step 4 changed: the existing SERP history stays in the vault (no one-time move); new history goes to
+  the store, so the vault only grows by one row per scheduled keyword.
+
+The original plan:
 
 1. **Competitors per keyword.** `trackedKeyword.competitors: { domain, page?, chosenBy: user|claude, since }[]`
    (vault, small). A client-level list too (`project.competitorDomains`), so a domain chosen once is offered
@@ -60,7 +79,7 @@ Claude uses both through the MCP to make the decisions. **No new pages where an 
 6. **MCP:** `set_keyword_competitors`, `suggest_competitors`, `set_rank_schedule` (cost preview, confirm),
    `competitor_positions` (history per keyword and per competitor).
 
-*Done when:* SoFlo's money keywords check on schedule for a week, cost matches the preview, and the user
+*Done when:* SFSC's money keywords check on schedule for a week, cost matches the preview, and the user
 and Claude have chosen competitors for each.
 
 ## Phase 2 — competitor backlinks and anchors (imports first)
@@ -76,7 +95,7 @@ and Claude have chosen competitors for each.
    one click to a Link Plan item.
 5. **MCP:** `competitor_backlinks`, `anchor_compare`, `link_gap`.
 
-*Done when:* for SoFlo's top 3 competitors, an Ahrefs and a Semrush export load, the compare view and
+*Done when:* for SFSC's top 3 competitors, an Ahrefs and a Semrush export load, the compare view and
 `link_gap` agree, and nothing changed in the client's own backlink numbers.
 
 ## Phase 3 — pulling instead of importing (APIs, within the caps)
@@ -108,12 +127,16 @@ The earlier stages, now fed by competitors:
 
 1. **Now, LinkMap session:** fix Jev (city pages under `/area-we-serve/`, category archives in dupes,
    confidence bars tuned on real answers), re-run the SoFlo pilot.
-2. **Now, RankLens:** Phase 1, then Phase 2. Pilot on SoFlo; then the other clients.
+2. **Now, RankLens:** Phase 1, then Phase 2. Pilot on SFSC; then the other clients.
 3. Phase 3 after the user confirms which API plans exist; Phase 4 after Jev passes; Phase 5 last.
 
-## Decisions the user still owns
+## Decisions (2026-10-03)
 
-- Which paid APIs exist: DataForSEO Backlinks (has its own pricing/minimum — check before turning on),
-  Ahrefs API, Semrush API units. Until then: files.
-- The default schedule and the daily spend ceiling.
-- The competitors (with Claude), per keyword.
+- **APIs the user has:** DataForSEO Backlinks, Ahrefs API (units) and Semrush API (units). All three get
+  pulled in Phase 3; files from all three stay supported. Each paid pull still shows its cost first.
+- **Default schedule:** daily, top 20. A client's schedule is switched on per client (nothing spends until
+  it is); the default when switching on is daily / top 20.
+- **Pilot client: SFSC** (not SoFlo). Built and tested on throwaway data first; the live SFSC run is the
+  user's go.
+- Still the user's: the daily spend ceiling (today `MAX_DATAFORSEO_USD_PER_DAY`, default $25) and the
+  competitors per keyword (with Claude).

@@ -1,0 +1,118 @@
+// ---------------------------------------------------------------------------
+// Competitors per keyword (docs/COMPETITOR-PLAN.md, Phase 1).
+//
+// Competitors are CHOSEN, never assumed: RankLens suggests the domains that
+// rank in the stored top 10 (directories and social sites marked as such, the
+// client's own domain left out), and the user or Claude confirms. A domain
+// chosen once is offered again for the client's other keywords.
+//
+// Pure: the app, the server and the MCP load it.
+// ---------------------------------------------------------------------------
+
+import { normalizeDomain } from "../projectDomain.ts";
+
+export interface KeywordCompetitor {
+  domain: string;
+  chosenBy: "user" | "claude";
+  /** When it was chosen (ms). */
+  since: number;
+}
+
+/** A result as the market store and serpCheck both hold it. */
+export interface RankedItem {
+  type: string;
+  rankGroup?: number;
+  domain?: string;
+  url?: string;
+  title?: string;
+}
+
+/**
+ * Sites that rank for nearly every local keyword without being a business that
+ * competes for the job: suggested last and marked, never left out (a user may
+ * still want to beat Yelp's list page).
+ */
+const DIRECTORIES = [
+  "yelp.com", "facebook.com", "instagram.com", "youtube.com", "tiktok.com", "reddit.com", "linkedin.com", "x.com", "twitter.com",
+  "yellowpages.com", "bbb.org", "angi.com", "angieslist.com", "homeadvisor.com", "thumbtack.com", "nextdoor.com", "mapquest.com",
+  "tripadvisor.com", "houzz.com", "porch.com", "bark.com", "manta.com", "superpages.com", "chamberofcommerce.com", "wikipedia.org",
+  "amazon.com", "google.com", "apple.com", "expertise.com", "threebestrated.com", "birdeye.com", "groupon.com",
+];
+
+/** The registrable-ish domain a result belongs to, normalised the way the app keys clients. */
+export function domainOf(it: { domain?: string; url?: string }): string | undefined {
+  return normalizeDomain(it.domain) ?? normalizeDomain(it.url);
+}
+
+export function isDirectory(domain: string): boolean {
+  const d = normalizeDomain(domain) ?? domain;
+  return DIRECTORIES.some((x) => d === x || d.endsWith(`.${x}`));
+}
+
+/** A domain's best organic position in a check, or null when it isn't in the results read. */
+export function positionOf(items: readonly RankedItem[], domain: string): number | null {
+  const want = normalizeDomain(domain);
+  if (!want) return null;
+  let best: number | null = null;
+  for (const it of items) {
+    if (it.type !== "organic" || it.rankGroup == null) continue;
+    const d = domainOf(it);
+    if (d === want || (d && d.endsWith(`.${want}`))) best = best === null ? it.rankGroup : Math.min(best, it.rankGroup);
+  }
+  return best;
+}
+
+/** The domains in the top `n` organic results, in order, each once. */
+export function topDomains(items: readonly RankedItem[], n = 4): { domain: string; position: number; url?: string; title?: string }[] {
+  const out: { domain: string; position: number; url?: string; title?: string }[] = [];
+  const seen = new Set<string>();
+  for (const it of [...items].filter((x) => x.type === "organic" && x.rankGroup != null).sort((a, b) => (a.rankGroup ?? 0) - (b.rankGroup ?? 0))) {
+    const d = domainOf(it);
+    if (!d || seen.has(d)) continue;
+    seen.add(d);
+    out.push({ domain: d, position: it.rankGroup as number, ...(it.url ? { url: it.url } : {}), ...(it.title ? { title: it.title } : {}) });
+    if (out.length >= n) break;
+  }
+  return out;
+}
+
+export interface CompetitorSuggestion {
+  domain: string;
+  position: number;
+  directory: boolean;
+  /** Already chosen for another of the client's keywords. */
+  knownForClient: boolean;
+  chosen: boolean;
+}
+
+/**
+ * Suggestions for one keyword from its latest check: the top 10's domains
+ * without the client's own, real businesses first, then directories.
+ */
+export function suggestCompetitors(
+  items: readonly RankedItem[],
+  o: { clientDomain?: string; chosen?: readonly KeywordCompetitor[]; clientCompetitors?: readonly string[]; top?: number },
+): CompetitorSuggestion[] {
+  const own = normalizeDomain(o.clientDomain);
+  const chosen = new Set((o.chosen ?? []).map((c) => c.domain));
+  const known = new Set((o.clientCompetitors ?? []).map((d) => normalizeDomain(d) ?? d));
+  return topDomains(items, o.top ?? 10)
+    .filter((t) => !own || (t.domain !== own && !t.domain.endsWith(`.${own}`)))
+    .map((t) => ({ domain: t.domain, position: t.position, directory: isDirectory(t.domain), knownForClient: known.has(t.domain), chosen: chosen.has(t.domain) }))
+    .sort((a, b) => Number(a.directory) - Number(b.directory) || a.position - b.position);
+}
+
+/** Set a keyword's competitors to exactly `domains` (normalised, each once, at most 10), keeping each kept one's `since` and `chosenBy`. */
+export function withCompetitors(current: readonly KeywordCompetitor[] | undefined, domains: readonly string[], by: "user" | "claude", now: number, clientDomain?: string): KeywordCompetitor[] {
+  const own = normalizeDomain(clientDomain);
+  const out: KeywordCompetitor[] = [];
+  for (const raw of domains) {
+    const d = normalizeDomain(raw);
+    if (!d) throw new Error(`"${raw}" is not a domain`);
+    if (own && d === own) throw new Error(`${d} is the client's own site`);
+    if (out.some((c) => c.domain === d)) continue;
+    out.push((current ?? []).find((c) => c.domain === d) ?? { domain: d, chosenBy: by, since: now });
+  }
+  if (out.length > 10) throw new Error("at most 10 competitors per keyword (3–4 is what the plan reads)");
+  return out;
+}

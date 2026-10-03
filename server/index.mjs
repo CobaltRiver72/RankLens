@@ -159,6 +159,8 @@ const filesApi = createFilesApi({ files, sendJson: json });
 // Loaded after listen() and never at the top: it imports TypeScript by Node's
 // type stripping, and if that cannot load here the rest of the app must still boot.
 let placementApi = null;
+// The market store and the rank schedule (marketStore.mjs, rankScheduler.mjs): set up after listen().
+let marketApi = null;
 
 // The daily off-server copy to RankLens's own Cloudflare R2 bucket
 // (offsiteBackup.mjs). Off until the RANKLENS_R2_* variables are set; capped
@@ -502,6 +504,16 @@ const server = http.createServer(async (req, res) => {
       if (await placementApi(req, res, url)) return;
     }
 
+    // SERP check history, competitors' positions and the rank schedule (marketApi.mjs).
+    if (pathname.startsWith("/api/market/")) {
+      if (!marketApi) return json(res, 503, { ok: false, code: "market-starting" });
+      if (req.method === "POST") {
+        const retryS = overLimit(`${ip}:market`, 10, 60 * 1000);
+        if (retryS) return rateLimited(res, retryS);
+      }
+      if (await marketApi(req, res, url)) return;
+    }
+
     // The off-server backup: its state, a run now, a read-back check.
     if (pathname === "/api/backup/offsite" && req.method === "GET") return json(res, 200, { ok: true, ...offsite.status() });
     if (pathname.startsWith("/api/backup/offsite/") && req.method === "POST") {
@@ -565,6 +577,44 @@ async function startPlacementMonitor() {
     console.log("[ranklens] placement  weekly re-check of live links and PR placements on");
   } catch (e) {
     console.error("[ranklens] placement monitor failed to start:", e);
+  }
+}
+
+/**
+ * The market store (every SERP check, by hand or scheduled) and the rank
+ * schedule. The store always opens; the timer is ON unless
+ * RANKLENS_RANK_SCHEDULER=0 (or false/off/no) — and even on, it spends only for
+ * clients whose schedule someone switched on (docs/COMPETITOR-PLAN.md).
+ */
+async function startMarket() {
+  try {
+    const { openMarketStore } = await import("./marketStore.mjs");
+    const { createMarketApi } = await import("./marketApi.mjs");
+    const opened = await openMarketStore(path.join(STATE_DIR, "market", "market.sqlite"));
+    if (!opened.ok) {
+      console.warn(`[ranklens] market     store unavailable: ${opened.reason}`);
+      marketApi = createMarketApi({ store: null, scheduler: null, sendJson: json });
+      return;
+    }
+    let scheduler = null;
+    if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_RANK_SCHEDULER ?? "").trim())) {
+      console.log(`[ranklens] market     store on; rank schedule off (RANKLENS_RANK_SCHEDULER=${process.env.RANKLENS_RANK_SCHEDULER})`);
+    } else {
+      const R = await import("./rankScheduler.mjs");
+      const M = await import("./placementMonitor.mjs");
+      scheduler = R.createRankScheduler({
+        vault: M.createInProcessVault(vault.handle, R.SCHEDULE_ACTOR),
+        store: opened.store,
+        spend: companion.spend,
+        serp: R.dataforseoSerp(),
+        stateFile: path.join(STATE_DIR, "market", "schedule.json"),
+      });
+      scheduler.start();
+      console.log("[ranklens] market     store on; rank schedule on (only clients whose schedule is switched on)");
+    }
+    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json });
+  } catch (e) {
+    console.error("[ranklens] market store failed to start:", e);
   }
 }
 
@@ -641,6 +691,7 @@ async function main() {
     // — it only means the companion is ready before anyone asks it anything.
     companion.warm();
     void startPlacementMonitor();
+    void startMarket();
   });
 }
 

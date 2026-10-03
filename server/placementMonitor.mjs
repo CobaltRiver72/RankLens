@@ -172,7 +172,7 @@ export function runInWorker(job, { timeoutMs = CHECK_LIMIT_MS } = {}) {
  * inside the process is refused (ECONNREFUSED — seen live).
  * @param {(req: any, res: any, url: string) => Promise<unknown>} handle  createVaultRoutes().handle
  */
-export function createInProcessVault(handle) {
+export function createInProcessVault(handle, actor = MONITOR_ACTOR) {
   function call(method, url, headers = {}, body) {
     return new Promise((resolve, reject) => {
       const payload = body === undefined ? [] : [Buffer.from(JSON.stringify(body))];
@@ -224,7 +224,7 @@ export function createInProcessVault(handle) {
     },
     /** @returns {Promise<{ ok: boolean, status: number, body: any }>} */
     async patch(ops, baseMtime) {
-      const r = await call("POST", "/__vault/patch", { "content-type": "application/json", "x-vault-base-mtime": baseMtime, "x-vault-actor": MONITOR_ACTOR }, { ops });
+      const r = await call("POST", "/__vault/patch", { "content-type": "application/json", "x-vault-base-mtime": baseMtime, "x-vault-actor": actor }, { ops });
       return { ok: r.status === 200 && !!r.body?.ok, status: r.status, body: r.body };
     },
   };

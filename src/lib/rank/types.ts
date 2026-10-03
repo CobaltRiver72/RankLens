@@ -25,6 +25,8 @@
 // sync is trackedKeyword: small, hand-made, and irreplaceable.
 // ---------------------------------------------------------------------------
 
+import type { KeywordCompetitor } from "./competitors.ts";
+import type { KeywordSchedule } from "./schedule.ts";
 import type { Provenance } from "../provenance.ts";
 
 /** One keyword's Search Console metrics for one single day. */
@@ -83,6 +85,10 @@ export interface TrackedKeyword extends Provenance {
   device?: "desktop" | "mobile";
   priority?: "low" | "medium" | "high";
   tags?: string[];
+  /** The competitors chosen for this keyword by the user or Claude (lib/rank/competitors.ts). */
+  competitors?: KeywordCompetitor[];
+  /** This keyword's own check cadence, over its client's (lib/rank/schedule.ts). */
+  schedule?: KeywordSchedule;
   updatedAt?: number;
 }
 

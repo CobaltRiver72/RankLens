@@ -229,3 +229,11 @@ Two more independent reviews (Stage 2; orphan delete + rules + monitor). Fixed:
 - **Link scanner**: the `<img alt>` lookup was quadratic (12 s on 400 KB); now 5 ms.
 - **Monitor**: `RANKLENS_PLACEMENT_MONITOR` accepts 0/false/off/no; its test waits on the child's own "listening" line with one 60 s deadline, waits for the child to exit, and its 5 MB timing limit is 5 s.
 - Tests: new `gsc_coverage_check.mjs`; added cases to `work_results`, `client_report`, `work_plan`, `gsc_orphans`, `gsc_sync_rules`, `placement_hostile_fixes`. MCP test seeds now mark the whole 16-month history fetched and the connected clients tracked, as live.
+
+### 2026-10-03 (this laptop): competitors plan, and its Phase 1 built
+The next roadmap is `docs/COMPETITOR-PLAN.md` (competitors per keyword, scheduled rank checks, competitor backlinks,
+then the planning brain). User decisions: all three APIs (DataForSEO Backlinks, Ahrefs, Semrush units), default
+schedule daily / top 20 but OFF until a client is switched on, pilot client SFSC. **Phase 1 is built** (see the plan's
+Phase 1 status): market store + scheduler on the server, Rank Tracker schedule control / Google and Competitors
+columns / Competitors panel, 5 MCP tools. 79 of 79 suites pass; checked in the browser at 800 px and 375 px on an
+invented client (no real data, no DataForSEO key, nothing spent). Live: the scheduler runs but every client is off.

@@ -1,0 +1,211 @@
+// Competitors per keyword and the rank schedule, end to end (docs/COMPETITOR-PLAN.md, Phase 1): a REAL server on a
+// throwaway state directory (no DataForSEO key: nothing can spend), hand-made SERP checks in the vault copied into
+// the market store, and a real MCP client choosing competitors and setting a schedule. Nothing real is read.
+// Run: node test/competitors_mcp_check.mjs        (mcp/node_modules installed)
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import zlib from "node:zlib";
+import { hashPassword } from "../server/auth.mjs";
+
+const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const PASSWORD = "competitor check";
+const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "ranklens-competitors-"));
+const port = 20000 + Math.floor(Math.random() * 20000);
+const base = `http://127.0.0.1:${port}`;
+const log = (...a) => console.log(...a);
+const DAY = 86_400_000;
+
+let child;
+let serverLog = "";
+async function startServer() {
+  child = spawn(process.execPath, [path.join(REPO, "server/index.mjs")], {
+    env: {
+      ...process.env,
+      PORT: String(port),
+      RANKLENS_PASSWORD_HASH: hashPassword(PASSWORD),
+      RANKLENS_SESSION_SECRET: crypto.randomBytes(32).toString("hex"),
+      RANKLENS_STATE_DIR: stateDir,
+      RANKLENS_VAULT_DIR: "",
+      RANKLENS_DATA_DIR: path.join(stateDir, "companion"),
+      PUBLIC_BASE_URL: "",
+      RANKLENS_TRUSTED_PROXIES: "0",
+      GOOGLE_OAUTH_CLIENT_ID: "",
+      GOOGLE_OAUTH_CLIENT_SECRET: "",
+      RANKLENS_GSC_INGEST: "0",
+      RANKLENS_PLACEMENT_MONITOR: "0",
+      DATAFORSEO_LOGIN: "",
+      DATAFORSEO_PASSWORD: "",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stdout.on("data", (c) => (serverLog += c));
+  child.stderr.on("data", (c) => (serverLog += c));
+  const deadline = Date.now() + 60_000;
+  while (!new RegExp(`listening on :${port}\\b`).test(serverLog)) {
+    if (child.exitCode !== null || Date.now() > deadline) throw new Error("server did not start:\n" + serverLog);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  while (!/market\s+store on/.test(serverLog)) {
+    if (Date.now() > deadline) throw new Error("the market store did not start:\n" + serverLog);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+let cookie;
+async function browserLogin() {
+  const res = await fetch(`${base}/auth/login`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ password: PASSWORD }), redirect: "manual" });
+  cookie = res.headers.getSetCookie().find((c) => c.startsWith("rl_session=")).split(";")[0];
+}
+const realFetch = globalThis.fetch;
+async function browserPut(data) {
+  const counts = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v.length]));
+  const r = await realFetch(`${base}/__vault/snapshot`, { method: "PUT", headers: { cookie, "content-type": "application/json", "content-encoding": "gzip", "x-vault-counts": JSON.stringify(counts) }, body: zlib.gzipSync(JSON.stringify(data)) });
+  return { status: r.status, body: await r.json() };
+}
+async function vaultTable(name) {
+  const r = await realFetch(`${base}/__vault/tables?names=${name}`, { headers: { cookie } });
+  return (await r.json()).tables[name] ?? [];
+}
+const market = async (method, q) => {
+  const r = await realFetch(`${base}/api/market/${q}`, { method, headers: { cookie, "sec-fetch-site": "same-origin" } });
+  return { status: r.status, body: await r.json() };
+};
+
+let client;
+async function connectMcp() {
+  process.env.RANKLENS_URL = base;
+  process.env.RANKLENS_PASSWORD = PASSWORD;
+  const { server } = await import("../mcp/server.mjs");
+  const { Client } = await import("../mcp/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js");
+  const { InMemoryTransport } = await import("../mcp/node_modules/@modelcontextprotocol/sdk/dist/esm/inMemory.js");
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await server.connect(a);
+  client = new Client({ name: "competitor-check", version: "1" });
+  await client.connect(b);
+}
+async function call(name, args = {}, { expectError = false } = {}) {
+  const res = await client.callTool({ name, arguments: args });
+  const text = res.content?.[0]?.text ?? "";
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = text;
+  }
+  if (expectError) assert.ok(res.isError, `${name} should have failed, got ${text.slice(0, 400)}`);
+  else assert.ok(!res.isError, `${name} failed: ${text.slice(0, 800)}`);
+  return body;
+}
+
+const P = { id: "p-comp", name: "Competitor Test Detailer", client: "https://client.invalid/", createdAt: 1, updatedAt: 1 };
+const kw = (query, extra = {}) => ({ id: `${P.id}|${query}`, projectId: P.id, query, status: "active", addedAt: 1, location: "Naples, FL", tier: "money", ...extra });
+const organic = (domains) => domains.map((d, i) => ({ type: "organic", rankGroup: i + 1, domain: d, url: `https://${d}/ceramic/`, title: `Title ${d}` }));
+const check = (id, keyword, at, domains) => ({ id, projectId: P.id, keyword, locationScope: "local", locationName: "Naples,Florida,United States", device: "desktop", checkedAt: at, depth: 20, items: organic(domains), itemTypes: ["organic"] });
+
+async function main() {
+  await startServer();
+  await browserLogin();
+  const now = Date.now();
+  const seeded = await browserPut({
+    project: [P],
+    trackedKeyword: [kw("ceramic coating naples"), kw("ppf naples"), kw("no location", { location: undefined })],
+    serpCheck: [
+      check("m1", "ceramic coating naples", now - 3 * DAY, ["www.yelp.com", "rival.invalid", "client.invalid", "other.invalid"]),
+      check("m2", "ceramic coating naples", now - 2 * DAY, ["rival.invalid", "www.yelp.com", "other.invalid", "client.invalid"]),
+      check("m3", "ppf naples", now - 2 * DAY, ["client.invalid", "ppfshop.invalid"]),
+    ],
+    workItem: [], annotation: [], issue: [], "~tombstones": [],
+  });
+  assert.equal(seeded.status, 200, JSON.stringify(seeded.body));
+
+  // A run copies the hand-made checks into the store; with no DataForSEO key it spends nothing and says so.
+  const run = await market("POST", `run?client=${P.id}`);
+  assert.equal(run.status, 200, JSON.stringify(run.body));
+  assert.equal(run.body.run.mirrored, 3);
+  assert.equal(run.body.run.due, 0, "the schedule is off: nothing is due");
+  const latest = await market("GET", `latest?client=${P.id}`);
+  assert.equal(latest.body.checks.length, 2);
+  assert.equal(latest.body.checks.find((c) => c.keyword === "ceramic coating naples").previous.id, "m1");
+  assert.equal((await realFetch(`${base}/api/market/latest?client=${P.id}`)).status, 401, "signed out: nothing");
+  log("  ok: hand-made checks copied into the market store; latest + previous per keyword; signed-in only");
+
+  await connectMcp();
+  const tools = (await client.listTools()).tools.map((t) => t.name);
+  for (const t of ["suggest_competitors", "set_keyword_competitors", "competitor_positions", "rank_schedule", "set_rank_schedule"]) assert.ok(tools.includes(t), t);
+
+  const sug = await call("suggest_competitors", { project: P.id });
+  const ceramic = sug.keywords.find((k) => k.keyword === "ceramic coating naples");
+  assert.equal(ceramic.clientPosition, 4);
+  assert.deepEqual(ceramic.suggestions.map((s) => s.domain), ["rival.invalid", "other.invalid", "yelp.com"], "own site out, directories last");
+  assert.equal(ceramic.suggestions[2].directory, true);
+  assert.equal(sug.keywords.find((k) => k.keyword === "no location").checked, false);
+
+  const dry = await call("set_keyword_competitors", { project: P.id, keyword: "Ceramic Coating Naples", domains: ["rival.invalid", "https://other.invalid/x"], dryRun: true });
+  assert.equal(dry.wrote, false);
+  assert.ok(!(await vaultTable("trackedKeyword")).some((k) => k.competitors), "a dry run writes nothing");
+  const set = await call("set_keyword_competitors", { project: P.id, keyword: "Ceramic Coating Naples", domains: ["rival.invalid", "https://other.invalid/x"], evidence: "top 4 in the latest check, agreed with the user" });
+  assert.deepEqual(set.competitors.map((c) => c.domain), ["rival.invalid", "other.invalid"]);
+  const row = (await vaultTable("trackedKeyword")).find((k) => k.query === "ceramic coating naples");
+  assert.ok(row.competitors.every((c) => c.chosenBy === "claude" && c.since));
+  assert.deepEqual((await vaultTable("project"))[0].competitorDomains, ["rival.invalid", "other.invalid"], "added to the client's list");
+  await call("set_keyword_competitors", { project: P.id, keyword: "ppf naples", domains: ["client.invalid"] }, { expectError: true });
+  assert.equal((await call("suggest_competitors", { project: P.id, keyword: "ppf naples" })).keywords[0].suggestions[0].knownForClient, false);
+  log("  ok: suggest_competitors and set_keyword_competitors (dry run first; the client's own site refused; the client's list grows)");
+
+  const pos = await call("competitor_positions", { project: P.id, keyword: "ceramic coating naples" });
+  assert.deepEqual(pos.checks.map((c) => c.positions), [
+    { "client.invalid": 3, "rival.invalid": 2, "other.invalid": 4 },
+    { "client.invalid": 4, "rival.invalid": 1, "other.invalid": 3 },
+  ]);
+  assert.deepEqual(pos.topNow.top.map((t) => t.domain), ["rival.invalid", "yelp.com", "other.invalid", "client.invalid"]);
+  log("  ok: competitor_positions — ours and each competitor's, check by check, and the top 4 now");
+
+  const off = await call("rank_schedule", { project: P.id });
+  assert.equal(off.schedule.cadence, "off");
+  assert.equal(off.costOver30Days.usd, 0);
+  const ask = await call("set_rank_schedule", { project: P.id, cadence: "daily" });
+  assert.equal(ask.wrote, false, "switching on spends: not without confirm");
+  assert.match(ask.summary, /pass confirm: true/);
+  assert.equal(ask.plan.after.keywords, 2);
+  assert.equal(ask.plan.after.skipped, 1, "the keyword with no location is counted apart");
+  assert.ok(!(await vaultTable("project"))[0].rankSchedule);
+  const on = await call("set_rank_schedule", { project: P.id, cadence: "daily", confirm: true });
+  assert.match(on.summary, /Schedule is on/);
+  assert.deepEqual((await vaultTable("project"))[0].rankSchedule, { cadence: "daily", depth: 20 });
+  assert.deepEqual((await vaultTable("project"))[0].competitorDomains, ["rival.invalid", "other.invalid"], "the schedule write kept the competitors");
+  const less = await call("set_rank_schedule", { project: P.id, keyword: "ppf naples", cadence: "weekly" });
+  assert.notEqual(less.wrote, false, "checking less often needs no confirm");
+  assert.deepEqual((await vaultTable("trackedKeyword")).find((k) => k.query === "ppf naples").schedule, { cadence: "weekly" });
+  const now2 = await call("rank_schedule", { project: P.id });
+  assert.equal(now2.schedule.cadence, "daily");
+  assert.equal(now2.keywords.find((k) => k.keyword === "ppf naples").everyDays, 7);
+  assert.ok(now2.keywords.find((k) => k.keyword === "no location").cannotCheck);
+  assert.equal(now2.dueNow.keywords, 1, "the daily one is due (checked 2 days ago); the weekly one is not yet");
+  const stillNoKey = await market("POST", `run?client=${P.id}`);
+  assert.equal(stillNoKey.body.run.stopped, "no DataForSEO key on this server", "nothing spends without a key");
+  await call("set_rank_schedule", { project: P.id, cadence: "off" });
+  assert.equal((await vaultTable("project"))[0].rankSchedule.cadence, "off", "switching off needs no confirm");
+  log("  ok: rank_schedule and set_rank_schedule — off by default, cost shown, confirm to spend, a keyword's own cadence, off without confirm");
+}
+
+main()
+  .then(() => {
+    log("\ncompetitors MCP check: passed");
+    cleanup();
+  })
+  .catch((e) => {
+    console.error(e);
+    console.error("--- server log ---\n" + serverLog.slice(-3000));
+    cleanup();
+    process.exitCode = 1;
+  });
+function cleanup() {
+  try {
+    child?.kill();
+  } catch {}
+  fs.rmSync(stateDir, { recursive: true, force: true });
+  setTimeout(() => process.exit(process.exitCode ?? 0), 200).unref();
+}
