@@ -68,6 +68,13 @@ function MixBar({ mix }: { mix: Mix | null }) {
   );
 }
 
+/** The client's home page as a URL: the site field is sometimes saved without https:// ("acme.com"). */
+function homePage(client: string | undefined, own: string | undefined): string {
+  const raw = (client || own || "").trim();
+  if (!raw) return "";
+  return /^https?:\/\//i.test(raw) ? raw : `https://${raw.replace(/^\/+/, "")}${raw.includes("/") ? "" : "/"}`;
+}
+
 export function Compare({ projectId }: { projectId: string }) {
   const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
   const ourLinks = useReportLinks(projectId);
@@ -164,7 +171,7 @@ export function Compare({ projectId }: { projectId: string }) {
   async function plan(d: CompetitorDomain) {
     if (!project) return;
     const month = new Date().toISOString().slice(0, 7);
-    await addLinkPlanItem({ projectId, month, targetPage: project.client || `https://${own}/`, anchorType: "branded", vendorDomain: d.domain });
+    await addLinkPlanItem({ projectId, month, targetPage: homePage(project.client, own), anchorType: "branded", vendorDomain: d.domain });
     setPlanned((p) => new Set(p).add(d.domain));
   }
 

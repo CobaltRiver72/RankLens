@@ -37,7 +37,11 @@ const DIRECTORIES = [
   "yellowpages.com", "bbb.org", "angi.com", "angieslist.com", "homeadvisor.com", "thumbtack.com", "nextdoor.com", "mapquest.com",
   "tripadvisor.com", "houzz.com", "porch.com", "bark.com", "manta.com", "superpages.com", "chamberofcommerce.com", "wikipedia.org",
   "amazon.com", "google.com", "apple.com", "expertise.com", "threebestrated.com", "birdeye.com", "groupon.com",
+  // Job, gift-card, photo, Q&A and listing sites that rank for local service searches (seen on the SFSC pilot).
+  "indeed.com", "giftly.com", "flickr.com", "pinterest.com", "quora.com", "bestcarwashfinders.com", "localcarwashes.net", "allisfast.com",
 ];
+/** Enthusiast forums and owners' clubs: they rank, but nobody hires them. */
+const FORUM_RE = /forum|motorsclub|ownersclub|bimmerpost|autogeek/;
 
 /** The registrable-ish domain a result belongs to, normalised the way the app keys clients. */
 export function domainOf(it: { domain?: string; url?: string }): string | undefined {
@@ -46,7 +50,7 @@ export function domainOf(it: { domain?: string; url?: string }): string | undefi
 
 export function isDirectory(domain: string): boolean {
   const d = normalizeDomain(domain) ?? domain;
-  return DIRECTORIES.some((x) => d === x || d.endsWith(`.${x}`));
+  return DIRECTORIES.some((x) => d === x || d.endsWith(`.${x}`)) || d.split(".").some((part) => FORUM_RE.test(part));
 }
 
 /** A domain's best organic position in a check, or null when it isn't in the results read. */
