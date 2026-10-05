@@ -114,6 +114,11 @@ export interface PullEstimate {
 export interface PullResult {
   ok: boolean;
   rows?: number;
+  /** How many the provider says exist (DataForSEO), when it says. */
+  total?: number | null;
+  pages?: number;
+  /** Rows one request returns on this plan (Ahrefs), when seen. */
+  pageCap?: number | null;
   report?: string;
   stopped?: string;
   message?: string;

@@ -245,17 +245,28 @@ export function relLabel(e: RelFlags): RelToken {
 }
 
 /** How many tools cover a link (sort key for the Tools column). */
-export function linkToolCount(e: Pick<LinkEntity, "gsc" | "inAhrefs" | "inSemrush" | "inMangools">): number {
-  return (e.gsc !== "none" ? 1 : 0) + (e.inAhrefs ? 1 : 0) + (e.inSemrush ? 1 : 0) + (e.inMangools ? 1 : 0);
+export function linkToolCount(
+  e: Pick<LinkEntity, "gsc" | "inAhrefs" | "inSemrush" | "inMangools" | "inDataforseo">,
+): number {
+  return (
+    (e.gsc !== "none" ? 1 : 0) +
+    (e.inAhrefs ? 1 : 0) +
+    (e.inSemrush ? 1 : 0) +
+    (e.inMangools ? 1 : 0) +
+    (e.inDataforseo ? 1 : 0)
+  );
 }
 
 /** The tools that cover a link — the token set the "Found by" filter matches on. */
-export function toolTokens(e: Pick<LinkEntity, "gsc" | "inAhrefs" | "inSemrush" | "inMangools">): string[] {
+export function toolTokens(
+  e: Pick<LinkEntity, "gsc" | "inAhrefs" | "inSemrush" | "inMangools" | "inDataforseo">,
+): string[] {
   const out: string[] = [];
   if (e.gsc !== "none") out.push("gsc");
   if (e.inAhrefs) out.push("ahrefs");
   if (e.inSemrush) out.push("semrush");
   if (e.inMangools) out.push("mangools");
+  if (e.inDataforseo) out.push("dataforseo");
   return out;
 }
 

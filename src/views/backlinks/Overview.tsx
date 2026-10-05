@@ -227,6 +227,9 @@ export function Overview({ projectId }: { projectId: string }) {
         {stats.hasMangools && (
           <StatTile label="Mangools ref. domains" value={fmtInt(stats.domainCounts.mangools)} />
         )}
+        {stats.hasDataforseo && (
+          <StatTile label="DataForSEO ref. domains" value={fmtInt(stats.domainCounts.dataforseo)} />
+        )}
         <StatTile label="In 2+ tools" value={fmtInt(stats.domainsMultiTool)} hint="domains" />
         <StatTile
           label="GSC coverage"

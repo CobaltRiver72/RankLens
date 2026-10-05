@@ -100,14 +100,16 @@ const TRUNCATED_REASON = "GSC export truncated — absence is weak evidence";
 
 /** Pure classification rule engine — a direct port of classify.ts. First rule wins. */
 export function classifyBacklink(input) {
-  const { gsc, inAhrefs, inSemrush, inMangools, nofollow, ugc, sponsored, pageIndexed, pageNoindex, gscTruncated } = input;
-  const crawler = inAhrefs || inSemrush || inMangools === true;
+  const { gsc, inAhrefs, inSemrush, inMangools, inDataforseo, nofollow, ugc, sponsored, pageIndexed, pageNoindex, gscTruncated } =
+    input;
+  const crawler = inAhrefs || inSemrush || inMangools === true || inDataforseo === true;
   const reasons = [];
   const gscReason = gsc === "url" ? "in GSC export (url)" : "domain-level GSC match";
   const pushCrawler = () => {
     if (inAhrefs) reasons.push("in Ahrefs");
     if (inSemrush) reasons.push("in Semrush");
     if (inMangools) reasons.push("in Mangools");
+    if (inDataforseo) reasons.push("in DataForSEO");
   };
   const pushRel = () => {
     reasons.push(nofollow ? "nofollow" : "dofollow");
@@ -226,7 +228,7 @@ export function reconcileBacklinks(data) {
 
   const getDomainMeta = (dk) => {
     let m = domainMeta.get(dk);
-    if (!m) domainMeta.set(dk, (m = { inGscTop: false, inAhrefsRef: false, inSemrushRef: false }));
+    if (!m) domainMeta.set(dk, (m = { inGscTop: false, inAhrefsRef: false, inSemrushRef: false, inDataforseoRef: false }));
     return m;
   };
   const noteRegDomain = (row) => {
@@ -253,7 +255,8 @@ export function reconcileBacklinks(data) {
       (imp.tool === "semrush" && imp.reportType === "semrush_backlinks") ||
       // Mangools is a third crawler in the app's reconcile.ts; leaving it out
       // here made the MCP's link counts disagree with the app's.
-      (imp.tool === "mangools" && imp.reportType === "mangools_backlinks");
+      (imp.tool === "mangools" && imp.reportType === "mangools_backlinks") ||
+      (imp.tool === "dataforseo" && imp.reportType === "dataforseo_backlinks");
     if (!isCrawlerLink) continue;
     const tool = imp.tool;
     for (const row of rows) {
@@ -280,6 +283,7 @@ export function reconcileBacklinks(data) {
           inAhrefs: false,
           inSemrush: false,
           inMangools: false,
+          inDataforseo: false,
         };
         byIdentity.set(row.linkKey, acc);
         indexEntity(acc);
@@ -304,6 +308,12 @@ export function reconcileBacklinks(data) {
       } else if (tool === "mangools") {
         acc.inMangools = true;
         acc.mangoolsLost = acc.mangoolsLost === true || row.lost === true;
+        if (acc.domainRating === undefined && row.domainRating !== undefined) acc.domainRating = row.domainRating;
+        if (acc.urlRating === undefined && row.urlRating !== undefined) acc.urlRating = row.urlRating;
+      } else if (tool === "dataforseo") {
+        // Presence + backfill only: DataForSEO's rank is not Ahrefs DR.
+        acc.inDataforseo = true;
+        acc.dataforseoLost = acc.dataforseoLost === true || row.lost === true;
         if (acc.domainRating === undefined && row.domainRating !== undefined) acc.domainRating = row.domainRating;
         if (acc.urlRating === undefined && row.urlRating !== undefined) acc.urlRating = row.urlRating;
       } else {
@@ -416,6 +426,14 @@ export function reconcileBacklinks(data) {
         m.refAscore = maxNum(m.refAscore, row.pageAscore);
         m.firstSeen = minDate(m.firstSeen, row.firstSeen);
         m.lastSeen = maxDate(m.lastSeen, row.lastSeen);
+      } else if (imp.reportType === "dataforseo_refdomains") {
+        noteRegDomain(row);
+        if (!dk) continue;
+        const m = getDomainMeta(dk);
+        m.inDataforseoRef = true;
+        if (row.linkCount !== undefined) m.dataforseoRefLinkCount = (m.dataforseoRefLinkCount ?? 0) + row.linkCount;
+        m.firstSeen = minDate(m.firstSeen, row.firstSeen);
+        m.lastSeen = maxDate(m.lastSeen, row.lastSeen);
       }
     }
   }
@@ -439,6 +457,7 @@ export function reconcileBacklinks(data) {
       inAhrefs: acc.inAhrefs,
       inSemrush: acc.inSemrush,
       inMangools: acc.inMangools === true,
+      inDataforseo: acc.inDataforseo === true,
       nofollow: acc.nofollow,
       ugc: acc.ugc,
       sponsored: acc.sponsored,
@@ -451,6 +470,7 @@ export function reconcileBacklinks(data) {
     if (acc.inAhrefs) lostFlags.push(acc.ahrefsLost === true);
     if (acc.inSemrush) lostFlags.push(acc.semrushLost === true);
     if (acc.inMangools) lostFlags.push(acc.mangoolsLost === true);
+    if (acc.inDataforseo) lostFlags.push(acc.dataforseoLost === true);
     if (lostFlags.length) linkLive = lostFlags.every(Boolean) ? "lost" : "live";
     const entity = {
       linkIdentity: acc.linkIdentity,
@@ -473,6 +493,7 @@ export function reconcileBacklinks(data) {
       inAhrefs: acc.inAhrefs,
       inSemrush: acc.inSemrush,
       inMangools: acc.inMangools === true,
+      inDataforseo: acc.inDataforseo === true,
       matchTier: acc.matchTier,
       pageIndexed,
       pageNoindex,
@@ -502,6 +523,7 @@ export function reconcileBacklinks(data) {
     const inGsc = gscDomains.has(dk) || ents.some((e) => e.gsc !== "none");
     const inAhrefs = (m?.inAhrefsRef ?? false) || ents.some((e) => e.inAhrefs);
     const inSemrush = (m?.inSemrushRef ?? false) || ents.some((e) => e.inSemrush);
+    const inDataforseo = (m?.inDataforseoRef ?? false) || ents.some((e) => e.inDataforseo);
     let followedLinkCount = 0;
     let nofollowLinkCount = 0;
     let bestDomainRating = m?.refDomainRating;
@@ -528,6 +550,7 @@ export function reconcileBacklinks(data) {
         gsc: inGsc ? "domain" : "none",
         inAhrefs,
         inSemrush,
+        inDataforseo,
         nofollow: false,
         ugc: false,
         sponsored: false,
@@ -540,15 +563,19 @@ export function reconcileBacklinks(data) {
       m?.ahrefsRefLinkCount ?? (inAhrefs ? ents.filter((e) => e.inAhrefs).length || undefined : undefined);
     const semrushLinkCount =
       m?.semrushRefLinkCount ?? (inSemrush ? ents.filter((e) => e.inSemrush).length || undefined : undefined);
+    const dataforseoLinkCount =
+      m?.dataforseoRefLinkCount ?? (inDataforseo ? ents.filter((e) => e.inDataforseo).length || undefined : undefined);
     domains.push({
       domainKey: dk,
       regDomain: regDomainByKey.get(dk) ?? m?.regDomain ?? dk,
       inGsc,
       inAhrefs,
       inSemrush,
+      inDataforseo,
       gscLinkCount: m?.gscLinkCount,
       ahrefsLinkCount,
       semrushLinkCount,
+      dataforseoLinkCount,
       followedLinkCount,
       nofollowLinkCount,
       linkCount: ents.length,

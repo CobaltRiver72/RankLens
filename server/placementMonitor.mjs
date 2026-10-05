@@ -238,10 +238,13 @@ export function createInProcessVault(handle, actor = MONITOR_ACTOR) {
  * provider — is "unknown", never "indexed".
  * @param {{ spend: { reserve(c: { dataforseoUsd: number }): Promise<{ ok: boolean, reason?: string }> }, login?: string, password?: string, indexCheck?: Function, now?: () => number }} o
  */
-export function createIndexer({ spend, login = process.env.DATAFORSEO_LOGIN, password = process.env.DATAFORSEO_PASSWORD, indexCheck, now = Date.now }) {
+export function createIndexer({ spend, login: fixedLogin, password: fixedPassword, indexCheck, now = Date.now }) {
   const method = "dataforseo-site-query";
   const unknown = (reason) => ({ status: "unknown", method, checkedAt: now(), reason });
   return async function indexed(url) {
+    // Read at call time: a key saved in the app (apiKeys.mjs) works without a restart.
+    const login = fixedLogin ?? process.env.DATAFORSEO_LOGIN;
+    const password = fixedPassword ?? process.env.DATAFORSEO_PASSWORD;
     if (!login || !password) return unknown("no DataForSEO key on this server");
     const verdict = await spend.reserve({ dataforseoUsd: INDEX_COST_USD });
     if (!verdict.ok) return unknown(verdict.reason);

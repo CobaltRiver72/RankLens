@@ -172,7 +172,7 @@ export function Anchors({ projectId }: { projectId: string }) {
       <EmptyState
         icon={Info}
         title="No backlinks yet"
-        description="Import an Ahrefs, Semrush or Mangools backlinks export to see what the links pointing here say."
+        description="Import an Ahrefs, Semrush or Mangools backlinks export (or pull DataForSEO) to see what the links pointing here say."
       />
     );
   }
@@ -394,17 +394,17 @@ const ANCHOR_COLUMNS: ColumnDef<AnchorRow, unknown>[] = [
   {
     id: "tools",
     header: "Found by",
-    accessorFn: (r) => r.tools.ahrefs + r.tools.semrush + r.tools.mangools,
+    accessorFn: (r) => r.tools.ahrefs + r.tools.semrush + r.tools.mangools + r.tools.dataforseo,
     size: 150,
     cell: ({ row }) => {
       const t = row.original.tools;
       return (
         <span className="text-xs tabular-nums text-muted-foreground">
-          {[t.ahrefs && `Ahrefs ${t.ahrefs}`, t.semrush && `Semrush ${t.semrush}`, t.mangools && `Mangools ${t.mangools}`].filter(Boolean).join(" · ") || "—"}
+          {[t.ahrefs && `Ahrefs ${t.ahrefs}`, t.semrush && `Semrush ${t.semrush}`, t.mangools && `Mangools ${t.mangools}`, t.dataforseo && `DataForSEO ${t.dataforseo}`].filter(Boolean).join(" · ") || "—"}
         </span>
       );
     },
-    meta: meta({ label: "Found by", exportValue: (r: AnchorRow) => `ahrefs ${r.tools.ahrefs}; semrush ${r.tools.semrush}; mangools ${r.tools.mangools}` }),
+    meta: meta({ label: "Found by", exportValue: (r: AnchorRow) => `ahrefs ${r.tools.ahrefs}; semrush ${r.tools.semrush}; mangools ${r.tools.mangools}; dataforseo ${r.tools.dataforseo}` }),
   },
   { id: "lost", header: "Lost", accessorFn: (r) => r.lost, size: 60, cell: ({ getValue }) => ((getValue() as number) ? fmtInt(getValue() as number) : ""), meta: meta({ label: "Lost", align: "right", defaultHidden: true }) },
   { id: "first", header: "First seen", accessorFn: (r) => r.firstSeen ?? "", size: 100, meta: meta({ label: "First seen" }) },
@@ -572,7 +572,7 @@ function AnchorSheet({
                           </a>
                           {title && <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground" title={title}>{title}</p>}
                         </div>
-                        <ToolChips gsc={l.gsc} inAhrefs={l.inAhrefs} inSemrush={l.inSemrush} inMangools={l.inMangools} />
+                        <ToolChips gsc={l.gsc} inAhrefs={l.inAhrefs} inSemrush={l.inSemrush} inMangools={l.inMangools} inDataforseo={l.inDataforseo} />
                       </div>
                       {(left || right) && (
                         <p className="mt-2 rounded-md bg-muted/50 px-2 py-1.5 text-xs leading-relaxed">

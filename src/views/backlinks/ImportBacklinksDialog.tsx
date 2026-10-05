@@ -117,11 +117,14 @@ export function ImportBacklinksDialog({
   onOpenChange,
   projectId,
   onDone,
+  initialOwner = "client",
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   projectId: string;
   onDone?: () => void;
+  /** "client", or a competitor's domain (Imports → Backlinks opens the dialog for a chosen competitor). */
+  initialOwner?: string;
 }) {
   const [phase, setPhase] = React.useState<Phase>("idle");
   const [dragging, setDragging] = React.useState(false);
@@ -154,9 +157,10 @@ export function ImportBacklinksDialog({
     setManualMappings({});
     setRemapping(false);
     setCompResult(null);
-    // Every opening starts as the client's own import: a competitor's is chosen on purpose.
-    setOwner("client");
-    setOwnerOther("");
+    // Every opening starts as the client's own import unless a competitor was chosen before opening.
+    const known = initialOwner === "client" || (project?.competitorDomains ?? []).includes(initialOwner);
+    setOwner(known ? initialOwner : "__other__");
+    setOwnerOther(known ? "" : initialOwner);
     if (fileInput.current) fileInput.current.value = "";
   }
 

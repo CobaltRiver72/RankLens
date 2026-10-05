@@ -35,6 +35,7 @@ export interface PageLinkInput extends AnchorLink {
   ahrefsLost?: boolean;
   semrushLost?: boolean;
   mangoolsLost?: boolean;
+  dataforseoLost?: boolean;
   isSpam?: boolean;
   referringTitle?: string;
 }
@@ -105,7 +106,7 @@ export interface LinksToPageResult<L extends PageLinkInput = PageLinkInput> {
     /** First seen in the 90 days up to `today`. */
     newLast90Days: number;
     bestDr: number | null;
-    byTool: { gsc: number; ahrefs: number; semrush: number; mangools: number; manual: number };
+    byTool: { gsc: number; ahrefs: number; semrush: number; mangools: number; dataforseo: number; manual: number };
     /** Links left out because their domain is quarantined as spam (when excluded). */
     quarantinedHidden: number;
     /** Search Console's "incoming links" for this page, when a Top target pages export is imported. */
@@ -193,7 +194,7 @@ export function linksToPage<L extends PageLinkInput>(input: {
       ...l,
       match,
       ...(match === "exact" ? {} : { via: l.targetDisplayUrl ?? t }),
-      reportedLost: !!(l.ahrefsLost || l.semrushLost || l.mangoolsLost),
+      reportedLost: !!(l.ahrefsLost || l.semrushLost || l.mangoolsLost || l.dataforseoLost),
     });
   }
   // Exact first, then the strongest links: dofollow, then DR.
@@ -278,6 +279,7 @@ export function linksToPage<L extends PageLinkInput>(input: {
         ahrefs: out.filter((l) => l.inAhrefs).length,
         semrush: out.filter((l) => l.inSemrush).length,
         mangools: out.filter((l) => l.inMangools).length,
+        dataforseo: out.filter((l) => l.inDataforseo).length,
         manual: out.filter((l) => l.inManual).length,
       },
       quarantinedHidden,

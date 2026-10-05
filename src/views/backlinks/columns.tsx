@@ -43,7 +43,9 @@ function urlPath(url: string): string {
 
 /** How many tools cover a referring domain (sort key for its Tools column). */
 function domainToolCount(e: DomainEntity): number {
-  return (e.inGsc ? 1 : 0) + (e.inAhrefs ? 1 : 0) + (e.inSemrush ? 1 : 0) + (e.inMangools ? 1 : 0);
+  return (
+    (e.inGsc ? 1 : 0) + (e.inAhrefs ? 1 : 0) + (e.inSemrush ? 1 : 0) + (e.inMangools ? 1 : 0) + (e.inDataforseo ? 1 : 0)
+  );
 }
 
 /**
@@ -133,11 +135,12 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
         e.inAhrefs ? "ahrefs" : "",
         e.inSemrush ? "semrush" : "",
         e.inMangools ? "mangools" : "",
+        e.inDataforseo ? "dataforseo" : "",
       ]
         .filter(Boolean)
         .join(" "),
     header: "Tools",
-    size: 132,
+    size: 152, // five 20px chips + gaps + cell padding
     sortDescFirst: true, // most tools first
     sortingFn: (a, b) => linkToolCount(a.original) - linkToolCount(b.original),
     meta: { label: "Tools", filterType: "text" } satisfies ColumnMetaRL,
@@ -147,6 +150,7 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
         inAhrefs={row.original.inAhrefs}
         inSemrush={row.original.inSemrush}
         inMangools={row.original.inMangools}
+        inDataforseo={row.original.inDataforseo}
       />
     ),
   },
@@ -574,11 +578,12 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
         e.inAhrefs ? "ahrefs" : "",
         e.inSemrush ? "semrush" : "",
         e.inMangools ? "mangools" : "",
+        e.inDataforseo ? "dataforseo" : "",
       ]
         .filter(Boolean)
         .join(" "),
     header: "Tools",
-    size: 132,
+    size: 152, // five 20px chips + gaps + cell padding
     sortDescFirst: true, // most tools first
     sortingFn: (a, b) => domainToolCount(a.original) - domainToolCount(b.original),
     meta: { label: "Tools", filterType: "text" } satisfies ColumnMetaRL,
@@ -588,6 +593,7 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
         inAhrefs={row.original.inAhrefs}
         inSemrush={row.original.inSemrush}
         inMangools={row.original.inMangools}
+        inDataforseo={row.original.inDataforseo}
       />
     ),
   },

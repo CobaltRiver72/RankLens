@@ -78,7 +78,7 @@ assert.equal(brand.domains, 2);
 assert.equal(brand.dofollow, 2);
 assert.equal(brand.nofollow, 1);
 assert.equal(brand.bestDr, 40);
-assert.deepEqual(brand.tools, { ahrefs: 1, semrush: 2, mangools: 0 });
+assert.deepEqual(brand.tools, { ahrefs: 1, semrush: 2, mangools: 0, dataforseo: 0 });
 assert.equal(brand.firstSeen, "2025-01-02");
 const exact = rows.find((r) => r.type === "exact")!;
 assert.equal(exact.lost, 1);

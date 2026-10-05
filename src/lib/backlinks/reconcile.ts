@@ -67,11 +67,13 @@ interface EntityAcc {
   inAhrefs: boolean;
   inSemrush: boolean;
   inMangools: boolean;
+  inDataforseo: boolean;
   /** Entered by the operator, not found by a crawler. */
   inManual: boolean;
   ahrefsLost?: boolean;
   semrushLost?: boolean;
   mangoolsLost?: boolean;
+  dataforseoLost?: boolean;
   matchTier?: 1 | 2 | 3 | 4;
 }
 
@@ -80,9 +82,11 @@ interface DomainMeta {
   inGscTop: boolean;
   inAhrefsRef: boolean;
   inSemrushRef: boolean;
+  inDataforseoRef: boolean;
   gscLinkCount?: number;
   ahrefsRefLinkCount?: number;
   semrushRefLinkCount?: number;
+  dataforseoRefLinkCount?: number;
   refDomainRating?: number;
   refAscore?: number;
   refDomainTraffic?: number;
@@ -143,7 +147,7 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
   const getDomainMeta = (dk: string): DomainMeta => {
     let m = domainMeta.get(dk);
     if (!m) {
-      m = { inGscTop: false, inAhrefsRef: false, inSemrushRef: false };
+      m = { inGscTop: false, inAhrefsRef: false, inSemrushRef: false, inDataforseoRef: false };
       domainMeta.set(dk, m);
     }
     return m;
@@ -170,9 +174,10 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
     const isCrawlerLink =
       (imp.tool === "ahrefs" && imp.reportType === "ahrefs_backlinks") ||
       (imp.tool === "semrush" && imp.reportType === "semrush_backlinks") ||
-      (imp.tool === "mangools" && imp.reportType === "mangools_backlinks");
+      (imp.tool === "mangools" && imp.reportType === "mangools_backlinks") ||
+      (imp.tool === "dataforseo" && imp.reportType === "dataforseo_backlinks");
     if (!isCrawlerLink) continue;
-    const tool = imp.tool; // "ahrefs" | "semrush" | "mangools"
+    const tool = imp.tool; // "ahrefs" | "semrush" | "mangools" | "dataforseo"
 
     for (const row of rows) {
       noteRegDomain(row);
@@ -204,6 +209,7 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
           inAhrefs: false,
           inSemrush: false,
           inMangools: false,
+          inDataforseo: false,
           inManual: false,
         };
         byIdentity.set(identity, acc);
@@ -223,6 +229,8 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
       // metrics: prefer ahrefs for DR/UR, semrush for AScore; backfill the rest.
       // Mangools contributes Majestic CF/TF (only source) + presence, and can
       // backfill DR/UR if it ever carries them (it currently doesn't).
+      // DataForSEO (API pull) is presence + backfill too: its own rank is not
+      // Ahrefs DR, so it never overrides one.
       if (tool === "ahrefs") {
         acc.inAhrefs = true;
         acc.ahrefsLost = acc.ahrefsLost === true || row.lost === true;
@@ -232,6 +240,11 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
       } else if (tool === "mangools") {
         acc.inMangools = true;
         acc.mangoolsLost = acc.mangoolsLost === true || row.lost === true;
+        if (acc.domainRating === undefined && row.domainRating !== undefined) acc.domainRating = row.domainRating;
+        if (acc.urlRating === undefined && row.urlRating !== undefined) acc.urlRating = row.urlRating;
+      } else if (tool === "dataforseo") {
+        acc.inDataforseo = true;
+        acc.dataforseoLost = acc.dataforseoLost === true || row.lost === true;
         if (acc.domainRating === undefined && row.domainRating !== undefined) acc.domainRating = row.domainRating;
         if (acc.urlRating === undefined && row.urlRating !== undefined) acc.urlRating = row.urlRating;
       } else {
@@ -328,6 +341,7 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
           inAhrefs: false,
           inSemrush: false,
           inMangools: false,
+          inDataforseo: false,
           inManual: true,
           matchTier: 1,
         };
@@ -389,6 +403,7 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
           inAhrefs: false,
           inSemrush: false,
           inMangools: false,
+          inDataforseo: false,
           inManual: false,
           matchTier: 2,
         };
@@ -433,6 +448,17 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
         m.inSemrushRef = true;
         if (row.linkCount !== undefined) m.semrushRefLinkCount = (m.semrushRefLinkCount ?? 0) + row.linkCount;
         m.refAscore = maxNum(m.refAscore, row.pageAscore);
+        m.refDomainTraffic = maxNum(m.refDomainTraffic, row.domainTraffic);
+        m.firstSeen = minDate(m.firstSeen, row.firstSeen);
+        m.lastSeen = maxDate(m.lastSeen, row.lastSeen);
+      } else if (imp.reportType === "dataforseo_refdomains") {
+        // Presence + link count only: DataForSEO's rank isn't Ahrefs DR, so it
+        // never feeds refDomainRating.
+        noteRegDomain(row);
+        if (!dk) continue;
+        const m = getDomainMeta(dk);
+        m.inDataforseoRef = true;
+        if (row.linkCount !== undefined) m.dataforseoRefLinkCount = (m.dataforseoRefLinkCount ?? 0) + row.linkCount;
         m.refDomainTraffic = maxNum(m.refDomainTraffic, row.domainTraffic);
         m.firstSeen = minDate(m.firstSeen, row.firstSeen);
         m.lastSeen = maxDate(m.lastSeen, row.lastSeen);
@@ -487,6 +513,7 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
       inAhrefs: acc.inAhrefs,
       inSemrush: acc.inSemrush,
       inMangools: acc.inMangools,
+      inDataforseo: acc.inDataforseo,
       nofollow: acc.nofollow,
       ugc: acc.ugc,
       sponsored: acc.sponsored,
@@ -501,6 +528,7 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
     if (acc.inAhrefs) lostFlags.push(acc.ahrefsLost === true);
     if (acc.inSemrush) lostFlags.push(acc.semrushLost === true);
     if (acc.inMangools) lostFlags.push(acc.mangoolsLost === true);
+    if (acc.inDataforseo) lostFlags.push(acc.dataforseoLost === true);
     if (lostFlags.length) linkLive = lostFlags.every(Boolean) ? "lost" : "live";
 
     const entity: LinkEntity = {
@@ -533,10 +561,12 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
       inAhrefs: acc.inAhrefs,
       inSemrush: acc.inSemrush,
       inMangools: acc.inMangools,
+      inDataforseo: acc.inDataforseo,
       inManual: acc.inManual,
       ahrefsLost: acc.ahrefsLost,
       semrushLost: acc.semrushLost,
       mangoolsLost: acc.mangoolsLost,
+      dataforseoLost: acc.dataforseoLost,
       matchTier: acc.matchTier,
       pageIndexed,
       pageNoindex,
@@ -573,13 +603,14 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
     // "webflow.io" row beside them is the same relationship counted a second
     // time — an extra referring domain, and a "GSC only" one that no crawler or
     // GSC URL backs. Kept when a refdomains export named the platform itself.
-    if (ents.length === 0 && absorbedByReg.has(dk) && !m?.inAhrefsRef && !m?.inSemrushRef) continue;
+    if (ents.length === 0 && absorbedByReg.has(dk) && !m?.inAhrefsRef && !m?.inSemrushRef && !m?.inDataforseoRef) continue;
 
     const inGsc = gscDomains.has(dk) || ents.some((e) => e.gsc !== "none");
     const inAhrefs = (m?.inAhrefsRef ?? false) || ents.some((e) => e.inAhrefs);
     const inSemrush = (m?.inSemrushRef ?? false) || ents.some((e) => e.inSemrush);
     // Mangools has no domain/refdomains report, so presence is link-level only.
     const inMangools = ents.some((e) => e.inMangools);
+    const inDataforseo = (m?.inDataforseoRef ?? false) || ents.some((e) => e.inDataforseo);
     // A domain counts as hand-entered if any of its links was.
     const inManual = ents.some((e) => e.inManual === true);
 
@@ -618,6 +649,7 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
         inAhrefs,
         inSemrush,
         inMangools,
+        inDataforseo,
         nofollow: false,
         ugc: false,
         sponsored: false,
@@ -630,6 +662,8 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
     const ahrefsLinkCount = m?.ahrefsRefLinkCount ?? (inAhrefs ? ents.filter((e) => e.inAhrefs).length || undefined : undefined);
     const semrushLinkCount = m?.semrushRefLinkCount ?? (inSemrush ? ents.filter((e) => e.inSemrush).length || undefined : undefined);
     const mangoolsLinkCount = inMangools ? ents.filter((e) => e.inMangools).length || undefined : undefined;
+    const dataforseoLinkCount =
+      m?.dataforseoRefLinkCount ?? (inDataforseo ? ents.filter((e) => e.inDataforseo).length || undefined : undefined);
 
     // Links count: reconciled link entities OR, for domain-only reports
     // (GSC top-linking-sites / refdomains with no link rows), the tool-reported count.
@@ -639,6 +673,7 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
       ahrefsLinkCount ?? 0,
       semrushLinkCount ?? 0,
       mangoolsLinkCount ?? 0,
+      dataforseoLinkCount ?? 0,
     );
 
     const regDomain = regDomainByKey.get(dk) ?? m?.regDomain ?? domainKeys(dk).regDomain ?? dk;
@@ -654,11 +689,13 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
       inAhrefs,
       inSemrush,
       inMangools,
+      inDataforseo,
       inManual,
       gscLinkCount: m?.gscLinkCount,
       ahrefsLinkCount,
       semrushLinkCount,
       mangoolsLinkCount,
+      dataforseoLinkCount,
       followedLinkCount,
       nofollowLinkCount,
       linkCount,

@@ -134,6 +134,9 @@ const GRANULARITY_BY_REPORT: Record<BacklinkReportType, LinkGranularity> = {
   semrush_backlinks: "link",
   semrush_refdomains: "domain",
   mangools_backlinks: "link",
+  // Fetched through DataForSEO's API (lib/backlinks/apiImport.ts), never detected in a file.
+  dataforseo_backlinks: "link",
+  dataforseo_refdomains: "domain",
   manual_links: "sourcePage",
 };
 

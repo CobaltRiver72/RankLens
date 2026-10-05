@@ -171,7 +171,7 @@ export function createRankScheduler({ vault, store, spend, serp, stateFile, now 
       run.skipped = skipped.length;
       state.skipped = skipped.slice(0, 200);
       if (!due) return run;
-      if (!serp) {
+      if (!serp || serp.available?.() === false) {
         run.stopped = "no DataForSEO key on this server";
         return run;
       }
@@ -270,7 +270,7 @@ export function createRankScheduler({ vault, store, spend, serp, stateFile, now 
         lastError: state.lastError ?? null,
         recentRuns: (state.runs || []).slice(0, 10),
         skipped: state.skipped ?? [],
-        dataforseo: !!serp,
+        dataforseo: !!serp && serp.available?.() !== false,
         store: store.stats(),
       };
     },
@@ -288,11 +288,13 @@ export function createRankScheduler({ vault, store, spend, serp, stateFile, now 
   };
 }
 
-/** DataForSEO's SERP call as the scheduler uses it (the standard queue: the cheaper one). */
-export function dataforseoSerp({ login = process.env.DATAFORSEO_LOGIN, password = process.env.DATAFORSEO_PASSWORD } = {}) {
-  if (!login || !password) return null;
-  return async (items) => {
+/** DataForSEO's SERP call as the scheduler uses it (the standard queue: the cheaper one). The login is read at call time, so a key saved in the app works without a restart. */
+export function dataforseoSerp(env = process.env) {
+  const fn = async (items) => {
+    if (!env.DATAFORSEO_LOGIN || !env.DATAFORSEO_PASSWORD) throw new Error("no DataForSEO key on this server");
     const { serpCheck } = await import("../companion/providers/dataforseo.mjs");
-    return serpCheck(items, { login, password, mode: "standard" });
+    return serpCheck(items, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, mode: "standard" });
   };
+  fn.available = () => !!(env.DATAFORSEO_LOGIN && env.DATAFORSEO_PASSWORD);
+  return fn;
 }

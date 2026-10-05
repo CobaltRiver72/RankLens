@@ -68,6 +68,7 @@ export interface BacklinkStats {
   hasAhrefs: boolean;
   hasSemrush: boolean;
   hasMangools: boolean;
+  hasDataforseo: boolean;
   // --- Domain-level metrics (the common denominator across ALL report types).
   // These are always populated when any report is imported, even domain-only
   // exports (GSC Top linking sites / Ahrefs Referring domains).
@@ -95,7 +96,7 @@ export function useBacklinkStats(projectId: string | null): BacklinkStats {
   const imports = useBacklinkImports(projectId);
 
   return React.useMemo(() => {
-    const toolCounts: Record<BacklinkTool, number> = { gsc: 0, ahrefs: 0, semrush: 0, mangools: 0, manual: 0 };
+    const toolCounts: Record<BacklinkTool, number> = { gsc: 0, ahrefs: 0, semrush: 0, mangools: 0, dataforseo: 0, manual: 0 };
     const bucketCounts: Record<string, number> = {};
     let matchedMultiTool = 0;
     let dofollowInCrawler = 0;
@@ -107,17 +108,22 @@ export function useBacklinkStats(projectId: string | null): BacklinkStats {
       if (le.inAhrefs) toolCounts.ahrefs += 1;
       if (le.inSemrush) toolCounts.semrush += 1;
       if (le.inMangools) toolCounts.mangools += 1;
+      if (le.inDataforseo) toolCounts.dataforseo += 1;
 
       bucketCounts[le.bucket] = (bucketCounts[le.bucket] ?? 0) + 1;
 
       const toolsPresent =
-        (inGsc ? 1 : 0) + (le.inAhrefs ? 1 : 0) + (le.inSemrush ? 1 : 0) + (le.inMangools ? 1 : 0);
+        (inGsc ? 1 : 0) +
+        (le.inAhrefs ? 1 : 0) +
+        (le.inSemrush ? 1 : 0) +
+        (le.inMangools ? 1 : 0) +
+        (le.inDataforseo ? 1 : 0);
       if (toolsPresent >= 2) matchedMultiTool += 1;
 
       // GSC coverage = share of dofollow links a crawler tool found that ALSO
       // appear in the GSC export. Both counts require crawler presence, so the
       // ratio can never exceed 100% (a GSC-only dofollow link isn't in the base).
-      if (!le.nofollow && (le.inAhrefs || le.inSemrush || le.inMangools)) {
+      if (!le.nofollow && (le.inAhrefs || le.inSemrush || le.inMangools || le.inDataforseo)) {
         dofollowInCrawler += 1;
         if (inGsc) dofollowInGsc += 1;
       }
@@ -127,7 +133,7 @@ export function useBacklinkStats(projectId: string | null): BacklinkStats {
 
     // Domain-level tallies — domains are common to EVERY report type, so these
     // are populated even for domain-only imports where no link entities exist.
-    const domainCounts: Record<BacklinkTool, number> = { gsc: 0, ahrefs: 0, semrush: 0, mangools: 0, manual: 0 };
+    const domainCounts: Record<BacklinkTool, number> = { gsc: 0, ahrefs: 0, semrush: 0, mangools: 0, dataforseo: 0, manual: 0 };
     const domainBucketCounts: Record<string, number> = {};
     let domainsMultiTool = 0;
     let domainsInAhrefs = 0;
@@ -138,11 +144,16 @@ export function useBacklinkStats(projectId: string | null): BacklinkStats {
       if (de.inAhrefs) domainCounts.ahrefs += 1;
       if (de.inSemrush) domainCounts.semrush += 1;
       if (de.inMangools) domainCounts.mangools += 1;
+      if (de.inDataforseo) domainCounts.dataforseo += 1;
 
       domainBucketCounts[de.bucket] = (domainBucketCounts[de.bucket] ?? 0) + 1;
 
       const toolsPresent =
-        (de.inGsc ? 1 : 0) + (de.inAhrefs ? 1 : 0) + (de.inSemrush ? 1 : 0) + (de.inMangools ? 1 : 0);
+        (de.inGsc ? 1 : 0) +
+        (de.inAhrefs ? 1 : 0) +
+        (de.inSemrush ? 1 : 0) +
+        (de.inMangools ? 1 : 0) +
+        (de.inDataforseo ? 1 : 0);
       if (toolsPresent >= 2) domainsMultiTool += 1;
 
       if (de.inAhrefs) {
@@ -162,6 +173,7 @@ export function useBacklinkStats(projectId: string | null): BacklinkStats {
       hasAhrefs: tools.has("ahrefs"),
       hasSemrush: tools.has("semrush"),
       hasMangools: tools.has("mangools"),
+      hasDataforseo: tools.has("dataforseo"),
       domainCounts,
       totalRefDomains: domains.length,
       domainsMultiTool,

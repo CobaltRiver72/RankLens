@@ -55,6 +55,7 @@ const TOOL_OPTIONS: EnumOption[] = [
   { value: "ahrefs", label: "Ahrefs" },
   { value: "semrush", label: "Semrush" },
   { value: "mangools", label: "Mangools" },
+  { value: "dataforseo", label: "DataForSEO" },
 ];
 
 /** The four token modes, offered only where a row can hold SEVERAL tokens. */
@@ -261,6 +262,7 @@ export const LINK_FILTERS: FieldRegistry<LinkEntity> = {
         if (l.ahrefsLost) out.push("ahrefs");
         if (l.semrushLost) out.push("semrush");
         if (l.mangoolsLost) out.push("mangools");
+        if (l.dataforseoLost) out.push("dataforseo");
         return out;
       },
       options: TOOL_OPTIONS.filter((o) => o.value !== "gsc"),
@@ -366,6 +368,7 @@ export const DOMAIN_FILTERS: FieldRegistry<DomainEntity> = {
         if (d.inAhrefs) out.push("ahrefs");
         if (d.inSemrush) out.push("semrush");
         if (d.inMangools) out.push("mangools");
+        if (d.inDataforseo) out.push("dataforseo");
         return out;
       },
       options: TOOL_OPTIONS,
@@ -441,6 +444,12 @@ export const BACKLINK_VIEWS: BacklinkView[] = [
     state: [{ fieldId: "tools", v: { kind: "enum", values: ["mangools"], mode: "only", missing: false } }],
   },
   {
+    key: "dataforseo-only",
+    label: "DataForSEO only",
+    hint: "Found by DataForSEO only (no other crawler, not in the GSC export).",
+    state: [{ fieldId: "tools", v: { kind: "enum", values: ["dataforseo"], mode: "only", missing: false } }],
+  },
+  {
     key: "gsc-only",
     label: "GSC only",
     hint: "In the GSC export but no crawler tool has the link.",
@@ -482,13 +491,13 @@ export const BACKLINK_VIEWS: BacklinkView[] = [
   {
     key: "lost",
     label: "Lost",
-    hint: "Reported lost by Ahrefs, Semrush, or Mangools.",
-    // lostBy, NOT linkLive: the old chip ORed the three tool flags (274 rows),
+    hint: "Reported lost by Ahrefs, Semrush, Mangools, or DataForSEO.",
+    // lostBy, NOT linkLive: the old chip ORed the tool flags (274 rows),
     // while linkLive === "lost" needs every covering tool to agree (199).
     state: [
       {
         fieldId: "lostBy",
-        v: { kind: "enum", values: ["ahrefs", "semrush", "mangools"], mode: "any", missing: false },
+        v: { kind: "enum", values: ["ahrefs", "semrush", "mangools", "dataforseo"], mode: "any", missing: false },
       },
     ],
   },

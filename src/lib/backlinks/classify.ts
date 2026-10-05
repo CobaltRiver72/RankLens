@@ -23,6 +23,7 @@ export interface ClassifyInput {
   inAhrefs: boolean;
   inSemrush: boolean;
   inMangools?: boolean;
+  inDataforseo?: boolean;
   nofollow: boolean;
   ugc: boolean;
   sponsored: boolean;
@@ -44,9 +45,20 @@ const TRUNCATED_REASON = "GSC export truncated — absence is weak evidence";
  * signals. Pure: no I/O, deterministic for a given input.
  */
 export function classify(input: ClassifyInput): ClassifyResult {
-  const { gsc, inAhrefs, inSemrush, inMangools, nofollow, ugc, sponsored, pageIndexed, pageNoindex, gscTruncated } =
-    input;
-  const crawler = inAhrefs || inSemrush || inMangools === true;
+  const {
+    gsc,
+    inAhrefs,
+    inSemrush,
+    inMangools,
+    inDataforseo,
+    nofollow,
+    ugc,
+    sponsored,
+    pageIndexed,
+    pageNoindex,
+    gscTruncated,
+  } = input;
+  const crawler = inAhrefs || inSemrush || inMangools === true || inDataforseo === true;
   const reasons: string[] = [];
 
   const gscReason = gsc === "url" ? "in GSC export (url)" : "domain-level GSC match";
@@ -54,6 +66,7 @@ export function classify(input: ClassifyInput): ClassifyResult {
     if (inAhrefs) reasons.push("in Ahrefs");
     if (inSemrush) reasons.push("in Semrush");
     if (inMangools) reasons.push("in Mangools");
+    if (inDataforseo) reasons.push("in DataForSEO");
   };
   const pushRel = (): void => {
     reasons.push(nofollow ? "nofollow" : "dofollow");

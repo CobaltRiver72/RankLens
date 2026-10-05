@@ -290,6 +290,7 @@ export async function computeGap(projectId: string): Promise<SourceGapRow[]> {
       inAhrefs: matched?.inAhrefs ?? false,
       inSemrush: matched?.inSemrush ?? false,
       inMangools: matched?.inMangools ?? false,
+      inDataforseo: matched?.inDataforseo ?? false,
       domainRating: matched?.bestDomainRating,
       queued: queuedKeys.has(entry.domainKey),
     };

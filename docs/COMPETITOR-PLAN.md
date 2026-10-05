@@ -134,6 +134,19 @@ The original plan:
   the SEOExpress anchors, SEO-sales anchors, throwaway SEO domains). Hidden by default in Compare (numbers, anchor
   mix, link gap) and in the MCP (`includeSpam` to see them, with the reason); "Spam" / "Not spam" in the link gap
   set the same global mark as the Spam tab.
+- **Fetch fixes (2026-10-05):** DataForSEO now pages by `offset` (1,000 a request, up to 20,000, "N of M it
+  knows about"); Ahrefs returns at most a plan-set number of rows per request (250 on this account, 25 on
+  Standard) and has no offset, so it is paged by date (`first_seen` desc, then `where first_seen <= oldest seen`,
+  duplicates dropped; a tie bigger than a page is stepped past and said). Every page is reserved through the ceiling.
+- **API keys in the app (Imports → API connections, `server/apiKeys.mjs`):** DataForSEO login/password, Ahrefs and
+  Semrush keys saved on the server only (`STATE_DIR/secrets/api-keys.json`, owner-only), never returned to a
+  browser, applied to the environment at once (no restart), removable (Hostinger's env value comes back);
+  changes only from the app's page (Sec-Fetch-Site same-origin), never the MCP. "Test connection" is a free call.
+- **Imports → Backlinks:** one place for whose links (client / competitor / another competitor) and how (export
+  files from Ahrefs / Semrush / Mangools / Search Console, or an API fetch with Estimate → Yes). The client's own
+  API-fetched links are imported like an export (`src/lib/backlinks/apiImport.ts`); DataForSEO is now a backlink
+  tool of its own (`dataforseo_backlinks` / `dataforseo_refdomains`, `inDataforseo`), alongside Ahrefs, Semrush,
+  Mangools and Search Console.
 - Not built yet: monthly scheduled pulls per chosen competitor (today a pull is started by a person or Claude).
 
 The original plan:

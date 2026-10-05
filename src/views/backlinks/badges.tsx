@@ -48,13 +48,14 @@ function Tip({ content, children }: { content: ReactNode; children: ReactNode })
   );
 }
 
-/** Present-chip tint per tool: G=primary, A=blue, S=amber, M=violet. */
+/** Present-chip tint per tool: G=primary, A=blue, S=amber, M=violet, D=cyan. */
 const TOOL_PRESENT_CLASS: Record<BacklinkTool, string> = {
   gsc: "border-primary/30 bg-primary/10 text-primary",
   ahrefs: "border-blue-500/30 bg-blue-50 text-blue-700",
   semrush: "border-amber-500/30 bg-amber-50 text-amber-700",
   mangools: "border-violet-500/30 bg-violet-50 text-violet-700",
-  // Emerald, and deliberately unlike the four tool tints: this chip does not mean
+  dataforseo: "border-cyan-500/30 bg-cyan-50 text-cyan-700",
+  // Emerald, and deliberately unlike the tool tints: this chip does not mean
   // "a crawler found it", it means "we put it here" — usually because nothing has
   // indexed it yet.
   manual: "border-emerald-500/30 bg-emerald-50 text-emerald-700",
@@ -78,26 +79,30 @@ function ToolChip({ tool, present, asOf }: { tool: BacklinkTool; present: boolea
   );
 }
 
-/** Fixed-order tool chips: G A S M. inMangools is optional so older callers
+/** Fixed-order tool chips: G A S M D. inMangools/inDataforseo are optional so older callers
  *  (e.g. domain-only surfaces) still compile; absent → dashed ghost chip. */
 export function ToolChips({
   gsc,
   inAhrefs,
   inSemrush,
   inMangools = false,
+  inDataforseo = false,
   gscAsOf,
   ahrefsAsOf,
   semrushAsOf,
   mangoolsAsOf,
+  dataforseoAsOf,
 }: {
   gsc: GscPresence;
   inAhrefs: boolean;
   inSemrush: boolean;
   inMangools?: boolean;
+  inDataforseo?: boolean;
   gscAsOf?: string;
   ahrefsAsOf?: string;
   semrushAsOf?: string;
   mangoolsAsOf?: string;
+  dataforseoAsOf?: string;
 }) {
   return (
     <div className="flex items-center gap-1">
@@ -105,6 +110,7 @@ export function ToolChips({
       <ToolChip tool="ahrefs" present={inAhrefs} asOf={ahrefsAsOf} />
       <ToolChip tool="semrush" present={inSemrush} asOf={semrushAsOf} />
       <ToolChip tool="mangools" present={inMangools} asOf={mangoolsAsOf} />
+      <ToolChip tool="dataforseo" present={inDataforseo} asOf={dataforseoAsOf} />
     </div>
   );
 }

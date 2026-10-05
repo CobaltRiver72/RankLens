@@ -19,6 +19,7 @@ export const TOOL_LABEL: Record<BacklinkTool, string> = {
   ahrefs: "Ahrefs",
   semrush: "Semrush",
   mangools: "Mangools",
+  dataforseo: "DataForSEO",
   manual: "Added by hand",
 };
 
@@ -27,6 +28,7 @@ export const TOOL_SHORT: Record<BacklinkTool, string> = {
   ahrefs: "Ahrefs",
   semrush: "Semrush",
   mangools: "Mangools",
+  dataforseo: "DataForSEO",
   manual: "Manual",
 };
 
@@ -36,7 +38,8 @@ export const TOOL_CHIP: Record<BacklinkTool, string> = {
   ahrefs: "A",
   semrush: "S",
   mangools: "M",
-  // "+" rather than a letter: the other four name a tool that found the link,
+  dataforseo: "D",
+  // "+" rather than a letter: the other letters name a tool that found the link,
   // and this one means a person put it there.
   manual: "+",
 };
@@ -87,6 +90,8 @@ export function bucketTooltip(bucket: LinkBucket, gsc: GscPresence): string {
 /** Tool-presence chip tooltips. */
 export function toolPresentTooltip(tool: BacklinkTool, asOf?: string): string {
   const when = asOf ? ` (as of ${asOf})` : "";
+  // DataForSEO arrives by API pull, not a file export.
+  if (tool === "dataforseo") return `Found by the ${TOOL_LABEL[tool]} backlinks API${when}.`;
   return `Found in the ${TOOL_LABEL[tool]} export${when}.`;
 }
 
@@ -94,6 +99,7 @@ export function toolAbsentTooltip(tool: BacklinkTool): string {
   if (tool === "gsc") {
     return "Not in the GSC Links export. GSC samples and truncates its link reports — this does NOT mean Google ignores the link.";
   }
+  if (tool === "dataforseo") return `Not in the ${TOOL_LABEL[tool]} pull — ${TOOL_LABEL[tool]} may not have crawled this page.`;
   return `Not in the ${TOOL_LABEL[tool]} export — ${TOOL_LABEL[tool]} may not have crawled this page.`;
 }
 

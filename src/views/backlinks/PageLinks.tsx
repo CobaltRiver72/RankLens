@@ -91,7 +91,7 @@ export function PageLinks({ projectId }: { projectId: string }) {
 
   if (!all || !ready) return <div className="p-6 text-sm text-muted-foreground">Reading links…</div>;
   if (all.length === 0) {
-    return <EmptyState icon={Info} title="No backlinks yet" description="Import an Ahrefs, Semrush, Mangools or Search Console links export to see the links to each page." />;
+    return <EmptyState icon={Info} title="No backlinks yet" description="Import an Ahrefs, Semrush, Mangools or Search Console links export (or pull DataForSEO) to see the links to each page." />;
   }
 
   return (
@@ -411,7 +411,7 @@ const LINK_COLUMNS: ColumnDef<Row, unknown>[] = [
   { id: "dr", header: "DR", accessorFn: (l) => l.domainRating ?? -1, size: 80, cell: ({ row }) => <DomainRatingCell value={row.original.domainRating} />, meta: meta({ label: "DR", align: "right" }) },
   { id: "anchor", header: "Anchor", accessorFn: (l) => l.anchor ?? "", size: 200, cell: ({ row }) => (row.original.anchor ? <span className="line-clamp-2 break-words">{row.original.anchor}</span> : <span className="italic text-muted-foreground">(no text)</span>), meta: meta({ label: "Anchor" }) },
   { id: "rel", header: "Rel", accessorFn: (l) => (l.nofollow ? "nofollow" : "dofollow"), size: 100, cell: ({ row }) => <RelBadge nofollow={row.original.nofollow} ugc={row.original.ugc} sponsored={row.original.sponsored} mixed={row.original.relDisagreement} />, meta: meta({ label: "Rel" }) },
-  { id: "tools", header: "Found by", accessorFn: (l) => [l.gsc !== "none" && "gsc", l.inAhrefs && "ahrefs", l.inSemrush && "semrush", l.inMangools && "mangools"].filter(Boolean).join(" "), size: 120, cell: ({ row }) => <ToolChips gsc={row.original.gsc} inAhrefs={row.original.inAhrefs} inSemrush={row.original.inSemrush} inMangools={row.original.inMangools} />, meta: meta({ label: "Found by" }) },
+  { id: "tools", header: "Found by", accessorFn: (l) => [l.gsc !== "none" && "gsc", l.inAhrefs && "ahrefs", l.inSemrush && "semrush", l.inMangools && "mangools", l.inDataforseo && "dataforseo"].filter(Boolean).join(" "), size: 120, cell: ({ row }) => <ToolChips gsc={row.original.gsc} inAhrefs={row.original.inAhrefs} inSemrush={row.original.inSemrush} inMangools={row.original.inMangools} inDataforseo={row.original.inDataforseo} />, meta: meta({ label: "Found by" }) },
   { id: "firstSeen", header: "First seen", accessorFn: (l) => l.firstSeen ?? "", size: 100, meta: meta({ label: "First seen" }) },
   {
     id: "match",

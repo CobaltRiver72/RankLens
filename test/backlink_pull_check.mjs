@@ -28,6 +28,18 @@ const spend = {
 const calls = [];
 const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
 let ahrefsUsage = 1000;
+// Fake providers that behave like the real ones: DataForSEO pages by offset with a total_count; Ahrefs returns
+// at most AHREFS_CAP rows a request whatever is asked (the plan cap) and filters by `where first_seen`.
+const DFS_TOTAL = 2500;
+const dfsLink = (n) => ({ domain_from: n % 2 ? `site${n}.example` : `www.blog${n}.example`, url_from: `https://site${n}.example/p`, url_to: "https://rival.example/", anchor: n === 0 ? "Rival" : `anchor ${n}`, dofollow: n % 2 === 0, first_seen: "2025-01-02 00:00:00 +00:00", last_seen: "2026-10-01 00:00:00 +00:00", is_lost: false, domain_from_rank: 1000 - n, backlink_spam_score: n === 1 ? 90 : 3 });
+const AHREFS_CAP = 2;
+const AHREFS_ROWS = [
+  { url_from: "https://a.example/1", first_seen: "2026-09-05T00:00:00Z", domain_rating_source: 44 },
+  { url_from: "https://b.example/1", first_seen: "2026-08-01T00:00:00Z", domain_rating_source: 30 },
+  { url_from: "https://c.example/1", first_seen: "2026-07-01T00:00:00Z", domain_rating_source: 20 },
+  { url_from: "https://d.example/1", first_seen: "2026-07-01T00:00:00Z", domain_rating_source: 10 }, // same time as c: a tie across a page edge
+  { url_from: "https://e.example/1", first_seen: "2025-01-01T00:00:00Z", domain_rating_source: 5 },
+].map((r) => ({ ...r, url_to: "https://rival.example/", anchor: "a", is_dofollow: true, last_seen: "2026-10-01T00:00:00Z", is_lost: false }));
 const fetchImpl = async (url, init = {}) => {
   calls.push({ url: String(url), init });
   const u = new URL(url);
@@ -35,19 +47,26 @@ const fetchImpl = async (url, init = {}) => {
     const task = JSON.parse(init.body)[0];
     assert.equal(task.target, "rival.example");
     assert.match(init.headers.authorization, /^Basic /);
-    if (u.pathname.endsWith("/referring_domains/live")) return json({ tasks: [{ status_code: 20000, cost: 0.0251, result: [{ items: [{ domain: "news.example", rank: 410, backlinks: 7, first_seen: "2025-03-01 10:00:00 +00:00" }] }] }] });
-    return json({ tasks: [{ status_code: 20000, cost: 0.0249, result: [{ items: [
-      { domain_from: "news.example", url_from: "https://news.example/a", url_to: "https://rival.example/", anchor: "Rival", dofollow: true, first_seen: "2025-01-02 00:00:00 +00:00", last_seen: "2026-10-01 00:00:00 +00:00", is_lost: false, domain_from_rank: 410, item_type: "anchor" },
-      { domain_from: "blog.example", url_from: "https://www.blog.example/b", url_to: "https://rival.example/ppf/", anchor: "ppf naples", dofollow: false, first_seen: "2025-05-02 00:00:00 +00:00", is_lost: true, domain_from_rank: 120 },
-    ] }] }] });
+    if (u.pathname.endsWith("/referring_domains/live")) return json({ tasks: [{ status_code: 20000, cost: 0.0251, result: [{ total_count: 1, items: [{ domain: "news.example", rank: 410, backlinks: 7, first_seen: "2025-03-01 10:00:00 +00:00" }] }] }] });
+    const items = [];
+    for (let n = task.offset; n < Math.min(DFS_TOTAL, task.offset + task.limit); n++) items.push(dfsLink(n));
+    return json({ tasks: [{ status_code: 20000, cost: +(0.024 + items.length * 0.000036).toFixed(5), result: [{ total_count: DFS_TOTAL, items }] }] });
   }
   if (u.hostname === "api.ahrefs.com") {
     if (u.pathname.endsWith("/limits-and-usage")) return json({ limits_and_usage: { units_usage_api_key: ahrefsUsage } });
     assert.equal(u.searchParams.get("target"), "rival.example");
     assert.equal(u.searchParams.get("history"), "live");
+    assert.equal(u.searchParams.get("order_by"), "first_seen:desc");
     assert.match(u.searchParams.get("select"), /domain_rating_source/);
-    ahrefsUsage += 20000; // more than the estimate: the difference is booked
-    return json({ backlinks: [{ url_from: "https://forum.example/t/1", url_to: "https://rival.example/", anchor: "click here", is_dofollow: true, domain_rating_source: 44, first_seen: "2024-06-01T00:00:00Z", last_seen: "2026-10-01T00:00:00Z", is_lost: false }] });
+    let rows = AHREFS_ROWS;
+    const where = u.searchParams.get("where");
+    if (where) {
+      const w = JSON.parse(where);
+      const [op, v] = w.is;
+      rows = rows.filter((r) => (op === "lte" ? r.first_seen <= v : r.first_seen < v));
+    }
+    ahrefsUsage += 300;
+    return json({ backlinks: rows.slice(0, Math.min(AHREFS_CAP, Number(u.searchParams.get("limit")))) });
   }
   if (u.hostname === "api.semrush.com") {
     assert.equal(u.searchParams.get("target_type"), "root_domain");
@@ -66,35 +85,46 @@ const deps = { store, spend, fetchImpl, env, now: () => Date.parse("2026-10-05T1
   assert.equal(estimatePull({ source: "dataforseo", limit: 1000 }).dataforseoUsd, 0.06);
   assert.equal(estimatePull({ source: "ahrefs", limit: 5 }).ahrefsUnits, 50, "Ahrefs' 50-unit minimum");
   assert.equal(estimatePull({ source: "semrush", limit: 100 }).semrushUnits, 4000);
-  assert.equal(estimatePull({ source: "dataforseo", limit: 99999 }).rows, 1000, "one request at most");
+  assert.equal(estimatePull({ source: "dataforseo", limit: 99999 }).rows, 20000, "DataForSEO's offset goes to 20,000");
+  assert.equal(estimatePull({ source: "dataforseo", limit: 2500 }).dataforseoUsd, +(3 * 0.024 + 2500 * 0.000036).toFixed(4), "three requests");
   assert.throws(() => estimatePull({ source: "moz" }), /source must be/);
-  ok("estimates: DataForSEO $0.024 + $0.000036 a row, Ahrefs 50-unit minimum, Semrush 40 a line, capped at 1,000 rows");
+  ok("estimates: DataForSEO $0.024 a request + $0.000036 a row, Ahrefs 50-unit minimum, Semrush 40 a line, up to 20,000 rows");
 }
 {
-  const r = await pullCompetitorBacklinks(deps, { project: "p1", competitor: "https://www.Rival.example/", source: "dataforseo" });
+  const r = await pullCompetitorBacklinks(deps, { project: "p1", competitor: "https://www.Rival.example/", source: "dataforseo", limit: 5000 });
   assert.equal(r.ok, true);
-  assert.equal(r.rows, 2);
-  assert.equal(r.spent.dataforseoUsd, 0.0249, "the provider's own cost");
-  assert.equal(booked.dataforseoUsd, 0.06, "reserved through the ceiling before the call");
+  assert.equal(r.rows, 2500, "every page fetched until the total: 1,000 + 1,000 + 500");
+  assert.equal(r.total, 2500);
+  assert.equal(r.pages, 3);
+  assert.equal(r.spent.dataforseoUsd, +(3 * 0.024 + 2500 * 0.000036).toFixed(4), "the providers' own costs added up");
+  const offsets = calls.filter((c) => c.url.includes("dataforseo")).map((c) => JSON.parse(c.init.body)[0].offset);
+  assert.deepEqual(offsets, [0, 1000, 2000]);
+  assert.equal(booked.dataforseoUsd, +(2 * (0.024 + 1000 * 0.000036) + (0.024 + 1000 * 0.000036)).toFixed(4), "each page reserved through the ceiling before its request");
   const s = store.competitorSummaries("p1").find((c) => c.competitor === "rival.example");
   assert.equal(s.imports[0].source, "api");
-  assert.equal(s.dofollowShare, 0.5);
   const d = store.competitorDomains("p1");
-  assert.equal(d.find((x) => x.domain === "news.example").rank, 410, "DataForSEO's rank kept apart from DR");
-  assert.equal(d.find((x) => x.domain === "news.example").dr, null);
-  assert.ok(d.some((x) => x.domain === "blog.example"), "www. stripped from the referring domain");
+  assert.equal(d.find((x) => x.domain === "site1.example").spam, 90, "DataForSEO's spam score kept");
+  assert.equal(d.find((x) => x.domain === "blog0.example").rank, 1000, "rank kept apart from DR; www. stripped");
   const ref = await pullCompetitorBacklinks(deps, { project: "p1", competitor: "rival.example", source: "dataforseo", perDomain: true });
   assert.equal(ref.report, "refdomains");
-  ok("DataForSEO: backlinks and referring domains stored as an API import, the provider's cost recorded");
+  ok("DataForSEO: paged by offset to the total (2,500 = 3 requests), each page through the ceiling, costs recorded");
 }
 {
-  const r = await pullCompetitorBacklinks(deps, { project: "p1", competitor: "rival.example", source: "ahrefs", limit: 100 });
+  const before = calls.length;
+  const bookedBefore = booked.ahrefsUnits;
+  const r = await pullCompetitorBacklinks(deps, { project: "p1", competitor: "rival.example", source: "ahrefs", limit: 1000 });
   assert.equal(r.ok, true);
-  assert.equal(r.spent.ahrefsUnits, 20000, "read back from the account's usage");
-  assert.equal(booked.ahrefsUnits, 20000, "the estimate (600) plus the difference: the ceiling sees the real use");
+  assert.equal(r.pageCap, 2, "the plan's cap per request, seen on the first page");
+  assert.equal(r.rows, 5, "all 5 fetched across date-paged requests, the tie at the page edge included");
+  const wheres = calls.slice(before).filter((c) => c.url.includes("all-backlinks")).map((c) => new URL(c.url).searchParams.get("where"));
+  assert.equal(wheres[0], null, "the first page has no filter");
+  assert.match(wheres[1], /"lte","2026-08-01T00:00:00Z"/, "then: first seen at or before the oldest seen so far");
   const links = store.competitorLinks("p1", "rival.example");
-  assert.ok(links.some((l) => l.sourceDomain === "forum.example" && l.dr === 44));
-  ok("Ahrefs: live backlinks with DR, real units booked against the daily ceiling");
+  assert.deepEqual(links.map((l) => l.sourceDomain).filter((d) => /^[a-e]\.example$/.test(d)).sort(), ["a.example", "b.example", "c.example", "d.example", "e.example"]);
+  assert.equal(store.competitorSummaries("p1").find((c) => c.competitor === "rival.example").imports.find((i) => i.tool === "ahrefs").rows, 5);
+  assert.ok(links.some((l) => l.sourceDomain === "a.example" && l.dr === 44));
+  assert.ok(booked.ahrefsUnits - bookedBefore >= r.spent.ahrefsUnits, "the units really used are booked against the ceiling");
+  ok("Ahrefs: past the plan's 250-a-request cap by date paging (here a cap of 2), ties kept, real units booked");
 }
 {
   const r = await pullCompetitorBacklinks(deps, { project: "p1", competitor: "rival.example", source: "semrush", limit: 10 });
@@ -118,7 +148,7 @@ const deps = { store, spend, fetchImpl, env, now: () => Date.parse("2026-10-05T1
   assert.equal(r.ok, false);
   assert.match(r.stopped, /ceiling/);
   assert.equal(calls.length, before, "over the ceiling: nothing is called");
-  await assert.rejects(pullCompetitorBacklinks({ ...deps, env: {} }, { project: "p1", competitor: "rival.example", source: "semrush" }), /SEMRUSH_API_KEY/);
+  await assert.rejects(pullCompetitorBacklinks({ ...deps, env: {} }, { project: "p1", competitor: "rival.example", source: "semrush" }), /No Semrush API key is saved/);
   await assert.rejects(pullCompetitorBacklinks(deps, { project: "p1", competitor: "not a domain", source: "dataforseo" }), /must be a domain/);
   ok("over the daily ceiling nothing is called; a missing key or a bad domain is refused before any call");
 }

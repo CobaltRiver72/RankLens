@@ -49,19 +49,25 @@ export const BACKLINK_PRESETS: BacklinkPreset[] = [
     key: "ahrefs-only",
     label: "Ahrefs only",
     hint: "Found by Ahrefs only (no other crawler, not in the GSC export).",
-    predicate: (e) => e.inAhrefs && !e.inSemrush && !e.inMangools && e.gsc === "none",
+    predicate: (e) => e.inAhrefs && !e.inSemrush && !e.inMangools && !e.inDataforseo && e.gsc === "none",
   },
   {
     key: "semrush-only",
     label: "Semrush only",
     hint: "Found by Semrush only (no other crawler, not in the GSC export).",
-    predicate: (e) => e.inSemrush && !e.inAhrefs && !e.inMangools && e.gsc === "none",
+    predicate: (e) => e.inSemrush && !e.inAhrefs && !e.inMangools && !e.inDataforseo && e.gsc === "none",
   },
   {
     key: "mangools-only",
     label: "Mangools only",
     hint: "Found by Mangools only (no other crawler, not in the GSC export).",
-    predicate: (e) => e.inMangools && !e.inAhrefs && !e.inSemrush && e.gsc === "none",
+    predicate: (e) => e.inMangools && !e.inAhrefs && !e.inSemrush && !e.inDataforseo && e.gsc === "none",
+  },
+  {
+    key: "dataforseo-only",
+    label: "DataForSEO only",
+    hint: "Found by DataForSEO only (no other crawler, not in the GSC export).",
+    predicate: (e) => e.inDataforseo && !e.inAhrefs && !e.inSemrush && !e.inMangools && e.gsc === "none",
   },
   {
     key: "gsc-only",
@@ -73,7 +79,7 @@ export const BACKLINK_PRESETS: BacklinkPreset[] = [
     key: "not-in-gsc-export",
     label: "Not in GSC export",
     hint: "A crawler found it but it is not in the GSC export — absence is not proof Google ignores it.",
-    predicate: (e) => e.gsc === "none" && (e.inAhrefs || e.inSemrush || e.inMangools),
+    predicate: (e) => e.gsc === "none" && (e.inAhrefs || e.inSemrush || e.inMangools || e.inDataforseo),
   },
   {
     key: "dofollow",
@@ -90,7 +96,7 @@ export const BACKLINK_PRESETS: BacklinkPreset[] = [
   {
     key: "lost",
     label: "Lost",
-    hint: "Reported lost by Ahrefs, Semrush, or Mangools.",
-    predicate: (e) => !!e.ahrefsLost || !!e.semrushLost || !!e.mangoolsLost,
+    hint: "Reported lost by Ahrefs, Semrush, Mangools, or DataForSEO.",
+    predicate: (e) => !!e.ahrefsLost || !!e.semrushLost || !!e.mangoolsLost || !!e.dataforseoLost,
   },
 ];

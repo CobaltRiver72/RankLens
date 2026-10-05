@@ -212,7 +212,7 @@ export function SourceGapRow({
       </div>
 
       {/* Status */}
-      <div className="flex w-[15.5rem] shrink-0 items-center justify-end gap-2">
+      <div className="flex w-[17rem] shrink-0 items-center justify-end gap-2">
         {present ? (
           <>
             <Badge variant="success">Present ✓</Badge>
@@ -221,6 +221,7 @@ export function SourceGapRow({
               inAhrefs={row.inAhrefs}
               inSemrush={row.inSemrush}
               inMangools={row.inMangools}
+              inDataforseo={row.inDataforseo}
             />
             {/* Present used to win outright, which stranded the citation: the
                 moment a queued source was detected, its status control and its

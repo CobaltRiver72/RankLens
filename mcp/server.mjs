@@ -497,6 +497,7 @@ function fmtLink(e) {
     inAhrefs: !!e.inAhrefs,
     inSemrush: !!e.inSemrush,
     inMangools: !!e.inMangools,
+    inDataforseo: !!e.inDataforseo,
     domainRating: e.domainRating ?? null,
     // Set when the export had no DR and the app's metrics cache supplied it.
     ...(e.domainRatingFrom ? { domainRatingFrom: e.domainRatingFrom } : {}),
@@ -536,11 +537,11 @@ server.registerTool(
   {
     title: "List backlinks",
     description:
-      "Reconciled backlinks for a project (GSC × Ahrefs × Semrush × Mangools), spam-quarantined domains hidden by default, paged with cursor. Optional filters: bucket (confirmed | gsc-only | crawler-unverified | crawler-indexed | crawler-not-indexed), tool (gsc | ahrefs | semrush = present in that tool), rel (dofollow | nofollow | ugc | sponsored), target (page URL substring).",
+      "Reconciled backlinks for a project (GSC × Ahrefs × Semrush × Mangools × DataForSEO), spam-quarantined domains hidden by default, paged with cursor. Optional filters: bucket (confirmed | gsc-only | crawler-unverified | crawler-indexed | crawler-not-indexed), tool (gsc | ahrefs | semrush | dataforseo = present in that tool), rel (dofollow | nofollow | ugc | sponsored), target (page URL substring).",
     inputSchema: {
       project: z.string().optional(),
       bucket: z.enum(["confirmed", "gsc-only", "crawler-unverified", "crawler-indexed", "crawler-not-indexed"]).optional(),
-      tool: z.enum(["gsc", "ahrefs", "semrush"]).optional(),
+      tool: z.enum(["gsc", "ahrefs", "semrush", "dataforseo"]).optional(),
       rel: z.enum(["dofollow", "nofollow", "ugc", "sponsored"]).optional(),
       target: z.string().optional(),
       ...BACKLINK_PAGE,
@@ -554,6 +555,7 @@ server.registerTool(
     if (tool === "gsc") out = out.filter((e) => e.gsc !== "none");
     else if (tool === "ahrefs") out = out.filter((e) => e.inAhrefs);
     else if (tool === "semrush") out = out.filter((e) => e.inSemrush);
+    else if (tool === "dataforseo") out = out.filter((e) => e.inDataforseo);
     if (rel === "dofollow") out = out.filter((e) => !e.nofollow);
     else if (rel === "nofollow") out = out.filter((e) => e.nofollow);
     else if (rel === "ugc") out = out.filter((e) => e.ugc);
@@ -793,6 +795,7 @@ server.registerTool(
         inGsc: d.inGsc,
         inAhrefs: d.inAhrefs,
         inSemrush: d.inSemrush,
+        inDataforseo: !!d.inDataforseo,
         counts: {
           links: d.linkCount,
           followed: d.followedLinkCount,
@@ -800,6 +803,7 @@ server.registerTool(
           gsc: d.gscLinkCount ?? null,
           ahrefs: d.ahrefsLinkCount ?? null,
           semrush: d.semrushLinkCount ?? null,
+          dataforseo: d.dataforseoLinkCount ?? null,
         },
         bestDomainRating: d.bestDomainRating ?? null,
         ...(d.domainRatingFrom ? { domainRatingFrom: d.domainRatingFrom } : {}),

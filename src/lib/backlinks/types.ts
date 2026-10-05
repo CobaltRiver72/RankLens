@@ -19,7 +19,7 @@ export const GSC_LINKS_CAP = 100000; // Latest links / More sample links
 
 // --- Unions -----------------------------------------------------------------
 
-export type BacklinkTool = "gsc" | "ahrefs" | "semrush" | "mangools" | "manual";
+export type BacklinkTool = "gsc" | "ahrefs" | "semrush" | "mangools" | "dataforseo" | "manual";
 
 export type BacklinkReportType =
   | "gsc_top_linking_sites" // domain-level + link/target counts (cap 1k)
@@ -32,6 +32,8 @@ export type BacklinkReportType =
   | "semrush_backlinks"
   | "semrush_refdomains"
   | "mangools_backlinks" // Mangools LinkMiner link-level export (Majestic CF/TF)
+  | "dataforseo_backlinks" // DataForSEO Backlinks API: source→target rows (API pull, no CSV)
+  | "dataforseo_refdomains" // DataForSEO Backlinks API: referring domains + link counts
   /**
    * Links typed or pasted in by the operator.
    *
@@ -186,6 +188,7 @@ export interface SourceGapRow {
   inAhrefs: boolean;
   inSemrush: boolean;
   inMangools: boolean;
+  inDataforseo: boolean;
   domainRating?: number;
   queued: boolean; // has an open "citation" action in the queue
 }
@@ -311,11 +314,13 @@ export interface LinkEntity {
   inAhrefs: boolean;
   inSemrush: boolean;
   inMangools: boolean;
+  inDataforseo: boolean;
   /** Entered by the operator, not found by a crawler. */
   inManual?: boolean;
   ahrefsLost?: boolean;
   semrushLost?: boolean;
   mangoolsLost?: boolean;
+  dataforseoLost?: boolean;
   matchTier?: 1 | 2 | 3 | 4;
   // denormalized latest verification (source of truth: VerificationResult):
   pageIndexed?: boolean; // undefined = never verified
@@ -345,12 +350,14 @@ export interface DomainEntity {
   inAhrefs: boolean;
   inSemrush: boolean;
   inMangools: boolean;
+  inDataforseo: boolean;
   /** At least one of this domain's links was entered by hand. */
   inManual?: boolean;
   gscLinkCount?: number;
   ahrefsLinkCount?: number;
   semrushLinkCount?: number;
   mangoolsLinkCount?: number;
+  dataforseoLinkCount?: number;
   followedLinkCount: number;
   nofollowLinkCount: number;
   linkCount: number; // best known links from this domain: max(link entities, tool-reported counts)

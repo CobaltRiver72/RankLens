@@ -11,6 +11,8 @@ import { EmptyState } from "@/components/EmptyState";
 import { ScrollView } from "@/components/ViewContainer";
 import { GscConnect } from "@/components/GscConnect";
 import { GscStorageCard } from "@/components/GscStorageCard";
+import { BacklinkImports } from "@/components/BacklinkImports";
+import { ApiConnections } from "@/components/ApiConnections";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
@@ -174,7 +176,7 @@ export function Imports() {
     <ScrollView>
       <PageHeader
         title="Imports"
-        subtitle="Bring in GSC exports. Each import becomes a dated snapshot you can compare over time."
+        subtitle="Bring in GSC exports (each becomes a dated snapshot), backlinks from exports or APIs, and the API keys they use."
         actions={
           <Button variant="outline" onClick={handleLoadSample} disabled={busy}>
             <Sparkles className="h-4 w-4" /> Load sample data
@@ -349,6 +351,10 @@ export function Imports() {
       </div>
 
       <GscStorageCard />
+
+      {/* Backlinks: exports and API fetches for this client or its competitors, and the keys they use. */}
+      {projectId && <BacklinkImports projectId={projectId} />}
+      <ApiConnections />
     </ScrollView>
   );
 }

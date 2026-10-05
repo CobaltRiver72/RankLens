@@ -184,6 +184,65 @@ for (const l of out.links) {
 }
 assert(forbidden === 0, "no reason says 'not indexed' without verification");
 
+// --- DataForSEO (API pull) as a first-class crawler ------------------------
+// Its link rows merge with an Ahrefs row for the same link into ONE entity; its
+// refdomains rows give domain presence + a link count; a DataForSEO-only link is
+// a crawler link like any other.
+console.log("\nDataForSEO:");
+function refDomainRow(importId: string, site: string, linkCount: number): BacklinkRow {
+  const dk = keysForDomain(site);
+  return {
+    id: rid(),
+    importId,
+    projectId: PROJECT,
+    granularity: "domain",
+    sourceUrlRaw: site,
+    sourceDomainKey: dk.domainKey,
+    sourceRegDomain: dk.regDomain,
+    linkCount,
+  };
+}
+const impA2 = mkImport("ahrefs", "ahrefs_backlinks", "2026-06-02");
+const impD4sLinks = mkImport("dataforseo", "dataforseo_backlinks", "2026-06-03");
+const impD4sRef = mkImport("dataforseo", "dataforseo_refdomains", "2026-06-03");
+const d4s = reconcile({
+  projectId: PROJECT,
+  computedAt: 2000,
+  verifications: [],
+  imports: [
+    { import: impA2, rows: [linkRow(impA2.id, "https://delta.com/p", TARGET, { nofollow: false, dr: 40 })] },
+    {
+      import: impD4sLinks,
+      rows: [
+        linkRow(impD4sLinks.id, "https://delta.com/p", TARGET, { nofollow: false }),
+        linkRow(impD4sLinks.id, "https://epsilon.com/q", TARGET, { nofollow: false, lost: true }),
+      ],
+    },
+    {
+      import: impD4sRef,
+      rows: [refDomainRow(impD4sRef.id, "zeta.com", 7), refDomainRow(impD4sRef.id, "delta.com", 4)],
+    },
+  ],
+});
+const delta = d4s.links.filter((l) => l.sourceUrlKey === "delta.com/p");
+const epsilon = d4s.links.find((l) => l.sourceUrlKey === "epsilon.com/q");
+assert(d4s.links.length === 2, "DataForSEO + Ahrefs → 2 link entities");
+assert(delta.length === 1, "same link in Ahrefs and DataForSEO → ONE entity");
+assert(!!delta[0] && delta[0].inAhrefs && delta[0].inDataforseo, "merged entity has inAhrefs and inDataforseo");
+assert(!!delta[0] && delta[0].domainRating === 40, "Ahrefs DR kept on the merged entity");
+assert(!!epsilon && epsilon.inDataforseo && !epsilon.inAhrefs && !epsilon.inSemrush && !epsilon.inMangools, "DataForSEO-only link");
+assert(!!epsilon && epsilon.bucket === "crawler-unverified", "DataForSEO-only link → crawler-unverified");
+assert(!!epsilon && epsilon.reasons.includes("in DataForSEO"), "DataForSEO-only reason names DataForSEO");
+assert(!!epsilon && epsilon.dataforseoLost === true && epsilon.linkLive === "lost", "DataForSEO lost flag → link lost");
+const zetaDom = d4s.domains.find((d) => d.domainKey === "zeta.com");
+const deltaDom = d4s.domains.find((d) => d.domainKey === "delta.com");
+const epsDom = d4s.domains.find((d) => d.domainKey === "epsilon.com");
+assert(!!zetaDom && zetaDom.inDataforseo && !zetaDom.inAhrefs, "dataforseo_refdomains row → domain presence");
+assert(!!zetaDom && zetaDom.dataforseoLinkCount === 7 && zetaDom.linkCount === 7, "refdomains linkCount carried (7)");
+assert(!!zetaDom && zetaDom.bucket === "crawler-unverified", "DataForSEO domain-only → crawler-unverified");
+assert(!!deltaDom && deltaDom.inDataforseo && deltaDom.inAhrefs && deltaDom.dataforseoLinkCount === 4, "delta.com in both, refdomains count 4");
+assert(!!epsDom && epsDom.inDataforseo && epsDom.dataforseoLinkCount === 1, "link-level DataForSEO presence rolls up to the domain");
+
 if (failures > 0) {
   console.error(`\n${failures} assertion(s) FAILED`);
   process.exit(1);

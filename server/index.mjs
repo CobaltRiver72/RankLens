@@ -141,6 +141,12 @@ const vault = createVaultRoutes({
   maxInflatedBytes: MAX_INFLATED_BYTES,
 });
 const statics = createStatic(DIST);
+// API keys saved in the app (apiKeys.mjs) go into process.env BEFORE anything reads it.
+const { createApiKeys, createApiKeysApi } = await import("./apiKeys.mjs");
+const apiKeys = createApiKeys({ dir: path.join(STATE_DIR, "secrets") });
+await apiKeys.load();
+const apiKeysApi = createApiKeysApi({ keys: apiKeys, sendJson: json });
+
 const companion = createCompanionMount({ token: COMPANION_TOKEN, stateDir: STATE_DIR, sendJson: json });
 
 // The lifetime Search Console store. Opened in main() because opening is
@@ -502,6 +508,15 @@ const server = http.createServer(async (req, res) => {
         if (retryS) return rateLimited(res, retryS);
       }
       if (await placementApi(req, res, url)) return;
+    }
+
+    // API keys saved in the app (apiKeys.mjs): status, save, remove, test. Never returns a key.
+    if (pathname === "/api/settings/api-keys" || pathname === "/api/settings/api-keys/test") {
+      if (req.method !== "GET") {
+        const retryS = overLimit(`${ip}:apikeys`, 20, 60 * 1000);
+        if (retryS) return rateLimited(res, retryS);
+      }
+      if (await apiKeysApi(req, res, url)) return;
     }
 
     // SERP check history, competitors' positions and the rank schedule (marketApi.mjs).

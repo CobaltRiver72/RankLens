@@ -2,7 +2,7 @@
 // Anchor text: what the links pointing at a client actually say.
 //
 // Every backlink already carries its anchor (Ahrefs, Semrush and Mangools
-// exports all have the column; GSC link exports do not), but nothing in the app
+// exports and DataForSEO pulls all have it; GSC link exports do not), but nothing in the app
 // ever added them up — so "what is our anchor profile?", "which pages are
 // over-optimised?" and "which spam network is linking with the same sentence?"
 // had no answer short of exporting and pivoting by hand.
@@ -144,6 +144,7 @@ export interface AnchorLink {
   inAhrefs?: boolean;
   inSemrush?: boolean;
   inMangools?: boolean;
+  inDataforseo?: boolean;
   gsc?: string;
   firstSeen?: string;
   lastSeen?: string;
@@ -164,7 +165,7 @@ export interface AnchorRow {
   bestDr: number | null;
   /** Target pages, most-linked first. */
   targets: { url: string; links: number }[];
-  tools: { ahrefs: number; semrush: number; mangools: number };
+  tools: { ahrefs: number; semrush: number; mangools: number; dataforseo: number };
   lost: number;
   firstSeen: string | null;
   lastSeen: string | null;
@@ -234,7 +235,7 @@ export function aggregateAnchors(links: AnchorLink[], classify: AnchorClassifier
         sponsored: 0,
         bestDr: null,
         targets: [],
-        tools: { ahrefs: 0, semrush: 0, mangools: 0 },
+        tools: { ahrefs: 0, semrush: 0, mangools: 0, dataforseo: 0 },
         lost: 0,
         firstSeen: null,
         lastSeen: null,
@@ -262,6 +263,7 @@ export function aggregateAnchors(links: AnchorLink[], classify: AnchorClassifier
     if (l.inAhrefs) a.tools.ahrefs++;
     if (l.inSemrush) a.tools.semrush++;
     if (l.inMangools) a.tools.mangools++;
+    if (l.inDataforseo) a.tools.dataforseo++;
     if (l.linkLive === "lost") a.lost++;
     a.firstSeen = minStr(a.firstSeen, l.firstSeen);
     a.lastSeen = maxStr(a.lastSeen, l.lastSeen);

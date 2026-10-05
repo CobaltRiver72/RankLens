@@ -19,9 +19,12 @@
 // GET  /api/market/backlinks/sources               which APIs this server has keys for
 // POST /api/market/backlinks/pull?client=&competitor=&source=[&perDomain=1&limit=][&confirm=1]
 //      pull from DataForSEO / Ahrefs / Semrush (Phase 3). Without confirm=1 only the estimate. SPENDS.
+// POST /api/market/backlinks/fetch?target=&source=[&perDomain=1&limit=][&confirm=1]
+//      the CLIENT's own links from an API, returned to the app, which imports them like an export
+//      (Backlinks tables + reconcile). Nothing is stored here. Without confirm=1 only the estimate. SPENDS.
 // ---------------------------------------------------------------------------
 
-import { estimatePull, pullCompetitorBacklinks, pullSources } from "./backlinkPull.mjs";
+import { estimatePull, fetchBacklinks, pullCompetitorBacklinks, pullSources } from "./backlinkPull.mjs";
 
 const DAY = 86_400_000;
 const MAX_BODY = 12 * 1024 * 1024;
@@ -118,6 +121,13 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
           if (!spend) return sendJson(res, 503, { ok: false, code: "no-spend-guard" }), true;
           const r = await pullCompetitorBacklinks({ store, spend, now }, o);
           return sendJson(res, r.ok ? 200 : 429, { ...r, ok: r.ok }), true;
+        }
+        if (req.method === "POST" && p === "/api/market/backlinks/fetch") {
+          const o = { target: q("target"), source: q("source"), perDomain: q("perDomain") === "1", limit: Number(q("limit")) || 1000 };
+          if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, estimate: estimatePull(o), sources: pullSources() }), true;
+          if (!spend) return sendJson(res, 503, { ok: false, code: "no-spend-guard" }), true;
+          const got = await fetchBacklinks({ spend }, o);
+          return sendJson(res, got.rows.length || !got.stopped ? 200 : 429, { ok: got.rows.length > 0 || !got.stopped, ...got }), true;
         }
         if (req.method === "GET" && p === "/api/market/backlinks/summary") {
           if (!needClient()) return true;

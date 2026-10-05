@@ -63,13 +63,13 @@ export function registerCompetitorBacklinkTools(server, h) {
     {
       title: "Pull a competitor's backlinks from an API",
       description:
-        "Fetch one competitor's backlinks into RankLens from DataForSEO, Ahrefs or Semrush (up to 1,000 rows a pull), stored apart from the client's own links and used by competitor_backlinks, link_gap and anchor_compare. SPENDS: without confirm: true it returns only the estimate (DataForSEO about $0.024 + $0.000036 a row; Ahrefs units per row, at least 50; Semrush 40 units a line) and which APIs this server has keys for. perDomain: one link per referring domain (DataForSEO/Ahrefs) or Semrush's referring-domains report — a wider, cheaper view. Every pull goes through the server's daily spend ceiling. Agree the pull with the user first.",
+        "Fetch one competitor's backlinks into RankLens from DataForSEO, Ahrefs or Semrush (up to 20,000 rows, paged), stored apart from the client's own links and used by competitor_backlinks, link_gap and anchor_compare. SPENDS: without confirm: true it returns only the estimate (DataForSEO about $0.024 + $0.000036 a row; Ahrefs units per row, at least 50; Semrush 40 units a line) and which APIs this server has keys for. perDomain: one link per referring domain (DataForSEO/Ahrefs) or Semrush's referring-domains report — a wider, cheaper view. Every pull goes through the server's daily spend ceiling. Agree the pull with the user first.",
       inputSchema: {
         project: z.string(),
         competitor: z.string().describe("The competitor's domain, e.g. naplesautoarmour.com"),
         source: z.enum(["dataforseo", "ahrefs", "semrush"]),
         perDomain: z.boolean().optional(),
-        limit: z.number().int().min(1).max(1000).optional().describe("Rows to fetch (default 1000; Semrush is 40 units a row, so fewer is cheaper)."),
+        limit: z.number().int().min(1).max(20000).optional().describe("Rows to fetch (default 1000, up to 20,000: DataForSEO pages 1,000 a request, Ahrefs pages past its per-request plan cap by date; Semrush is 40 units a row, so fewer is cheaper)."),
         confirm: z.boolean().optional().describe("Must be true to actually pull (it spends)."),
       },
     },

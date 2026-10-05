@@ -549,7 +549,7 @@ export function AllLinks({ projectId }: { projectId: string }) {
   const columns = React.useMemo(() => buildLinkColumns(pageLinkCount), [pageLinkCount]);
 
   /**
-   * Crawler-only followed links (found by Ahrefs/Semrush/Mangools, absent from
+   * Crawler-only followed links (found by Ahrefs/Semrush/Mangools/DataForSEO, absent from
    * GSC) — the bucket index verification can upgrade to crawler-(not-)indexed.
    *
    * Derived from cleanLinks, NOT from `all`. Quarantined domains were already
@@ -559,7 +559,7 @@ export function AllLinks({ projectId }: { projectId: string }) {
    * it is worth showing are the same question here.
    */
   const crawlerOnly = React.useMemo(
-    () => cleanLinks.filter((e) => e.gsc === "none" && (e.inAhrefs || e.inSemrush || e.inMangools) && !e.nofollow),
+    () => cleanLinks.filter((e) => e.gsc === "none" && (e.inAhrefs || e.inSemrush || e.inMangools || e.inDataforseo) && !e.nofollow),
     [cleanLinks],
   );
 

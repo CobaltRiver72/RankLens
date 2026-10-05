@@ -108,7 +108,8 @@ function PullPanel({ projectId, competitors, onPulled }: { projectId: string; co
       if (!r.ok) setNote({ ok: false, text: `Not pulled: ${r.stopped ?? r.message ?? "refused"}.` });
       else {
         const spent = r.spent?.dataforseoUsd != null ? `$${r.spent.dataforseoUsd.toFixed(3)}` : r.spent?.ahrefsUnits != null ? `${r.spent.ahrefsUnits} Ahrefs units` : r.spent?.semrushUnits != null ? `${r.spent.semrushUnits} Semrush units` : "cost not reported";
-        setNote({ ok: true, text: `${fmtInt(r.rows ?? 0)} ${r.report === "refdomains" ? "referring domains" : "links"} from ${SOURCE_LABEL[source]} for ${competitor} (${spent}).` });
+        const of = r.total != null ? ` of ${fmtInt(r.total)} it knows about` : r.pageCap ? `, ${fmtInt(r.pageCap)} a request on this plan, fetched page by page` : "";
+        setNote({ ok: true, text: `${fmtInt(r.rows ?? 0)} ${r.report === "refdomains" ? "referring domains" : "links"} from ${SOURCE_LABEL[source]} for ${competitor} (${spent}${of}).${r.stopped ? ` Stopped early: ${r.stopped}.` : ""}` });
         onPulled();
       }
     } catch (e) {
@@ -130,18 +131,18 @@ function PullPanel({ projectId, competitors, onPulled }: { projectId: string; co
             </option>
           ))}
         </select>
-        <select value={source} onChange={(e) => setSource(e.target.value as PullSource)} className="h-8 rounded-md border bg-background px-2" aria-label="API">
+        <select value={source} onChange={(e) => setSource(e.target.value as PullSource)} className="h-8 min-w-0 max-w-full rounded-md border bg-background px-2" aria-label="API">
           {(Object.keys(SOURCE_LABEL) as PullSource[]).map((s) => (
             <option key={s} value={s} disabled={sources ? !sources[s] : false}>
               {SOURCE_LABEL[s]}
-              {sources && !sources[s] ? " (no key on the server)" : ""}
+              {sources && !sources[s] ? " (no key yet: Imports → API connections)" : ""}
             </option>
           ))}
         </select>
         <select value={limit} onChange={(e) => setLimit(Number(e.target.value))} className="h-8 rounded-md border bg-background px-2" aria-label="Rows">
-          {[100, 250, 500, 1000].map((n) => (
+          {[250, 1000, 2500, 5000, 10000, 20000].map((n) => (
             <option key={n} value={n}>
-              up to {n} rows
+              up to {fmtInt(n)} rows
             </option>
           ))}
         </select>

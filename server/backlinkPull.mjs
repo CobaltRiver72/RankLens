@@ -1,28 +1,36 @@
 // ---------------------------------------------------------------------------
-// Pull a competitor's backlinks from an API into the market store
-// (docs/COMPETITOR-PLAN.md, Phase 3). The same rows an export import makes,
-// marked source "api"; the newest pull per competitor + tool + report is current.
+// Fetch backlinks from an API — a competitor's (stored in the market store) or
+// the client's own (handed to the app, which imports them like an export).
+// docs/COMPETITOR-PLAN.md, Phase 3.
 //
 //   DataForSEO  POST /v3/backlinks/backlinks/live (or referring_domains/live)
-//               $0.024 a request + $0.000036 a row (~$0.06 per 1,000); the
-//               response's own `cost` is what is recorded.
-//   Ahrefs      GET /v3/site-explorer/all-backlinks — units per row by column
-//               (domain_rating_source is 5), at least 50 a request. Estimated
-//               before, read back from the account's usage after.
-//   Semrush     GET analytics/v1 type=backlinks | backlinks_refdomains —
-//               40 units per line. Needs SEMRUSH_API_KEY.
+//               1,000 rows a request, paged by `offset` (up to 20,000 rows);
+//               $0.024 a request + $0.000036 a row; each response's own `cost`
+//               is what is recorded, and its total_count says how many exist.
+//   Ahrefs      GET /v3/site-explorer/all-backlinks. A plan caps the rows ONE
+//               request returns (250 on the user's plan, 25 on Standard) and the
+//               API has no offset or cursor, so it is paged by date: newest
+//               first_seen first, then `where first_seen <= the last one seen`,
+//               duplicates dropped. Units per row by column, at least 50 a
+//               request; estimated before, read back from the account after.
+//   Semrush     GET analytics/v1 type=backlinks | backlinks_refdomains, one
+//               request (display_limit), 40 units a line.
 //
-// Every pull reserves its estimate through the daily spend ceiling FIRST;
-// over the ceiling nothing is called. Nothing here runs on its own: a pull is
-// started by a person in the app or by Claude through the MCP, after the
-// estimate was shown.
+// Each request reserves its estimate through the daily spend ceiling first;
+// at the ceiling the fetch stops and keeps what it has, and says so. Nothing
+// here runs on its own: a person (app) or Claude (MCP) starts a fetch after
+// the estimate was shown. Keys come from process.env, which the saved API keys
+// (server/apiKeys.mjs) or Hostinger's environment fill.
 // ---------------------------------------------------------------------------
 
 export const PULL_SOURCES = ["dataforseo", "ahrefs", "semrush"];
-export const MAX_PULL_ROWS = 1000;
+/** DataForSEO's offset goes to 20,000; the same bound keeps an Ahrefs date-paged fetch finite. */
+export const MAX_PULL_ROWS = 20000;
+const DFS_PAGE = 1000;
 const DFS_PER_REQUEST = 0.024;
 const DFS_PER_ROW = 0.000036;
 const SEMRUSH_UNITS_PER_LINE = 40;
+const AHREFS_REQUEST = 1000; // asked for; the plan decides how many come back
 const ahrefsUnitsPerRow = () => Number(process.env.AHREFS_UNITS_PER_ROW) || 6;
 
 const host = (raw) =>
@@ -38,11 +46,13 @@ const day = (v) => {
   const s = String(v);
   return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : null;
 };
+const clampRows = (n) => Math.max(1, Math.min(MAX_PULL_ROWS, Math.floor(Number(n) || 1000)));
+const dfsCost = (rows) => +(Math.ceil(rows / DFS_PAGE) * DFS_PER_REQUEST + rows * DFS_PER_ROW).toFixed(4);
 
-/** What a pull will cost, before anything is called. `perDomain`: one link per referring domain (a wider, cheaper view). */
-export function estimatePull({ source, perDomain = false, limit = MAX_PULL_ROWS }) {
-  const n = Math.max(1, Math.min(MAX_PULL_ROWS, Math.floor(limit)));
-  if (source === "dataforseo") return { rows: n, dataforseoUsd: +(DFS_PER_REQUEST + n * DFS_PER_ROW).toFixed(4), label: `about $${(DFS_PER_REQUEST + n * DFS_PER_ROW).toFixed(3)} on DataForSEO` };
+/** What a fetch will cost at most, before anything is called. `perDomain`: one link per referring domain (a wider, cheaper view). */
+export function estimatePull({ source, perDomain = false, limit = 1000 }) {
+  const n = clampRows(limit);
+  if (source === "dataforseo") return { rows: n, dataforseoUsd: dfsCost(n), label: `up to $${dfsCost(n).toFixed(3)} on DataForSEO (${Math.ceil(n / DFS_PAGE)} request${n > DFS_PAGE ? "s" : ""})` };
   if (source === "ahrefs") {
     const units = Math.max(50, n * ahrefsUnitsPerRow());
     return { rows: n, ahrefsUnits: units, label: `up to about ${units.toLocaleString("en-US")} Ahrefs API units (read back from your account after)` };
@@ -51,7 +61,7 @@ export function estimatePull({ source, perDomain = false, limit = MAX_PULL_ROWS 
   throw new Error(`source must be one of ${PULL_SOURCES.join(", ")}`);
 }
 
-/** Which sources this server has keys for. */
+/** Which sources this server has keys for (read at call time: saving a key takes effect at once). */
 export function pullSources(env = process.env) {
   return {
     dataforseo: !!(env.DATAFORSEO_LOGIN && env.DATAFORSEO_PASSWORD),
@@ -60,23 +70,53 @@ export function pullSources(env = process.env) {
   };
 }
 
-async function dataforseo({ competitor, perDomain, limit, fetchImpl, env }) {
+// --- DataForSEO -----------------------------------------------------------------------------
+
+async function dataforseo({ target, perDomain, limit, fetchImpl, env, reserve }) {
   const auth = "Basic " + Buffer.from(`${env.DATAFORSEO_LOGIN}:${env.DATAFORSEO_PASSWORD}`).toString("base64");
-  const refdomains = perDomain;
-  const url = `https://api.dataforseo.com/v3/backlinks/${refdomains ? "referring_domains" : "backlinks"}/live`;
-  const task = refdomains
-    ? { target: competitor, limit, order_by: ["rank,desc"], include_subdomains: true, backlinks_status_type: "live" }
-    : { target: competitor, limit, mode: "as_is", order_by: ["rank,desc"], include_subdomains: true, backlinks_status_type: "live" };
-  const res = await fetchImpl(url, { method: "POST", headers: { authorization: auth, "content-type": "application/json" }, body: JSON.stringify([task]) });
-  const json = await res.json().catch(() => null);
-  const t = json?.tasks?.[0];
-  if (!res.ok || !t || t.status_code !== 20000) throw new Error(`DataForSEO: ${t?.status_message || json?.status_message || `HTTP ${res.status}`}`);
-  const items = t.result?.[0]?.items ?? [];
-  const rows = refdomains
-    ? items.map((i) => ({ sourceDomain: host(i.domain), linkCount: i.backlinks ?? null, rank: i.rank ?? null, spamScore: i.backlinks_spam_score ?? null, firstSeen: day(i.first_seen) }))
-    : items.map((i) => ({ sourceUrl: i.url_from, sourceDomain: host(i.domain_from || i.url_from), targetUrl: i.url_to, anchor: i.anchor ?? "", nofollow: i.dofollow === undefined ? undefined : !i.dofollow, linkType: i.item_type, firstSeen: day(i.first_seen), lastSeen: day(i.last_seen), lost: !!i.is_lost, rank: i.domain_from_rank ?? null, spamScore: i.backlink_spam_score ?? null }));
-  return { rows, report: refdomains ? "refdomains" : "backlinks", spent: { dataforseoUsd: typeof t.cost === "number" ? t.cost : null } };
+  const url = `https://api.dataforseo.com/v3/backlinks/${perDomain ? "referring_domains" : "backlinks"}/live`;
+  const rows = [];
+  let total = null;
+  let spentUsd = 0;
+  let pages = 0;
+  let stopped = null;
+  for (let offset = 0; offset < limit; offset += DFS_PAGE) {
+    const want = Math.min(DFS_PAGE, limit - offset);
+    const verdict = await reserve({ dataforseoUsd: dfsCost(want) });
+    if (!verdict.ok) {
+      stopped = verdict.reason;
+      break;
+    }
+    const task = perDomain
+      ? { target, limit: want, offset, order_by: ["rank,desc"], include_subdomains: true, backlinks_status_type: "live" }
+      : { target, limit: want, offset, mode: "as_is", order_by: ["rank,desc"], include_subdomains: true, backlinks_status_type: "live" };
+    const res = await fetchImpl(url, { method: "POST", headers: { authorization: auth, "content-type": "application/json" }, body: JSON.stringify([task]) });
+    const json = await res.json().catch(() => null);
+    const t = json?.tasks?.[0];
+    if (!res.ok || !t || t.status_code !== 20000) {
+      const why = `DataForSEO: ${t?.status_message || json?.status_message || `HTTP ${res.status}`}${t?.status_code ? ` (${t.status_code})` : ""}`;
+      if (!rows.length) throw new Error(why);
+      stopped = why;
+      break;
+    }
+    pages++;
+    if (typeof t.cost === "number") spentUsd += t.cost;
+    const r0 = t.result?.[0] ?? {};
+    if (typeof r0.total_count === "number") total = r0.total_count;
+    const items = r0.items ?? [];
+    for (const i of items) {
+      rows.push(
+        perDomain
+          ? { sourceDomain: host(i.domain), linkCount: i.backlinks ?? null, rank: i.rank ?? null, spamScore: i.backlinks_spam_score ?? null, firstSeen: day(i.first_seen) }
+          : { sourceUrl: i.url_from, sourceDomain: host(i.domain_from || i.url_from), targetUrl: i.url_to, anchor: i.anchor ?? "", nofollow: i.dofollow === undefined ? undefined : !i.dofollow, linkType: i.item_type, firstSeen: day(i.first_seen), lastSeen: day(i.last_seen), lost: !!i.is_lost, rank: i.domain_from_rank ?? null, spamScore: i.backlink_spam_score ?? null },
+      );
+    }
+    if (items.length < want || (total != null && offset + items.length >= total)) break;
+  }
+  return { rows, total, pages, stopped, report: perDomain ? "refdomains" : "backlinks", spent: { dataforseoUsd: pages ? +spentUsd.toFixed(4) : 0 } };
 }
+
+// --- Ahrefs -----------------------------------------------------------------------------------
 
 async function ahrefsUsage(env, fetchImpl) {
   try {
@@ -88,24 +128,74 @@ async function ahrefsUsage(env, fetchImpl) {
   }
 }
 
-async function ahrefs({ competitor, perDomain, limit, fetchImpl, env }) {
+async function ahrefs({ target, perDomain, limit, fetchImpl, env, reserve, spend }) {
   const before = await ahrefsUsage(env, fetchImpl);
-  const qs = new URLSearchParams({
-    target: competitor,
-    mode: "subdomains",
-    select: "url_from,url_to,anchor,is_dofollow,domain_rating_source,first_seen,last_seen,is_lost",
-    limit: String(limit),
-    aggregation: perDomain ? "1_per_domain" : "similar_links",
-    history: "live",
-    order_by: "domain_rating_source:desc",
-  });
-  const res = await fetchImpl(`https://api.ahrefs.com/v3/site-explorer/all-backlinks?${qs}`, { headers: { authorization: `Bearer ${env.AHREFS_API_KEY}` } });
-  const json = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(`Ahrefs: ${json?.error?.message || json?.error || json?.message || `HTTP ${res.status}`}`);
-  const rows = (json?.backlinks ?? []).map((b) => ({ sourceUrl: b.url_from, sourceDomain: host(b.url_from), targetUrl: b.url_to, anchor: b.anchor ?? "", nofollow: b.is_dofollow === undefined ? undefined : !b.is_dofollow, firstSeen: day(b.first_seen), lastSeen: day(b.last_seen), lost: !!b.is_lost, domainRating: typeof b.domain_rating_source === "number" ? b.domain_rating_source : null }));
+  const rows = [];
+  const seen = new Set();
+  let cursor = null; // the oldest first_seen read so far
+  let strict = false; // after a page of nothing new: step past the tie instead of re-reading it
+  let pages = 0;
+  let pageCap = null;
+  let reserved = 0;
+  let stopped = null;
+  while (rows.length < limit) {
+    const est = Math.max(50, Math.min(AHREFS_REQUEST, limit - rows.length) * ahrefsUnitsPerRow());
+    const verdict = await reserve({ ahrefsUnits: est });
+    if (!verdict.ok) {
+      stopped = verdict.reason;
+      break;
+    }
+    reserved += est;
+    const qs = new URLSearchParams({
+      target,
+      mode: "subdomains",
+      select: "url_from,url_to,anchor,is_dofollow,domain_rating_source,first_seen,last_seen,is_lost",
+      limit: String(Math.min(AHREFS_REQUEST, limit - rows.length)),
+      aggregation: perDomain ? "1_per_domain" : "similar_links",
+      history: "live",
+      order_by: "first_seen:desc",
+    });
+    if (cursor) qs.set("where", JSON.stringify({ field: "first_seen", is: [strict ? "lt" : "lte", cursor] }));
+    const res = await fetchImpl(`https://api.ahrefs.com/v3/site-explorer/all-backlinks?${qs}`, { headers: { authorization: `Bearer ${env.AHREFS_API_KEY}` } });
+    const json = await res.json().catch(() => null);
+    if (!res.ok) {
+      const why = `Ahrefs: ${json?.error?.message || json?.error || json?.message || `HTTP ${res.status}`}`;
+      if (!rows.length) throw new Error(why);
+      stopped = why;
+      break;
+    }
+    pages++;
+    const page = json?.backlinks ?? [];
+    pageCap ??= page.length;
+    let fresh = 0;
+    for (const b of page) {
+      const k = `${b.url_from}|${b.url_to}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      fresh++;
+      rows.push({ sourceUrl: b.url_from, sourceDomain: host(b.url_from), targetUrl: b.url_to, anchor: b.anchor ?? "", nofollow: b.is_dofollow === undefined ? undefined : !b.is_dofollow, firstSeen: day(b.first_seen), lastSeen: day(b.last_seen), lost: !!b.is_lost, domainRating: typeof b.domain_rating_source === "number" ? b.domain_rating_source : null });
+      if (rows.length >= limit) break;
+    }
+    const oldest = page.length ? page[page.length - 1].first_seen : null;
+    // The end: a page shorter than the plan's cap, or nothing older left.
+    if (!page.length || page.length < pageCap || !oldest) break;
+    if (!fresh) {
+      if (strict) break;
+      strict = true; // more than a page share one first_seen: step past it (those beyond the cap are missed)
+      stopped = `more than ${pageCap} links share one first-seen time; the rest of those were skipped`;
+    } else {
+      strict = false;
+    }
+    cursor = oldest;
+  }
   const after = await ahrefsUsage(env, fetchImpl);
-  return { rows, report: "backlinks", spent: { ahrefsUnits: before != null && after != null ? Math.max(0, after - before) : null } };
+  const used = before != null && after != null ? Math.max(0, after - before) : null;
+  // Book what Ahrefs really charged beyond what was reserved, so the daily ceiling stays true.
+  if (used != null && used > reserved) await spend.record?.({ ahrefsUnits: used - reserved });
+  return { rows, total: null, pages, pageCap, stopped, report: "backlinks", spent: { ahrefsUnits: used } };
 }
+
+// --- Semrush ----------------------------------------------------------------------------------
 
 /** Semrush answers CSV with ";" — or a line starting "ERROR". */
 function parseSemrush(text, columns) {
@@ -122,42 +212,50 @@ function parseSemrush(text, columns) {
   });
 }
 
-async function semrush({ competitor, perDomain, limit, fetchImpl, env }) {
-  const refdomains = perDomain;
-  const columns = refdomains ? ["domain", "domain_ascore", "backlinks_num", "first_seen", "last_seen"] : ["source_url", "target_url", "anchor", "nofollow", "page_ascore", "first_seen", "last_seen", "lostlink"];
-  const qs = new URLSearchParams({ key: env.SEMRUSH_API_KEY, type: refdomains ? "backlinks_refdomains" : "backlinks", target: competitor, target_type: "root_domain", export_columns: columns.join(","), display_limit: String(limit) });
+async function semrush({ target, perDomain, limit, fetchImpl, env, reserve }) {
+  const verdict = await reserve({ semrushUnits: limit * SEMRUSH_UNITS_PER_LINE });
+  if (!verdict.ok) return { rows: [], total: null, pages: 0, stopped: verdict.reason, report: perDomain ? "refdomains" : "backlinks", spent: { semrushUnits: 0 } };
+  const columns = perDomain ? ["domain", "domain_ascore", "backlinks_num", "first_seen", "last_seen"] : ["source_url", "target_url", "anchor", "nofollow", "page_ascore", "first_seen", "last_seen", "lostlink"];
+  const qs = new URLSearchParams({ key: env.SEMRUSH_API_KEY, type: perDomain ? "backlinks_refdomains" : "backlinks", target, target_type: "root_domain", export_columns: columns.join(","), display_limit: String(limit) });
   const res = await fetchImpl(`https://api.semrush.com/analytics/v1/?${qs}`);
   const text = await res.text();
   if (!res.ok) throw new Error(`Semrush: HTTP ${res.status} ${text.slice(0, 120)}`);
   const recs = parseSemrush(text, columns);
-  const rows = refdomains
+  const rows = perDomain
     ? recs.map((r) => ({ sourceDomain: host(r.domain), linkCount: Number(r.backlinks_num) || null, firstSeen: day(r.first_seen), lastSeen: day(r.last_seen) }))
     : recs.map((r) => ({ sourceUrl: r.source_url, sourceDomain: host(r.source_url), targetUrl: r.target_url, anchor: r.anchor ?? "", nofollow: r.nofollow === "" ? undefined : r.nofollow === "true" || r.nofollow === "1", firstSeen: day(r.first_seen), lastSeen: day(r.last_seen), lost: r.lostlink === "true" || r.lostlink === "1" }));
-  return { rows, report: refdomains ? "refdomains" : "backlinks", spent: { semrushUnits: recs.length * SEMRUSH_UNITS_PER_LINE } };
+  return { rows, total: null, pages: 1, stopped: null, report: perDomain ? "refdomains" : "backlinks", spent: { semrushUnits: recs.length * SEMRUSH_UNITS_PER_LINE } };
 }
 
+// --- entry points -------------------------------------------------------------------------------
+
 /**
- * Pull one competitor's backlinks and store them as a committed import.
- * @param {{ store: any, spend: { reserve(c: object): Promise<{ ok: boolean, reason?: string }>, record?(c: object): Promise<void> }, fetchImpl?: typeof fetch, env?: Record<string, string|undefined>, now?: () => number }} deps
- * @param {{ project: string, competitor: string, source: "dataforseo"|"ahrefs"|"semrush", perDomain?: boolean, limit?: number }} o
+ * Fetch a domain's backlinks from one API, page by page inside the daily ceiling.
+ * @param {{ spend: { reserve(c: object): Promise<{ ok: boolean, reason?: string }>, record?(c: object): Promise<void> }, fetchImpl?: typeof fetch, env?: Record<string, string|undefined> }} deps
+ * @param {{ target: string, source: "dataforseo"|"ahrefs"|"semrush", perDomain?: boolean, limit?: number }} o
+ * @returns {Promise<{ rows: object[], total: number|null, pages: number, pageCap?: number|null, stopped: string|null, report: "backlinks"|"refdomains", spent: object, estimate: object, target: string }>}
  */
-export async function pullCompetitorBacklinks(deps, o) {
-  const { store, spend, fetchImpl = globalThis.fetch, env = process.env, now = Date.now } = deps;
-  const competitor = host(o.competitor);
-  if (!competitor || !/\./.test(competitor)) throw new Error("competitor must be a domain");
+export async function fetchBacklinks(deps, o) {
+  const { spend, fetchImpl = globalThis.fetch, env = process.env } = deps;
+  const target = host(o.target);
+  if (!target || !/\./.test(target)) throw new Error("the site must be a domain");
   if (!PULL_SOURCES.includes(o.source)) throw new Error(`source must be one of ${PULL_SOURCES.join(", ")}`);
-  if (!pullSources(env)[o.source]) throw new Error(`This server has no ${o.source === "semrush" ? "SEMRUSH_API_KEY" : o.source === "ahrefs" ? "AHREFS_API_KEY" : "DataForSEO login"} set, so it can't pull from ${o.source}.`);
-  const limit = Math.max(1, Math.min(MAX_PULL_ROWS, Math.floor(o.limit ?? MAX_PULL_ROWS)));
-  const est = estimatePull({ source: o.source, perDomain: !!o.perDomain, limit });
-  const verdict = await spend.reserve({ ...(est.dataforseoUsd ? { dataforseoUsd: est.dataforseoUsd } : {}), ...(est.ahrefsUnits ? { ahrefsUnits: est.ahrefsUnits } : {}), ...(est.semrushUnits ? { semrushUnits: est.semrushUnits } : {}) });
-  if (!verdict.ok) return { ok: false, stopped: verdict.reason, estimate: est };
+  if (!pullSources(env)[o.source]) throw new Error(`No ${o.source === "semrush" ? "Semrush API key" : o.source === "ahrefs" ? "Ahrefs API key" : "DataForSEO login"} is saved on the server (Imports → API connections), so it can't fetch from ${o.source}.`);
+  const limit = clampRows(o.limit ?? 1000);
+  const estimate = estimatePull({ source: o.source, perDomain: !!o.perDomain, limit });
   const impl = { dataforseo, ahrefs, semrush }[o.source];
-  const got = await impl({ competitor, perDomain: !!o.perDomain, limit, fetchImpl, env });
-  // Ahrefs' real usage can be more than the estimate: book the difference so the daily ceiling stays true.
-  if (got.spent.ahrefsUnits != null && est.ahrefsUnits && got.spent.ahrefsUnits > est.ahrefsUnits) await spend.record?.({ ahrefsUnits: got.spent.ahrefsUnits - est.ahrefsUnits });
+  const got = await impl({ target, perDomain: !!o.perDomain, limit, fetchImpl, env, reserve: (c) => spend.reserve(c), spend });
+  return { ...got, estimate, target };
+}
+
+/** Fetch one competitor's backlinks and store them as a committed import in the market store. */
+export async function pullCompetitorBacklinks(deps, o) {
+  const { store, now = Date.now } = deps;
+  const got = await fetchBacklinks(deps, { target: o.competitor, source: o.source, perDomain: o.perDomain, limit: o.limit });
+  if (!got.rows.length && got.stopped) return { ok: false, stopped: got.stopped, estimate: got.estimate };
   const id = `bli_${now()}_${o.source}_${Math.random().toString(36).slice(2, 8)}`;
-  store.beginImport({ id, project: o.project, competitor, tool: o.source, report: got.report, fileName: null, asOf: new Date(now()).toISOString().slice(0, 10), source: "api", now: now() });
+  store.beginImport({ id, project: o.project, competitor: got.target, tool: o.source, report: got.report, fileName: null, asOf: new Date(now()).toISOString().slice(0, 10), source: "api", now: now() });
   const stored = store.addLinkRows(id, got.rows);
   store.commitImport(id);
-  return { ok: true, importId: id, competitor, source: o.source, report: got.report, rows: stored, estimate: est, spent: got.spent };
+  return { ok: true, importId: id, competitor: got.target, source: o.source, report: got.report, rows: stored, total: got.total, pages: got.pages, ...(got.pageCap ? { pageCap: got.pageCap } : {}), ...(got.stopped ? { stopped: got.stopped } : {}), estimate: got.estimate, spent: got.spent };
 }

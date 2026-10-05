@@ -230,7 +230,7 @@ function AlsoLinksTo({ siblings }: { siblings: LinkEntity[] }) {
               {l.targetUrlKey ? l.targetUrlKey.slice(l.targetUrlKey.indexOf("/")) || "/" : "—"}
             </span>
             <div className="flex items-center justify-between">
-              <ToolChips gsc={l.gsc} inAhrefs={l.inAhrefs} inSemrush={l.inSemrush} inMangools={l.inMangools} />
+              <ToolChips gsc={l.gsc} inAhrefs={l.inAhrefs} inSemrush={l.inSemrush} inMangools={l.inMangools} inDataforseo={l.inDataforseo} />
               <span className="text-xs text-muted-foreground">{BUCKET_LABEL[l.bucket]}</span>
             </div>
           </li>
@@ -277,7 +277,7 @@ function LinkDetail({ link, siblings }: { link: LinkEntity; siblings: LinkEntity
 
       <Section title="Presence">
         <div className="flex items-center justify-between">
-          <ToolChips gsc={link.gsc} inAhrefs={link.inAhrefs} inSemrush={link.inSemrush} inMangools={link.inMangools} />
+          <ToolChips gsc={link.gsc} inAhrefs={link.inAhrefs} inSemrush={link.inSemrush} inMangools={link.inMangools} inDataforseo={link.inDataforseo} />
           <ClassificationBadge bucket={link.bucket} gsc={link.gsc} />
         </div>
       </Section>
@@ -689,7 +689,7 @@ function DomainDetail({ domain, links }: { domain: DomainEntity; links: LinkEnti
 
       <Section title="Presence">
         <div className="flex items-center justify-between">
-          <ToolChips gsc={domain.inGsc ? "domain" : "none"} inAhrefs={domain.inAhrefs} inSemrush={domain.inSemrush} inMangools={domain.inMangools} />
+          <ToolChips gsc={domain.inGsc ? "domain" : "none"} inAhrefs={domain.inAhrefs} inSemrush={domain.inSemrush} inMangools={domain.inMangools} inDataforseo={domain.inDataforseo} />
           <ClassificationBadge bucket={domain.bucket} gsc={domain.inGsc ? "domain" : "none"} />
         </div>
       </Section>
@@ -759,7 +759,7 @@ function DomainDetail({ domain, links }: { domain: DomainEntity; links: LinkEnti
                   </button>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <ToolChips gsc={l.gsc} inAhrefs={l.inAhrefs} inSemrush={l.inSemrush} inMangools={l.inMangools} />
+                  <ToolChips gsc={l.gsc} inAhrefs={l.inAhrefs} inSemrush={l.inSemrush} inMangools={l.inMangools} inDataforseo={l.inDataforseo} />
                   <div className="flex items-center gap-2">
                     <span className="text-xs text-muted-foreground">{BUCKET_LABEL[l.bucket]}</span>
                     {/* Per-PAGE verdict. One page of a site can be dead while

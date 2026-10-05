@@ -251,3 +251,13 @@ SFSC's schedule is on (daily, top 20, ~$0.58 / 30 days). Competitors chosen by C
 (the mobile check returned out-of-area results). Forums and job/deal sites are now marked as non-competitors.
 Phase 3 (API pulls from DataForSEO / Ahrefs / Semrush) is built: see docs/COMPETITOR-PLAN.md. Semrush needs
 SEMRUSH_API_KEY in Hostinger before it can be used.
+
+### 2026-10-05 (later): API fetch fixes, saved API keys, Imports → Backlinks, DataForSEO as a backlink tool
+- Ahrefs returned only 250 rows because the account's plan caps rows per request and the API has no offset: fetches
+  are now paged by first_seen. DataForSEO now pages by offset (1,000 a request, up to 20,000).
+- API keys (DataForSEO, Ahrefs, Semrush) can be saved in the app (Imports → API connections): kept on the server in
+  STATE_DIR/secrets/api-keys.json, never returned, applied without a restart, entered only from the app's page.
+  "Test connection" (free) shows DataForSEO's balance and whether its Backlinks API subscription is active.
+- Imports → Backlinks: export files or an API fetch, for the client or a competitor. The client's API-fetched links
+  are imported like an export; DataForSEO is a backlink tool of its own (cyan "D" chip, `inDataforseo`).
+- 83 of 83 suites pass; Imports checked at 800 px and 375 px.
