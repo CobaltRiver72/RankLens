@@ -11,7 +11,7 @@
 import * as React from "react";
 import { Loader2 } from "lucide-react";
 import type { Project, TrackedKeyword } from "@/lib/db";
-import { competitorDomains, competitorLinks, competitorSummaries, type CompetitorDomain } from "@/lib/market/backlinks";
+import { competitorDomains, competitorLinks, competitorSummaries, pullEstimate, pullNow, pullSources, type CompetitorDomain, type PullSource } from "@/lib/market/backlinks";
 import type { MarketCheck } from "@/lib/market/client";
 import { competitorClassifier } from "@/lib/market/competitorAnchors";
 import { useCompetitorSpam } from "@/lib/market/useCompetitorSpam";
@@ -45,7 +45,97 @@ function rankingUrl(check: MarketCheck, domain: string): string | null {
   return hit?.url ?? null;
 }
 
+const SOURCE_LABEL: Record<PullSource, string> = { dataforseo: "DataForSEO", ahrefs: "Ahrefs", semrush: "Semrush" };
+
+/**
+ * The competitors above the client that have no link data yet, pulled from here in one go: the estimate for
+ * all of them first, a second click spends (each pull inside the server's daily ceiling), then it works it
+ * out again. 1,000 links each covers a local business's whole profile; Backlinks → Compare pulls more.
+ */
+function PullMissing({ projectId, domains, onPulled }: { projectId: string; domains: string[]; onPulled: () => void }) {
+  const [sources, setSources] = React.useState<Record<PullSource, boolean> | null>(null);
+  const [source, setSource] = React.useState<PullSource | null>(null);
+  const [estimate, setEstimate] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState<string | null>(null);
+  const [note, setNote] = React.useState<{ ok: boolean; text: string } | null>(null);
+  React.useEffect(() => {
+    void pullSources().then(
+      (s) => {
+        setSources(s);
+        setSource((["dataforseo", "ahrefs", "semrush"] as const).find((x) => s[x]) ?? null);
+      },
+      () => setSources(null),
+    );
+  }, []);
+  React.useEffect(() => setEstimate(null), [source, domains.join(",")]);
+  if (!sources) return null;
+  if (!source) return <p className="text-muted-foreground">No backlink API key saved yet (Imports → API connections), so their links can only be imported from an export.</p>;
+
+  async function go() {
+    if (!source) return;
+    setNote(null);
+    try {
+      if (!estimate) {
+        setBusy("Estimating…");
+        const all = await Promise.all(domains.map((d) => pullEstimate(projectId, d, source, false, 1000)));
+        const usd = all.reduce((n, e) => n + (e.dataforseoUsd ?? 0), 0);
+        const units = all.reduce((n, e) => n + (e.ahrefsUnits ?? e.semrushUnits ?? 0), 0);
+        setEstimate(source === "dataforseo" ? `up to $${usd.toFixed(2)}` : `up to ${fmtInt(units)} ${SOURCE_LABEL[source]} units`);
+        return;
+      }
+      const done: string[] = [];
+      const failed: string[] = [];
+      for (const [i, d] of domains.entries()) {
+        setBusy(`Pulling ${d} (${i + 1} of ${domains.length})…`);
+        try {
+          const r = await pullNow(projectId, d, source, false, 1000);
+          if (r.ok) done.push(`${d} ${fmtInt(r.rows ?? 0)}`);
+          else failed.push(`${d}: ${r.stopped ?? r.message ?? "refused"}`);
+        } catch (e) {
+          failed.push(`${d}: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+      setEstimate(null);
+      setNote({ ok: !failed.length, text: [done.length ? `Pulled links: ${done.join(", ")}.` : "", failed.length ? `Not pulled: ${failed.join("; ")}.` : ""].filter(Boolean).join(" ") });
+      if (done.length) onPulled();
+    } catch (e) {
+      setNote({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="space-y-1.5 rounded-md border border-amber-300/60 bg-amber-50/60 p-3 dark:border-amber-800/60 dark:bg-amber-950/20">
+      <p>
+        <strong>{domains.length === 1 ? "1 competitor above you has" : `${domains.length} competitors above you have`} no link data yet</strong> ({domains.join(", ")}). Pull up to 1,000 links each to compare.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <select value={source} onChange={(e) => setSource(e.target.value as PullSource)} className="h-8 min-w-0 max-w-full rounded-md border bg-background px-2" aria-label="API">
+          {(Object.keys(SOURCE_LABEL) as PullSource[]).map((x) => (
+            <option key={x} value={x} disabled={!sources[x]}>
+              {SOURCE_LABEL[x]}
+              {sources[x] ? "" : " (no key)"}
+            </option>
+          ))}
+        </select>
+        <Button size="sm" variant={estimate ? "default" : "outline"} onClick={() => void go()} disabled={!!busy}>
+          {busy && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
+          {busy ?? (estimate ? `Yes, pull ${domains.length} (${estimate})` : `Estimate pulling ${domains.length === 1 ? "it" : `all ${domains.length}`}`)}
+        </Button>
+        {estimate && !busy && (
+          <Button size="sm" variant="ghost" onClick={() => setEstimate(null)}>
+            Cancel
+          </Button>
+        )}
+      </div>
+      {note && <p className={note.ok ? "text-emerald-700 dark:text-emerald-300" : "text-rose-600"}>{note.text}</p>}
+    </div>
+  );
+}
+
 function SiteRow({ s, you, target }: { s: WitSite | { domain: string; pageDomains: number; strongPageDomains: number; siteDomains: number; dofollowShare: number | null; perMonth: number; pageMix: Mix | null; position?: number | null; page?: string | null; hasLinkData?: boolean }; you?: boolean; target?: boolean }) {
+  const has = !("hasLinkData" in s) || s.hasLinkData !== false;
   return (
     <tr className={cn("border-t align-top", you && "bg-emerald-50/50 dark:bg-emerald-950/20", target && "bg-muted/50 font-medium")}>
       <td className="px-2 py-1.5">
@@ -58,15 +148,17 @@ function SiteRow({ s, you, target }: { s: WitSite | { domain: string; pageDomain
         )}
         {!target && "page" in s && s.page && <ResultLink url={s.page} className="text-[10px]" />}
       </td>
-      <td className="px-2 py-1.5 text-right tabular-nums">{fmtInt(s.pageDomains)}</td>
-      <td className="px-2 py-1.5 text-right tabular-nums">{fmtInt(s.strongPageDomains)}</td>
-      <td className="px-2 py-1.5 text-right tabular-nums">{fmtInt(s.siteDomains)}</td>
+      <td className="px-2 py-1.5 text-right tabular-nums">{num(s.pageDomains, has)}</td>
+      <td className="px-2 py-1.5 text-right tabular-nums">{num(s.strongPageDomains, has)}</td>
+      <td className="px-2 py-1.5 text-right tabular-nums">{num(s.siteDomains, has)}</td>
       <td className="px-2 py-1.5 text-right tabular-nums">{pct(s.dofollowShare)}</td>
-      <td className="px-2 py-1.5 text-right tabular-nums">{s.perMonth}</td>
+      <td className="px-2 py-1.5 text-right tabular-nums">{num(s.perMonth, has)}</td>
       <td className="px-2 py-1.5 text-[11px] text-muted-foreground">{topMix(s.pageMix)}</td>
     </tr>
   );
 }
+
+const num = (n: number, has: boolean) => (has ? fmtInt(n) : "—");
 
 export function WhatItTakesPanel({ project, keyword, check }: { project: Project; keyword: TrackedKeyword; check: MarketCheck | null }) {
   const ourLinks = useReportLinks(project.id);
@@ -165,6 +257,7 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
     );
 
   const r = result;
+  const missing = r.competitors.filter((c) => !c.hasLinkData && c.position != null && (r.client.position == null || c.position < r.client.position)).map((c) => c.domain);
   return (
     <div className="space-y-3 text-xs">
       <div className="overflow-x-auto rounded-md border">
@@ -190,6 +283,8 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
         </table>
       </div>
       {r.basis.length > 0 && <p className="text-muted-foreground">Worked out from {r.basis.join(", ")}: {r.basis.length === 1 ? "the chosen competitor ranking above you that has" : "the chosen competitors ranking above you that have"} link data.</p>}
+
+      {missing.length > 0 && <PullMissing projectId={project.id} domains={missing} onPulled={() => void start()} />}
 
       {r.need && r.need.pageDomains > 0 && (
         <div className="space-y-2 rounded-md border border-primary/30 bg-primary/5 p-3">

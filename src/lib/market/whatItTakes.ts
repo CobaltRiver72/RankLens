@@ -160,12 +160,16 @@ export function whatItTakes(input: { keyword: string; today: string; client: Wit
   const above = competitors
     .filter((c) => c.position != null && (client.position == null || c.position < client.position))
     .sort((a, b) => (a.position as number) - (b.position as number));
-  for (const c of above) if (!c.hasLinkData) notes.push(`${c.domain} ranks #${c.position} but has no link data yet: pull or import its links to count it.`);
+  const noData = above.filter((c) => !c.hasLinkData);
+  if (noData.length) {
+    const list = noData.map((c) => `${c.domain} (#${c.position})`).join(", ");
+    notes.push(noData.length === 1 ? `${list} ranks above you but has no link data yet: pull or import its links to count it.` : `${list} rank above you but have no link data yet: pull or import their links to count them.`);
+  }
   const basis = above.filter((c) => c.hasLinkData).slice(0, 3);
   const empty = { keyword: input.keyword, client, competitors, basis: basis.map((b) => b.domain), anchorPlan: {}, anchorIdeas: [], sitesFirst: [], plan: [], notes };
   if (!client.page) notes.push("This keyword has no target page: set one (Rank Tracker → Target page) so links are counted to the page that should win.");
   if (!basis.length) {
-    notes.push(above.length ? "None of the competitors above you has link data yet." : client.position != null ? `Nothing to close: no chosen competitor ranks above you (#${client.position}).` : "No chosen competitor appears in the latest check.");
+    if (!above.length) notes.push(client.position != null ? `Nothing to close: no chosen competitor ranks above you (#${client.position}).` : "No chosen competitor appears in the latest check.");
     return { ...empty, target: null, need: null };
   }
   const withMix = basis.filter((b) => b.pageMix);

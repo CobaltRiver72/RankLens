@@ -43,7 +43,7 @@ const input = {
 };
 const w = whatItTakes(input);
 assert.deepEqual(w.basis, ["a.example", "b.example"], "chosen competitors ABOVE the client, with link data");
-assert.ok(w.notes.some((n) => /c\.example ranks #4 but has no link data/.test(n)), "says which competitor above has no data");
+assert.ok(w.notes.some((n) => /c\.example \(#4\) ranks above you but has no link data/.test(n)), "says which competitor above has no data");
 const a = w.competitors.find((c) => c.domain === "a.example");
 assert.equal(a.pageDomains, 31, "links to the ranking page, by referring domain");
 const b = w.competitors.find((c) => c.domain === "b.example");
