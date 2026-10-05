@@ -509,7 +509,7 @@ const server = http.createServer(async (req, res) => {
       if (!marketApi) return json(res, 503, { ok: false, code: "market-starting" });
       if (req.method === "POST") {
         // A run spends: 10 a minute. A backlinks upload is many small chunks: room for a big export.
-        const isRun = pathname === "/api/market/run";
+        const isRun = pathname === "/api/market/run" || pathname === "/api/market/backlinks/pull";
         const retryS = isRun ? overLimit(`${ip}:market`, 10, 60 * 1000) : overLimit(`${ip}:market-upload`, 600, 60 * 1000);
         if (retryS) return rateLimited(res, retryS);
       }
@@ -614,7 +614,7 @@ async function startMarket() {
       scheduler.start();
       console.log("[ranklens] market     store on; rank schedule on (only clients whose schedule is switched on)");
     }
-    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json });
+    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, spend: companion.spend });
   } catch (e) {
     console.error("[ranklens] market store failed to start:", e);
   }

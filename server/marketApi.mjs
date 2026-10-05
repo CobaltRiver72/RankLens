@@ -16,7 +16,12 @@
 // GET  /api/market/backlinks/summary?client=        per competitor: referring domains, links, dofollow share, imports
 // GET  /api/market/backlinks/domains?client=[&competitor=&limit=]   referring domains, which competitors each links to
 // GET  /api/market/backlinks/links?client=&competitor=[&limit=]     one competitor's links (anchors)
+// GET  /api/market/backlinks/sources               which APIs this server has keys for
+// POST /api/market/backlinks/pull?client=&competitor=&source=[&perDomain=1&limit=][&confirm=1]
+//      pull from DataForSEO / Ahrefs / Semrush (Phase 3). Without confirm=1 only the estimate. SPENDS.
 // ---------------------------------------------------------------------------
+
+import { estimatePull, pullCompetitorBacklinks, pullSources } from "./backlinkPull.mjs";
 
 const DAY = 86_400_000;
 const MAX_BODY = 12 * 1024 * 1024;
@@ -36,7 +41,7 @@ async function readBody(req) {
   }
 }
 
-export function createMarketApi({ store, scheduler, sendJson, now = Date.now }) {
+export function createMarketApi({ store, scheduler, sendJson, spend = null, now = Date.now }) {
   const days = (url, dflt) => {
     const n = Number(url.searchParams.get("days"));
     return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 3650) : dflt;
@@ -101,6 +106,18 @@ export function createMarketApi({ store, scheduler, sendJson, now = Date.now }) 
         }
         if (req.method === "POST" && p === "/api/market/backlinks/commit") {
           return sendJson(res, 200, { ok: true, ...store.commitImport(q("import")) }), true;
+        }
+        if (req.method === "GET" && p === "/api/market/backlinks/sources") {
+          return sendJson(res, 200, { ok: true, sources: pullSources() }), true;
+        }
+        if (req.method === "POST" && p === "/api/market/backlinks/pull") {
+          if (!needClient()) return true;
+          const o = { project: client, competitor: q("competitor"), source: q("source"), perDomain: q("perDomain") === "1", limit: Number(q("limit")) || 1000 };
+          // Without confirm=1: the estimate only. Nothing is called and nothing is spent.
+          if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, estimate: estimatePull(o), sources: pullSources() }), true;
+          if (!spend) return sendJson(res, 503, { ok: false, code: "no-spend-guard" }), true;
+          const r = await pullCompetitorBacklinks({ store, spend, now }, o);
+          return sendJson(res, r.ok ? 200 : 429, { ...r, ok: r.ok }), true;
         }
         if (req.method === "GET" && p === "/api/market/backlinks/summary") {
           if (!needClient()) return true;

@@ -18,7 +18,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Loader2 } from "lucide-react";
 import { db } from "@/lib/db";
 import { ANCHOR_TYPES, makeAnchorClassifier, type AnchorType } from "@/lib/backlinks/anchors";
-import { competitorDomains, competitorLinks, competitorSummaries, linkGap, type CompetitorDomain, type CompetitorSummary } from "@/lib/market/backlinks";
+import { competitorDomains, competitorLinks, competitorSummaries, linkGap, pullEstimate, pullNow, pullSources, type CompetitorDomain, type CompetitorSummary, type PullEstimate, type PullSource } from "@/lib/market/backlinks";
 import { addLinkPlanItem } from "@/lib/linkplan/store";
 import { projectDomain } from "@/lib/projectDomain";
 import { useDomainEntities } from "@/lib/useBacklinks";
@@ -64,6 +64,98 @@ function MixBar({ mix }: { mix: Mix | null }) {
           </span>
         ))}
       </div>
+    </div>
+  );
+}
+
+const SOURCE_LABEL: Record<PullSource, string> = { dataforseo: "DataForSEO", ahrefs: "Ahrefs", semrush: "Semrush" };
+
+/**
+ * Pull one competitor's backlinks from an API (Phase 3). The estimate shows first; a second click spends,
+ * inside the server's daily ceiling. A source without a key on the server is listed and disabled.
+ */
+function PullPanel({ projectId, competitors, onPulled }: { projectId: string; competitors: string[]; onPulled: () => void }) {
+  const [sources, setSources] = React.useState<Record<PullSource, boolean> | null>(null);
+  const [competitor, setCompetitor] = React.useState(competitors[0] ?? "");
+  const [source, setSource] = React.useState<PullSource>("dataforseo");
+  const [perDomain, setPerDomain] = React.useState(false);
+  const [limit, setLimit] = React.useState(1000);
+  const [estimate, setEstimate] = React.useState<PullEstimate | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [note, setNote] = React.useState<{ ok: boolean; text: string } | null>(null);
+  React.useEffect(() => {
+    void pullSources().then(setSources, () => setSources(null));
+  }, []);
+  React.useEffect(() => {
+    if (!competitor && competitors[0]) setCompetitor(competitors[0]);
+  }, [competitors, competitor]);
+  React.useEffect(() => setEstimate(null), [competitor, source, perDomain, limit]);
+
+  async function go() {
+    setNote(null);
+    setBusy(true);
+    try {
+      if (!estimate) {
+        setEstimate(await pullEstimate(projectId, competitor, source, perDomain, limit));
+        return;
+      }
+      const r = await pullNow(projectId, competitor, source, perDomain, limit);
+      setEstimate(null);
+      if (!r.ok) setNote({ ok: false, text: `Not pulled: ${r.stopped ?? r.message ?? "refused"}.` });
+      else {
+        const spent = r.spent?.dataforseoUsd != null ? `$${r.spent.dataforseoUsd.toFixed(3)}` : r.spent?.ahrefsUnits != null ? `${r.spent.ahrefsUnits} Ahrefs units` : r.spent?.semrushUnits != null ? `${r.spent.semrushUnits} Semrush units` : "cost not reported";
+        setNote({ ok: true, text: `${fmtInt(r.rows ?? 0)} ${r.report === "refdomains" ? "referring domains" : "links"} from ${SOURCE_LABEL[source]} for ${competitor} (${spent}).` });
+        onPulled();
+      }
+    } catch (e) {
+      setNote({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!competitors.length) return <p className="text-xs text-muted-foreground">Choose competitors first (Rank Tracker → a keyword's Competitors, or import one here) to pull their links from an API.</p>;
+  return (
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="font-medium">Pull from an API:</span>
+        <select value={competitor} onChange={(e) => setCompetitor(e.target.value)} className="h-8 min-w-0 max-w-[14rem] rounded-md border bg-background px-2" aria-label="Competitor to pull">
+          {competitors.map((d) => (
+            <option key={d} value={d}>
+              {d}
+            </option>
+          ))}
+        </select>
+        <select value={source} onChange={(e) => setSource(e.target.value as PullSource)} className="h-8 rounded-md border bg-background px-2" aria-label="API">
+          {(Object.keys(SOURCE_LABEL) as PullSource[]).map((s) => (
+            <option key={s} value={s} disabled={sources ? !sources[s] : false}>
+              {SOURCE_LABEL[s]}
+              {sources && !sources[s] ? " (no key on the server)" : ""}
+            </option>
+          ))}
+        </select>
+        <select value={limit} onChange={(e) => setLimit(Number(e.target.value))} className="h-8 rounded-md border bg-background px-2" aria-label="Rows">
+          {[100, 250, 500, 1000].map((n) => (
+            <option key={n} value={n}>
+              up to {n} rows
+            </option>
+          ))}
+        </select>
+        <label className="flex items-center gap-1">
+          <input type="checkbox" checked={perDomain} onChange={(e) => setPerDomain(e.target.checked)} className="h-4 w-4" />
+          one per referring domain
+        </label>
+        <Button size="sm" variant={estimate ? "default" : "outline"} onClick={() => void go()} disabled={busy || !competitor || (sources ? !sources[source] : false)}>
+          {busy && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
+          {estimate ? `Yes, pull (${estimate.label})` : "Estimate"}
+        </Button>
+        {estimate && (
+          <Button size="sm" variant="ghost" onClick={() => setEstimate(null)}>
+            Cancel
+          </Button>
+        )}
+      </div>
+      {note && <p className={cn("text-xs", note.ok ? "text-emerald-700 dark:text-emerald-300" : "text-rose-600")}>{note.text}</p>}
     </div>
   );
 }
@@ -234,6 +326,9 @@ export function Compare({ projectId }: { projectId: string }) {
           </div>
         )}
         <p className="text-[11px] text-muted-foreground">Anchors are sorted by the Anchors tab's rules with this client's keywords; "branded" is each site's own name. A referring-domains export has no anchors, so its mix is empty.</p>
+        <div className="border-t pt-3">
+          <PullPanel projectId={projectId} competitors={project?.competitorDomains ?? []} onPulled={() => setReload((n) => n + 1)} />
+        </div>
       </section>
 
       {summaries.length > 0 && (
@@ -274,7 +369,9 @@ export function Compare({ projectId }: { projectId: string }) {
                       <td className="max-w-[12rem] truncate px-2 py-1.5 font-medium" title={d.domain}>
                         {d.domain}
                       </td>
-                      <td className="px-2 py-1.5 text-right tabular-nums">{d.dr ?? "—"}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums" title={d.dr == null && d.rank != null ? "DataForSEO rank (0–1000), not Ahrefs DR" : undefined}>
+                        {d.dr ?? (d.rank != null ? <span className="text-muted-foreground">r{Math.round(d.rank)}</span> : "—")}
+                      </td>
                       <td className="px-2 py-1.5">{d.competitors.map((c) => c.domain).join(", ")}</td>
                       <td className="max-w-[14rem] px-2 py-1.5 text-muted-foreground">
                         <div className="truncate" title={d.competitors.flatMap((c) => c.anchors.map((a) => a.anchor)).join(" · ")}>

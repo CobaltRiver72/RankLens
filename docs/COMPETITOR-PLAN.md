@@ -115,7 +115,22 @@ The original plan:
 *Done when:* for SFSC's top 3 competitors, an Ahrefs and a Semrush export load, the compare view and
 `link_gap` agree, and nothing changed in the client's own backlink numbers.
 
-## Phase 3 — pulling instead of importing (APIs, within the caps)
+## Phase 3 — pulling instead of importing (APIs, within the caps) — BUILT 2026-10-05
+
+**Status:** built and tested against fake provider responses (80/80 suites). `server/backlinkPull.mjs`:
+- DataForSEO `backlinks/live` (or `referring_domains/live`): $0.024 a request + $0.000036 a row (~$0.06 per
+  1,000); the response's own `cost` is recorded. Its 0–1000 rank is stored apart from DR.
+- Ahrefs `site-explorer/all-backlinks` (history live): units per row by column, at least 50; estimated with
+  `AHREFS_UNITS_PER_ROW` (default 6), the real use read back from the account and booked against the ceiling.
+- Semrush `backlinks` / `backlinks_refdomains`: 40 units a line; needs **`SEMRUSH_API_KEY`** in Hostinger
+  (not set yet); new daily cap `MAX_SEMRUSH_UNITS_PER_DAY` (default 20,000).
+- Every pull: estimate first, reserve through the daily ceiling, then call; up to 1,000 rows; stored as an
+  "api" import (the newest per competitor + tool + report is current).
+- `POST /api/market/backlinks/pull` (without `confirm=1`: the estimate only); app: Backlinks → Compare →
+  "Pull from an API" (Estimate, then "Yes, pull"); MCP: `pull_competitor_backlinks` (confirm to spend).
+- Not built yet: monthly scheduled pulls per chosen competitor (today a pull is started by a person or Claude).
+
+The original plan:
 
 DataForSEO Backlinks first (same account, same spend guard), then Ahrefs and Semrush **only if the user's
 plans include API access**. Scheduled monthly per chosen competitor; each domain pulled once even when it

@@ -33,6 +33,33 @@ function brandOf(domain) {
  */
 export function registerCompetitorBacklinkTools(server, h) {
   server.registerTool(
+    "pull_competitor_backlinks",
+    {
+      title: "Pull a competitor's backlinks from an API",
+      description:
+        "Fetch one competitor's backlinks into RankLens from DataForSEO, Ahrefs or Semrush (up to 1,000 rows a pull), stored apart from the client's own links and used by competitor_backlinks, link_gap and anchor_compare. SPENDS: without confirm: true it returns only the estimate (DataForSEO about $0.024 + $0.000036 a row; Ahrefs units per row, at least 50; Semrush 40 units a line) and which APIs this server has keys for. perDomain: one link per referring domain (DataForSEO/Ahrefs) or Semrush's referring-domains report — a wider, cheaper view. Every pull goes through the server's daily spend ceiling. Agree the pull with the user first.",
+      inputSchema: {
+        project: z.string(),
+        competitor: z.string().describe("The competitor's domain, e.g. naplesautoarmour.com"),
+        source: z.enum(["dataforseo", "ahrefs", "semrush"]),
+        perDomain: z.boolean().optional(),
+        limit: z.number().int().min(1).max(1000).optional().describe("Rows to fetch (default 1000; Semrush is 40 units a row, so fewer is cheaper)."),
+        confirm: z.boolean().optional().describe("Must be true to actually pull (it spends)."),
+      },
+    },
+    async ({ project, competitor, source, perDomain = false, limit = 1000, confirm }) => {
+      const p = await h.resolveExp(project);
+      const qs = new URLSearchParams({ client: p.project.id, competitor, source, limit: String(limit), ...(perDomain ? { perDomain: "1" } : {}), ...(confirm ? { confirm: "1" } : {}) });
+      const res = await authedFetch(`/api/market/backlinks/pull?${qs}`, { method: "POST" });
+      const body = await res.json().catch(() => null);
+      if (!body) throw new Error(`Pull: HTTP ${res.status}`);
+      if (!confirm) return json({ project: p.project.name, dryRun: true, summary: `Would pull up to ${body.estimate?.rows} rows of ${competitor}'s backlinks from ${source}: ${body.estimate?.label}. Nothing was called — pass confirm: true to pull.`, estimate: body.estimate, keysOnServer: body.sources });
+      if (!res.ok && !body.stopped) throw new Error(body.message || `Pull: HTTP ${res.status}`);
+      return json({ project: p.project.name, ...body, ...(body.ok ? { next: "See competitor_backlinks, link_gap and anchor_compare." } : {}) });
+    },
+  );
+
+  server.registerTool(
     "competitor_backlinks",
     {
       title: "Competitors' backlinks",

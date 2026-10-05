@@ -233,6 +233,13 @@ async function main() {
   // A newer import of the same competitor + tool + report replaces the older one as current.
   await (await upload("rival.invalid", "backlinks", [link("only.invalid", "rival")])).commit();
   assert.equal((await call("competitor_backlinks", { project: P.id })).competitors.find((c) => c.competitor === "rival.invalid").referringDomains, 1);
+  // Phase 3: the pull tool estimates without spending; this server has no API keys, so a real pull is refused.
+  const est = await call("pull_competitor_backlinks", { project: P.id, competitor: "rival.invalid", source: "dataforseo", limit: 1000 });
+  assert.equal(est.dryRun, true);
+  assert.equal(est.estimate.dataforseoUsd, 0.06);
+  assert.deepEqual(est.keysOnServer, { dataforseo: false, ahrefs: false, semrush: false });
+  await call("pull_competitor_backlinks", { project: P.id, competitor: "rival.invalid", source: "dataforseo", confirm: true }, { expectError: true });
+  log("  ok: pull_competitor_backlinks — estimate first, refused without a key on the server");
   log("  ok: competitor backlinks — chunked upload, commit, competitor_backlinks, link_gap, anchor_compare, newest import current, the client's own links untouched");
 }
 

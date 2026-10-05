@@ -244,3 +244,10 @@ SFSC (So Fresh So Clean Detailers) had no tracked keywords: 16 added through the
 top 20 in that check although Search Console's averages look better. Phase 2 (competitor backlinks: import as a
 competitor, Backlinks → Compare, link gap, 3 MCP tools) is built: see docs/COMPETITOR-PLAN.md. The new MCP tools
 (Phase 1 and 2) need the RankLens MCP server reconnected to appear in Claude.
+
+### 2026-10-05 (later): SFSC schedule on, competitors chosen, Phase 3 built
+SFSC's schedule is on (daily, top 20, ~$0.58 / 30 days). Competitors chosen by Claude on 14 of its 16 keywords
+(the two with only directories in the top 10 are left empty); "ceramic coating near me" moved from mobile to desktop
+(the mobile check returned out-of-area results). Forums and job/deal sites are now marked as non-competitors.
+Phase 3 (API pulls from DataForSEO / Ahrefs / Semrush) is built: see docs/COMPETITOR-PLAN.md. Semrush needs
+SEMRUSH_API_KEY in Hostinger before it can be used.

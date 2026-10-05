@@ -45,6 +45,8 @@ export function createSpendGuard(stateDir) {
   const dir = path.join(stateDir, "spend");
   const maxUnits = envCeiling("MAX_AHREFS_UNITS_PER_DAY", 50000);
   const maxUsd = envCeiling("MAX_DATAFORSEO_USD_PER_DAY", 25);
+  // Semrush bills 40 units per line of a backlinks report: 20,000 a day is 500 lines.
+  const maxSemrush = envCeiling("MAX_SEMRUSH_UNITS_PER_DAY", 20000);
 
   const today = () => new Date().toISOString().slice(0, 10);
   const file = () => path.join(dir, `${today()}.json`);
@@ -54,9 +56,9 @@ export function createSpendGuard(stateDir) {
       const rec = JSON.parse(await fs.readFile(file(), "utf8"));
       // Coerced: a record missing a field read as undefined + n = NaN, and a
       // NaN total never exceeds anything.
-      return { ahrefsUnits: num(rec?.ahrefsUnits), dataforseoUsd: num(rec?.dataforseoUsd) };
+      return { ahrefsUnits: num(rec?.ahrefsUnits), dataforseoUsd: num(rec?.dataforseoUsd), semrushUnits: num(rec?.semrushUnits) };
     } catch {
-      return { ahrefsUnits: 0, dataforseoUsd: 0 };
+      return { ahrefsUnits: 0, dataforseoUsd: 0, semrushUnits: 0 };
     }
   }
 
@@ -77,7 +79,10 @@ export function createSpendGuard(stateDir) {
     return run;
   };
 
-  function verdictFor(rec, ahrefsUnits, dataforseoUsd) {
+  function verdictFor(rec, ahrefsUnits, dataforseoUsd, semrushUnits = 0) {
+    if (rec.semrushUnits + semrushUnits > maxSemrush) {
+      return { ok: false, reason: `daily Semrush ceiling reached (${rec.semrushUnits}/${maxSemrush} units used; this request needs ${semrushUnits})` };
+    }
     if (rec.ahrefsUnits + ahrefsUnits > maxUnits) {
       return {
         ok: false,
@@ -95,32 +100,34 @@ export function createSpendGuard(stateDir) {
 
   return {
     /** @returns {Promise<{ok:true}|{ok:false,reason:string}>} */
-    async check({ ahrefsUnits = 0, dataforseoUsd = 0 }) {
-      return serial(async () => verdictFor(await read(), num(ahrefsUnits), num(dataforseoUsd)));
+    async check({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0 }) {
+      return serial(async () => verdictFor(await read(), num(ahrefsUnits), num(dataforseoUsd), num(semrushUnits)));
     },
-    async record({ ahrefsUnits = 0, dataforseoUsd = 0 }) {
+    async record({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0 }) {
       return serial(async () => {
         const rec = await read();
         rec.ahrefsUnits += num(ahrefsUnits);
         rec.dataforseoUsd += num(dataforseoUsd);
+        rec.semrushUnits += num(semrushUnits);
         await write(rec).catch(() => {});
       });
     },
     /** Check and, when allowed, record — atomically. What the mount uses. */
-    async reserve({ ahrefsUnits = 0, dataforseoUsd = 0 }) {
+    async reserve({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0 }) {
       return serial(async () => {
         const rec = await read();
-        const verdict = verdictFor(rec, num(ahrefsUnits), num(dataforseoUsd));
+        const verdict = verdictFor(rec, num(ahrefsUnits), num(dataforseoUsd), num(semrushUnits));
         if (!verdict.ok) return verdict;
         rec.ahrefsUnits += num(ahrefsUnits);
         rec.dataforseoUsd += num(dataforseoUsd);
+        rec.semrushUnits += num(semrushUnits);
         await write(rec).catch(() => {});
         return verdict;
       });
     },
     async status() {
       const rec = await read();
-      return { ...rec, maxUnits, maxUsd, day: today() };
+      return { ...rec, maxUnits, maxUsd, maxSemrush, day: today() };
     },
   };
 }

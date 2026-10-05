@@ -68,6 +68,8 @@ export interface CompetitorSummary {
 export interface CompetitorDomain {
   domain: string;
   dr: number | null;
+  /** DataForSEO's own 0–1000 rank, when the links came from a DataForSEO pull. */
+  rank?: number | null;
   firstSeen: string | null;
   competitors: { domain: string; links: number; dofollow: number; anchors: { anchor: string; links: number }[]; targets: string[] }[];
 }
@@ -95,3 +97,38 @@ export const competitorLinks = (projectId: string, competitor: string) =>
 export function linkGap(domains: readonly CompetitorDomain[], ours: ReadonlySet<string>, min = 2): CompetitorDomain[] {
   return domains.filter((d) => d.competitors.length >= min && !ours.has(d.domain) && !ours.has(d.domain.replace(/^www\./, "")));
 }
+
+// --- Phase 3: pulling from DataForSEO / Ahrefs / Semrush (server/backlinkPull.mjs) ----------------
+
+export type PullSource = "dataforseo" | "ahrefs" | "semrush";
+export interface PullEstimate {
+  rows: number;
+  label: string;
+  dataforseoUsd?: number;
+  ahrefsUnits?: number;
+  semrushUnits?: number;
+}
+export interface PullResult {
+  ok: boolean;
+  rows?: number;
+  report?: string;
+  stopped?: string;
+  message?: string;
+  spent?: { dataforseoUsd?: number | null; ahrefsUnits?: number | null; semrushUnits?: number | null };
+}
+
+export const pullSources = () => get<{ sources: Record<PullSource, boolean> }>("sources").then((b) => b.sources);
+
+async function pull(projectId: string, competitor: string, source: PullSource, perDomain: boolean, limit: number, confirm: boolean) {
+  const qs = new URLSearchParams({ client: projectId, competitor, source, limit: String(limit), ...(perDomain ? { perDomain: "1" } : {}), ...(confirm ? { confirm: "1" } : {}) });
+  const res = await fetch(`/api/market/backlinks/pull?${qs}`, { method: "POST" });
+  const body = (await res.json().catch(() => null)) as (PullResult & { estimate?: PullEstimate }) | null;
+  if (!body) throw new Error(`Pull: HTTP ${res.status}`);
+  if (!res.ok && !body.stopped) throw new Error(body.message || `Pull: HTTP ${res.status}`);
+  return body;
+}
+
+/** What a pull would cost. Calls nothing at the provider and spends nothing. */
+export const pullEstimate = (projectId: string, competitor: string, source: PullSource, perDomain: boolean, limit: number) => pull(projectId, competitor, source, perDomain, limit, false).then((b) => b.estimate as PullEstimate);
+/** Pull now. SPENDS (inside the server's daily ceiling). */
+export const pullNow = (projectId: string, competitor: string, source: PullSource, perDomain: boolean, limit: number) => pull(projectId, competitor, source, perDomain, limit, true);
