@@ -9,7 +9,8 @@ import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { hashPassword } from "../server/auth.mjs";
-import { addRow, toCsv, toRows } from "../mcp/tools/fleetKeywords.mjs";
+import { addRow, clientTop, toCsv, toRows } from "../mcp/tools/fleetKeywords.mjs";
+import { serviceCategory } from "../src/lib/engine/serviceCategory.ts";
 
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const PASSWORD = "fleet keywords check";
@@ -32,6 +33,13 @@ const log = (...a) => console.log(...a);
   assert.equal(toRows(m, 10, 2).length, 1, "minClients");
   assert.match(toCsv(rows), /\n'=cmd\(\)/, "a formula-looking keyword stays text in a spreadsheet");
   log("  ok: sums, impression-weighted position, clients, minClients, CSV safe for spreadsheets");
+  const t = clientTop([{ query: "a", clicks: 1, impressions: 900, position: 9 }, { query: "b", clicks: 50, impressions: 100, position: 2 }, { query: "c", clicks: 5, impressions: 5, position: 1 }], 2, () => "Other");
+  assert.deepEqual(t.byClicks.map((r) => r.keyword), ["b", "c"]);
+  assert.deepEqual(t.byImpressions.map((r) => r.keyword), ["a", "b"]);
+  assert.equal(t.byClicks[0].ctrPct, 50);
+  for (const [q, cat] of [["ceramic tint near me", "Window Tint"], ["xpel prime xr plus", "Window Tint"], ["xpel ppf cost", "PPF / Clear Bra"], ["clear bra naples", "PPF / Clear Bra"], ["ceramic coating near me", "Ceramic Coating"], ["boat detailing near me", "Boat & RV"], ["windshield tint", "Window Tint"], ["windshield replacement", "Auto Glass"], ["mobile detailing", "Detailing"], ["paint correction cost", "Paint Correction"], ["vinyl wrap near me", "Vinyl Wrap"], ["florida tint laws", "Window Tint"], ["graphene coating", "Ceramic Coating"], ["paintless dent repair", "Dent Repair"], ["what time is it", "Other"]])
+    assert.equal(serviceCategory(q), cat, q);
+  log("  ok: per-client top by clicks / by impressions; service categories (tint before coating, boat before detailing, windshield tint vs glass)");
 }
 
 let child;
@@ -127,6 +135,24 @@ async function main() {
   assert.equal(svc.impressions, 260 * DAYS, "the service: near me + every city");
   assert.equal(r.topServices.find((p) => p.keyword === "window tint").clients, 2);
   assert.ok(fs.readFileSync(r.files.patterns, "utf8").includes("ceramic coating {city}"));
+  const coat = r.categories.find((c) => c.category === "Ceramic Coating");
+  assert.equal(coat.impressions, 260 * DAYS);
+  assert.equal(coat.clicks, 8 * DAYS);
+  assert.equal(coat.clients, 2);
+  assert.equal(coat.topKeywords[0].keyword, "ceramic coating near me");
+  assert.equal(r.categories[0].category, "Ceramic Coating", "biggest category first");
+  assert.equal(r.categories.find((c) => c.category === "Window Tint").impressions, 35 * DAYS);
+  const alpha = r.perClient.find((p) => p.client === A.name);
+  assert.equal(alpha.topByClicks[0].keyword, "ceramic coating naples fl", "most clicks, brand left out");
+  assert.equal(alpha.topByImpressions[0].keyword, "ceramic coating near me");
+  assert.equal(alpha.topByImpressions[0].category, "Ceramic Coating");
+  assert.equal(alpha.totals.impressions, 155 * DAYS);
+  assert.equal(alpha.categories["Window Tint"].impressions, 5 * DAYS);
+  const pc = fs.readFileSync(r.files.perClient, "utf8");
+  assert.match(pc, /Bravo Tint Keller,top by clicks,1,ceramic coating keller tx,Ceramic Coating/);
+  assert.match(fs.readFileSync(r.files.categories, "utf8"), /Window Tint,window tint near me,350,10,/);
+  const one = await call("fleet_keywords", { start: range.from, end: range.to, perClient: 1 });
+  assert.equal(one.perClient[0].topByClicks.length, 1);
   const shared = await call("fleet_keywords", { start: range.from, end: range.to, minClients: 2 });
   assert.ok(shared.topKeywords.every((k) => k.clients >= 2));
   const withBrand = await call("fleet_keywords", { start: range.from, end: range.to, includeBranded: true });
@@ -134,7 +160,7 @@ async function main() {
   await call("fleet_keywords", { outDir: "relative/dir" }, { expectError: true });
   await call("fleet_keywords", { outDir: "/etc/ranklens" }, { expectError: true });
   fs.rmSync(outDir, { recursive: true, force: true });
-  log("  ok: fleet_keywords — exact, pattern ({city}) and service across clients, brands left out unless asked, minClients, CSV files only to a safe folder");
+  log("  ok: fleet_keywords — exact, pattern ({city}) and service across clients, categories and each client's top lists, brands left out unless asked, minClients, CSV files only to a safe folder");
 }
 
 main()
