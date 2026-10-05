@@ -13,8 +13,10 @@
 //   4. the export / API said spam (Ahrefs "Is spam", DataForSEO spam score ≥ 50);
 //   5. a template network: the same long anchor, with only the target's domain
 //      swapped, on 3+ different referring domains;
-//   6. an SEO-sales anchor ("guest posts", "high-DR backlinks", "DR/DA/TF"...)
-//      or a throwaway domain name (seo/backlink/link words on .store/.shop/...).
+//   6. an SEO-sales anchor ("guest posts", "high-DR backlinks", "DR/DA/TF"...),
+//      a throwaway domain name (seo/backlink/link words on .store/.shop/...), a
+//      site-checker / SEO-tool domain ("pachecker", "sitepositionchecker",
+//      "whois…", "…worth"), or DataForSEO rank 0 on a throwaway TLD.
 //
 // A filtered VIEW, never a deletion: hidden domains can be shown, and a wrong
 // call is fixed with "Not spam" (the global "clean" flag).
@@ -30,13 +32,15 @@ export const SPAM_REASON_LABEL: Record<CompetitorSpamReason, string> = {
   ahrefs: "Ahrefs flagged its links to this client",
   source: "the export / API flagged it",
   network: "same template anchor on many sites",
-  "seo-spam": "SEO-sales anchor or throwaway domain",
+  "seo-spam": "SEO-sales anchor, site-checker or throwaway domain",
 };
 
 /** The shape the market store returns per referring domain (only what this needs). */
 export interface SpamDomainInput {
   domain: string;
   spam?: number | null;
+  /** DataForSEO's 0–1000 domain rank, when the data came from it. */
+  rank?: number | null;
   competitors: { domain: string; anchors: { anchor: string }[] }[];
 }
 
@@ -56,7 +60,13 @@ export function anchorTemplate(anchor: string, target: string): string {
 }
 
 const SEO_SALES = /\b(back ?links?|guest[- ]?(posts?|blogging)|link[- ]?building|dr\s*\/\s*da|da\s*\/\s*pa|da\/tf|high[- ]dr|seo (agency|audit|services?|firm|experts?)|rank(s|ing)? (faster|higher)|traffic (tripled|doubled)|buy (links|backlinks)|outrank)\b/i;
-const THROWAWAY_TLD = /\.(store|shop|site|website|online|xyz|top|click|fun|space|icu|buzz)$/i;
+const THROWAWAY_TLD = /\.(store|shop|site|website|online|xyz|top|click|fun|space|icu|buzz|link|live|world|today|monster|cfd|sbs)$/i;
+/**
+ * "Site checker" and SEO-tool pages: they list every domain on the web ("pachecker.shop",
+ * "sitepositionchecker.shop", "theseobiz.link", "websiteworth…", "whois…") and pass nothing on.
+ * Seen in SFSC's competitors' DataForSEO data (2026-10-05).
+ */
+const SITE_CHECKER = /(checker|seo(?!ul)|whois|siteworth|websiteworth|worthof|sitevalue|valuation|siteprice|websiteinfo|siteinfo|domaininfo|similarsite|sitelike|statshow|webstat|sitestat|domainstat|rankwatch|siteanalyz|sitereport|linkcheck|backlink|traffic(est|check|stat))/i;
 const SEO_NAME = /(seo|backlink|linkbuild|link-?baron|rank|traffic|outrank|keyword)/i;
 
 export function looksSeoSales(anchor: string): boolean {
@@ -64,6 +74,11 @@ export function looksSeoSales(anchor: string): boolean {
 }
 export function looksThrowaway(domain: string): boolean {
   return THROWAWAY_TLD.test(domain) && SEO_NAME.test(domain);
+}
+/** A site-checker / SEO-tool domain (its name says so). */
+export function looksSiteChecker(domain: string): boolean {
+  const label = domain.toLowerCase().replace(/^www\./, "").split(".").slice(0, -1).join(".");
+  return SITE_CHECKER.test(label);
 }
 
 /** The referring domains that carry a template anchor shared by `min`+ different domains. */
@@ -109,6 +124,8 @@ export function competitorSpamReason(d: SpamDomainInput, ctx: SpamContext): Comp
   if (ctx.ahrefsSpam.has(key)) return "ahrefs";
   if ((d.spam ?? 0) >= 50) return "source";
   if (ctx.network.has(d.domain)) return "network";
-  if (looksThrowaway(key) || d.competitors.some((c) => c.anchors.some((a) => looksSeoSales(a.anchor)))) return "seo-spam";
+  if (looksThrowaway(key) || looksSiteChecker(key) || d.competitors.some((c) => c.anchors.some((a) => looksSeoSales(a.anchor)))) return "seo-spam";
+  // No authority at all (DataForSEO rank 0) on a throwaway TLD: a parked or generated site.
+  if (d.rank === 0 && THROWAWAY_TLD.test(key)) return "seo-spam";
   return null;
 }

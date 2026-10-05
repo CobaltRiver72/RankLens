@@ -92,7 +92,19 @@ const serpItems = (order) => order.map((d, i) => ({ type: "organic", rankGroup: 
   ]);
   assert.equal(store.history("p1", "Ceramic coating naples", { from: 0, to: 10_000 }).length, 3);
   assert.equal(store.lastChecked("p1").get("ceramic coating naples|naples,florida,united states|desktop").at, 2000);
-  ok("the market store: once per check, latest + previous, positions per domain, history");
+  // A newer links import from the same tool retires an older referring-domains import for that competitor.
+  store.beginImport({ id: "rd", project: "p9", competitor: "c.example", tool: "dataforseo", report: "refdomains", now: 1 });
+  store.addLinkRows("rd", [{ sourceDomain: "old-only.example", linkCount: 3 }]);
+  store.commitImport("rd");
+  assert.deepEqual(store.currentImports("p9").map((i) => i.id), ["rd"]);
+  store.beginImport({ id: "bl", project: "p9", competitor: "c.example", tool: "dataforseo", report: "backlinks", now: 2 });
+  store.addLinkRows("bl", [{ sourceUrl: "https://new.example/a", sourceDomain: "new.example", anchor: "C", nofollow: false }]);
+  store.commitImport("bl");
+  assert.deepEqual(store.currentImports("p9").map((i) => i.id), ["bl"], "the older referring-domains pull is retired");
+  store.beginImport({ id: "ah", project: "p9", competitor: "c.example", tool: "ahrefs", report: "refdomains", now: 3 });
+  store.commitImport("ah");
+  assert.deepEqual(store.currentImports("p9").map((i) => i.id).sort(), ["ah", "bl"], "another tool's refdomains is not retired");
+  ok("the market store: once per check, latest + previous, positions per domain, history; a newer links pull retires an older referring-domains pull");
 }
 
 // --- the scheduler ----------------------------------------------------------------------------

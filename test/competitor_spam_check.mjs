@@ -50,5 +50,10 @@ assert.equal(looksThrowaway("mystore.store"), false, "a .store domain needs SEO 
 assert.equal(looksThrowaway("advanced-keyword-group-seoexpress.store"), true);
 const fewer = buildSpamContext(domains.slice(0, 6));
 assert.equal(competitorSpamReason(domains[4], fewer), "seo-spam", "two sites sharing a template are not a network (3 are); this one is still caught by its throwaway name");
-ok("templates, sales pitches and throwaway names");
+const checkers = ["pachecker.shop", "padacheckerbulk.shop", "sepchecker.site", "sitepositionchecker.shop", "theseobiz.link", "websiteworth.example", "whoisrecord.example"];
+const ctx2 = buildSpamContext([]);
+for (const c of checkers) assert.equal(competitorSpamReason(d(c, "rival-a.com", ""), ctx2), "seo-spam", c);
+assert.equal(competitorSpamReason({ ...d("parked-name.xyz", "rival-a.com", ""), rank: 0 }, ctx2), "seo-spam", "rank 0 on a throwaway TLD");
+for (const real of ["tintlaws.net", "naplesnews.com", "chamberofnaples.org", "bimmerlife.com", "seoulcarclub.com"]) assert.equal(competitorSpamReason({ ...d(real, "rival-a.com", "Rival A"), rank: 0 }, ctx2), null, `${real} is kept`);
+ok("templates, sales pitches, throwaway names, site-checker / SEO-tool domains; real sites with no rank kept");
 console.log("competitor spam checks passed");

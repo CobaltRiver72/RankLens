@@ -410,7 +410,7 @@ export function Compare({ projectId }: { projectId: string }) {
                 <thead className="sticky top-0 bg-muted text-muted-foreground">
                   <tr>
                     <th className="px-2 py-1.5 text-left font-medium">Site</th>
-                    <th className="px-2 py-1.5 text-right font-medium">DR</th>
+                    <th className="px-2 py-1.5 text-right font-medium" title="Ahrefs DR (0–100); when there is none, DataForSEO's rank (0–1000)">DR</th>
                     <th className="px-2 py-1.5 text-left font-medium">Links to</th>
                     <th className="px-2 py-1.5 text-left font-medium">Anchors used</th>
                     <th className="px-2 py-1.5" />
@@ -422,8 +422,8 @@ export function Compare({ projectId }: { projectId: string }) {
                       <td className="max-w-[12rem] truncate px-2 py-1.5 font-medium" title={d.domain}>
                         {d.domain}
                       </td>
-                      <td className="px-2 py-1.5 text-right tabular-nums" title={d.dr == null && d.rank != null ? "DataForSEO rank (0–1000), not Ahrefs DR" : undefined}>
-                        {d.dr ?? (d.rank != null ? <span className="text-muted-foreground">r{Math.round(d.rank)}</span> : "—")}
+                      <td className="px-2 py-1.5 text-right tabular-nums" title={d.dr == null && d.rank != null ? `No Ahrefs DR on file. DataForSEO rank ${Math.round(d.rank)} of 1000${d.rank === 0 ? ": no authority at all" : ""}.` : undefined}>
+                        {d.dr ?? (d.rank ? <span className="text-muted-foreground">rank {Math.round(d.rank)}</span> : "—")}
                       </td>
                       <td className="px-2 py-1.5">{d.competitors.map((c) => c.domain).join(", ")}</td>
                       <td className="max-w-[14rem] px-2 py-1.5 text-muted-foreground">

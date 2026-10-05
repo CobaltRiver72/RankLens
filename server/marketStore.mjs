@@ -309,12 +309,17 @@ function createMarketStore(db, file) {
     return { id: imp.id, competitor: imp.competitor, rows: imp.rows };
   }
 
-  /** The current imports for a client (or one competitor): the latest complete one per competitor + tool + report. */
+  /**
+   * The current imports for a client (or one competitor): the latest complete one per competitor + tool + report —
+   * except that a referring-domains import is retired by a NEWER links import from the same tool for the same
+   * competitor (the links carry the same domains, plus anchors and rel).
+   */
   function currentImports(project, competitor = null) {
-    return prep(
+    const rows = prep(
       `SELECT * FROM bl_import i WHERE project = ? AND complete = 1 AND (? IS NULL OR competitor = ?) AND started_at = (
          SELECT MAX(started_at) FROM bl_import x WHERE x.project = i.project AND x.competitor = i.competitor AND x.tool = i.tool AND x.report = i.report AND x.complete = 1)`,
     ).all(String(project), competitor ? host(competitor) : null, competitor ? host(competitor) : null);
+    return rows.filter((r) => r.report !== "refdomains" || !rows.some((o) => o.report === "backlinks" && o.competitor === r.competitor && o.tool === r.tool && o.started_at > r.started_at));
   }
 
   /**

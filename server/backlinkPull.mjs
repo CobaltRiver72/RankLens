@@ -3,7 +3,7 @@
 // the client's own (handed to the app, which imports them like an export).
 // docs/COMPETITOR-PLAN.md, Phase 3.
 //
-//   DataForSEO  POST /v3/backlinks/backlinks/live (or referring_domains/live)
+//   DataForSEO  POST /v3/backlinks/backlinks/live (mode as_is, or one_per_domain)
 //               1,000 rows a request, paged by `offset` (up to 20,000 rows);
 //               $0.024 a request + $0.000036 a row; each response's own `cost`
 //               is what is recorded, and its total_count says how many exist.
@@ -74,7 +74,9 @@ export function pullSources(env = process.env) {
 
 async function dataforseo({ target, perDomain, limit, fetchImpl, env, reserve }) {
   const auth = "Basic " + Buffer.from(`${env.DATAFORSEO_LOGIN}:${env.DATAFORSEO_PASSWORD}`).toString("base64");
-  const url = `https://api.dataforseo.com/v3/backlinks/${perDomain ? "referring_domains" : "backlinks"}/live`;
+  // "One per referring domain" is the backlinks endpoint's own one_per_domain mode: real links (anchor,
+  // dofollow, spam score, rank), one per site. The referring_domains endpoint has no anchors or rel at all.
+  const url = "https://api.dataforseo.com/v3/backlinks/backlinks/live";
   const rows = [];
   let total = null;
   let spentUsd = 0;
@@ -87,9 +89,7 @@ async function dataforseo({ target, perDomain, limit, fetchImpl, env, reserve })
       stopped = verdict.reason;
       break;
     }
-    const task = perDomain
-      ? { target, limit: want, offset, order_by: ["rank,desc"], include_subdomains: true, backlinks_status_type: "live" }
-      : { target, limit: want, offset, mode: "as_is", order_by: ["rank,desc"], include_subdomains: true, backlinks_status_type: "live" };
+    const task = { target, limit: want, offset, mode: perDomain ? "one_per_domain" : "as_is", order_by: ["rank,desc"], include_subdomains: true, backlinks_status_type: "live" };
     const res = await fetchImpl(url, { method: "POST", headers: { authorization: auth, "content-type": "application/json" }, body: JSON.stringify([task]) });
     const json = await res.json().catch(() => null);
     const t = json?.tasks?.[0];
@@ -105,15 +105,11 @@ async function dataforseo({ target, perDomain, limit, fetchImpl, env, reserve })
     if (typeof r0.total_count === "number") total = r0.total_count;
     const items = r0.items ?? [];
     for (const i of items) {
-      rows.push(
-        perDomain
-          ? { sourceDomain: host(i.domain), linkCount: i.backlinks ?? null, rank: i.rank ?? null, spamScore: i.backlinks_spam_score ?? null, firstSeen: day(i.first_seen) }
-          : { sourceUrl: i.url_from, sourceDomain: host(i.domain_from || i.url_from), targetUrl: i.url_to, anchor: i.anchor ?? "", nofollow: i.dofollow === undefined ? undefined : !i.dofollow, linkType: i.item_type, firstSeen: day(i.first_seen), lastSeen: day(i.last_seen), lost: !!i.is_lost, rank: i.domain_from_rank ?? null, spamScore: i.backlink_spam_score ?? null },
-      );
+      rows.push({ sourceUrl: i.url_from, sourceDomain: host(i.domain_from || i.url_from), targetUrl: i.url_to, anchor: i.anchor ?? "", nofollow: i.dofollow === undefined ? undefined : !i.dofollow, linkType: i.item_type, firstSeen: day(i.first_seen), lastSeen: day(i.last_seen), lost: !!i.is_lost, rank: i.domain_from_rank ?? null, spamScore: i.backlink_spam_score ?? null });
     }
     if (items.length < want || (total != null && offset + items.length >= total)) break;
   }
-  return { rows, total, pages, stopped, report: perDomain ? "refdomains" : "backlinks", spent: { dataforseoUsd: pages ? +spentUsd.toFixed(4) : 0 } };
+  return { rows, total, pages, stopped, report: "backlinks", spent: { dataforseoUsd: pages ? +spentUsd.toFixed(4) : 0 } };
 }
 
 // --- Ahrefs -----------------------------------------------------------------------------------

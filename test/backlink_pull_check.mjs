@@ -47,7 +47,8 @@ const fetchImpl = async (url, init = {}) => {
     const task = JSON.parse(init.body)[0];
     assert.equal(task.target, "rival.example");
     assert.match(init.headers.authorization, /^Basic /);
-    if (u.pathname.endsWith("/referring_domains/live")) return json({ tasks: [{ status_code: 20000, cost: 0.0251, result: [{ total_count: 1, items: [{ domain: "news.example", rank: 410, backlinks: 7, first_seen: "2025-03-01 10:00:00 +00:00" }] }] }] });
+    assert.ok(!u.pathname.endsWith("/referring_domains/live"), "never the referring-domains endpoint: it has no anchors or rel");
+    if (task.mode === "one_per_domain") return json({ tasks: [{ status_code: 20000, cost: 0.0251, result: [{ total_count: 1, items: [{ ...dfsLink(0), domain_from: "news.example", url_from: "https://news.example/a", anchor: "Rival Co" }] }] }] });
     const items = [];
     for (let n = task.offset; n < Math.min(DFS_TOTAL, task.offset + task.limit); n++) items.push(dfsLink(n));
     return json({ tasks: [{ status_code: 20000, cost: +(0.024 + items.length * 0.000036).toFixed(5), result: [{ total_count: DFS_TOTAL, items }] }] });
@@ -105,8 +106,9 @@ const deps = { store, spend, fetchImpl, env, now: () => Date.parse("2026-10-05T1
   const d = store.competitorDomains("p1");
   assert.equal(d.find((x) => x.domain === "site1.example").spam, 90, "DataForSEO's spam score kept");
   assert.equal(d.find((x) => x.domain === "blog0.example").rank, 1000, "rank kept apart from DR; www. stripped");
-  const ref = await pullCompetitorBacklinks(deps, { project: "p1", competitor: "rival.example", source: "dataforseo", perDomain: true });
-  assert.equal(ref.report, "refdomains");
+  const one = await pullCompetitorBacklinks(deps, { project: "p1", competitor: "rival.example", source: "dataforseo", perDomain: true });
+  assert.equal(one.report, "backlinks", "one per domain is still real links, with anchors and rel");
+  assert.equal(JSON.parse(calls.at(-1).init.body)[0].mode, "one_per_domain");
   ok("DataForSEO: paged by offset to the total (2,500 = 3 requests), each page through the ceiling, costs recorded");
 }
 {
