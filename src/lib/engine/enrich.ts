@@ -346,6 +346,19 @@ export function coreService(query: string, extraCities: string[] = []): string {
 }
 
 /**
+ * A keyword's pattern across clients: the detected city (and its state) becomes "{city}", a ZIP "{zip}";
+ * everything else, "near me" included, stays. "ceramic coating naples fl" and "ceramic coating keller tx"
+ * are both "ceramic coating {city}"; "window tint near me" stays itself.
+ */
+export function keywordPattern(query: string, extraCities: string[] = []): string {
+  const loc = parseLocation(query, extraCities);
+  let s = ` ${query.toLowerCase()} `;
+  if (loc?.city) s = s.replace(new RegExp(`\\b${ESC(loc.city)}\\b(?:\\s*,?\\s*(?:${STATE_ALT})\\b)?`, "i"), " {city} ");
+  if (loc && /^\d{5}$/.test(loc.geo)) s = s.replace(loc.geo, " {zip} ");
+  return s.replace(/\s+/g, " ").trim();
+}
+
+/**
  * Derive default brand terms for a project from its name + client domain.
  * e.g. client "acmeplumbing.com" -> ["acmeplumbing"], name "Acme Plumbing" -> ["acme"].
  * Generic business words are dropped so we don't over-flag.

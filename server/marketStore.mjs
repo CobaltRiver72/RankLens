@@ -406,5 +406,11 @@ function createMarketStore(db, file) {
     return out;
   }
 
-  return { file, addCheck, has, latest, history, positions, lastChecked, stats, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
+  /** When a competitor was last pulled from a tool (a committed import, file or API), or null. */
+  function lastImportAt(project, competitor, tool) {
+    const r = prep("SELECT MAX(started_at) AS at FROM bl_import WHERE project = ? AND competitor = ? AND tool = ? AND complete = 1").get(String(project), host(competitor), String(tool));
+    return r?.at ?? null;
+  }
+
+  return { file, addCheck, has, latest, history, positions, lastChecked, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
 }

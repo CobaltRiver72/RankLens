@@ -147,7 +147,12 @@ The original plan:
   API-fetched links are imported like an export (`src/lib/backlinks/apiImport.ts`); DataForSEO is now a backlink
   tool of its own (`dataforseo_backlinks` / `dataforseo_refdomains`, `inDataforseo`), alongside Ahrefs, Semrush,
   Mangools and Search Console.
-- Not built yet: monthly scheduled pulls per chosen competitor (today a pull is started by a person or Claude).
+- **Monthly pulls (2026-10-06, built):** `project.competitorPulls` (off until switched on): the server's scheduler
+  re-pulls every competitor chosen on the client's active keywords once a month (29 days), 5 a pass, inside the
+  ceiling; a failed pull waits a day. App: Compare → "Keep competitors fresh"; MCP: `set_competitor_pulls`.
+- **The client's own junk links (2026-10-06, built):** `src/lib/backlinks/injected.ts` finds referring domains whose
+  links mostly go to pages the site doesn't have (SFSC: ~8,500 links from 139 sites); Compare leaves them out of
+  the client's row and offers "Mark all as spam" (the Spam tab's global mark). (today a pull is started by a person or Claude).
 
 The original plan:
 

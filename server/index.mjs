@@ -624,6 +624,8 @@ async function startMarket() {
         store: opened.store,
         spend: companion.spend,
         serp: R.dataforseoSerp(),
+        // Monthly competitor backlink pulls (lib/market/pullSchedule.ts): off per client until switched on.
+        pullCompetitor: async (o) => (await import("./backlinkPull.mjs")).pullCompetitorBacklinks({ store: opened.store, spend: companion.spend }, o),
         stateFile: path.join(STATE_DIR, "market", "schedule.json"),
       });
       scheduler.start();

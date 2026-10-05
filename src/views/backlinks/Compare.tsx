@@ -26,6 +26,8 @@ import { verdictMap } from "@/lib/backlinks/verdict";
 import type { CompetitorLink } from "@/lib/market/backlinks";
 import { injectedDomains, type InjectedDomain } from "@/lib/backlinks/injected";
 import { liveStatus } from "@/lib/gsc/live";
+import { DEFAULT_PULL_SCHEDULE, competitorsToPull, monthlyPullCost, normalizePullSchedule, type CompetitorPullSchedule } from "@/lib/market/pullSchedule";
+import type { Project } from "@/lib/db";
 import { projectDomain } from "@/lib/projectDomain";
 import { useDomainEntities } from "@/lib/useBacklinks";
 import { Button } from "@/components/ui/button";
@@ -163,6 +165,92 @@ function PullPanel({ projectId, competitors, onPulled }: { projectId: string; co
         )}
       </div>
       {note && <p className={cn("text-xs", note.ok ? "text-emerald-700 dark:text-emerald-300" : "text-rose-600")}>{note.text}</p>}
+    </div>
+  );
+}
+
+/**
+ * Keep competitors fresh: a monthly re-pull of the competitors chosen on this client's active keywords
+ * (lib/market/pullSchedule.ts), run by the server inside the daily spend limit. Off until switched on;
+ * switching on shows the most a month can cost and takes a second click.
+ */
+function AutoPulls({ project }: { project: Project }) {
+  const keywords = useLiveQuery(() => db.trackedKeyword.where("projectId").equals(project.id).toArray(), [project.id]);
+  const saved = project.competitorPulls ?? DEFAULT_PULL_SCHEDULE;
+  const [draft, setDraft] = React.useState<CompetitorPullSchedule>(saved);
+  const [confirming, setConfirming] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const savedKey = JSON.stringify(project.competitorPulls ?? null);
+  React.useEffect(() => {
+    setDraft(project.competitorPulls ?? DEFAULT_PULL_SCHEDULE);
+    setConfirming(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedKey]);
+  if (!keywords) return null;
+  const competitors = competitorsToPull(project.id, keywords);
+  const cost = monthlyPullCost({ ...draft, cadence: "monthly" }, competitors.length);
+  const changed = JSON.stringify(draft) !== JSON.stringify(saved);
+  const turningOn = draft.cadence === "monthly" && (saved.cadence !== "monthly" || changed);
+
+  async function save() {
+    setError(null);
+    if (turningOn && !confirming) return setConfirming(true);
+    try {
+      await db.project.update(project.id, { competitorPulls: normalizePullSchedule(draft), updatedAt: Date.now() });
+      setConfirming(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  return (
+    <div className="space-y-1.5 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium">Keep competitors fresh:</span>
+        <select value={draft.cadence} onChange={(e) => (setDraft((d) => ({ ...d, cadence: e.target.value as "off" | "monthly" })), setConfirming(false))} className="h-8 rounded-md border bg-background px-2" aria-label="Automatic pulls">
+          <option value="off">Off</option>
+          <option value="monthly">Monthly</option>
+        </select>
+        {draft.cadence === "monthly" && (
+          <>
+            <select value={draft.source} onChange={(e) => (setDraft((d) => ({ ...d, source: e.target.value as CompetitorPullSchedule["source"] })), setConfirming(false))} className="h-8 min-w-0 max-w-full rounded-md border bg-background px-2" aria-label="API for automatic pulls">
+              {(Object.keys(SOURCE_LABEL) as PullSource[]).map((x) => (
+                <option key={x} value={x}>
+                  {SOURCE_LABEL[x]}
+                </option>
+              ))}
+            </select>
+            <select value={draft.limit} onChange={(e) => (setDraft((d) => ({ ...d, limit: Number(e.target.value) })), setConfirming(false))} className="h-8 rounded-md border bg-background px-2" aria-label="Rows per competitor">
+              {[250, 1000, 2500, 5000].map((n) => (
+                <option key={n} value={n}>
+                  up to {fmtInt(n)} rows each
+                </option>
+              ))}
+            </select>
+            <label className="flex items-center gap-1">
+              <input type="checkbox" className="h-4 w-4" checked={draft.perDomain} onChange={(e) => (setDraft((d) => ({ ...d, perDomain: e.target.checked })), setConfirming(false))} />
+              one per referring domain
+            </label>
+          </>
+        )}
+        {changed && (
+          <Button size="sm" variant={confirming ? "default" : "outline"} onClick={() => void save()}>
+            {confirming ? `Yes, ${cost.label}` : "Save"}
+          </Button>
+        )}
+        {confirming && (
+          <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>
+            Cancel
+          </Button>
+        )}
+      </div>
+      <p className="text-muted-foreground">
+        {draft.cadence === "monthly"
+          ? `Once a month the server re-pulls the ${competitors.length} competitor${competitors.length === 1 ? "" : "s"} chosen on this client's keywords (${cost.label}), inside the daily spend limit.`
+          : `Off. Switch on to re-pull the ${competitors.length} competitor${competitors.length === 1 ? "" : "s"} chosen on this client's keywords once a month.`}
+        {!competitors.length ? " Choose competitors in Rank Tracker → a keyword's Competitors first." : ""}
+      </p>
+      {error && <p className="text-rose-600">{error}</p>}
     </div>
   );
 }
@@ -455,8 +543,9 @@ export function Compare({ projectId }: { projectId: string }) {
             )}
           </div>
         )}
-        <div className="border-t pt-3">
+        <div className="space-y-3 border-t pt-3">
           <PullPanel projectId={projectId} competitors={project?.competitorDomains ?? []} onPulled={() => setReload((n) => n + 1)} />
+          {project && <AutoPulls project={project} />}
         </div>
       </section>
 

@@ -188,6 +188,14 @@ async function main() {
   assert.equal(stillNoKey.body.run.stopped, "no DataForSEO key on this server", "nothing spends without a key");
   await call("set_rank_schedule", { project: P.id, cadence: "off" });
   assert.equal((await vaultTable("project"))[0].rankSchedule.cadence, "off", "switching off needs no confirm");
+  const askPulls = await call("set_competitor_pulls", { project: P.id, cadence: "monthly" });
+  assert.equal(askPulls.wrote, false, "monthly pulls spend: not without confirm");
+  assert.deepEqual(askPulls.competitors, ["other.invalid", "rival.invalid"], "the competitors chosen on the client's keywords");
+  await call("set_competitor_pulls", { project: P.id, cadence: "monthly", source: "dataforseo", limit: 1000, confirm: true });
+  assert.deepEqual((await vaultTable("project"))[0].competitorPulls, { cadence: "monthly", source: "dataforseo", limit: 1000, perDomain: false });
+  assert.match((await call("rank_schedule", { project: P.id })).competitorPulls.mostPerMonth, /\$0\.12 a month/);
+  await call("set_competitor_pulls", { project: P.id, cadence: "off" });
+  assert.equal((await vaultTable("project"))[0].competitorPulls.cadence, "off");
   log("  ok: rank_schedule and set_rank_schedule — off by default, cost shown, confirm to spend, a keyword's own cadence, off without confirm");
 
   // --- Phase 2: competitors' backlinks, uploaded the way the app's import dialog does ----------------------

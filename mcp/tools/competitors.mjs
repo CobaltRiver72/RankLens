@@ -11,6 +11,7 @@ import { rosterKey } from "../../src/lib/rank/types.ts";
 import { normalizeDomain, projectDomain } from "../../src/lib/projectDomain.ts";
 import { positionOf, suggestCompetitors, topDomains, withCompetitors } from "../../src/lib/rank/competitors.ts";
 import { CADENCE_LABEL, effectiveSchedule, monthlyCost, normalizeSchedule, unschedulable } from "../../src/lib/rank/schedule.ts";
+import { DEFAULT_PULL_SCHEDULE, competitorsToPull, monthlyPullCost, normalizePullSchedule } from "../../src/lib/market/pullSchedule.ts";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { authedFetch } from "../vaultSource.mjs";
 import { DRY_RUN, EVIDENCE, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
@@ -165,6 +166,11 @@ export function registerCompetitorTools(server) {
           return { keyword: k.query, everyDays: e?.everyDays ?? null, ...(k.schedule ? { ownCadence: k.schedule } : {}), ...(e && unschedulable(k) ? { cannotCheck: unschedulable(k) } : {}) };
         }),
         dueNow: preview.error ? { error: preview.error } : { keywords: preview.due, costUsd: preview.costUsd },
+        competitorPulls: (() => {
+          const ps = p.competitorPulls ?? DEFAULT_PULL_SCHEDULE;
+          const comps = competitorsToPull(p.id, tables.trackedKeyword || []);
+          return { ...ps, competitors: comps, mostPerMonth: monthlyPullCost({ ...ps, cadence: "monthly" }, comps.length).label };
+        })(),
         server: status.error ? { error: status.error } : { on: status.on, lastRunAt: iso(status.lastRunAt), lastRun: status.lastRun, lastError: status.lastError },
       });
     }),
@@ -228,6 +234,38 @@ export function registerCompetitorTools(server) {
         {},
       );
       return json({ project: projectRef(p0), ...writeReport(keyword ? "The keyword's cadence is set." : `Schedule is ${sched.cadence === "off" ? "off" : "on"}.`, out), plan });
+    }),
+  );
+
+  server.registerTool(
+    "set_competitor_pulls",
+    {
+      title: "Keep a client's competitors fresh (monthly backlink pulls)",
+      description:
+        'Switch a client\'s monthly re-pull of competitor backlinks on or off: once a month the server pulls every competitor chosen on the client\'s active tracked keywords from the chosen API (dataforseo / ahrefs / semrush), up to `limit` rows each, inside the daily spend limit. Switching on SPENDS: without confirm: true it only returns the competitors and the most a month can cost. Off needs no confirm. Agree it with the user first.',
+      inputSchema: {
+        project: PROJECT,
+        cadence: z.enum(["off", "monthly"]),
+        source: z.enum(["dataforseo", "ahrefs", "semrush"]).optional().describe("Default dataforseo."),
+        limit: z.number().int().min(1).max(20000).optional().describe("Rows per competitor per pull (default 1000)."),
+        perDomain: z.boolean().optional(),
+        confirm: z.boolean().optional(),
+      },
+    },
+    guarded(async ({ project, cadence, source, limit, perDomain, confirm }) => {
+      const { p, tables } = await freshProject(project);
+      const sched = normalizePullSchedule({ cadence, source, limit, perDomain });
+      const comps = competitorsToPull(p.id, tables.trackedKeyword || []);
+      const cost = monthlyPullCost({ ...sched, cadence: "monthly" }, comps.length);
+      if (sched.cadence === "monthly" && !confirm) {
+        return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `Would re-pull ${comps.length} competitor(s) monthly from ${sched.source}: ${cost.label}. Pass confirm: true to save.`, competitors: comps });
+      }
+      const out = await writeTables(["project"], (t) => {
+        const cur = (t.project || []).find((x) => x.id === p.id);
+        if (!cur) throw new Error(`${p.name} was not found.`);
+        return { ops: [{ op: "put", table: "project", row: { ...cur, competitorPulls: sched, updatedAt: clock().now } }] };
+      });
+      return json({ project: projectRef(p), ...writeReport(sched.cadence === "monthly" ? `Monthly competitor pulls on (${cost.label}).` : "Monthly competitor pulls off.", out), competitors: comps });
     }),
   );
 }

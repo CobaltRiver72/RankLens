@@ -1,4 +1,5 @@
 import type { RankSchedule } from "./rank/schedule";
+import type { CompetitorPullSchedule } from "./market/pullSchedule";
 import Dexie, { type EntityTable } from "dexie";
 import type {
   BacklinkImport,
@@ -121,6 +122,8 @@ export interface Project {
   competitorDomains?: string[];
   /** When this client's tracked keywords are checked on Google (lib/rank/schedule.ts). Absent = off: nothing spends until it is switched on. */
   rankSchedule?: RankSchedule;
+  /** Monthly re-pull of the competitors chosen on its keywords (lib/market/pullSchedule.ts). Absent = off. */
+  competitorPulls?: CompetitorPullSchedule;
   // Spam/unwanted URL exclusions (non-destructive; hide from all views).
   excludedPages?: string[]; // exact page URLs
   excludedPatterns?: string[]; // substring patterns, e.g. "/commodity/"

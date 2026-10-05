@@ -226,5 +226,56 @@ function fakeVault(tables) {
   ok("the schedule: only switched-on clients, due by cadence, through the spend ceiling, one vault row per keyword, every check in the store, API");
 }
 
+// --- monthly competitor pulls ----------------------------------------------------------------
+{
+  let clock = Date.parse("2026-10-06T06:00:00Z");
+  const comp = (d) => ({ domain: d, chosenBy: "user", since: 1 });
+  const vault = fakeVault({
+    project: [
+      { id: "pulls", name: "Pulls Co", client: "https://pc.example/", competitorPulls: { cadence: "monthly", source: "dataforseo", limit: 1000, perDomain: false } },
+      { id: "nopulls", name: "Off Co", client: "https://oc.example/" },
+    ],
+    trackedKeyword: [
+      { id: "pulls|a", projectId: "pulls", query: "a", status: "active", competitors: [comp("r1.example"), comp("r2.example")] },
+      { id: "pulls|b", projectId: "pulls", query: "b", status: "active", competitors: [comp("r2.example"), comp("r3.example"), comp("r4.example"), comp("r5.example"), comp("r6.example"), comp("r7.example")] },
+      { id: "pulls|old", projectId: "pulls", query: "old", status: "retired", competitors: [comp("retired-only.example")] },
+      { id: "nopulls|a", projectId: "nopulls", query: "a", status: "active", competitors: [comp("never.example")] },
+    ],
+    serpCheck: [],
+  });
+  const pulled = [];
+  let failNext = null;
+  const pullCompetitor = async (o) => {
+    if (o.competitor === failNext) throw new Error("DataForSEO: Internal Error (50000)");
+    pulled.push(o.competitor);
+    const id = `pull-${pulled.length}-${clock}`;
+    store.beginImport({ id, project: o.project, competitor: o.competitor, tool: o.source, report: "backlinks", source: "api", now: clock });
+    store.commitImport(id);
+    return { ok: true, rows: 10 };
+  };
+  const sched = createRankScheduler({ vault, store, spend: { reserve: async () => ({ ok: true }) }, serp: null, pullCompetitor, stateFile: path.join(dir, "schedule-pulls.json"), now: () => clock });
+  const r1 = await sched.run();
+  assert.equal(r1.pulls.due, 7, "the 7 competitors on the client's ACTIVE keywords, each once; never a client switched off");
+  assert.equal(r1.pulls.done, 5, "at most 5 a pass");
+  clock += 15 * 60_000;
+  failNext = "r7.example";
+  const r2 = await sched.run();
+  assert.equal(r2.pulls.done, 1);
+  assert.equal(r2.pulls.failed, 1);
+  assert.ok(!pulled.includes("never.example") && !pulled.includes("retired-only.example"));
+  clock += 15 * 60_000;
+  failNext = null;
+  const r3 = await sched.run();
+  assert.equal(r3.pulls.done, 0, "a failed pull waits a day; the rest are fresh");
+  clock += 86_400_000;
+  const r4 = await sched.run();
+  assert.equal(r4.pulls.done, 1, "after a day the failed one is tried again");
+  clock += 20 * 86_400_000;
+  assert.equal((await sched.run()).pulls.due, 0, "nothing again inside the month");
+  clock += 10 * 86_400_000;
+  assert.equal((await sched.run()).pulls.due, 7, "a month on, all due again");
+  ok("monthly competitor pulls: switched-on clients only, active keywords' competitors once each, 5 a pass, a day's wait after a failure, monthly");
+}
+
 store.close();
 console.log("rank schedule checks passed");

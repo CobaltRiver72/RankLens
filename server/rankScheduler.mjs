@@ -29,6 +29,10 @@ import { rosterKey } from "../src/lib/rank/types.ts";
 import { toSerpLocation } from "../src/lib/serp/location.ts";
 import { compactSerpItems, serpCheckCost } from "../src/lib/serp/depth.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
+import { competitorsToPull, isPullDue } from "../src/lib/market/pullSchedule.ts";
+
+/** Competitor backlink pulls one pass makes at most: a month's pulls spread over a few passes, not one burst. */
+const PULLS_PER_PASS = 5;
 
 export const SCHEDULE_ACTOR = "rank-schedule";
 const MINUTE = 60_000;
@@ -54,7 +58,7 @@ export const scheduledRowId = (projectId, keyword, locationName, device) => `sch
  *   maxPerRun?: number,
  * }} o
  */
-export function createRankScheduler({ vault, store, spend, serp, stateFile, now = Date.now, log = console, maxPerRun = 2000 }) {
+export function createRankScheduler({ vault, store, spend, serp, pullCompetitor = null, stateFile, now = Date.now, log = console, maxPerRun = 2000 }) {
   let state = { version: 1, runs: [] };
   let loaded = false;
   let running = null;
@@ -120,6 +124,38 @@ export function createRankScheduler({ vault, store, spend, serp, stateFile, now 
     return { groups: [...groups.values()], skipped, due };
   }
 
+  /** Pull the competitors whose monthly refresh is due, a few per pass, each through the spend ceiling. */
+  async function duePulls(tables, projectId) {
+    const out = { due: 0, done: 0, failed: 0, rows: 0 };
+    const at = now();
+    for (const p of (tables.project || []).filter((x) => x && !x.trashedAt && !x.deletedAt && (!projectId || x.id === projectId))) {
+      const s = p.competitorPulls;
+      if (!s || s.cadence !== "monthly") continue;
+      for (const competitor of competitorsToPull(p.id, tables.trackedKeyword || [])) {
+        if (!isPullDue(store.lastImportAt(p.id, competitor, s.source), at)) continue;
+        // A pull that failed waits a day: a provider error must not re-spend every 15 minutes.
+        const failedAt = state.pullFailedAt?.[`${p.id}|${competitor}|${s.source}`];
+        if (failedAt && at - failedAt < 86_400_000) continue;
+        out.due++;
+        if (out.done + out.failed >= PULLS_PER_PASS || out.stopped) continue;
+        try {
+          const r = await pullCompetitor({ project: p.id, competitor, source: s.source, perDomain: !!s.perDomain, limit: s.limit });
+          if (r.ok) {
+            out.done++;
+            out.rows += r.rows ?? 0;
+          } else {
+            out.stopped = r.stopped || "refused";
+          }
+        } catch (e) {
+          out.failed++;
+          out.error = `${competitor}: ${String(e?.message || e)}`;
+          state.pullFailedAt = { ...(state.pullFailedAt ?? {}), [`${p.id}|${competitor}|${s.source}`]: at };
+        }
+      }
+    }
+    return out;
+  }
+
   async function writeLatest(rows) {
     if (!rows.length) return { wrote: false };
     let snap = await vault.read(["project"]);
@@ -166,6 +202,8 @@ export function createRankScheduler({ vault, store, spend, serp, stateFile, now 
       if (!state.mirroredAt || ranAt - state.mirroredAt >= MIRROR_EVERY_MS) run.mirrored = await mirror();
       const snap = await vault.read(["project", "trackedKeyword"]);
       if (!snap) return { ...run, note: "no vault yet" };
+      // Monthly competitor backlink pulls, for clients that switched them on (lib/market/pullSchedule.ts).
+      if (pullCompetitor && !force) run.pulls = await duePulls(snap.tables, projectId);
       const { groups, skipped, due } = dueOf(snap.tables, { projectId, force });
       run.due = due;
       run.skipped = skipped.length;
