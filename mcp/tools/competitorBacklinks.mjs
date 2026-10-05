@@ -1,0 +1,137 @@
+// Competitors' backlinks against the client's (docs/COMPETITOR-PLAN.md, Phase 2). All READ-ONLY.
+//   competitor_backlinks   per competitor: referring domains, links, dofollow share, imports; and one competitor's
+//                          top referring domains.
+//   link_gap               sites linking to N+ competitors and not to the client (the outreach / paid-PR shortlist).
+//   anchor_compare         the client's anchor mix against each competitor's, by the same rules as anchor_report.
+// Competitors' links are imported in the app (Backlinks → Import → "Whose links are these?") into the server's
+// market store; they are never mixed into the client's own backlinks.
+import { z } from "zod";
+import { json } from "../toolkit.mjs";
+import { authedFetch } from "../vaultSource.mjs";
+
+async function market(pathAndQuery) {
+  const res = await authedFetch(`/api/market/backlinks/${pathAndQuery}`);
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body?.ok) throw new Error(`Market store: HTTP ${res.status}${body?.message ? ` — ${body.message}` : ""}`);
+  return body;
+}
+
+const NO_DATA = "No competitor links imported for this client yet. In RankLens → Backlinks → Import backlinks, drop a competitor's Ahrefs / Semrush / Mangools export and choose \"Whose links are these?\" → the competitor.";
+
+/** "naplesautoarmour.com": its own name in an anchor ("Naples Auto Armour", the domain) counts as branded for it. */
+function brandOf(domain) {
+  const label = domain.replace(/^www\./, "").split(".")[0].replace(/[^a-z0-9]/gi, "").toLowerCase();
+  return (text) => {
+    const t = String(text ?? "").toLowerCase();
+    return t.includes(domain) || (label.length >= 4 && t.replace(/[^a-z0-9]/g, "").includes(label));
+  };
+}
+
+/**
+ * @param {import("@modelcontextprotocol/sdk/server/mcp.js").McpServer} server
+ * @param {{ resolveExp: (q: string) => Promise<any>, quarantinedLinks: (exp: any) => Promise<any>, anchorClassifier: (exp: any) => Promise<any> }} h
+ */
+export function registerCompetitorBacklinkTools(server, h) {
+  server.registerTool(
+    "competitor_backlinks",
+    {
+      title: "Competitors' backlinks",
+      description:
+        "Read-only. Per competitor of a client (from imported Ahrefs / Semrush / Mangools exports in the market store): referring domains, links, dofollow share, which exports and when. With `competitor`, also that competitor's referring domains (most-linked, strongest first) with DR, anchors and target pages. The client's own numbers for comparison come from the reconciled backlinks (same as refdomain_summary).",
+      inputSchema: { project: z.string(), competitor: z.string().optional(), limit: z.number().int().min(1).max(1000).optional() },
+    },
+    async ({ project, competitor, limit = 50 }) => {
+      const p = await h.resolveExp(project);
+      const id = p.project.id;
+      const [{ competitors }, mine] = await Promise.all([market(`summary?client=${encodeURIComponent(id)}`), h.quarantinedLinks(p)]);
+      const clean = mine.links.filter((l) => !l.quarantined);
+      const withRel = clean.filter((l) => l.nofollow !== undefined);
+      const out = {
+        project: p.project.name,
+        client: { referringDomains: mine.domains.length, links: clean.length, dofollowShare: withRel.length ? +(withRel.filter((l) => !l.nofollow).length / withRel.length).toFixed(3) : null },
+        competitors,
+        ...(competitors.length ? {} : { note: NO_DATA }),
+      };
+      if (competitor) {
+        const { domains } = await market(`domains?client=${encodeURIComponent(id)}&competitor=${encodeURIComponent(competitor)}&limit=${limit}`);
+        out.referringDomains = domains.map((d) => {
+          const c = d.competitors[0] ?? {};
+          return { domain: d.domain, dr: d.dr, firstSeen: d.firstSeen, links: c.links ?? 0, dofollow: c.dofollow ?? 0, anchors: c.anchors ?? [], targets: c.targets ?? [] };
+        });
+      }
+      return json(out);
+    },
+  );
+
+  server.registerTool(
+    "link_gap",
+    {
+      title: "Link gap vs competitors",
+      description:
+        "Read-only. Sites that link to at least `min` (default 2) of a client's competitors and NOT to the client — the outreach and paid-PR shortlist. Most competitors first, then DR. Each with which competitors it links to, how many links, the anchors used and the pages it links to. The client's referring domains are its reconciled backlinks (spam-quarantined ones count as linking, so they are not suggested). To act on one: create_link_plan_item with the site as the vendor.",
+      inputSchema: { project: z.string(), min: z.number().int().min(1).max(10).optional(), limit: z.number().int().min(1).max(1000).optional() },
+    },
+    async ({ project, min = 2, limit = 100 }) => {
+      const p = await h.resolveExp(project);
+      const id = p.project.id;
+      const [{ domains }, { competitors }, mine] = await Promise.all([market(`domains?client=${encodeURIComponent(id)}&limit=20000`), market(`summary?client=${encodeURIComponent(id)}`), h.quarantinedLinks(p)]);
+      if (!competitors.length) return json({ project: p.project.name, gap: [], note: NO_DATA });
+      const ours = new Set(mine.domains.flatMap((d) => [d.domainKey, d.regDomain].filter(Boolean)));
+      const gap = domains.filter((d) => d.competitors.length >= min && !ours.has(d.domain) && !ours.has(d.domain.replace(/^www\./, "")));
+      return json({
+        project: p.project.name,
+        competitorsImported: competitors.map((c) => c.competitor),
+        min,
+        total: gap.length,
+        gap: gap.slice(0, limit).map((d) => ({ domain: d.domain, dr: d.dr, firstSeen: d.firstSeen, linksTo: d.competitors })),
+        ...(min > competitors.length ? { note: `Only ${competitors.length} competitor(s) imported: lower min or import more.` } : {}),
+      });
+    },
+  );
+
+  server.registerTool(
+    "anchor_compare",
+    {
+      title: "Anchor mix: client vs competitors",
+      description:
+        "Read-only. The client's anchor mix (share of links that are branded / naked URL / exact / partial / generic / empty / other) against each competitor's, classified the same way as anchor_report: exact and partial use the CLIENT's keywords (so they mean 'an anchor for a search the client wants'); 'branded' is each site's own name. Competitors with only a referring-domains export have no anchors. Plus each competitor's top anchors.",
+      inputSchema: { project: z.string(), top: z.number().int().min(1).max(50).optional() },
+    },
+    async ({ project, top = 10 }) => {
+      const p = await h.resolveExp(project);
+      const id = p.project.id;
+      const [{ competitors }, mine, cls] = await Promise.all([market(`summary?client=${encodeURIComponent(id)}`), h.quarantinedLinks(p), h.anchorClassifier(p)]);
+      const { A, classify } = cls;
+      const pctOf = (counts, total) => Object.fromEntries(A.ANCHOR_TYPES.map(({ type }) => [type, total ? +((counts[type] / total) * 100).toFixed(1) : 0]));
+      const zero = () => Object.fromEntries(A.ANCHOR_TYPES.map(({ type }) => [type, 0]));
+      const ourLinks = mine.links.filter((l) => !l.quarantined);
+      const ourCounts = zero();
+      for (const l of ourLinks) ourCounts[classify(l.anchor)]++;
+      const rows = [];
+      for (const c of competitors) {
+        if (!c.links) {
+          rows.push({ competitor: c.competitor, links: 0, note: "Only a referring-domains export: no anchors." });
+          continue;
+        }
+        const { links } = await market(`links?client=${encodeURIComponent(id)}&competitor=${encodeURIComponent(c.competitor)}`);
+        const theirs = A.makeAnchorClassifier({ isBranded: brandOf(c.competitor), keywords: [] });
+        const counts = zero();
+        const byAnchor = new Map();
+        for (const l of links) {
+          const t0 = theirs(l.anchor);
+          const t = t0 === "other" ? classify(l.anchor) : t0;
+          counts[t === "branded" && t0 !== "branded" ? "other" : t]++;
+          const k = A.anchorKey(l.anchor) || "(no text)";
+          byAnchor.set(k, (byAnchor.get(k) ?? 0) + 1);
+        }
+        rows.push({ competitor: c.competitor, links: links.length, mixPct: pctOf(counts, links.length), topAnchors: [...byAnchor.entries()].sort((a, b) => b[1] - a[1]).slice(0, top).map(([anchor, n]) => ({ anchor, links: n })) });
+      }
+      return json({
+        project: p.project.name,
+        client: { links: ourLinks.length, mixPct: pctOf(ourCounts, ourLinks.length) },
+        competitors: rows,
+        ...(competitors.length ? {} : { note: NO_DATA }),
+      });
+    },
+  );
+}

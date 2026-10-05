@@ -189,6 +189,51 @@ async function main() {
   await call("set_rank_schedule", { project: P.id, cadence: "off" });
   assert.equal((await vaultTable("project"))[0].rankSchedule.cadence, "off", "switching off needs no confirm");
   log("  ok: rank_schedule and set_rank_schedule — off by default, cost shown, confirm to spend, a keyword's own cadence, off without confirm");
+
+  // --- Phase 2: competitors' backlinks, uploaded the way the app's import dialog does ----------------------
+  const post = async (q, body) => {
+    const r = await realFetch(`${base}/api/market/backlinks/${q}`, { method: "POST", headers: { cookie, "sec-fetch-site": "same-origin", ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    return { status: r.status, body: await r.json() };
+  };
+  const link = (src, anchor, nofollow = false, dr = 30) => ({ sourceUrl: `https://${src}/post`, sourceDomain: src, targetUrl: "https://rival.invalid/ceramic/", anchor, nofollow, domainRating: dr, firstSeen: "2026-05-01" });
+  const upload = async (competitor, report, rows, tool = "ahrefs") => {
+    const begin = await post(`import?client=${P.id}&competitor=${encodeURIComponent(competitor)}&tool=${tool}&report=${report}&fileName=${competitor}.csv&asOf=2026-10-01`);
+    assert.equal(begin.status, 200, JSON.stringify(begin.body));
+    const id = begin.body.importId;
+    assert.equal((await post(`rows?import=${id}`, { rows })).body.stored, rows.length);
+    // Not counted until committed.
+    return { id, commit: () => post(`commit?import=${id}`) };
+  };
+  const a = await upload("https://www.Rival.invalid/", "backlinks", [link("news.invalid", "Rival Detailing", false, 70), link("news.invalid", "ceramic coating naples", false, 70), link("blog.invalid", "click here", true, 20), link("dir.invalid", "https://rival.invalid", false, 10)]);
+  assert.equal((await market("GET", `backlinks/summary?client=${P.id}`)).body.competitors.length, 0, "an uncommitted import doesn't count");
+  await a.commit();
+  await (await upload("other.invalid", "refdomains", [{ sourceDomain: "news.invalid", linkCount: 3, domainRating: 70 }, { sourceDomain: "forum.invalid", linkCount: 1, domainRating: 15 }], "semrush")).commit();
+  assert.equal((await post(`import?client=${P.id}&competitor=x.invalid&tool=ahrefs&report=nonsense`)).status, 400);
+  assert.equal((await post(`rows?import=nope`, { rows: [] })).status, 400);
+
+  const cb = await call("competitor_backlinks", { project: P.id, competitor: "rival.invalid" });
+  const rival = cb.competitors.find((c) => c.competitor === "rival.invalid");
+  assert.equal(rival.referringDomains, 3);
+  assert.equal(rival.links, 4);
+  assert.equal(rival.dofollowShare, 0.75);
+  assert.equal(cb.competitors.find((c) => c.competitor === "other.invalid").links, 0, "a referring-domains export has no links");
+  assert.equal(cb.referringDomains[0].domain, "news.invalid", "most-linked / strongest first");
+  assert.equal(cb.client.referringDomains, 0, "the client's own backlinks are untouched");
+  const gap = await call("link_gap", { project: P.id });
+  assert.deepEqual(gap.gap.map((g) => g.domain), ["news.invalid"], "links to both competitors, not to the client");
+  assert.deepEqual(gap.gap[0].linksTo.map((c) => c.domain).sort(), ["other.invalid", "rival.invalid"]);
+  assert.equal((await call("link_gap", { project: P.id, min: 1 })).total, 4);
+  const ac = await call("anchor_compare", { project: P.id });
+  const mix = ac.competitors.find((c) => c.competitor === "rival.invalid").mixPct;
+  assert.equal(mix.branded, 25, "their own name is branded for them");
+  assert.equal(mix.generic, 25);
+  assert.equal(mix.naked, 25);
+  assert.equal(mix.exact + mix.partial + mix.other, 25, "the keyword anchor is classified with the client's keywords");
+  assert.match(ac.competitors.find((c) => c.competitor === "other.invalid").note, /no anchors/);
+  // A newer import of the same competitor + tool + report replaces the older one as current.
+  await (await upload("rival.invalid", "backlinks", [link("only.invalid", "rival")])).commit();
+  assert.equal((await call("competitor_backlinks", { project: P.id })).competitors.find((c) => c.competitor === "rival.invalid").referringDomains, 1);
+  log("  ok: competitor backlinks — chunked upload, commit, competitor_backlinks, link_gap, anchor_compare, newest import current, the client's own links untouched");
 }
 
 main()

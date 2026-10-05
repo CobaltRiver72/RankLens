@@ -49,6 +49,39 @@ CREATE TABLE IF NOT EXISTS serp_item (
 );
 CREATE INDEX IF NOT EXISTS serp_item_check ON serp_item (check_id, type, pos);
 CREATE INDEX IF NOT EXISTS serp_item_domain ON serp_item (domain, check_id);
+-- Competitors' backlinks (Phase 2): one import = one export file (Ahrefs, Semrush, Mangools) or one API pull,
+-- for ONE competitor of ONE client. Only complete imports count; the latest per tool + report is current.
+CREATE TABLE IF NOT EXISTS bl_import (
+  id TEXT PRIMARY KEY,
+  project TEXT NOT NULL,
+  competitor TEXT NOT NULL,       -- the competitor's domain (normalised)
+  tool TEXT NOT NULL,             -- "ahrefs" | "semrush" | "mangools" | "dataforseo" | ...
+  report TEXT NOT NULL,           -- "backlinks" | "refdomains"
+  file_name TEXT,
+  as_of TEXT,
+  rows INTEGER NOT NULL DEFAULT 0,
+  started_at INTEGER NOT NULL,
+  complete INTEGER NOT NULL DEFAULT 0,
+  source TEXT NOT NULL DEFAULT 'file'
+);
+CREATE INDEX IF NOT EXISTS bl_import_owner ON bl_import (project, competitor, tool, report, complete);
+CREATE TABLE IF NOT EXISTS bl_link (
+  import_id TEXT NOT NULL,
+  source_domain TEXT NOT NULL,    -- the referring domain
+  source_url TEXT,                -- null for a referring-domains report
+  target_url TEXT,
+  anchor TEXT,
+  nofollow INTEGER,
+  link_type TEXT,
+  first_seen TEXT,
+  last_seen TEXT,
+  lost INTEGER,
+  dr REAL,
+  traffic REAL,
+  links INTEGER                   -- a refdomains row's link count
+);
+CREATE INDEX IF NOT EXISTS bl_link_import ON bl_link (import_id, source_domain);
+CREATE INDEX IF NOT EXISTS bl_link_domain ON bl_link (source_domain, import_id);
 `;
 
 const kwKey = (k) => String(k ?? "").trim().replace(/\s+/g, " ").toLowerCase();
@@ -211,5 +244,148 @@ function createMarketStore(db, file) {
     return { checks: c.n, first: c.first ?? null, last: c.last ?? null, bytes: (() => { try { return fs.statSync(file).size; } catch { return null; } })() };
   }
 
-  return { file, addCheck, has, latest, history, positions, lastChecked, stats, close: () => db.close() };
+  // --- competitors' backlinks ------------------------------------------------------------------
+
+  /** Start an import (rows follow in chunks; nothing counts until commitImport). */
+  function beginImport({ id, project, competitor, tool, report, fileName = null, asOf = null, source = "file", now = Date.now() }) {
+    const dom = host(competitor);
+    if (!id || !project || !dom) throw new Error("an import needs an id, a client and a competitor domain");
+    if (!["backlinks", "refdomains"].includes(report)) throw new Error('report must be "backlinks" or "refdomains"');
+    prep("INSERT INTO bl_import (id, project, competitor, tool, report, file_name, as_of, started_at, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+      String(id),
+      String(project),
+      dom,
+      String(tool),
+      report,
+      fileName,
+      asOf,
+      now,
+      source,
+    );
+    return { id: String(id), competitor: dom };
+  }
+
+  /** Add rows to an open import. Rows without a referring domain are skipped. Returns how many were stored. */
+  function addLinkRows(importId, rows) {
+    const imp = prep("SELECT * FROM bl_import WHERE id = ?").get(String(importId));
+    if (!imp) throw new Error("no such import");
+    if (imp.complete) throw new Error("that import is already committed");
+    const ins = prep("INSERT INTO bl_link (import_id, source_domain, source_url, target_url, anchor, nofollow, link_type, first_seen, last_seen, lost, dr, traffic, links) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    const s = (v, n) => (v == null || v === "" ? null : String(v).slice(0, n));
+    const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+    let n = 0;
+    db.exec("BEGIN");
+    try {
+      for (const r of rows) {
+        const d = host(r.sourceDomain || r.sourceUrl);
+        if (!d) continue;
+        ins.run(String(importId), d, s(r.sourceUrl, 2000), s(r.targetUrl, 2000), s(r.anchor, 500), r.nofollow == null ? null : r.nofollow ? 1 : 0, s(r.linkType, 40), s(r.firstSeen, 10), s(r.lastSeen, 10), r.lost ? 1 : 0, num(r.domainRating), num(r.domainTraffic), num(r.linkCount));
+        n++;
+      }
+      prep("UPDATE bl_import SET rows = rows + ? WHERE id = ?").run(n, String(importId));
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+    return n;
+  }
+
+  /** Make an import count. The older imports of the same competitor + tool + report stop being current (kept as history). */
+  function commitImport(importId) {
+    const imp = prep("SELECT * FROM bl_import WHERE id = ?").get(String(importId));
+    if (!imp) throw new Error("no such import");
+    prep("UPDATE bl_import SET complete = 1 WHERE id = ?").run(String(importId));
+    return { id: imp.id, competitor: imp.competitor, rows: imp.rows };
+  }
+
+  /** The current imports for a client (or one competitor): the latest complete one per competitor + tool + report. */
+  function currentImports(project, competitor = null) {
+    return prep(
+      `SELECT * FROM bl_import i WHERE project = ? AND complete = 1 AND (? IS NULL OR competitor = ?) AND started_at = (
+         SELECT MAX(started_at) FROM bl_import x WHERE x.project = i.project AND x.competitor = i.competitor AND x.tool = i.tool AND x.report = i.report AND x.complete = 1)`,
+    ).all(String(project), competitor ? host(competitor) : null, competitor ? host(competitor) : null);
+  }
+
+  /**
+   * Per competitor, from its current imports: referring domains, links, dofollow share (of links with a rel),
+   * the tools it came from, and when. Each referring domain once per competitor, whichever tool found it.
+   */
+  function competitorSummaries(project) {
+    const byComp = new Map();
+    for (const imp of currentImports(project)) {
+      const e = byComp.get(imp.competitor) ?? { competitor: imp.competitor, imports: [], domains: new Set(), links: 0, followed: 0, withRel: 0 };
+      e.imports.push({ id: imp.id, tool: imp.tool, report: imp.report, rows: imp.rows, asOf: imp.as_of, at: imp.started_at, fileName: imp.file_name, source: imp.source });
+      for (const r of prep("SELECT source_domain, nofollow, links FROM bl_link WHERE import_id = ?").all(imp.id)) {
+        e.domains.add(r.source_domain);
+        if (imp.report === "backlinks") {
+          e.links++;
+          if (r.nofollow != null) {
+            e.withRel++;
+            if (!r.nofollow) e.followed++;
+          }
+        }
+      }
+      byComp.set(imp.competitor, e);
+    }
+    return [...byComp.values()].map((e) => ({
+      competitor: e.competitor,
+      referringDomains: e.domains.size,
+      links: e.links,
+      dofollowShare: e.withRel ? +(e.followed / e.withRel).toFixed(3) : null,
+      imports: e.imports,
+    }));
+  }
+
+  /** Every referring domain of the client's competitors: which competitors it links to, links, best DR, a few anchors. */
+  function competitorDomains(project, { competitor = null, limit = 5000 } = {}) {
+    const imps = currentImports(project, competitor);
+    const out = new Map();
+    for (const imp of imps) {
+      for (const r of prep("SELECT source_domain, anchor, nofollow, dr, links, first_seen, target_url FROM bl_link WHERE import_id = ?").all(imp.id)) {
+        const e = out.get(r.source_domain) ?? { domain: r.source_domain, competitors: new Map(), dr: null, firstSeen: null };
+        const c = e.competitors.get(imp.competitor) ?? { links: 0, refLinks: 0, dofollow: 0, anchors: new Map(), targets: new Set() };
+        // Links counted from a backlinks export; a referring-domains export only says how many it has.
+        if (imp.report === "backlinks") c.links++;
+        else c.refLinks = Math.max(c.refLinks, r.links ?? 0);
+        if (imp.report === "backlinks" && r.nofollow === 0) c.dofollow++;
+        if (r.anchor) c.anchors.set(r.anchor, (c.anchors.get(r.anchor) ?? 0) + 1);
+        if (r.target_url) c.targets.add(r.target_url);
+        e.competitors.set(imp.competitor, c);
+        if (r.dr != null && (e.dr == null || r.dr > e.dr)) e.dr = r.dr;
+        if (r.first_seen && (!e.firstSeen || r.first_seen < e.firstSeen)) e.firstSeen = r.first_seen;
+        out.set(r.source_domain, e);
+      }
+    }
+    return [...out.values()]
+      .map((e) => ({
+        domain: e.domain,
+        dr: e.dr,
+        firstSeen: e.firstSeen,
+        competitors: [...e.competitors.entries()].map(([d, c]) => ({
+          domain: d,
+          links: c.links || c.refLinks,
+          dofollow: c.dofollow,
+          anchors: [...c.anchors.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([a, n]) => ({ anchor: a, links: n })),
+          targets: [...c.targets].slice(0, 3),
+        })),
+      }))
+      .sort((a, b) => b.competitors.length - a.competitors.length || (b.dr ?? -1) - (a.dr ?? -1) || a.domain.localeCompare(b.domain))
+      .slice(0, limit);
+  }
+
+  /** One competitor's links (for anchors), from its current backlinks imports. */
+  function competitorLinks(project, competitor, { limit = 50000 } = {}) {
+    const ids = currentImports(project, competitor).filter((i) => i.report === "backlinks").map((i) => i.id);
+    const out = [];
+    for (const id of ids) {
+      for (const r of prep("SELECT source_domain, source_url, target_url, anchor, nofollow, link_type, dr, first_seen, lost FROM bl_link WHERE import_id = ? LIMIT ?").all(id, limit)) {
+        out.push({ sourceDomain: r.source_domain, sourceUrl: r.source_url, targetUrl: r.target_url, anchor: r.anchor ?? "", nofollow: r.nofollow == null ? undefined : !!r.nofollow, linkType: r.link_type, dr: r.dr, firstSeen: r.first_seen, lost: !!r.lost });
+        if (out.length >= limit) return out;
+      }
+    }
+    return out;
+  }
+
+  return { file, addCheck, has, latest, history, positions, lastChecked, stats, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
 }

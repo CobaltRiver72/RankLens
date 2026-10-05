@@ -8,9 +8,33 @@
 // GET  /api/market/positions?client=&keyword=&domains=a,b[&days=&location=&device=]   each domain's position per check
 // GET  /api/market/preview[?client=]              what is due now and what it would cost (spends nothing)
 // POST /api/market/run?client=[&force=1]          run what is due for a client now (force: all its scheduled keywords). Spends.
+//
+// Competitors' backlinks (Phase 2), never mixed with the client's own:
+// POST /api/market/backlinks/import?client=&competitor=&tool=&report=[&fileName=&asOf=]   start an import → { importId }
+// POST /api/market/backlinks/rows?import=          body { rows: [...] } (chunks of up to ~5,000)
+// POST /api/market/backlinks/commit?import=        make it count (the newest per competitor + tool + report is current)
+// GET  /api/market/backlinks/summary?client=        per competitor: referring domains, links, dofollow share, imports
+// GET  /api/market/backlinks/domains?client=[&competitor=&limit=]   referring domains, which competitors each links to
+// GET  /api/market/backlinks/links?client=&competitor=[&limit=]     one competitor's links (anchors)
 // ---------------------------------------------------------------------------
 
 const DAY = 86_400_000;
+const MAX_BODY = 12 * 1024 * 1024;
+
+async function readBody(req) {
+  const chunks = [];
+  let n = 0;
+  for await (const c of req) {
+    n += c.length;
+    if (n > MAX_BODY) throw Object.assign(new Error("body too large (send rows in smaller chunks)"), { status: 413 });
+    chunks.push(c);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+  } catch {
+    throw Object.assign(new Error("body is not JSON"), { status: 400 });
+  }
+}
 
 export function createMarketApi({ store, scheduler, sendJson, now = Date.now }) {
   const days = (url, dflt) => {
@@ -62,9 +86,40 @@ export function createMarketApi({ store, scheduler, sendJson, now = Date.now }) 
         const run = await scheduler.run({ projectId: client, force: url.searchParams.get("force") === "1" });
         return sendJson(res, 200, { ok: true, run }), true;
       }
+      if (p.startsWith("/api/market/backlinks/")) {
+        const q = (k) => url.searchParams.get(k);
+        if (req.method === "POST" && p === "/api/market/backlinks/import") {
+          if (!needClient()) return true;
+          const id = `bli_${now()}_${Math.random().toString(36).slice(2, 10)}`;
+          const r = store.beginImport({ id, project: client, competitor: q("competitor"), tool: q("tool") || "file", report: q("report"), fileName: q("fileName"), asOf: q("asOf"), source: q("source") || "file", now: now() });
+          return sendJson(res, 200, { ok: true, importId: r.id, competitor: r.competitor }), true;
+        }
+        if (req.method === "POST" && p === "/api/market/backlinks/rows") {
+          const body = await readBody(req);
+          if (!Array.isArray(body.rows)) return sendJson(res, 400, { ok: false, code: "rows-required" }), true;
+          return sendJson(res, 200, { ok: true, stored: store.addLinkRows(q("import"), body.rows) }), true;
+        }
+        if (req.method === "POST" && p === "/api/market/backlinks/commit") {
+          return sendJson(res, 200, { ok: true, ...store.commitImport(q("import")) }), true;
+        }
+        if (req.method === "GET" && p === "/api/market/backlinks/summary") {
+          if (!needClient()) return true;
+          return sendJson(res, 200, { ok: true, competitors: store.competitorSummaries(client) }), true;
+        }
+        if (req.method === "GET" && p === "/api/market/backlinks/domains") {
+          if (!needClient()) return true;
+          return sendJson(res, 200, { ok: true, domains: store.competitorDomains(client, { competitor: q("competitor"), limit: Math.min(Number(q("limit")) || 5000, 20000) }) }), true;
+        }
+        if (req.method === "GET" && p === "/api/market/backlinks/links") {
+          if (!needClient()) return true;
+          if (!q("competitor")) return sendJson(res, 400, { ok: false, code: "competitor-required" }), true;
+          return sendJson(res, 200, { ok: true, links: store.competitorLinks(client, q("competitor"), { limit: Math.min(Number(q("limit")) || 50000, 100000) }) }), true;
+        }
+      }
       return sendJson(res, 404, { ok: false, code: "not-found" }), true;
     } catch (e) {
-      return sendJson(res, 500, { ok: false, code: "market-error", message: String(e?.message || e) }), true;
+      if (e?.status) return sendJson(res, e.status, { ok: false, code: "bad-request", message: e.message }), true;
+      return sendJson(res, /no such import|already committed|needs an id|report must be/.test(String(e?.message)) ? 400 : 500, { ok: false, code: "market-error", message: String(e?.message || e) }), true;
     }
   };
 }

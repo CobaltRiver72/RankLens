@@ -1,0 +1,297 @@
+// ---------------------------------------------------------------------------
+// Backlinks → Compare: this client's links against its competitors'
+// (docs/COMPETITOR-PLAN.md, Phase 2).
+//
+// One row per site: referring domains, links, dofollow share and the anchor
+// mix, every site's anchors classified by the SAME rules as the Anchors tab
+// (this client's keywords; "branded" is each site's own name). Then the link
+// gap: sites that link to two or more competitors and not to this client —
+// the outreach and paid-PR shortlist, each one click from a Link Plan item.
+//
+// Competitors' links come from the server's market store (imported from
+// Ahrefs / Semrush / Mangools exports with "Whose links are these?"), never
+// from this client's own tables. Reads only, except "Plan a link".
+// ---------------------------------------------------------------------------
+
+import * as React from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { Loader2 } from "lucide-react";
+import { db } from "@/lib/db";
+import { ANCHOR_TYPES, makeAnchorClassifier, type AnchorType } from "@/lib/backlinks/anchors";
+import { competitorDomains, competitorLinks, competitorSummaries, linkGap, type CompetitorDomain, type CompetitorSummary } from "@/lib/market/backlinks";
+import { addLinkPlanItem } from "@/lib/linkplan/store";
+import { projectDomain } from "@/lib/projectDomain";
+import { useDomainEntities } from "@/lib/useBacklinks";
+import { Button } from "@/components/ui/button";
+import { cn, fmtInt } from "@/lib/utils";
+import { TYPE_COLOR, useClassifier, useReportLinks } from "./Anchors";
+
+type Mix = Record<AnchorType, number>;
+interface SiteRow {
+  site: string;
+  you: boolean;
+  referringDomains: number;
+  links: number;
+  dofollowShare: number | null;
+  mix: Mix | null;
+  source: string;
+}
+
+const emptyMix = (): Mix => ({ branded: 0, naked: 0, exact: 0, partial: 0, generic: 0, empty: 0, other: 0 });
+
+/** "naplesautoarmour.com" → matches "naples auto armour", "NaplesAutoArmour", the domain itself. */
+function brandOf(domain: string) {
+  const label = domain.replace(/^www\./, "").split(".")[0].replace(/[^a-z0-9]/gi, "").toLowerCase();
+  return (text: string) => {
+    const t = text.toLowerCase();
+    return t.includes(domain) || (label.length >= 4 && t.replace(/[^a-z0-9]/g, "").includes(label));
+  };
+}
+
+function MixBar({ mix }: { mix: Mix | null }) {
+  if (!mix) return <span className="text-[11px] text-muted-foreground">—</span>;
+  const total = Object.values(mix).reduce((a, b) => a + b, 0);
+  if (!total) return <span className="text-[11px] text-muted-foreground">no anchors</span>;
+  return (
+    <div className="space-y-1">
+      <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted" role="img" aria-label={ANCHOR_TYPES.map((t) => `${t.label} ${Math.round((mix[t.type] / total) * 100)}%`).join(", ")}>
+        {ANCHOR_TYPES.map((t) => (mix[t.type] ? <div key={t.type} className={TYPE_COLOR[t.type]} style={{ width: `${(mix[t.type] / total) * 100}%` }} title={`${t.label}: ${Math.round((mix[t.type] / total) * 100)}%`} /> : null))}
+      </div>
+      <div className="flex flex-wrap gap-x-2 text-[10px] text-muted-foreground">
+        {ANCHOR_TYPES.filter((t) => mix[t.type] / total >= 0.05).map((t) => (
+          <span key={t.type}>
+            {t.label} {Math.round((mix[t.type] / total) * 100)}%
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function Compare({ projectId }: { projectId: string }) {
+  const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
+  const ourLinks = useReportLinks(projectId);
+  const ourDomains = useDomainEntities(projectId);
+  const { classify: ourClassify, ready } = useClassifier(projectId);
+  const [summaries, setSummaries] = React.useState<CompetitorSummary[] | null>(null);
+  const [mixes, setMixes] = React.useState<Map<string, Mix>>(new Map());
+  const [domains, setDomains] = React.useState<CompetitorDomain[] | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [min, setMin] = React.useState(2);
+  const [planned, setPlanned] = React.useState<Set<string>>(new Set());
+  const [reload, setReload] = React.useState(0);
+
+  React.useEffect(() => {
+    let live = true;
+    setError(null);
+    Promise.all([competitorSummaries(projectId), competitorDomains(projectId)]).then(
+      ([s, d]) => live && (setSummaries(s), setDomains(d)),
+      (e) => live && (setError(e instanceof Error ? e.message : String(e)), setSummaries([]), setDomains([])),
+    );
+    return () => {
+      live = false;
+    };
+  }, [projectId, reload]);
+
+  // Each competitor's anchor mix, with this client's keywords and the competitor's own name as "branded".
+  const keywordsKey = ready ? "ready" : "wait";
+  React.useEffect(() => {
+    if (!summaries?.length || !ready) return;
+    let live = true;
+    void (async () => {
+      const out = new Map<string, Mix>();
+      for (const s of summaries) {
+        if (!s.links) continue;
+        const links = await competitorLinks(projectId, s.competitor).catch(() => []);
+        // Their own name is "branded"; exact/partial use this client's keywords ("an anchor for a search this client wants").
+        const isTheirs = brandOf(s.competitor);
+        const c = makeAnchorClassifier({ isBranded: isTheirs, keywords: [] });
+        const mix = emptyMix();
+        for (const l of links) {
+          const t = c(l.anchor);
+          if (t !== "other") {
+            mix[t]++; // empty, naked URL, their own name (branded) or generic
+            continue;
+          }
+          // Keyword types come from this client's classifier (its Search Console keywords and services);
+          // this client's own brand inside a competitor's anchor is not the competitor's brand.
+          const k = ourClassify(l.anchor);
+          mix[k === "branded" ? "other" : k]++;
+        }
+        out.set(s.competitor, mix);
+      }
+      if (live) setMixes(out);
+    })();
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [summaries, keywordsKey, projectId]);
+
+  const own = project ? projectDomain(project) : undefined;
+  const ours = React.useMemo(() => new Set(ourDomains.map((d) => d.domainKey)), [ourDomains]);
+  const ourRow: SiteRow | null = React.useMemo(() => {
+    if (!ourLinks) return null;
+    const clean = ourLinks.filter((l) => !l.quarantined);
+    const withRel = clean.filter((l) => l.nofollow !== undefined);
+    const mix = emptyMix();
+    for (const l of clean) mix[ourClassify(l.anchor)]++;
+    return {
+      site: own ?? "this client",
+      you: true,
+      referringDomains: ourDomains.length,
+      links: clean.length,
+      dofollowShare: withRel.length ? withRel.filter((l) => !l.nofollow).length / withRel.length : null,
+      mix: clean.length ? mix : null,
+      source: "this client's imports",
+    };
+  }, [ourLinks, ourDomains, ourClassify, own]);
+
+  const rows: SiteRow[] = [
+    ...(ourRow ? [ourRow] : []),
+    ...(summaries ?? []).map((s) => ({
+      site: s.competitor,
+      you: false,
+      referringDomains: s.referringDomains,
+      links: s.links,
+      dofollowShare: s.dofollowShare,
+      mix: mixes.get(s.competitor) ?? null,
+      source: s.imports.map((i) => `${i.tool} ${i.report}${i.asOf ? ` (${i.asOf})` : ""}`).join(", "),
+    })),
+  ];
+  const gap = domains ? linkGap(domains, ours, min) : null;
+
+  async function plan(d: CompetitorDomain) {
+    if (!project) return;
+    const month = new Date().toISOString().slice(0, 7);
+    await addLinkPlanItem({ projectId, month, targetPage: project.client || `https://${own}/`, anchorType: "branded", vendorDomain: d.domain });
+    setPlanned((p) => new Set(p).add(d.domain));
+  }
+
+  if (summaries === null) {
+    return (
+      <div className="flex items-center gap-2 p-4 text-sm text-muted-foreground">
+        <Loader2 className="h-4 w-4 animate-spin" /> Reading competitors' links…
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {error && <p className="text-xs text-rose-600">Competitors' links couldn't be read: {error}</p>}
+      <section className="space-y-2 rounded-lg border bg-card p-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-sm font-semibold">You vs your competitors</h2>
+          <button type="button" className="text-xs text-muted-foreground underline-offset-4 hover:underline" onClick={() => setReload((n) => n + 1)}>
+            Refresh
+          </button>
+        </div>
+        {!summaries.length && (
+          <p className="text-sm text-muted-foreground">
+            No competitor links yet. Export a competitor's backlinks or referring domains from Ahrefs, Semrush or Mangools, then <strong>Import backlinks</strong> and choose <strong>Whose links are these? → the competitor</strong>.
+          </p>
+        )}
+        {rows.length > 0 && (
+          <div className="overflow-x-auto rounded-md border">
+            <table className="w-full min-w-[40rem] text-xs">
+              <thead className="bg-muted/40 text-muted-foreground">
+                <tr>
+                  <th className="px-2 py-1.5 text-left font-medium">Site</th>
+                  <th className="px-2 py-1.5 text-right font-medium">Referring domains</th>
+                  <th className="px-2 py-1.5 text-right font-medium">Links</th>
+                  <th className="px-2 py-1.5 text-right font-medium">Dofollow</th>
+                  <th className="w-[38%] px-2 py-1.5 text-left font-medium">Anchor mix</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.site} className={cn("border-t align-top", r.you && "bg-emerald-50/50 dark:bg-emerald-950/20")}>
+                    <td className="px-2 py-1.5">
+                      <div className={cn("max-w-[14rem] truncate font-medium", r.you && "text-emerald-700 dark:text-emerald-300")} title={r.site}>
+                        {r.you ? `You (${r.site})` : r.site}
+                      </div>
+                      <div className="max-w-[14rem] truncate text-[10px] text-muted-foreground" title={r.source}>
+                        {r.source}
+                      </div>
+                    </td>
+                    <td className="px-2 py-1.5 text-right tabular-nums">{fmtInt(r.referringDomains)}</td>
+                    <td className="px-2 py-1.5 text-right tabular-nums">{r.links ? fmtInt(r.links) : "—"}</td>
+                    <td className="px-2 py-1.5 text-right tabular-nums">{r.dofollowShare == null ? "—" : `${Math.round(r.dofollowShare * 100)}%`}</td>
+                    <td className="px-2 py-1.5">
+                      <MixBar mix={r.mix} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p className="text-[11px] text-muted-foreground">Anchors are sorted by the Anchors tab's rules with this client's keywords; "branded" is each site's own name. A referring-domains export has no anchors, so its mix is empty.</p>
+      </section>
+
+      {summaries.length > 0 && (
+        <section className="space-y-2 rounded-lg border bg-card p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold">Link gap</h2>
+              <p className="text-xs text-muted-foreground">Sites that link to competitors and not to you: who to ask, or where to buy.</p>
+            </div>
+            <label className="flex items-center gap-1.5 text-xs">
+              Linking to at least
+              <select value={min} onChange={(e) => setMin(Number(e.target.value))} className="h-8 rounded-md border bg-background px-2">
+                {[1, 2, 3, 4].map((n) => (
+                  <option key={n} value={n}>
+                    {n} competitor{n === 1 ? "" : "s"}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {!gap ? null : !gap.length ? (
+            <p className="text-sm text-muted-foreground">Nothing at this level{min > 1 && summaries.length < min ? ` (only ${summaries.length} competitor${summaries.length === 1 ? "" : "s"} imported)` : ""}.</p>
+          ) : (
+            <div className="max-h-[28rem] overflow-auto rounded-md border">
+              <table className="w-full min-w-[36rem] text-xs">
+                <thead className="sticky top-0 bg-muted text-muted-foreground">
+                  <tr>
+                    <th className="px-2 py-1.5 text-left font-medium">Site</th>
+                    <th className="px-2 py-1.5 text-right font-medium">DR</th>
+                    <th className="px-2 py-1.5 text-left font-medium">Links to</th>
+                    <th className="px-2 py-1.5 text-left font-medium">Anchors used</th>
+                    <th className="px-2 py-1.5" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {gap.slice(0, 300).map((d) => (
+                    <tr key={d.domain} className="border-t align-top">
+                      <td className="max-w-[12rem] truncate px-2 py-1.5 font-medium" title={d.domain}>
+                        {d.domain}
+                      </td>
+                      <td className="px-2 py-1.5 text-right tabular-nums">{d.dr ?? "—"}</td>
+                      <td className="px-2 py-1.5">{d.competitors.map((c) => c.domain).join(", ")}</td>
+                      <td className="max-w-[14rem] px-2 py-1.5 text-muted-foreground">
+                        <div className="truncate" title={d.competitors.flatMap((c) => c.anchors.map((a) => a.anchor)).join(" · ")}>
+                          {d.competitors.flatMap((c) => c.anchors.map((a) => a.anchor)).slice(0, 3).join(" · ") || "—"}
+                        </div>
+                      </td>
+                      <td className="px-2 py-1.5 text-right">
+                        {planned.has(d.domain) ? (
+                          <span className="text-[11px] text-emerald-700">In Link Plan</span>
+                        ) : (
+                          <Button size="sm" variant="outline" onClick={() => void plan(d)} aria-label={`Plan a link from ${d.domain}`} title="Adds a planned link from this site to your home page, branded anchor, this month. Edit it in Link Plan.">
+                            Plan a link
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {gap && gap.length > 300 && <p className="text-[11px] text-muted-foreground">Showing 300 of {fmtInt(gap.length)}. Raise the bar to see the strongest.</p>}
+        </section>
+      )}
+    </div>
+  );
+}

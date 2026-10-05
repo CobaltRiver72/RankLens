@@ -237,3 +237,10 @@ schedule daily / top 20 but OFF until a client is switched on, pilot client SFSC
 Phase 1 status): market store + scheduler on the server, Rank Tracker schedule control / Google and Competitors
 columns / Competitors panel, 5 MCP tools. 79 of 79 suites pass; checked in the browser at 800 px and 375 px on an
 invented client (no real data, no DataForSEO key, nothing spent). Live: the scheduler runs but every client is off.
+
+### 2026-10-05: SFSC pilot started; competitors Phase 2 built
+SFSC (So Fresh So Clean Detailers) had no tracked keywords: 16 added through the MCP from its Search Console data
+(tagged `pilot`), and the first Google check run (16 × top 20, $0.0192). Most Naples money keywords are outside the
+top 20 in that check although Search Console's averages look better. Phase 2 (competitor backlinks: import as a
+competitor, Backlinks → Compare, link gap, 3 MCP tools) is built: see docs/COMPETITOR-PLAN.md. The new MCP tools
+(Phase 1 and 2) need the RankLens MCP server reconnected to appear in Claude.

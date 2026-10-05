@@ -508,7 +508,9 @@ const server = http.createServer(async (req, res) => {
     if (pathname.startsWith("/api/market/")) {
       if (!marketApi) return json(res, 503, { ok: false, code: "market-starting" });
       if (req.method === "POST") {
-        const retryS = overLimit(`${ip}:market`, 10, 60 * 1000);
+        // A run spends: 10 a minute. A backlinks upload is many small chunks: room for a big export.
+        const isRun = pathname === "/api/market/run";
+        const retryS = isRun ? overLimit(`${ip}:market`, 10, 60 * 1000) : overLimit(`${ip}:market-upload`, 600, 60 * 1000);
         if (retryS) return rateLimited(res, retryS);
       }
       if (await marketApi(req, res, url)) return;

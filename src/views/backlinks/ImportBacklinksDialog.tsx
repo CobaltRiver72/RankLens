@@ -40,6 +40,8 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import { cn, fmtInt } from "@/lib/utils";
+import { competitorReportOf, uploadCompetitorFile } from "@/lib/market/backlinks";
+import { normalizeDomain, projectDomain } from "@/lib/projectDomain";
 
 const IGNORE = "__ignore__";
 
@@ -132,6 +134,13 @@ export function ImportBacklinksDialog({
   const [manualMappings, setManualMappings] = React.useState<Record<string, BacklinkManualMapping>>({});
   const [remapping, setRemapping] = React.useState(false);
   const fileInput = React.useRef<HTMLInputElement>(null);
+  // Whose links these are: the client's (the normal import and reconcile), or one of its competitors'
+  // (sent to the server's market store, never mixed into the client's numbers). docs/COMPETITOR-PLAN.md Phase 2.
+  const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  const [owner, setOwner] = React.useState<string>("client");
+  const [ownerOther, setOwnerOther] = React.useState("");
+  const [compResult, setCompResult] = React.useState<{ competitor: string; files: number; rows: number; skipped: string[] } | null>(null);
+  const competitorDomain = owner === "client" ? null : owner === "__other__" ? normalizeDomain(ownerOther) ?? null : owner;
 
   function reset() {
     setPhase("idle");
@@ -144,6 +153,10 @@ export function ImportBacklinksDialog({
     setFiles([]);
     setManualMappings({});
     setRemapping(false);
+    setCompResult(null);
+    // Every opening starts as the client's own import: a competitor's is chosen on purpose.
+    setOwner("client");
+    setOwnerOther("");
     if (fileInput.current) fileInput.current.value = "";
   }
 
@@ -197,8 +210,40 @@ export function ImportBacklinksDialog({
 
   const recognized = parsed?.files.filter((f) => f.tool !== null) ?? [];
 
+  async function runCompetitorImport(competitor: string) {
+    if (!parsed) return;
+    if (competitor === normalizeDomain(project ? projectDomain(project) : undefined)) {
+      setError("That is this client's own domain: choose \"This client\" instead.");
+      setPhase("error");
+      return;
+    }
+    setPhase("committing");
+    setPct(0);
+    setError("");
+    try {
+      const usable = recognized.filter((f) => competitorReportOf(f));
+      const skipped = recognized.filter((f) => !competitorReportOf(f)).map((f) => f.fileName);
+      if (!usable.length) throw new Error("None of these files can describe a competitor: use an Ahrefs, Semrush or Mangools backlinks or referring-domains export of their site.");
+      let rows = 0;
+      for (const [i, f] of usable.entries()) {
+        setProgressMsg(`${f.fileName}…`);
+        rows += await uploadCompetitorFile(projectId, competitor, f, (p) => setPct(Math.round(((i + p / 100) / usable.length) * 100)));
+      }
+      // Offered for the client's other keywords and imports from now on.
+      if (project && !(project.competitorDomains ?? []).includes(competitor)) {
+        await db.project.update(project.id, { competitorDomains: [...(project.competitorDomains ?? []), competitor], updatedAt: Date.now() });
+      }
+      setCompResult({ competitor, files: usable.length, rows, skipped });
+      setPhase("summary");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setPhase("error");
+    }
+  }
+
   async function runImport() {
     if (!parsed) return;
+    if (competitorDomain) return runCompetitorImport(competitorDomain);
     setPhase("committing");
     setPct(0);
     setError("");
@@ -398,6 +443,30 @@ export function ImportBacklinksDialog({
 
         {/* Detection review */}
         {phase === "review" && parsed && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3 text-sm">
+            <label htmlFor="bl-owner" className="font-medium">
+              Whose links are these?
+            </label>
+            <select id="bl-owner" value={owner} onChange={(e) => setOwner(e.target.value)} className="h-8 min-w-0 max-w-full rounded-md border bg-background px-2 text-sm">
+              <option value="client">This client{project ? ` (${projectDomain(project) ?? project.name})` : ""}</option>
+              {(project?.competitorDomains ?? []).map((d) => (
+                <option key={d} value={d}>
+                  Competitor: {d}
+                </option>
+              ))}
+              <option value="__other__">Another competitor…</option>
+            </select>
+            {owner === "__other__" && (
+              <input value={ownerOther} onChange={(e) => setOwnerOther(e.target.value)} placeholder="their domain, e.g. rival.com" className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm" aria-label="Competitor domain" />
+            )}
+            {competitorDomain && (
+              <p className="w-full text-xs text-muted-foreground">
+                Kept apart from this client's own links, for comparing (Backlinks → Compare). Search Console exports can't describe a competitor and are skipped.
+              </p>
+            )}
+          </div>
+        )}
+        {phase === "review" && parsed && (
           <div className="max-h-[60vh] space-y-2 overflow-y-auto">
             {parsed.files.map((f, i) => {
               const cap = f.reportType ? capBadge(f.reportType) : null;
@@ -478,6 +547,18 @@ export function ImportBacklinksDialog({
         )}
 
         {/* Summary */}
+        {phase === "summary" && compResult && (
+          <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
+            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
+            <div className="min-w-0">
+              <p className="font-medium">Saved as {compResult.competitor}'s links</p>
+              <p className="text-emerald-700">
+                {fmtInt(compResult.rows)} rows from {compResult.files} file{compResult.files === 1 ? "" : "s"}. This client's own backlinks are unchanged.
+                {compResult.skipped.length ? ` Skipped (not a competitor export): ${compResult.skipped.join(", ")}.` : ""}
+              </p>
+            </div>
+          </div>
+        )}
         {phase === "summary" && summary && (
           <div className="space-y-3">
             <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
@@ -520,8 +601,8 @@ export function ImportBacklinksDialog({
               <Button variant="ghost" onClick={() => handleOpenChange(false)}>
                 Cancel
               </Button>
-              <Button onClick={runImport} disabled={recognized.length === 0}>
-                Import {recognized.length} {recognized.length === 1 ? "file" : "files"}
+              <Button onClick={runImport} disabled={recognized.length === 0 || (owner === "__other__" && !competitorDomain)}>
+                {competitorDomain ? `Save as ${competitorDomain}'s links` : `Import ${recognized.length} ${recognized.length === 1 ? "file" : "files"}`}
               </Button>
             </>
           )}
@@ -532,7 +613,7 @@ export function ImportBacklinksDialog({
                 onOpenChange(false);
               }}
             >
-              View reconciliation
+              {compResult ? "Done" : "View reconciliation"}
             </Button>
           )}
           {phase === "error" && (

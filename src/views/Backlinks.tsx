@@ -25,13 +25,14 @@ import { Overview } from "@/views/backlinks/Overview";
 import { AllLinks } from "@/views/backlinks/AllLinks";
 import { Domains } from "@/views/backlinks/Domains";
 import { Anchors } from "@/views/backlinks/Anchors";
+import { Compare } from "@/views/backlinks/Compare";
 import { Redirects } from "@/views/backlinks/Redirects";
 import { PageLinks } from "@/views/backlinks/PageLinks";
 import { Sources } from "@/views/backlinks/Sources";
 import { ActionQueue } from "@/views/backlinks/ActionQueue";
 import { tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
 
-type BacklinkTab = "overview" | "all" | "domains" | "spam" | "anchors" | "page" | "redirects" | "sources" | "queue";
+type BacklinkTab = "overview" | "all" | "domains" | "spam" | "anchors" | "compare" | "page" | "redirects" | "sources" | "queue";
 
 const TABS: { key: BacklinkTab; label: string }[] = [
   { key: "overview", label: "Overview" },
@@ -42,6 +43,8 @@ const TABS: { key: BacklinkTab; label: string }[] = [
   { key: "spam", label: "Spam" },
   // What the links say: the anchor profile, every anchor, and each page's mix.
   { key: "anchors", label: "Anchors" },
+  // This client against its competitors (their links from the market store) and the link gap.
+  { key: "compare", label: "Compare" },
   // One page's links: paste a URL, see everything that reaches it.
   { key: "page", label: "Links to a page" },
   { key: "redirects", label: "Redirects" },
@@ -183,6 +186,9 @@ export function Backlinks() {
               </Tabs.Content>
               <Tabs.Content value="anchors" className="min-h-0 flex-1 outline-none">
                 <Anchors projectId={projectId} />
+              </Tabs.Content>
+              <Tabs.Content value="compare" className="min-h-0 flex-1 outline-none">
+                <Compare projectId={projectId} />
               </Tabs.Content>
               <Tabs.Content value="page" className="min-h-0 flex-1 outline-none">
                 <PageLinks projectId={projectId} />

@@ -82,7 +82,24 @@ The original plan:
 *Done when:* SFSC's money keywords check on schedule for a week, cost matches the preview, and the user
 and Claude have chosen competitors for each.
 
-## Phase 2 — competitor backlinks and anchors (imports first)
+## Phase 2 — competitor backlinks and anchors (imports first) — BUILT 2026-10-05
+
+**Status:** built and tested on throwaway data (79/79 suites; browser at 800 px and 375 px).
+- Store: `bl_import` / `bl_link` in `market.sqlite`; an import counts once committed; the newest per competitor +
+  tool + report is current (older kept). API under `/api/market/backlinks/*` (chunked upload).
+- App: Backlinks → Import → **Whose links are these?** (this client / a known competitor / another competitor);
+  competitor files go to the store, never the client's reconcile; Search Console exports are refused for a
+  competitor. Backlinks → **Compare** tab: you vs each competitor (referring domains, links, dofollow, anchor mix —
+  "branded" is each site's own name, exact/partial use the client's keywords) and the **link gap** with
+  "Plan a link" (planned item: the site as vendor, home page, branded, this month — edit in Link Plan).
+- MCP: `competitor_backlinks`, `link_gap`, `anchor_compare` (read-only). Importing a FILE through the MCP is not
+  built (the parser is browser-only); Phase 3's API pulls run on the server and can be started by Claude.
+
+**SFSC pilot (2026-10-05):** 16 tracked keywords added (Naples money keywords; Estero, Bonita Springs, Marco Island
+supporting), first check run (top 20, $0.0192). Waiting on: the user switching SFSC's schedule to Daily, choosing
+competitors, and exporting the chosen competitors' backlinks.
+
+The original plan:
 
 1. **"Whose links are these?"** on the existing Backlinks import dialog: the client, or one of the client's
    competitors. Competitor rows go to the server store, never into the client's reconcile, anchor profile
