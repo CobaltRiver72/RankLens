@@ -10,6 +10,11 @@ import { json } from "../toolkit.mjs";
 import { authedFetch } from "../vaultSource.mjs";
 import { readTables } from "../vaultWrite.mjs";
 import { SPAM_REASON_LABEL, buildSpamContext, competitorSpamReason } from "../../src/lib/market/spam.ts";
+import { whatItTakes } from "../../src/lib/market/whatItTakes.ts";
+import { competitorClassifier } from "../../src/lib/market/competitorAnchors.ts";
+import { positionOf } from "../../src/lib/rank/competitors.ts";
+import { rosterKey } from "../../src/lib/rank/types.ts";
+import { projectDomain } from "../../src/lib/projectDomain.ts";
 
 async function market(pathAndQuery) {
   const res = await authedFetch(`/api/market/backlinks/${pathAndQuery}`);
@@ -58,6 +63,44 @@ const INCLUDE_SPAM = z.boolean().optional().describe("Include referring domains 
  * @param {{ resolveExp: (q: string) => Promise<any>, quarantinedLinks: (exp: any) => Promise<any>, anchorClassifier: (exp: any) => Promise<any> }} h
  */
 export function registerCompetitorBacklinkTools(server, h) {
+  server.registerTool(
+    "what_it_takes",
+    {
+      title: "What it takes to outrank (one keyword)",
+      description:
+        "Read-only. For one tracked keyword: the client's target page against the chosen competitors that rank ABOVE it in the latest Google check (real links only, spam left out): referring domains to the ranking page and the whole site, strong ones (DR 40+), dofollow, new linking sites a month, anchors by referring domain. Then how many more linking sites the page needs (the median of up to 3 competitors above, minus yours), at what pace (their pace, 2–8 a month), the anchor plan within the Link Plan's exact-match rule (≤20% of the page's referring domains from 5 of them; below that one a month), keyword anchors that worked for them, the sites to ask first (linking to their ranking pages, not to the client), and a month-by-month plan. Indicative: links are one input. To act: create_link_plan_item for the plan rows the user agrees (the app's 'Add to Link Plan' does it in one click).",
+      inputSchema: { project: z.string(), keyword: z.string() },
+    },
+    async ({ project, keyword }) => {
+      const p = await h.resolveExp(project);
+      const id = p.project.id;
+      const { tables } = await readTables(["trackedKeyword"]);
+      const k = (tables.trackedKeyword || []).find((x) => x.projectId === id && rosterKey(x.query) === rosterKey(keyword));
+      if (!k) throw new Error(`"${keyword}" is not tracked for ${p.project.name}.`);
+      if (!(k.competitors ?? []).length) throw new Error(`No competitors chosen for "${keyword}": suggest_competitors, then set_keyword_competitors.`);
+      const latestRes = await authedFetch(`/api/market/latest?client=${encodeURIComponent(id)}&items=100`);
+      const latest = (await latestRes.json().catch(() => null))?.checks ?? [];
+      const check = latest.filter((c) => c.keyword === rosterKey(keyword)).sort((a, b) => b.checkedAt - a.checkedAt)[0];
+      if (!check) throw new Error(`"${keyword}" has no Google check yet (run_serp_check, or switch its schedule on).`);
+      const [mine, cls, { domains }, { competitors: summaries }] = await Promise.all([h.quarantinedLinks(p), h.anchorClassifier(p), market(`domains?client=${encodeURIComponent(id)}&limit=20000`), market(`summary?client=${encodeURIComponent(id)}`)]);
+      const reasons = await spamReasons(p, mine, domains);
+      const withData = new Set(summaries.map((s) => s.competitor));
+      const rankingUrl = (d) => {
+        const bare = d.replace(/^www\./, "");
+        return check.items.filter((i) => i.type === "organic" && i.url && String(i.domain ?? "").replace(/^www\./, "").endsWith(bare)).sort((a, b) => (a.rankGroup ?? 99) - (b.rankGroup ?? 99))[0]?.url ?? null;
+      };
+      const competitors = [];
+      for (const d of k.competitors.map((c) => c.domain)) {
+        const raw = withData.has(d) ? (await market(`links?client=${encodeURIComponent(id)}&competitor=${encodeURIComponent(d)}`)).links : [];
+        competitors.push({ domain: d, position: positionOf(check.items, d), page: rankingUrl(d), hasLinkData: withData.has(d), classify: competitorClassifier(d, cls.classify), links: raw.filter((l) => !reasons.has(l.sourceDomain)).map((l) => ({ sourceDomain: l.sourceDomain, targetUrl: l.targetUrl, anchor: l.anchor, nofollow: l.nofollow, firstSeen: l.firstSeen, dr: l.dr })) });
+      }
+      const own = projectDomain(p.project) ?? "";
+      const clientLinks = mine.links.filter((l) => !l.quarantined).map((l) => ({ sourceDomain: l.sourceDomainKey, targetUrl: l.targetUrlKey ? `https://${l.targetUrlKey}` : null, anchor: l.anchor, nofollow: l.nofollow, firstSeen: l.firstSeen ?? null, dr: l.domainRating ?? null }));
+      const r = whatItTakes({ keyword: k.query, today: new Date().toISOString().slice(0, 10), client: { domain: own, position: own ? positionOf(check.items, own) : null, page: k.pageUrl ?? (own ? rankingUrl(own) : null), hasLinkData: true, classify: cls.classify, links: clientLinks }, competitors });
+      return json({ project: p.project.name, keyword: k.query, check: { checkedAt: new Date(check.checkedAt).toISOString(), location: check.location, device: check.device }, ...r });
+    },
+  );
+
   server.registerTool(
     "pull_competitor_backlinks",
     {

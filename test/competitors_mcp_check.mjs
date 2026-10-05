@@ -267,6 +267,17 @@ async function main() {
   await call("pull_competitor_backlinks", { project: P.id, competitor: "rival.invalid", source: "dataforseo", confirm: true }, { expectError: true });
   log("  ok: pull_competitor_backlinks — estimate first, refused without a key on the server");
   log("  ok: competitor backlinks — chunked upload, commit, competitor_backlinks, link_gap, anchor_compare, newest import current, the client's own links untouched");
+
+  // What it takes: the client's page against the chosen competitors above it, from the same data.
+  const wit = await call("what_it_takes", { project: P.id, keyword: "ceramic coating naples" });
+  assert.deepEqual(wit.basis, ["rival.invalid", "other.invalid"], "the chosen competitors ranking above the client (#1 and #3; the client is #4)");
+  assert.equal(wit.competitors.find((c) => c.domain === "rival.invalid").page, "https://rival.invalid/ceramic/", "their ranking page from the check");
+  const rv = wit.competitors.find((c) => c.domain === "rival.invalid");
+  assert.ok(rv.pageDomains >= 1 && rv.pageDomains <= rv.siteDomains, "links to the ranking page, never more than to the site");
+  assert.ok(!JSON.stringify(wit.sitesFirst).includes(".store") && !JSON.stringify(wit.sitesFirst).includes("net-"), "spam never in sites first");
+  assert.ok(wit.need && typeof wit.need.pageDomains === "number");
+  await call("what_it_takes", { project: P.id, keyword: "no location" }, { expectError: true });
+  log("  ok: what_it_takes — the basis, ranking pages and counts from the latest check and the competitors' real links");
 }
 
 main()

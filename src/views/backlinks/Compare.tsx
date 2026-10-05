@@ -17,12 +17,13 @@ import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Loader2 } from "lucide-react";
 import { db } from "@/lib/db";
-import { ANCHOR_TYPES, makeAnchorClassifier, type AnchorType } from "@/lib/backlinks/anchors";
+import { ANCHOR_TYPES, type AnchorType } from "@/lib/backlinks/anchors";
+import { competitorClassifier } from "@/lib/market/competitorAnchors";
+import { useCompetitorSpam } from "@/lib/market/useCompetitorSpam";
 import { competitorDomains, competitorLinks, competitorSummaries, linkGap, pullEstimate, pullNow, pullSources, type CompetitorDomain, type CompetitorSummary, type PullEstimate, type PullSource } from "@/lib/market/backlinks";
 import { addLinkPlanItem } from "@/lib/linkplan/store";
-import { SPAM_REASON_LABEL, buildSpamContext, competitorSpamReason, type CompetitorSpamReason } from "@/lib/market/spam";
-import { clearDomainFlag, domainFlagMap, setDomainFlag } from "@/lib/backlinks/quarantine";
-import { verdictMap } from "@/lib/backlinks/verdict";
+import { SPAM_REASON_LABEL, type CompetitorSpamReason } from "@/lib/market/spam";
+import { clearDomainFlag, setDomainFlag } from "@/lib/backlinks/quarantine";
 import type { CompetitorLink } from "@/lib/market/backlinks";
 import { injectedDomains, type InjectedDomain } from "@/lib/backlinks/injected";
 import { liveStatus } from "@/lib/gsc/live";
@@ -46,15 +47,6 @@ interface SiteRow {
 }
 
 const emptyMix = (): Mix => ({ branded: 0, naked: 0, exact: 0, partial: 0, generic: 0, empty: 0, other: 0 });
-
-/** "naplesautoarmour.com" → matches "naples auto armour", "NaplesAutoArmour", the domain itself. */
-function brandOf(domain: string) {
-  const label = domain.replace(/^www\./, "").split(".")[0].replace(/[^a-z0-9]/gi, "").toLowerCase();
-  return (text: string) => {
-    const t = text.toLowerCase();
-    return t.includes(domain) || (label.length >= 4 && t.replace(/[^a-z0-9]/g, "").includes(label));
-  };
-}
 
 function MixBar({ mix }: { mix: Mix | null }) {
   if (!mix) return <span className="text-[11px] text-muted-foreground">—</span>;
@@ -277,8 +269,6 @@ export function Compare({ projectId }: { projectId: string }) {
   // Spam is hidden unless asked for: the same flags, verdicts and Ahrefs marks the client's own links use,
   // plus the competitor data's own spam signals (lib/market/spam.ts).
   const [hideSpam, setHideSpam] = React.useState(true);
-  const flags = useLiveQuery(() => domainFlagMap(), []);
-  const domainVerdicts = useLiveQuery(() => verdictMap(projectId, "domain"), [projectId]);
   // Links to pages this client's site doesn't have (lib/backlinks/injected.ts): every page Search Console has
   // ever shown, plus its service pages and crawled site pages, is a page it has.
   const servicePages = useLiveQuery(() => db.servicePage.where("projectId").equals(projectId).toArray(), [projectId]);
@@ -327,20 +317,7 @@ export function Compare({ projectId }: { projectId: string }) {
   }, [summaries, projectId]);
 
   // Why each competitor's referring domain is spam (null = not).
-  const spamOf = React.useMemo(() => {
-    const out = new Map<string, CompetitorSpamReason>();
-    if (!domains) return out;
-    const ctx = buildSpamContext(domains, {
-      flags: new Map([...(flags ?? new Map()).entries()].map(([k, v]) => [k, v.flag])),
-      toxic: [...(domainVerdicts ?? new Map()).entries()].filter(([, v]) => v === "toxic").map(([k]) => k),
-      ahrefsSpam: ourDomains.filter((d) => (d.spamLinks ?? 0) > 0).map((d) => d.domainKey),
-    });
-    for (const d of domains) {
-      const r = competitorSpamReason(d, ctx);
-      if (r) out.set(d.domain, r);
-    }
-    return out;
-  }, [domains, flags, domainVerdicts, ourDomains]);
+  const spamOf = useCompetitorSpam(projectId, domains);
   const isSpam = (domain: string) => hideSpam && spamOf.has(domain);
 
   // Each competitor's anchor mix, with this client's keywords and the competitor's own name as "branded".
@@ -348,19 +325,11 @@ export function Compare({ projectId }: { projectId: string }) {
     const out = new Map<string, Mix>();
     if (!ready) return out;
     for (const [competitor, links] of compLinks) {
-      const c = makeAnchorClassifier({ isBranded: brandOf(competitor), keywords: [] });
+      const classify = competitorClassifier(competitor, ourClassify);
       const mix = emptyMix();
       for (const l of links) {
         if (isSpam(l.sourceDomain)) continue;
-        const t = c(l.anchor);
-        if (t !== "other") {
-          mix[t]++; // empty, naked URL, their own name (branded) or generic
-          continue;
-        }
-        // Keyword types come from this client's classifier (its Search Console keywords and services);
-        // this client's own brand inside a competitor's anchor is not the competitor's brand.
-        const k = ourClassify(l.anchor);
-        mix[k === "branded" ? "other" : k]++;
+        mix[classify(l.anchor)]++; // their own name is branded; keyword types by this client's keywords (lib/market/competitorAnchors.ts)
       }
       out.set(competitor, mix);
     }
