@@ -20,6 +20,10 @@ import { db } from "@/lib/db";
 import { ANCHOR_TYPES, makeAnchorClassifier, type AnchorType } from "@/lib/backlinks/anchors";
 import { competitorDomains, competitorLinks, competitorSummaries, linkGap, pullEstimate, pullNow, pullSources, type CompetitorDomain, type CompetitorSummary, type PullEstimate, type PullSource } from "@/lib/market/backlinks";
 import { addLinkPlanItem } from "@/lib/linkplan/store";
+import { SPAM_REASON_LABEL, buildSpamContext, competitorSpamReason, type CompetitorSpamReason } from "@/lib/market/spam";
+import { clearDomainFlag, domainFlagMap, setDomainFlag } from "@/lib/backlinks/quarantine";
+import { verdictMap } from "@/lib/backlinks/verdict";
+import type { CompetitorLink } from "@/lib/market/backlinks";
 import { projectDomain } from "@/lib/projectDomain";
 import { useDomainEntities } from "@/lib/useBacklinks";
 import { Button } from "@/components/ui/button";
@@ -173,12 +177,17 @@ export function Compare({ projectId }: { projectId: string }) {
   const ourDomains = useDomainEntities(projectId);
   const { classify: ourClassify, ready } = useClassifier(projectId);
   const [summaries, setSummaries] = React.useState<CompetitorSummary[] | null>(null);
-  const [mixes, setMixes] = React.useState<Map<string, Mix>>(new Map());
   const [domains, setDomains] = React.useState<CompetitorDomain[] | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [min, setMin] = React.useState(2);
   const [planned, setPlanned] = React.useState<Set<string>>(new Set());
   const [reload, setReload] = React.useState(0);
+  const [compLinks, setCompLinks] = React.useState<Map<string, CompetitorLink[]>>(new Map());
+  // Spam is hidden unless asked for: the same flags, verdicts and Ahrefs marks the client's own links use,
+  // plus the competitor data's own spam signals (lib/market/spam.ts).
+  const [hideSpam, setHideSpam] = React.useState(true);
+  const flags = useLiveQuery(() => domainFlagMap(), []);
+  const domainVerdicts = useLiveQuery(() => verdictMap(projectId, "domain"), [projectId]);
 
   React.useEffect(() => {
     let live = true;
@@ -192,53 +201,76 @@ export function Compare({ projectId }: { projectId: string }) {
     };
   }, [projectId, reload]);
 
-  // Each competitor's anchor mix, with this client's keywords and the competitor's own name as "branded".
-  const keywordsKey = ready ? "ready" : "wait";
+  // Each competitor's links (for the anchor mix), read once per refresh.
   React.useEffect(() => {
-    if (!summaries?.length || !ready) return;
+    if (!summaries?.length) return;
     let live = true;
     void (async () => {
-      const out = new Map<string, Mix>();
-      for (const s of summaries) {
-        if (!s.links) continue;
-        const links = await competitorLinks(projectId, s.competitor).catch(() => []);
-        // Their own name is "branded"; exact/partial use this client's keywords ("an anchor for a search this client wants").
-        const isTheirs = brandOf(s.competitor);
-        const c = makeAnchorClassifier({ isBranded: isTheirs, keywords: [] });
-        const mix = emptyMix();
-        for (const l of links) {
-          const t = c(l.anchor);
-          if (t !== "other") {
-            mix[t]++; // empty, naked URL, their own name (branded) or generic
-            continue;
-          }
-          // Keyword types come from this client's classifier (its Search Console keywords and services);
-          // this client's own brand inside a competitor's anchor is not the competitor's brand.
-          const k = ourClassify(l.anchor);
-          mix[k === "branded" ? "other" : k]++;
-        }
-        out.set(s.competitor, mix);
-      }
-      if (live) setMixes(out);
+      const out = new Map<string, CompetitorLink[]>();
+      for (const s of summaries) if (s.links) out.set(s.competitor, await competitorLinks(projectId, s.competitor).catch(() => []));
+      if (live) setCompLinks(out);
     })();
     return () => {
       live = false;
     };
+  }, [summaries, projectId]);
+
+  // Why each competitor's referring domain is spam (null = not).
+  const spamOf = React.useMemo(() => {
+    const out = new Map<string, CompetitorSpamReason>();
+    if (!domains) return out;
+    const ctx = buildSpamContext(domains, {
+      flags: new Map([...(flags ?? new Map()).entries()].map(([k, v]) => [k, v.flag])),
+      toxic: [...(domainVerdicts ?? new Map()).entries()].filter(([, v]) => v === "toxic").map(([k]) => k),
+      ahrefsSpam: ourDomains.filter((d) => (d.spamLinks ?? 0) > 0).map((d) => d.domainKey),
+    });
+    for (const d of domains) {
+      const r = competitorSpamReason(d, ctx);
+      if (r) out.set(d.domain, r);
+    }
+    return out;
+  }, [domains, flags, domainVerdicts, ourDomains]);
+  const isSpam = (domain: string) => hideSpam && spamOf.has(domain);
+
+  // Each competitor's anchor mix, with this client's keywords and the competitor's own name as "branded".
+  const mixes = React.useMemo(() => {
+    const out = new Map<string, Mix>();
+    if (!ready) return out;
+    for (const [competitor, links] of compLinks) {
+      const c = makeAnchorClassifier({ isBranded: brandOf(competitor), keywords: [] });
+      const mix = emptyMix();
+      for (const l of links) {
+        if (isSpam(l.sourceDomain)) continue;
+        const t = c(l.anchor);
+        if (t !== "other") {
+          mix[t]++; // empty, naked URL, their own name (branded) or generic
+          continue;
+        }
+        // Keyword types come from this client's classifier (its Search Console keywords and services);
+        // this client's own brand inside a competitor's anchor is not the competitor's brand.
+        const k = ourClassify(l.anchor);
+        mix[k === "branded" ? "other" : k]++;
+      }
+      out.set(competitor, mix);
+    }
+    return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [summaries, keywordsKey, projectId]);
+  }, [compLinks, ready, ourClassify, spamOf, hideSpam]);
 
   const own = project ? projectDomain(project) : undefined;
   const ours = React.useMemo(() => new Set(ourDomains.map((d) => d.domainKey)), [ourDomains]);
   const ourRow: SiteRow | null = React.useMemo(() => {
     if (!ourLinks) return null;
     const clean = ourLinks.filter((l) => !l.quarantined);
+    const spamDomains = new Set(ourLinks.filter((l) => l.quarantined).map((l) => l.sourceDomainKey));
     const withRel = clean.filter((l) => l.nofollow !== undefined);
     const mix = emptyMix();
     for (const l of clean) mix[ourClassify(l.anchor)]++;
     return {
       site: own ?? "this client",
       you: true,
-      referringDomains: ourDomains.length,
+      // Without the quarantined (spam) domains, like the links: the same footing as the competitors' rows.
+      referringDomains: ourDomains.filter((d) => !spamDomains.has(d.domainKey)).length,
       links: clean.length,
       dofollowShare: withRel.length ? withRel.filter((l) => !l.nofollow).length / withRel.length : null,
       mix: clean.length ? mix : null,
@@ -248,17 +280,26 @@ export function Compare({ projectId }: { projectId: string }) {
 
   const rows: SiteRow[] = [
     ...(ourRow ? [ourRow] : []),
-    ...(summaries ?? []).map((s) => ({
+    ...(summaries ?? []).map((s) => {
+      // Counted from the referring domains, so hiding spam changes every number on the row.
+      const mine = (domains ?? []).filter((d) => !isSpam(d.domain)).map((d) => d.competitors.find((c) => c.domain === s.competitor)).filter((c): c is CompetitorDomain["competitors"][number] => !!c);
+      const links = mine.reduce((n, c) => n + c.links, 0);
+      const followed = mine.reduce((n, c) => n + c.dofollow, 0);
+      return {
       site: s.competitor,
       you: false,
-      referringDomains: s.referringDomains,
-      links: s.links,
-      dofollowShare: s.dofollowShare,
+      referringDomains: domains ? mine.length : s.referringDomains,
+      links: domains ? links : s.links,
+      dofollowShare: s.links && links ? followed / links : s.links ? 0 : null,
       mix: mixes.get(s.competitor) ?? null,
       source: s.imports.map((i) => `${i.tool} ${i.report}${i.asOf ? ` (${i.asOf})` : ""}`).join(", "),
-    })),
+      };
+    }),
   ];
-  const gap = domains ? linkGap(domains, ours, min) : null;
+  const fullGap = domains ? linkGap(domains, ours, min) : null;
+  const gap = fullGap ? fullGap.filter((d) => !isSpam(d.domain)) : null;
+  const spamTotal = domains ? domains.filter((d) => spamOf.has(d.domain)).length : 0;
+  const spamInGap = fullGap ? fullGap.filter((d) => spamOf.has(d.domain)).length : 0;
 
   async function plan(d: CompetitorDomain) {
     if (!project) return;
@@ -281,9 +322,17 @@ export function Compare({ projectId }: { projectId: string }) {
       <section className="space-y-2 rounded-lg border bg-card p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-sm font-semibold">You vs your competitors</h2>
-          <button type="button" className="text-xs text-muted-foreground underline-offset-4 hover:underline" onClick={() => setReload((n) => n + 1)}>
-            Refresh
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            {spamTotal > 0 && (
+              <label className="flex items-center gap-1.5 text-xs" title="Your spam marks, toxic verdicts and Ahrefs' flags, plus link networks and SEO-sales links in the competitors' data">
+                <input type="checkbox" className="h-4 w-4" checked={hideSpam} onChange={(e) => setHideSpam(e.target.checked)} />
+                Hide spam ({fmtInt(spamTotal)} referring domain{spamTotal === 1 ? "" : "s"})
+              </label>
+            )}
+            <button type="button" className="text-xs text-muted-foreground underline-offset-4 hover:underline" onClick={() => setReload((n) => n + 1)}>
+              Refresh
+            </button>
+          </div>
         </div>
         {!summaries.length && (
           <p className="text-sm text-muted-foreground">
@@ -336,7 +385,10 @@ export function Compare({ projectId }: { projectId: string }) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold">Link gap</h2>
-              <p className="text-xs text-muted-foreground">Sites that link to competitors and not to you: who to ask, or where to buy.</p>
+              <p className="text-xs text-muted-foreground">
+                Sites that link to competitors and not to you: who to ask, or where to buy.
+                {hideSpam && spamInGap > 0 ? ` ${fmtInt(spamInGap)} spam site${spamInGap === 1 ? "" : "s"} hidden.` : ""}
+              </p>
             </div>
             <label className="flex items-center gap-1.5 text-xs">
               Linking to at least
@@ -378,7 +430,19 @@ export function Compare({ projectId }: { projectId: string }) {
                           {d.competitors.flatMap((c) => c.anchors.map((a) => a.anchor)).slice(0, 3).join(" · ") || "—"}
                         </div>
                       </td>
-                      <td className="px-2 py-1.5 text-right">
+                      <td className="whitespace-nowrap px-2 py-1.5 text-right">
+                        {spamOf.has(d.domain) ? (
+                          <span className="mr-2 inline-flex items-center gap-1 text-[11px] text-rose-700 dark:text-rose-300" title={SPAM_REASON_LABEL[spamOf.get(d.domain) as CompetitorSpamReason]}>
+                            spam: {SPAM_REASON_LABEL[spamOf.get(d.domain) as CompetitorSpamReason]}
+                            <button type="button" className="ml-1 text-muted-foreground underline-offset-4 hover:underline" onClick={() => void (spamOf.get(d.domain) === "override" ? clearDomainFlag(d.domain) : setDomainFlag(d.domain, "clean"))}>
+                              Not spam
+                            </button>
+                          </span>
+                        ) : (
+                          <button type="button" className="mr-2 text-[11px] text-muted-foreground underline-offset-4 hover:underline" onClick={() => void setDomainFlag(d.domain, "spam")} title="Marks this domain spam for every client and competitor (the same mark as the Spam tab)">
+                            Spam
+                          </button>
+                        )}
                         {planned.has(d.domain) ? (
                           <span className="text-[11px] text-emerald-700">In Link Plan</span>
                         ) : (

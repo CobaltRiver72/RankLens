@@ -73,8 +73,8 @@ async function dataforseo({ competitor, perDomain, limit, fetchImpl, env }) {
   if (!res.ok || !t || t.status_code !== 20000) throw new Error(`DataForSEO: ${t?.status_message || json?.status_message || `HTTP ${res.status}`}`);
   const items = t.result?.[0]?.items ?? [];
   const rows = refdomains
-    ? items.map((i) => ({ sourceDomain: host(i.domain), linkCount: i.backlinks ?? null, rank: i.rank ?? null, firstSeen: day(i.first_seen) }))
-    : items.map((i) => ({ sourceUrl: i.url_from, sourceDomain: host(i.domain_from || i.url_from), targetUrl: i.url_to, anchor: i.anchor ?? "", nofollow: i.dofollow === undefined ? undefined : !i.dofollow, linkType: i.item_type, firstSeen: day(i.first_seen), lastSeen: day(i.last_seen), lost: !!i.is_lost, rank: i.domain_from_rank ?? null }));
+    ? items.map((i) => ({ sourceDomain: host(i.domain), linkCount: i.backlinks ?? null, rank: i.rank ?? null, spamScore: i.backlinks_spam_score ?? null, firstSeen: day(i.first_seen) }))
+    : items.map((i) => ({ sourceUrl: i.url_from, sourceDomain: host(i.domain_from || i.url_from), targetUrl: i.url_to, anchor: i.anchor ?? "", nofollow: i.dofollow === undefined ? undefined : !i.dofollow, linkType: i.item_type, firstSeen: day(i.first_seen), lastSeen: day(i.last_seen), lost: !!i.is_lost, rank: i.domain_from_rank ?? null, spamScore: i.backlink_spam_score ?? null }));
   return { rows, report: refdomains ? "refdomains" : "backlinks", spent: { dataforseoUsd: typeof t.cost === "number" ? t.cost : null } };
 }
 

@@ -105,10 +105,14 @@ export async function openMarketStore(file) {
     db.exec("PRAGMA busy_timeout = 5000");
     db.exec(SCHEMA);
     // Phase 3: DataForSEO's own 0–1000 rank, kept apart from Ahrefs DR (0–100).
-    try {
-      db.exec("ALTER TABLE bl_link ADD COLUMN rank REAL");
-    } catch {
-      /* already there */
+    // Columns added after the first deploy: DataForSEO's 0–1000 rank (kept apart from Ahrefs DR) and a
+    // 0–100 spam score from the export / API (Ahrefs "Is spam" = 100, DataForSEO's spam score as given).
+    for (const col of ["rank REAL", "spam REAL"]) {
+      try {
+        db.exec(`ALTER TABLE bl_link ADD COLUMN ${col}`);
+      } catch {
+        /* already there */
+      }
     }
     return { ok: true, store: createMarketStore(db, file) };
   } catch (e) {
@@ -276,7 +280,7 @@ function createMarketStore(db, file) {
     const imp = prep("SELECT * FROM bl_import WHERE id = ?").get(String(importId));
     if (!imp) throw new Error("no such import");
     if (imp.complete) throw new Error("that import is already committed");
-    const ins = prep("INSERT INTO bl_link (import_id, source_domain, source_url, target_url, anchor, nofollow, link_type, first_seen, last_seen, lost, dr, traffic, links, rank) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    const ins = prep("INSERT INTO bl_link (import_id, source_domain, source_url, target_url, anchor, nofollow, link_type, first_seen, last_seen, lost, dr, traffic, links, rank, spam) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     const s = (v, n) => (v == null || v === "" ? null : String(v).slice(0, n));
     const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
     let n = 0;
@@ -285,7 +289,7 @@ function createMarketStore(db, file) {
       for (const r of rows) {
         const d = host(r.sourceDomain || r.sourceUrl);
         if (!d) continue;
-        ins.run(String(importId), d, s(r.sourceUrl, 2000), s(r.targetUrl, 2000), s(r.anchor, 500), r.nofollow == null ? null : r.nofollow ? 1 : 0, s(r.linkType, 40), s(r.firstSeen, 10), s(r.lastSeen, 10), r.lost ? 1 : 0, num(r.domainRating), num(r.domainTraffic), num(r.linkCount), num(r.rank));
+        ins.run(String(importId), d, s(r.sourceUrl, 2000), s(r.targetUrl, 2000), s(r.anchor, 500), r.nofollow == null ? null : r.nofollow ? 1 : 0, s(r.linkType, 40), s(r.firstSeen, 10), s(r.lastSeen, 10), r.lost ? 1 : 0, num(r.domainRating), num(r.domainTraffic), num(r.linkCount), num(r.rank), r.isSpam ? 100 : num(r.spamScore));
         n++;
       }
       prep("UPDATE bl_import SET rows = rows + ? WHERE id = ?").run(n, String(importId));
@@ -348,8 +352,9 @@ function createMarketStore(db, file) {
     const imps = currentImports(project, competitor);
     const out = new Map();
     for (const imp of imps) {
-      for (const r of prep("SELECT source_domain, anchor, nofollow, dr, rank, links, first_seen, target_url FROM bl_link WHERE import_id = ?").all(imp.id)) {
-        const e = out.get(r.source_domain) ?? { domain: r.source_domain, competitors: new Map(), dr: null, rank: null, firstSeen: null };
+      for (const r of prep("SELECT source_domain, anchor, nofollow, dr, rank, spam, links, first_seen, target_url FROM bl_link WHERE import_id = ?").all(imp.id)) {
+        const e = out.get(r.source_domain) ?? { domain: r.source_domain, competitors: new Map(), dr: null, rank: null, spam: null, firstSeen: null };
+        if (r.spam != null && (e.spam == null || r.spam > e.spam)) e.spam = r.spam;
         if (r.rank != null && (e.rank == null || r.rank > e.rank)) e.rank = r.rank;
         const c = e.competitors.get(imp.competitor) ?? { links: 0, refLinks: 0, dofollow: 0, anchors: new Map(), targets: new Set() };
         // Links counted from a backlinks export; a referring-domains export only says how many it has.
@@ -369,6 +374,7 @@ function createMarketStore(db, file) {
         domain: e.domain,
         dr: e.dr,
         rank: e.rank,
+        spam: e.spam,
         firstSeen: e.firstSeen,
         competitors: [...e.competitors.entries()].map(([d, c]) => ({
           domain: d,

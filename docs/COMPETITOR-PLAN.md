@@ -128,6 +128,12 @@ The original plan:
   "api" import (the newest per competitor + tool + report is current).
 - `POST /api/market/backlinks/pull` (without `confirm=1`: the estimate only); app: Backlinks → Compare →
   "Pull from an API" (Estimate, then "Yes, pull"); MCP: `pull_competitor_backlinks` (confirm to spend).
+- **Spam (2026-10-05, after the first real SFSC pulls):** competitor referring domains go through
+  `src/lib/market/spam.ts` — the client's own quarantine inputs (global spam / not-spam marks, toxic verdicts,
+  Ahrefs' flags on its links) plus the competitor data's signals (export/API spam flag, template networks such as
+  the SEOExpress anchors, SEO-sales anchors, throwaway SEO domains). Hidden by default in Compare (numbers, anchor
+  mix, link gap) and in the MCP (`includeSpam` to see them, with the reason); "Spam" / "Not spam" in the link gap
+  set the same global mark as the Spam tab.
 - Not built yet: monthly scheduled pulls per chosen competitor (today a pull is started by a person or Claude).
 
 The original plan:

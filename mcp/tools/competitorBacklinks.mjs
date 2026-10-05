@@ -8,6 +8,8 @@
 import { z } from "zod";
 import { json } from "../toolkit.mjs";
 import { authedFetch } from "../vaultSource.mjs";
+import { readTables } from "../vaultWrite.mjs";
+import { SPAM_REASON_LABEL, buildSpamContext, competitorSpamReason } from "../../src/lib/market/spam.ts";
 
 async function market(pathAndQuery) {
   const res = await authedFetch(`/api/market/backlinks/${pathAndQuery}`);
@@ -26,6 +28,30 @@ function brandOf(domain) {
     return t.includes(domain) || (label.length >= 4 && t.replace(/[^a-z0-9]/g, "").includes(label));
   };
 }
+
+/**
+ * Why each competitor referring domain is spam (lib/market/spam.ts): the operator's global flags, this client's
+ * toxic verdicts and Ahrefs' marks on its own links, plus the competitor data's own signals.
+ */
+async function spamReasons(exp, mine, domains) {
+  const { tables } = await readTables(["domainFlag"]);
+  const flags = new Map((tables.domainFlag || []).map((f) => [String(f.id).toLowerCase(), f.flag]));
+  const toxic = (exp.linkVerdicts || []).filter((v) => v.subjectKind === "domain" && v.verdict === "toxic").map((v) => String(v.subjectKey).toLowerCase());
+  const ahrefsSpam = [...new Set(mine.links.filter((l) => l.isSpam).map((l) => l.sourceDomainKey))];
+  const ctx = buildSpamContext(domains, { flags, toxic, ahrefsSpam });
+  const out = new Map();
+  for (const d of domains) {
+    const r = competitorSpamReason(d, ctx);
+    if (r) out.set(d.domain, r);
+  }
+  return out;
+}
+const spamSummary = (reasons) => {
+  const by = {};
+  for (const r of reasons.values()) by[SPAM_REASON_LABEL[r]] = (by[SPAM_REASON_LABEL[r]] ?? 0) + 1;
+  return { hidden: reasons.size, byReason: by };
+};
+const INCLUDE_SPAM = z.boolean().optional().describe("Include referring domains judged spam (default false: hidden, as in the app's Compare tab). Marking spam / not spam is the app's (Spam tab, or Compare's link gap).");
 
 /**
  * @param {import("@modelcontextprotocol/sdk/server/mcp.js").McpServer} server
@@ -65,23 +91,35 @@ export function registerCompetitorBacklinkTools(server, h) {
       title: "Competitors' backlinks",
       description:
         "Read-only. Per competitor of a client (from imported Ahrefs / Semrush / Mangools exports in the market store): referring domains, links, dofollow share, which exports and when. With `competitor`, also that competitor's referring domains (most-linked, strongest first) with DR, anchors and target pages. The client's own numbers for comparison come from the reconciled backlinks (same as refdomain_summary).",
-      inputSchema: { project: z.string(), competitor: z.string().optional(), limit: z.number().int().min(1).max(1000).optional() },
+      inputSchema: { project: z.string(), competitor: z.string().optional(), limit: z.number().int().min(1).max(1000).optional(), includeSpam: INCLUDE_SPAM },
     },
-    async ({ project, competitor, limit = 50 }) => {
+    async ({ project, competitor, limit = 50, includeSpam = false }) => {
       const p = await h.resolveExp(project);
       const id = p.project.id;
-      const [{ competitors }, mine] = await Promise.all([market(`summary?client=${encodeURIComponent(id)}`), h.quarantinedLinks(p)]);
+      const [{ competitors: raw }, mine, { domains: all }] = await Promise.all([market(`summary?client=${encodeURIComponent(id)}`), h.quarantinedLinks(p), market(`domains?client=${encodeURIComponent(id)}&limit=20000`)]);
+      const reasons = await spamReasons(p, mine, all);
+      const keep = (d) => includeSpam || !reasons.has(d.domain);
+      // Each competitor's numbers counted from its referring domains, without spam unless asked for.
+      const competitors = raw.map((c) => {
+        const rows = all.filter(keep).map((d) => d.competitors.find((x) => x.domain === c.competitor)).filter(Boolean);
+        const links = rows.reduce((n, x) => n + x.links, 0);
+        const followed = rows.reduce((n, x) => n + x.dofollow, 0);
+        // A referring-domains export only reports counts: links yes, dofollow unknown.
+        return { ...c, referringDomains: rows.length, links, dofollowShare: c.links && links ? +(followed / links).toFixed(3) : null, ...(includeSpam ? {} : { spamDomainsHidden: all.filter((d) => reasons.has(d.domain) && d.competitors.some((x) => x.domain === c.competitor)).length }) };
+      });
       const clean = mine.links.filter((l) => !l.quarantined);
       const withRel = clean.filter((l) => l.nofollow !== undefined);
+      const quarantinedDomains = new Set(mine.links.filter((l) => l.quarantined).map((l) => l.sourceDomainKey));
       const out = {
         project: p.project.name,
-        client: { referringDomains: mine.domains.length, links: clean.length, dofollowShare: withRel.length ? +(withRel.filter((l) => !l.nofollow).length / withRel.length).toFixed(3) : null },
+        client: { referringDomains: mine.domains.filter((d) => !quarantinedDomains.has(d.domainKey)).length, links: clean.length, dofollowShare: withRel.length ? +(withRel.filter((l) => !l.nofollow).length / withRel.length).toFixed(3) : null },
+        spam: includeSpam ? { included: true } : spamSummary(reasons),
         competitors,
         ...(competitors.length ? {} : { note: NO_DATA }),
       };
       if (competitor) {
         const { domains } = await market(`domains?client=${encodeURIComponent(id)}&competitor=${encodeURIComponent(competitor)}&limit=${limit}`);
-        out.referringDomains = domains.map((d) => {
+        out.referringDomains = domains.filter(keep).map((d) => {
           const c = d.competitors[0] ?? {};
           return { domain: d.domain, dr: d.dr, firstSeen: d.firstSeen, links: c.links ?? 0, dofollow: c.dofollow ?? 0, anchors: c.anchors ?? [], targets: c.targets ?? [] };
         });
@@ -96,21 +134,24 @@ export function registerCompetitorBacklinkTools(server, h) {
       title: "Link gap vs competitors",
       description:
         "Read-only. Sites that link to at least `min` (default 2) of a client's competitors and NOT to the client — the outreach and paid-PR shortlist. Most competitors first, then DR. Each with which competitors it links to, how many links, the anchors used and the pages it links to. The client's referring domains are its reconciled backlinks (spam-quarantined ones count as linking, so they are not suggested). To act on one: create_link_plan_item with the site as the vendor.",
-      inputSchema: { project: z.string(), min: z.number().int().min(1).max(10).optional(), limit: z.number().int().min(1).max(1000).optional() },
+      inputSchema: { project: z.string(), min: z.number().int().min(1).max(10).optional(), limit: z.number().int().min(1).max(1000).optional(), includeSpam: INCLUDE_SPAM },
     },
-    async ({ project, min = 2, limit = 100 }) => {
+    async ({ project, min = 2, limit = 100, includeSpam = false }) => {
       const p = await h.resolveExp(project);
       const id = p.project.id;
       const [{ domains }, { competitors }, mine] = await Promise.all([market(`domains?client=${encodeURIComponent(id)}&limit=20000`), market(`summary?client=${encodeURIComponent(id)}`), h.quarantinedLinks(p)]);
       if (!competitors.length) return json({ project: p.project.name, gap: [], note: NO_DATA });
       const ours = new Set(mine.domains.flatMap((d) => [d.domainKey, d.regDomain].filter(Boolean)));
-      const gap = domains.filter((d) => d.competitors.length >= min && !ours.has(d.domain) && !ours.has(d.domain.replace(/^www\./, "")));
+      const reasons = await spamReasons(p, mine, domains);
+      const all = domains.filter((d) => d.competitors.length >= min && !ours.has(d.domain) && !ours.has(d.domain.replace(/^www\./, "")));
+      const gap = includeSpam ? all : all.filter((d) => !reasons.has(d.domain));
       return json({
         project: p.project.name,
         competitorsImported: competitors.map((c) => c.competitor),
         min,
         total: gap.length,
-        gap: gap.slice(0, limit).map((d) => ({ domain: d.domain, dr: d.dr, firstSeen: d.firstSeen, linksTo: d.competitors })),
+        spam: includeSpam ? { included: true } : spamSummary(new Map([...reasons].filter(([d]) => all.some((x) => x.domain === d)))),
+        gap: gap.slice(0, limit).map((d) => ({ domain: d.domain, dr: d.dr, ...(d.rank != null ? { dataforseoRank: d.rank } : {}), firstSeen: d.firstSeen, linksTo: d.competitors, ...(reasons.has(d.domain) ? { spam: SPAM_REASON_LABEL[reasons.get(d.domain)] } : {}) })),
         ...(min > competitors.length ? { note: `Only ${competitors.length} competitor(s) imported: lower min or import more.` } : {}),
       });
     },
@@ -122,12 +163,13 @@ export function registerCompetitorBacklinkTools(server, h) {
       title: "Anchor mix: client vs competitors",
       description:
         "Read-only. The client's anchor mix (share of links that are branded / naked URL / exact / partial / generic / empty / other) against each competitor's, classified the same way as anchor_report: exact and partial use the CLIENT's keywords (so they mean 'an anchor for a search the client wants'); 'branded' is each site's own name. Competitors with only a referring-domains export have no anchors. Plus each competitor's top anchors.",
-      inputSchema: { project: z.string(), top: z.number().int().min(1).max(50).optional() },
+      inputSchema: { project: z.string(), top: z.number().int().min(1).max(50).optional(), includeSpam: INCLUDE_SPAM },
     },
-    async ({ project, top = 10 }) => {
+    async ({ project, top = 10, includeSpam = false }) => {
       const p = await h.resolveExp(project);
       const id = p.project.id;
-      const [{ competitors }, mine, cls] = await Promise.all([market(`summary?client=${encodeURIComponent(id)}`), h.quarantinedLinks(p), h.anchorClassifier(p)]);
+      const [{ competitors }, mine, cls, { domains: all }] = await Promise.all([market(`summary?client=${encodeURIComponent(id)}`), h.quarantinedLinks(p), h.anchorClassifier(p), market(`domains?client=${encodeURIComponent(id)}&limit=20000`)]);
+      const reasons = includeSpam ? new Map() : await spamReasons(p, mine, all);
       const { A, classify } = cls;
       const pctOf = (counts, total) => Object.fromEntries(A.ANCHOR_TYPES.map(({ type }) => [type, total ? +((counts[type] / total) * 100).toFixed(1) : 0]));
       const zero = () => Object.fromEntries(A.ANCHOR_TYPES.map(({ type }) => [type, 0]));
@@ -140,7 +182,7 @@ export function registerCompetitorBacklinkTools(server, h) {
           rows.push({ competitor: c.competitor, links: 0, note: "Only a referring-domains export: no anchors." });
           continue;
         }
-        const { links } = await market(`links?client=${encodeURIComponent(id)}&competitor=${encodeURIComponent(c.competitor)}`);
+        const links = (await market(`links?client=${encodeURIComponent(id)}&competitor=${encodeURIComponent(c.competitor)}`)).links.filter((l) => !reasons.has(l.sourceDomain));
         const theirs = A.makeAnchorClassifier({ isBranded: brandOf(c.competitor), keywords: [] });
         const counts = zero();
         const byAnchor = new Map();

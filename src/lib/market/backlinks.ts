@@ -27,6 +27,7 @@ const rowOut = (r: ParsedBacklinkRow) => ({
   domainRating: r.domainRating,
   domainTraffic: r.domainTraffic,
   linkCount: r.linkCount,
+  isSpam: r.isSpam,
 });
 
 async function post<T>(q: string, body?: unknown): Promise<T> {
@@ -70,6 +71,8 @@ export interface CompetitorDomain {
   dr: number | null;
   /** DataForSEO's own 0–1000 rank, when the links came from a DataForSEO pull. */
   rank?: number | null;
+  /** 0–100 from the export / API (Ahrefs "Is spam" = 100, DataForSEO's spam score). */
+  spam?: number | null;
   firstSeen: string | null;
   competitors: { domain: string; links: number; dofollow: number; anchors: { anchor: string; links: number }[]; targets: string[] }[];
 }

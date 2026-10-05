@@ -216,7 +216,8 @@ async function main() {
   assert.equal(rival.referringDomains, 3);
   assert.equal(rival.links, 4);
   assert.equal(rival.dofollowShare, 0.75);
-  assert.equal(cb.competitors.find((c) => c.competitor === "other.invalid").links, 0, "a referring-domains export has no links");
+  assert.equal(cb.competitors.find((c) => c.competitor === "other.invalid").links, 4, "a referring-domains export reports its link counts (3 + 1)");
+  assert.equal(cb.competitors.find((c) => c.competitor === "other.invalid").dofollowShare, null, "but not whether they are dofollow");
   assert.equal(cb.referringDomains[0].domain, "news.invalid", "most-linked / strongest first");
   assert.equal(cb.client.referringDomains, 0, "the client's own backlinks are untouched");
   const gap = await call("link_gap", { project: P.id });
@@ -233,6 +234,23 @@ async function main() {
   // A newer import of the same competitor + tool + report replaces the older one as current.
   await (await upload("rival.invalid", "backlinks", [link("only.invalid", "rival")])).commit();
   assert.equal((await call("competitor_backlinks", { project: P.id })).competitors.find((c) => c.competitor === "rival.invalid").referringDomains, 1);
+  // Spam: a template network linking to both competitors is hidden from the gap unless asked for.
+  const tpl = (site) => `Before finding SEOExpress.org, running ${site} felt like shooting arrows in the dark without guidance`;
+  const spamRows = (site) => ["net-a.store", "net-b.shop", "net-c.site"].map((src) => ({ sourceUrl: `https://${src}/p`, sourceDomain: src, targetUrl: `https://${site}/`, anchor: tpl(site), nofollow: true }));
+  await (await upload("rival.invalid", "backlinks", [...[link("news.invalid", "Rival Detailing", false, 70), link("news.invalid", "ceramic coating naples", false, 70), link("blog.invalid", "click here", true, 20), link("dir.invalid", "https://rival.invalid", false, 10)], ...spamRows("rival.invalid")])).commit();
+  await (await upload("other.invalid", "backlinks", [{ sourceUrl: "https://news.invalid/o", sourceDomain: "news.invalid", targetUrl: "https://other.invalid/", anchor: "Other Co", nofollow: false }, ...spamRows("other.invalid")])).commit();
+  const clean = await call("link_gap", { project: P.id });
+  assert.deepEqual(clean.gap.map((g) => g.domain), ["news.invalid"], "the network is hidden");
+  assert.equal(clean.spam.hidden, 3);
+  assert.equal(clean.spam.byReason["same template anchor on many sites"], 3);
+  const withSpam = await call("link_gap", { project: P.id, includeSpam: true });
+  assert.equal(withSpam.gap.length, 4);
+  assert.ok(withSpam.gap.filter((g) => g.spam).length === 3, "shown with the reason when asked");
+  const cbs = await call("competitor_backlinks", { project: P.id });
+  assert.equal(cbs.competitors.find((c) => c.competitor === "rival.invalid").referringDomains, 3, "rival's numbers without its 3 spam domains");
+  assert.equal(cbs.competitors.find((c) => c.competitor === "rival.invalid").spamDomainsHidden, 3);
+  log("  ok: competitor spam — a template network is hidden from link_gap and the competitors' numbers, shown with its reason on request");
+
   // Phase 3: the pull tool estimates without spending; this server has no API keys, so a real pull is refused.
   const est = await call("pull_competitor_backlinks", { project: P.id, competitor: "rival.invalid", source: "dataforseo", limit: 1000 });
   assert.equal(est.dryRun, true);
