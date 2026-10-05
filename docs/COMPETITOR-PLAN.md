@@ -160,6 +160,19 @@ DataForSEO Backlinks first (same account, same spend guard), then Ahrefs and Sem
 plans include API access**. Scheduled monthly per chosen competitor; each domain pulled once even when it
 competes on many keywords. Files stay supported for everything.
 
+## "What it takes" (Phase 5 stage D, the off-site numbers) — BUILT 2026-10-06
+
+`src/lib/market/whatItTakes.ts`, in Rank Tracker → a keyword's Competitors panel → "Work it out", and the MCP's
+`what_it_takes`. For one keyword: the client's target page against the chosen competitors ranking ABOVE it in
+the latest check (up to 3, with link data; spam left out): linking sites to the ranking page and the whole
+site, strong ones (DR 40+), dofollow, new a month, anchors by referring domain. Then: need = their median
+page linking sites − the client's; pace = their median, 2–8 a month; the anchor plan within the Link Plan's
+exact-match rule (≤20% from 5 linking sites, else one a month) and partial ≤35%; keyword anchors that worked
+for them; sites first (linking to their ranking pages, not to the client); a month-by-month plan that "Add to
+Link Plan" turns into planned items (reason in the notes, stable keys: adding twice adds nothing).
+Indicative: links are one input. Shared pieces: `competitorAnchors.ts` (their brand = branded, keyword types by
+the client's keywords), `useCompetitorSpam.ts`.
+
 ## Phase 4 — what the top pages have (with LinkMap)
 
 For each money keyword, LinkMap reads the top 3–4 competitor pages (only those pages, not whole sites)

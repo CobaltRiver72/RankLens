@@ -17,6 +17,7 @@ import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ResultLink } from "@/components/ResultLink";
+import { WhatItTakesPanel } from "@/views/rank/WhatItTakes";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -89,7 +90,7 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check }
   const chosen = keyword.competitors ?? [];
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent width="max-w-xl">
+      <SheetContent width="max-w-3xl">
         <div className="border-b px-6 py-4 pr-12">
           <h3 className="truncate text-base font-semibold">{keyword.query}</h3>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
@@ -159,6 +160,10 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check }
               </Button>
             </div>
             {error && <p className="mt-1 text-xs text-rose-600">{error}</p>}
+          </Section>
+
+          <Section title="What it takes">
+            <WhatItTakesPanel project={project} keyword={keyword} check={check} />
           </Section>
 
           <Section title="This keyword's checks">

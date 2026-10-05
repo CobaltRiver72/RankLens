@@ -43,15 +43,23 @@ export interface NewPlanInput {
   vendorDomain?: string;
   price?: number;
   status?: LinkPlanStatus;
+  /** Why it is planned (e.g. "What it takes"), kept on the item. */
+  notes?: string;
+  /** A stable key: the same planned link added twice is added once. */
+  dedupeKey?: string;
 }
 
 export async function addLinkPlanItem(input: NewPlanInput): Promise<string> {
   const now = Date.now();
+  if (input.dedupeKey) {
+    const id = linkPlanItemId(input.projectId, input.dedupeKey, uid);
+    if (await db.linkPlanItem.get(id)) return id; // already planned: never overwritten
+  }
   const vendor = input.vendorDomain
     ? await db.linkVendor.where("domain").equals(input.vendorDomain.trim().toLowerCase()).first().catch(() => undefined)
     : undefined;
   const item: LinkPlanItem = {
-    id: linkPlanItemId(input.projectId, undefined, uid),
+    id: linkPlanItemId(input.projectId, input.dedupeKey, uid),
     projectId: input.projectId,
     month: input.month,
     targetPage: input.targetPage.trim(),
@@ -62,6 +70,7 @@ export async function addLinkPlanItem(input: NewPlanInput): Promise<string> {
     price: input.price ?? vendor?.minPrice ?? vendor?.avgPrice,
     currency: "USD",
     status: input.status ?? "planned",
+    ...(input.notes ? { notes: input.notes } : {}),
     createdBy: "operator",
     updatedBy: "operator",
     createdAt: now,
