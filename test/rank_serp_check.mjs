@@ -39,7 +39,7 @@ assert.equal(+estimateCost({ kind: "serp-check", provider: { name: "dataforseo" 
   const kept = compactSerpItems(raw, "client.example");
   assert.equal(kept.filter((it) => it.type === "organic").length, 30, "every organic result stays, so 'Not in top N' is still right");
   assert.equal(kept.find((it) => it.rankGroup === 5 && it.type === "organic").description.length, 150, "page one kept in full");
-  assert.deepEqual(kept.find((it) => it.rankGroup === 12), { type: "organic", rankGroup: 12, domain: "site12.example" }, "deeper: rank + domain only");
+  assert.deepEqual(kept.find((it) => it.rankGroup === 12), { type: "organic", rankGroup: 12, domain: "site12.example", url: "https://site12.example/page" }, "deeper: rank + domain + the full address, no title or snippet");
   assert.equal(kept.find((it) => it.rankGroup === 23).url, "https://www.client.example/service/", "the client's own deep URL is kept");
   assert.ok(!kept.some((it) => it.type === "people_also_ask"), "deeper-page modules dropped");
   assert.ok(JSON.stringify(kept).length < JSON.stringify(raw).length * 0.6);

@@ -12,6 +12,7 @@ import type { SerpCheckRow } from "@/views/serp/columns";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import { ResultLink } from "@/components/ResultLink";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -82,8 +83,9 @@ export function SerpDetailSheet({
                               : `#${it.rankAbsolute ?? it.rankGroup ?? "—"} on page`}
                         </span>
                       </div>
-                      <div className="mt-1 truncate font-medium">{it.title || it.domain || it.url || "—"}</div>
-                      {it.domain && <div className="truncate text-xs text-muted-foreground">{it.domain}</div>}
+                      <div className="mt-1 font-medium [overflow-wrap:anywhere]">{it.title || it.domain || it.url || "—"}</div>
+                      {/* The full address of the page that ranks, clickable (opens in a new tab). */}
+                      {(it.url || it.domain) && <ResultLink url={it.url} domain={it.domain} className="mt-0.5" />}
                       {it.description && <div className="mt-0.5 truncate text-xs text-muted-foreground">{it.description}</div>}
                       {it.phone && <div className="text-xs text-muted-foreground">{it.phone}</div>}
                       {it.ratingValue != null && (

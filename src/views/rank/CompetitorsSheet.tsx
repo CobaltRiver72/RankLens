@@ -16,6 +16,7 @@ import { CADENCE_LABEL, type RankCadence } from "@/lib/rank/schedule";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { ResultLink } from "@/components/ResultLink";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -102,9 +103,12 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check }
                 {topDomains(check.items, 4).map((t) => (
                   <li key={t.domain} className={cn("flex min-w-0 items-baseline gap-2", t.domain === normalizeDomain(own) && "font-semibold text-emerald-700 dark:text-emerald-300")}>
                     <span className="w-7 shrink-0 tabular-nums text-muted-foreground">#{t.position}</span>
-                    <span className="min-w-0 truncate" title={t.url}>
-                      {t.domain}
-                      {t.title ? <span className="text-xs font-normal text-muted-foreground"> — {t.title}</span> : null}
+                    <span className="min-w-0 flex-1">
+                      <span className="block [overflow-wrap:anywhere]">
+                        {t.domain}
+                        {t.title ? <span className="text-xs font-normal text-muted-foreground"> — {t.title}</span> : null}
+                      </span>
+                      <ResultLink url={t.url} domain={t.domain} className="font-normal" />
                     </span>
                   </li>
                 ))}

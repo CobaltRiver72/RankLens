@@ -10,8 +10,7 @@
 // Keeping all 100 results in full would also make every stored check about ten
 // times bigger, and SERP checks live in the vault, which every browser syncs
 // whole. So page one is kept as it came (it is what the SERP view shows), and
-// deeper organic results are kept as rank + domain only (plus the URL when it
-// is the client's own page). Every organic result stays, so "Not in top 100"
+// deeper organic results are kept as rank + domain + URL (no title or snippet). Every organic result stays, so "Not in top 100"
 // and "#23" both still read straight from the stored items.
 //
 // Pure: the MCP server loads it directly.
@@ -49,13 +48,14 @@ const host = (raw: string | undefined) =>
     .replace(/[/?#].*$/, "");
 
 /**
- * Page one as it came; below it, organic results as rank + domain (the URL too
- * when it is `clientDomain`'s), and a local pack wherever it appears. Other
+ * Page one as it came; below it, organic results as rank + domain + URL, and a
+ * local pack wherever it appears. (`clientDomain` is kept for callers; every
+ * deeper URL is kept now, the client's included.) Other
  * modules from deeper pages (more "People also ask", videos, related searches)
  * are dropped: nothing reads them, and they are most of the extra size.
  */
-export function compactSerpItems(items: SerpResultItem[], clientDomain?: string): SerpResultItem[] {
-  const client = host(clientDomain);
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function compactSerpItems(items: SerpResultItem[], _clientDomain?: string): SerpResultItem[] {
   const out: SerpResultItem[] = [];
   let pastPageOne = false;
   for (const it of items) {
@@ -68,7 +68,9 @@ export function compactSerpItems(items: SerpResultItem[], clientDomain?: string)
     const d = it.domain || host(it.url);
     const row: SerpResultItem = { type: "organic", rankGroup: it.rankGroup };
     if (d) row.domain = d;
-    if (client && it.url && host(d) === client) row.url = it.url;
+    // The full address too, so every ranking page can be read and opened (2026-10-05): a URL is small next
+    // to the title and description left out, and scheduled history lives in the server's market store.
+    if (it.url) row.url = it.url;
     out.push(row);
   }
   return out;
