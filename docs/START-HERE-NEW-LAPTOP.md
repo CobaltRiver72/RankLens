@@ -261,3 +261,15 @@ SEMRUSH_API_KEY in Hostinger before it can be used.
 - Imports → Backlinks: export files or an API fetch, for the client or a competitor. The client's API-fetched links
   are imported like an export; DataForSEO is a backlink tool of its own (cyan "D" chip, `inDataforseo`).
 - 83 of 83 suites pass; Imports checked at 800 px and 375 px.
+
+### 2026-10-05 (evening): DataForSEO fixes, junk links on the client, monthly competitor pulls, "What it takes"
+- DataForSEO "one per domain" now asks for one real link per domain (with anchors); site-checker spam domains are
+  caught; a source's DataForSEO rank shows as "rank N" ("—" for 0).
+- Client junk links (`src/lib/backlinks/injected.ts`): referring domains whose links mostly go to pages the site
+  doesn't have (SFSC: ~8,500 of 9,417 links from 139 domains). Compare shows the count and "Mark all as spam".
+- Monthly competitor pulls (off until switched on per client; `set_competitor_pulls` in the MCP), inside the spend
+  limits; a newer links import retires an older refdomains one.
+- "What it takes" (`src/lib/market/whatItTakes.ts`; Rank Tracker → keyword → Competitors → "Work it out"; MCP
+  `what_it_takes`): the target page vs the competitors ranking above it, the gap, pace, anchor plan within the Link
+  Plan rule, sites first, and "Add N to Link Plan" (adding twice adds nothing). See docs/COMPETITOR-PLAN.md.
+- 86 of 86 suites pass.
