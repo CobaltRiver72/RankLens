@@ -31,7 +31,7 @@ const RULES: [ServiceCategory, RegExp][] = [
   ["Tattoo", /\btattoo|\bpiercing|\btattoo removal/],
   ["Aesthetics", /\bbotox|\bfillers?\b|\bfacial|\bmed ?spa|\baesthetic|\blaser hair|\bmicroneedl|\bdermal|\blip flip|\bskin ?care|\bwrinkle/],
   ["Window Tint", /\btint|\bwindow film|\bsolar film|\bheat rejection|\bxpel prime|\bllumar|\b3m (crystalline|color stable|ceramic ir)|\bceramic (window )?film|\bwindow (shade|shading)|\bprivacy film|\bfrosted film/],
-  ["PPF / Clear Bra", /\bppf\b|\bpaint protection film|\bclear ?bra|\bxpel\b|\bstek\b|\bsuntek\b|\bself.?healing film|\bclear film|\bpaint protection\b|\brock chip (film|protection)/],
+  ["PPF / Clear Bra", /\bppf\b|\bpaint protection film|\bclear ?bra|\bxpel\b|\bstek\b|\bsuntek\b|\bself.?healing film|\bclear film|\bpaint protection\b|\brock chip (film|protection)|\bwindshield (protection|shield)/],
   ["Auto Glass", /\bwindshield|\bauto glass|\bcar glass|\bglass (repair|replacement)|\bwindscreen|\bwindow (repair|replacement)|\bchip repair|\bcrack repair/],
   ["Car Audio & Electronics", /\bcar audio|\bstereo|\bspeakers?\b|\bsubwoofer|\bamplifier|\bremote start|\bdash ?cam|\bcarplay|\bbackup camera|\bradar detector|\bcar alarm|\bhead unit/],
   ["Dent Repair", /\bdent\b|\bdents\b|\bpaintless|\bpdr\b|\bhail (damage|repair)/],

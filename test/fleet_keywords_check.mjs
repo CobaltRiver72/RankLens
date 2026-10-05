@@ -37,7 +37,7 @@ const log = (...a) => console.log(...a);
   assert.deepEqual(t.byClicks.map((r) => r.keyword), ["b", "c"]);
   assert.deepEqual(t.byImpressions.map((r) => r.keyword), ["a", "b"]);
   assert.equal(t.byClicks[0].ctrPct, 50);
-  for (const [q, cat] of [["ceramic tint near me", "Window Tint"], ["xpel prime xr plus", "Window Tint"], ["xpel ppf cost", "PPF / Clear Bra"], ["clear bra naples", "PPF / Clear Bra"], ["ceramic coating near me", "Ceramic Coating"], ["boat detailing near me", "Boat & RV"], ["windshield tint", "Window Tint"], ["windshield replacement", "Auto Glass"], ["mobile detailing", "Detailing"], ["paint correction cost", "Paint Correction"], ["vinyl wrap near me", "Vinyl Wrap"], ["florida tint laws", "Window Tint"], ["graphene coating", "Ceramic Coating"], ["paintless dent repair", "Dent Repair"], ["what time is it", "Other"]])
+  for (const [q, cat] of [["ceramic tint near me", "Window Tint"], ["xpel prime xr plus", "Window Tint"], ["xpel ppf cost", "PPF / Clear Bra"], ["clear bra naples", "PPF / Clear Bra"], ["ceramic coating near me", "Ceramic Coating"], ["boat detailing near me", "Boat & RV"], ["windshield tint", "Window Tint"], ["windshield replacement", "Auto Glass"], ["windshield protection film near me", "PPF / Clear Bra"], ["mobile detailing", "Detailing"], ["paint correction cost", "Paint Correction"], ["vinyl wrap near me", "Vinyl Wrap"], ["florida tint laws", "Window Tint"], ["graphene coating", "Ceramic Coating"], ["paintless dent repair", "Dent Repair"], ["what time is it", "Other"]])
     assert.equal(serviceCategory(q), cat, q);
   log("  ok: per-client top by clicks / by impressions; service categories (tint before coating, boat before detailing, windshield tint vs glass)");
 }
