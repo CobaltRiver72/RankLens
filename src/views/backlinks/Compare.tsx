@@ -24,6 +24,8 @@ import { SPAM_REASON_LABEL, buildSpamContext, competitorSpamReason, type Competi
 import { clearDomainFlag, domainFlagMap, setDomainFlag } from "@/lib/backlinks/quarantine";
 import { verdictMap } from "@/lib/backlinks/verdict";
 import type { CompetitorLink } from "@/lib/market/backlinks";
+import { injectedDomains, type InjectedDomain } from "@/lib/backlinks/injected";
+import { liveStatus } from "@/lib/gsc/live";
 import { projectDomain } from "@/lib/projectDomain";
 import { useDomainEntities } from "@/lib/useBacklinks";
 import { Button } from "@/components/ui/button";
@@ -189,6 +191,26 @@ export function Compare({ projectId }: { projectId: string }) {
   const [hideSpam, setHideSpam] = React.useState(true);
   const flags = useLiveQuery(() => domainFlagMap(), []);
   const domainVerdicts = useLiveQuery(() => verdictMap(projectId, "domain"), [projectId]);
+  // Links to pages this client's site doesn't have (lib/backlinks/injected.ts): every page Search Console has
+  // ever shown, plus its service pages and crawled site pages, is a page it has.
+  const servicePages = useLiveQuery(() => db.servicePage.where("projectId").equals(projectId).toArray(), [projectId]);
+  const sitePages = useLiveQuery(() => db.sitePage.where("projectId").equals(projectId).toArray(), [projectId]);
+  const [gscPages, setGscPages] = React.useState<string[] | null>(null);
+  const [marking, setMarking] = React.useState(false);
+  const [showInjected, setShowInjected] = React.useState(false);
+  React.useEffect(() => {
+    let live = true;
+    void (async () => {
+      const c = (await liveStatus(true)).byProject.get(projectId);
+      if (!c?.stored?.firstDay || !c.stored.lastDay) return live && setGscPages([]);
+      const res = await fetch(`/api/gsc/pages?${new URLSearchParams({ client: projectId, start: c.stored.firstDay, end: c.stored.lastDay, limit: "500000" })}`, { cache: "no-store" });
+      const rows = res.ok ? (((await res.json()) as { rows?: { page: string }[] }).rows ?? []) : [];
+      if (live) setGscPages(rows.map((r) => r.page));
+    })().catch(() => live && setGscPages([]));
+    return () => {
+      live = false;
+    };
+  }, [projectId]);
 
   React.useEffect(() => {
     let live = true;
@@ -260,9 +282,25 @@ export function Compare({ projectId }: { projectId: string }) {
 
   const own = project ? projectDomain(project) : undefined;
   const ours = React.useMemo(() => new Set(ourDomains.map((d) => d.domainKey)), [ourDomains]);
+  // Only once Search Console's pages are read: without them every page would look made-up.
+  const injected: InjectedDomain[] = React.useMemo(() => {
+    if (!ourLinks || gscPages === null || !servicePages || !sitePages || gscPages.length === 0) return [];
+    const known = [...gscPages, ...servicePages.map((p) => p.url ?? ""), ...sitePages.map((p) => p.url), ...sitePages.map((p) => p.urlKey)];
+    return injectedDomains(ourLinks.filter((l) => !l.quarantined), known, { clientDomain: own });
+  }, [ourLinks, gscPages, servicePages, sitePages, own]);
+  const injectedSet = React.useMemo(() => new Set(injected.map((d) => d.domain)), [injected]);
+  const injectedLinks = injected.reduce((n, d) => n + d.links, 0);
+  async function markInjected() {
+    setMarking(true);
+    try {
+      for (const d of injected) await setDomainFlag(d.domain, "spam", "links to pages the client's site doesn't have (Compare)");
+    } finally {
+      setMarking(false);
+    }
+  }
   const ourRow: SiteRow | null = React.useMemo(() => {
     if (!ourLinks) return null;
-    const clean = ourLinks.filter((l) => !l.quarantined);
+    const clean = ourLinks.filter((l) => !l.quarantined && !(hideSpam && injectedSet.has(l.sourceDomainKey)));
     const spamDomains = new Set(ourLinks.filter((l) => l.quarantined).map((l) => l.sourceDomainKey));
     const withRel = clean.filter((l) => l.nofollow !== undefined);
     const mix = emptyMix();
@@ -271,13 +309,13 @@ export function Compare({ projectId }: { projectId: string }) {
       site: own ?? "this client",
       you: true,
       // Without the quarantined (spam) domains, like the links: the same footing as the competitors' rows.
-      referringDomains: ourDomains.filter((d) => !spamDomains.has(d.domainKey)).length,
+      referringDomains: ourDomains.filter((d) => !spamDomains.has(d.domainKey) && !(hideSpam && injectedSet.has(d.domainKey))).length,
       links: clean.length,
       dofollowShare: withRel.length ? withRel.filter((l) => !l.nofollow).length / withRel.length : null,
       mix: clean.length ? mix : null,
       source: "this client's imports",
     };
-  }, [ourLinks, ourDomains, ourClassify, own]);
+  }, [ourLinks, ourDomains, ourClassify, own, hideSpam, injectedSet]);
 
   const rows: SiteRow[] = [
     ...(ourRow ? [ourRow] : []),
@@ -376,6 +414,47 @@ export function Compare({ projectId }: { projectId: string }) {
           </div>
         )}
         <p className="text-[11px] text-muted-foreground">Anchors are sorted by the Anchors tab's rules with this client's keywords; "branded" is each site's own name. A referring-domains export has no anchors, so its mix is empty.</p>
+        {injected.length > 0 && (
+          <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100">
+            <p>
+              <strong>{fmtInt(injected.length)} site{injected.length === 1 ? "" : "s"} send {fmtInt(injectedLinks)} links to pages this site doesn't have</strong> (made-up addresses like{" "}
+              <span className="break-all font-mono">{injected[0].examples[0]}</span>, often with random anchors). Search Console has never shown those pages: it's spam pointed at the site (negative SEO, or what an old hack left). {hideSpam ? "They are left out of your row above." : "Tick Hide spam to leave them out of your row."}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" onClick={() => void markInjected()} disabled={marking}>
+                {marking && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Mark all {fmtInt(injected.length)} as spam
+              </Button>
+              <button type="button" className="underline-offset-4 hover:underline" onClick={() => setShowInjected((v) => !v)}>
+                {showInjected ? "Hide the list" : "Show them"}
+              </button>
+              <span className="text-amber-800/80 dark:text-amber-200/70">Marking uses the Spam tab's mark: every screen leaves them out, for every client. Undo any one in the Spam tab.</span>
+            </div>
+            {showInjected && (
+              <div className="max-h-64 overflow-auto rounded border border-amber-200 bg-background text-foreground dark:border-amber-900">
+                <table className="w-full min-w-[30rem] text-[11px]">
+                  <thead className="sticky top-0 bg-muted text-muted-foreground">
+                    <tr>
+                      <th className="px-2 py-1 text-left font-medium">Site</th>
+                      <th className="px-2 py-1 text-right font-medium">Links</th>
+                      <th className="px-2 py-1 text-right font-medium">Made-up pages</th>
+                      <th className="px-2 py-1 text-left font-medium">For example</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {injected.map((d) => (
+                      <tr key={d.domain} className="border-t align-top">
+                        <td className="px-2 py-1 font-medium">{d.domain}</td>
+                        <td className="px-2 py-1 text-right tabular-nums">{fmtInt(d.links)}</td>
+                        <td className="px-2 py-1 text-right tabular-nums">{fmtInt(d.missingPages)}</td>
+                        <td className="max-w-[16rem] break-all px-2 py-1 font-mono text-muted-foreground">{d.examples[0]}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
         <div className="border-t pt-3">
           <PullPanel projectId={projectId} competitors={project?.competitorDomains ?? []} onPulled={() => setReload((n) => n + 1)} />
         </div>
