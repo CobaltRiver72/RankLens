@@ -34,6 +34,7 @@ import { registerWorkPlanDraftTools } from "./tools/workPlanDraft.mjs";
 import { registerClientReportTools } from "./tools/clientReport.mjs";
 import { registerCompetitorTools } from "./tools/competitors.mjs";
 import { registerCompetitorBacklinkTools } from "./tools/competitorBacklinks.mjs";
+import { registerFleetKeywordTools } from "./tools/fleetKeywords.mjs";
 
 const DATA_DIR = process.argv[2] || process.env.RANKLENS_DATA_DIR;
 if (!DATA_DIR && !vaultConfigured()) {
@@ -1012,6 +1013,7 @@ registerWorkPlanDraftTools(server);
 registerClientReportTools(server);
 registerCompetitorTools(server);
 registerCompetitorBacklinkTools(server, { resolveExp: resolveProject, quarantinedLinks, anchorClassifier });
+registerFleetKeywordTools(server);
 registerSiteTools(server);
 registerActivityTools(server);
 registerPrTools(server);
