@@ -10,6 +10,8 @@
 
 import * as React from "react";
 import { Loader2 } from "lucide-react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { db } from "@/lib/db";
 import type { Project, TrackedKeyword } from "@/lib/db";
 import { competitorDomains, competitorLinks, competitorSummaries, pullEstimate, pullNow, pullSources, type CompetitorDomain, type PullSource } from "@/lib/market/backlinks";
 import type { MarketCheck } from "@/lib/market/client";
@@ -158,6 +160,65 @@ function SiteRow({ s, you, target }: { s: WitSite | { domain: string; pageDomain
   );
 }
 
+/**
+ * Choosing the page a keyword should win, right where it's needed: the plan is links TO that page.
+ * Offers the client's service pages first, then its crawled site pages; any URL on the site can be typed.
+ */
+function TargetPagePicker({ project, keyword, onSaved }: { project: Project; keyword: TrackedKeyword; onSaved: (url: string) => void }) {
+  const pages = useLiveQuery(async () => {
+    const [services, site] = await Promise.all([db.servicePage.where("projectId").equals(project.id).toArray(), db.sitePage.where("projectId").equals(project.id).toArray()]);
+    const out = new Map<string, string>();
+    for (const sp of services) if (sp.url) out.set(sp.url, sp.name);
+    for (const p of site) if (!out.has(p.url)) out.set(p.url, "");
+    return [...out];
+  }, [project.id]);
+  const [value, setValue] = React.useState("");
+  const [error, setError] = React.useState<string | null>(null);
+  const own = projectDomain(project);
+
+  async function save() {
+    setError(null);
+    let url = value.trim();
+    if (url.startsWith("/") && own) url = `https://${own}${url}`;
+    let host = "";
+    try {
+      host = new URL(url).hostname.replace(/^www\./, "");
+    } catch {
+      return setError("Enter the page's full address, or a path like /auto-detailing/.");
+    }
+    if (own && host !== own.replace(/^www\./, "")) return setError(`That page isn't on ${own}.`);
+    try {
+      await db.trackedKeyword.update(keyword.id, { pageUrl: url, updatedAt: Date.now() });
+      onSaved(url);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  const listId = `wit-pages-${keyword.id}`;
+  return (
+    <div className="space-y-1.5">
+      <p>
+        <strong>First, choose the page that should rank for "{keyword.query}".</strong> The links in this plan point at it.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <input list={listId} value={value} onChange={(e) => setValue(e.target.value)} placeholder="Pick a page or type its address" className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2" aria-label="Target page" />
+        <datalist id={listId}>
+          {(pages ?? []).map(([url, name]) => (
+            <option key={url} value={url}>
+              {name}
+            </option>
+          ))}
+        </datalist>
+        <Button size="sm" onClick={() => void save()} disabled={!value.trim()}>
+          Save target page
+        </Button>
+      </div>
+      {error && <p className="text-rose-600">{error}</p>}
+    </div>
+  );
+}
+
 const num = (n: number, has: boolean) => (has ? fmtInt(n) : "—");
 
 export function WhatItTakesPanel({ project, keyword, check }: { project: Project; keyword: TrackedKeyword; check: MarketCheck | null }) {
@@ -170,11 +231,15 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
   const [error, setError] = React.useState<string | null>(null);
   const [added, setAdded] = React.useState<number | null>(null);
   const [pending, setPending] = React.useState(false);
+  // A target page chosen here, before the keyword row comes back from the database.
+  const [chosenPage, setChosenPage] = React.useState<string | null>(null);
+  const targetPage = keyword.pageUrl ?? chosenPage;
 
   React.useEffect(() => {
     setResult(null);
     setAdded(null);
     setError(null);
+    setChosenPage(null);
   }, [keyword.id, check?.id]);
 
   // Step 1: read the competitors' link data (the spam rule needs it too).
@@ -219,7 +284,7 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
           whatItTakes({
             keyword: keyword.query,
             today: new Date().toISOString().slice(0, 10),
-            client: { domain: own, position: own ? positionOf(check.items, own) : null, page: keyword.pageUrl ?? (own ? rankingUrl(check, own) : null), hasLinkData: true, classify: ourClassify, links: clientLinks },
+            client: { domain: own, position: own ? positionOf(check.items, own) : null, page: targetPage ?? (own ? rankingUrl(check, own) : null), hasLinkData: true, classify: ourClassify, links: clientLinks },
             competitors,
           }),
         );
@@ -229,18 +294,23 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
         setBusy(false);
       }
     })();
-  }, [pending, domains, ourLinks, ready, check, spamOf, keyword, project, ourClassify]);
+  }, [pending, domains, ourLinks, ready, check, spamOf, keyword, project, ourClassify, targetPage]);
 
   async function addToPlan() {
     if (!result) return;
-    const target = keyword.pageUrl ?? result.client.page;
-    if (!target) return setError("Set this keyword's target page first (Rank Tracker → Target page).");
-    let n = 0;
-    for (const [i, p] of result.plan.entries()) {
-      await addLinkPlanItem({ projectId: project.id, month: p.month, targetPage: target, anchorType: p.anchorType, ...(p.vendorDomain ? { vendorDomain: p.vendorDomain } : {}), notes: `What it takes — ${p.why}`, dedupeKey: `wit|${keyword.id}|${i}` });
-      n++;
+    const target = targetPage;
+    if (!target) return setError("Choose the target page first.");
+    setError(null);
+    try {
+      let n = 0;
+      for (const [i, p] of result.plan.entries()) {
+        await addLinkPlanItem({ projectId: project.id, month: p.month, targetPage: target, anchorType: p.anchorType, ...(p.vendorDomain ? { vendorDomain: p.vendorDomain } : {}), notes: `What it takes — ${p.why}`, dedupeKey: `wit|${keyword.id}|${i}` });
+        n++;
+      }
+      setAdded(n);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
     }
-    setAdded(n);
   }
 
   if (!check) return <p className="text-xs text-muted-foreground">Needs a Google check of this keyword first.</p>;
@@ -309,12 +379,24 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
               ))}
             </p>
           )}
+          {!targetPage ? (
+            <TargetPagePicker
+              project={project}
+              keyword={keyword}
+              onSaved={(url) => {
+                setChosenPage(url);
+                void start();
+              }}
+            />
+          ) : (
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" onClick={() => void addToPlan()} disabled={added !== null}>
               {added !== null ? `Added ${added} to Link Plan` : `Add ${r.plan.length} to Link Plan`}
             </Button>
-            <span className="text-muted-foreground">Planned items, with the reason in their notes and the site to ask first. Adding again adds nothing.</span>
+            <span className="text-muted-foreground">Planned items for {targetPage}, with the reason in their notes and the site to ask first. Adding again adds nothing.</span>
           </div>
+          )}
+          {error && <p className="text-rose-600">{error}</p>}
         </div>
       )}
 
