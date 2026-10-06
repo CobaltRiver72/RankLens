@@ -7,6 +7,16 @@ price: `docs/DATAFORSEO-RESEARCH-2026-10-06.md`.
 
 Build sessions follow this file. Change it here, never only in code.
 
+> **PRIORITY CHANGE (user, 2026-10-06): finish the workable core THIS WEEK, most of it today.**
+> - **Build now:**
+>   - the RankLens ⇄ LinkMap connection working end to end, with Jev's verdicts flowing;
+>   - turning results into decisions (Work Plan / Link Plan items the user approves);
+>   - **L0** accuracy only.
+> - **DEFERRED until the user says go:** L1 GBP intelligence, L2 map grid, L3 area shops, D volumes, R extras, and
+>   the whole AI visibility phase.
+>
+> The plans below stay as written for later.
+
 ---
 
 ## 0. Principles (apply to every phase)
