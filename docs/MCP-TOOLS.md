@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 111 tools: 92 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 115 tools: 96 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -452,6 +452,35 @@ Price, fees, currency, paid date and the vendor's invoice/receipt reference on a
 | `invoiceRef` | string |  |  |
 | `invoicePath` | string |  | A local file: .pdf, .png, .jpg, .webp (10 MB max). |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_home_point`
+
+Suggest a client's shop pin: the exact point Google rankings are checked from, instead of the middle of the city. Without arguments it shows the pin (and whether the user confirmed it) and the client's own Google listing if a stored map check already holds it (free). Give `listing` (a cid from that list) or `lat` and `lng` to write a suggestion. If no stored map check holds the listing, `find: true` looks for it with ONE map check on the live queue (about $0.002; without confirm: true it only shows the cost). A pin written here is only a suggestion: checks keep using the city until the USER confirms it in RankLens (Client → Location). Never confirm it for them.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `listing` | string |  | The cid of the client's own listing, from the candidates this tool shows. |
+| `lat` | number |  |  |
+| `lng` | number |  |  |
+| `find` | boolean |  | Look for the listing with one paid map check (live queue). |
+| `confirm` | boolean |  | Must be true to write the suggestion or to spend on `find`. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_keyword_check_from`
+
+Set where a tracked keyword's Google checks are run from: `home` (the confirmed shop pin), `point` (lat and lng), `city` (another city's center: give `city`, e.g. "Estero, FL", looked up on OpenStreetMap, or lat and lng), or `default` (back to the rule: the shop for “near me” keywords and the client's own city, otherwise the city's location). It spends nothing, but the next check runs from the new place, so the change log notes a new starting point and reads no moves across it. dryRun first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keyword` | string | yes |  |
+| `from` | `home` \| `point` \| `city` \| `default` | yes |  |
+| `city` | string |  | For from: "city": a place name to look up, e.g. "Estero, FL". |
+| `lat` | number |  |  |
+| `lng` | number |  |  |
+| `label` | string |  | What the app shows: "Estero center". |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `set_project_domain`
@@ -1022,6 +1051,26 @@ Read-only. LinkMap's stored results for a client: with itemId (score_placement, 
 | `stage` | `draft` \| `live` |  |  |
 | `pageUrl` | string |  |  |
 | `keyword` | string |  |  |
+
+### `linkmap_decisions`
+
+Read-only. The client's pending LinkMap suggestions (from score_placement) and page changes (from score_page), newest first, each with a stable `id`, why, the evidence pages, and for a suggestion that maps to a kit/Link Plan field exactly what applying it would change (`wouldChange`). `state` is pending, added (a Work Plan item exists), applied or dismissed; by default only pending ones are listed. A result that is out of date (the record changed since it was scored) is listed but can't be applied or added: ask for a fresh score. Suggestions are estimates until 'Did it work?' has calibrated them. Nothing is changed: use apply_linkmap_decision once the user decides.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `include` | `pending` \| `all` |  | pending (default) or all, with what was added, applied or dismissed. |
+
+### `apply_linkmap_decision`
+
+Write (dryRun: true first, show the user, then run it only on their yes). One decision from linkmap_decisions: 'add' puts it in the client's Work Plan (one work item with the reason, evidence pages, page and keyword, marked from LinkMap; adding twice adds nothing); 'apply' (suggestions that map to a field) sets the planned link's anchor text / anchor type / target page and the same on its kit, after the kit's checks; any hard block, a link already ordered or later, or a kit already sent refuses it, and nothing is written; 'dismiss' hides it for good. An out-of-date result can't be added or applied. Suggestions are estimates.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `id` | string | yes | The decision id from linkmap_decisions. |
+| `action` | `add` \| `apply` \| `dismiss` | yes |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `what_it_takes`
 

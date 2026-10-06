@@ -331,3 +331,11 @@ a check from another place than asked is set aside; maps read 100 businesses; `D
 Reads under load no longer use the shared rate limits; a stale score is marked "out of date" (content hash) and an edit reverted shows the older score; result
 types are validated and the screens can't be crashed by a strange one; the guard covers keys, errors and versions; jobs belong to a token id; bad path escape is 400;
 `score_page` uses the canonical page key. See docs/COMPETITOR-PLAN.md.
+
+### 2026-10-06 (evening): Decisions, LinkMap results become work you approve
+LinkMap's suggestions and page changes each get **Apply** (anchor, anchor type, target page: on the planned link and its kit, after the kit's checks),
+**Add to Work Plan** and **Dismiss**, in the kit sheet, in Rank Tracker → keyword → Page changes and in a **From LinkMap** list on the Work Plan screen. Each
+asks for a click and shows what will change first. One work item per decision (stable key, so adding twice adds nothing), marked from LinkMap, carrying
+reason, evidence pages, page and keyword. A dismissal is remembered (new synced table `lmDecision`). An out-of-date score, a bought link or a sent kit
+can't be applied. MCP: `linkmap_decisions`, `apply_linkmap_decision` (dryRun first). Contract §8. Nothing spends. The AI visibility build is parked on
+branch `wip/ai-visibility-hold` (not pushed, not deployed) until the user says go.
