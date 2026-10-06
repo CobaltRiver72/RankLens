@@ -1,0 +1,382 @@
+// ---------------------------------------------------------------------------
+// The LinkMap job queue and its results (docs/LINKMAP-API-CONTRACT.md §4, §5, §7).
+//
+// RankLens cannot reach the user's Mac, so RankLens holds a queue and LinkMap pulls jobs from it. Server SQLite
+// (market.sqlite), never the vault.
+//
+//   lm_job     one row per job: queued → claimed → done | failed | cancelled
+//   lm_result  one row per result, written in the SAME transaction as the job's completion
+//
+// Rules:
+//   - claim leases up to `max` queued jobs (priority 1 first, then oldest) for 10 minutes and returns each with a `lease`
+//     string; heartbeat extends the lease 10 minutes. An expired lease returns the job to queued (the next claim does it).
+//   - A worker that lost its lease (expired and taken by another claim, cancelled, finished) gets 409 `lease_lost` on
+//     heartbeat, complete and fail. It proves its lease with the `lease` string it was given; one that doesn't send it is
+//     matched by the token's name (the contract's fallback).
+//   - fail with retryable puts the job back to queued with a backoff of 5 minutes × attempts, at most 3 attempts; otherwise
+//     failed. A lease that expires a third time fails the job.
+//   - enqueue dedupes on `dedupeKey` (the same content is never queued twice, whatever happened to the first), and a newer
+//     job for the same SUBJECT cancels an older QUEUED one, so the latest article wins. A job already running finishes.
+//   - Enqueuing never spends. Anything paid inside LinkMap is LinkMap's to price and cap; it reports its cost in the result.
+//
+// Pure of the network and the vault: it only needs the market store's database handle and a clock.
+// ---------------------------------------------------------------------------
+
+import crypto from "node:crypto";
+
+export const LEASE_MS = 10 * 60_000;
+export const MAX_ATTEMPTS = 3;
+export const BACKOFF_MS = 5 * 60_000;
+export const KINDS = ["score_placement", "score_page", "compare_options"];
+const MAX_PAYLOAD_BYTES = 256 * 1024;
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS lm_job (
+  id TEXT PRIMARY KEY,
+  client TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  subject_key TEXT NOT NULL,
+  dedupe_key TEXT UNIQUE,
+  status TEXT NOT NULL,
+  priority INTEGER NOT NULL DEFAULT 5,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  claimed_at INTEGER,
+  lease_until INTEGER,
+  lease TEXT,
+  finished_at INTEGER,
+  not_before INTEGER NOT NULL DEFAULT 0,
+  worker TEXT,
+  error TEXT,
+  result_id TEXT,
+  trigger TEXT
+);
+CREATE INDEX IF NOT EXISTS lm_job_queue ON lm_job (status, priority, created_at);
+CREATE INDEX IF NOT EXISTS lm_job_client ON lm_job (client, status, created_at);
+CREATE INDEX IF NOT EXISTS lm_job_subject ON lm_job (client, subject_key, status);
+CREATE TABLE IF NOT EXISTS lm_result (
+  id TEXT PRIMARY KEY,
+  job_id TEXT NOT NULL,
+  client TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  subject_key TEXT NOT NULL,
+  scored_at INTEGER NOT NULL,
+  linkmap_version TEXT,
+  payload TEXT NOT NULL,
+  cost_usd REAL
+);
+CREATE INDEX IF NOT EXISTS lm_result_subject ON lm_result (client, kind, subject_key, scored_at);
+`;
+
+const E = (status, code, message) => Object.assign(new Error(message), { status, code });
+
+/**
+ * A sortable unique id: 48 bits of time, 80 bits of randomness (Crockford base32, like a ULID). Monotonic: ids made in the
+ * same millisecond keep the order they were made in (the random part is counted up), so "oldest first" is exact.
+ */
+const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+let lastTime = -1;
+let lastRandom = 0n;
+export function ulid(t = Date.now()) {
+  if (t <= lastTime) {
+    t = lastTime;
+    lastRandom += 1n;
+  } else {
+    lastTime = t;
+    lastRandom = BigInt(`0x${crypto.randomBytes(10).toString("hex")}`) >> 1n; // headroom so counting up never overflows 80 bits
+  }
+  let time = "";
+  for (let n = t, i = 0; i < 10; i++, n = Math.floor(n / 32)) time = CROCKFORD[n % 32] + time;
+  let r = "";
+  for (let n = lastRandom, i = 0; i < 16; i++, n >>= 5n) r = CROCKFORD[Number(n & 31n)] + r;
+  return time + r;
+}
+
+/** What "the same subject" means: kind + client + the item and stage, or the page. */
+export function subjectKeyOf(kind, client, subject) {
+  const s = subject ?? {};
+  if (kind === "score_placement") return `${kind}|${client}|${s.itemId}|${s.stage ?? "draft"}`;
+  if (kind === "score_page") return `${kind}|${client}|${s.pageUrl}|${String(s.keyword ?? "").toLowerCase()}`;
+  if (kind === "compare_options") return `${kind}|${client}|${s.itemId}`;
+  throw E(400, "bad-request", `unknown job kind "${kind}"`);
+}
+
+/** The subject a kind needs, checked. Throws a plain 400. */
+export function checkSubject(kind, subject) {
+  const s = subject;
+  if (!s || typeof s !== "object") throw E(400, "bad-request", "subject is required");
+  const str = (v, n) => typeof v === "string" && v.length > 0 && v.length <= n;
+  if (kind === "score_placement") {
+    if (!str(s.itemId, 200)) throw E(400, "bad-request", "score_placement needs subject.itemId");
+    if (s.stage !== "draft" && s.stage !== "live") throw E(400, "bad-request", 'score_placement needs subject.stage "draft" or "live"');
+  } else if (kind === "score_page") {
+    if (!str(s.pageUrl, 2000)) throw E(400, "bad-request", "score_page needs subject.pageUrl");
+  } else if (kind === "compare_options") {
+    if (!str(s.itemId, 200)) throw E(400, "bad-request", "compare_options needs subject.itemId");
+    if (!Array.isArray(s.options) || s.options.length < 2 || s.options.length > 3) throw E(400, "bad-request", "compare_options needs 2–3 options");
+  } else throw E(400, "bad-request", `unknown job kind "${kind}"`);
+  return s;
+}
+
+/** The results' shape as far as RankLens relies on it (LinkMap owns the formula): checked, not interpreted. */
+export function checkPayload(kind, payload) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw E(400, "bad-request", "result must be an object");
+  if (payload.schemaVersion !== 1) throw E(400, "bad-request", "result.schemaVersion must be 1");
+  if (Buffer.byteLength(JSON.stringify(payload)) > MAX_PAYLOAD_BYTES) throw E(413, "too-large", "result is over 256 KB");
+  const num01 = (v, name) => {
+    if (v !== null && v !== undefined && !(typeof v === "number" && Number.isFinite(v))) throw E(400, "bad-request", `${name} must be a number or null`);
+  };
+  const strs = (v, name) => {
+    if (v !== undefined && !(Array.isArray(v) && v.every((x) => typeof x === "string"))) throw E(400, "bad-request", `${name} must be a list of text lines`);
+  };
+  if (kind === "score_placement") {
+    num01(payload.value, "value");
+    if (payload.verdict !== null && payload.verdict !== undefined && !["buy", "improve-first", "skip"].includes(payload.verdict)) throw E(400, "bad-request", "verdict must be buy, improve-first, skip or null");
+    strs(payload.reasons, "reasons");
+    if (payload.suggestions !== undefined && !(Array.isArray(payload.suggestions) && payload.suggestions.every((x) => x && typeof x.what === "string"))) throw E(400, "bad-request", "suggestions must be a list of { what, why }");
+  } else if (kind === "score_page") {
+    if (payload.changes !== undefined && !(Array.isArray(payload.changes) && payload.changes.every((x) => x && typeof x.what === "string"))) throw E(400, "bad-request", "changes must be a list of { type, what, why, evidence }");
+    if (payload.entityGaps !== undefined && !Array.isArray(payload.entityGaps)) throw E(400, "bad-request", "entityGaps must be a list");
+  } else if (kind === "compare_options") {
+    if (!Array.isArray(payload.options) || !Array.isArray(payload.ranking)) throw E(400, "bad-request", "compare_options result needs options and ranking");
+  }
+  return payload;
+}
+
+/**
+ * @param {{ db: import("node:sqlite").DatabaseSync, now?: () => number }} o
+ */
+export function createLmQueue({ db, now = Date.now }) {
+  db.exec(SCHEMA);
+  const prepared = new Map();
+  const prep = (sql) => {
+    let s = prepared.get(sql);
+    if (!s) prepared.set(sql, (s = db.prepare(sql)));
+    return s;
+  };
+  const tx = (fn) => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const out = fn();
+      db.exec("COMMIT");
+      return out;
+    } catch (e) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        /* already rolled back */
+      }
+      throw e;
+    }
+  };
+  const rowOut = (r) =>
+    r && {
+      id: r.id,
+      client: r.client,
+      kind: r.kind,
+      subject: JSON.parse(r.subject),
+      status: r.status,
+      priority: r.priority,
+      attempts: r.attempts,
+      createdAt: r.created_at,
+      claimedAt: r.claimed_at,
+      leaseUntil: r.lease_until,
+      finishedAt: r.finished_at,
+      notBefore: r.not_before || null,
+      worker: r.worker,
+      error: r.error,
+      resultId: r.result_id,
+      trigger: r.trigger,
+    };
+
+  /** Expired leases go back to queued (the third expiry fails the job). Runs inside claim and status reads. */
+  function sweep() {
+    const t = now();
+    for (const j of prep("SELECT id, attempts FROM lm_job WHERE status = 'claimed' AND lease_until < ?").all(t)) {
+      if (j.attempts >= MAX_ATTEMPTS) prep("UPDATE lm_job SET status = 'failed', finished_at = ?, error = ?, lease = NULL, lease_until = NULL WHERE id = ?").run(t, "The worker's lease expired three times without finishing.", j.id);
+      else prep("UPDATE lm_job SET status = 'queued', lease = NULL, lease_until = NULL, worker = NULL, claimed_at = NULL WHERE id = ?").run(j.id);
+    }
+  }
+
+  /** The job a worker acts on, proved by its lease (or, without one, by its name). Throws 404 / 409. */
+  function owned(id, { lease, worker }) {
+    const j = prep("SELECT * FROM lm_job WHERE id = ?").get(String(id));
+    if (!j) throw E(404, "not-found", "No such job.");
+    const mine = j.status === "claimed" && (lease ? j.lease === lease : j.worker === worker);
+    if (!mine) throw E(409, "lease_lost", "This job is no longer leased to you (expired and re-queued, cancelled, or already finished).");
+    return j;
+  }
+
+  return {
+    /**
+     * Queue a job. Returns { job, created: false } for a dedupe hit (the same content already has a job, whatever its state).
+     * A newer job for the same subject cancels an older QUEUED one.
+     */
+    enqueue({ client, kind, subject, dedupeKey = null, priority = 5, trigger = null }) {
+      if (!KINDS.includes(kind)) throw E(400, "bad-request", `unknown job kind "${kind}"`);
+      if (!client) throw E(400, "bad-request", "client is required");
+      checkSubject(kind, subject);
+      const key = subjectKeyOf(kind, client, subject);
+      return tx(() => {
+        if (dedupeKey) {
+          const hit = prep("SELECT * FROM lm_job WHERE dedupe_key = ?").get(String(dedupeKey));
+          if (hit) return { job: rowOut(hit), created: false, cancelled: 0 };
+        }
+        const t = now();
+        const cancelled = prep("UPDATE lm_job SET status = 'cancelled', finished_at = ?, error = ? WHERE client = ? AND subject_key = ? AND status = 'queued'").run(t, "Replaced by a newer job for the same subject.", client, key).changes;
+        const id = ulid(t);
+        prep("INSERT INTO lm_job (id, client, kind, subject, subject_key, dedupe_key, status, priority, created_at, trigger) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)").run(
+          id,
+          client,
+          kind,
+          JSON.stringify(subject),
+          key,
+          dedupeKey ? String(dedupeKey) : null,
+          Math.min(9, Math.max(1, Math.round(Number(priority) || 5))),
+          t,
+          trigger,
+        );
+        return { job: rowOut(prep("SELECT * FROM lm_job WHERE id = ?").get(id)), created: true, cancelled: Number(cancelled) };
+      });
+    },
+
+    /** Lease up to `max` (≤ 10) queued jobs for 10 minutes. */
+    claim({ kinds, clients, max = 1, worker }) {
+      const n = Math.min(10, Math.max(1, Math.round(Number(max) || 1)));
+      return tx(() => {
+        sweep();
+        const t = now();
+        const rows = prep("SELECT * FROM lm_job WHERE status = 'queued' AND not_before <= ? ORDER BY priority, created_at, id").all(t);
+        const picked = rows.filter((j) => (!kinds?.length || kinds.includes(j.kind)) && (!clients?.length || clients.includes(j.client))).slice(0, n);
+        const out = [];
+        for (const j of picked) {
+          const lease = crypto.randomBytes(12).toString("base64url");
+          prep("UPDATE lm_job SET status = 'claimed', claimed_at = ?, lease_until = ?, lease = ?, attempts = attempts + 1, worker = ?, error = NULL WHERE id = ?").run(t, t + LEASE_MS, lease, worker ?? null, j.id);
+          out.push({ id: j.id, client: j.client, kind: j.kind, subject: JSON.parse(j.subject), attempts: j.attempts + 1, leaseUntil: t + LEASE_MS, lease });
+        }
+        return out;
+      });
+    },
+
+    heartbeat(id, auth) {
+      return tx(() => {
+        const j = owned(id, auth);
+        const until = now() + LEASE_MS;
+        prep("UPDATE lm_job SET lease_until = ? WHERE id = ?").run(until, j.id);
+        return { leaseUntil: until };
+      });
+    },
+
+    /** Store the result and finish the job: one transaction. Completing twice with the same lease returns the same result. */
+    complete(id, auth, { result, costUsd = null, linkmapVersion = null, subjectKey = null }) {
+      return tx(() => {
+        const prior = prep("SELECT * FROM lm_job WHERE id = ?").get(String(id));
+        if (prior?.status === "done" && prior.result_id && auth.lease && prior.lease === auth.lease) return { resultId: prior.result_id, repeat: true };
+        const j = owned(id, auth);
+        checkPayload(j.kind, result);
+        const cost = costUsd == null ? null : Number(costUsd);
+        if (cost !== null && (!Number.isFinite(cost) || cost < 0)) throw E(400, "bad-request", "costUsd must be a number ≥ 0");
+        const t = now();
+        const rid = ulid(t);
+        prep("INSERT INTO lm_result (id, job_id, client, kind, subject_key, scored_at, linkmap_version, payload, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+          rid,
+          j.id,
+          j.client,
+          j.kind,
+          j.subject_key,
+          t,
+          linkmapVersion == null ? null : String(linkmapVersion).slice(0, 80),
+          JSON.stringify(result),
+          cost,
+        );
+        // The lease string stays on a finished job, so a repeated complete after a lost reply is recognised.
+        prep("UPDATE lm_job SET status = 'done', finished_at = ?, result_id = ?, error = NULL, lease_until = NULL WHERE id = ?").run(t, rid, j.id);
+        return { resultId: rid };
+      });
+    },
+
+    /** Fail a job. retryable and attempts left: back to queued with a backoff of 5 minutes × attempts. Otherwise failed. */
+    fail(id, auth, { error, retryable }) {
+      return tx(() => {
+        const j = owned(id, auth);
+        const msg = String(error ?? "failed").slice(0, 500);
+        const t = now();
+        if (retryable && j.attempts < MAX_ATTEMPTS) {
+          prep("UPDATE lm_job SET status = 'queued', lease = NULL, lease_until = NULL, worker = NULL, claimed_at = NULL, error = ?, not_before = ? WHERE id = ?").run(msg, t + BACKOFF_MS * j.attempts, j.id);
+          return { status: "queued", retryAt: t + BACKOFF_MS * j.attempts };
+        }
+        prep("UPDATE lm_job SET status = 'failed', finished_at = ?, error = ?, lease = NULL, lease_until = NULL WHERE id = ?").run(t, msg, j.id);
+        return { status: "failed" };
+      });
+    },
+
+    /** The user's controls: cancel a queued or running job; retry a failed or cancelled one. */
+    cancel(id, client) {
+      return tx(() => {
+        const j = prep("SELECT * FROM lm_job WHERE id = ? AND client = ?").get(String(id), String(client));
+        if (!j) throw E(404, "not-found", "No such job.");
+        if (!["queued", "claimed"].includes(j.status)) throw E(409, "bad-state", `A ${j.status} job can't be cancelled.`);
+        prep("UPDATE lm_job SET status = 'cancelled', finished_at = ?, lease = NULL, lease_until = NULL, error = ? WHERE id = ?").run(now(), "Cancelled by the user.", j.id);
+        return rowOut(prep("SELECT * FROM lm_job WHERE id = ?").get(j.id));
+      });
+    },
+    retry(id, client) {
+      return tx(() => {
+        const j = prep("SELECT * FROM lm_job WHERE id = ? AND client = ?").get(String(id), String(client));
+        if (!j) throw E(404, "not-found", "No such job.");
+        if (!["failed", "cancelled"].includes(j.status)) throw E(409, "bad-state", `A ${j.status} job can't be retried.`);
+        // A newer queued job for the same subject already supersedes it.
+        const newer = prep("SELECT 1 FROM lm_job WHERE client = ? AND subject_key = ? AND status IN ('queued','claimed') AND id <> ?").get(j.client, j.subject_key, j.id);
+        if (newer) throw E(409, "superseded", "A newer job for the same subject is already queued.");
+        prep("UPDATE lm_job SET status = 'queued', attempts = 0, not_before = 0, error = NULL, finished_at = NULL, worker = NULL WHERE id = ?").run(j.id);
+        return rowOut(prep("SELECT * FROM lm_job WHERE id = ?").get(j.id));
+      });
+    },
+
+    /** The queue panel: counts by status and the newest jobs. */
+    list({ client = null, status = null, limit = 100 } = {}) {
+      tx(sweep);
+      const rows = prep("SELECT * FROM lm_job WHERE (? IS NULL OR client = ?) AND (? IS NULL OR status = ?) ORDER BY created_at DESC, id DESC LIMIT ?").all(client, client, status, status, Math.min(500, limit));
+      const counts = { queued: 0, claimed: 0, done: 0, failed: 0, cancelled: 0 };
+      for (const r of prep("SELECT status, COUNT(*) AS n FROM lm_job WHERE (? IS NULL OR client = ?) GROUP BY status").all(client, client)) counts[r.status] = r.n;
+      return { counts, jobs: rows.map(rowOut) };
+    },
+
+    job(id) {
+      return rowOut(prep("SELECT * FROM lm_job WHERE id = ?").get(String(id)));
+    },
+
+    /** The newest result for a subject, with its job, and whether a newer job is waiting or running. */
+    latestResult(client, kind, subjectKey) {
+      const r = prep("SELECT * FROM lm_result WHERE client = ? AND kind = ? AND subject_key = ? ORDER BY scored_at DESC, id DESC LIMIT 1").get(String(client), kind, subjectKey);
+      const pending = prep("SELECT * FROM lm_job WHERE client = ? AND subject_key = ? AND status IN ('queued','claimed') ORDER BY created_at DESC LIMIT 1").get(String(client), subjectKey);
+      const failed = prep("SELECT * FROM lm_job WHERE client = ? AND subject_key = ? AND status = 'failed' ORDER BY created_at DESC LIMIT 1").get(String(client), subjectKey);
+      return {
+        result: r ? { id: r.id, jobId: r.job_id, kind: r.kind, subjectKey: r.subject_key, scoredAt: r.scored_at, linkmapVersion: r.linkmap_version, costUsd: r.cost_usd, payload: JSON.parse(r.payload) } : null,
+        pending: pending ? rowOut(pending) : null,
+        // A failure newer than the result: said, not hidden.
+        failed: failed && (!r || failed.created_at > r.scored_at) ? rowOut(failed) : null,
+      };
+    },
+
+    /** The newest result of every subject of a kind for a client (the Link Plan's column). */
+    latestResults(client, kind) {
+      const rows = prep(
+        `SELECT * FROM lm_result r WHERE client = ? AND kind = ? AND scored_at = (SELECT MAX(scored_at) FROM lm_result x WHERE x.client = r.client AND x.kind = r.kind AND x.subject_key = r.subject_key) ORDER BY subject_key`,
+      ).all(String(client), kind);
+      return rows.map((r) => ({ id: r.id, jobId: r.job_id, kind: r.kind, subjectKey: r.subject_key, scoredAt: r.scored_at, linkmapVersion: r.linkmap_version, costUsd: r.cost_usd, payload: JSON.parse(r.payload) }));
+    },
+
+    /** The subject keys with a job queued or running, for a client (what the panels show as "scoring…"). */
+    pendingSubjects(client) {
+      return prep("SELECT subject_key, status FROM lm_job WHERE client = ? AND status IN ('queued','claimed')").all(String(client)).map((r) => ({ subjectKey: r.subject_key, status: r.status }));
+    },
+
+    stats() {
+      tx(sweep);
+      const r = prep("SELECT COUNT(*) AS n FROM lm_job").get();
+      return { jobs: r.n };
+    },
+  };
+}

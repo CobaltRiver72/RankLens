@@ -311,3 +311,7 @@ switched on for any client. Build log: docs/COMPETITOR-PLAN.md, "RankLens side o
 `/api/v1/clients/:id/{pages,keywords,links,placements,prs,serp,competitors,what-it-takes}` and `/api/v1/clients`, bearer token with the
 `read` scope. What-it-takes is RankLens's own computation. The SERP change log now reads a keyword's target page from `pageUrl`
 (it read a field that doesn't exist, so the page-type mismatch note never fired); history is re-read once after deploy.
+
+### 2026-10-06 (later): LinkMap API, step 3 built (the job queue)
+`/api/v1/jobs/{claim,:id/heartbeat,:id/complete,:id/fail}` for LinkMap, the queue panel and the per-client "Send to LinkMap" switch (Link
+Plan → LinkMap card; OFF for every client; nothing is queued while off). Results are stored with the completion; showing them is step 4.

@@ -61,7 +61,10 @@ export async function startThrowawayServer({ env = {}, password = "throwaway che
     /** Put a whole vault (a browser's snapshot) on the server. */
     async putVault(data) {
       const counts = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v.length]));
-      const r = await fetch(`${base}/__vault/snapshot`, { method: "PUT", headers: { cookie, "content-type": "application/json", "content-encoding": "gzip", "x-vault-counts": JSON.stringify(counts) }, body: zlib.gzipSync(JSON.stringify(data)) });
+      // A vault that already has data wants the version a browser last saw (428 otherwise); the first put needs none.
+      const meta = await (await fetch(`${base}/__vault/meta`, { headers: { cookie } })).json().catch(() => null);
+      const baseHeader = typeof meta?.mtimeMs === "number" ? { "x-vault-base-mtime": String(meta.mtimeMs) } : {};
+      const r = await fetch(`${base}/__vault/snapshot`, { method: "PUT", headers: { cookie, "content-type": "application/json", "content-encoding": "gzip", "x-vault-counts": JSON.stringify(counts), ...baseHeader }, body: zlib.gzipSync(JSON.stringify(data)) });
       return { status: r.status, body: await r.json() };
     },
     /** A call the way the app makes it: signed in, from the page. */

@@ -175,6 +175,8 @@ const filesApi = createFilesApi({ files, sendJson: json });
 let placementApi = null;
 // The market store and the rank schedule (marketStore.mjs, rankScheduler.mjs): set up after listen().
 let marketApi = null;
+// The LinkMap job queue's app routes (lmApi.mjs), set up with the market store.
+let lmApi = null;
 
 // The daily off-server copy to RankLens's own Cloudflare R2 bucket
 // (offsiteBackup.mjs). Off until the RANKLENS_R2_* variables are set; capped
@@ -533,6 +535,16 @@ const server = http.createServer(async (req, res) => {
       if (await apiKeysApi(req, res, url)) return;
     }
 
+    // The LinkMap queue for the app: its panel, results, manual jobs, cancel / retry, scan now.
+    if (pathname.startsWith("/api/linkmap/")) {
+      if (!lmApi) return json(res, 503, { ok: false, code: "linkmap-starting" });
+      if (req.method === "POST") {
+        const retryS = overLimit(`${ip}:linkmap`, 60, 60 * 1000);
+        if (retryS) return rateLimited(res, retryS);
+      }
+      if (await lmApi.handleApp(req, res, url)) return;
+    }
+
     // Integration tokens: list, make, revoke (making and revoking are browser-only).
     if (pathname === "/api/settings/integration-tokens") {
       if (req.method !== "GET") {
@@ -640,6 +652,26 @@ async function mountV1Read(store) {
   v1Api.add(...read.routes);
 }
 
+/**
+ * The LinkMap job queue (lmQueue.mjs, lmApi.mjs): its tables live in the market store's database. Workers reach it through
+ * /api/v1/jobs/* (a token with the jobs scope); the app through /api/linkmap/*. A scanner reads the records of clients whose
+ * "Send to LinkMap" switch is ON and queues the jobs their changes call for, every 5 minutes. Nothing is queued for a client
+ * that is off, and enqueuing never spends. RANKLENS_LINKMAP_SCAN=0 turns the timer off.
+ */
+async function mountLinkmapQueue(store) {
+  const { createLmQueue } = await import("./lmQueue.mjs");
+  const { createLmApi } = await import("./lmApi.mjs");
+  const M = await import("./placementMonitor.mjs");
+  const queue = createLmQueue({ db: store.db });
+  lmApi = createLmApi({ queue, vault: M.createInProcessVault(vault.handle, "linkmap-api"), sendJson: json });
+  v1Api.add(...lmApi.v1Routes);
+  if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_LINKMAP_SCAN ?? "").trim())) {
+    const tick = () => void lmApi.scan().catch((e) => console.warn(`[ranklens] linkmap scan: ${e?.message || e}`));
+    setTimeout(tick, 4 * 60_000).unref?.();
+    setInterval(tick, 5 * 60_000).unref?.();
+  }
+}
+
 async function startMarket() {
   try {
     const { openMarketStore } = await import("./marketStore.mjs");
@@ -652,6 +684,7 @@ async function startMarket() {
       return;
     }
     await mountV1Read(opened.store);
+    await mountLinkmapQueue(opened.store);
     let scheduler = null;
     if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_RANK_SCHEDULER ?? "").trim())) {
       console.log(`[ranklens] market     store on; rank schedule off (RANKLENS_RANK_SCHEDULER=${process.env.RANKLENS_RANK_SCHEDULER})`);

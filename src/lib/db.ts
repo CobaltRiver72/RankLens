@@ -125,6 +125,8 @@ export interface Project {
   rankSchedule?: RankSchedule;
   /** The day the SEO project started (ms, UTC midnight): the SERP change log counts from here. Absent = from the first check. */
   startedAt?: number;
+  /** "Send to LinkMap": OFF until switched on. `since` is when it was switched on; only records changed from then on are queued (server/lmEnqueue.mjs). */
+  linkmapSync?: { on: boolean; since: number };
   /** The map pack's top 10 (Google Maps) on the same cadence (lib/rank/mapsSchedule.ts). Absent = off: nothing spends until it is switched on. */
   mapsSchedule?: MapsSchedule;
   /** Monthly re-pull of the competitors chosen on its keywords (lib/market/pullSchedule.ts). Absent = off. */

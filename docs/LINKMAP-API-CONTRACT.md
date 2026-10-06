@@ -261,6 +261,27 @@ The sections above left these open. Both sides build to them. Change them here.
 - `placements` `priceUsd` is null when the item's currency is not USD (then `price` and `currency` are given).
 - The `read` scope only. Nothing here spends or writes; there is no write route.
 
+**Queue: as built (2026-10-06, `server/lmQueue.mjs`, `server/lmApi.mjs`, `server/lmEnqueue.mjs`)**
+- `claim` returns each job as `{id, client, kind, subject, attempts, leaseUntil, lease}`. Send `lease` back as `lease` in the body of
+  heartbeat, complete and fail: it proves the lease, so a worker whose lease expired and was taken by another claim gets 409
+  `lease_lost` even when both carry the same token name. Without `lease`, the token's name is matched (fallback).
+- `complete` needs BOTH scopes, `jobs` and `results` (403 `missing-scope` naming `results` otherwise). A result that fails the shape
+  check is 400 and changes nothing: the job stays leased, so the worker can fix it and complete again. Completing twice with the
+  same lease returns the same `resultId` and stores nothing new.
+- A job's lease is 10 minutes; an expired lease returns the job to queued on the next claim; a third expiry fails it. `fail` with
+  `retryable` waits 5 minutes × attempts before the job can be claimed again, at most 3 attempts, then it is failed.
+- `claim` never hands out a job of a client whose "Send to LinkMap" switch is off, even one queued before it was switched off.
+- Subject keys (the same subject cancels the older queued job): `score_placement|client|itemId|stage`, `score_page|client|pageUrl|keyword`,
+  `compare_options|client|itemId`. Dedupe keys are made from content (the article's hash, the live version's id and hash; for pages
+  the page, keyword and chosen competitors), so scanning the same state twice queues nothing twice.
+- What queues a job (only while the switch is on, and only for records changed after it was switched on): a kit's article or anchor
+  saved (`score_placement` draft); a link verified live or its live version changed (`score_placement` live; "live" means Link Plan
+  status `live` or `verified`); a keyword's target page set or its chosen competitors changed (`score_page`). The user's buttons queue
+  one record on demand (priority 2). A scan runs every 5 minutes.
+- Result validation (`complete`): `schemaVersion` 1, ≤ 256 KB; `score_placement`: `value` a number or null, `verdict` one of
+  buy / improve-first / skip / null, `reasons` a list of text, `suggestions` a list of `{what, why}`; `score_page`: `changes` a list of
+  `{type, what, why, evidence}`; `compare_options`: `options` and `ranking` lists. Extra fields are kept and ignored.
+
 **Jev gate (until Jev's SFSC re-test has passed)**
 - LinkMap posts a normal `score_placement` payload with `"jev": {"run": false}`. Each Jev factor is
   `{"verdict": null, "score": null, "by": "jev", "notRun": true}`; the top-level `verdict` is `null`; `value` and `roi` carry
