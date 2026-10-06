@@ -1,0 +1,92 @@
+// The app's reads of the AI visibility routes (server/aiApi.mjs). docs/LOCAL-AND-AI-PLAN.md, Phase AI.
+
+import type { Cost } from "./cost";
+import type { CellStats, PlatformScore } from "./metrics";
+import type { PlatformId } from "./platforms";
+import type { AiPrompt, AiTracking } from "./types";
+
+export interface AiStatus {
+  counts: { queued: number; posted: number; done: number; error: number };
+  lastError: { error: string; at: number } | null;
+  lastDoneAt: number | null;
+}
+
+export interface AiSettings {
+  tracking: AiTracking;
+  cost: Cost;
+  measured: Partial<Record<PlatformId, { usd: number; runs: number }>>;
+  status: AiStatus;
+  scheduler: { on: boolean; lastTickAt: number | null; lastError: { at: number; message: string } | null };
+  dataforseoKey: boolean;
+  sandbox: boolean;
+  spentThisMonth: { usd: number; n: number };
+}
+
+export interface AiOverview {
+  platforms: PlatformScore[];
+  trend: { cycleAt: number; share: number | null; rolling: number | null }[];
+  shareOfVoice: { key: string; name: string; mentions: number; citations: number; share: number | null; citationShare: number | null }[];
+  changes: { promptId: string; platform: PlatformId; kind: "lost" | "gained"; before: { hits: number; of: number }; now: { hits: number; of: number }; prompt: string }[];
+  cycleAt: number | null;
+  runs: number;
+  status: AiStatus;
+}
+
+export interface AiMatrix {
+  prompts: AiPrompt[];
+  platforms: PlatformId[];
+  cells: Record<string, Record<string, (CellStats & { runIds: string[] }) | null>>;
+  cycleAt: number | null;
+}
+
+export interface AiAnswerRun {
+  id: string;
+  promptText: string;
+  platform: PlatformId;
+  sample: number;
+  kind: "cycle" | "daily" | "manual";
+  cycleAt: number;
+  doneAt: number | null;
+  model: string | null;
+  askedLocation: string | null;
+  locationMode: string | null;
+  costUsd: number | null;
+  checkUrl: string | null;
+  status: string;
+  error: string | null;
+  answer: null | {
+    mentioned: boolean;
+    rank: number | null;
+    cited: boolean;
+    citedUrls: string[];
+    competitors: { key: string; name: string; mentioned: boolean; rank: number | null; cited: boolean }[];
+    sources: { domain: string; url?: string; title?: string; rank: number }[];
+    fanOut: string[];
+    named: { name: string; who: string | null }[];
+    snippet: string | null;
+    markdown: string | null;
+  };
+}
+
+export interface AiCell {
+  platform: { id: PlatformId; label: string; caveat: string | null; source: string };
+  prompt: AiPrompt | null;
+  runs: AiAnswerRun[];
+  clientDomain: string | null;
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`/api/ai/${path}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined, cache: "no-store" });
+  const out = (await res.json().catch(() => null)) as ({ ok?: boolean; message?: string; code?: string } & T) | null;
+  if (!res.ok || !out?.ok) throw Object.assign(new Error(out?.message || `AI visibility: HTTP ${res.status}`), { code: out?.code });
+  return out;
+}
+const q = encodeURIComponent;
+export const aiSettings = (c: string) => call<AiSettings>("GET", `settings?client=${q(c)}`);
+export const aiOverview = (c: string) => call<AiOverview>("GET", `overview?client=${q(c)}`);
+export const aiMatrix = (c: string) => call<AiMatrix>("GET", `matrix?client=${q(c)}`);
+export const aiCell = (c: string, prompt: string, platform: string) => call<AiCell>("GET", `cell?client=${q(c)}&prompt=${q(prompt)}&platform=${q(platform)}`);
+export const aiSuggest = (c: string) => call<{ prompts: AiPrompt[]; notes: string[] }>("POST", `suggest?client=${q(c)}`);
+export const aiRunPreview = (c: string, o: { promptIds?: string[]; platforms?: string[] } = {}) => call<{ dryRun: true; runs: number; costUsd: number; estimate: boolean; needsPilot: string[] }>("POST", `run?client=${q(c)}`, o);
+export const aiRunNow = (c: string, o: { promptIds?: string[]; platforms?: string[] } = {}) => call<{ run: { posted: number; queued: number; costUsd: number; stopped?: string; error?: string } }>("POST", `run?client=${q(c)}`, { ...o, confirm: true });
+export const aiTick = (c: string) => call<{ run: { posted: number; ingested: number; queued: number; stopped?: string } }>("POST", `tick?client=${q(c)}`);

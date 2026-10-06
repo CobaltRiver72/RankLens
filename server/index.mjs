@@ -177,6 +177,8 @@ let placementApi = null;
 let marketApi = null;
 // The LinkMap job queue's app routes (lmApi.mjs), set up with the market store.
 let lmApi = null;
+// The AI visibility tracker's app routes (aiApi.mjs), set up after the market store.
+let aiApi = null;
 
 // The daily off-server copy to RankLens's own Cloudflare R2 bucket
 // (offsiteBackup.mjs). Off until the RANKLENS_R2_* variables are set; capped
@@ -548,6 +550,16 @@ const server = http.createServer(async (req, res) => {
       if (await apiKeysApi(req, res, url)) return;
     }
 
+    // AI visibility: settings, overview, the prompts matrix, an answer's drawer, suggested prompts, run now.
+    if (pathname.startsWith("/api/ai/")) {
+      if (!aiApi) return json(res, 503, { ok: false, code: "ai-starting" });
+      if (req.method === "POST") {
+        const retryS = overLimit(`${ip}:ai`, 30, 60 * 1000);
+        if (retryS) return rateLimited(res, retryS);
+      }
+      if (await aiApi.handle(req, res, url)) return;
+    }
+
     // The LinkMap queue for the app: its panel, results, manual jobs, cancel / retry, scan now.
     if (pathname.startsWith("/api/linkmap/")) {
       if (!lmApi) return json(res, 503, { ok: false, code: "linkmap-starting" });
@@ -685,6 +697,45 @@ async function mountLinkmapQueue(store) {
   }
 }
 
+/**
+ * The AI visibility tracker (aiStore.mjs, aiScheduler.mjs, aiApi.mjs): its own SQLite file, a scheduler that posts and reads runs for
+ * clients whose "AI tracking" switch is ON (nothing spends for any other), and the app's routes. The market store (when there is
+ * one) supplies the business names of competitors for matching answers. RANKLENS_AI=0 turns the timer off.
+ */
+async function startAi(marketStore) {
+  try {
+    const { openAiStore } = await import("./aiStore.mjs");
+    const { createAiScheduler } = await import("./aiScheduler.mjs");
+    const { createAiApi } = await import("./aiApi.mjs");
+    const M = await import("./placementMonitor.mjs");
+    const opened = await openAiStore(path.join(STATE_DIR, "ai", "ai.sqlite"));
+    if (!opened.ok) {
+      console.warn(`[ranklens] ai         store unavailable: ${opened.reason}`);
+      return;
+    }
+    const vaultReader = M.createInProcessVault(vault.handle, "ai-visibility");
+    const names = (projectId) => {
+      const out = new Map();
+      try {
+        const rows = marketStore?.latest(projectId, { items: 20, kind: "maps" }) ?? [];
+        for (const c of rows) for (const it of c.items) if (it.domain && it.title && !out.has(it.domain)) out.set(it.domain, it.title);
+      } catch {
+        /* no map data: competitors are matched by domain */
+      }
+      return out;
+    };
+    const scheduler = createAiScheduler({ vault: vaultReader, store: opened.store, spend: companion.spend, competitorNames: names });
+    aiApi = createAiApi({ store: opened.store, scheduler, vault: vaultReader, sendJson: json });
+    if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_AI ?? "").trim())) console.log("[ranklens] ai         store on; runs off (RANKLENS_AI=0)");
+    else {
+      scheduler.start();
+      console.log("[ranklens] ai         store on; runs on (only clients whose AI tracking is switched on)");
+    }
+  } catch (e) {
+    console.error("[ranklens] ai failed to start:", e);
+  }
+}
+
 async function startMarket() {
   try {
     const { openMarketStore } = await import("./marketStore.mjs");
@@ -694,10 +745,12 @@ async function startMarket() {
       console.warn(`[ranklens] market     store unavailable: ${opened.reason}`);
       marketApi = createMarketApi({ store: null, scheduler: null, sendJson: json });
       await mountV1Read(null);
+      void startAi(null);
       return;
     }
     await mountV1Read(opened.store);
     await mountLinkmapQueue(opened.store);
+    void startAi(opened.store);
     let scheduler = null;
     if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_RANK_SCHEDULER ?? "").trim())) {
       console.log(`[ranklens] market     store on; rank schedule off (RANKLENS_RANK_SCHEDULER=${process.env.RANKLENS_RANK_SCHEDULER})`);
