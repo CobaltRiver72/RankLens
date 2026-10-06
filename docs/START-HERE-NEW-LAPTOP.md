@@ -1,5 +1,7 @@
 # Start here (new laptop, 2026-10-01)
 
+**Latest handoff (2026-10-06): `docs/HANDOFF-2026-10-06-serp-changes-maps.md`. Read it after this file.**
+
 The whole project — goal, every screen, every tool, what's done, what's left
 and when it's finished — is in **`docs/PROJECT-OVERVIEW.md`**. Read that first.
 
@@ -273,3 +275,10 @@ SEMRUSH_API_KEY in Hostinger before it can be used.
   `what_it_takes`): the target page vs the competitors ranking above it, the gap, pace, anchor plan within the Link
   Plan rule, sites first, and "Add N to Link Plan" (adding twice adds nothing). See docs/COMPETITOR-PLAN.md.
 - 86 of 86 suites pass.
+
+### 2026-10-06: target pages for SFSC, a bad scheduled check, and the next build
+- All 16 SFSC keywords have target pages; What it takes asks for one in the panel when missing.
+- The 06:02 UTC scheduled run returned non-local organic results (a bad check; a re-check was normal).
+- **Next: `docs/HANDOFF-2026-10-06-serp-changes-maps.md`**: guard against bad checks, map pack top 10,
+  separate organic and map competitors ("both" = main competitors), and a SERP change log with page-type
+  ("consensus") changes over time.

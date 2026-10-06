@@ -4,3 +4,5 @@
 - [UI sweep recipe](ranklens-ui-sweep-recipe.md) — seed a throwaway vault via a copy of mcp_write_check, fresh port, check page-level sideways scroll + past-the-card
 - [GSC storage decision](ranklens-gsc-storage-decision.md) — stay on Hostinger SQLite; R2 backup built (ranklens-backups, 8 GB cap, $5/mo limit)
 - [GSC connect rules](ranklens-gsc-connect-rules.md) — HARD: only the user connects GSC (Imports, or MCP connect_gsc_property after their yes); connected clients then sync in BG; no Google = no sync
+- [Competitor plan](ranklens-competitor-plan.md) — docs/COMPETITOR-PLAN.md roadmap; all 3 APIs, daily top 20 (off until switched on), pilot SFSC
+- [No unasked follow-ups](ranklens-no-unasked-followups.md) — no 'still open' lists; never re-raise Disavow, GSC for other clients; Semrush: wait
