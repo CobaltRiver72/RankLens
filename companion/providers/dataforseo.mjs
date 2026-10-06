@@ -21,8 +21,24 @@
 // Request/response handling follows the DataForSEO v3 docs.
 
 import { normalizeUrl } from "../checks.mjs";
+import { createLocationBook } from "./locations.mjs";
 
-const BASE = "https://api.dataforseo.com";
+const LIVE_BASE = "https://api.dataforseo.com";
+const SANDBOX_BASE = "https://sandbox.dataforseo.com";
+/**
+ * DATAFORSEO_SANDBOX=1 points EVERY call at DataForSEO's free sandbox (same request and response shape, dummy
+ * data): tests and UI checks run on it, never on the paid API. One place, read at call time.
+ */
+export function sandboxOn(env = process.env) {
+  return /^(1|true|yes|on)$/i.test(String(env.DATAFORSEO_SANDBOX ?? "").trim());
+}
+export function dataforseoBase(env = process.env) {
+  // A fake DataForSEO on this machine, for tests and UI checks. Only a local address is accepted, so a stray setting can
+  // never send the account's login anywhere else.
+  const local = String(env.DATAFORSEO_BASE_URL ?? "").trim().replace(/\/+$/, "");
+  if (/^http:\/\/(127\.0\.0\.1|localhost)(:\d{2,5})?$/.test(local)) return local;
+  return sandboxOn(env) ? SANDBOX_BASE : LIVE_BASE;
+}
 const DEFAULT_LOCATION = "United States";
 const DEFAULT_LANGUAGE = "en";
 const POLL_DELAY_MS = 5000;
@@ -41,7 +57,7 @@ function authHeader(login, password) {
 }
 
 async function dfsRequest(path, method, auth, body, signal) {
-  const res = await fetch(BASE + path, {
+  const res = await fetch(dataforseoBase() + path, {
     method,
     headers: {
       authorization: auth,
@@ -75,6 +91,39 @@ async function dfsRequest(path, method, auth, body, signal) {
 function organicItems(task) {
   const items = task?.result?.[0]?.items;
   return Array.isArray(items) ? items : [];
+}
+
+/**
+ * What a task says about how it was run (the proof, kept with every check): where DataForSEO says it ran it, the
+ * Google URL with the same settings to open and compare, how many results Google reported, and what was asked, as
+ * the task `data` echoes it. Read defensively: every field may be missing (a sandbox answer, an old task).
+ */
+export function taskProof(task) {
+  const r0 = task?.result?.[0] ?? {};
+  const data = task?.data && typeof task.data === "object" ? task.data : {};
+  const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== ""));
+  const asked = clean({
+    locationCode: typeof data.location_code === "number" ? data.location_code : undefined,
+    locationName: typeof data.location_name === "string" ? data.location_name : undefined,
+    locationCoordinate: typeof data.location_coordinate === "string" ? data.location_coordinate : undefined,
+    languageCode: typeof data.language_code === "string" ? data.language_code : undefined,
+    device: typeof data.device === "string" ? data.device : undefined,
+    seDomain: typeof data.se_domain === "string" ? data.se_domain : undefined,
+    depth: typeof data.depth === "number" ? data.depth : undefined,
+  });
+  const used = clean({
+    locationCode: typeof r0.location_code === "number" ? r0.location_code : undefined,
+    languageCode: typeof r0.language_code === "string" ? r0.language_code : undefined,
+    seDomain: typeof r0.se_domain === "string" ? r0.se_domain : undefined,
+  });
+  return clean({
+    checkUrl: typeof r0.check_url === "string" ? r0.check_url : undefined,
+    resultsCount: typeof r0.se_results_count === "number" ? r0.se_results_count : undefined,
+    datetime: typeof r0.datetime === "string" ? r0.datetime : undefined,
+    seDomain: used.seDomain ?? asked.seDomain,
+    asked: Object.keys(asked).length ? asked : undefined,
+    used: Object.keys(used).length ? used : undefined,
+  });
 }
 
 // --- shared request + poll plumbing -----------------------------------------
@@ -116,8 +165,8 @@ async function pollTaskItems(id, auth, deadline, { initialDelay = true, signal, 
     const code = task?.status_code;
     // 20000 = ok/ready. 40102 = "No Search Results" — a definitive empty
     // answer for the query, not an error.
-    if (code === 20000) return organicItems(task);
-    if (code === 40102) return [];
+    if (code === 20000) return { items: organicItems(task), proof: taskProof(task) };
+    if (code === 40102) return { items: [], proof: taskProof(task) };
     // Pending states → keep polling: 20100 created, 40601 handed (pre-queue),
     // 40602 in queue.
     const isPending = code === 20100 || code === 40601 || code === 40602;
@@ -145,11 +194,11 @@ async function liveBatch(batch, auth, payloadFn, resultBuilder, signal, family =
     // unindexed page, or a keyword with no results at that location) — record
     // it as an empty result, never an error (an error would be re-billed on
     // every subsequent run).
-    if (task?.status_code === 40102) return resultBuilder(it, []);
+    if (task?.status_code === 40102) return resultBuilder(it, [], undefined, taskProof(task));
     if (!task || (task.status_code && task.status_code >= 40000)) {
       return resultBuilder(it, undefined, task?.status_message || "No task result returned");
     }
-    return resultBuilder(it, organicItems(task));
+    return resultBuilder(it, organicItems(task), undefined, taskProof(task));
   });
 }
 
@@ -171,8 +220,8 @@ async function standardBatch(batch, auth, payloadFn, resultBuilder, signal, fami
     // out here is paid for and stays fetchable, free, for 30 days — but only
     // by someone who still knows its id.
     try {
-      const items = await pollTaskItems(id, auth, deadline, { initialDelay: !waited, signal, family });
-      out.push({ ...resultBuilder(it, items), taskId: id });
+      const got = await pollTaskItems(id, auth, deadline, { initialDelay: !waited, signal, family });
+      out.push({ ...resultBuilder(it, got.items, undefined, got.proof), taskId: id });
     } catch (e) {
       out.push({ ...resultBuilder(it, undefined, e?.message || e), taskId: id });
     }
@@ -336,10 +385,23 @@ export function serpDepth(n) {
   return Math.min(100, Math.max(10, Math.ceil(n / 10) * 10));
 }
 
+/**
+ * Where a task is asked to run, as exactly ONE of DataForSEO's mutually exclusive location fields:
+ *   1. `locationCoordinate`, a ready string ("lat,lng,200" organic, "lat,lng,14z" maps): the exact point;
+ *   2. `locationCode`: the numeric code, never ambiguous;
+ *   3. `locationName`: only when nothing better is known.
+ * The caller formats the coordinate (src/lib/serp/point.ts), so this file stays free of the app's code.
+ */
+export function locationFields(item) {
+  if (typeof item.locationCoordinate === "string" && item.locationCoordinate) return { location_coordinate: item.locationCoordinate };
+  if (item.locationCode != null) return { location_code: item.locationCode };
+  return { location_name: item.locationName || DEFAULT_LOCATION };
+}
+
 /** Build a Google Organic Advanced task payload for a real keyword search
  *  (not a `site:` query) — this is what the SERP Tracker feature runs. */
 function serpTaskPayload(item, language) {
-  const payload = {
+  return {
     keyword: String(item.keyword),
     language_code: language,
     device: item.device === "mobile" ? "mobile" : "desktop",
@@ -348,14 +410,8 @@ function serpTaskPayload(item, language) {
     // shows the price first); a caller that does not say gets one page, the
     // old behaviour, so nothing costs more by accident.
     depth: serpDepth(item.depth),
+    ...locationFields(item),
   };
-  // location_code and location_name are mutually exclusive per DataForSEO's
-  // docs — prefer the numeric code (exact, no ambiguity) when the caller has
-  // one (e.g. a US state picked from a verified list); fall back to the free-
-  // text name for arbitrary "local" city/place entries.
-  if (item.locationCode != null) payload.location_code = item.locationCode;
-  else payload.location_name = item.locationName || DEFAULT_LOCATION;
-  return payload;
 }
 
 /** Trim a raw DataForSEO items array to what the SERP Tracker UI needs. Keeps
@@ -386,7 +442,17 @@ function trimSerpItems(rawItems) {
   return out;
 }
 
-function serpResult(item, rawItems) {
+/** What was asked, in the one place the proof keeps it (the request as we sent it, not as DataForSEO echoed it). */
+function askedOf(item, payload) {
+  return {
+    ...(payload.location_coordinate ? { locationCoordinate: payload.location_coordinate } : {}),
+    ...(payload.location_code != null ? { locationCode: payload.location_code } : {}),
+    ...(payload.location_name ? { locationName: payload.location_name } : {}),
+    ...(payload.search_places === false ? { searchPlaces: false } : {}),
+  };
+}
+
+function serpResult(item, rawItems, proof) {
   const items = trimSerpItems(rawItems || []);
   return {
     id: item.id,
@@ -394,6 +460,7 @@ function serpResult(item, rawItems) {
     checkedAt: Date.now(),
     items,
     itemTypes: [...new Set(items.map((it) => it.type))],
+    ...(proof ? { proof: { ...proof, sent: askedOf(item, serpTaskPayload(item, DEFAULT_LANGUAGE)) } } : {}),
   };
 }
 
@@ -408,8 +475,8 @@ function serpErrResult(item, error) {
   };
 }
 
-function buildSerpResult(item, items, error) {
-  return error !== undefined ? serpErrResult(item, error) : serpResult(item, items);
+function buildSerpResult(item, items, error, proof) {
+  return error !== undefined ? serpErrResult(item, error) : serpResult(item, items, proof);
 }
 
 /**
@@ -432,11 +499,13 @@ function buildSerpResult(item, items, error) {
  * @param {(r:object)=>void} [onResult] called as each result is produced
  */
 export async function serpCheck(items, opts = {}, onResult) {
-  const { login, password, mode = "standard", language = DEFAULT_LANGUAGE, signal } = opts;
+  const { login, password, mode = "standard", language = DEFAULT_LANGUAGE, signal, locationBook } = opts;
   if (!login || !password) {
     throw new Error("DataForSEO requires login and password.");
   }
   const auth = authHeader(login, password);
+  // A place with no coordinate asks by its numeric code (the free list), not by a typed name.
+  if (locationBook) await locationBook.resolveItems(items);
   const payloadFn = (it) => serpTaskPayload(it, language);
   return runBatched(items, auth, mode, payloadFn, buildSerpResult, (it, e) => serpErrResult(it, e), onResult, signal);
 }
@@ -449,16 +518,20 @@ export async function serpCheck(items, opts = {}, onResult) {
 // shows for the keyword at that place, up to 100 (700 allowed). Billed per SERP of up to 100 results:
 // $0.0006 standard queue, $0.0012 priority, $0.002 live (dataforseo.com, checked 2026-10-06).
 
-/** The Maps task for one keyword: depth in results (default 20: Google Maps lists 20 a page; one SERP is billed up to 100). */
+/**
+ * The Maps task for one keyword. Depth in results: 100 by default (one SERP is billed per 100, so 100 costs the same
+ * as 20 and finds more competitors). `search_places: false` is for "near me" and service searches, where Google's
+ * place search "might interfere with local-intent queries" (research §1); it is sent only when the caller says so.
+ */
 function mapsTaskPayload(item, language) {
   const payload = {
     keyword: String(item.keyword),
     language_code: language,
     device: item.device === "mobile" ? "mobile" : "desktop",
-    depth: Math.min(100, Math.max(10, Math.ceil((Number(item.depth) || 20) / 10) * 10)),
+    depth: Math.min(100, Math.max(10, Math.ceil((Number(item.depth) || 100) / 10) * 10)),
+    ...locationFields(item),
   };
-  if (item.locationCode != null) payload.location_code = item.locationCode;
-  else payload.location_name = item.locationName || DEFAULT_LOCATION;
+  if (item.searchPlaces === false) payload.search_places = false;
   return payload;
 }
 
@@ -473,6 +546,11 @@ function trimMapsItems(rawItems) {
     if (it.domain) row.domain = it.domain;
     if (it.cid) row.cid = String(it.cid);
     if (it.place_id) row.placeId = String(it.place_id);
+    // Where the business is: the shop's pin comes from the client's own listing (src/lib/serp/point.ts).
+    if (typeof it.latitude === "number" && typeof it.longitude === "number") {
+      row.lat = it.latitude;
+      row.lng = it.longitude;
+    }
     if (it.address) row.address = it.address;
     if (it.category) row.category = it.category;
     if (it.phone) row.phone = it.phone;
@@ -485,10 +563,17 @@ function trimMapsItems(rawItems) {
   return out;
 }
 
-function buildMapsResult(item, rawItems, error) {
+function buildMapsResult(item, rawItems, error, proof) {
   if (error !== undefined) return { id: item.id, keyword: item.keyword, checkedAt: Date.now(), items: [], itemTypes: [], error: String(error) };
   const items = trimMapsItems(rawItems || []);
-  return { id: item.id, keyword: item.keyword, checkedAt: Date.now(), items, itemTypes: items.length ? ["maps"] : [] };
+  return {
+    id: item.id,
+    keyword: item.keyword,
+    checkedAt: Date.now(),
+    items,
+    itemTypes: items.length ? ["maps"] : [],
+    ...(proof ? { proof: { ...proof, sent: askedOf(item, mapsTaskPayload(item, DEFAULT_LANGUAGE)) } } : {}),
+  };
 }
 
 /**
@@ -497,9 +582,26 @@ function buildMapsResult(item, rawItems, error) {
  * @param {{login?:string,password?:string,mode?:"standard"|"live",language?:string}} opts
  */
 export async function mapsCheck(items, opts = {}, onResult) {
-  const { login, password, mode = "standard", language = DEFAULT_LANGUAGE, signal } = opts;
+  const { login, password, mode = "standard", language = DEFAULT_LANGUAGE, signal, locationBook } = opts;
   if (!login || !password) throw new Error("DataForSEO requires login and password.");
   const auth = authHeader(login, password);
+  if (locationBook) await locationBook.resolveItems(items);
   const payloadFn = (it) => mapsTaskPayload(it, language);
   return runBatched(items, auth, mode, payloadFn, buildMapsResult, (it, e) => buildMapsResult(it, undefined, e?.message || e), onResult, signal, "maps");
+}
+
+
+// --- the free Google locations list ----------------------------------------------------------------
+
+/** DataForSEO's Google locations for the US (a free endpoint): [{ location_code, location_name, … }]. */
+export async function fetchLocationRows({ login, password, signal } = {}) {
+  if (!login || !password) throw new Error("DataForSEO requires login and password.");
+  const json = await dfsRequest("/v3/serp/google/locations/us", "GET", authHeader(login, password), undefined, signal);
+  const rows = json?.tasks?.[0]?.result;
+  return Array.isArray(rows) ? rows : [];
+}
+
+/** A cached book of the US locations (refreshed weekly; the list costs nothing). */
+export function makeLocationBook({ login, password, cacheFile }) {
+  return createLocationBook({ cacheFile, fetchRows: () => fetchLocationRows({ login, password }) });
 }

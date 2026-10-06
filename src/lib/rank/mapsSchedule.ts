@@ -17,8 +17,12 @@ import { effectiveSchedule, unschedulable, type KeywordSchedule, type RankSchedu
 
 export interface MapsSchedule {
   on: boolean;
-  /** Businesses read per check, 10–100 (default 20: one Google Maps page). */
+  /** Businesses read per check, 10–100 (default 100: one SERP is billed per 100, so 100 costs the same as 20). */
   depth?: number;
+  /** Maps zoom for a check from a point, 3–21 (default 14: the neighbourhood). Settled by the one real test check. */
+  zoom?: number;
+  /** false = send `search_places: false` ("near me" and service searches: Google's place search may interfere). Default: not sent. */
+  searchPlaces?: boolean;
 }
 
 export const MAPS_TOP = 10;
@@ -26,7 +30,13 @@ export const MAPS_TOP = 10;
 /** A map schedule as typed, made safe. */
 export function normalizeMapsSchedule(s: Partial<MapsSchedule> | null | undefined): MapsSchedule {
   const d = Math.round(Number(s?.depth ?? DEFAULT_MAPS_DEPTH));
-  return { on: !!s?.on, depth: Math.min(100, Math.max(10, Number.isFinite(d) ? Math.ceil(d / 10) * 10 : DEFAULT_MAPS_DEPTH)) };
+  const z = Math.round(Number(s?.zoom));
+  return {
+    on: !!s?.on,
+    depth: Math.min(100, Math.max(10, Number.isFinite(d) ? Math.ceil(d / 10) * 10 : DEFAULT_MAPS_DEPTH)),
+    ...(Number.isFinite(z) && z >= 3 && z <= 21 ? { zoom: z } : {}),
+    ...(s?.searchPlaces === false ? { searchPlaces: false } : {}),
+  };
 }
 
 /** What a keyword's map check gets: its Google check's cadence and device, the map depth. Null = no map checks for it. */
@@ -37,7 +47,7 @@ export function effectiveMapsSchedule(
   if (!client.mapsSchedule?.on) return null;
   const e = effectiveSchedule(client, kw);
   if (!e) return null;
-  return { everyDays: e.everyDays, depth: normalizeMapsSchedule(client.mapsSchedule).depth ?? DEFAULT_MAPS_DEPTH, device: e.device };
+  return { everyDays: e.everyDays, depth: Math.max(DEFAULT_MAPS_DEPTH, normalizeMapsSchedule(client.mapsSchedule).depth ?? DEFAULT_MAPS_DEPTH), device: e.device };
 }
 
 /** The cost of a client's map checks over 30 days, for the editor and the MCP. */

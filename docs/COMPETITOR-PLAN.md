@@ -266,6 +266,11 @@ link, page change lists. Jev is called only from LinkMap. RankLens is the one pl
 Spec: `docs/LINKMAP-API-CONTRACT.md`. Prompts: `docs/PROMPT-RANKLENS-LINKMAP-API.md` (RankLens side),
 `docs/PROMPT-LINKMAP-WORKER.md` (LinkMap side).
 
+## Where checks run from (Local phase L0) — BUILT 2026-10-06
+Exact-point checks from the shop's confirmed pin (Client → Location), the saved Google link and echo for every check, a wrong-place
+check set aside as suspect, maps depth 100, the sandbox switch, one price catalog. Details and the changes made while building:
+docs/LOCAL-AND-AI-PLAN.md, Phase L0. L1, L2, L3, D and R are deferred until the user says go.
+
 ## Phase 4 — what the top pages have (with LinkMap)
 
 For each money keyword, LinkMap reads the top 3–4 competitor pages (only those pages, not whole sites)

@@ -30,6 +30,7 @@ import type { PlaceRef } from "@/lib/schema/places";
 import type { Brand } from "@/lib/schema/brands";
 import type { IntakeAnswer } from "@/lib/client/intake";
 import type { BusinessFacts, OwnerIdentity } from "@/lib/client/types";
+import type { HomePoint } from "./serp/point";
 import type { Issue } from "@/lib/issues/model";
 import type { LinkBudget, LinkPlanItem } from "@/lib/linkplan/model";
 import type { AuthorProfile, GoogleUpdate, PlacementKit, PlacementVersion, PrRelease, Syndication } from "@/lib/placement/types";
@@ -128,6 +129,12 @@ export interface Project {
   startedAt?: number;
   /** "Send to LinkMap": OFF until switched on. `since` is when it was switched on; only records changed from then on are queued (server/lmEnqueue.mjs). */
   linkmapSync?: { on: boolean; since: number };
+  /**
+   * The shop's pin: where rankings are checked from (lib/serp/point.ts). Found from the client's own Google listing in a
+   * Maps check; it counts only once the user has confirmed it (`confirmedAt`). Absent or unconfirmed = checks use the
+   * city's location code.
+   */
+  homePoint?: HomePoint;
   /** The map pack's top 10 (Google Maps) on the same cadence (lib/rank/mapsSchedule.ts). Absent = off: nothing spends until it is switched on. */
   mapsSchedule?: MapsSchedule;
   /** Monthly re-pull of the competitors chosen on its keywords (lib/market/pullSchedule.ts). Absent = off. */

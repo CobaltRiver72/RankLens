@@ -44,6 +44,9 @@ export interface SerpResultItem {
   ratingVotes?: number;
   /** local_pack only — Google's client id for the establishment. */
   cid?: string;
+  /** Maps only: where the business is. */
+  lat?: number;
+  lng?: number;
 }
 
 export interface SerpCheck {
@@ -65,4 +68,25 @@ export interface SerpCheck {
   /** Results asked for, 10–100 (serp/depth.ts). Absent on checks before 2026-09-25, which asked for 10. */
   depth?: number;
   error?: string;
+  /**
+   * The proof of how it was run (docs/LOCAL-AND-AI-PLAN.md, L0): DataForSEO's own Google URL for the same search (open it
+   * in a private window and compare), what we asked for and where it says it ran, and how many results Google reported.
+   * Absent on checks made before 2026-10-06.
+   */
+  checkUrl?: string;
+  /** What we sent: a coordinate, a location code or a name, and the point it came from (`from`). */
+  askedLocation?: { locationCoordinate?: string; locationCode?: number; locationName?: string; searchPlaces?: boolean; from?: SerpCheckedFrom };
+  /** Where DataForSEO says it ran the check. */
+  usedLocation?: { locationCode?: number; languageCode?: string; seDomain?: string };
+  seDomain?: string;
+  resultsCount?: number;
+  /** Where the keyword was checked from: the shop, a placed point, a city's point, or the city's center (no point). */
+  checkedFrom?: SerpCheckedFrom;
+}
+
+export interface SerpCheckedFrom {
+  kind: "home" | "point" | "city" | "city-center";
+  label: string;
+  lat?: number;
+  lng?: number;
 }

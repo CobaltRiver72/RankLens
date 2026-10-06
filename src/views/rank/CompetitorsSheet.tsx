@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import { ResultLink } from "@/components/ResultLink";
 import { WhatItTakesPanel } from "@/views/rank/WhatItTakes";
 import { PageChangesCard } from "@/components/LinkmapScore";
+import { CheckedFromEditor } from "@/views/rank/CheckedFrom";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -104,6 +105,9 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check }
               A newer check ({new Date(check.setAside.checkedAt).toLocaleString()}) looked wrong{check.setAside.suspect ? `: ${check.setAside.suspect}` : ""}. It is kept, flagged, and not used here: this is the last good check.
             </div>
           )}
+          <Section title="Checked from">
+            <CheckedFromEditor project={project} keyword={keyword} />
+          </Section>
           {check && (
             <Section title="Top 4 now">
               <ol className="space-y-1 text-sm">
