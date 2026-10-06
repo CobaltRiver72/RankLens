@@ -51,7 +51,7 @@ export const KNOWN_SUSPECT_RUNS = [
 /** Bump to re-read history again with a better rule set. */
 const SUSPECT_BACKFILL_VERSION = 1;
 /** Bump to read the whole history into the change log again. */
-const EVENTS_VERSION = 1;
+const EVENTS_VERSION = 2; // 2: the target page is TrackedKeyword.pageUrl (v1 looked for a field that does not exist, so no mismatch notes)
 const DAY_MS = 86_400_000;
 /** Scheduled checks closer together than this belong to one run. */
 const RUN_GAP_MS = 30 * 60_000;

@@ -1,0 +1,441 @@
+// ---------------------------------------------------------------------------
+// The read API (docs/LINKMAP-API-CONTRACT.md §3 and §7): everything LinkMap needs to read, scope `read`.
+//
+//   GET /api/v1/clients
+//   GET /api/v1/clients/:id/pages[?url=]          GET /api/v1/clients/:id/keywords
+//   GET /api/v1/clients/:id/links[?page=&includeSpam=1]
+//   GET /api/v1/clients/:id/placements[?status=&since=&itemId=]
+//   GET /api/v1/clients/:id/prs                   GET /api/v1/clients/:id/serp[?keyword=&kind=&from=&to=]
+//   GET /api/v1/clients/:id/competitors           GET /api/v1/clients/:id/what-it-takes?keyword=
+//
+// NOTHING HERE SPENDS and nothing writes. Rows come from the vault's tables in-process (a few tables, byte-sliced, never the
+// whole vault) and from the market store. The two reads that need the app's own reconciliation and spam rules (links and
+// what-it-takes) call THE SAME functions the MCP tools use (mcp/anchors.mjs, mcp/tools/competitorBacklinks.mjs), through an
+// in-process transport, so the numbers cannot differ from what the app and Claude show. RankLens is the one place that
+// computes "links needed"; LinkMap reads it.
+//
+// Every response: { ok, schemaVersion: 1, client: {id, name, domain}, asOf, ... }. Lists are paged (cursor, limit ≤ 1000).
+// Article and version text are capped at 200 KB each, with a `truncated` flag. Spam-quarantined referring domains are left
+// out unless includeSpam=1. Errors carry no client data.
+// ---------------------------------------------------------------------------
+
+import crypto from "node:crypto";
+import { projectDomain } from "../src/lib/projectDomain.ts";
+import { rosterKey } from "../src/lib/rank/types.ts";
+import { positionOf } from "../src/lib/rank/competitors.ts";
+import { buildCompetitorView, mapsPositionOf } from "../src/lib/market/competitorsView.ts";
+import { canonicalUrlKey, lenientUrlKey } from "../src/lib/backlinks/urlKey.ts";
+import { linksWithQuarantine, anchorClassifier } from "../mcp/anchors.mjs";
+import { computeWhatItTakes } from "../mcp/tools/competitorBacklinks.mjs";
+import { __splitByProject } from "../mcp/vaultSource.mjs";
+import { clearTableCache, readTables } from "../mcp/vaultWrite.mjs";
+
+const SCHEMA_VERSION = 1;
+const TEXT_CAP = 200 * 1024;
+const MAX_LIMIT = 1000;
+const DEFAULT_LIMIT = 200;
+
+const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
+const sha256 = (s) => crypto.createHash("sha256").update(s).digest("hex");
+const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
+
+/** Cap text at 200 KB (bytes), saying so. */
+export function capText(text) {
+  const t = String(text ?? "");
+  if (Buffer.byteLength(t) <= TEXT_CAP) return { text: t, truncated: false };
+  let cut = t.slice(0, TEXT_CAP);
+  while (Buffer.byteLength(cut) > TEXT_CAP) cut = cut.slice(0, -1024);
+  return { text: cut, truncated: true };
+}
+
+/** A page of a list: `cursor` is an opaque offset. */
+export function pageOf(rows, url) {
+  const limit = Math.min(MAX_LIMIT, Math.max(1, Number(url.searchParams.get("limit")) || DEFAULT_LIMIT));
+  let offset = 0;
+  const c = url.searchParams.get("cursor");
+  if (c) {
+    const n = Number(Buffer.from(c, "base64url").toString("utf8"));
+    if (!Number.isInteger(n) || n < 0) throw fail(400, "bad-request", "bad cursor");
+    offset = n;
+  }
+  const items = rows.slice(offset, offset + limit);
+  const next = offset + limit < rows.length ? Buffer.from(String(offset + limit)).toString("base64url") : null;
+  return { items, nextCursor: next, total: rows.length };
+}
+
+const urlKeyOf = (u) => (u ? canonicalUrlKey(u) : null);
+const sameKey = (a, b) => {
+  if (!a || !b) return false;
+  const ka = canonicalUrlKey(a);
+  const kb = canonicalUrlKey(b);
+  if (ka && ka === kb) return true;
+  const la = lenientUrlKey(a);
+  return !!la && la === lenientUrlKey(b);
+};
+
+/**
+ * @param {{
+ *   vault: { read(names: string[]): Promise<{ mtimeMs: number, tables: Record<string, any[]> } | null> },
+ *   store: any,
+ *   sendJson: (res: any, code: number, body: object) => void,
+ *   now?: () => number,
+ * }} o
+ */
+export function createV1Read({ vault, store, sendJson, now = Date.now }) {
+  async function tablesOf(names) {
+    const snap = await vault.read(names);
+    if (!snap) throw fail(503, "no-vault", "The vault has no data yet.");
+    return snap.tables;
+  }
+  async function projectOf(id) {
+    const t = await tablesOf(["project"]);
+    const p = (t.project || []).find((x) => x && (x.id === id || x.apiClientId === id) && !x.trashedAt && !x.deletedAt);
+    if (!p) throw fail(404, "not-found", "No such client.");
+    return p;
+  }
+  const envelope = (p) => ({ ok: true, schemaVersion: SCHEMA_VERSION, client: { id: p.id, name: p.name, domain: projectDomain(p) ?? null }, asOf: iso(now()) });
+  const forClient = (rows, p) => (rows || []).filter((r) => r && r.projectId === p.id);
+
+  /** The MCP's export shape for ONE client, from just the tables the link reading needs. */
+  async function expFor(p) {
+    const names = ["backlinkImport", "backlinkRow", "verificationResult", "linkVerdict", "backlinkMeta"];
+    const { tables } = await readTables(["project", ...names]);
+    const split = __splitByProject({
+      project: [p],
+      backlinkImport: forClient(tables.backlinkImport, p),
+      backlinkRow: forClient(tables.backlinkRow, p),
+      verificationResult: forClient(tables.verificationResult, p),
+      linkVerdict: forClient(tables.linkVerdict, p),
+      backlinkMeta: (tables.backlinkMeta || []).filter((m) => m?.id === p.id),
+    });
+    return split[0];
+  }
+
+  const R = [];
+  const route = (path, handler, scope = "read") => R.push({ method: "GET", path, scope, handler });
+
+  // --- /clients ----------------------------------------------------------------------------------
+  route(/^\/api\/v1\/clients$/, async ({ res, url }) => {
+    const t = await tablesOf(["project"]);
+    const rows = (t.project || [])
+      .filter((p) => p && !p.trashedAt && !p.deletedAt)
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        domain: projectDomain(p) ?? null,
+        ...(p.gscProperty ? { gscProperty: p.gscProperty } : {}),
+        schedules: {
+          rank: p.rankSchedule?.cadence ?? "off",
+          maps: !!p.mapsSchedule?.on,
+          competitorPulls: p.competitorPulls?.cadence ?? "off",
+          sendToLinkmap: !!p.linkmapSync?.on,
+        },
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const pg = pageOf(rows, url);
+    sendJson(res, 200, { ok: true, schemaVersion: SCHEMA_VERSION, asOf: iso(now()), items: pg.items, nextCursor: pg.nextCursor });
+  });
+
+  // --- /pages ------------------------------------------------------------------------------------
+  route(/^\/api\/v1\/clients\/([^/]+)\/pages$/, async ({ res, url, params }) => {
+    const p = await projectOf(params[0]);
+    const t = await tablesOf(["sitePage", "servicePage", "trackedKeyword"]);
+    const services = forClient(t.servicePage, p);
+    const keywords = forClient(t.trackedKeyword, p).filter((k) => k.status === "active");
+    const serviceByKey = new Map(services.filter((s) => s.url).map((s) => [urlKeyOf(s.url) ?? s.urlKey, s]));
+    const pageRow = (s) => {
+      const key = s.urlKey ?? urlKeyOf(s.url);
+      const svc = serviceByKey.get(key);
+      return {
+        url: s.url,
+        pageKey: key,
+        kind: s.kind ?? null,
+        kindConfirmed: !!s.kindConfirmed,
+        lastmod: s.lastmod ?? null,
+        service: svc ? { name: svc.name, keywords: svc.keywords ?? [] } : null,
+        keywords: keywords.filter((k) => k.pageUrl && sameKey(k.pageUrl, s.url)).map((k) => ({ query: k.query, tier: k.tier ?? null, location: k.location ?? null })),
+      };
+    };
+    const want = url.searchParams.get("url");
+    if (want) {
+      const hit = forClient(t.sitePage, p).find((s) => sameKey(s.url, want));
+      if (!hit) throw fail(404, "not-found", "That page is not in the client's page inventory.");
+      return sendJson(res, 200, { ...envelope(p), item: pageRow(hit) });
+    }
+    const rows = forClient(t.sitePage, p).sort((a, b) => String(a.url).localeCompare(String(b.url))).map(pageRow);
+    const pg = pageOf(rows, url);
+    sendJson(res, 200, {
+      ...envelope(p),
+      items: pg.items,
+      nextCursor: pg.nextCursor,
+      services: services.map((s) => ({ name: s.name, url: s.url ?? null, keywords: s.keywords ?? [], brands: s.brands ?? [] })),
+    });
+  });
+
+  // --- /keywords ---------------------------------------------------------------------------------
+  route(/^\/api\/v1\/clients\/([^/]+)\/keywords$/, async ({ res, url, params }) => {
+    const p = await projectOf(params[0]);
+    const t = await tablesOf(["trackedKeyword"]);
+    const own = projectDomain(p);
+    const org = store ? store.latest(p.id, { items: 100 }) : [];
+    const maps = store ? store.latest(p.id, { items: 100, kind: "maps" }) : [];
+    const pick = (list, q) => list.filter((c) => c.keyword === rosterKey(q)).sort((a, b) => b.checkedAt - a.checkedAt)[0] ?? null;
+    const rows = forClient(t.trackedKeyword, p)
+      .filter((k) => k.status === "active")
+      .sort((a, b) => a.query.localeCompare(b.query))
+      .map((k) => {
+        const o = pick(org, k.query);
+        const m = pick(maps, k.query);
+        return {
+          query: k.query,
+          tier: k.tier ?? null,
+          targetPage: k.pageUrl ?? null,
+          location: k.location ?? null,
+          device: k.device ?? null,
+          competitors: (k.competitors ?? []).map((c) => c.domain),
+          organic: o ? { position: own ? positionOf(o.items, own) : null, checkedAt: iso(o.checkedAt), depth: o.depth } : null,
+          maps: m ? { position: own ? mapsPositionOf(m.items, own, [p.name]) : null, checkedAt: iso(m.checkedAt) } : null,
+        };
+      });
+    const pg = pageOf(rows, url);
+    sendJson(res, 200, { ...envelope(p), items: pg.items, nextCursor: pg.nextCursor });
+  });
+
+  // --- /links ------------------------------------------------------------------------------------
+  route(/^\/api\/v1\/clients\/([^/]+)\/links$/, async ({ res, url, params }) => {
+    const p = await projectOf(params[0]);
+    try {
+      const exp = await expFor(p);
+      const { links, hasData } = await linksWithQuarantine(exp);
+      const page = url.searchParams.get("page");
+      const includeSpam = url.searchParams.get("includeSpam") === "1";
+      const pageKey = page ? (page.includes("/") && !/^https?:/i.test(page) ? page : urlKeyOf(page) ?? page) : null;
+      let rows = links.filter((l) => includeSpam || !l.quarantined);
+      if (pageKey) {
+        const lenient = lenientUrlKey(/^https?:/i.test(page) ? page : `https://${page}`);
+        rows = rows.filter((l) => l.targetUrlKey === pageKey || (lenient && lenientUrlKey(`https://${l.targetUrlKey ?? ""}`) === lenient));
+      }
+      rows = rows.sort((a, b) => String(a.sourceDomainKey).localeCompare(String(b.sourceDomainKey)) || String(a.sourceUrlKey).localeCompare(String(b.sourceUrlKey)));
+      const pg = pageOf(rows, url);
+      sendJson(res, 200, {
+        ...envelope(p),
+        hasData,
+        page: pageKey,
+        includeSpam,
+        total: pg.total,
+        items: pg.items.map((l) => {
+          const src = l.displayUrl || l.sourceUrlKey || "";
+          const knownSource = /[/?]/.test(src.replace(/^https?:\/\//i, "").replace(/\/$/, ""));
+          return {
+            // A Search Console "top linking sites" row knows only the domain: say so instead of inventing a URL.
+            sourceUrl: knownSource ? src : null,
+            sourceDomain: l.sourceDomainKey,
+            targetPage: l.targetUrlKey ?? null,
+            anchor: l.anchor ?? "",
+            rel: l.sponsored ? "sponsored" : l.ugc ? "ugc" : l.nofollow ? "nofollow" : "dofollow",
+            dr: l.domainRating ?? null,
+            firstSeen: l.firstSeen ?? null,
+            lastSeen: l.lastSeen ?? null,
+            linkLive: l.linkLive ?? null,
+            tools: [l.gsc ? "gsc" : null, l.inAhrefs ? "ahrefs" : null, l.inSemrush ? "semrush" : null, l.inMangools ? "mangools" : null, l.inDataforseo ? "dataforseo" : null].filter(Boolean),
+            spam: l.quarantined ? { quarantined: true, reason: l.quarantineReason } : { quarantined: false },
+          };
+        }),
+        nextCursor: pg.nextCursor,
+      });
+    } finally {
+      clearTableCache();
+    }
+  });
+
+  // --- /placements -------------------------------------------------------------------------------
+  route(/^\/api\/v1\/clients\/([^/]+)\/placements$/, async ({ res, url, params }) => {
+    const p = await projectOf(params[0]);
+    const t = await tablesOf(["linkPlanItem", "placementKit", "placementVersion", "authorProfile"]);
+    const items = forClient(t.linkPlanItem, p);
+    const kits = new Map(forClient(t.placementKit, p).map((k) => [k.linkPlanItemId, k]));
+    const authors = new Map(forClient(t.authorProfile, p).map((a) => [a.id, a]));
+    const liveByItem = new Map();
+    for (const v of forClient(t.placementVersion, p)) {
+      if (v.kind !== "live") continue;
+      const cur = liveByItem.get(v.linkPlanItemId);
+      if (!cur || v.capturedAt > cur.capturedAt) liveByItem.set(v.linkPlanItemId, v);
+    }
+    const status = url.searchParams.get("status");
+    const since = url.searchParams.get("since");
+    const sinceMs = since ? Date.parse(since) : null;
+    if (since && !Number.isFinite(sinceMs)) throw fail(400, "bad-request", "since must be a date");
+    const itemId = url.searchParams.get("itemId");
+    const shape = (it) => {
+      const kit = kits.get(it.id);
+      const art = capText(kit?.copyText ?? "");
+      const live = liveByItem.get(it.id);
+      const liveCopy = live ? capText(live.copyText) : null;
+      const ctx = live?.linkContext;
+      const author = kit?.authorProfileId ? authors.get(kit.authorProfileId) : null;
+      return {
+        itemId: it.id,
+        status: it.status,
+        month: it.month,
+        targetPage: it.targetPage,
+        anchor: it.anchorText ?? kit?.link?.anchorText ?? null,
+        anchorType: it.anchorType,
+        vendorDomain: it.vendorDomain ?? null,
+        priceUsd: it.currency && it.currency !== "USD" ? null : (it.price ?? null),
+        ...(it.currency && it.currency !== "USD" ? { price: it.price ?? null, currency: it.currency } : {}),
+        fees: it.fees ?? null,
+        paidAt: it.paidAt ?? null,
+        rel: it.lastCheck?.rel ?? null,
+        liveUrl: it.liveUrl ?? null,
+        indexed: it.indexed?.status ?? null,
+        verifiedAt: iso(it.verifiedAt),
+        lostAt: iso(it.lostAt),
+        liveAt: it.liveAt ?? null,
+        kit: kit ? { id: kit.id, title: kit.title, status: kit.status, wordCount: kit.wordCount, author: author ? { name: author.name } : null, byline: kit.byline ?? null, link: { anchorText: kit.link?.anchorText ?? null, targetUrl: kit.link?.targetUrl ?? null, paragraph: kit.link?.paragraph ?? null, sentence: kit.link?.sentence ?? null } } : null,
+        articleText: kit ? art.text : null,
+        articleSha: kit ? sha256(kit.copyText ?? "") : null,
+        truncated: !!kit && art.truncated,
+        liveVersion: live
+          ? {
+              capturedAt: iso(live.capturedAt),
+              href: ctx?.href ?? null,
+              anchor: ctx?.anchor ?? null,
+              rel: ctx?.rel ?? it.lastCheck?.rel ?? null,
+              block: ctx?.sentence ?? null,
+              // The monitor does not record where on the page the link sits (body / sidebar / footer): null until it does.
+              placement: null,
+              copyText: liveCopy.text,
+              truncated: liveCopy.truncated,
+            }
+          : null,
+      };
+    };
+    let rows = items.filter((i) => (!status || i.status === status) && (!sinceMs || (i.updatedAt ?? i.createdAt ?? 0) >= sinceMs) && (!itemId || i.id === itemId));
+    rows = rows.sort((a, b) => (b.month || "").localeCompare(a.month || "") || String(a.id).localeCompare(String(b.id)));
+    if (itemId && !rows.length) throw fail(404, "not-found", "No such Link Plan item for this client.");
+    const pg = pageOf(rows, url);
+    sendJson(res, 200, { ...envelope(p), items: pg.items.map(shape), nextCursor: pg.nextCursor });
+  });
+
+  // --- /prs --------------------------------------------------------------------------------------
+  route(/^\/api\/v1\/clients\/([^/]+)\/prs$/, async ({ res, url, params }) => {
+    const p = await projectOf(params[0]);
+    const t = await tablesOf(["prRelease", "syndication"]);
+    const synd = forClient(t.syndication, p);
+    const rows = forClient(t.prRelease, p)
+      .sort((a, b) => (b.month || "").localeCompare(a.month || "") || (b.version ?? 0) - (a.version ?? 0))
+      .map((r) => {
+        const body = capText(r.body);
+        return {
+          id: r.id,
+          month: r.month,
+          version: r.version,
+          status: r.status,
+          approved: ["approved", "sent", "published"].includes(r.status),
+          approvedAt: iso(r.approvedAt),
+          headline: r.headline,
+          subheadline: r.subheadline ?? null,
+          dateline: r.dateline ?? null,
+          body: body.text,
+          truncated: body.truncated,
+          links: r.links ?? [],
+          facts: r.factCheck ? { result: r.factCheck.result, checkedAt: iso(r.factCheck.checkedAt), items: r.factCheck.facts.map((f) => ({ fact: f.fact, pass: f.pass, evidenceUrl: f.evidenceUrl ?? null })) } : null,
+          syndication: synd
+            .filter((s) => s.prReleaseId === r.id)
+            .map((s) => ({ url: s.url, domain: s.domain, statusCode: s.statusCode ?? null, linkPresent: s.linkPresent ?? null, rel: s.rel ?? null, anchor: s.anchor ?? null, target: s.target ?? null, verifiable: s.verifiable ?? null, networkGroup: s.networkGroup ?? null, indexed: s.indexed?.status ?? null, lostAt: iso(s.lostAt) })),
+        };
+      });
+    const pg = pageOf(rows, url);
+    sendJson(res, 200, { ...envelope(p), items: pg.items, nextCursor: pg.nextCursor });
+  });
+
+  // --- /serp -------------------------------------------------------------------------------------
+  route(/^\/api\/v1\/clients\/([^/]+)\/serp$/, async ({ res, url, params }) => {
+    const p = await projectOf(params[0]);
+    if (!store) throw fail(503, "market-store-unavailable", "The market store isn't available on this server.");
+    const kind = url.searchParams.get("kind") === "maps" ? "maps" : "organic";
+    const from = url.searchParams.get("from") ? Date.parse(url.searchParams.get("from")) : now() - 30 * 86_400_000;
+    const to = url.searchParams.get("to") ? Date.parse(`${url.searchParams.get("to")}T23:59:59Z`.replace(/ZT.*/, "Z")) : now();
+    if (!Number.isFinite(from) || !Number.isFinite(to)) throw fail(400, "bad-request", "from and to must be dates (yyyy-mm-dd)");
+    const keyword = url.searchParams.get("keyword");
+    // With a keyword: every check, the set-aside (suspect) ones flagged. Without: the good ones only.
+    const checks = keyword ? store.history(p.id, keyword, { from, to, kind, items: 100, limit: 2000 }) : store.checksBetween(p.id, { from, to, kind, items: 100, limit: 5000 });
+    const rows = [...checks].sort((a, b) => b.checkedAt - a.checkedAt).map((c) => ({
+      id: c.id,
+      keyword: c.keyword,
+      location: c.location,
+      device: c.device,
+      depth: c.depth,
+      checkedAt: iso(c.checkedAt),
+      source: c.source ?? null,
+      ...(c.suspect ? { suspect: true, suspectReason: c.suspect, rechecked: !!c.rechecked } : {}),
+      ...(c.note ? { note: c.note } : {}),
+      items: c.items,
+    }));
+    const pg = pageOf(rows, url);
+    sendJson(res, 200, { ...envelope(p), kind, items: pg.items, nextCursor: pg.nextCursor, ...(keyword ? {} : { note: "Without a keyword only good checks are listed; pass a keyword to see set-aside (suspect) checks flagged." }) });
+  });
+
+  // --- /competitors ------------------------------------------------------------------------------
+  route(/^\/api\/v1\/clients\/([^/]+)\/competitors$/, async ({ res, params }) => {
+    const p = await projectOf(params[0]);
+    if (!store) throw fail(503, "market-store-unavailable", "The market store isn't available on this server.");
+    const org = store.latest(p.id, { items: 100 });
+    const maps = store.latest(p.id, { items: 100, kind: "maps" });
+    const view = buildCompetitorView({ organic: org, maps, ownDomain: projectDomain(p), ownNames: [p.name] });
+    const linkByDomain = new Map(store.competitorSummaries(p.id).map((s) => [s.competitor, s]));
+    const shape = (r) => {
+      const l = r.domain ? linkByDomain.get(r.domain) : null;
+      return {
+        name: r.name,
+        domain: r.domain,
+        where: r.where,
+        directory: r.directory,
+        bestOrganic: r.bestOrganic,
+        bestMaps: r.bestMaps,
+        keywords: r.keywords.map((k) => ({ keyword: k.keyword, organic: k.organic, maps: k.maps })),
+        ...(r.matchedBy ? { matchedBy: r.matchedBy } : {}),
+        links: l ? { referringDomains: l.referringDomains, links: l.links, dofollowShare: l.dofollowShare, imports: l.imports.map((i) => ({ tool: i.tool, report: i.report, rows: i.rows, asOf: i.asOf })) } : null,
+      };
+    };
+    sendJson(res, 200, {
+      ...envelope(p),
+      mapPackTracked: view.hasMaps,
+      you: view.own,
+      both: view.both.map(shape),
+      organicOnly: view.organicOnly.map(shape),
+      mapsOnly: view.mapsOnly.map(shape),
+    });
+  });
+
+  // --- /what-it-takes ----------------------------------------------------------------------------
+  route(/^\/api\/v1\/clients\/([^/]+)\/what-it-takes$/, async ({ res, url, params }) => {
+    const p = await projectOf(params[0]);
+    const keyword = url.searchParams.get("keyword");
+    if (!keyword) throw fail(400, "bad-request", "keyword is required");
+    try {
+      const h = {
+        resolveExp: async () => expFor(p),
+        quarantinedLinks: (exp) => linksWithQuarantine(exp),
+        anchorClassifier: (exp) => anchorClassifier(exp),
+      };
+      let result;
+      try {
+        result = await computeWhatItTakes(h, p.id, keyword);
+      } catch (e) {
+        // The MCP tool's own refusals (no competitors chosen, no check yet) are plain statements, not server errors.
+        const m = String(e?.message || e);
+        if (/is not tracked|No competitors chosen|has no Google check/.test(m)) throw fail(404, "not-ready", m.replace(/: (suggest_competitors|run_serp_check).*$/, ""));
+        throw e;
+      }
+      // The result has its own `client` (the client's site measured against the competitors), so it sits under `result`
+      // and the envelope's `client` stays {id, name, domain} like everywhere else.
+      const { project: _name, ...rest } = result;
+      sendJson(res, 200, { ...envelope(p), result: rest });
+    } finally {
+      clearTableCache();
+    }
+  });
+
+  return { routes: R };
+}

@@ -306,3 +306,8 @@ comparison; `competitor_positions` carries map positions. See docs/COMPETITOR-PL
 Tokens for LinkMap's access to `/api/v1/*`: hashed, scoped, made and revoked only in the app (Imports → API connections →
 Integration tokens), bearer-only, 120 a minute. Contract §7 records the shapes agreed with the LinkMap session. Nothing is
 switched on for any client. Build log: docs/COMPETITOR-PLAN.md, "RankLens side of the direct API".
+
+### 2026-10-06 (later): LinkMap API, step 2 built (read API); a change-log fix
+`/api/v1/clients/:id/{pages,keywords,links,placements,prs,serp,competitors,what-it-takes}` and `/api/v1/clients`, bearer token with the
+`read` scope. What-it-takes is RankLens's own computation. The SERP change log now reads a keyword's target page from `pageUrl`
+(it read a field that doesn't exist, so the page-type mismatch note never fired); history is re-read once after deploy.

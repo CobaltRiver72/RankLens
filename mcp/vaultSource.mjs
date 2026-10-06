@@ -94,8 +94,18 @@ function base() {
   return (process.env.RANKLENS_URL || "").replace(/\/+$/, "");
 }
 
+/**
+ * An in-process way to reach the server's own routes, for code that runs INSIDE the RankLens server (the /api/v1 read
+ * API reuses these tools' functions rather than forking them). Called as transport(pathAndQuery, init) → a fetch
+ * Response. Unset (the MCP's normal case), requests go over HTTPS with the operator's password as before.
+ */
+let transport = null;
+export function setTransport(fn) {
+  transport = fn;
+}
+
 export function vaultConfigured() {
-  return !!base() && !!process.env.RANKLENS_PASSWORD;
+  return !!transport || (!!base() && !!process.env.RANKLENS_PASSWORD);
 }
 
 async function signIn() {
@@ -185,6 +195,7 @@ export async function loadFromVault() {
  * @param {string} pathAndQuery e.g. "/api/gsc/summary?client=acme"
  */
 export async function authedFetch(pathAndQuery, init = {}) {
+  if (transport) return transport(pathAndQuery, init);
   const get = async () => {
     jar ??= await signIn();
     return fetch(`${base()}${pathAndQuery}`, { ...init, headers: { ...init.headers, Cookie: jar } });

@@ -47,7 +47,7 @@ let clock = Date.parse("2026-10-05T06:00:00Z");
 const KW = ["ceramic coating naples", "ppf naples", "window tint naples", "boat detailing near me"];
 const vault = fakeVault({
   project: [{ id: "p", name: "Client Co", client: "https://client.example/", rankSchedule: { cadence: "daily", depth: 20 }, mapsSchedule: { on: true, depth: 20 } }],
-  trackedKeyword: KW.map((q) => ({ id: `p|${q}`, projectId: "p", query: q, status: "active", location: "Naples, FL", targetPage: "https://client.example/ceramic-coating/" })),
+  trackedKeyword: KW.map((q) => ({ id: `p|${q}`, projectId: "p", query: q, status: "active", location: "Naples, FL", pageUrl: "https://client.example/ceramic-coating/" })),
   sitePage: [{ id: "sp1", projectId: "p", url: "https://client.example/ceramic-coating/", urlKey: "client.example/ceramic-coating", kind: "service" }],
   serpCheck: [],
 });

@@ -626,6 +626,20 @@ async function startPlacementMonitor() {
  * RANKLENS_RANK_SCHEDULER=0 (or false/off/no) — and even on, it spends only for
  * clients whose schedule someone switched on (docs/COMPETITOR-PLAN.md).
  */
+/**
+ * The read API's routes (v1Read.mjs). Its two reads that need the app's own reconciliation and spam rules reuse the MCP
+ * tools' functions, which reach the server through an in-process transport: a loopback request carrying a session cookie
+ * minted here, never a password. Nothing it serves spends or writes.
+ */
+async function mountV1Read(store) {
+  const { createV1Read } = await import("./v1Read.mjs");
+  const { setTransport } = await import("../mcp/vaultSource.mjs");
+  const M = await import("./placementMonitor.mjs");
+  setTransport((pathAndQuery, init = {}) => fetch(`http://127.0.0.1:${PORT}${pathAndQuery}`, { ...init, headers: { ...(init.headers ?? {}), cookie: issueCookie(SESSION_SECRET, SESSION_EPOCH).split(";")[0] } }));
+  const read = createV1Read({ vault: M.createInProcessVault(vault.handle, "linkmap-api"), store, sendJson: json });
+  v1Api.add(...read.routes);
+}
+
 async function startMarket() {
   try {
     const { openMarketStore } = await import("./marketStore.mjs");
@@ -634,8 +648,10 @@ async function startMarket() {
     if (!opened.ok) {
       console.warn(`[ranklens] market     store unavailable: ${opened.reason}`);
       marketApi = createMarketApi({ store: null, scheduler: null, sendJson: json });
+      await mountV1Read(null);
       return;
     }
+    await mountV1Read(opened.store);
     let scheduler = null;
     if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_RANK_SCHEDULER ?? "").trim())) {
       console.log(`[ranklens] market     store on; rank schedule off (RANKLENS_RANK_SCHEDULER=${process.env.RANKLENS_RANK_SCHEDULER})`);

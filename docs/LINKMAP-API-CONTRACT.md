@@ -243,6 +243,24 @@ The sections above left these open. Both sides build to them. Change them here.
 - `/pages?url=<page>` returns one page (site-page record, service page, the keywords that target it); `/links?page=<canonical key>`
   is already in §3.
 
+**Read API: as built (2026-10-06, `server/v1Read.mjs`)**
+- `what-it-takes` returns `{ok, schemaVersion, client: {id, name, domain}, asOf, result: {...}}`. The `what_it_takes` result sits
+  under `result` because it has its own `client` (the client's site measured against the competitors: `result.client.position`,
+  `.mapsPosition`, `.pageDomains` ...). It is the same computation as the MCP tool (`computeWhatItTakes`). 404 `not-ready` with a
+  plain reason when the keyword has no competitors chosen or no Google check yet; 400 without `keyword`.
+- `pages?url=` returns `{..., item}` (one page) instead of `items`; 404 when the page is not in the inventory. A differently
+  written address (www, trailing slash, case) folds to the same page.
+- `links?page=` takes a canonical key (`host/path`) or a URL. Items: `{sourceUrl (null when only the domain is known),
+  sourceDomain, targetPage (canonical key), anchor, rel: dofollow|nofollow|ugc|sponsored, dr, firstSeen, lastSeen, linkLive,
+  tools: [gsc|ahrefs|semrush|mangools|dataforseo], spam: {quarantined, reason?}}`; `includeSpam=1` shows quarantined ones, marked.
+- `clients` items: `{id, name, domain, gscProperty?, schedules: {rank, maps, competitorPulls, sendToLinkmap}}`.
+- `serp?keyword=` lists every check of that keyword with set-aside (suspect) ones flagged (`suspect: true, suspectReason`);
+  without a keyword, good checks only.
+- `competitors` items per list (`both`, `organicOnly`, `mapsOnly`): `{name, domain, where, bestOrganic, bestMaps, keywords: [{keyword,
+  organic, maps}], links: {referringDomains, links, dofollowShare, imports} | null}`; `you` is the client's own positions.
+- `placements` `priceUsd` is null when the item's currency is not USD (then `price` and `currency` are given).
+- The `read` scope only. Nothing here spends or writes; there is no write route.
+
 **Jev gate (until Jev's SFSC re-test has passed)**
 - LinkMap posts a normal `score_placement` payload with `"jev": {"run": false}`. Each Jev factor is
   `{"verdict": null, "score": null, "by": "jev", "notRun": true}`; the top-level `verdict` is `null`; `value` and `roi` carry

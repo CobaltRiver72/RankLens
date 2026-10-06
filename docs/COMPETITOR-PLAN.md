@@ -312,3 +312,12 @@ The earlier stages, now fed by competitors:
   `GET /api/v1/me`. Made and revoked only from the app (`/api/settings/integration-tokens`, `Sec-Fetch-Site: same-origin`):
   Imports → API connections → "Integration tokens". Tests: `test/integration_tokens_check.mjs` (store with a fake clock, then a
   real throwaway server); shared helper `test/lib/throwawayServer.mjs`.
+- **Step 2, read API: BUILT 2026-10-06.** `server/v1Read.mjs`: clients, pages, keywords, links, placements (article text, the
+  monitor's newest live version), prs, serp, competitors, what-it-takes, all under `/api/v1/clients/:id/…`, scope `read`, paged,
+  spam left out, text capped at 200 KB, nothing spends or writes. Links and what-it-takes run THE MCP tools' functions
+  (`linksWithQuarantine`, `anchorClassifier`, `computeWhatItTakes`, now one exported function) through an in-process transport
+  (`setTransport` in `mcp/vaultSource.mjs`: a loopback request with a session cookie minted by the server, never a password), so
+  the numbers equal what the app and Claude show; the table cache is cleared after each such request so big tables don't stay
+  resident. Test: `test/v1_read_check.mjs`. Also fixed in this pass: the SERP change log read a keyword's target page from
+  `targetPage`, a field that doesn't exist (it is `TrackedKeyword.pageUrl`), so "the top 10 no longer matches the target page" never
+  fired on real data; history is re-read once after deploy (`EVENTS_VERSION` 2).

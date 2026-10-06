@@ -115,6 +115,11 @@ export async function readTables(names) {
 /** @type {Map<string, {mtimeMs:number, rows:object[]}>} */
 const tableCache = new Map();
 
+/** Drop every cached table (a long-running host such as the RankLens server must not keep big tables resident between requests). */
+export function clearTableCache() {
+  tableCache.clear();
+}
+
 /**
  * Read → compute → patch, retried when the vault moves in between.
  *

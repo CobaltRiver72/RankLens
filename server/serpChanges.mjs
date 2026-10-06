@@ -36,7 +36,7 @@ export function syncEvents({ store, tables, since = 0, projectId = null }) {
       for (const c of store.goodChecksSince(p.id, { from: since, kind })) {
         const prev = store.lastGood(p.id, c.keyword, c.location, c.device, c.checkedAt, kind);
         const tracked = trackedBy.get(`${p.id}|${c.keyword}`);
-        const targetUrl = tracked?.targetPage ?? null;
+        const targetUrl = tracked?.pageUrl ?? null; // the keyword's target page (TrackedKeyword.pageUrl)
         const key = targetUrl ? canonicalUrlKey(targetUrl) : null;
         const ctx = {
           project: p.id,

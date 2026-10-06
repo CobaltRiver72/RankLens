@@ -10,8 +10,10 @@ import { hashPassword } from "../../server/auth.mjs";
 
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../..");
 
-export async function startThrowawayServer({ env = {}, password = "throwaway check" } = {}) {
+/** `beforeStart(stateDir)` may put things on disk first (for example a seeded market store). */
+export async function startThrowawayServer({ env = {}, password = "throwaway check", beforeStart } = {}) {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "ranklens-v1-"));
+  if (beforeStart) await beforeStart(stateDir);
   const port = 20000 + Math.floor(Math.random() * 20000);
   const base = `http://127.0.0.1:${port}`;
   let log = "";
