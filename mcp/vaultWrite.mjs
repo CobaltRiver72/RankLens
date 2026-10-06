@@ -48,6 +48,7 @@ export const KEY_PATH = {
   prRelease: "id",
   syndication: "id",
   googleUpdate: "id",
+  lmDecision: "id",
 };
 
 export const CLAUDE = "claude";

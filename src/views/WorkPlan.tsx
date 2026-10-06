@@ -23,6 +23,7 @@ import { useAppState } from "@/store/appState";
 import { useCitationActions, useSourceGap, useSourceLibrary } from "@/lib/useSources";
 import { buildSourcePlan } from "@/lib/backlinks/planItems";
 import { SourcePlanSection } from "@/views/work/SourcePlanSection";
+import { FromLinkmap } from "@/views/work/FromLinkmap";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -236,6 +237,8 @@ export function WorkPlan() {
       />
 
       {drafting && projectId && <DraftPlan projectId={projectId} onClose={() => setDrafting(false)} />}
+
+      {projectId && <FromLinkmap projectId={projectId} />}
 
       {/* ---- Add form ---- */}
       {adding && (

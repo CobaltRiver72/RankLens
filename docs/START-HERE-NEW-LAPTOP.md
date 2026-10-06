@@ -338,3 +338,17 @@ Walked Rank Tracker, SERP detail, Competitors, Client → Location, Backlinks �
 scroll, no console errors, empty states say what to do. Fixed: What it takes kept a stale result (and no way to work it out again) after the chosen competitors changed; it now
 clears, and says where its numbers came from and when. Link gap's empty state (and `link_gap`) say to try "1 competitor"; a server with the rank schedule off says so in words.
 
+
+### 2026-10-06 (evening): Decisions, LinkMap results become work you approve
+LinkMap's suggestions and page changes each get **Apply** (anchor, anchor type, target page: on the planned link and its kit, after the kit's checks),
+**Add to Work Plan** and **Dismiss**, in the kit sheet, in Rank Tracker → keyword → Page changes and in a **From LinkMap** list on the Work Plan screen. Each
+asks for a click and shows what will change first. One work item per decision (stable key, so adding twice adds nothing), marked from LinkMap, carrying
+reason, evidence pages, page and keyword. A dismissal is remembered (new synced table `lmDecision`). An out-of-date score, a bought link or a sent kit
+can't be applied. MCP: `linkmap_decisions`, `apply_linkmap_decision` (dryRun first). Contract §8. Nothing spends. The AI visibility build is parked on
+branch `wip/ai-visibility-hold` (not pushed, not deployed) until the user says go.
+
+### 2026-10-06 (later): the app's Content-Security-Policy now reaches the browser live
+Hostinger's CDN (hcdn) replaces the app's CSP header with its own `upgrade-insecure-requests` (its own HTTP→HTTPS 301 carries it too, so it is the edge's,
+not the app's). The policy now also goes out as a `<meta http-equiv>` tag in the sign-in page and the SPA shell (`server/csp.mjs`), which the edge leaves alone;
+the browser enforces both. `frame-ancestors` stays header-only (meta ignores it); X-Frame-Options DENY covers framing. `curl -I` will still show only the
+edge's header: check the page body (`curl -s …/login | grep http-equiv`) instead.

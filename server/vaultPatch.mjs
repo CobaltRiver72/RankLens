@@ -58,11 +58,13 @@ export const PRIMARY_KEY = new Map([
   ["prRelease", "id"],
   ["syndication", "id"],
   ["googleUpdate", "id"],
+  // LinkMap decisions: what the operator did with a suggestion (src/lib/linkmap/decisions.ts)
+  ["lmDecision", "id"],
 ]);
 export const PATCHABLE_TABLES = new Set(PRIMARY_KEY.keys());
 
 /** Tables whose rows belong to a client through `projectId`, so a deleted client's tombstone covers them. */
-const PROJECT_SCOPED = new Set(["workItem", "gamePlanItem", "annotation", "trackedKeyword", "issue", "linkPlanItem", "linkBudget", "serpCheck", "placementKit", "placementVersion", "authorProfile", "prRelease", "syndication"]);
+const PROJECT_SCOPED = new Set(["workItem", "gamePlanItem", "annotation", "trackedKeyword", "issue", "linkPlanItem", "linkBudget", "serpCheck", "placementKit", "placementVersion", "authorProfile", "prRelease", "syndication", "lmDecision"]);
 
 const NAME_RE = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 export const isTableName = (s) => typeof s === "string" && NAME_RE.test(s);

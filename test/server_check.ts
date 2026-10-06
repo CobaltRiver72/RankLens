@@ -104,6 +104,26 @@ async function main() {
   }
   assert((await fetch(`${base}/__vault/meta`, { headers: { cookie } })).status === 200, "the real cookie reads the vault");
 
+  console.log("csp: the policy rides in the HTML too (Hostinger's CDN replaces the header)");
+  {
+    const meta = `<meta http-equiv="Content-Security-Policy" content="`;
+    const login = await fetch(`${base}/login`);
+    const html = await login.text();
+    assert((login.headers.get("content-security-policy") || "").includes("frame-ancestors 'none'"), "the header still carries the full policy");
+    const at = html.indexOf(meta);
+    assert(at > 0 && at < html.indexOf("<style>"), "the login page has the meta policy before its first resource");
+    assert(html.includes("connect-src 'self'") && !html.slice(at, html.indexOf(">", at)).includes("frame-ancestors"), "the meta policy is the real one, minus frame-ancestors");
+    if (fs.existsSync(path.resolve("dist/index.html"))) {
+      for (const enc of ["gzip", "identity"]) {
+        const r = await fetch(`${base}/keywords`, { headers: { cookie, "accept-encoding": enc } });
+        const shell = await r.text();
+        const m = shell.indexOf(meta);
+        assert(r.status === 200 && m > 0 && m < shell.indexOf("<script"), `the SPA shell (${enc}) has the meta policy before its scripts`);
+        assert(shell.split(meta).length === 2, `the SPA shell (${enc}) carries it once`);
+      }
+    } else console.log("  (skipped the SPA shell: dist/ is not built)");
+  }
+
   console.log("static: a malformed escape is a 400, not a 500");
   const bad = await fetch(`${base}/%E0%A4%A`, { headers: { cookie } });
   assert(bad.status === 400, `/%E0%A4%A → ${bad.status}`);

@@ -11,6 +11,8 @@
 import * as React from "react";
 import { Loader2 } from "lucide-react";
 import { lmPageResult, lmPlacementResult, lmRequest, lmResults, type LmFactor, type LmResult, type PageScore, type PlacementScore, type SubjectState } from "@/lib/linkmap/client";
+import { decisionsFromResults, type Decision } from "@/lib/linkmap/decisions";
+import { DecisionActions } from "@/components/DecisionActions";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -136,7 +138,7 @@ function Withheld({ n }: { n: number }) {
 }
 
 /** The result of a planned or live link: separated from the fetching so it can be rendered (and tested) on its own. Never throws on a strange payload. */
-export function PlacementScoreResult({ p, withheld, failed }: { p: PlacementScore; withheld: number; failed?: { error: string | null } | null }) {
+export function PlacementScoreResult({ p, withheld, failed, decisions }: { p: PlacementScore; withheld: number; failed?: { error: string | null } | null; decisions?: Decision[] }) {
   const state = { failed };
   return (
         <div className="space-y-2 text-sm">
@@ -159,7 +161,7 @@ export function PlacementScoreResult({ p, withheld, failed }: { p: PlacementScor
           )}
           {list(p.suggestions).length > 0 && (
             <div className="space-y-1 text-xs">
-              <p className="font-medium">Suggestions (apply them in the kit yourself)</p>
+              <p className="font-medium">Suggestions{decisions ? "" : " (apply them in the kit yourself)"}</p>
               <ul className="space-y-1">
                 {list(p.suggestions).map((s0, i) => {
                   const s = rec(s0);
@@ -167,6 +169,7 @@ export function PlacementScoreResult({ p, withheld, failed }: { p: PlacementScor
                     <li key={i} className="rounded-md border bg-muted/30 p-2 [overflow-wrap:anywhere]">
                       <span className="font-medium">{text(s.what)}</span>
                       {text(s.why) ? <span className="text-muted-foreground"> — {text(s.why)}</span> : null}
+                      {decisions?.find((d) => d.what === text(s.what).trim()) && <DecisionActions d={decisions.find((d) => d.what === text(s.what).trim())!} />}
                     </li>
                   );
                 })}
@@ -180,7 +183,7 @@ export function PlacementScoreResult({ p, withheld, failed }: { p: PlacementScor
 }
 
 /** The page changes of a target page, on its own for the same reason. */
-export function PageChangesResult({ p, withheld }: { p: PageScore; withheld: number }) {
+export function PageChangesResult({ p, withheld, decisions }: { p: PageScore; withheld: number; decisions?: Decision[] }) {
   return (
         <div className="space-y-2 text-xs">
           <p className="text-muted-foreground">
@@ -198,6 +201,7 @@ export function PageChangesResult({ p, withheld }: { p: PageScore; withheld: num
                     <span className="font-medium">{text(c.what)}</span>
                     {text(c.why) ? <span className="text-muted-foreground"> — {text(c.why)}</span> : null}
                     {ev.length > 0 && <span className="mt-0.5 block text-[11px] text-muted-foreground">Seen on: {ev.slice(0, 3).join(", ")}</span>}
+                    {decisions?.find((d) => d.what === text(c.what).trim() && (d.changeType ?? "") === text(c.type).trim().toLowerCase()) && <DecisionActions d={decisions.find((d) => d.what === text(c.what).trim() && (d.changeType ?? "") === text(c.type).trim().toLowerCase())!} />}
                   </li>
                 );
               })}
@@ -221,6 +225,9 @@ export function PageChangesResult({ p, withheld }: { p: PageScore; withheld: num
         </div>
   );
 }
+
+/** The decisions in one result (the keys the Work Plan list and the MCP use too). */
+const decisionsOf = (projectId: string, r: LmResult<unknown>) => decisionsFromResults(projectId, [{ kind: r.kind, subjectKey: r.subjectKey, scoredAt: r.scoredAt, stale: r.stale, payload: r.payload }]);
 
 /** The kit sheet's "LinkMap score" for one Link Plan item: draft before it is live, live once it is. */
 export function PlacementScoreCard({ projectId, itemId, live }: { projectId: string; itemId: string; live: boolean }) {
@@ -252,7 +259,7 @@ export function PlacementScoreCard({ projectId, itemId, live }: { projectId: str
       ) : !r ? (
         <p className="text-xs text-muted-foreground">{state.pending ? "Queued: LinkMap will score it when your Mac picks the job up." : state.failed ? `LinkMap couldn't score it: ${text(state.failed.error) || "failed"}` : "Not scored yet."}</p>
       ) : (
-        <PlacementScoreResult p={p!} withheld={withheld} failed={state.failed} />
+        <PlacementScoreResult p={p!} withheld={withheld} failed={state.failed} decisions={decisionsOf(projectId, r!)} />
       )}
       {state?.on && (
         <div className="flex flex-wrap items-center gap-2">
@@ -296,7 +303,7 @@ export function PageChangesCard({ projectId, pageUrl, keyword }: { projectId: st
       ) : !r ? (
         <p className="text-xs text-muted-foreground">{state.pending ? "Queued: LinkMap will read the page when your Mac picks the job up." : state.failed ? `LinkMap couldn't read the page: ${text(state.failed.error) || "failed"}` : "Not looked at yet."}</p>
       ) : (
-        <PageChangesResult p={p!} withheld={withheld} />
+        <PageChangesResult p={p!} withheld={withheld} decisions={decisionsOf(projectId, r!)} />
       )}
       {state?.on && (
         <div className="flex flex-wrap items-center gap-2">

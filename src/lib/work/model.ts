@@ -31,6 +31,11 @@ export interface NewWorkInput extends Provenance {
   doneOn?: string;
   observed?: string;
   notes?: string;
+  /** Items that came from LinkMap (lib/linkmap/decisions.ts): the mark, why, the keyword and the pages it pointed at. */
+  source?: string;
+  keyword?: string;
+  reason?: string;
+  evidenceUrls?: string[];
 }
 
 export interface Clock {
@@ -63,6 +68,10 @@ export function buildWorkItem(input: NewWorkInput, id: string, clock: Clock): Wo
     doneOn: status === "done" ? input.doneOn || clock.today : undefined,
     observed: input.observed?.trim() || undefined,
     notes: input.notes,
+    ...(input.source ? { source: input.source } : {}),
+    ...(input.keyword ? { keyword: input.keyword } : {}),
+    ...(input.reason ? { reason: input.reason } : {}),
+    ...(input.evidenceUrls?.length ? { evidenceUrls: input.evidenceUrls } : {}),
     createdBy: input.createdBy,
     updatedBy: input.createdBy,
     evidence: input.evidence?.trim() || undefined,
