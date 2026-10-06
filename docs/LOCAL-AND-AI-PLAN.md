@@ -41,6 +41,22 @@ Build sessions follow this file. Change it here, never only in code.
 
 ---
 
+## Phase L0: accuracy foundation — BUILT 2026-10-06 (not yet confirmed on real data)
+
+**Built as planned, with these changes (decided while building):**
+- **Maps depth is 100 by default** and a schedule saved at 20 is read as 100 (same price: billed per 100). `MapsSchedule` gained `zoom` (default 14) and `searchPlaces` (`false` = send `search_places: false`; off by default until the real test decides).
+- **A mismatch is judged by location code only.** We ask by numeric code (from the free list, cached weekly in `STATE_DIR/dataforseo/locations-us.json`); if DataForSEO answers with another code the check is set aside. A coordinate has no code to compare, so what DataForSEO echoes for a coordinate is read in the one real test check.
+- **Claude only suggests the pin.** `set_home_point` never sets `confirmedAt`; the user confirms in Client → Location. Moving a pin needs confirming again.
+- **Pin matching is strict:** by website, or by a name that is identical or begins with the other (the shorter 12+ characters).
+- **A new starting point** for a keyword is one change-log event (`origin-change`); no rank moves are read across it.
+- **`DATAFORSEO_BASE_URL`** (local addresses only) points at a fake DataForSEO for tests and UI checks.
+- **Extra routes:** `GET /api/market/listings`, `POST /api/market/find-listing` (live queue, $0.002, second click), `GET /api/market/geocode` (OpenStreetMap, for "another city's center").
+- **Code:** `src/lib/serp/point.ts`, `src/lib/dataforseo/prices.ts`, `companion/providers/locations.mjs`, `server/geocode.mjs`, `mcp/tools/localPoint.mjs`, `src/views/client/Location.tsx`, `src/views/rank/CheckedFrom.tsx`, `src/components/PinMap.tsx` (Leaflet, loaded on demand). Tests: `local_accuracy_check.mjs`, `local_point_mcp_check.mjs`.
+
+**Still open:** the one real test check on SFSC (< 1 cent, needs the user's yes) and the user confirming SFSC's pin.
+
+**Original spec:**
+
 ## Phase L0: accuracy foundation (small; first; blocks L2 and helps all)
 
 ### Backend

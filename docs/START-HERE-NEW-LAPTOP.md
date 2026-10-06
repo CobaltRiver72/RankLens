@@ -321,3 +321,8 @@ LinkMap's results show in the kit sheet (LinkMap score), the Link Plan (value / 
 (and "Jev not run" / upper bound when it was), and pass the agency-name / disavow guard before display. MCP: `request_linkmap_score`, `linkmap_results`.
 Nothing is switched on for any client; SFSC is the user's switch after the end-to-end test with LinkMap. Full build log: docs/COMPETITOR-PLAN.md,
 "RankLens side of the direct API"; the contract is docs/LINKMAP-API-CONTRACT.md.
+
+### 2026-10-06 (later): Local phase L0 built, accuracy (deployed on the user's go)
+Checks run from the shop's exact pin once the user confirms it (Client → Location); each check keeps the Google link, what was asked and where it ran;
+a check from another place than asked is set aside; maps read 100 businesses; `DATAFORSEO_SANDBOX=1`. New MCP: `set_home_point` (suggests only),
+`set_keyword_check_from`. Not yet run: the one real test check (user's yes first). L1 and later are deferred. See docs/LOCAL-AND-AI-PLAN.md, Phase L0.
