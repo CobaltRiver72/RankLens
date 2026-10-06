@@ -292,3 +292,8 @@ checks"). The SFSC 06:02 UTC run is marked suspect by the one-time re-read of hi
 DataForSEO Google Maps SERP, $0.0006 a check (per SERP of up to 100 results; checked on dataforseo.com). Per-client switch
 `project.mapsSchedule`, off until turned on, cost shown first, follows the Google schedule. SFSC would be about $0.29 a
 month. Stored in the market store as `maps` items. See docs/COMPETITOR-PLAN.md. New `test/maps_check.mjs`.
+
+### 2026-10-06 (later): items C and D built, the Competitors page and the SERP change log
+New sidebar page **Competitors**: organic / map pack / both, "What changed" (dated change log with review notes, page-type
+changes, probable Google updates) and "Who moved when". 4 new MCP tools (`market_competitors`, `serp_changes`,
+`competitor_timeline`, `review_serp_change`). See docs/COMPETITOR-PLAN.md. Tests `serp_changes_check.ts`, `serp_changelog_check.mjs`.

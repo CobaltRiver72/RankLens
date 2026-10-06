@@ -74,3 +74,57 @@ export function checkFor(checks: readonly MarketCheck[], k: { query: string; loc
   const dev = k.device ?? defaultDevice;
   return mine.find((c) => c.location.toLowerCase() === loc && c.device === dev) ?? mine.find((c) => c.location.toLowerCase() === loc) ?? [...mine].sort((a, b) => b.checkedAt - a.checkedAt)[0];
 }
+
+/** A stored good check with its results (organic, or maps when `kind` is "maps"), for the Competitors page. */
+export interface StoredCheck {
+  id: string;
+  keyword: string;
+  location: string;
+  device: "desktop" | "mobile";
+  depth: number;
+  checkedAt: number;
+  items: RankedItem[];
+  itemTypes?: string[];
+}
+export const checksSince = (projectId: string, kind: "organic" | "maps", days = 30, keyword?: string, items = 20) =>
+  get<{ checks: StoredCheck[] }>(`checks?client=${encodeURIComponent(projectId)}&kind=${kind}&days=${days}&items=${items}${keyword ? `&keyword=${encodeURIComponent(rosterKey(keyword))}` : ""}`).then((b) => b.checks);
+
+/** What a person did with a change (or a day of changes). */
+export interface ChangeReview {
+  note: string | null;
+  reviewedAt: number | null;
+  action: string | null;
+  annotationId: string | null;
+  updatedAt: number;
+  updatedBy: string | null;
+}
+export interface ChangeEventRow {
+  id: string;
+  keyword: string;
+  kind: string;
+  severity: "high" | "normal" | "info";
+  at: number;
+  day: string;
+  summary: string;
+  who?: string;
+  review?: ChangeReview;
+}
+export interface ChangeDay {
+  id: string;
+  day: string;
+  events: ChangeEventRow[];
+  keywordsChanged: number;
+  keywordsChecked: number;
+  probableUpdate: boolean;
+  review?: ChangeReview;
+}
+export const changeLog = (projectId: string, keyword?: string) =>
+  get<{ days: ChangeDay[]; firstCheckAt: number | null }>(`changes?client=${encodeURIComponent(projectId)}${keyword ? `&keyword=${encodeURIComponent(rosterKey(keyword))}` : ""}`);
+
+/** Save a note / reviewed / action on a change or a day. Only the fields given change. */
+export async function saveChangeNote(projectId: string, id: string, patch: { note?: string | null; reviewed?: boolean; action?: string | null; annotationId?: string | null }): Promise<ChangeReview> {
+  const res = await fetch(`/api/market/changes/note?client=${encodeURIComponent(projectId)}&id=${encodeURIComponent(id)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...patch, by: "app" }) });
+  const body = (await res.json().catch(() => null)) as { ok?: boolean; review?: ChangeReview; message?: string } | null;
+  if (!res.ok || !body?.ok || !body.review) throw new Error(body?.message || `HTTP ${res.status}`);
+  return body.review;
+}

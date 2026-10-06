@@ -49,6 +49,37 @@ CREATE TABLE IF NOT EXISTS serp_item (
 );
 CREATE INDEX IF NOT EXISTS serp_item_check ON serp_item (check_id, type, pos);
 CREATE INDEX IF NOT EXISTS serp_item_domain ON serp_item (domain, check_id);
+-- The SERP change log (handoff item D): one row per change a good check shows against the good check before it
+-- (src/lib/serp/changes.ts). The id is stable (check + kind + who), so reading a pair twice stores nothing twice.
+CREATE TABLE IF NOT EXISTS serp_event (
+  id TEXT PRIMARY KEY,
+  project TEXT NOT NULL,
+  keyword TEXT NOT NULL,
+  location TEXT,
+  device TEXT,
+  kind TEXT NOT NULL,
+  severity TEXT NOT NULL,
+  check_id TEXT,
+  at INTEGER NOT NULL,
+  day TEXT NOT NULL,
+  who TEXT,
+  summary TEXT NOT NULL,
+  detail TEXT
+);
+CREATE INDEX IF NOT EXISTS serp_event_project ON serp_event (project, at);
+-- What a person did with a change (or with a day of changes, id "day|<project>|<yyyy-mm-dd>"): a note, reviewed or not,
+-- what was done about it. Never deleted with the events; events can be re-read, notes stay.
+CREATE TABLE IF NOT EXISTS serp_event_note (
+  id TEXT PRIMARY KEY,
+  project TEXT NOT NULL,
+  note TEXT,
+  reviewed_at INTEGER,
+  action TEXT,
+  annotation_id TEXT,
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT
+);
+CREATE INDEX IF NOT EXISTS serp_event_note_project ON serp_event_note (project);
 -- Competitors' backlinks (Phase 2): one import = one export file (Ahrefs, Semrush, Mangools) or one API pull,
 -- for ONE competitor of ONE client. Only complete imports count; the latest per tool + report is current.
 CREATE TABLE IF NOT EXISTS bl_import (
@@ -322,7 +353,7 @@ function createMarketStore(db, file) {
       device === "mobile" ? "mobile" : "desktop",
       before === Infinity ? Number.MAX_SAFE_INTEGER : before,
     );
-    return r ? { id: r.id, checkedAt: r.checked_at, depth: r.depth, items: itemsOf(r.id, 500) } : null;
+    return r ? { id: r.id, checkedAt: r.checked_at, depth: r.depth, itemTypes: r.item_types ? String(r.item_types).split(",") : [], items: itemsOf(r.id, 500) } : null;
   }
 
   /** How many suspect checks sit right before a time (no good check between them and it) for one keyword + location + device. */
@@ -345,6 +376,109 @@ function createMarketStore(db, file) {
   /** Every good scheduled check of a client from a time on, oldest first, with results — for the one-time re-read of history. */
   function scheduledChecks(project, { from = 0, kind = "organic" } = {}) {
     return prep("SELECT * FROM serp_check WHERE project = ? AND kind = ? AND source = 'schedule' AND error IS NULL AND checked_at >= ? ORDER BY checked_at").all(String(project), kind, from).map((r) => ({ ...r, items: itemsOf(r.id, 500) }));
+  }
+
+  /** Every good check of a client from a time on, oldest first, with all results (for reading the changes). */
+  function goodChecksSince(project, { from = 0, kind = "organic" } = {}) {
+    return prep("SELECT * FROM serp_check WHERE project = ? AND kind = ? AND error IS NULL AND suspect IS NULL AND checked_at >= ? ORDER BY checked_at").all(String(project), kind, from).map((r) => ({
+      id: r.id,
+      keyword: r.keyword,
+      location: r.location,
+      device: r.device,
+      depth: r.depth,
+      checkedAt: r.checked_at,
+      itemTypes: r.item_types ? String(r.item_types).split(",") : [],
+      items: itemsOf(r.id, 500),
+    }));
+  }
+
+  /** Good checks of a client in a time range (for the Competitors view and "who moved when"): results capped per check. */
+  function checksBetween(project, { from = 0, to = Date.now(), kind = "organic", keyword = null, items = 20, limit = 5000 } = {}) {
+    return prep(
+      `SELECT * FROM serp_check WHERE project = ? AND kind = ? AND error IS NULL AND suspect IS NULL AND checked_at BETWEEN ? AND ? AND (? IS NULL OR keyword = ?) ORDER BY checked_at LIMIT ?`,
+    )
+      .all(String(project), kind, from, to, keyword ? kwKey(keyword) : null, keyword ? kwKey(keyword) : null, limit)
+      .map((r) => ({ ...rowOut(r, items), itemTypes: r.item_types ? String(r.item_types).split(",") : [] }));
+  }
+
+  // --- the change log ----------------------------------------------------------------------------
+
+  /** Store changes; one already stored (same id) is left alone. Returns how many were new. */
+  function addEvents(events) {
+    const ins = prep("INSERT OR IGNORE INTO serp_event (id, project, keyword, location, device, kind, severity, check_id, at, day, who, summary, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    let n = 0;
+    db.exec("BEGIN");
+    try {
+      for (const e of events) {
+        const r = ins.run(String(e.id), String(e.project), kwKey(e.keyword), e.location ?? null, e.device ?? null, e.kind, e.severity, e.checkId ?? null, Math.floor(e.at), e.day, e.who ?? null, String(e.summary).slice(0, 1000), e.detail ? JSON.stringify(e.detail) : null);
+        n += Number(r.changes);
+      }
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+    return n;
+  }
+
+  /** A client's changes in a time range, newest first. */
+  function events(project, { from = 0, to = Date.now(), keyword = null, limit = 5000 } = {}) {
+    return prep("SELECT * FROM serp_event WHERE project = ? AND at BETWEEN ? AND ? AND (? IS NULL OR keyword = ?) ORDER BY at DESC, id LIMIT ?")
+      .all(String(project), from, to, keyword ? kwKey(keyword) : null, keyword ? kwKey(keyword) : null, limit)
+      .map((r) => ({
+        id: r.id,
+        project: r.project,
+        keyword: r.keyword,
+        kind: r.kind,
+        severity: r.severity,
+        at: r.at,
+        day: r.day,
+        checkId: r.check_id,
+        ...(r.location ? { location: r.location } : {}),
+        ...(r.device ? { device: r.device } : {}),
+        summary: r.summary,
+        ...(r.who ? { who: r.who } : {}),
+        ...(r.detail ? { detail: JSON.parse(r.detail) } : {}),
+      }));
+  }
+
+  /** How many different keywords had a good check on each UTC day (the denominator for "many moved at once"). */
+  function checkedByDay(project, { from = 0, to = Date.now() } = {}) {
+    const out = new Map();
+    for (const r of prep(
+      `SELECT strftime('%Y-%m-%d', checked_at / 1000, 'unixepoch') AS d, COUNT(DISTINCT keyword) AS n FROM serp_check WHERE project = ? AND kind = 'organic' AND error IS NULL AND suspect IS NULL AND checked_at BETWEEN ? AND ? GROUP BY d`,
+    ).all(String(project), from, to)) out.set(r.d, r.n);
+    return out;
+  }
+
+  /** Is this a change of this client's, or one of its days (`day|<project>|<yyyy-mm-dd>`)? */
+  const eventExists = (id, project) => String(id).startsWith(`day|${project}|`) || !!prep("SELECT 1 FROM serp_event WHERE id = ? AND project = ?").get(String(id), String(project));
+
+  const firstCheckAt = (project) => prep("SELECT MIN(checked_at) AS at FROM serp_check WHERE project = ? AND error IS NULL AND suspect IS NULL").get(String(project))?.at ?? null;
+
+  /** A person's note on a change (or a day). Only the fields given are changed. `reviewed`: true marks it reviewed now, false clears it. */
+  function setNote(id, project, { note, reviewed, action, annotationId } = {}, by = null, now = Date.now()) {
+    const cur = prep("SELECT * FROM serp_event_note WHERE id = ?").get(String(id));
+    const next = {
+      note: note !== undefined ? (note === null || note === "" ? null : String(note).slice(0, 4000)) : (cur?.note ?? null),
+      reviewed_at: reviewed === undefined ? (cur?.reviewed_at ?? null) : reviewed ? (cur?.reviewed_at ?? now) : null,
+      action: action !== undefined ? (action === null || action === "" ? null : String(action).slice(0, 2000)) : (cur?.action ?? null),
+      annotation_id: annotationId !== undefined ? (annotationId || null) : (cur?.annotation_id ?? null),
+    };
+    prep(
+      `INSERT INTO serp_event_note (id, project, note, reviewed_at, action, annotation_id, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET note = excluded.note, reviewed_at = excluded.reviewed_at, action = excluded.action, annotation_id = excluded.annotation_id, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+    ).run(String(id), String(project), next.note, next.reviewed_at, next.action, next.annotation_id, now, by);
+    return { id: String(id), note: next.note, reviewedAt: next.reviewed_at, action: next.action, annotationId: next.annotation_id, updatedAt: now, updatedBy: by };
+  }
+
+  /** Every note of a client, by change (or day) id. */
+  function notes(project) {
+    const out = {};
+    for (const r of prep("SELECT * FROM serp_event_note WHERE project = ?").all(String(project))) {
+      out[r.id] = { note: r.note, reviewedAt: r.reviewed_at, action: r.action, annotationId: r.annotation_id, updatedAt: r.updated_at, updatedBy: r.updated_by };
+    }
+    return out;
   }
 
   const projectsWithChecks = () => prep("SELECT DISTINCT project FROM serp_check").all().map((r) => r.project);
@@ -512,5 +646,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, addCheck, has, latest, history, positions, lastChecked, lastGood, suspectsBefore, markSuspect, noteCheck, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
+  return { file, addCheck, has, latest, history, positions, lastChecked, lastGood, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
 }

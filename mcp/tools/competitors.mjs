@@ -20,7 +20,7 @@ import { DRY_RUN, EVIDENCE, PROJECT, guarded, json, projectRef, resolveProject, 
 
 const CADENCE = z.enum(["off", "daily", "weekly", "monthly", "custom"]);
 
-async function market(pathAndQuery, init) {
+export async function market(pathAndQuery, init) {
   const res = await authedFetch(`/api/market/${pathAndQuery}`, init);
   const body = await res.json().catch(() => null);
   if (!res.ok || !body?.ok) throw new Error(`Market store: HTTP ${res.status}${body?.message ? ` — ${body.message}` : body?.code ? ` (${body.code})` : ""}`);

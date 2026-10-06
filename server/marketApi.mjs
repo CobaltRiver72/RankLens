@@ -6,6 +6,10 @@
 // GET  /api/market/latest?client=[&kind=maps]     latest check per keyword (+ the one before), with results; kind=maps: the map pack's businesses
 // GET  /api/market/history?client=&keyword=[&days=&location=&device=&kind=maps]   every check of one keyword
 // GET  /api/market/positions?client=&keyword=&domains=a,b[&days=&location=&device=]   each domain's position per check
+// GET  /api/market/checks?client=[&kind=maps&keyword=&days=&items=]   every good check in the last N days (default 30), with results
+// GET  /api/market/changes?client=[&keyword=&from=&to=]      the SERP change log: days of dated changes (a day many keywords moved is a
+//      probable Google update) with each person's note, reviewed state and action taken
+// POST /api/market/changes/note?client=&id=   body { note?, reviewed?, action?, annotationId? }: write a note on a change or a day
 // GET  /api/market/preview[?client=]              what is due now and what it would cost (spends nothing)
 // POST /api/market/run?client=[&force=1]          run what is due for a client now (force: all its scheduled keywords). Spends.
 //
@@ -25,6 +29,7 @@
 // ---------------------------------------------------------------------------
 
 import { estimatePull, fetchBacklinks, pullCompetitorBacklinks, pullSources } from "./backlinkPull.mjs";
+import { groupByDay } from "../src/lib/serp/changes.ts";
 
 const DAY = 86_400_000;
 const MAX_BODY = 12 * 1024 * 1024;
@@ -85,6 +90,28 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
         const domains = (url.searchParams.get("domains") || "").split(",").map((d) => d.trim()).filter(Boolean).slice(0, 20);
         if (!keyword || !domains.length) return sendJson(res, 400, { ok: false, code: "keyword-and-domains-required" }), true;
         return sendJson(res, 200, { ok: true, points: store.positions(client, keyword, domains, { from: now() - days(url, 90) * DAY, to: now(), location: opt(url, "location"), device: opt(url, "device") }) }), true;
+      }
+      if (req.method === "GET" && p === "/api/market/checks") {
+        if (!needClient()) return true;
+        return sendJson(res, 200, { ok: true, checks: store.checksBetween(client, { from: now() - days(url, 30) * DAY, to: now(), kind: kindOf(url), keyword: opt(url, "keyword"), items: Math.min(Number(url.searchParams.get("items")) || 20, 100) }) }), true;
+      }
+      if (req.method === "GET" && p === "/api/market/changes") {
+        if (!needClient()) return true;
+        const from = Number(url.searchParams.get("from")) || 0;
+        const to = Number(url.searchParams.get("to")) || now();
+        const evs = store.events(client, { from, to, keyword: opt(url, "keyword") });
+        const notes = store.notes(client);
+        const groups = groupByDay(evs, store.checkedByDay(client, { from, to })).map((g) => ({ ...g, events: g.events.map((e) => ({ ...e, ...(notes[e.id] ? { review: notes[e.id] } : {}) })), ...(notes[g.id] ? { review: notes[g.id] } : {}) }));
+        return sendJson(res, 200, { ok: true, days: groups, firstCheckAt: store.firstCheckAt(client), events: evs.length }), true;
+      }
+      if (req.method === "POST" && p === "/api/market/changes/note") {
+        if (!needClient()) return true;
+        const id = url.searchParams.get("id");
+        if (!id) return sendJson(res, 400, { ok: false, code: "id-required" }), true;
+        if (!store.eventExists(id, client)) return sendJson(res, 404, { ok: false, code: "no-such-change", message: "That change isn't in this client's log." }), true;
+        const body = await readBody(req);
+        const saved = store.setNote(id, client, { note: body.note, reviewed: body.reviewed, action: body.action, annotationId: body.annotationId }, typeof body.by === "string" ? body.by.slice(0, 40) : "app", now());
+        return sendJson(res, 200, { ok: true, review: saved }), true;
       }
       if (req.method === "GET" && p === "/api/market/preview") {
         if (!scheduler) return sendJson(res, 503, { ok: false, code: "scheduler-off" }), true;

@@ -208,6 +208,44 @@ about $14.40 a month. (`src/lib/serp/depth.ts` `MAPS_COST_PER_SERP`, `mapsCheckC
 - Read: `GET /api/market/latest?client=&kind=maps`, `history?...&kind=maps`; `preview` shows `mapsDue` and the total cost.
 - Tests: `test/maps_check.mjs`; the MCP part in `test/competitors_mcp_check.mjs`.
 
+## Competitors page: organic, map pack, both (handoff item C) — BUILT 2026-10-06
+
+New sidebar page **Competitors** (the user lifted the "no new pages" rule for it), three tabs. Tab 1 "Competitors"
+(`src/views/competitors/CompetitorList.tsx`, rules `src/lib/market/competitorsView.ts`): built from the latest stored check of
+each keyword (organic top 10, map top 10). **Organic competitors** and **map competitors** are listed separately; a
+business in BOTH is badged "Both: main competitor", listed first, and shown with its organic and map positions per
+keyword. The client's own organic and map positions sit on top. A map listing is matched to an organic domain by its
+website; with no website, by a confident name match to the domain's brand ("Ceramic Pro Naples" / ceramicpronaples.com;
+mostly-generic names never match); otherwise it stays map-only, kept by its cid / place id. "Choose" adds a competitor to
+the client's list and to the keywords it ranks on (competitors are websites: a business with no website can't be chosen).
+No map data yet: the tab says so and shows what switching it on would cost (it never spends). MCP `market_competitors`.
+
+## SERP change log (handoff item D) — BUILT 2026-10-06
+
+Tab 2 "What changed" and tab 3 "Who moved when" of the Competitors page; MCP `serp_changes`, `competitor_timeline`,
+`review_serp_change`.
+- **Daily diff** (`src/lib/serp/changes.ts`, run by the scheduler after every pass, `server/serpChanges.mjs`): each good
+  check against the good check before it, per keyword: who entered or left the organic top 10 and the map top 10, moves of 3+
+  places, the client's own moves (organic and map), SERP features appearing or going (AI overview, local pack, People also
+  ask, videos, featured snippet ...), and the first look of each keyword as a baseline. Suspect checks never take part.
+  Stored in `market.sqlite` `serp_event` (stable ids: reading a pair twice stores nothing twice; the first read after a deploy
+  covers all stored history).
+- **The consensus** (`src/lib/serp/pageType.ts`): each top-10 result is a directory, forum/social, blog/news article, local
+  business page, national brand or marketplace (plain rules over domain, address, title; "local business page" is the
+  default). The dominant type needs 4 results and a lead, else the SERP is "mixed". A dominant-type change (directories →
+  articles) is a high-importance `page-type-change`; the dominant type not matching the target page's type (the page kind in
+  the sitemap inventory: service/location/home → local business page; blog/blogpost → article) is a `page-type-mismatch`,
+  noted when it starts, not every day: "consider changing the page's layout or type".
+- **Days:** a day many keywords changed on (3 and at least half of those checked) is one "probable Google update"; it can be
+  logged as an annotation (kind `algorithm-update`) with one click.
+- **Review:** every change and every day takes a note, a "reviewed" tick and an "action taken" (`serp_event_note`, server
+  side; notes stay when events are re-read). Counting starts at `project.startedAt` (set on the tab), else the first check.
+- **Who moved when:** a row per competitor, a column per date, positions in the cells, our row on top; organic and map
+  pack separately; one keyword or each one's best position; 14/30/90 days.
+- API: `GET /api/market/changes`, `POST /api/market/changes/note`, `GET /api/market/checks`.
+- Tests: `test/serp_changes_check.ts` (pure), `test/serp_changelog_check.mjs` (server), the MCP part of
+  `test/competitors_mcp_check.mjs`. Checked in the browser at 800 px and 375 px on invented data.
+
 ## Phase 4 — what the top pages have (with LinkMap)
 
 For each money keyword, LinkMap reads the top 3–4 competitor pages (only those pages, not whole sites)

@@ -33,6 +33,7 @@ import { registerWorkResultsTools } from "./tools/workResults.mjs";
 import { registerWorkPlanDraftTools } from "./tools/workPlanDraft.mjs";
 import { registerClientReportTools } from "./tools/clientReport.mjs";
 import { registerCompetitorTools } from "./tools/competitors.mjs";
+import { registerSerpChangeTools } from "./tools/serpChanges.mjs";
 import { registerCompetitorBacklinkTools } from "./tools/competitorBacklinks.mjs";
 import { registerFleetKeywordTools } from "./tools/fleetKeywords.mjs";
 
@@ -1012,6 +1013,7 @@ registerWorkResultsTools(server);
 registerWorkPlanDraftTools(server);
 registerClientReportTools(server);
 registerCompetitorTools(server);
+registerSerpChangeTools(server);
 registerCompetitorBacklinkTools(server, { resolveExp: resolveProject, quarantinedLinks, anchorClassifier });
 registerFleetKeywordTools(server);
 registerSiteTools(server);

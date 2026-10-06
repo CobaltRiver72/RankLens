@@ -163,6 +163,30 @@ async function main() {
   assert.deepEqual(pos.topNow.top.map((t) => t.domain), ["rival.invalid", "yelp.com", "other.invalid", "client.invalid"]);
   log("  ok: competitor_positions — ours and each competitor's, check by check, and the top 4 now");
 
+  // The change log and the Competitors view: read from the stored checks, with the user's review kept beside the changes.
+  for (const t of ["market_competitors", "serp_changes", "competitor_timeline", "review_serp_change"]) assert.ok(tools.includes(t), t);
+  const chLog = await call("serp_changes", { project: P.id });
+  const all = chLog.days.flatMap((d) => d.changes);
+  assert.ok(all.some((c) => c.kind === "baseline" && c.keyword === "ppf naples"), "the first check is the baseline");
+  const mine = all.find((c) => c.kind === "own-move" && c.keyword === "ceramic coating naples");
+  assert.match(mine.summary, /You fell from #3 to #4/);
+  const dryRev = await call("review_serp_change", { project: P.id, id: mine.id, note: "looked at it", dryRun: true });
+  assert.equal(dryRev.wrote, false);
+  assert.ok(!(await call("serp_changes", { project: P.id })).days.flatMap((d) => d.changes).find((c) => c.id === mine.id).review, "a dry run writes nothing");
+  const rev = await call("review_serp_change", { project: P.id, id: mine.id, note: "rival moved up", reviewed: true, action: "none needed" });
+  assert.equal(rev.review.reviewed, true);
+  const after = await call("serp_changes", { project: P.id, unreviewed: true });
+  assert.ok(!after.days.flatMap((d) => d.changes).some((c) => c.id === mine.id), "reviewed changes drop out of 'unreviewed'");
+  assert.equal((await call("serp_changes", { project: P.id })).days.flatMap((d) => d.changes).find((c) => c.id === mine.id).review.action, "none needed");
+  await call("review_serp_change", { project: P.id, id: "nonsense-id", note: "x" }, { expectError: true });
+  const tl = await call("competitor_timeline", { project: P.id, keyword: "ceramic coating naples" });
+  assert.equal(tl.rows[0].name, "You");
+  assert.deepEqual(tl.rows[0].positions, [3, 4], "our position by date");
+  const mc = await call("market_competitors", { project: P.id });
+  assert.equal(mc.mapPackTracked, false, "no map checks stored: it says so and lists organic competitors");
+  assert.ok(mc.organicOnly.some((r) => r.domain === "rival.invalid"));
+  log("  ok: serp_changes (baseline, our move), review_serp_change (dry run, review kept, unknown id refused), competitor_timeline, market_competitors");
+
   const off = await call("rank_schedule", { project: P.id });
   assert.equal(off.schedule.cadence, "off");
   assert.equal(off.costOver30Days.usd, 0);

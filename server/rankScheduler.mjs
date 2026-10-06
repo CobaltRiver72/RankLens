@@ -33,6 +33,7 @@ import { competitorsToPull, isPullDue } from "../src/lib/market/pullSchedule.ts"
 import { assessRun, assessMaps, RETRY_AFTER_MS, ACCEPT_AFTER_SUSPECTS } from "../src/lib/serp/suspect.ts";
 import { mapsCheckCost } from "../src/lib/serp/depth.ts";
 import { effectiveMapsSchedule } from "../src/lib/rank/mapsSchedule.ts";
+import { syncEvents } from "./serpChanges.mjs";
 import { normalizeDomain } from "../src/lib/projectDomain.ts";
 
 /**
@@ -49,6 +50,9 @@ export const KNOWN_SUSPECT_RUNS = [
 ];
 /** Bump to re-read history again with a better rule set. */
 const SUSPECT_BACKFILL_VERSION = 1;
+/** Bump to read the whole history into the change log again. */
+const EVENTS_VERSION = 1;
+const DAY_MS = 86_400_000;
 /** Scheduled checks closer together than this belong to one run. */
 const RUN_GAP_MS = 30 * 60_000;
 
@@ -404,6 +408,22 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, pu
     return out;
   }
 
+  /** Read new good checks into the change log (all history the first time after a deploy, then the last three days). */
+  async function syncChanges(run) {
+    try {
+      const snap = await vault.read(["project", "trackedKeyword", "sitePage"]);
+      if (!snap) return;
+      const full = state.events?.version !== EVENTS_VERSION;
+      const through = store.stats().last ?? 0;
+      if (!full && state.events?.through === through) return; // nothing new since the last read
+      const added = syncEvents({ store, tables: snap.tables, since: full ? 0 : now() - 3 * DAY_MS });
+      state.events = { version: EVENTS_VERSION, at: now(), through, added: (full ? 0 : (state.events?.added ?? 0)) + added };
+      if (added) run.changes = added;
+    } catch (e) {
+      log.warn?.(`[rank] change log: ${e?.message || e}`);
+    }
+  }
+
   async function writeLatest(rows) {
     if (!rows.length) return { wrote: false };
     let snap = await vault.read(["project"]);
@@ -541,6 +561,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, pu
       run.error = String(e?.message || e);
       return run;
     } finally {
+      await syncChanges(run);
       state.lastRunAt = ranAt;
       state.lastRun = run;
       state.lastError = run.error || run.stopped ? { at: ranAt, message: run.error || run.stopped } : (state.lastError ?? null);
@@ -580,6 +601,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, pu
         dataforseo: !!serp && serp.available?.() !== false,
         store: store.stats(),
         suspectBackfill: state.suspectBackfill ?? null,
+        changeLog: state.events ?? null,
       };
     },
     /** Every 15 minutes: cheap when nothing is due (two small vault reads). */

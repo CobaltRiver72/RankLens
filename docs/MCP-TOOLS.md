@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 105 tools: 86 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 109 tools: 90 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -947,6 +947,53 @@ Switch a client's monthly re-pull of competitor backlinks on or off: once a mont
 | `limit` | integer |  | Rows per competitor per pull (default 1000). |
 | `perDomain` | boolean |  |  |
 | `confirm` | boolean |  |  |
+
+### `market_competitors`
+
+Read-only, from the latest stored check of each keyword: who is in Google's organic top 10, who is in the map pack's top 10 (needs the client's map pack checks switched on: set_maps_schedule), shown SEPARATELY, and the businesses in BOTH, which are the client's main competitors (track and beat them). Each with its positions per keyword. A map listing with no website is matched to an organic domain only when its name is a confident match; otherwise it stays map-only. The client's own organic and map positions are included.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `limit` | integer |  | Rows per list (default 15). |
+| `keywordsPerRow` | integer |  |  |
+
+### `serp_changes`
+
+Read-only. The dated changes the stored daily checks show, newest day first: who entered or left the organic top 10 and the map pack top 10, moves of 3+ places, the client's own moves, SERP features appearing or going (AI overview, local pack, People also ask, videos), and the most important one: the DOMINANT PAGE TYPE of the top 10 changing (directories → blog/news articles ...) or no longer matching the client's target page (page-type-change / page-type-mismatch: it means change the page layout or type). A day many keywords changed on is marked probableUpdate (looks like a Google update). Each change carries the user's note, reviewed state and what was done (review_serp_change). Changes are counted from the project's start date when one is set. Suspect checks never take part.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `from` | string |  | yyyy-mm-dd |
+| `to` | string |  | yyyy-mm-dd |
+| `keyword` | string |  |  |
+| `onlyImportant` | boolean |  | Only the important kinds (page type, the client's own moves). |
+| `unreviewed` | boolean |  | Only changes nobody has marked reviewed. |
+
+### `competitor_timeline`
+
+Read-only: a row per competitor (the client's own row first), a column per date, the position in each cell, from the stored checks. kind 'organic' (Google's top 10) or 'maps' (the map pack's top 10), separately. With a keyword: that keyword; without: each competitor's best position across keywords. null = outside the top 10 that day.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `kind` | `organic` \| `maps` |  |  |
+| `keyword` | string |  |  |
+| `days` | integer |  | Default 30. |
+
+### `review_serp_change`
+
+Write the user's review of one change (an id from serp_changes) or a whole day (the day's id, 'day|<project id>|<yyyy-mm-dd>'): a note, reviewed true/false, and the action taken (e.g. 'changed the page to a blog layout'). Only the fields given change. Use when the user tells you what they decided or did; never invent a note or an action. It writes to the server's market store (not the vault); dryRun shows what would be saved.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `id` | string | yes |  |
+| `note` | string |  |  |
+| `reviewed` | boolean |  |  |
+| `action` | string |  |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `what_it_takes`
 

@@ -123,6 +123,8 @@ export interface Project {
   competitorDomains?: string[];
   /** When this client's tracked keywords are checked on Google (lib/rank/schedule.ts). Absent = off: nothing spends until it is switched on. */
   rankSchedule?: RankSchedule;
+  /** The day the SEO project started (ms, UTC midnight): the SERP change log counts from here. Absent = from the first check. */
+  startedAt?: number;
   /** The map pack's top 10 (Google Maps) on the same cadence (lib/rank/mapsSchedule.ts). Absent = off: nothing spends until it is switched on. */
   mapsSchedule?: MapsSchedule;
   /** Monthly re-pull of the competitors chosen on its keywords (lib/market/pullSchedule.ts). Absent = off. */
