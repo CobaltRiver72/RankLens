@@ -15,6 +15,7 @@
 
 import crypto from "node:crypto";
 import { promisify } from "node:util";
+import { CSP_META_TAG } from "./csp.mjs";
 
 const scryptAsync = promisify(crypto.scrypt);
 
@@ -252,7 +253,7 @@ export function loginPage({ error, next } = {}) {
   const nextPath = safeNext(next);
   return `<!doctype html>
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8">${CSP_META_TAG}<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>RankLens</title>
 <style>
   :root { color-scheme: light dark; }

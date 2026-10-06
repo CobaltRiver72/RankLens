@@ -339,3 +339,9 @@ asks for a click and shows what will change first. One work item per decision (s
 reason, evidence pages, page and keyword. A dismissal is remembered (new synced table `lmDecision`). An out-of-date score, a bought link or a sent kit
 can't be applied. MCP: `linkmap_decisions`, `apply_linkmap_decision` (dryRun first). Contract §8. Nothing spends. The AI visibility build is parked on
 branch `wip/ai-visibility-hold` (not pushed, not deployed) until the user says go.
+
+### 2026-10-06 (later): the app's Content-Security-Policy now reaches the browser live
+Hostinger's CDN (hcdn) replaces the app's CSP header with its own `upgrade-insecure-requests` (its own HTTP→HTTPS 301 carries it too, so it is the edge's,
+not the app's). The policy now also goes out as a `<meta http-equiv>` tag in the sign-in page and the SPA shell (`server/csp.mjs`), which the edge leaves alone;
+the browser enforces both. `frame-ancestors` stays header-only (meta ignores it); X-Frame-Options DENY covers framing. `curl -I` will still show only the
+edge's header: check the page body (`curl -s …/login | grep http-equiv`) instead.

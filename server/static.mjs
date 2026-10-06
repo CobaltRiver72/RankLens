@@ -12,6 +12,7 @@ import { createReadStream } from "node:fs";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import zlib from "node:zlib";
+import { withCspMeta } from "./csp.mjs";
 
 const TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -36,7 +37,27 @@ const COMPRESSIBLE = new Set([".html", ".js", ".mjs", ".css", ".json", ".svg", "
 export function createStatic(distDir) {
   const indexFile = path.join(distDir, "index.html");
 
+  // The SPA shell goes out with the CSP meta tag added (csp.mjs: the CDN drops
+  // the header). Read once per build: the cache key is the file's mtime.
+  let shell = { mtimeMs: -1, html: Buffer.alloc(0), gz: Buffer.alloc(0) };
+  async function sendShell(req, res) {
+    const st = await fs.stat(indexFile);
+    if (st.mtimeMs !== shell.mtimeMs) {
+      const html = Buffer.from(withCspMeta(await fs.readFile(indexFile, "utf8")), "utf8");
+      shell = { mtimeMs: st.mtimeMs, html, gz: zlib.gzipSync(html) };
+    }
+    res.setHeader("Content-Type", TYPES[".html"]);
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Vary", "Accept-Encoding");
+    const gz = (req.headers["accept-encoding"] || "").includes("gzip");
+    if (gz) res.setHeader("Content-Encoding", "gzip");
+    const body = gz ? shell.gz : shell.html;
+    res.setHeader("Content-Length", body.length);
+    res.end(req.method === "HEAD" ? undefined : body);
+  }
+
   async function sendFile(req, res, filePath, { immutable }) {
+    if (filePath === indexFile) return sendShell(req, res);
     const ext = path.extname(filePath).toLowerCase();
     res.setHeader("Content-Type", TYPES[ext] || "application/octet-stream");
     res.setHeader(

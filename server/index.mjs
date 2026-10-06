@@ -48,6 +48,7 @@ import { fileURLToPath } from "node:url";
 import { createVaultRoutes } from "./vaultCore.mjs";
 import { clientIp as ipOf } from "./clientIp.mjs";
 import { createStatic } from "./static.mjs";
+import { CSP_HEADER } from "./csp.mjs";
 import { createCompanionMount } from "./companionMount.mjs";
 import { openGscStore } from "./gscStore.mjs";
 import { createGscIngest } from "./gscIngest.mjs";
@@ -280,23 +281,8 @@ function securityHeaders(res) {
   // camera, the microphone or location.
   res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
-  res.setHeader(
-    "Content-Security-Policy",
-    [
-      "default-src 'self'",
-      "img-src 'self' data:",
-      // 'unsafe-inline' for styles only: the app's CSS-in-JS and the Google
-      // Fonts stylesheet both need it. Scripts stay strict.
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-      "font-src 'self' https://fonts.gstatic.com data:",
-      "connect-src 'self'",
-      "worker-src 'self' blob:",
-      "frame-ancestors 'none'",
-      "base-uri 'self'",
-      "form-action 'self'",
-      "object-src 'none'",
-    ].join("; "),
-  );
+  // Hostinger's CDN swaps this header for its own; the same policy also rides in the HTML as a meta tag (csp.mjs).
+  res.setHeader("Content-Security-Policy", CSP_HEADER);
 }
 
 async function readForm(req) {
