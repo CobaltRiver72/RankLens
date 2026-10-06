@@ -321,3 +321,12 @@ The earlier stages, now fed by competitors:
   resident. Test: `test/v1_read_check.mjs`. Also fixed in this pass: the SERP change log read a keyword's target page from
   `targetPage`, a field that doesn't exist (it is `TrackedKeyword.pageUrl`), so "the top 10 no longer matches the target page" never
   fired on real data; history is re-read once after deploy (`EVENTS_VERSION` 2).
+- **Step 3, the job queue: BUILT 2026-10-06.** `server/lmQueue.mjs` (the `lm_job` and `lm_result` tables in `market.sqlite`: leases with a
+  fencing `lease` string, heartbeat, retry with backoff, dedupe on content, cancel the older queued job of the same subject, complete in
+  one transaction, monotonic ids), `server/lmEnqueue.mjs` (what each change queues, pure), `server/lmApi.mjs` (`/api/v1/jobs/*` for
+  LinkMap with the `jobs` scope, `complete` also needing `results`; `/api/linkmap/*` for the app) and a scanner every 5 minutes
+  (`RANKLENS_LINKMAP_SCAN=0` turns it off). The per-client **Send to LinkMap** switch is `project.linkmapSync = { on, since }`, OFF for
+  every client: nothing is queued while it is off, and a job queued earlier isn't handed out after it is switched off. UI: Link Plan →
+  the LinkMap card (the switch with a confirm click, the queue with waiting / running / done / failed, cancel, retry, "check for changes
+  now"). Test: `test/lm_queue_check.mjs` (the queue with a fake clock, the lease-expiry race, one-transaction complete, backoff, the
+  planner, then a real server: scopes, the switch OFF, a full round trip).
