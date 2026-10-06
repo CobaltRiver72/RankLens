@@ -188,6 +188,26 @@ Competitors sheet says a newer check was set aside. One-time re-read of history 
 06:02 UTC run of 2026-10-06 for SFSC (`KNOWN_SUSPECT_RUNS`), then puts the vault rows back to the last good check.
 Test: `test/serp_suspect_check.mjs`.
 
+## Map pack top 10 (handoff item B) — BUILT 2026-10-06, OFF for every client
+
+The organic SERP only carries Google's 3-result local pack. The top 10 comes from DataForSEO's **Google Maps SERP**
+(`/v3/serp/google/maps/task_post` + `task_get/advanced`; `mapsCheck` in `companion/providers/dataforseo.mjs`).
+**Price (dataforseo.com, checked 2026-10-06):** per SERP of up to 100 results — $0.0006 standard queue, $0.0012
+priority, $0.002 live. Checks use the standard queue at depth 20 (one Google Maps page), so one map check costs the same
+as one organic page: **$0.0006**. SFSC's 16 keywords daily: about **$0.29 a month**; 40 clients × 20 keywords daily
+about $14.40 a month. (`src/lib/serp/depth.ts` `MAPS_COST_PER_SERP`, `mapsCheckCost`.)
+- Its own per-client switch, `project.mapsSchedule = { on, depth }`, OFF until turned on (Rank Tracker → the schedule
+  control's "Map pack top 10" checkbox shows the cost and asks a second click; MCP `set_maps_schedule`, confirm to
+  spend). It follows the client's Google check schedule (cadence, device), so that must be on. Rules:
+  `src/lib/rank/mapsSchedule.ts`.
+- The scheduler (`runMapsPass` in `server/rankScheduler.mjs`) runs after the Google checks: each batch is reserved
+  through the daily DataForSEO ceiling first, stored in `market.sqlite` (`serp_check.kind = 'maps'`, items `type =
+  'maps'`: position, name, website domain/url, cid, place id, rating, votes, category, address, phone) and never put in
+  the vault. A business with no website is kept by its cid / place id. A map check with far fewer businesses than the
+  good one before it is set aside and re-tried, like a bad organic check.
+- Read: `GET /api/market/latest?client=&kind=maps`, `history?...&kind=maps`; `preview` shows `mapsDue` and the total cost.
+- Tests: `test/maps_check.mjs`; the MCP part in `test/competitors_mcp_check.mjs`.
+
 ## Phase 4 — what the top pages have (with LinkMap)
 
 For each money keyword, LinkMap reads the top 3–4 competitor pages (only those pages, not whole sites)

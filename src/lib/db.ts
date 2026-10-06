@@ -1,4 +1,5 @@
 import type { RankSchedule } from "./rank/schedule";
+import type { MapsSchedule } from "./rank/mapsSchedule";
 import type { CompetitorPullSchedule } from "./market/pullSchedule";
 import Dexie, { type EntityTable } from "dexie";
 import type {
@@ -122,6 +123,8 @@ export interface Project {
   competitorDomains?: string[];
   /** When this client's tracked keywords are checked on Google (lib/rank/schedule.ts). Absent = off: nothing spends until it is switched on. */
   rankSchedule?: RankSchedule;
+  /** The map pack's top 10 (Google Maps) on the same cadence (lib/rank/mapsSchedule.ts). Absent = off: nothing spends until it is switched on. */
+  mapsSchedule?: MapsSchedule;
   /** Monthly re-pull of the competitors chosen on its keywords (lib/market/pullSchedule.ts). Absent = off. */
   competitorPulls?: CompetitorPullSchedule;
   // Spam/unwanted URL exclusions (non-destructive; hide from all views).

@@ -3,8 +3,8 @@
 // (docs/COMPETITOR-PLAN.md, Phase 1). Read by the Rank Tracker and the MCP.
 //
 // GET  /api/market/status                         the schedule's last runs, the store's size
-// GET  /api/market/latest?client=                 latest check per keyword (+ the one before), with results
-// GET  /api/market/history?client=&keyword=[&days=&location=&device=]   every check of one keyword
+// GET  /api/market/latest?client=[&kind=maps]     latest check per keyword (+ the one before), with results; kind=maps: the map pack's businesses
+// GET  /api/market/history?client=&keyword=[&days=&location=&device=&kind=maps]   every check of one keyword
 // GET  /api/market/positions?client=&keyword=&domains=a,b[&days=&location=&device=]   each domain's position per check
 // GET  /api/market/preview[?client=]              what is due now and what it would cost (spends nothing)
 // POST /api/market/run?client=[&force=1]          run what is due for a client now (force: all its scheduled keywords). Spends.
@@ -50,6 +50,8 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
     return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 3650) : dflt;
   };
   const opt = (url, k) => url.searchParams.get(k) || null;
+  /** ?kind=maps reads the map pack checks (Google Maps' businesses); the default is the Google results page. */
+  const kindOf = (url) => (url.searchParams.get("kind") === "maps" ? "maps" : "organic");
 
   return async function handle(req, res, url) {
     const p = url.pathname;
@@ -69,13 +71,13 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
       }
       if (req.method === "GET" && p === "/api/market/latest") {
         if (!needClient()) return true;
-        return sendJson(res, 200, { ok: true, checks: store.latest(client, { items: Number(url.searchParams.get("items")) || 30 }) }), true;
+        return sendJson(res, 200, { ok: true, checks: store.latest(client, { items: Number(url.searchParams.get("items")) || 30, kind: kindOf(url) }) }), true;
       }
       if (req.method === "GET" && p === "/api/market/history") {
         if (!needClient()) return true;
         const keyword = url.searchParams.get("keyword");
         if (!keyword) return sendJson(res, 400, { ok: false, code: "keyword-required" }), true;
-        return sendJson(res, 200, { ok: true, checks: store.history(client, keyword, { from: now() - days(url, 90) * DAY, to: now(), location: opt(url, "location"), device: opt(url, "device") }) }), true;
+        return sendJson(res, 200, { ok: true, checks: store.history(client, keyword, { from: now() - days(url, 90) * DAY, to: now(), location: opt(url, "location"), device: opt(url, "device"), kind: kindOf(url) }) }), true;
       }
       if (req.method === "GET" && p === "/api/market/positions") {
         if (!needClient()) return true;

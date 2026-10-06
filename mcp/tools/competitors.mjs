@@ -4,6 +4,7 @@
 //   set_keyword_competitors   WRITE (dryRun first). Choose a keyword's competitors (the user and Claude decide).
 //   competitor_positions      READ. Our position and each chosen competitor's, check by check, from the market store.
 //   rank_schedule             READ. A client's schedule, its monthly cost, what is due now, the last runs.
+//   set_maps_schedule         WRITE. Switch a client's map pack top 10 (Google Maps) checks on/off. SPENDS: confirm needed.
 //   set_rank_schedule         WRITE. Switch a client's scheduled checks on/off, cadence, depth; a keyword's own cadence.
 //                             Switching on or making it more frequent SPENDS: without confirm it only shows the cost.
 import { z } from "zod";
@@ -11,6 +12,7 @@ import { rosterKey } from "../../src/lib/rank/types.ts";
 import { normalizeDomain, projectDomain } from "../../src/lib/projectDomain.ts";
 import { positionOf, suggestCompetitors, topDomains, withCompetitors } from "../../src/lib/rank/competitors.ts";
 import { CADENCE_LABEL, effectiveSchedule, monthlyCost, normalizeSchedule, unschedulable } from "../../src/lib/rank/schedule.ts";
+import { mapsMonthlyCost, normalizeMapsSchedule } from "../../src/lib/rank/mapsSchedule.ts";
 import { DEFAULT_PULL_SCHEDULE, competitorsToPull, monthlyPullCost, normalizePullSchedule } from "../../src/lib/market/pullSchedule.ts";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { authedFetch } from "../vaultSource.mjs";
@@ -161,6 +163,7 @@ export function registerCompetitorTools(server) {
         project: projectRef(p),
         schedule: p.rankSchedule ?? { cadence: "off" },
         costOver30Days: monthlyCost(p, roster),
+        mapsSchedule: { on: !!p.mapsSchedule?.on, depth: normalizeMapsSchedule(p.mapsSchedule).depth, costOver30Days: mapsMonthlyCost({ ...p, mapsSchedule: { on: true, depth: p.mapsSchedule?.depth } }, roster) },
         keywords: roster.map((k) => {
           const e = effectiveSchedule(p, k);
           return { keyword: k.query, everyDays: e?.everyDays ?? null, ...(k.schedule ? { ownCadence: k.schedule } : {}), ...(e && unschedulable(k) ? { cannotCheck: unschedulable(k) } : {}) };
@@ -234,6 +237,45 @@ export function registerCompetitorTools(server) {
         {},
       );
       return json({ project: projectRef(p0), ...writeReport(keyword ? "The keyword's cadence is set." : `Schedule is ${sched.cadence === "off" ? "off" : "on"}.`, out), plan });
+    }),
+  );
+
+  server.registerTool(
+    "set_maps_schedule",
+    {
+      title: "Switch a client's map pack top 10 checks on or off",
+      description:
+        "Switch a client's Google Maps checks (the map pack's top 10 businesses per keyword, DataForSEO's Google Maps SERP, $0.0006 a check on the standard queue) on or off. They follow the client's Google check schedule (cadence, device), so that must be on. Off until the user turns it on. Switching on SPENDS: without confirm: true it only returns the cost over 30 days. Off needs no confirm. Agree it with the user first.",
+      inputSchema: {
+        project: PROJECT,
+        on: z.boolean(),
+        depth: z.number().int().min(10).max(100).optional().describe("Businesses read per check (default 20: one Google Maps page; one SERP is billed up to 100)."),
+        confirm: z.boolean().optional().describe("Must be true to switch on."),
+      },
+    },
+    guarded(async ({ project, on, depth, confirm }) => {
+      const { p, tables } = await freshProject(project);
+      const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active");
+      const sched = normalizeMapsSchedule({ on, depth });
+      const cost = mapsMonthlyCost({ ...p, mapsSchedule: { on: true, depth: sched.depth } }, roster);
+      const needsGoogle = !p.rankSchedule || p.rankSchedule.cadence === "off";
+      if (on && (!confirm || needsGoogle)) {
+        return json({
+          project: projectRef(p),
+          dryRun: true,
+          wrote: false,
+          summary: needsGoogle
+            ? `${p.name}'s Google checks are off, and map checks follow that schedule: switch them on first (set_rank_schedule).`
+            : `Map pack checks for ${p.name}: ${cost.keywords} keyword(s) at $${cost.perCheck} a check, about $${cost.usd} over 30 days. This spends money: pass confirm: true to switch them on.`,
+          costOver30Days: cost,
+        });
+      }
+      const out = await writeTables(["project"], (t) => {
+        const cur = (t.project || []).find((x) => x.id === p.id);
+        if (!cur) throw new Error(`${p.name} was not found.`);
+        return { ops: [{ op: "put", table: "project", row: { ...cur, mapsSchedule: sched, updatedAt: clock().now } }] };
+      });
+      return json({ project: projectRef(p), ...writeReport(on ? `Map pack checks on (about $${cost.usd} over 30 days).` : "Map pack checks off.", out), costOver30Days: cost });
     }),
   );
 

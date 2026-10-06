@@ -103,7 +103,7 @@ const NOT_FOUND_GRACE_MS = 2 * 60 * 1000;
  *  — and against one 45-minute deadline per batch, a slow queue timed out the
  *  tail of the batch: tasks already paid for, reported as failures, and (for
  *  serp-check) only recoverable by buying them again. */
-async function pollTaskItems(id, auth, deadline, { initialDelay = true, signal } = {}) {
+async function pollTaskItems(id, auth, deadline, { initialDelay = true, signal, family = "organic" } = {}) {
   // Give DataForSEO a moment to make the task queryable before asking at all
   // — the first real progress rarely happens in under a few seconds anyway,
   // so this costs nothing and avoids the race entirely in the common case.
@@ -111,7 +111,7 @@ async function pollTaskItems(id, auth, deadline, { initialDelay = true, signal }
   let notFoundSince = 0;
   while (Date.now() < deadline) {
     if (signal?.aborted) throw new Error("Cancelled");
-    const json = await dfsRequest(`/v3/serp/google/organic/task_get/advanced/${id}`, "GET", auth, undefined, signal);
+    const json = await dfsRequest(`/v3/serp/google/${family}/task_get/advanced/${id}`, "GET", auth, undefined, signal);
     const task = Array.isArray(json.tasks) ? json.tasks[0] : null;
     const code = task?.status_code;
     // 20000 = ok/ready. 40102 = "No Search Results" — a definitive empty
@@ -135,9 +135,9 @@ async function pollTaskItems(id, auth, deadline, { initialDelay = true, signal }
   throw new Error(`Timed out waiting for DataForSEO task ${id} — it stays retrievable (free) for 30 days`);
 }
 
-async function liveBatch(batch, auth, payloadFn, resultBuilder, signal) {
+async function liveBatch(batch, auth, payloadFn, resultBuilder, signal, family = "organic") {
   const body = batch.map(payloadFn);
-  const json = await dfsRequest("/v3/serp/google/organic/live/advanced", "POST", auth, body, signal);
+  const json = await dfsRequest(`/v3/serp/google/${family}/live/advanced`, "POST", auth, body, signal);
   const tasks = Array.isArray(json.tasks) ? json.tasks : [];
   return batch.map((it, i) => {
     const task = tasks[i];
@@ -153,9 +153,9 @@ async function liveBatch(batch, auth, payloadFn, resultBuilder, signal) {
   });
 }
 
-async function standardBatch(batch, auth, payloadFn, resultBuilder, signal) {
+async function standardBatch(batch, auth, payloadFn, resultBuilder, signal, family = "organic") {
   const body = batch.map(payloadFn);
-  const json = await dfsRequest("/v3/serp/google/organic/task_post", "POST", auth, body, signal);
+  const json = await dfsRequest(`/v3/serp/google/${family}/task_post`, "POST", auth, body, signal);
   const tasks = Array.isArray(json.tasks) ? json.tasks : [];
   const deadline = Date.now() + BATCH_DEADLINE_MS;
   const out = [];
@@ -171,7 +171,7 @@ async function standardBatch(batch, auth, payloadFn, resultBuilder, signal) {
     // out here is paid for and stays fetchable, free, for 30 days — but only
     // by someone who still knows its id.
     try {
-      const items = await pollTaskItems(id, auth, deadline, { initialDelay: !waited, signal });
+      const items = await pollTaskItems(id, auth, deadline, { initialDelay: !waited, signal, family });
       out.push({ ...resultBuilder(it, items), taskId: id });
     } catch (e) {
       out.push({ ...resultBuilder(it, undefined, e?.message || e), taskId: id });
@@ -184,7 +184,7 @@ async function standardBatch(batch, auth, payloadFn, resultBuilder, signal) {
 /** `onResult`, if given, fires as each BATCH finishes (not at the very end) —
  *  callers use it to stream progress (job.done/job.results) incrementally
  *  across a large multi-batch run, matching the pre-refactor timing exactly. */
-async function runBatched(items, auth, mode, payloadFn, resultBuilder, onErrorResult, onResult, signal) {
+async function runBatched(items, auth, mode, payloadFn, resultBuilder, onErrorResult, onResult, signal, family = "organic") {
   const results = [];
   for (let i = 0; i < items.length; i += 100) {
     // Between batches is where a cancel stops the spending: each batch is one
@@ -195,8 +195,8 @@ async function runBatched(items, auth, mode, payloadFn, resultBuilder, onErrorRe
     try {
       batchResults =
         mode === "live"
-          ? await liveBatch(batch, auth, payloadFn, resultBuilder, signal)
-          : await standardBatch(batch, auth, payloadFn, resultBuilder, signal);
+          ? await liveBatch(batch, auth, payloadFn, resultBuilder, signal, family)
+          : await standardBatch(batch, auth, payloadFn, resultBuilder, signal, family);
     } catch (e) {
       // A batch-level failure (auth, network) is reported per item so the job
       // still returns a complete result set rather than aborting outright.
@@ -439,4 +439,67 @@ export async function serpCheck(items, opts = {}, onResult) {
   const auth = authHeader(login, password);
   const payloadFn = (it) => serpTaskPayload(it, language);
   return runBatched(items, auth, mode, payloadFn, buildSerpResult, (it, e) => serpErrResult(it, e), onResult, signal);
+}
+
+
+// --- mapsCheck (Google Maps SERP: the map pack's top 10, and beyond) -------------------------------
+//
+// The organic SERP only carries Google's 3-result local pack. The Maps endpoint
+// (`/v3/serp/google/maps/{task_post,task_get/advanced,live/advanced}`) lists the businesses Google Maps
+// shows for the keyword at that place, up to 100 (700 allowed). Billed per SERP of up to 100 results:
+// $0.0006 standard queue, $0.0012 priority, $0.002 live (dataforseo.com, checked 2026-10-06).
+
+/** The Maps task for one keyword: depth in results (default 20: Google Maps lists 20 a page; one SERP is billed up to 100). */
+function mapsTaskPayload(item, language) {
+  const payload = {
+    keyword: String(item.keyword),
+    language_code: language,
+    device: item.device === "mobile" ? "mobile" : "desktop",
+    depth: Math.min(100, Math.max(10, Math.ceil((Number(item.depth) || 20) / 10) * 10)),
+  };
+  if (item.locationCode != null) payload.location_code = item.locationCode;
+  else payload.location_name = item.locationName || DEFAULT_LOCATION;
+  return payload;
+}
+
+/** Keep the businesses (`maps_search`) in rank order, as the market store holds them. Paid placements are left out. */
+function trimMapsItems(rawItems) {
+  const out = [];
+  for (const it of rawItems) {
+    if (!it || it.type !== "maps_search") continue;
+    const row = { type: "maps", rankGroup: it.rank_group, rankAbsolute: it.rank_absolute };
+    if (it.title) row.title = it.title;
+    if (it.url) row.url = it.url;
+    if (it.domain) row.domain = it.domain;
+    if (it.cid) row.cid = String(it.cid);
+    if (it.place_id) row.placeId = String(it.place_id);
+    if (it.address) row.address = it.address;
+    if (it.category) row.category = it.category;
+    if (it.phone) row.phone = it.phone;
+    if (it.rating && typeof it.rating === "object") {
+      if (it.rating.value != null) row.ratingValue = it.rating.value;
+      if (it.rating.votes_count != null) row.ratingVotes = it.rating.votes_count;
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+function buildMapsResult(item, rawItems, error) {
+  if (error !== undefined) return { id: item.id, keyword: item.keyword, checkedAt: Date.now(), items: [], itemTypes: [], error: String(error) };
+  const items = trimMapsItems(rawItems || []);
+  return { id: item.id, keyword: item.keyword, checkedAt: Date.now(), items, itemTypes: items.length ? ["maps"] : [] };
+}
+
+/**
+ * Google Maps SERP for each {keyword, location, device}: the businesses in Google Maps' order.
+ * @param {{id:string,keyword:string,locationCode?:number,locationName?:string,device?:"desktop"|"mobile",depth?:number}[]} items
+ * @param {{login?:string,password?:string,mode?:"standard"|"live",language?:string}} opts
+ */
+export async function mapsCheck(items, opts = {}, onResult) {
+  const { login, password, mode = "standard", language = DEFAULT_LANGUAGE, signal } = opts;
+  if (!login || !password) throw new Error("DataForSEO requires login and password.");
+  const auth = authHeader(login, password);
+  const payloadFn = (it) => mapsTaskPayload(it, language);
+  return runBatched(items, auth, mode, payloadFn, buildMapsResult, (it, e) => buildMapsResult(it, undefined, e?.message || e), onResult, signal, "maps");
 }

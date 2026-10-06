@@ -30,7 +30,9 @@ import { toSerpLocation } from "../src/lib/serp/location.ts";
 import { compactSerpItems, serpCheckCost } from "../src/lib/serp/depth.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { competitorsToPull, isPullDue } from "../src/lib/market/pullSchedule.ts";
-import { assessRun, RETRY_AFTER_MS, ACCEPT_AFTER_SUSPECTS } from "../src/lib/serp/suspect.ts";
+import { assessRun, assessMaps, RETRY_AFTER_MS, ACCEPT_AFTER_SUSPECTS } from "../src/lib/serp/suspect.ts";
+import { mapsCheckCost } from "../src/lib/serp/depth.ts";
+import { effectiveMapsSchedule } from "../src/lib/rank/mapsSchedule.ts";
 import { normalizeDomain } from "../src/lib/projectDomain.ts";
 
 /**
@@ -77,7 +79,7 @@ export const scheduledRowId = (projectId, keyword, locationName, device) => `sch
  *   maxPerRun?: number,
  * }} o
  */
-export function createRankScheduler({ vault, store, spend, serp, pullCompetitor = null, stateFile, now = Date.now, log = console, maxPerRun = 2000 }) {
+export function createRankScheduler({ vault, store, spend, serp, maps = null, pullCompetitor = null, stateFile, now = Date.now, log = console, maxPerRun = 2000 }) {
   let state = { version: 1, runs: [] };
   let loaded = false;
   let running = null;
@@ -147,6 +149,111 @@ export function createRankScheduler({ vault, store, spend, serp, pullCompetitor 
       }
     }
     return { groups: [...groups.values()], skipped, due };
+  }
+
+  /** Every keyword whose map check (Google Maps' businesses) is due, for clients that switched the map pack on. */
+  function dueMaps(tables, { projectId = null, force = false } = {}) {
+    const at = now();
+    const groups = new Map();
+    let due = 0;
+    for (const p of (tables.project || []).filter((x) => x && !x.trashedAt && !x.deletedAt && (!projectId || x.id === projectId))) {
+      if (!p.mapsSchedule?.on || !p.rankSchedule || p.rankSchedule.cadence === "off") continue;
+      const last = store.lastChecked(p.id, "maps");
+      for (const k of (tables.trackedKeyword || []).filter((x) => x.projectId === p.id && x.status === "active")) {
+        const e = effectiveMapsSchedule(p, k);
+        if (!e || unschedulable(k)) continue;
+        const loc = toSerpLocation(k.location);
+        const prev = last.get(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}|${e.device}`);
+        if (!force && prev && !isDue(prev.at, e.everyDays, at)) continue;
+        if (!force && prev?.suspectAt && prev.suspectAt > prev.at) {
+          if (at - prev.suspectAt < RETRY_AFTER_MS) continue;
+          if (prev.suspectCount >= ACCEPT_AFTER_SUSPECTS && !isDue(prev.suspectAt, e.everyDays, at)) continue;
+        }
+        const key = `${loc.locationName}|${loc.locationCode ?? ""}|${e.device}|${e.depth}`;
+        if (!groups.has(key)) groups.set(key, { loc, device: e.device, depth: e.depth, items: [] });
+        groups.get(key).items.push({ project: p, keyword: k.query });
+        due++;
+      }
+    }
+    return { groups: [...groups.values()], due };
+  }
+
+  /** The map checks that are due: each through the spend ceiling first, stored (never in the vault), judged like the rest. */
+  async function runMapsPass(tables, run, { projectId, force }) {
+    if (!maps) return;
+    const { groups, due } = dueMaps(tables, { projectId, force });
+    run.mapsDue = due;
+    if (!due || run.stopped) return;
+    if (maps.available?.() === false) {
+      run.stopped = "no DataForSEO key on this server";
+      return;
+    }
+    const fresh = [];
+    run.mapsChecked = 0;
+    run.mapsFailed = 0;
+    run.mapsCostUsd = 0;
+    let budget = maxPerRun;
+    outer: for (const g of groups) {
+      for (let i = 0; i < g.items.length; i += BATCH) {
+        const chunk = g.items.slice(i, Math.min(i + BATCH, i + budget));
+        if (!chunk.length) {
+          run.stopped = `the most checks one run makes (${maxPerRun}); the rest go next time`;
+          break outer;
+        }
+        const cost = +(chunk.length * mapsCheckCost(g.depth)).toFixed(6);
+        const verdict = await spend.reserve({ dataforseoUsd: cost });
+        if (!verdict.ok) {
+          run.stopped = verdict.reason || "the daily DataForSEO spend ceiling";
+          break outer;
+        }
+        run.mapsCostUsd = +(run.mapsCostUsd + cost).toFixed(6);
+        run.costUsd = +(run.costUsd + cost).toFixed(6);
+        budget -= chunk.length;
+        const req = chunk.map((c, n) => ({ id: String(n), keyword: c.keyword, ...(g.loc.locationCode != null ? { locationCode: g.loc.locationCode } : { locationName: g.loc.locationName }), device: g.device, depth: g.depth }));
+        let results;
+        try {
+          results = await maps(req);
+        } catch (e) {
+          run.mapsFailed += chunk.length;
+          run.error = String(e?.message || e);
+          continue;
+        }
+        for (const r of results || []) {
+          const c = chunk[Number(r.id)];
+          if (!c) continue;
+          const checkedAt = r.checkedAt || now();
+          const row = {
+            id: `maps|${c.project.id}|${rosterKey(c.keyword)}|${String(g.loc.locationName).toLowerCase()}|${g.device}|${checkedAt}`,
+            projectId: c.project.id,
+            keyword: c.keyword,
+            locationScope: g.loc.scope,
+            ...(g.loc.locationCode != null ? { locationCode: g.loc.locationCode } : {}),
+            locationName: g.loc.locationName,
+            device: g.device,
+            checkedAt,
+            items: r.items ?? [],
+            itemTypes: r.itemTypes ?? [],
+            depth: g.depth,
+            kind: "maps",
+            ...(r.error ? { error: String(r.error) } : {}),
+          };
+          store.addCheck(row, "schedule");
+          if (r.error) run.mapsFailed++;
+          else {
+            run.mapsChecked++;
+            fresh.push(row);
+          }
+        }
+      }
+    }
+    let aside = 0;
+    for (const row of fresh) {
+      const prev = store.lastGood(row.projectId, row.keyword, row.locationName, row.device, row.checkedAt, "maps");
+      const v = assessMaps({ items: row.items, previous: prev?.items ?? null, earlierSuspects: store.suspectsBefore(row.projectId, row.keyword, row.locationName, row.device, row.checkedAt, "maps") });
+      if (v.suspect && store.markSuspect(row.id, v.suspect)) aside++;
+      if (v.accepted) store.noteCheck(row.id, v.accepted);
+    }
+    if (aside) run.mapsSuspect = aside;
   }
 
   /** Pull the competitors whose monthly refresh is due, a few per pass, each through the spend ceiling. */
@@ -356,7 +463,10 @@ export function createRankScheduler({ vault, store, spend, serp, pullCompetitor 
       run.due = due;
       run.skipped = skipped.length;
       state.skipped = skipped.slice(0, 200);
-      if (!due) return run;
+      if (!due) {
+        await runMapsPass(snap.tables, run, { projectId, force });
+        return run;
+      }
       if (!serp || serp.available?.() === false) {
         run.stopped = "no DataForSEO key on this server";
         return run;
@@ -425,6 +535,7 @@ export function createRankScheduler({ vault, store, spend, serp, pullCompetitor 
         .map((f) => ({ ...f.row, id: scheduledRowId(f.c.project.id, f.c.keyword, f.g.loc.locationName, f.g.device), items: compactSerpItems(f.row.items, projectDomain(f.c.project)), createdBy: SCHEDULE_ACTOR }));
       const w = await writeLatest(latestRows);
       if (w.failed) run.vault = `the latest checks were stored, but not put in the vault: ${w.failed}`;
+      await runMapsPass(snap.tables, run, { projectId, force });
       return run;
     } catch (e) {
       run.error = String(e?.message || e);
@@ -453,7 +564,9 @@ export function createRankScheduler({ vault, store, spend, serp, pullCompetitor 
       const snap = await vault.read(["project", "trackedKeyword"]);
       if (!snap) return { due: 0, costUsd: 0, skipped: [] };
       const { groups, skipped, due } = dueOf(snap.tables, { projectId });
-      return { due, costUsd: +groups.reduce((n, g) => n + g.items.length * serpCheckCost(g.depth), 0).toFixed(4), skipped };
+      const m = maps ? dueMaps(snap.tables, { projectId }) : { groups: [], due: 0 };
+      const mapsCostUsd = +m.groups.reduce((n, g) => n + g.items.length * mapsCheckCost(g.depth), 0).toFixed(4);
+      return { due, mapsDue: m.due, costUsd: +(groups.reduce((n, g) => n + g.items.length * serpCheckCost(g.depth), 0) + mapsCostUsd).toFixed(4), mapsCostUsd, skipped };
     },
     async status() {
       await load();
@@ -481,6 +594,17 @@ export function createRankScheduler({ vault, store, spend, serp, pullCompetitor 
       timer = null;
     },
   };
+}
+
+/** DataForSEO's Google Maps call as the scheduler uses it (standard queue, $0.0006 a check). */
+export function dataforseoMaps(env = process.env) {
+  const fn = async (items) => {
+    if (!env.DATAFORSEO_LOGIN || !env.DATAFORSEO_PASSWORD) throw new Error("no DataForSEO key on this server");
+    const { mapsCheck } = await import("../companion/providers/dataforseo.mjs");
+    return mapsCheck(items, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, mode: "standard" });
+  };
+  fn.available = () => !!(env.DATAFORSEO_LOGIN && env.DATAFORSEO_PASSWORD);
+  return fn;
 }
 
 /** DataForSEO's SERP call as the scheduler uses it (the standard queue: the cheaper one). The login is read at call time, so a key saved in the app works without a restart. */

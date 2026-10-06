@@ -12,6 +12,7 @@ import { CalendarClock, Loader2 } from "lucide-react";
 import { db, type Project, type TrackedKeyword } from "@/lib/db";
 import { CADENCE_LABEL, DEFAULT_RANK_SCHEDULE, monthlyCost, normalizeSchedule, type RankCadence, type RankSchedule } from "@/lib/rank/schedule";
 import { SERP_DEPTHS } from "@/lib/serp/depth";
+import { mapsMonthlyCost, normalizeMapsSchedule } from "@/lib/rank/mapsSchedule";
 import { duePreview, runChecksNow, scheduleStatus, type ScheduleStatus } from "@/lib/market/client";
 import { Button } from "@/components/ui/button";
 
@@ -30,7 +31,8 @@ export function ScheduleControl({ project, keywords, onChecked }: { project: Pro
   const [confirming, setConfirming] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [status, setStatus] = React.useState<ScheduleStatus | null>(null);
-  const [due, setDue] = React.useState<{ due: number; costUsd: number } | null>(null);
+  const [due, setDue] = React.useState<{ due: number; costUsd: number; mapsDue?: number } | null>(null);
+  const [confirmMaps, setConfirmMaps] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [note, setNote] = React.useState<string | null>(null);
 
@@ -65,6 +67,23 @@ export function ScheduleControl({ project, keywords, onChecked }: { project: Pro
     try {
       await db.project.update(project.id, { rankSchedule: normalizeSchedule(draft), updatedAt: Date.now() });
       setConfirming(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  // The map pack's top 10: its own switch, off until turned on; the cost is shown and a second click confirms it.
+  const mapsOn = !!project.mapsSchedule?.on;
+  const mapsCost = mapsMonthlyCost({ rankSchedule: project.rankSchedule, mapsSchedule: { on: true } }, keywords);
+  async function setMaps(on: boolean) {
+    if (on && !confirmMaps) {
+      setConfirmMaps(true);
+      return;
+    }
+    setError(null);
+    try {
+      await db.project.update(project.id, { mapsSchedule: normalizeMapsSchedule({ on, depth: project.mapsSchedule?.depth }), updatedAt: Date.now() });
+      setConfirmMaps(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -140,7 +159,7 @@ export function ScheduleControl({ project, keywords, onChecked }: { project: Pro
         {saved.cadence !== "off" && !changed && (
           <Button size="sm" variant="outline" onClick={() => void checkNow()} disabled={busy}>
             {busy && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
-            {due ? (due.due ? `Check ${due.due} now (${money(due.costUsd)})` : "Nothing due") : "Check now…"}
+            {due ? (due.due || due.mapsDue ? `Check ${due.due}${due.mapsDue ? ` + ${due.mapsDue} map` : ""} now (${money(due.costUsd)})` : "Nothing due") : "Check now…"}
           </Button>
         )}
       </div>
@@ -157,6 +176,29 @@ export function ScheduleControl({ project, keywords, onChecked }: { project: Pro
         )}
         {status?.lastRunAt ? ` Last run ${ago(status.lastRunAt)}${status.lastError ? ` — ${status.lastError.message}` : ""}.` : ""}
         {status && !status.dataforseo && !/DataForSEO key/.test(status.lastError?.message ?? "") ? " This server has no DataForSEO key." : ""}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 border-t pt-1.5">
+        <label className="flex items-center gap-1.5">
+          <input type="checkbox" className="h-4 w-4" checked={mapsOn || confirmMaps} disabled={saved.cadence === "off"} onChange={(e) => (e.target.checked ? void setMaps(true) : mapsOn ? void setMaps(false) : setConfirmMaps(false))} aria-label="Map pack top 10 (Google Maps)" />
+          <span className="font-medium">Map pack top 10</span>
+        </label>
+        {confirmMaps && (
+          <>
+            <Button size="sm" onClick={() => void setMaps(true)}>
+              {`Yes, spend about ${money(mapsCost.usd)} / 30 days`}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setConfirmMaps(false)}>
+              Cancel
+            </Button>
+          </>
+        )}
+        <span className="text-muted-foreground">
+          {saved.cadence === "off"
+            ? "Needs the Google checks above to be on: map checks follow the same schedule."
+            : mapsOn
+              ? `On: ${mapsCost.keywords} keyword${mapsCost.keywords === 1 ? "" : "s"}, about ${money(mapsCost.usd)} over 30 days.`
+              : `Off. Google Maps' top 10 businesses for each keyword, on the same schedule: ${money(mapsCost.perCheck)} a check, about ${money(mapsCost.usd)} over 30 days for ${mapsCost.keywords} keyword${mapsCost.keywords === 1 ? "" : "s"}.`}
+        </span>
       </div>
       {note && <div className="text-emerald-700 dark:text-emerald-300">{note}</div>}
       {error && <div className="text-rose-600">{error}</div>}

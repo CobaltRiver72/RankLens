@@ -116,9 +116,19 @@ export async function openMarketStore(file) {
     }
     // A check that looks broken is kept but flagged (src/lib/serp/suspect.ts): `suspect` is why, `note` is a remark
     // on a check that was unusual but accepted. Neither is ever deleted.
-    for (const col of ["suspect TEXT", "note TEXT"]) {
+    for (const col of ["suspect TEXT", "note TEXT", "kind TEXT NOT NULL DEFAULT 'organic'"]) {
       try {
         db.exec(`ALTER TABLE serp_check ADD COLUMN ${col}`);
+      } catch {
+        /* already there */
+      }
+    }
+    // A check is "organic" (the Google results page, with its 3-result local pack) or "maps" (Google Maps' businesses,
+    // the map pack's top 10 and beyond). A maps item carries the business's details; a business with no website is
+    // identified by its cid / place id.
+    for (const col of ["cid TEXT", "place_id TEXT", "rating REAL", "votes INTEGER", "category TEXT", "address TEXT", "phone TEXT"]) {
+      try {
+        db.exec(`ALTER TABLE serp_item ADD COLUMN ${col}`);
       } catch {
         /* already there */
       }
@@ -149,7 +159,7 @@ function createMarketStore(db, file) {
     db.exec("BEGIN");
     try {
       prep(
-        "INSERT INTO serp_check (id, project, keyword, location, location_code, scope, device, depth, checked_at, source, error, item_types, suspect, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO serp_check (id, project, keyword, location, location_code, scope, device, depth, checked_at, source, error, item_types, suspect, note, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ).run(
         String(c.id),
         String(c.projectId),
@@ -165,10 +175,18 @@ function createMarketStore(db, file) {
         Array.isArray(c.itemTypes) ? c.itemTypes.join(",") : null,
         suspect ? String(suspect).slice(0, 500) : null,
         note ? String(note).slice(0, 500) : null,
+        c.kind === "maps" ? "maps" : "organic",
       );
       const ins = prep("INSERT INTO serp_item (check_id, type, pos, domain, url, title) VALUES (?, ?, ?, ?, ?, ?)");
       let pack = 0;
+      const insMaps = prep("INSERT INTO serp_item (check_id, type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone) VALUES (?, 'maps', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+      const t = (v, n) => (v == null || v === "" ? null : String(v).slice(0, n));
+      const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
       for (const it of c.items ?? []) {
+        if (c.kind === "maps") {
+          if (it?.type === "maps" && it.rankGroup != null) insMaps.run(String(c.id), Math.floor(it.rankGroup), host(it.domain || it.url), t(it.url, 2000), t(it.title, 300), t(it.cid, 40), t(it.placeId, 80), num(it.ratingValue), num(it.ratingVotes), t(it.category, 120), t(it.address, 300), t(it.phone, 40));
+          continue;
+        }
         if (it?.type === "organic" && it.rankGroup != null) {
           ins.run(String(c.id), "organic", Math.floor(it.rankGroup), host(it.domain || it.url), it.url ? String(it.url).slice(0, 2000) : null, it.title ? String(it.title).slice(0, 300) : null);
         } else if (it?.type === "local_pack") {
@@ -187,9 +205,22 @@ function createMarketStore(db, file) {
   const has = (id) => !!prep("SELECT 1 FROM serp_check WHERE id = ?").get(String(id));
 
   const itemsOf = (checkId, limit = 100) =>
-    prep("SELECT type, pos, domain, url, title FROM serp_item WHERE check_id = ? ORDER BY type, pos LIMIT ?")
+    prep("SELECT type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone FROM serp_item WHERE check_id = ? ORDER BY type, pos LIMIT ?")
       .all(String(checkId), limit)
-      .map((r) => ({ type: r.type, rankGroup: r.pos, ...(r.domain ? { domain: r.domain } : {}), ...(r.url ? { url: r.url } : {}), ...(r.title ? { title: r.title } : {}) }));
+      .map((r) => ({
+        type: r.type,
+        rankGroup: r.pos,
+        ...(r.domain ? { domain: r.domain } : {}),
+        ...(r.url ? { url: r.url } : {}),
+        ...(r.title ? { title: r.title } : {}),
+        ...(r.cid ? { cid: r.cid } : {}),
+        ...(r.place_id ? { placeId: r.place_id } : {}),
+        ...(r.rating != null ? { ratingValue: r.rating } : {}),
+        ...(r.votes != null ? { ratingVotes: r.votes } : {}),
+        ...(r.category ? { category: r.category } : {}),
+        ...(r.address ? { address: r.address } : {}),
+        ...(r.phone ? { phone: r.phone } : {}),
+      }));
 
   const rowOut = (r, withItems) => ({
     id: r.id,
@@ -199,6 +230,7 @@ function createMarketStore(db, file) {
     depth: r.depth,
     checkedAt: r.checked_at,
     source: r.source,
+    ...(r.kind === "maps" ? { kind: "maps" } : {}),
     ...(r.error ? { error: r.error } : {}),
     ...(r.suspect ? { suspect: r.suspect } : {}),
     ...(r.note ? { note: r.note } : {}),
@@ -206,23 +238,25 @@ function createMarketStore(db, file) {
   });
 
   /** The latest good check per keyword + location + device for a client, with its items, and the one before it (for "moved"). */
-  function latest(project, { items = 30 } = {}) {
+  function latest(project, { items = 30, kind = "organic" } = {}) {
     const rows = prep(
-      `SELECT * FROM serp_check c WHERE project = ? AND error IS NULL AND suspect IS NULL AND checked_at = (
-         SELECT MAX(checked_at) FROM serp_check x WHERE x.project = c.project AND x.keyword = c.keyword AND x.location = c.location AND x.device = c.device AND x.error IS NULL AND x.suspect IS NULL)
+      `SELECT * FROM serp_check c WHERE project = ? AND kind = ? AND error IS NULL AND suspect IS NULL AND checked_at = (
+         SELECT MAX(checked_at) FROM serp_check x WHERE x.project = c.project AND x.kind = c.kind AND x.keyword = c.keyword AND x.location = c.location AND x.device = c.device AND x.error IS NULL AND x.suspect IS NULL)
        ORDER BY keyword`,
-    ).all(String(project));
+    ).all(String(project), kind);
     return rows.map((r) => {
-      const prev = prep("SELECT * FROM serp_check WHERE project = ? AND keyword = ? AND location = ? AND device = ? AND error IS NULL AND suspect IS NULL AND checked_at < ? ORDER BY checked_at DESC LIMIT 1").get(
+      const prev = prep("SELECT * FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND error IS NULL AND suspect IS NULL AND checked_at < ? ORDER BY checked_at DESC LIMIT 1").get(
         r.project,
+        r.kind,
         r.keyword,
         r.location,
         r.device,
         r.checked_at,
       );
       // A newer check that looked wrong and was set aside: the latest good one above is still what answers.
-      const aside = prep("SELECT * FROM serp_check WHERE project = ? AND keyword = ? AND location = ? AND device = ? AND suspect IS NOT NULL AND checked_at > ? ORDER BY checked_at DESC LIMIT 1").get(
+      const aside = prep("SELECT * FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND suspect IS NOT NULL AND checked_at > ? ORDER BY checked_at DESC LIMIT 1").get(
         r.project,
+        r.kind,
         r.keyword,
         r.location,
         r.device,
@@ -233,19 +267,19 @@ function createMarketStore(db, file) {
   }
 
   /** Every check of one keyword between two times (ms), oldest first. */
-  function history(project, keyword, { from = 0, to = Date.now(), location = null, device = null, items = 20, limit = 400 } = {}) {
+  function history(project, keyword, { from = 0, to = Date.now(), location = null, device = null, items = 20, limit = 400, kind = "organic" } = {}) {
     const rows = prep(
-      `SELECT * FROM serp_check WHERE project = ? AND keyword = ? AND checked_at BETWEEN ? AND ?
+      `SELECT * FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND checked_at BETWEEN ? AND ?
          AND (? IS NULL OR location = ?) AND (? IS NULL OR device = ?) ORDER BY checked_at LIMIT ?`,
-    ).all(String(project), kwKey(keyword), from, to, location, location, device, device, limit);
-    const later = prep("SELECT 1 FROM serp_check WHERE project = ? AND keyword = ? AND location = ? AND device = ? AND checked_at > ? AND error IS NULL AND suspect IS NULL LIMIT 1");
-    return rows.map((r) => ({ ...rowOut(r, items), ...(r.suspect ? { rechecked: !!later.get(r.project, r.keyword, r.location, r.device, r.checked_at) } : {}) }));
+    ).all(String(project), kind, kwKey(keyword), from, to, location, location, device, device, limit);
+    const later = prep("SELECT 1 FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND checked_at > ? AND error IS NULL AND suspect IS NULL LIMIT 1");
+    return rows.map((r) => ({ ...rowOut(r, items), ...(r.suspect ? { rechecked: !!later.get(r.project, r.kind, r.keyword, r.location, r.device, r.checked_at) } : {}) }));
   }
 
   /** Each named domain's best organic position in every check of a keyword (null = not in the results read). */
   function positions(project, keyword, domains, { from = 0, to = Date.now(), location = null, device = null } = {}) {
     const checks = prep(
-      `SELECT id, checked_at, depth, location, device FROM serp_check WHERE project = ? AND keyword = ? AND error IS NULL AND suspect IS NULL AND checked_at BETWEEN ? AND ?
+      `SELECT id, checked_at, depth, location, device FROM serp_check WHERE project = ? AND kind = 'organic' AND keyword = ? AND error IS NULL AND suspect IS NULL AND checked_at BETWEEN ? AND ?
          AND (? IS NULL OR location = ?) AND (? IS NULL OR device = ?) ORDER BY checked_at`,
     ).all(String(project), kwKey(keyword), from, to, location, location, device, device);
     const want = [...new Set(domains.map((d) => host(d)).filter(Boolean))];
@@ -263,25 +297,26 @@ function createMarketStore(db, file) {
   }
 
   /** When each keyword (at a location + device) was last checked, for the scheduler. Key: `${keyword}|${location}|${device}`. */
-  function lastChecked(project) {
+  function lastChecked(project, kind = "organic") {
     const out = new Map();
-    for (const r of prep("SELECT keyword, location, device, MAX(checked_at) AS at, MAX(depth) AS depth FROM serp_check WHERE project = ? AND error IS NULL AND suspect IS NULL GROUP BY keyword, location, device").all(String(project))) {
+    for (const r of prep("SELECT keyword, location, device, MAX(checked_at) AS at, MAX(depth) AS depth FROM serp_check WHERE project = ? AND kind = ? AND error IS NULL AND suspect IS NULL GROUP BY keyword, location, device").all(String(project), kind)) {
       out.set(`${r.keyword}|${String(r.location).toLowerCase()}|${r.device}`, { at: r.at, depth: r.depth });
     }
     // Checks set aside since the last good one: when the newest was, and how many in a row (the scheduler waits an hour, re-tries once).
-    for (const r of prep("SELECT keyword, location, device, MAX(checked_at) AS at, COUNT(*) AS n FROM serp_check c WHERE project = ? AND error IS NULL AND suspect IS NOT NULL GROUP BY keyword, location, device").all(String(project))) {
+    for (const r of prep("SELECT keyword, location, device, MAX(checked_at) AS at, COUNT(*) AS n FROM serp_check c WHERE project = ? AND kind = ? AND error IS NULL AND suspect IS NOT NULL GROUP BY keyword, location, device").all(String(project), kind)) {
       const k = `${r.keyword}|${String(r.location).toLowerCase()}|${r.device}`;
       const e = out.get(k);
-      const since = prep("SELECT COUNT(*) AS n, MAX(checked_at) AS at FROM serp_check WHERE project = ? AND keyword = ? AND location = ? AND device = ? AND error IS NULL AND suspect IS NOT NULL AND checked_at > ?").get(String(project), r.keyword, r.location, r.device, e?.at ?? 0);
+      const since = prep("SELECT COUNT(*) AS n, MAX(checked_at) AS at FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND error IS NULL AND suspect IS NOT NULL AND checked_at > ?").get(String(project), kind, r.keyword, r.location, r.device, e?.at ?? 0);
       if (since.n) out.set(k, { ...(e ?? { at: 0, depth: 0 }), suspectAt: since.at, suspectCount: since.n });
     }
     return out;
   }
 
   /** The latest good check of one keyword + location + device before a time (or now), with ALL its results, for judging the next one. */
-  function lastGood(project, keyword, location, device, before = Infinity) {
-    const r = prep("SELECT * FROM serp_check WHERE project = ? AND keyword = ? AND location = ? AND device = ? AND error IS NULL AND suspect IS NULL AND checked_at < ? ORDER BY checked_at DESC LIMIT 1").get(
+  function lastGood(project, keyword, location, device, before = Infinity, kind = "organic") {
+    const r = prep("SELECT * FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND error IS NULL AND suspect IS NULL AND checked_at < ? ORDER BY checked_at DESC LIMIT 1").get(
       String(project),
+      kind,
       kwKey(keyword),
       String(location),
       device === "mobile" ? "mobile" : "desktop",
@@ -291,9 +326,9 @@ function createMarketStore(db, file) {
   }
 
   /** How many suspect checks sit right before a time (no good check between them and it) for one keyword + location + device. */
-  function suspectsBefore(project, keyword, location, device, before) {
-    const good = prep("SELECT MAX(checked_at) AS at FROM serp_check WHERE project = ? AND keyword = ? AND location = ? AND device = ? AND error IS NULL AND suspect IS NULL AND checked_at < ?").get(String(project), kwKey(keyword), String(location), device, before);
-    return prep("SELECT COUNT(*) AS n FROM serp_check WHERE project = ? AND keyword = ? AND location = ? AND device = ? AND error IS NULL AND suspect IS NOT NULL AND checked_at > ? AND checked_at < ?").get(String(project), kwKey(keyword), String(location), device, good?.at ?? 0, before).n;
+  function suspectsBefore(project, keyword, location, device, before, kind = "organic") {
+    const good = prep("SELECT MAX(checked_at) AS at FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND error IS NULL AND suspect IS NULL AND checked_at < ?").get(String(project), kind, kwKey(keyword), String(location), device, before);
+    return prep("SELECT COUNT(*) AS n FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND error IS NULL AND suspect IS NOT NULL AND checked_at > ? AND checked_at < ?").get(String(project), kind, kwKey(keyword), String(location), device, good?.at ?? 0, before).n;
   }
 
   /** Flag a check as suspect (kept, never deleted). Returns false when there is no such check or it is already flagged. */
@@ -308,8 +343,8 @@ function createMarketStore(db, file) {
   }
 
   /** Every good scheduled check of a client from a time on, oldest first, with results — for the one-time re-read of history. */
-  function scheduledChecks(project, { from = 0 } = {}) {
-    return prep("SELECT * FROM serp_check WHERE project = ? AND source = 'schedule' AND error IS NULL AND checked_at >= ? ORDER BY checked_at").all(String(project), from).map((r) => ({ ...r, items: itemsOf(r.id, 500) }));
+  function scheduledChecks(project, { from = 0, kind = "organic" } = {}) {
+    return prep("SELECT * FROM serp_check WHERE project = ? AND kind = ? AND source = 'schedule' AND error IS NULL AND checked_at >= ? ORDER BY checked_at").all(String(project), kind, from).map((r) => ({ ...r, items: itemsOf(r.id, 500) }));
   }
 
   const projectsWithChecks = () => prep("SELECT DISTINCT project FROM serp_check").all().map((r) => r.project);

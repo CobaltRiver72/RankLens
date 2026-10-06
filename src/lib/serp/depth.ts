@@ -39,6 +39,18 @@ export function serpCheckCost(depth: number, mode: "standard" | "live" = "standa
   return +((normalizeSerpDepth(depth) / 10) * SERP_COST_PER_PAGE[mode === "live" ? "live" : "standard"]).toFixed(6);
 }
 
+/**
+ * DataForSEO Google Maps SERP, per SERP of up to 100 results (dataforseo.com, checked 2026-10-06): $0.0006 on the
+ * standard queue, $0.0012 priority, $0.002 live. A map check at depth 20 is one SERP, so it costs the same as one
+ * organic page.
+ */
+export const MAPS_COST_PER_SERP = { standard: 0.0006, priority: 0.0012, live: 0.002 } as const;
+export const DEFAULT_MAPS_DEPTH = 20;
+export function mapsCheckCost(depth: number = DEFAULT_MAPS_DEPTH, mode: "standard" | "live" = "standard"): number {
+  const serps = Math.max(1, Math.ceil((Number(depth) || DEFAULT_MAPS_DEPTH) / 100));
+  return +(serps * MAPS_COST_PER_SERP[mode === "live" ? "live" : "standard"]).toFixed(6);
+}
+
 const host = (raw: string | undefined) =>
   (raw ?? "")
     .trim()

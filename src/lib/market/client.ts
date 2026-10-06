@@ -26,7 +26,7 @@ export interface MarketCheck {
 export interface ScheduleStatus {
   on: boolean;
   lastRunAt: number | null;
-  lastRun: { ranAt: number; due: number; checked: number; failed: number; costUsd: number; stopped?: string; error?: string } | null;
+  lastRun: { ranAt: number; due: number; checked: number; failed: number; costUsd: number; mapsChecked?: number; stopped?: string; error?: string } | null;
   lastError: { at: number; message: string } | null;
   dataforseo: boolean;
 }
@@ -39,6 +39,9 @@ async function get<T>(q: string): Promise<T> {
 }
 
 export const latestChecks = (projectId: string) => get<{ checks: MarketCheck[] }>(`latest?client=${encodeURIComponent(projectId)}&items=20`).then((b) => b.checks);
+
+/** The latest map pack check per keyword: Google Maps' businesses in order (kind "maps"). */
+export const latestMapsChecks = (projectId: string, items = 20) => get<{ checks: MarketCheck[] }>(`latest?client=${encodeURIComponent(projectId)}&items=${items}&kind=maps`).then((b) => b.checks);
 
 /** One keyword's stored checks, newest last, flagged ones included (`suspect`, `rechecked`). */
 export const keywordHistory = (projectId: string, keyword: string, days = 60, location?: string) =>
@@ -53,7 +56,7 @@ export const competitorPositions = (projectId: string, keyword: string, domains:
 
 export const scheduleStatus = () => get<ScheduleStatus>("status");
 
-export const duePreview = (projectId: string) => get<{ due: number; costUsd: number }>(`preview?client=${encodeURIComponent(projectId)}`);
+export const duePreview = (projectId: string) => get<{ due: number; costUsd: number; mapsDue?: number }>(`preview?client=${encodeURIComponent(projectId)}`);
 
 /** Check this client's due keywords now (force: every scheduled one). Spends. */
 export async function runChecksNow(projectId: string, force = false) {

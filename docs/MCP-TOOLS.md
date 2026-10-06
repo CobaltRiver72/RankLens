@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 92 tools: 73 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 105 tools: 86 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -859,7 +859,7 @@ One client's monthly report, built from the same numbers RankLens holds: Search 
 
 ### `client_reports`
 
-Builds the monthly report for every client (or the ones named) from the same numbers, in one go: returns one line per client (headline, whether it has Search Console, finished work, links, what's missing), and with `outDir` writes each client's report as a self-contained HTML file (`<client>-<yyyy-mm>.html`) to that LOCAL folder (absolute path; created if needed; existing files with the same name are replaced). Clients without Search Console still get a report (work, links, press, issues, plan) with a note saying why there are no traffic numbers. Read-only on RankLens; the only thing written is the HTML files in `outDir`, and only if you pass it.
+Builds the monthly report for every client (or the ones named) from the same numbers, in one go: returns one line per client (headline, whether it has Search Console, finished work, links, what's missing), and with `outDir` writes each client's report as a self-contained HTML file (`<client>-<yyyy-mm>.html`; if display names collide, the client id is added) to that LOCAL folder (absolute path; created if needed; existing files with the same name are replaced). Clients without Search Console still get a report (work, links, press, issues, plan) with a note saying why there are no traffic numbers. Read-only on RankLens; the only thing written is the HTML files in `outDir`, and only if you pass it.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -868,6 +868,154 @@ Builds the monthly report for every client (or the ones named) from the same num
 | `preparedBy` | string |  | Printed as 'prepared by …'. Omitted unless given. |
 | `outDir` | string |  | An absolute local folder to write the HTML files into. |
 | `withResults` | boolean |  | Add early 'did it work?' reads (default false for a batch: it reads Search Console once per finished item). |
+
+### `suggest_competitors`
+
+Read-only. For a client's tracked keywords (or one): who ranks in the latest stored Google check (top 10; the client's own site left out; directories and social sites marked and listed last), which competitors are already chosen, the client's own position, and the domains already chosen for the client's other keywords. Competitors are never assumed: show these to the user and choose with set_keyword_competitors. A keyword with no check yet says so (run_serp_check, or switch its schedule on).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keyword` | string |  | One tracked keyword (default: all active ones). |
+
+### `set_keyword_competitors`
+
+Set exactly which competitor domains are tracked for one keyword (3–4 is what the plans read; at most 10). Replaces the keyword's list; a domain already on it keeps its date and who chose it. Each new domain is also added to the client's competitor list, so it is offered for its other keywords. The client's own domain is refused. Use suggest_competitors first and agree the choice with the user. dryRun first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keyword` | string | yes |  |
+| `domains` | string[] | yes | Domains or URLs, e.g. ["rival.com", "https://other.com/"]. [] clears the list. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `competitor_positions`
+
+Read-only, from the market store (every Google check, by hand or scheduled): for one keyword, the client's position and each chosen competitor's (or the domains you name) in every check over the last `days`, plus who holds the top 4 in the latest check. null = not in the results read (a check reads its depth, e.g. the top 20).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keyword` | string | yes |  |
+| `domains` | string[] |  | Compare these instead of the chosen competitors. |
+| `days` | integer |  | Default 90. |
+
+### `rank_schedule`
+
+Read-only: a client's schedule (off until switched on), the cost over 30 days, each keyword's effective cadence and why any can't be checked (no location), what is due right now and its cost, and the scheduler's last runs on the server.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
+### `set_rank_schedule`
+
+Switch a client's scheduled Google checks on or off and set the cadence (daily / weekly / monthly / custom every N days) and depth (results read, 10–100; default 20). Or, with `keyword`, set one keyword's own cadence over the client's. The server then checks due keywords on its own, inside the daily DataForSEO spend ceiling. Switching on or checking more often SPENDS money: without confirm: true it returns only the plan and the cost over 30 days. Switching off needs no confirm. Keywords without a location are listed and not checked.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `cadence` | `off` \| `daily` \| `weekly` \| `monthly` \| `custom` | yes |  |
+| `everyDays` | integer |  | For "custom". |
+| `depth` | integer |  | Results read per check (client schedule only). Default 20. |
+| `device` | `desktop` \| `mobile` |  | For keywords with no device of their own (client schedule only). |
+| `keyword` | string |  | Set this keyword's own cadence instead of the client's. |
+| `confirm` | boolean |  | Must be true to save a schedule that spends. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_maps_schedule`
+
+Switch a client's Google Maps checks (the map pack's top 10 businesses per keyword, DataForSEO's Google Maps SERP, $0.0006 a check on the standard queue) on or off. They follow the client's Google check schedule (cadence, device), so that must be on. Off until the user turns it on. Switching on SPENDS: without confirm: true it only returns the cost over 30 days. Off needs no confirm. Agree it with the user first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `on` | boolean | yes |  |
+| `depth` | integer |  | Businesses read per check (default 20: one Google Maps page; one SERP is billed up to 100). |
+| `confirm` | boolean |  | Must be true to switch on. |
+
+### `set_competitor_pulls`
+
+Switch a client's monthly re-pull of competitor backlinks on or off: once a month the server pulls every competitor chosen on the client's active tracked keywords from the chosen API (dataforseo / ahrefs / semrush), up to `limit` rows each, inside the daily spend limit. Switching on SPENDS: without confirm: true it only returns the competitors and the most a month can cost. Off needs no confirm. Agree it with the user first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `cadence` | `off` \| `monthly` | yes |  |
+| `source` | `dataforseo` \| `ahrefs` \| `semrush` |  | Default dataforseo. |
+| `limit` | integer |  | Rows per competitor per pull (default 1000). |
+| `perDomain` | boolean |  |  |
+| `confirm` | boolean |  |  |
+
+### `what_it_takes`
+
+Read-only. For one tracked keyword: the client's target page against the chosen competitors that rank ABOVE it in the latest Google check (real links only, spam left out): referring domains to the ranking page and the whole site, strong ones (DR 40+), dofollow, new linking sites a month, anchors by referring domain. Then how many more linking sites the page needs (the median of up to 3 competitors above, minus yours), at what pace (their pace, 2–8 a month), the anchor plan within the Link Plan's exact-match rule (≤20% of the page's referring domains from 5 of them; below that one a month), keyword anchors that worked for them, the sites to ask first (linking to their ranking pages, not to the client), and a month-by-month plan. Indicative: links are one input. To act: create_link_plan_item for the plan rows the user agrees (the app's 'Add to Link Plan' does it in one click).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes |  |
+| `keyword` | string | yes |  |
+
+### `pull_competitor_backlinks`
+
+Fetch one competitor's backlinks into RankLens from DataForSEO, Ahrefs or Semrush (up to 20,000 rows, paged), stored apart from the client's own links and used by competitor_backlinks, link_gap and anchor_compare. SPENDS: without confirm: true it returns only the estimate (DataForSEO about $0.024 + $0.000036 a row; Ahrefs units per row, at least 50; Semrush 40 units a line) and which APIs this server has keys for. perDomain: one link per referring domain (DataForSEO/Ahrefs) or Semrush's referring-domains report — a wider, cheaper view. Every pull goes through the server's daily spend ceiling. Agree the pull with the user first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes |  |
+| `competitor` | string | yes | The competitor's domain, e.g. naplesautoarmour.com |
+| `source` | `dataforseo` \| `ahrefs` \| `semrush` | yes |  |
+| `perDomain` | boolean |  |  |
+| `limit` | integer |  | Rows to fetch (default 1000, up to 20,000: DataForSEO pages 1,000 a request, Ahrefs pages past its per-request plan cap by date; Semrush is 40 units a row, so fewer is cheaper). |
+| `confirm` | boolean |  | Must be true to actually pull (it spends). |
+
+### `competitor_backlinks`
+
+Read-only. Per competitor of a client (from imported Ahrefs / Semrush / Mangools exports in the market store): referring domains, links, dofollow share, which exports and when. With `competitor`, also that competitor's referring domains (most-linked, strongest first) with DR, anchors and target pages. The client's own numbers for comparison come from the reconciled backlinks (same as refdomain_summary).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes |  |
+| `competitor` | string |  |  |
+| `limit` | integer |  |  |
+| `includeSpam` | boolean |  | Include referring domains judged spam (default false: hidden, as in the app's Compare tab). Marking spam / not spam is the app's (Spam tab, or Compare's link gap). |
+
+### `link_gap`
+
+Read-only. Sites that link to at least `min` (default 2) of a client's competitors and NOT to the client — the outreach and paid-PR shortlist. Most competitors first, then DR. Each with which competitors it links to, how many links, the anchors used and the pages it links to. The client's referring domains are its reconciled backlinks (spam-quarantined ones count as linking, so they are not suggested). To act on one: create_link_plan_item with the site as the vendor.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes |  |
+| `min` | integer |  |  |
+| `limit` | integer |  |  |
+| `includeSpam` | boolean |  | Include referring domains judged spam (default false: hidden, as in the app's Compare tab). Marking spam / not spam is the app's (Spam tab, or Compare's link gap). |
+
+### `anchor_compare`
+
+Read-only. The client's anchor mix (share of links that are branded / naked URL / exact / partial / generic / empty / other) against each competitor's, classified the same way as anchor_report: exact and partial use the CLIENT's keywords (so they mean 'an anchor for a search the client wants'); 'branded' is each site's own name. Competitors with only a referring-domains export have no anchors. Plus each competitor's top anchors.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes |  |
+| `top` | integer |  |  |
+| `includeSpam` | boolean |  | Include referring domains judged spam (default false: hidden, as in the app's Compare tab). Marking spam / not spam is the app's (Spam tab, or Compare's link gap). |
+
+### `fleet_keywords`
+
+Read-only. What people search for across EVERY client with Search Console connected, from the lifetime store (default range: all stored history, about 16 months, to 3 days ago). Every client's keywords are added up across clients three ways — exact keyword, pattern (the city becomes {city}, a ZIP {zip}: "ceramic coating {city}"; "near me" kept) and service ("ceramic coating": places, near-me and modifiers stripped) — with impressions, clicks, CTR, impression-weighted average position, how many clients share it and which clients have the most. Also: each client's top keywords by clicks and by impressions (perClient, default 20) with its category split, and per service category (Window Tint, PPF / Clear Bra, Ceramic Coating, Paint Correction, Vinyl Wrap, Detailing, Boat & RV, Auto Glass…) the totals and top keywords across clients. Branded searches (each client's own name) are left out unless includeBranded. URL exclusions apply as in the app. With outDir, the full lists are also written as CSV files there (an absolute path in your home or a temp folder).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `start` | string |  | Default: 16 months ago. |
+| `end` | string |  | Default: 3 days ago. |
+| `top` | integer |  | Rows per list returned (default 100; the CSVs have every row). |
+| `includeBranded` | boolean |  |  |
+| `minClients` | integer |  | Only keywords shared by at least this many clients (default 1). |
+| `perClient` | integer |  | Each client's top keywords by clicks and by impressions (default 20; 0 leaves them out). |
+| `perCategory` | integer |  | Top keywords per service category (default 25). |
+| `outDir` | string |  |  |
 
 ### `list_site_pages`
 
@@ -1061,13 +1209,13 @@ KPI totals (clicks, impressions, CTR, average position) for a date range — by 
 
 ### `list_backlinks`
 
-Reconciled backlinks for a project (GSC × Ahrefs × Semrush × Mangools), spam-quarantined domains hidden by default, paged with cursor. Optional filters: bucket (confirmed | gsc-only | crawler-unverified | crawler-indexed | crawler-not-indexed), tool (gsc | ahrefs | semrush = present in that tool), rel (dofollow | nofollow | ugc | sponsored), target (page URL substring).
+Reconciled backlinks for a project (GSC × Ahrefs × Semrush × Mangools × DataForSEO), spam-quarantined domains hidden by default, paged with cursor. Optional filters: bucket (confirmed | gsc-only | crawler-unverified | crawler-indexed | crawler-not-indexed), tool (gsc | ahrefs | semrush | dataforseo = present in that tool), rel (dofollow | nofollow | ugc | sponsored), target (page URL substring).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string |  |  |
 | `bucket` | `confirmed` \| `gsc-only` \| `crawler-unverified` \| `crawler-indexed` \| `crawler-not-indexed` |  |  |
-| `tool` | `gsc` \| `ahrefs` \| `semrush` |  |  |
+| `tool` | `gsc` \| `ahrefs` \| `semrush` \| `dataforseo` |  |  |
 | `rel` | `dofollow` \| `nofollow` \| `ugc` \| `sponsored` |  |  |
 | `target` | string |  |  |
 | `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |

@@ -186,6 +186,20 @@ async function main() {
   assert.equal(now2.dueNow.keywords, 1, "the daily one is due (checked 2 days ago); the weekly one is not yet");
   const stillNoKey = await market("POST", `run?client=${P.id}`);
   assert.equal(stillNoKey.body.run.stopped, "no DataForSEO key on this server", "nothing spends without a key");
+  // The map pack's top 10: its own switch, off until turned on, the cost first, confirm to spend.
+  assert.ok(tools.includes("set_maps_schedule"));
+  assert.equal(now2.mapsSchedule.on, false, "off by default");
+  const mapsAsk = await call("set_maps_schedule", { project: P.id, on: true });
+  assert.equal(mapsAsk.wrote, false, "switching on spends: not without confirm");
+  assert.match(mapsAsk.summary, /\$0\.0006 a check, about \$0\.02 over 30 days/);
+  assert.ok(!(await vaultTable("project"))[0].mapsSchedule);
+  await call("set_maps_schedule", { project: P.id, on: true, confirm: true });
+  assert.deepEqual((await vaultTable("project"))[0].mapsSchedule, { on: true, depth: 20 });
+  assert.equal((await call("rank_schedule", { project: P.id })).mapsSchedule.on, true);
+  const mapsOnNoKey = await market("POST", `run?client=${P.id}&force=1`);
+  assert.equal(mapsOnNoKey.body.run.stopped, "no DataForSEO key on this server", "map checks never spend without a key either");
+  await call("set_maps_schedule", { project: P.id, on: false });
+  assert.equal((await vaultTable("project"))[0].mapsSchedule.on, false, "off needs no confirm");
   await call("set_rank_schedule", { project: P.id, cadence: "off" });
   assert.equal((await vaultTable("project"))[0].rankSchedule.cadence, "off", "switching off needs no confirm");
   const askPulls = await call("set_competitor_pulls", { project: P.id, cadence: "monthly" });

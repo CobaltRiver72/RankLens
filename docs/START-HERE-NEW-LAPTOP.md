@@ -287,3 +287,8 @@ SEMRUSH_API_KEY in Hostinger before it can be used.
 Detector `src/lib/serp/suspect.ts`; the scheduler flags, keeps and re-tries (see docs/COMPETITOR-PLAN.md, "Bad scheduled
 checks"). The SFSC 06:02 UTC run is marked suspect by the one-time re-read of history on the first run after deploy
 (`/api/market/status` → `suspectBackfill`). New `test/serp_suspect_check.mjs`; baseline was 86 suites + tsc green.
+
+### 2026-10-06 (later): item B built, map pack top 10 (OFF for every client)
+DataForSEO Google Maps SERP, $0.0006 a check (per SERP of up to 100 results; checked on dataforseo.com). Per-client switch
+`project.mapsSchedule`, off until turned on, cost shown first, follows the Google schedule. SFSC would be about $0.29 a
+month. Stored in the market store as `maps` items. See docs/COMPETITOR-PLAN.md. New `test/maps_check.mjs`.
