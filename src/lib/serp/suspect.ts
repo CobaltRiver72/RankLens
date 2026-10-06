@@ -29,8 +29,30 @@ export const ACCEPT_AFTER_SUSPECTS = 2;
 /** A suspect check is re-tried no sooner than this (ms). */
 export const RETRY_AFTER_MS = 60 * 60_000;
 
+/** What a check says about where it was run (companion/providers/dataforseo.mjs `taskProof`). */
+export interface CheckProof {
+  /** What we sent: exactly one of a coordinate, a code or a name. */
+  sent?: { locationCoordinate?: string; locationCode?: number; locationName?: string };
+  /** Where DataForSEO says it ran the check. */
+  used?: { locationCode?: number };
+}
+
+/**
+ * Rule 4: the check was not run where it was asked. Only a clear contradiction counts: we asked by numeric code and
+ * DataForSEO answers with a different one. A coordinate or a name has no code to compare, so it is never flagged here
+ * (a coordinate's echo is read against the real answer in the one-cent test, docs/LOCAL-AND-AI-PLAN.md L0).
+ */
+export function locationMismatch(p: CheckProof | null | undefined): string | null {
+  const asked = p?.sent?.locationCode;
+  const used = p?.used?.locationCode;
+  if (typeof asked !== "number" || typeof used !== "number" || asked === used) return null;
+  return `Google ran this check from another place than the one asked (asked location ${asked}, ran from ${used})`;
+}
+
 export interface AssessInput {
   id: string;
+  /** Where the check says it was run (rule 4). */
+  proof?: CheckProof | null;
   /** DataForSEO location_name, e.g. "Naples,Florida,United States". */
   locationName: string;
   depth: number;
@@ -158,8 +180,15 @@ export function assessRun(checks: readonly AssessInput[]): RunVerdict {
   const dropped = eligible.filter((x) => x.dropped);
   const runWide = eligible.length >= 3 && dropped.length / eligible.length >= 0.6;
   const droppedIds = new Set(runWide ? dropped.map((x) => x.c.id) : []);
+  // Rule 4 needs no earlier check to compare with: a check from the wrong place is never shown as truth.
+  for (const c of checks.filter((x) => !x.previous)) {
+    const wrong = locationMismatch(c.proof);
+    if (!wrong) continue;
+    if ((c.earlierSuspects ?? 0) >= ACCEPT_AFTER_SUSPECTS) accepted.set(c.id, `unusual (${wrong}) but it held after ${c.earlierSuspects} checks, so it is taken as real`);
+    else suspect.set(c.id, wrong);
+  }
   for (const c of judged) {
-    let reason = ownReason(c);
+    let reason = locationMismatch(c.proof) ?? ownReason(c);
     if (!reason && droppedIds.has(c.id)) {
       reason = `the site and most of its competitors dropped out of the organic results at once, on ${dropped.length} of ${eligible.length} keywords in this run`;
     }
@@ -175,7 +204,9 @@ export function assessRun(checks: readonly AssessInput[]): RunVerdict {
  * it (under half, when that one had at least 5). With no good check before it, never suspect; after two in a row the
  * next is accepted, as for organic checks.
  */
-export function assessMaps(c: { items: readonly RankedItem[]; previous: readonly RankedItem[] | null; earlierSuspects?: number }): { suspect?: string; accepted?: string } {
+export function assessMaps(c: { items: readonly RankedItem[]; previous: readonly RankedItem[] | null; earlierSuspects?: number; proof?: CheckProof | null }): { suspect?: string; accepted?: string } {
+  const wrong = locationMismatch(c.proof);
+  if (wrong) return (c.earlierSuspects ?? 0) >= ACCEPT_AFTER_SUSPECTS ? { accepted: `unusual (${wrong}) but it held after ${c.earlierSuspects} checks, so it is taken as real` } : { suspect: wrong };
   if (!c.previous) return {};
   const count = (items: readonly RankedItem[]) => new Set(items.filter((i) => i.type === "maps" && i.rankGroup != null).map((i) => i.rankGroup)).size;
   const got = count(c.items);

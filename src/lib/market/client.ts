@@ -4,6 +4,7 @@
 import { rosterKey } from "@/lib/rank/types";
 import { toSerpLocation } from "@/lib/serp/location";
 import type { RankedItem } from "@/lib/rank/competitors";
+import type { SerpCheck, SerpCheckedFrom } from "@/lib/serp/types";
 
 export interface MarketCheck {
   id: string;
@@ -21,6 +22,13 @@ export interface MarketCheck {
   suspect?: string;
   rechecked?: boolean;
   note?: string;
+  /** The proof of how it was run (L0): DataForSEO's Google link for the same search, what was asked, where it ran. */
+  checkUrl?: string;
+  checkedFrom?: SerpCheckedFrom;
+  askedLocation?: SerpCheck["askedLocation"];
+  usedLocation?: SerpCheck["usedLocation"];
+  seDomain?: string;
+  resultsCount?: number;
 }
 
 export interface ScheduleStatus {
@@ -128,3 +136,46 @@ export async function saveChangeNote(projectId: string, id: string, patch: { not
   if (!res.ok || !body?.ok || !body.review) throw new Error(body?.message || `HTTP ${res.status}`);
   return body.review;
 }
+
+
+/** A business in the stored map checks, with its pin: where the client's own listing is. */
+export interface OwnListing {
+  cid: string | null;
+  placeId: string | null;
+  title: string;
+  address: string | null;
+  lat: number;
+  lng: number;
+  rating: number | null;
+  votes: number | null;
+  category: string | null;
+  domain: string | null;
+  matchedBy: "website" | "name";
+  lastSeen: number;
+  seenIn: number;
+}
+
+const listingQuery = (projectId: string, who: { domain?: string; names?: string[] }) =>
+  [`client=${encodeURIComponent(projectId)}`, ...(who.domain ? [`domain=${encodeURIComponent(who.domain)}`] : []), ...(who.names ?? []).filter(Boolean).map((n) => `name=${encodeURIComponent(n)}`)].join("&");
+
+/** The client's own Google listing in the map checks already stored (free). */
+export const ownListings = (projectId: string, who: { domain?: string; names?: string[] }) => get<{ listings: OwnListing[] }>(`listings?${listingQuery(projectId, who)}`).then((b) => b.listings);
+
+/** The cost of looking for the listing with one map check (live queue). Spends nothing. */
+export async function findListingEstimate(projectId: string, who: { domain?: string; names?: string[] }, query: string, location: string) {
+  const res = await fetch(`/api/market/find-listing?${listingQuery(projectId, who)}&query=${encodeURIComponent(query)}&location=${encodeURIComponent(location)}`, { method: "POST" });
+  const body = (await res.json().catch(() => null)) as { ok?: boolean; costUsd?: number; message?: string } | null;
+  if (!res.ok || !body?.ok) throw new Error(body?.message || `HTTP ${res.status}`);
+  return body.costUsd ?? 0;
+}
+
+/** Look for the listing with one map check. SPENDS (about $0.002): call only after the second click. */
+export async function findListing(projectId: string, who: { domain?: string; names?: string[] }, query: string, location: string) {
+  const res = await fetch(`/api/market/find-listing?${listingQuery(projectId, who)}&query=${encodeURIComponent(query)}&location=${encodeURIComponent(location)}&confirm=1`, { method: "POST" });
+  const body = (await res.json().catch(() => null)) as { ok?: boolean; costUsd?: number; businesses?: number; listings?: OwnListing[]; message?: string } | null;
+  if (!res.ok || !body?.ok) throw new Error(body?.message || `HTTP ${res.status}`);
+  return { costUsd: body.costUsd ?? 0, businesses: body.businesses ?? 0, listings: body.listings ?? [] };
+}
+
+/** A place name → points (OpenStreetMap), best first. */
+export const geocode = (q: string) => get<{ results: { lat: number; lng: number; label: string }[] }>(`geocode?q=${encodeURIComponent(q)}`).then((b) => b.results);

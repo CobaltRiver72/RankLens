@@ -16,7 +16,8 @@ import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useLiveQuery } from "dexie-react-hooks";
 import { ArrowDown, ArrowUp, TriangleAlert } from "lucide-react";
-import { db, type TrackedKeyword } from "@/lib/db";
+import { db, type Project, type TrackedKeyword } from "@/lib/db";
+import { resolveCheckPoint } from "@/lib/serp/point";
 import { addDays, keywordHistory, useLiveGsc } from "@/lib/gsc/live";
 import { summarizeTracked, type TrackedSummary } from "@/lib/rank/trackedPositions";
 import { rosterKey } from "@/lib/rank/types";
@@ -40,6 +41,8 @@ interface Row {
   /** The latest Google check for this keyword (server market store), and the client's domain. */
   g?: MarketCheck | null;
   own?: string;
+  /** For where the keyword is checked from (the shop's pin, its own point). */
+  project?: Project;
 }
 
 /** A position and its move since the check before (a lower number is higher on Google). */
@@ -155,7 +158,8 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
     size: 330,
     accessorFn: (r) => r.k.query,
     cell: ({ row }) => {
-      const { k } = row.original;
+      const { k, project } = row.original;
+      const from = project ? resolveCheckPoint(project, k) : null;
       return (
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
@@ -166,7 +170,7 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
             <ClaudeBadge row={k} />
           </div>
           <div className="truncate text-[11px] text-muted-foreground">
-            {[k.location, k.device, k.priority && `${k.priority} priority`, ...(k.tags ?? [])].filter(Boolean).join(" · ") || "no location / device set"}
+            {[k.location && `${k.location}${from ? ` · from ${from.label.toLowerCase()}` : ""}`, k.device, k.priority && `${k.priority} priority`, ...(k.tags ?? [])].filter(Boolean).join(" · ") || "no location / device set"}
           </div>
           <EvidenceLine evidence={k.evidence} />
         </div>
@@ -314,7 +318,7 @@ export function TrackedPanel({ projectId }: { projectId: string }) {
     () =>
       (tracked ?? [])
         .filter((k) => matchesBy(k, by))
-        .map((k) => ({ k, ...(summaries.get(k.id) ?? { s: null, source: "none" as const }), g: checks ? checkFor(checks, k, project?.rankSchedule?.device) : null, own: project ? projectDomain(project) : undefined }))
+        .map((k) => ({ k, ...(summaries.get(k.id) ?? { s: null, source: "none" as const }), g: checks ? checkFor(checks, k, project?.rankSchedule?.device) : null, own: project ? projectDomain(project) : undefined, project }))
         .sort((a, b) => (a.k.tier === "money" ? 0 : 1) - (b.k.tier === "money" ? 0 : 1) || a.k.query.localeCompare(b.k.query)),
     [tracked, summaries, by, checks, project],
   );

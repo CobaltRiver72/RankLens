@@ -35,6 +35,8 @@ import { mapsCheckCost } from "../src/lib/serp/depth.ts";
 import { effectiveMapsSchedule } from "../src/lib/rank/mapsSchedule.ts";
 import { syncEvents } from "./serpChanges.mjs";
 import { normalizeDomain } from "../src/lib/projectDomain.ts";
+import { resolveCheckPoint, organicCoordinate, mapsCoordinate, checkedFromLabel, DEFAULT_MAPS_ZOOM } from "../src/lib/serp/point.ts";
+import os from "node:os";
 
 /**
  * Runs the user named as bad by hand (2026-10-06): the 06:02 UTC daily run returned non-local results for every
@@ -70,6 +72,57 @@ const PATCH_CHUNK_BYTES = 1024 * 1024;
 
 /** The vault row id for a keyword's latest scheduled check: one row per keyword, location and device. */
 export const scheduledRowId = (projectId, keyword, locationName, device) => `sched|${projectId}|${rosterKey(keyword)}|${String(locationName).toLowerCase()}|${device}`;
+
+/** The proof fields a vault row keeps (small: a URL, where it was asked and where it ran, a count). */
+function proofFields(r) {
+  return {
+    ...(r.checkUrl ? { checkUrl: r.checkUrl } : {}),
+    ...(r.askedLocation ? { askedLocation: r.askedLocation } : {}),
+    ...(r.usedLocation ? { usedLocation: r.usedLocation } : {}),
+    ...(r.seDomain ? { seDomain: r.seDomain } : {}),
+    ...(r.resultsCount != null ? { resultsCount: r.resultsCount } : {}),
+    ...(r.checkedFrom ? { checkedFrom: r.checkedFrom } : {}),
+  };
+}
+
+/** A fresh check's proof (the provider's shape) in the vault row's flat shape. */
+function proofRow(proof) {
+  return {
+    ...(proof.checkUrl ? { checkUrl: proof.checkUrl } : {}),
+    ...(proof.sent ? { askedLocation: proof.sent } : {}),
+    ...(proof.used ? { usedLocation: proof.used } : {}),
+    ...(proof.seDomain ? { seDomain: proof.seDomain } : {}),
+    ...(proof.resultsCount != null ? { resultsCount: proof.resultsCount } : {}),
+  };
+}
+
+/** The point a keyword is checked from (or null), and the "checked from" note stored with the check. */
+function originOf(project, tracked, loc) {
+  const pt = resolveCheckPoint(project, tracked);
+  const from = pt
+    ? { kind: pt.kind, label: pt.label, lat: pt.lat, lng: pt.lng }
+    : { kind: "city-center", label: checkedFromLabel(null, loc?.locationName) };
+  return { pt, from };
+}
+
+/** The request items one chunk sends: a point asks by coordinate, otherwise by the city's location code (or name). */
+function requestItems(chunk, g, maps) {
+  return chunk.map((c, n) => {
+    const where = c.pt
+      ? { locationCoordinate: maps ? mapsCoordinate(c.pt, c.project.mapsSchedule?.zoom ?? DEFAULT_MAPS_ZOOM) : organicCoordinate(c.pt) }
+      : g.loc.locationCode != null
+        ? { locationCode: g.loc.locationCode }
+        : { locationName: g.loc.locationName };
+    return {
+      id: String(n),
+      keyword: c.keyword,
+      ...where,
+      device: g.device,
+      depth: g.depth,
+      ...(maps && c.project.mapsSchedule?.searchPlaces === false ? { searchPlaces: false } : {}),
+    };
+  });
+}
 
 /**
  * @param {{
@@ -148,7 +201,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, pu
         }
         const key = `${loc.locationName}|${loc.locationCode ?? ""}|${e.device}|${e.depth}`;
         if (!groups.has(key)) groups.set(key, { loc, device: e.device, depth: e.depth, items: [] });
-        groups.get(key).items.push({ project: p, keyword: k.query, tracked: k });
+        groups.get(key).items.push({ project: p, keyword: k.query, tracked: k, ...originOf(p, k, loc) });
         due++;
       }
     }
@@ -175,7 +228,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, pu
         }
         const key = `${loc.locationName}|${loc.locationCode ?? ""}|${e.device}|${e.depth}`;
         if (!groups.has(key)) groups.set(key, { loc, device: e.device, depth: e.depth, items: [] });
-        groups.get(key).items.push({ project: p, keyword: k.query });
+        groups.get(key).items.push({ project: p, keyword: k.query, tracked: k, ...originOf(p, k, loc) });
         due++;
       }
     }
@@ -213,7 +266,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, pu
         run.mapsCostUsd = +(run.mapsCostUsd + cost).toFixed(6);
         run.costUsd = +(run.costUsd + cost).toFixed(6);
         budget -= chunk.length;
-        const req = chunk.map((c, n) => ({ id: String(n), keyword: c.keyword, ...(g.loc.locationCode != null ? { locationCode: g.loc.locationCode } : { locationName: g.loc.locationName }), device: g.device, depth: g.depth }));
+        const req = requestItems(chunk, g, true);
         let results;
         try {
           results = await maps(req);
@@ -239,6 +292,8 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, pu
             itemTypes: r.itemTypes ?? [],
             depth: g.depth,
             kind: "maps",
+            ...(r.proof ? { proof: r.proof } : {}),
+            checkedFrom: c.from,
             ...(r.error ? { error: String(r.error) } : {}),
           };
           store.addCheck(row, "schedule");
@@ -253,7 +308,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, pu
     let aside = 0;
     for (const row of fresh) {
       const prev = store.lastGood(row.projectId, row.keyword, row.locationName, row.device, row.checkedAt, "maps");
-      const v = assessMaps({ items: row.items, previous: prev?.items ?? null, earlierSuspects: store.suspectsBefore(row.projectId, row.keyword, row.locationName, row.device, row.checkedAt, "maps") });
+      const v = assessMaps({ items: row.items, proof: row.proof ?? null, previous: prev?.items ?? null, earlierSuspects: store.suspectsBefore(row.projectId, row.keyword, row.locationName, row.device, row.checkedAt, "maps") });
       if (v.suspect && store.markSuspect(row.id, v.suspect)) aside++;
       if (v.accepted) store.noteCheck(row.id, v.accepted);
     }
@@ -314,6 +369,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, pu
           locationName: row.locationName,
           depth: row.depth,
           items: row.items ?? [],
+          proof: row.proof ?? null,
           clientDomain: projectDomain(project),
           competitors: competitorDomainsOf(project, tracked),
           previous: prev ? prev.items : null,
@@ -346,6 +402,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, pu
         items: compactSerpItems(items, projectDomain(k.project)),
         itemTypes: [...new Set(items.map((i) => i.type))],
         depth: g.depth,
+        ...proofFields(g),
         createdBy: SCHEDULE_ACTOR,
       });
     }
@@ -508,7 +565,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, pu
           }
           run.costUsd = +(run.costUsd + cost).toFixed(6);
           budget -= chunk.length;
-          const req = chunk.map((c, n) => ({ id: String(n), keyword: c.keyword, ...(g.loc.locationCode != null ? { locationCode: g.loc.locationCode } : { locationName: g.loc.locationName }), device: g.device, depth: g.depth }));
+          const req = requestItems(chunk, g, false);
           let results;
           try {
             results = await serp(req);
@@ -533,6 +590,8 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, pu
               items: r.items ?? [],
               itemTypes: r.itemTypes ?? [],
               depth: g.depth,
+              ...(r.proof ? { proof: r.proof } : {}),
+              checkedFrom: c.from,
               ...(r.error ? { error: String(r.error) } : {}),
             };
             store.addCheck(row, "schedule");
@@ -552,7 +611,10 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, pu
       if (aside.size) run.suspectWhy = [...new Set(aside.values())].slice(0, 3);
       const latestRows = fresh
         .filter((f) => !aside.has(f.row.id))
-        .map((f) => ({ ...f.row, id: scheduledRowId(f.c.project.id, f.c.keyword, f.g.loc.locationName, f.g.device), items: compactSerpItems(f.row.items, projectDomain(f.c.project)), createdBy: SCHEDULE_ACTOR }));
+        .map((f) => {
+          const { proof, ...rest } = f.row;
+          return { ...rest, id: scheduledRowId(f.c.project.id, f.c.keyword, f.g.loc.locationName, f.g.device), items: compactSerpItems(f.row.items, projectDomain(f.c.project)), ...proofFields(proof ? { ...f.row, ...proofRow(proof) } : f.row), createdBy: SCHEDULE_ACTOR };
+        });
       const w = await writeLatest(latestRows);
       if (w.failed) run.vault = `the latest checks were stored, but not put in the vault: ${w.failed}`;
       await runMapsPass(snap.tables, run, { projectId, force });
@@ -618,12 +680,39 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, pu
   };
 }
 
+/**
+ * The free Google locations list for these credentials, cached on disk for a week. One book per login, so a key saved
+ * in the app (read at call time, like the rest) works without a restart.
+ */
+const books = new Map();
+function locationBookFor(env) {
+  const k = `${env.DATAFORSEO_LOGIN}|${env.RANKLENS_STATE_DIR ?? ""}`;
+  let b = books.get(k);
+  if (!b) {
+    const dir = env.RANKLENS_STATE_DIR || path.join(os.homedir(), "ranklens-data");
+    b = import("../companion/providers/dataforseo.mjs").then((m) => m.makeLocationBook({ login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, cacheFile: path.join(dir, "dataforseo", "locations-us.json") }));
+    books.set(k, b);
+  }
+  return b;
+}
+
 /** DataForSEO's Google Maps call as the scheduler uses it (standard queue, $0.0006 a check). */
 export function dataforseoMaps(env = process.env) {
   const fn = async (items) => {
     if (!env.DATAFORSEO_LOGIN || !env.DATAFORSEO_PASSWORD) throw new Error("no DataForSEO key on this server");
     const { mapsCheck } = await import("../companion/providers/dataforseo.mjs");
-    return mapsCheck(items, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, mode: "standard" });
+    return mapsCheck(items, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, mode: "standard", locationBook: await locationBookFor(env) });
+  };
+  fn.available = () => !!(env.DATAFORSEO_LOGIN && env.DATAFORSEO_PASSWORD);
+  return fn;
+}
+
+/** DataForSEO's Google Maps call on the LIVE queue ($0.002): one answer in seconds, for the one check a person waits on. */
+export function dataforseoMapsLive(env = process.env) {
+  const fn = async (items) => {
+    if (!env.DATAFORSEO_LOGIN || !env.DATAFORSEO_PASSWORD) throw new Error("no DataForSEO key on this server");
+    const { mapsCheck } = await import("../companion/providers/dataforseo.mjs");
+    return mapsCheck(items, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, mode: "live", locationBook: await locationBookFor(env) });
   };
   fn.available = () => !!(env.DATAFORSEO_LOGIN && env.DATAFORSEO_PASSWORD);
   return fn;
@@ -634,7 +723,7 @@ export function dataforseoSerp(env = process.env) {
   const fn = async (items) => {
     if (!env.DATAFORSEO_LOGIN || !env.DATAFORSEO_PASSWORD) throw new Error("no DataForSEO key on this server");
     const { serpCheck } = await import("../companion/providers/dataforseo.mjs");
-    return serpCheck(items, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, mode: "standard" });
+    return serpCheck(items, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, mode: "standard", locationBook: await locationBookFor(env) });
   };
   fn.available = () => !!(env.DATAFORSEO_LOGIN && env.DATAFORSEO_PASSWORD);
   return fn;

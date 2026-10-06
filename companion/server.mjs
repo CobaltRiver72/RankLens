@@ -622,6 +622,8 @@ function normalizeKeywordItems(raw) {
     const item = { id: it.id, keyword: it.keyword };
     if (typeof it.locationCode === "number") item.locationCode = it.locationCode;
     if (typeof it.locationName === "string" && it.locationName.trim()) item.locationName = it.locationName;
+    // An exact point ("lat,lng,200"): the provider sends it INSTEAD of the code or name (one location field per task).
+    if (typeof it.locationCoordinate === "string" && /^-?\d{1,3}(\.\d{1,7})?,-?\d{1,3}(\.\d{1,7})?,\d{1,6}$/.test(it.locationCoordinate.trim())) item.locationCoordinate = it.locationCoordinate.trim();
     if (it.device === "mobile") item.device = "mobile";
     if (typeof it.depth === "number") item.depth = dataforseo.serpDepth(it.depth);
     out.push(item);

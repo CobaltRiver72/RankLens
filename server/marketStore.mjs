@@ -154,10 +154,20 @@ export async function openMarketStore(file) {
         /* already there */
       }
     }
+    // The proof of where a check was really run (docs/LOCAL-AND-AI-PLAN.md, L0): DataForSEO's own `check_url` to open
+    // and compare, what we asked (`asked_location`, JSON, with the point it came from) and where it says it ran
+    // (`used_location`, JSON), the Google domain, and how many results Google reported.
+    for (const col of ["check_url TEXT", "asked_location TEXT", "used_location TEXT", "se_domain TEXT", "results_count INTEGER"]) {
+      try {
+        db.exec(`ALTER TABLE serp_check ADD COLUMN ${col}`);
+      } catch {
+        /* already there */
+      }
+    }
     // A check is "organic" (the Google results page, with its 3-result local pack) or "maps" (Google Maps' businesses,
     // the map pack's top 10 and beyond). A maps item carries the business's details; a business with no website is
     // identified by its cid / place id.
-    for (const col of ["cid TEXT", "place_id TEXT", "rating REAL", "votes INTEGER", "category TEXT", "address TEXT", "phone TEXT"]) {
+    for (const col of ["cid TEXT", "place_id TEXT", "rating REAL", "votes INTEGER", "category TEXT", "address TEXT", "phone TEXT", "lat REAL", "lng REAL"]) {
       try {
         db.exec(`ALTER TABLE serp_item ADD COLUMN ${col}`);
       } catch {
@@ -184,13 +194,21 @@ function createMarketStore(db, file) {
    * @param {"schedule"|"manual"|"claude"} [source]
    */
   function addCheck(c, source, { suspect = null, note = null } = {}) {
+    // The proof arrives as `proof` (the provider's shape) and `checkedFrom` (the point the caller chose), or flat as
+    // stored on a vault row (checkUrl, askedLocation, …): both are read.
+    const pr = c?.proof ?? {};
+    const checkUrl = c?.checkUrl ?? pr.checkUrl ?? null;
+    const asked = c?.askedLocation ?? (pr.sent || c?.checkedFrom ? { ...(pr.sent ?? {}), ...(c?.checkedFrom ? { from: c.checkedFrom } : {}) } : null);
+    const used = c?.usedLocation ?? (pr.used ? { ...pr.used } : null);
+    const seDomain = c?.seDomain ?? pr.seDomain ?? null;
+    const resultsCount = c?.resultsCount ?? pr.resultsCount ?? null;
     if (!c?.id || !c.projectId || !c.keyword || !c.checkedAt) return false;
     if (prep("SELECT 1 FROM serp_check WHERE id = ?").get(String(c.id))) return false;
     const src = source ?? (c.createdBy === "claude" ? "claude" : "manual");
     db.exec("BEGIN");
     try {
       prep(
-        "INSERT INTO serp_check (id, project, keyword, location, location_code, scope, device, depth, checked_at, source, error, item_types, suspect, note, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO serp_check (id, project, keyword, location, location_code, scope, device, depth, checked_at, source, error, item_types, suspect, note, kind, check_url, asked_location, used_location, se_domain, results_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ).run(
         String(c.id),
         String(c.projectId),
@@ -207,15 +225,20 @@ function createMarketStore(db, file) {
         suspect ? String(suspect).slice(0, 500) : null,
         note ? String(note).slice(0, 500) : null,
         c.kind === "maps" ? "maps" : "organic",
+        checkUrl ? String(checkUrl).slice(0, 2000) : null,
+        asked && Object.keys(asked).length ? JSON.stringify(asked).slice(0, 2000) : null,
+        used && Object.keys(used).length ? JSON.stringify(used).slice(0, 1000) : null,
+        seDomain ? String(seDomain).slice(0, 80) : null,
+        Number.isFinite(Number(resultsCount)) && resultsCount != null ? Math.floor(Number(resultsCount)) : null,
       );
       const ins = prep("INSERT INTO serp_item (check_id, type, pos, domain, url, title) VALUES (?, ?, ?, ?, ?, ?)");
       let pack = 0;
-      const insMaps = prep("INSERT INTO serp_item (check_id, type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone) VALUES (?, 'maps', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+      const insMaps = prep("INSERT INTO serp_item (check_id, type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng) VALUES (?, 'maps', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
       const t = (v, n) => (v == null || v === "" ? null : String(v).slice(0, n));
       const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
       for (const it of c.items ?? []) {
         if (c.kind === "maps") {
-          if (it?.type === "maps" && it.rankGroup != null) insMaps.run(String(c.id), Math.floor(it.rankGroup), host(it.domain || it.url), t(it.url, 2000), t(it.title, 300), t(it.cid, 40), t(it.placeId, 80), num(it.ratingValue), num(it.ratingVotes), t(it.category, 120), t(it.address, 300), t(it.phone, 40));
+          if (it?.type === "maps" && it.rankGroup != null) insMaps.run(String(c.id), Math.floor(it.rankGroup), host(it.domain || it.url), t(it.url, 2000), t(it.title, 300), t(it.cid, 40), t(it.placeId, 80), num(it.ratingValue), num(it.ratingVotes), t(it.category, 120), t(it.address, 300), t(it.phone, 40), num(it.lat), num(it.lng));
           continue;
         }
         if (it?.type === "organic" && it.rankGroup != null) {
@@ -236,7 +259,7 @@ function createMarketStore(db, file) {
   const has = (id) => !!prep("SELECT 1 FROM serp_check WHERE id = ?").get(String(id));
 
   const itemsOf = (checkId, limit = 100) =>
-    prep("SELECT type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone FROM serp_item WHERE check_id = ? ORDER BY type, pos LIMIT ?")
+    prep("SELECT type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng FROM serp_item WHERE check_id = ? ORDER BY type, pos LIMIT ?")
       .all(String(checkId), limit)
       .map((r) => ({
         type: r.type,
@@ -251,7 +274,29 @@ function createMarketStore(db, file) {
         ...(r.category ? { category: r.category } : {}),
         ...(r.address ? { address: r.address } : {}),
         ...(r.phone ? { phone: r.phone } : {}),
+        ...(r.lat != null && r.lng != null ? { lat: r.lat, lng: r.lng } : {}),
       }));
+
+  const json = (t) => {
+    try {
+      return t ? JSON.parse(t) : null;
+    } catch {
+      return null;
+    }
+  };
+  /** The proof of a check, as stored: where it was asked to run, where DataForSEO says it ran, the link to compare. */
+  const proofOut = (r) => {
+    const asked = json(r.asked_location);
+    const used = json(r.used_location);
+    return {
+      ...(r.check_url ? { checkUrl: r.check_url } : {}),
+      ...(asked ? { askedLocation: asked } : {}),
+      ...(used ? { usedLocation: used } : {}),
+      ...(asked?.from ? { checkedFrom: asked.from } : {}),
+      ...(r.se_domain ? { seDomain: r.se_domain } : {}),
+      ...(r.results_count != null ? { resultsCount: r.results_count } : {}),
+    };
+  };
 
   const rowOut = (r, withItems) => ({
     id: r.id,
@@ -265,6 +310,7 @@ function createMarketStore(db, file) {
     ...(r.error ? { error: r.error } : {}),
     ...(r.suspect ? { suspect: r.suspect } : {}),
     ...(r.note ? { note: r.note } : {}),
+    ...proofOut(r),
     ...(withItems ? { items: itemsOf(r.id, withItems) } : {}),
   });
 
@@ -343,6 +389,57 @@ function createMarketStore(db, file) {
     return out;
   }
 
+  const plain = (t) => String(t ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+  /**
+   * The client's own Google listing, found in the stored map checks: businesses whose website is the client's, or whose
+   * name is the client's (the Google profile name). Each with its pin (latitude, longitude), Google ids and address, newest
+   * check first; the same business seen in many checks is one row with a count. This is where the shop's pin comes from.
+   */
+  function mapsListings(project, { domains = [], names = [], limit = 10 } = {}) {
+    const want = [...new Set(domains.map((d) => host(d)).filter(Boolean))];
+    const wantNames = [...new Set(names.map(plain).filter((n) => n.length >= 6))];
+    if (!want.length && !wantNames.length) return [];
+    const rows = prep(
+      `SELECT i.cid, i.place_id, i.title, i.address, i.lat, i.lng, i.rating, i.votes, i.category, i.domain, i.phone, c.checked_at
+         FROM serp_item i JOIN serp_check c ON c.id = i.check_id
+        WHERE c.project = ? AND c.kind = 'maps' AND c.error IS NULL AND c.suspect IS NULL AND i.type = 'maps' AND i.lat IS NOT NULL AND i.lng IS NOT NULL
+        ORDER BY c.checked_at DESC LIMIT 20000`,
+    ).all(String(project));
+    const out = new Map();
+    for (const r of rows) {
+      const byDomain = !!r.domain && want.some((d) => r.domain === d || r.domain.endsWith(`.${d}`));
+      const t = plain(r.title);
+      // A name is the client's only when it is the same or one begins with the other (and the shorter is a real name, not
+      // "Naples Detailing"): a competitor whose name sits inside the client's must never supply the shop's pin.
+      const byName = !byDomain && wantNames.some((n) => t === n || (Math.min(t.length, n.length) >= 12 && (t.startsWith(n) || n.startsWith(t))));
+      if (!byDomain && !byName) continue;
+      const id = r.cid || r.place_id || `${r.lat},${r.lng}`;
+      const e = out.get(id);
+      if (e) {
+        e.seenIn++;
+        continue;
+      }
+      out.set(id, {
+        cid: r.cid ?? null,
+        placeId: r.place_id ?? null,
+        title: r.title,
+        address: r.address ?? null,
+        lat: r.lat,
+        lng: r.lng,
+        rating: r.rating ?? null,
+        votes: r.votes ?? null,
+        category: r.category ?? null,
+        domain: r.domain ?? null,
+        phone: r.phone ?? null,
+        matchedBy: byDomain ? "website" : "name",
+        lastSeen: r.checked_at,
+        seenIn: 1,
+      });
+    }
+    return [...out.values()].sort((a, b) => (a.matchedBy === b.matchedBy ? b.seenIn - a.seenIn : a.matchedBy === "website" ? -1 : 1)).slice(0, limit);
+  }
+
   /** The latest good check of one keyword + location + device before a time (or now), with ALL its results, for judging the next one. */
   function lastGood(project, keyword, location, device, before = Infinity, kind = "organic") {
     const r = prep("SELECT * FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND error IS NULL AND suspect IS NULL AND checked_at < ? ORDER BY checked_at DESC LIMIT 1").get(
@@ -353,7 +450,7 @@ function createMarketStore(db, file) {
       device === "mobile" ? "mobile" : "desktop",
       before === Infinity ? Number.MAX_SAFE_INTEGER : before,
     );
-    return r ? { id: r.id, checkedAt: r.checked_at, depth: r.depth, itemTypes: r.item_types ? String(r.item_types).split(",") : [], items: itemsOf(r.id, 500) } : null;
+    return r ? { id: r.id, checkedAt: r.checked_at, depth: r.depth, itemTypes: r.item_types ? String(r.item_types).split(",") : [], from: json(r.asked_location)?.from ?? null, items: itemsOf(r.id, 500) } : null;
   }
 
   /** How many suspect checks sit right before a time (no good check between them and it) for one keyword + location + device. */
@@ -388,6 +485,7 @@ function createMarketStore(db, file) {
       depth: r.depth,
       checkedAt: r.checked_at,
       itemTypes: r.item_types ? String(r.item_types).split(",") : [],
+      from: json(r.asked_location)?.from ?? null,
       items: itemsOf(r.id, 500),
     }));
   }
@@ -646,5 +744,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, history, positions, lastChecked, lastGood, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
+  return { file, db, addCheck, has, latest, history, positions, lastChecked, lastGood, mapsListings, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
 }

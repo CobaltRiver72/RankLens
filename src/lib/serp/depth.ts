@@ -17,6 +17,7 @@
 // ---------------------------------------------------------------------------
 
 import type { SerpResultItem } from "./types.ts";
+import { ORGANIC_PER_10, MAPS_PER_100, organicCost, mapsCost } from "../dataforseo/prices.ts";
 
 /** The depths offered: one page, three, five, ten. */
 export const SERP_DEPTHS = [10, 30, 50, 100] as const;
@@ -25,7 +26,7 @@ export const DEFAULT_SERP_DEPTH = 100;
 export const LEGACY_SERP_DEPTH = 10;
 
 /** DataForSEO Google Organic, per 10 results: the standard queue and live mode. */
-export const SERP_COST_PER_PAGE = { standard: 0.0006, live: 0.002 } as const;
+export const SERP_COST_PER_PAGE = { standard: ORGANIC_PER_10.standard, live: ORGANIC_PER_10.live } as const;
 
 /** 10–100, rounded up to whole pages of 10 (DataForSEO bills a part page as a whole one). */
 export function normalizeSerpDepth(n: unknown): number {
@@ -35,20 +36,18 @@ export function normalizeSerpDepth(n: unknown): number {
 
 /** Dollars for one keyword checked at this depth. */
 export function serpCheckCost(depth: number, mode: "standard" | "live" = "standard"): number {
-  // Rounded to a hundredth of a cent: 10 × 0.0006 is 0.005999… in floating point.
-  return +((normalizeSerpDepth(depth) / 10) * SERP_COST_PER_PAGE[mode === "live" ? "live" : "standard"]).toFixed(6);
+  return organicCost(normalizeSerpDepth(depth), mode === "live" ? "live" : "standard");
 }
 
 /**
  * DataForSEO Google Maps SERP, per SERP of up to 100 results (dataforseo.com, checked 2026-10-06): $0.0006 on the
- * standard queue, $0.0012 priority, $0.002 live. A map check at depth 20 is one SERP, so it costs the same as one
- * organic page.
+ * standard queue, $0.0012 priority, $0.002 live. A map check is billed per SERP of up to 100 results, so depth 100 costs the
+ * same as depth 20 and finds more competitors (the default since 2026-10-06).
  */
-export const MAPS_COST_PER_SERP = { standard: 0.0006, priority: 0.0012, live: 0.002 } as const;
-export const DEFAULT_MAPS_DEPTH = 20;
+export const MAPS_COST_PER_SERP = MAPS_PER_100;
+export const DEFAULT_MAPS_DEPTH = 100;
 export function mapsCheckCost(depth: number = DEFAULT_MAPS_DEPTH, mode: "standard" | "live" = "standard"): number {
-  const serps = Math.max(1, Math.ceil((Number(depth) || DEFAULT_MAPS_DEPTH) / 100));
-  return +(serps * MAPS_COST_PER_SERP[mode === "live" ? "live" : "standard"]).toFixed(6);
+  return mapsCost(depth, mode === "live" ? "live" : "standard");
 }
 
 const host = (raw: string | undefined) =>

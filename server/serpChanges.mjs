@@ -13,7 +13,7 @@
 // inventory (`sitePage`), mapped by src/lib/serp/pageType.ts.
 // ---------------------------------------------------------------------------
 
-import { diffMaps, diffOrganic } from "../src/lib/serp/changes.ts";
+import { diffMaps, diffOrganic, diffOrigin, originKey } from "../src/lib/serp/changes.ts";
 import { pageTypeOfKind } from "../src/lib/serp/pageType.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { rosterKey } from "../src/lib/rank/types.ts";
@@ -50,6 +50,11 @@ export function syncEvents({ store, tables, since = 0, projectId = null }) {
         };
         const cur = { id: c.id, checkedAt: c.checkedAt, items: c.items, itemTypes: c.itemTypes, depth: c.depth };
         const before = prev ? { id: prev.id, checkedAt: prev.checkedAt, items: prev.items, itemTypes: prev.itemTypes, depth: prev.depth } : null;
+        // A new place to check from: note the switch and read no moves across it (the same Google, a different spot).
+        if (prev && originKey(prev.from) !== originKey(c.from)) {
+          events.push(...diffOrigin(prev.from, c.from, cur, ctx));
+          continue;
+        }
         events.push(...(kind === "organic" ? diffOrganic(before, cur, ctx) : diffMaps(before, cur, ctx)));
       }
     }

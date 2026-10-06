@@ -13,6 +13,12 @@
 // GET  /api/market/preview[?client=]              what is due now and what it would cost (spends nothing)
 // POST /api/market/run?client=[&force=1]          run what is due for a client now (force: all its scheduled keywords). Spends.
 //
+// Where checks are run from (docs/LOCAL-AND-AI-PLAN.md, L0):
+// GET  /api/market/listings?client=&domain=&name=[&name=]   the client's own Google listing in the stored map checks, with its pin
+// POST /api/market/find-listing?client=&query=&location=&domain=&name=[&confirm=1]
+//      look for the client's listing with one Google Maps check (live queue, $0.002). Without confirm=1 only the cost. SPENDS.
+// GET  /api/market/geocode?q=                               a place name → a point (OpenStreetMap), for "check from another city"
+//
 // Competitors' backlinks (Phase 2), never mixed with the client's own:
 // POST /api/market/backlinks/import?client=&competitor=&tool=&report=[&fileName=&asOf=]   start an import → { importId }
 // POST /api/market/backlinks/rows?import=          body { rows: [...] } (chunks of up to ~5,000)
@@ -30,6 +36,8 @@
 
 import { estimatePull, fetchBacklinks, pullCompetitorBacklinks, pullSources } from "./backlinkPull.mjs";
 import { groupByDay } from "../src/lib/serp/changes.ts";
+import { mapsCheckCost } from "../src/lib/serp/depth.ts";
+import { createGeocoder } from "./geocode.mjs";
 
 const DAY = 86_400_000;
 const MAX_BODY = 12 * 1024 * 1024;
@@ -49,7 +57,7 @@ async function readBody(req) {
   }
 }
 
-export function createMarketApi({ store, scheduler, sendJson, spend = null, now = Date.now }) {
+export function createMarketApi({ store, scheduler, sendJson, spend = null, now = Date.now, mapsLive = null, geocoder = createGeocoder() }) {
   const days = (url, dflt) => {
     const n = Number(url.searchParams.get("days"));
     return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 3650) : dflt;
@@ -112,6 +120,39 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
         const body = await readBody(req);
         const saved = store.setNote(id, client, { note: body.note, reviewed: body.reviewed, action: body.action, annotationId: body.annotationId }, typeof body.by === "string" ? body.by.slice(0, 40) : "app", now());
         return sendJson(res, 200, { ok: true, review: saved }), true;
+      }
+      if (req.method === "GET" && p === "/api/market/listings") {
+        if (!needClient()) return true;
+        const names = url.searchParams.getAll("name").slice(0, 6);
+        const domains = url.searchParams.getAll("domain").slice(0, 4);
+        return sendJson(res, 200, { ok: true, listings: store.mapsListings(client, { domains, names }) }), true;
+      }
+      if (req.method === "GET" && p === "/api/market/geocode") {
+        try {
+          return sendJson(res, 200, { ok: true, results: await geocoder.search(url.searchParams.get("q") || "") }), true;
+        } catch (e) {
+          return sendJson(res, 502, { ok: false, code: "geocode-unavailable", message: `The map service didn't answer: ${String(e?.message || e)}` }), true;
+        }
+      }
+      if (req.method === "POST" && p === "/api/market/find-listing") {
+        if (!needClient()) return true;
+        const q = (k) => url.searchParams.get(k);
+        const query = (q("query") || "").trim();
+        const location = (q("location") || "").trim();
+        if (!query || !location) return sendJson(res, 400, { ok: false, code: "query-and-location-required", message: "?query= (the business name and city) and ?location= (a DataForSEO location name) are required" }), true;
+        const costUsd = mapsCheckCost(20, "live");
+        // Without confirm=1: the cost only. Nothing is called and nothing is spent.
+        if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, costUsd, query, location, note: "One Google Maps check on the live queue, to find the business's own listing and its pin." }), true;
+        if (!spend || !mapsLive) return sendJson(res, 503, { ok: false, code: "no-spend-guard", message: "Paid checks aren't available on this server (no spend guard or no DataForSEO key)." }), true;
+        if (mapsLive.available?.() === false) return sendJson(res, 503, { ok: false, code: "no-dataforseo-key", message: "No DataForSEO key on this server." }), true;
+        const verdict = await spend.reserve({ dataforseoUsd: costUsd });
+        if (!verdict.ok) return sendJson(res, 429, { ok: false, code: "spend-ceiling", message: verdict.reason || "The daily DataForSEO ceiling is reached." }), true;
+        const [r] = await mapsLive([{ id: "0", keyword: query, locationName: location, device: "desktop", depth: 20 }]);
+        if (!r || r.error) return sendJson(res, 502, { ok: false, code: "check-failed", message: String(r?.error || "DataForSEO returned nothing"), costUsd }), true;
+        const checkedAt = r.checkedAt || now();
+        store.addCheck({ id: `maps|find|${client}|${checkedAt}`, projectId: client, keyword: query, locationName: location, device: "desktop", checkedAt, items: r.items ?? [], itemTypes: r.itemTypes ?? [], depth: 20, kind: "maps", ...(r.proof ? { proof: r.proof } : {}) }, "manual");
+        const listings = store.mapsListings(client, { domains: url.searchParams.getAll("domain").slice(0, 4), names: [...url.searchParams.getAll("name").slice(0, 6), query] });
+        return sendJson(res, 200, { ok: true, costUsd, businesses: (r.items ?? []).length, listings }), true;
       }
       if (req.method === "GET" && p === "/api/market/preview") {
         if (!scheduler) return sendJson(res, 503, { ok: false, code: "scheduler-off" }), true;

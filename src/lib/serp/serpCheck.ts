@@ -21,7 +21,7 @@ import {
   timedFetch,
   CompanionHttpError,
 } from "@/lib/backlinks/companionClient";
-import type { SerpCheck, SerpResultItem, SerpDevice, SerpLocationScope } from "@/lib/serp/types";
+import type { SerpCheck, SerpCheckedFrom, SerpResultItem, SerpDevice, SerpLocationScope } from "@/lib/serp/types";
 import { DEFAULT_SERP_DEPTH, LEGACY_SERP_DEPTH, compactSerpItems, normalizeSerpDepth, serpCheckCost } from "@/lib/serp/depth";
 import { projectDomain } from "@/lib/projectDomain";
 
@@ -95,6 +95,17 @@ export interface RunSerpChecksInput {
   device: SerpDevice;
   /** Results to read, 10–100 (see serp/depth.ts). Default 100. */
   depth?: number;
+  /** Keywords checked from a point (exact coordinate) instead of the city: keyword → the coordinate string and where it is. */
+  points?: Record<string, { coordinate: string; from: SerpCheckedFrom }>;
+}
+
+/** What the provider says about how a check was run (companion/providers/dataforseo.mjs `taskProof`, plus what we sent). */
+interface RawProof {
+  checkUrl?: string;
+  resultsCount?: number;
+  seDomain?: string;
+  sent?: SerpCheck["askedLocation"];
+  used?: SerpCheck["usedLocation"];
 }
 
 interface RawSerpResult {
@@ -104,6 +115,7 @@ interface RawSerpResult {
   items: SerpResultItem[];
   itemTypes: string[];
   error?: string;
+  proof?: RawProof;
 }
 
 interface JobStatusResponse {
@@ -146,6 +158,8 @@ export interface InflightSerpJob {
   startedAt: number;
   /** Absent on jobs started before depth was chosen: they read one page. */
   depth?: number;
+  /** Where each keyword was checked from, by item id (a point, or the city's center). */
+  origins?: Record<string, SerpCheckedFrom>;
 }
 
 const INFLIGHT_KEY = "ranklens:serp-inflight";
@@ -325,6 +339,13 @@ async function storeResults(job: InflightSerpJob, results: RawSerpResult[]): Pro
     items: compactSerpItems(r.items ?? [], clientDomain),
     itemTypes: r.itemTypes ?? [],
     depth: job.depth ?? LEGACY_SERP_DEPTH,
+    // The proof of how it was run (docs/LOCAL-AND-AI-PLAN.md, L0): the Google link to compare, what was asked, where it ran.
+    ...(r.proof?.checkUrl ? { checkUrl: r.proof.checkUrl } : {}),
+    ...(r.proof?.sent ? { askedLocation: r.proof.sent } : {}),
+    ...(r.proof?.used ? { usedLocation: r.proof.used } : {}),
+    ...(r.proof?.seDomain ? { seDomain: r.proof.seDomain } : {}),
+    ...(r.proof?.resultsCount != null ? { resultsCount: r.proof.resultsCount } : {}),
+    ...(job.origins?.[r.id] ? { checkedFrom: job.origins[r.id] } : {}),
     ...(r.error ? { error: r.error } : {}),
   }));
   if (rows.length > 0) await db.serpCheck.bulkPut(rows);
@@ -433,13 +454,20 @@ export async function runSerpChecks(input: RunSerpChecksInput, onProgress?: Prog
   const depth = normalizeSerpDepth(input.depth ?? DEFAULT_SERP_DEPTH);
 
   onProgress?.(1, `Checking ${keywords.length} keyword(s)…`);
-  const items = keywords.map((keyword, i) => ({
-    id: String(i),
-    keyword,
-    ...(input.locationCode != null ? { locationCode: input.locationCode } : { locationName: input.locationName }),
-    device: input.device,
-    depth,
-  }));
+  const cityFrom: SerpCheckedFrom = { kind: "city-center", label: `${input.locationName.split(",")[0]} (city center)` };
+  const origins: Record<string, SerpCheckedFrom> = {};
+  const items = keywords.map((keyword, i) => {
+    const pt = input.points?.[keyword];
+    origins[String(i)] = pt?.from ?? cityFrom;
+    return {
+      id: String(i),
+      keyword,
+      // A point asks for an exact spot; DataForSEO takes one location field, so the name and code stay home.
+      ...(pt ? { locationCoordinate: pt.coordinate } : input.locationCode != null ? { locationCode: input.locationCode } : { locationName: input.locationName }),
+      device: input.device,
+      depth,
+    };
+  });
 
   const { jobId } = await companionPost<{ jobId: string }>("/v1/jobs", {
     kind: "serp-check",
@@ -457,6 +485,7 @@ export async function runSerpChecks(input: RunSerpChecksInput, onProgress?: Prog
     keywordCount: keywords.length,
     startedAt: Date.now(),
     depth,
+    origins,
   };
   remember(job);
   const collected = collectSerpJob(job);

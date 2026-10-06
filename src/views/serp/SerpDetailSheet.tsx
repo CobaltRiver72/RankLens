@@ -14,6 +14,8 @@ import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { ResultLink } from "@/components/ResultLink";
 import { keywordHistory, type MarketCheck } from "@/lib/market/client";
+import { PinMap } from "@/components/PinMap";
+import { ExternalLink } from "lucide-react";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -74,14 +76,50 @@ export function SerpDetailSheet({
           {setAside.length > 0 && (
             <Section title="Checks set aside">
               <ul className="space-y-1 text-xs">
-                {[...setAside].reverse().map((c) => (
-                  <li key={c.id} className="rounded-md border border-amber-300 bg-amber-50 p-2 text-amber-900">
-                    <span className="font-medium">{new Date(c.checkedAt).toLocaleString()}: suspect check{c.rechecked ? " (re-checked)" : ""}.</span> {c.suspect}. Kept, not used: the snapshot below is the last good check.
-                  </li>
-                ))}
+                {[...setAside].reverse().map((c) => {
+                  // A check that ran from another place than the one asked is the serious kind: say so in red.
+                  const wrongPlace = /another place than the one asked/.test(c.suspect ?? "");
+                  return (
+                    <li key={c.id} role={wrongPlace ? "alert" : undefined} className={cn("rounded-md border p-2", wrongPlace ? "border-red-300 bg-red-50 text-red-900" : "border-amber-300 bg-amber-50 text-amber-900")}>
+                      <span className="font-medium">
+                        {new Date(c.checkedAt).toLocaleString()}: {wrongPlace ? "Location didn't match: set aside" : "suspect check"}
+                        {c.rechecked ? " (re-checked)" : ""}.
+                      </span>{" "}
+                      {c.suspect}. Kept, not used: the snapshot below is the last good check.
+                      {c.checkUrl && (
+                        <a href={c.checkUrl} target="_blank" rel="noreferrer noopener" className="ml-1 underline">
+                          Open that search in Google
+                        </a>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </Section>
           )}
+
+          <Section title="Checked from">
+            <p className="text-sm">
+              {check.checkedFrom ? check.checkedFrom.label : `${check.locationName.split(",")[0]} (city center)`}
+              {check.checkedFrom?.kind === "city-center" || !check.checkedFrom ? <span className="text-muted-foreground"> · the middle of the city, not an exact spot</span> : null}
+            </p>
+            {check.checkedFrom?.lat != null && check.checkedFrom?.lng != null && (
+              <div className="mt-2">
+                <PinMap center={{ lat: check.checkedFrom.lat, lng: check.checkedFrom.lng }} zoom={15} height={150} label={`Where this check was run from: ${check.checkedFrom.label}`} markers={[{ id: "from", lat: check.checkedFrom.lat, lng: check.checkedFrom.lng, label: check.checkedFrom.label }]} />
+              </div>
+            )}
+            {check.checkUrl ? (
+              <div className="mt-2 text-xs">
+                <a href={check.checkUrl} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 font-medium text-primary underline-offset-4 hover:underline">
+                  Open this search in Google <ExternalLink className="h-3 w-3" aria-hidden />
+                </a>
+                <span className="block text-muted-foreground">Tip: open it in a private window, so your own history and location don't change what you see.</span>
+              </div>
+            ) : (
+              <p className="mt-2 text-xs text-muted-foreground">No Google link was kept for this check (it was made before 6 Oct 2026).</p>
+            )}
+            {check.resultsCount != null && <p className="mt-1 text-xs text-muted-foreground">Google reported about {check.resultsCount.toLocaleString()} results{check.seDomain ? ` on ${check.seDomain}` : ""}.</p>}
+          </Section>
 
           <Section title={`SERP snapshot (${check.items.length} element${check.items.length === 1 ? "" : "s"})`}>
             {check.items.length === 0 ? (

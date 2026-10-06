@@ -298,6 +298,21 @@ The sections above left these open. Both sides build to them. Change them here.
 
 **`compare_options` payload**: `{schemaVersion: 1, options: [{label, rank, payload: <score_placement payload>}], ranking: [labels in ROI order], estimate: true}`.
 
+**Where checks are run from (Local phase L0, 2026-10-06; `docs/LOCAL-AND-AI-PLAN.md`).** Read-only additions, all optional (absent on
+data from before 2026-10-06):
+- `clients` items gain `homePoint` when the client has a shop pin: `{lat, lng, title?, address?, cid?, placeId?, source: "gbp" | "manual",
+  confirmed: boolean, confirmedAt?: iso}`. Checks run from it only when `confirmed` is true (the USER confirms it in the app); an
+  unconfirmed pin is a suggestion.
+- `keywords` items gain `checkFrom` (what was set on the keyword, or null: the automatic rule) and `checkedFrom` (where the newest good
+  organic check really ran from: `{kind: "home" | "point" | "city" | "city-center", label, lat?, lng?}`). `city-center` is the middle of
+  the city, not an exact spot.
+- `serp` items gain the proof of how each check was run: `checkUrl` (DataForSEO's Google link for the same search), `checkedFrom` (as
+  above), `askedLocation` (what we sent: `{locationCoordinate? | locationCode? | locationName?, searchPlaces?}`), `usedLocation` (where
+  DataForSEO says it ran: `{locationCode?, languageCode?, seDomain?}`), `resultsCount` (results Google reported), `seDomain`. A check that
+  ran from another place than the one asked is `suspect: true` with that reason, never shown as the latest. Map items (`kind=maps`)
+  carry `lat` and `lng` per business.
+- A change of where a keyword is checked from is one change-log event of kind `origin-change`; no moves are read across it.
+
 **GSC-derived reads (Keyword Map snapshot).** Not in v1. A passthrough that runs the MCP tools inside the server would load the
 whole vault into the production server's memory (the reason the vault was shrunk), so it is not built. Real endpoints for those
 reads, from the server's own stores, are a follow-up (v1.2). Until then LinkMap keeps its MCP-child pull for them.

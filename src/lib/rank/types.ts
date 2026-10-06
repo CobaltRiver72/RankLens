@@ -27,6 +27,7 @@
 
 import type { KeywordCompetitor } from "./competitors.ts";
 import type { KeywordSchedule } from "./schedule.ts";
+import type { CheckFrom } from "../serp/point.ts";
 import type { Provenance } from "../provenance.ts";
 
 /** One keyword's Search Console metrics for one single day. */
@@ -83,6 +84,11 @@ export interface TrackedKeyword extends Provenance {
    */
   location?: string;
   device?: "desktop" | "mobile";
+  /**
+   * Where this keyword is checked from, when not the default (lib/serp/point.ts): the shop, a placed point, or another
+   * city's point. Absent = the shop for "near me" and the client's own city, otherwise the city's location code.
+   */
+  checkFrom?: CheckFrom;
   priority?: "low" | "medium" | "high";
   tags?: string[];
   /** The competitors chosen for this keyword by the user or Claude (lib/rank/competitors.ts). */

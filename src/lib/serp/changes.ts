@@ -31,6 +31,7 @@ import { PAGE_TYPE_BUILT_AS, PAGE_TYPE_LABEL, describeMix, typeMix, type Dominan
 
 export type ChangeKind =
   | "baseline"
+  | "origin-change"
   | "organic-enter"
   | "organic-leave"
   | "organic-move"
@@ -82,6 +83,32 @@ export interface DiffContext {
   /** The type of the client's target page for this keyword (from the sitemap's page kind), if known. */
   targetType?: PageType | null;
   targetUrl?: string | null;
+}
+
+/**
+ * Where a check was run from, as one comparable key: a placed point or the shop by its coordinates, otherwise the city
+ * (which is also what every check before 2026-10-06 was, so a check with no record counts as "city").
+ */
+export function originKey(from: { kind?: string; lat?: number; lng?: number } | null | undefined): string {
+  if (!from || from.kind === "city-center" || from.lat == null || from.lng == null) return "city";
+  return `${Math.round(from.lat * 1e5) / 1e5},${Math.round(from.lng * 1e5) / 1e5}`;
+}
+
+const fromLabel = (f: { label?: string } | null | undefined) => f?.label || "the city's center";
+
+/**
+ * A keyword moved to a new place to check from. Positions before and after are not comparable (the same Google, a
+ * different spot), so the change log notes the switch and reads no moves across it.
+ */
+export function diffOrigin(
+  prevFrom: { kind?: string; lat?: number; lng?: number; label?: string } | null,
+  curFrom: { kind?: string; lat?: number; lng?: number; label?: string } | null,
+  cur: DiffCheck,
+  ctx: DiffContext,
+): ChangeEvent[] {
+  if (originKey(prevFrom) === originKey(curFrom)) return [];
+  const summary = `Now checked from ${fromLabel(curFrom)} (was ${fromLabel(prevFrom)}). Positions before and after are not comparable.`;
+  return [{ id: `${cur.id}|origin-change`, kind: "origin-change", severity: "info", ...base(ctx, cur), summary, detail: { from: prevFrom, to: curFrom } }];
 }
 
 /** Moves smaller than this inside the top 10 are noise. */

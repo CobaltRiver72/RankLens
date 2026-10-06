@@ -704,7 +704,7 @@ async function startMarket() {
       scheduler.start();
       console.log("[ranklens] market     store on; rank schedule on (only clients whose schedule is switched on)");
     }
-    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, spend: companion.spend });
+    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, spend: companion.spend, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
   } catch (e) {
     console.error("[ranklens] market store failed to start:", e);
   }

@@ -224,7 +224,7 @@ async function main() {
   assert.match(mapsAsk.summary, /\$0\.0006 a check, about \$0\.02 over 30 days/);
   assert.ok(!(await vaultTable("project"))[0].mapsSchedule);
   await call("set_maps_schedule", { project: P.id, on: true, confirm: true });
-  assert.deepEqual((await vaultTable("project"))[0].mapsSchedule, { on: true, depth: 20 });
+  assert.deepEqual((await vaultTable("project"))[0].mapsSchedule, { on: true, depth: 100 });
   assert.equal((await call("rank_schedule", { project: P.id })).mapsSchedule.on, true);
   const mapsOnNoKey = await market("POST", `run?client=${P.id}&force=1`);
   assert.equal(mapsOnNoKey.body.run.stopped, "no DataForSEO key on this server", "map checks never spend without a key either");

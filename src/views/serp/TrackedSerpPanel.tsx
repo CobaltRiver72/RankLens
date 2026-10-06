@@ -22,6 +22,8 @@ import { rosterKey } from "@/lib/rank/types";
 import { ClaudeBadge } from "@/components/Provenance";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { organicCoordinate, resolveCheckPoint } from "@/lib/serp/point";
+import type { SerpCheckedFrom } from "@/lib/serp/types";
 
 interface Planned {
   loc: SerpLocation;
@@ -102,10 +104,18 @@ export function TrackedSerpPanel({ projectId, projectDomain, identity }: { proje
     let checked = 0;
     let errors = 0;
     try {
+      // A keyword with a confirmed shop pin (or a point of its own) is checked from that exact spot, not the city.
+      const project = await db.project.get(projectId);
+      const pointOf = new Map<string, { coordinate: string; from: SerpCheckedFrom }>();
+      for (const r of rows) {
+        const pt = resolveCheckPoint(project, r.k);
+        if (pt) pointOf.set(r.k.query, { coordinate: organicCoordinate(pt), from: { kind: pt.kind, label: pt.label, lat: pt.lat, lng: pt.lng } });
+      }
       for (const g of plan.groups.filter((x) => x.keywords.length)) {
         setRunning(`${g.loc.locationName} · ${g.device}`);
+        const points = Object.fromEntries(g.keywords.filter((k) => pointOf.has(k)).map((k) => [k, pointOf.get(k)!]));
         const res = await runSerpChecks(
-          { projectId, keywords: g.keywords, locationScope: g.loc.scope, locationCode: g.loc.locationCode, locationName: g.loc.locationName, device: g.device, depth: plan.depth },
+          { projectId, keywords: g.keywords, locationScope: g.loc.scope, locationCode: g.loc.locationCode, locationName: g.loc.locationName, device: g.device, depth: plan.depth, points },
           (_p, m) => setRunning(`${g.loc.locationName} · ${g.device}: ${m}`),
         );
         checked += res.checked;

@@ -19,6 +19,7 @@ import { DAY, DRY_RUN, EVIDENCE, PROJECT, guarded, json, projectRef, resolveProj
 import { annotationsInRange } from "./annotations.mjs";
 import { toSerpLocation } from "../../src/lib/serp/location.ts";
 import { authedFetch } from "../vaultSource.mjs";
+import { organicCoordinate, resolveCheckPoint, checkedFromLabel } from "../../src/lib/serp/point.ts";
 
 import { DEFAULT_SERP_DEPTH, LEGACY_SERP_DEPTH, compactSerpItems, normalizeSerpDepth, serpCheckCost } from "../../src/lib/serp/depth.ts";
 /** A check this recent for the same keyword, location and device is not bought again unless asked. */
@@ -310,6 +311,11 @@ export function registerRankTools(server) {
         return json({ project: projectRef(p), keyword, found: false, note: "No SERP check for this keyword (and location/device) yet. Run one in RankLens → SERP Tracker." });
       }
       const domain = projectDomain(p);
+      // A newer check of this keyword that looked wrong was set aside (kept, never deleted): say so beside the one shown.
+      const aside = await authedFetch(`/api/market/latest?client=${encodeURIComponent(p.id)}&items=1`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((b) => (b?.checks ?? []).find((c) => c.keyword === String(check.keyword).trim().replace(/\s+/g, " ").toLowerCase() && c.setAside)?.setAside)
+        .catch(() => null);
       const organic = (check.items || []).filter((it) => it.type === "organic").sort((a, b) => (a.rankGroup ?? 999) - (b.rankGroup ?? 999));
       const own = (it) => domain && normalizeDomain(it.domain || it.url) === domain;
       return json({
@@ -317,6 +323,12 @@ export function registerRankTools(server) {
         keyword: check.keyword,
         checkedAt: iso(check.checkedAt),
         location: `${check.locationName} (${check.locationScope})`,
+        // Where it was really run from and how to see the same search yourself (L0): open checkUrl in a private window.
+        checkedFrom: check.checkedFrom ?? { kind: "city-center", label: checkedFromLabel(null, check.locationName) },
+        ...(check.checkUrl ? { checkUrl: check.checkUrl } : {}),
+        ...(check.resultsCount != null ? { googleReportedResults: check.resultsCount } : {}),
+        ...(check.suspect ? { suspect: check.suspect } : {}),
+        ...(aside ? { newerCheckSetAside: { checkedAt: iso(aside.checkedAt), why: aside.suspect } } : {}),
         device: check.device,
         source: "dataforseo",
         client: positionInSerp(check, domain),
@@ -451,7 +463,7 @@ export function registerRankTools(server) {
     guarded(async ({ project, keywords, location, device, depth: depthIn, recheck, dryRun, confirm }) => {
       const depth = normalizeSerpDepth(depthIn ?? DEFAULT_SERP_DEPTH);
       const p = await resolveProject(project);
-      const { tables } = await readTables(["trackedKeyword", "serpCheck"]);
+      const { tables } = await readTables(["project", "trackedKeyword", "serpCheck"]);
       const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active");
       const wanted =
         !keywords || keywords === "tracked"
@@ -464,6 +476,9 @@ export function registerRankTools(server) {
       const override = location ? toSerpLocation(location) : null;
       if (location && !override) throw new Error(`Cannot read the location "${location}". Use "City, ST", a state name, or "City,State,United States".`);
 
+      // A keyword with a confirmed shop pin, or a point of its own, is checked from that exact spot, not the city's middle.
+      // A location the caller names overrides this: they asked for that place.
+      const pointFor = (kw) => (override ? null : resolveCheckPoint(tables.project?.find?.((x) => x.id === p.id) ?? p, roster.find((k) => rosterKey(k.query) === rosterKey(kw))));
       const since = Date.now() - SERP_FRESH_MS;
       const groups = new Map();
       const skipped = [];
@@ -492,7 +507,7 @@ export function registerRankTools(server) {
         depth,
         costPerKeywordUsd: serpCheckCost(depth),
         estimatedCostUsd: +(count * serpCheckCost(depth)).toFixed(4),
-        groups: [...groups.values()].map((g) => ({ location: g.locationName, scope: g.scope, device: g.device, keywords: g.keywords })),
+        groups: [...groups.values()].map((g) => ({ location: g.locationName, scope: g.scope, device: g.device, keywords: g.keywords, checkedFrom: Object.fromEntries(g.keywords.map((kw) => [kw, checkedFromLabel(pointFor(kw), g.locationName)])) })),
         skipped,
       };
       if (dryRun || !confirm || count === 0) {
@@ -509,7 +524,12 @@ export function registerRankTools(server) {
       const saved = [];
       const errors = [];
       for (const g of groups.values()) {
-        const items = g.keywords.map((keyword, i) => ({ id: String(i), keyword, ...(g.locationCode != null ? { locationCode: g.locationCode } : { locationName: g.locationName }), device: g.device, depth }));
+        const origins = {};
+        const items = g.keywords.map((keyword, i) => {
+          const pt = pointFor(keyword);
+          origins[String(i)] = pt ? { kind: pt.kind, label: pt.label, lat: pt.lat, lng: pt.lng } : { kind: "city-center", label: checkedFromLabel(null, g.locationName) };
+          return { id: String(i), keyword, ...(pt ? { locationCoordinate: organicCoordinate(pt) } : g.locationCode != null ? { locationCode: g.locationCode } : { locationName: g.locationName }), device: g.device, depth };
+        });
         let job;
         try {
           job = await runSerpJob(items);
@@ -530,6 +550,12 @@ export function registerRankTools(server) {
           items: compactSerpItems(r.items ?? [], domain),
           itemTypes: r.itemTypes ?? [],
           depth,
+          ...(r.proof?.checkUrl ? { checkUrl: r.proof.checkUrl } : {}),
+          ...(r.proof?.sent ? { askedLocation: r.proof.sent } : {}),
+          ...(r.proof?.used ? { usedLocation: r.proof.used } : {}),
+          ...(r.proof?.seDomain ? { seDomain: r.proof.seDomain } : {}),
+          ...(r.proof?.resultsCount != null ? { resultsCount: r.proof.resultsCount } : {}),
+          checkedFrom: origins[r.id],
           ...(r.error ? { error: r.error } : {}),
           createdBy: CLAUDE,
         }));

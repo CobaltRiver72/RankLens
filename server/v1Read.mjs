@@ -39,6 +39,19 @@ const fail = (status, code, message) => Object.assign(new Error(message), { stat
 const sha256 = (s) => crypto.createHash("sha256").update(s).digest("hex");
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 
+/** The shop pin as the API shows it: whether the USER confirmed it is part of the answer (checks run from it only then). */
+const homePointOut = (h) => ({
+  lat: h.lat,
+  lng: h.lng,
+  ...(h.title ? { title: h.title } : {}),
+  ...(h.address ? { address: h.address } : {}),
+  ...(h.cid ? { cid: h.cid } : {}),
+  ...(h.placeId ? { placeId: h.placeId } : {}),
+  source: h.source === "gbp" ? "gbp" : "manual",
+  confirmed: !!h.confirmedAt,
+  ...(h.confirmedAt ? { confirmedAt: iso(h.confirmedAt) } : {}),
+});
+
 /** Cap text at 200 KB (bytes), saying so. */
 export function capText(text) {
   const t = String(text ?? "");
@@ -124,6 +137,7 @@ export function createV1Read({ vault, store, sendJson, now = Date.now }) {
         name: p.name,
         domain: projectDomain(p) ?? null,
         ...(p.gscProperty ? { gscProperty: p.gscProperty } : {}),
+        ...(p.homePoint ? { homePoint: homePointOut(p.homePoint) } : {}),
         schedules: {
           rank: p.rankSchedule?.cadence ?? "off",
           maps: !!p.mapsSchedule?.on,
@@ -193,6 +207,8 @@ export function createV1Read({ vault, store, sendJson, now = Date.now }) {
           location: k.location ?? null,
           device: k.device ?? null,
           competitors: (k.competitors ?? []).map((c) => c.domain),
+          checkFrom: k.checkFrom ?? null,
+          ...(o?.checkedFrom ? { checkedFrom: o.checkedFrom } : {}),
           organic: o ? { position: own ? positionOf(o.items, own) : null, checkedAt: iso(o.checkedAt), depth: o.depth } : null,
           maps: m ? { position: own ? mapsPositionOf(m.items, own, [p.name]) : null, checkedAt: iso(m.checkedAt) } : null,
         };
@@ -370,6 +386,12 @@ export function createV1Read({ vault, store, sendJson, now = Date.now }) {
       source: c.source ?? null,
       ...(c.suspect ? { suspect: true, suspectReason: c.suspect, rechecked: !!c.rechecked } : {}),
       ...(c.note ? { note: c.note } : {}),
+      ...(c.checkUrl ? { checkUrl: c.checkUrl } : {}),
+      ...(c.checkedFrom ? { checkedFrom: c.checkedFrom } : {}),
+      ...(c.askedLocation ? { askedLocation: c.askedLocation } : {}),
+      ...(c.usedLocation ? { usedLocation: c.usedLocation } : {}),
+      ...(c.resultsCount != null ? { resultsCount: c.resultsCount } : {}),
+      ...(c.seDomain ? { seDomain: c.seDomain } : {}),
       items: c.items,
     }));
     const pg = pageOf(rows, url);

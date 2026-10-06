@@ -45,6 +45,7 @@ import {
 } from "@/lib/client/profiles";
 import { importClientRecords, parseClientImport } from "@/lib/client/import";
 import { Services } from "@/views/client/Services";
+import { Location } from "@/views/client/Location";
 import { Intake } from "@/views/client/Intake";
 import { FillFromIntake } from "@/views/client/FillFromIntake";
 import { tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
@@ -66,7 +67,7 @@ const KINDS: { v: BusinessKind; label: string }[] = [
   { v: "other", label: "Other" },
 ];
 
-type Tab = "business" | "owner" | "services" | "profiles" | "intake";
+type Tab = "business" | "location" | "owner" | "services" | "profiles" | "intake";
 
 /**
  * An edit in progress, and what it is an edit OF.
@@ -317,6 +318,7 @@ export function Client() {
           <Tabs.List className={cn(tabsListClass, "mb-3")}>
             {([
               ["business", "Business"],
+              ["location", project.homePoint?.confirmedAt ? "Location" : "Location · confirm"],
               ["owner", "Owner"],
               ["services", "Services"],
               ["profiles", `Profiles (${profiles.length})`],
@@ -330,6 +332,10 @@ export function Client() {
 
           <Tabs.Content value="business" className="outline-none">
             <BusinessForm key={formKey} b={current.business} onPatch={editBusiness} />
+          </Tabs.Content>
+
+          <Tabs.Content value="location" className="outline-none">
+            <Location project={project} />
           </Tabs.Content>
 
           <Tabs.Content value="owner" className="outline-none">
