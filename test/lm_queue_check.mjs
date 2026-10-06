@@ -48,7 +48,18 @@ const SCORE = { schemaVersion: 1, value: 0.49, verdict: "buy", reasons: ["on top
   assert.equal(a2.created, true);
   assert.equal(a2.cancelled, 1, "a newer job for the same subject cancels the older queued one");
   assert.equal(q.job(a1.job.id).status, "cancelled");
-  assert.equal(enq("i1", { dedupeKey: "placement|i1|draft|v1" }).job.id, a1.job.id, "and the cancelled one's content is not re-queued either");
+  // A → B → A: the same content again re-queues the job that was only REPLACED, and the latest content wins.
+  const back = enq("i1", { dedupeKey: "placement|i1|draft|v1" });
+  assert.equal(back.job.id, a1.job.id, "the same content is still one job");
+  assert.equal(back.created, true, "a job that was only replaced by a newer one is queued again");
+  assert.equal(back.cancelled, 1, "and the newer (B) queued job is cancelled: A is the latest content");
+  assert.equal(q.job(a1.job.id).status, "queued");
+  assert.equal(q.job(a2.job.id).status, "cancelled");
+  // A job the USER cancelled is not brought back by a scan of unchanged content.
+  const mine = enq("i-user", { dedupeKey: "placement|i-user|draft|v1" });
+  q.cancel(mine.job.id, "c1");
+  assert.equal(enq("i-user", { dedupeKey: "placement|i-user|draft|v1" }).created, false, "cancelled by the user: it stays cancelled");
+  assert.equal(q.job(mine.job.id).status, "cancelled");
   const live1 = enq("i1", { stage: "live", dedupeKey: "placement|i1|live|x" });
   assert.equal(live1.cancelled, 0, "the live stage is another subject");
   ok("enqueue: validation, dedupe on content, a newer job for the same subject cancels the older queued one");
@@ -57,7 +68,7 @@ const SCORE = { schemaVersion: 1, value: 0.49, verdict: "buy", reasons: ["on top
   const lo = q.enqueue({ client: "c2", kind: "score_page", subject: { pageUrl: "https://x.invalid/p", keyword: "k" }, priority: 6 });
   const hi = q.enqueue({ client: "c1", kind: "score_placement", subject: sub("i9"), priority: 1 });
   const order = q.claim({ max: 10, worker: "LinkMap" });
-  assert.deepEqual(order.map((j) => j.id), [hi.job.id, a2.job.id, live1.job.id, lo.job.id], "priority 1 first, then oldest");
+  assert.deepEqual(order.map((j) => j.id), [hi.job.id, a1.job.id, live1.job.id, lo.job.id], "priority 1 first, then oldest");
   assert.ok(order.every((j) => j.lease && j.attempts === 1 && j.leaseUntil === clock + LEASE_MS));
   assert.deepEqual(q.claim({ max: 5, worker: "LinkMap" }), [], "nothing left to claim");
   assert.equal(q.job(hi.job.id).status, "claimed");

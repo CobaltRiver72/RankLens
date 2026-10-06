@@ -321,3 +321,8 @@ LinkMap's results show in the kit sheet (LinkMap score), the Link Plan (value / 
 (and "Jev not run" / upper bound when it was), and pass the agency-name / disavow guard before display. MCP: `request_linkmap_score`, `linkmap_results`.
 Nothing is switched on for any client; SFSC is the user's switch after the end-to-end test with LinkMap. Full build log: docs/COMPETITOR-PLAN.md,
 "RankLens side of the direct API"; the contract is docs/LINKMAP-API-CONTRACT.md.
+
+### 2026-10-06 (later): the review of the LinkMap API fixed (7 findings)
+Reads under load no longer use the shared rate limits; a stale score is marked "out of date" (content hash) and an edit reverted shows the older score; result
+types are validated and the screens can't be crashed by a strange one; the guard covers keys, errors and versions; jobs belong to a token id; bad path escape is 400;
+`score_page` uses the canonical page key. See docs/COMPETITOR-PLAN.md.

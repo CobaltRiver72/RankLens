@@ -271,7 +271,7 @@ export function LinkPlan() {
         header: "LinkMap",
         size: 190,
         accessorFn: (r) => scores.scores.get(r.id)?.value ?? -1,
-        cell: ({ row }) => <ScoreCell p={scores.scores.get(row.original.id)} scoring={scores.scoring.has(row.original.id)} />,
+        cell: ({ row }) => <ScoreCell p={scores.scores.get(row.original.id)} scoring={scores.scoring.has(row.original.id)} stale={scores.stale.get(row.original.id)} />,
         meta: { label: "LinkMap value / ROI (estimate)", align: "right" } satisfies ColumnMetaRL,
       },
       {

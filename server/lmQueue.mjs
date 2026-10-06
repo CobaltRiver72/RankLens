@@ -23,6 +23,7 @@
 // ---------------------------------------------------------------------------
 
 import crypto from "node:crypto";
+import { canonicalUrlKey } from "../src/lib/backlinks/urlKey.ts";
 
 export const LEASE_MS = 10 * 60_000;
 export const MAX_ATTEMPTS = 3;
@@ -48,6 +49,8 @@ CREATE TABLE IF NOT EXISTS lm_job (
   finished_at INTEGER,
   not_before INTEGER NOT NULL DEFAULT 0,
   worker TEXT,
+  worker_name TEXT,
+  content_hash TEXT,
   error TEXT,
   result_id TEXT,
   trigger TEXT
@@ -64,11 +67,13 @@ CREATE TABLE IF NOT EXISTS lm_result (
   scored_at INTEGER NOT NULL,
   linkmap_version TEXT,
   payload TEXT NOT NULL,
-  cost_usd REAL
+  cost_usd REAL,
+  content_hash TEXT
 );
 CREATE INDEX IF NOT EXISTS lm_result_subject ON lm_result (client, kind, subject_key, scored_at);
 `;
 
+const REPLACED = "Replaced by a newer job for the same subject.";
 const E = (status, code, message) => Object.assign(new Error(message), { status, code });
 
 /**
@@ -97,7 +102,8 @@ export function ulid(t = Date.now()) {
 export function subjectKeyOf(kind, client, subject) {
   const s = subject ?? {};
   if (kind === "score_placement") return `${kind}|${client}|${s.itemId}|${s.stage ?? "draft"}`;
-  if (kind === "score_page") return `${kind}|${client}|${s.pageUrl}|${String(s.keyword ?? "").toLowerCase()}`;
+  // A page is its canonical key (www, trailing slash, case, fragment folded), so address variants are one subject.
+  if (kind === "score_page") return `${kind}|${client}|${canonicalUrlKey(String(s.pageUrl ?? "")) ?? s.pageUrl}|${String(s.keyword ?? "").trim().toLowerCase()}`;
   if (kind === "compare_options") return `${kind}|${client}|${s.itemId}`;
   throw E(400, "bad-request", `unknown job kind "${kind}"`);
 }
@@ -124,22 +130,67 @@ export function checkPayload(kind, payload) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw E(400, "bad-request", "result must be an object");
   if (payload.schemaVersion !== 1) throw E(400, "bad-request", "result.schemaVersion must be 1");
   if (Buffer.byteLength(JSON.stringify(payload)) > MAX_PAYLOAD_BYTES) throw E(413, "too-large", "result is over 256 KB");
-  const num01 = (v, name) => {
+  const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
+  const num = (v, name) => {
     if (v !== null && v !== undefined && !(typeof v === "number" && Number.isFinite(v))) throw E(400, "bad-request", `${name} must be a number or null`);
+  };
+  const bool = (v, name) => {
+    if (v !== undefined && v !== null && typeof v !== "boolean") throw E(400, "bad-request", `${name} must be true or false`);
+  };
+  const str = (v, name) => {
+    if (v !== undefined && v !== null && typeof v !== "string") throw E(400, "bad-request", `${name} must be text`);
   };
   const strs = (v, name) => {
     if (v !== undefined && !(Array.isArray(v) && v.every((x) => typeof x === "string"))) throw E(400, "bad-request", `${name} must be a list of text lines`);
   };
+  bool(payload.estimate, "estimate");
+  bool(payload.upperBound, "upperBound");
+  if (payload.jev !== undefined) {
+    if (!isObj(payload.jev)) throw E(400, "bad-request", "jev must be an object");
+    bool(payload.jev.run, "jev.run");
+    str(payload.jev.reason, "jev.reason");
+  }
   if (kind === "score_placement") {
-    num01(payload.value, "value");
+    num(payload.value, "value");
     if (payload.verdict !== null && payload.verdict !== undefined && !["buy", "improve-first", "skip"].includes(payload.verdict)) throw E(400, "bad-request", "verdict must be buy, improve-first, skip or null");
     strs(payload.reasons, "reasons");
-    if (payload.suggestions !== undefined && !(Array.isArray(payload.suggestions) && payload.suggestions.every((x) => x && typeof x.what === "string"))) throw E(400, "bad-request", "suggestions must be a list of { what, why }");
+    if (payload.suggestions !== undefined) {
+      if (!Array.isArray(payload.suggestions) || !payload.suggestions.every((x) => isObj(x) && typeof x.what === "string")) throw E(400, "bad-request", "suggestions must be a list of { what, why }");
+      payload.suggestions.forEach((x, i) => str(x.why, `suggestions[${i}].why`));
+    }
+    if (payload.roi !== undefined) {
+      if (!isObj(payload.roi)) throw E(400, "bad-request", "roi must be an object");
+      num(payload.roi.valuePer100Usd, "roi.valuePer100Usd");
+      num(payload.roi.priceUsd, "roi.priceUsd");
+      bool(payload.roi.upperBound, "roi.upperBound");
+    }
+    if (payload.factors !== undefined) {
+      if (!isObj(payload.factors)) throw E(400, "bad-request", "factors must be an object");
+      for (const [name, f] of Object.entries(payload.factors)) {
+        if (!isObj(f)) throw E(400, "bad-request", `factors.${name} must be an object`);
+        num(f.score, `factors.${name}.score`);
+      }
+    }
   } else if (kind === "score_page") {
-    if (payload.changes !== undefined && !(Array.isArray(payload.changes) && payload.changes.every((x) => x && typeof x.what === "string"))) throw E(400, "bad-request", "changes must be a list of { type, what, why, evidence }");
-    if (payload.entityGaps !== undefined && !Array.isArray(payload.entityGaps)) throw E(400, "bad-request", "entityGaps must be a list");
+    if (payload.changes !== undefined) {
+      if (!Array.isArray(payload.changes) || !payload.changes.every((x) => isObj(x) && typeof x.what === "string")) throw E(400, "bad-request", "changes must be a list of { type, what, why, evidence }");
+      payload.changes.forEach((x, i) => {
+        str(x.type, `changes[${i}].type`);
+        str(x.why, `changes[${i}].why`);
+        if (x.evidence !== undefined) strs(x.evidence, `changes[${i}].evidence`);
+      });
+    }
+    if (payload.entityGaps !== undefined) {
+      if (!Array.isArray(payload.entityGaps) || !payload.entityGaps.every((x) => isObj(x) && typeof x.entity === "string")) throw E(400, "bad-request", "entityGaps must be a list of { entity, inCompetitors, onPage }");
+      payload.entityGaps.forEach((x, i) => {
+        num(x.inCompetitors, `entityGaps[${i}].inCompetitors`);
+        bool(x.onPage, `entityGaps[${i}].onPage`);
+      });
+    }
+    str(payload.consensusType, "consensusType");
   } else if (kind === "compare_options") {
     if (!Array.isArray(payload.options) || !Array.isArray(payload.ranking)) throw E(400, "bad-request", "compare_options result needs options and ranking");
+    strs(payload.ranking, "ranking");
   }
   return payload;
 }
@@ -149,6 +200,14 @@ export function checkPayload(kind, payload) {
  */
 export function createLmQueue({ db, now = Date.now }) {
   db.exec(SCHEMA);
+  // Columns added after the first deploy (a database made before them has the tables without these).
+  for (const sql of ["ALTER TABLE lm_job ADD COLUMN worker_name TEXT", "ALTER TABLE lm_job ADD COLUMN content_hash TEXT", "ALTER TABLE lm_result ADD COLUMN content_hash TEXT"]) {
+    try {
+      db.exec(sql);
+    } catch {
+      /* already there */
+    }
+  }
   const prepared = new Map();
   const prep = (sql) => {
     let s = prepared.get(sql);
@@ -170,6 +229,19 @@ export function createLmQueue({ db, now = Date.now }) {
       throw e;
     }
   };
+  const resultOut = (r, want) => ({
+    id: r.id,
+    jobId: r.job_id,
+    kind: r.kind,
+    subjectKey: r.subject_key,
+    scoredAt: r.scored_at,
+    linkmapVersion: r.linkmap_version,
+    costUsd: r.cost_usd,
+    contentHash: r.content_hash ?? null,
+    stale: want && r.content_hash ? r.content_hash !== want : null,
+    ...(want ? { currentContentHash: want } : {}),
+    payload: JSON.parse(r.payload),
+  });
   const rowOut = (r) =>
     r && {
       id: r.id,
@@ -184,7 +256,8 @@ export function createLmQueue({ db, now = Date.now }) {
       leaseUntil: r.lease_until,
       finishedAt: r.finished_at,
       notBefore: r.not_before || null,
-      worker: r.worker,
+      worker: r.worker_name ?? r.worker,
+      contentHash: r.content_hash ?? null,
       error: r.error,
       resultId: r.result_id,
       trigger: r.trigger,
@@ -213,7 +286,7 @@ export function createLmQueue({ db, now = Date.now }) {
      * Queue a job. Returns { job, created: false } for a dedupe hit (the same content already has a job, whatever its state).
      * A newer job for the same subject cancels an older QUEUED one.
      */
-    enqueue({ client, kind, subject, dedupeKey = null, priority = 5, trigger = null }) {
+    enqueue({ client, kind, subject, dedupeKey = null, priority = 5, trigger = null, contentHash = null }) {
       if (!KINDS.includes(kind)) throw E(400, "bad-request", `unknown job kind "${kind}"`);
       if (!client) throw E(400, "bad-request", "client is required");
       checkSubject(kind, subject);
@@ -221,12 +294,20 @@ export function createLmQueue({ db, now = Date.now }) {
       return tx(() => {
         if (dedupeKey) {
           const hit = prep("SELECT * FROM lm_job WHERE dedupe_key = ?").get(String(dedupeKey));
-          if (hit) return { job: rowOut(hit), created: false, cancelled: 0 };
+          if (hit) {
+            // The same content again (an edit reverted: A, then B, then A): the latest content wins, so the subject's OTHER queued
+            // jobs are cancelled. A job that was only replaced (not cancelled by the user) is queued again.
+            const t = now();
+            const cancelled = Number(prep("UPDATE lm_job SET status = 'cancelled', finished_at = ?, error = ? WHERE client = ? AND subject_key = ? AND status = 'queued' AND id <> ?").run(t, REPLACED, client, key, hit.id).changes);
+            const requeue = hit.status === "cancelled" && hit.error === REPLACED;
+            if (requeue) prep("UPDATE lm_job SET status = 'queued', attempts = 0, not_before = 0, error = NULL, finished_at = NULL, worker = NULL, worker_name = NULL WHERE id = ?").run(hit.id);
+            return { job: rowOut(prep("SELECT * FROM lm_job WHERE id = ?").get(hit.id)), created: requeue, cancelled };
+          }
         }
         const t = now();
-        const cancelled = prep("UPDATE lm_job SET status = 'cancelled', finished_at = ?, error = ? WHERE client = ? AND subject_key = ? AND status = 'queued'").run(t, "Replaced by a newer job for the same subject.", client, key).changes;
+        const cancelled = prep("UPDATE lm_job SET status = 'cancelled', finished_at = ?, error = ? WHERE client = ? AND subject_key = ? AND status = 'queued'").run(t, REPLACED, client, key).changes;
         const id = ulid(t);
-        prep("INSERT INTO lm_job (id, client, kind, subject, subject_key, dedupe_key, status, priority, created_at, trigger) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)").run(
+        prep("INSERT INTO lm_job (id, client, kind, subject, subject_key, dedupe_key, status, priority, created_at, trigger, content_hash) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)").run(
           id,
           client,
           kind,
@@ -236,13 +317,14 @@ export function createLmQueue({ db, now = Date.now }) {
           Math.min(9, Math.max(1, Math.round(Number(priority) || 5))),
           t,
           trigger,
+          contentHash ? String(contentHash).slice(0, 64) : null,
         );
         return { job: rowOut(prep("SELECT * FROM lm_job WHERE id = ?").get(id)), created: true, cancelled: Number(cancelled) };
       });
     },
 
     /** Lease up to `max` (≤ 10) queued jobs for 10 minutes. */
-    claim({ kinds, clients, max = 1, worker }) {
+    claim({ kinds, clients, max = 1, worker, workerName = null }) {
       const n = Math.min(10, Math.max(1, Math.round(Number(max) || 1)));
       return tx(() => {
         sweep();
@@ -252,8 +334,8 @@ export function createLmQueue({ db, now = Date.now }) {
         const out = [];
         for (const j of picked) {
           const lease = crypto.randomBytes(12).toString("base64url");
-          prep("UPDATE lm_job SET status = 'claimed', claimed_at = ?, lease_until = ?, lease = ?, attempts = attempts + 1, worker = ?, error = NULL WHERE id = ?").run(t, t + LEASE_MS, lease, worker ?? null, j.id);
-          out.push({ id: j.id, client: j.client, kind: j.kind, subject: JSON.parse(j.subject), attempts: j.attempts + 1, leaseUntil: t + LEASE_MS, lease });
+          prep("UPDATE lm_job SET status = 'claimed', claimed_at = ?, lease_until = ?, lease = ?, attempts = attempts + 1, worker = ?, worker_name = ?, error = NULL WHERE id = ?").run(t, t + LEASE_MS, lease, worker ?? null, workerName ?? worker ?? null, j.id);
+          out.push({ id: j.id, client: j.client, kind: j.kind, subject: JSON.parse(j.subject), attempts: j.attempts + 1, leaseUntil: t + LEASE_MS, lease, contentHash: j.content_hash ?? null });
         }
         return out;
       });
@@ -269,7 +351,7 @@ export function createLmQueue({ db, now = Date.now }) {
     },
 
     /** Store the result and finish the job: one transaction. Completing twice with the same lease returns the same result. */
-    complete(id, auth, { result, costUsd = null, linkmapVersion = null, subjectKey = null }) {
+    complete(id, auth, { result, costUsd = null, linkmapVersion = null, contentHash = null }) {
       return tx(() => {
         const prior = prep("SELECT * FROM lm_job WHERE id = ?").get(String(id));
         if (prior?.status === "done" && prior.result_id && auth.lease && prior.lease === auth.lease) return { resultId: prior.result_id, repeat: true };
@@ -279,7 +361,7 @@ export function createLmQueue({ db, now = Date.now }) {
         if (cost !== null && (!Number.isFinite(cost) || cost < 0)) throw E(400, "bad-request", "costUsd must be a number ≥ 0");
         const t = now();
         const rid = ulid(t);
-        prep("INSERT INTO lm_result (id, job_id, client, kind, subject_key, scored_at, linkmap_version, payload, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+        prep("INSERT INTO lm_result (id, job_id, client, kind, subject_key, scored_at, linkmap_version, payload, cost_usd, content_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
           rid,
           j.id,
           j.client,
@@ -289,6 +371,8 @@ export function createLmQueue({ db, now = Date.now }) {
           linkmapVersion == null ? null : String(linkmapVersion).slice(0, 80),
           JSON.stringify(result),
           cost,
+          // What was scored: the worker echoes the job's hash; without it, the hash the job was queued with.
+          (typeof contentHash === "string" && contentHash ? contentHash.slice(0, 64) : j.content_hash) ?? null,
         );
         // The lease string stays on a finished job, so a repeated complete after a lost reply is recognised.
         prep("UPDATE lm_job SET status = 'done', finished_at = ?, result_id = ?, error = NULL, lease_until = NULL WHERE id = ?").run(t, rid, j.id);
@@ -347,25 +431,38 @@ export function createLmQueue({ db, now = Date.now }) {
       return rowOut(prep("SELECT * FROM lm_job WHERE id = ?").get(String(id)));
     },
 
-    /** The newest result for a subject, with its job, and whether a newer job is waiting or running. */
-    latestResult(client, kind, subjectKey) {
-      const r = prep("SELECT * FROM lm_result WHERE client = ? AND kind = ? AND subject_key = ? ORDER BY scored_at DESC, id DESC LIMIT 1").get(String(client), kind, subjectKey);
+    /**
+     * The result to show for a subject, with its job, and whether a newer job is waiting or running. `wantHash` is the record's
+     * CURRENT content hash: a result made from that content is preferred (an edit reverted shows the old score again); otherwise the
+     * newest. `stale` says whether the result shown was made from other content (null when either hash is unknown).
+     */
+    latestResult(client, kind, subjectKey, wantHash = null) {
+      const rows = prep("SELECT * FROM lm_result WHERE client = ? AND kind = ? AND subject_key = ? ORDER BY scored_at DESC, id DESC LIMIT 25").all(String(client), kind, subjectKey);
+      const r = (wantHash && rows.find((x) => x.content_hash === wantHash)) || rows[0];
       const pending = prep("SELECT * FROM lm_job WHERE client = ? AND subject_key = ? AND status IN ('queued','claimed') ORDER BY created_at DESC LIMIT 1").get(String(client), subjectKey);
       const failed = prep("SELECT * FROM lm_job WHERE client = ? AND subject_key = ? AND status = 'failed' ORDER BY created_at DESC LIMIT 1").get(String(client), subjectKey);
       return {
-        result: r ? { id: r.id, jobId: r.job_id, kind: r.kind, subjectKey: r.subject_key, scoredAt: r.scored_at, linkmapVersion: r.linkmap_version, costUsd: r.cost_usd, payload: JSON.parse(r.payload) } : null,
+        result: r ? resultOut(r, wantHash) : null,
         pending: pending ? rowOut(pending) : null,
         // A failure newer than the result: said, not hidden.
         failed: failed && (!r || failed.created_at > r.scored_at) ? rowOut(failed) : null,
       };
     },
 
-    /** The newest result of every subject of a kind for a client (the Link Plan's column). */
-    latestResults(client, kind) {
-      const rows = prep(
-        `SELECT * FROM lm_result r WHERE client = ? AND kind = ? AND scored_at = (SELECT MAX(scored_at) FROM lm_result x WHERE x.client = r.client AND x.kind = r.kind AND x.subject_key = r.subject_key) ORDER BY subject_key`,
-      ).all(String(client), kind);
-      return rows.map((r) => ({ id: r.id, jobId: r.job_id, kind: r.kind, subjectKey: r.subject_key, scoredAt: r.scored_at, linkmapVersion: r.linkmap_version, costUsd: r.cost_usd, payload: JSON.parse(r.payload) }));
+    /** The result to show for every subject of a kind (the Link Plan's column), by the same rule. `wantByKey`: subject key → current hash. */
+    latestResults(client, kind, wantByKey = new Map()) {
+      const rows = prep("SELECT * FROM lm_result WHERE client = ? AND kind = ? ORDER BY scored_at DESC, id DESC").all(String(client), kind);
+      const bySubject = new Map();
+      for (const r of rows) {
+        if (!bySubject.has(r.subject_key)) bySubject.set(r.subject_key, []);
+        bySubject.get(r.subject_key).push(r);
+      }
+      return [...bySubject.entries()]
+        .sort((a, b) => (a[0] < b[0] ? -1 : 1))
+        .map(([key, list]) => {
+          const want = wantByKey.get(key) ?? null;
+          return resultOut((want && list.find((x) => x.content_hash === want)) || list[0], want);
+        });
     },
 
     /** The subject keys with a job queued or running, for a client (what the panels show as "scoring…"). */

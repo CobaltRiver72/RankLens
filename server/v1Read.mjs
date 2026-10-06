@@ -111,6 +111,16 @@ export function createV1Read({ vault, store, sendJson, now = Date.now }) {
     return split[0];
   }
 
+  /** A refusal from the rate limiter below (a 429 from the vault or the market routes) is passed on as 429 with Retry-After, never a 500. */
+  const passRateLimit = async (fn) => {
+    try {
+      return await fn();
+    } catch (e) {
+      if (/HTTP 429/.test(String(e?.message))) throw Object.assign(fail(429, "rate-limited", "The server is busy: try again shortly."), { retryAfter: 30 });
+      throw e;
+    }
+  };
+
   const R = [];
   const route = (path, handler, scope = "read") => R.push({ method: "GET", path, scope, handler });
 
@@ -205,8 +215,7 @@ export function createV1Read({ vault, store, sendJson, now = Date.now }) {
   route(/^\/api\/v1\/clients\/([^/]+)\/links$/, async ({ res, url, params }) => {
     const p = await projectOf(params[0]);
     try {
-      const exp = await expFor(p);
-      const { links, hasData } = await linksWithQuarantine(exp);
+      const { links, hasData } = await passRateLimit(async () => linksWithQuarantine(await expFor(p)));
       const page = url.searchParams.get("page");
       const includeSpam = url.searchParams.get("includeSpam") === "1";
       const pageKey = page ? (page.includes("/") && !/^https?:/i.test(page) ? page : urlKeyOf(page) ?? page) : null;
@@ -421,7 +430,7 @@ export function createV1Read({ vault, store, sendJson, now = Date.now }) {
       };
       let result;
       try {
-        result = await computeWhatItTakes(h, p.id, keyword);
+        result = await passRateLimit(() => computeWhatItTakes(h, p.id, keyword));
       } catch (e) {
         // The MCP tool's own refusals (no competitors chosen, no check yet) are plain statements, not server errors.
         const m = String(e?.message || e);
@@ -437,5 +446,5 @@ export function createV1Read({ vault, store, sendJson, now = Date.now }) {
     }
   });
 
-  return { routes: R };
+  return { routes: R, passRateLimit };
 }

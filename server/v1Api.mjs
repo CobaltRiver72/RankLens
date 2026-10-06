@@ -57,10 +57,17 @@ export function createV1Api({ tokens, sendJson, routes = [] }) {
       const m = r.path.exec(url.pathname);
       if (!m) continue;
       if (r.scope && !auth.token.scopes.includes(r.scope)) return sendJson(res, 403, { ok: false, code: "missing-scope", scope: r.scope }), true;
+      let params;
       try {
-        await r.handler({ req, res, url, params: m.slice(1).map((x) => decodeURIComponent(x)), token: auth.token });
+        params = m.slice(1).map((x) => decodeURIComponent(x));
+      } catch {
+        return sendJson(res, 400, { ok: false, code: "bad-request", message: "The address has a malformed % escape." }), true;
+      }
+      try {
+        await r.handler({ req, res, url, params, token: auth.token });
       } catch (e) {
         const status = Number.isInteger(e?.status) ? e.status : 500;
+        if (status === 429 && e?.retryAfter) res.setHeader("Retry-After", String(e.retryAfter));
         // The message is ours (a missing field, a bad id); a surprise is not repeated to the caller.
         sendJson(res, status, { ok: false, code: e?.code ?? (status === 500 ? "server-error" : "bad-request"), message: status === 500 ? "Something went wrong on the server." : String(e?.message || e) });
         if (status === 500) console.error("[ranklens] v1:", e?.stack || e);
