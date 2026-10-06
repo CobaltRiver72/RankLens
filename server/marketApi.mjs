@@ -155,7 +155,7 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
         return sendJson(res, 200, { ok: true, costUsd, businesses: (r.items ?? []).length, listings }), true;
       }
       if (req.method === "GET" && p === "/api/market/preview") {
-        if (!scheduler) return sendJson(res, 503, { ok: false, code: "scheduler-off" }), true;
+        if (!scheduler) return sendJson(res, 503, { ok: false, code: "scheduler-off", message: "The rank schedule is off on this server (RANKLENS_RANK_SCHEDULER), so nothing can be previewed or run." }), true;
         return sendJson(res, 200, { ok: true, ...(await scheduler.preview({ projectId: client })) }), true;
       }
       if (req.method === "POST" && p === "/api/market/run") {

@@ -239,13 +239,19 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
   // A target page chosen here, before the keyword row comes back from the database.
   const [chosenPage, setChosenPage] = React.useState<string | null>(null);
   const targetPage = keyword.pageUrl ?? chosenPage;
+  // Where the numbers came from and when: the Google check, the map pack check, and each competitor's link import.
+  const [sources, setSources] = React.useState<{ checkedAt: number; mapsAt: number | null; links: string[] } | null>(null);
+  const chosenKey = (keyword.competitors ?? []).map((c) => c.domain).sort().join(",");
 
+  // A result belongs to one keyword, one check and one set of chosen competitors: change any and it is stale (it used to
+  // stay on screen with no way to work it out again).
   React.useEffect(() => {
     setResult(null);
+    setSources(null);
     setAdded(null);
     setError(null);
     setChosenPage(null);
-  }, [keyword.id, check?.id]);
+  }, [keyword.id, check?.id, chosenKey]);
 
   // Step 1: read the competitors' link data (the spam rule needs it too).
   async function start() {
@@ -288,6 +294,13 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
         const clientLinks = ourLinks
           .filter((l) => !l.quarantined)
           .map((l) => ({ sourceDomain: l.sourceDomainKey, targetUrl: l.targetDisplayUrl ?? (l.targetUrlKey ? `https://${l.targetUrlKey}` : null), anchor: l.anchor, nofollow: l.nofollow, firstSeen: l.firstSeen ?? null, dr: l.domainRating ?? null }));
+        setSources({
+          checkedAt: check.checkedAt,
+          mapsAt: mapsCheck?.checkedAt ?? null,
+          links: summaries
+            .filter((x) => chosen.includes(x.competitor))
+            .map((x) => `${x.competitor}: ${[...new Set(x.imports.map((i) => i.tool))].join("+")}${x.imports[0]?.asOf ? `, as of ${x.imports[0].asOf}` : ""}`),
+        });
         setResult(
           whatItTakes({
             keyword: keyword.query,
@@ -434,6 +447,13 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
             <li key={n}>{n}</li>
           ))}
         </ul>
+      )}
+      {sources && (
+        <p className="text-[11px] text-muted-foreground">
+          Source: Google check of {new Date(sources.checkedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+          {sources.mapsAt ? `, map pack check of ${new Date(sources.mapsAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : ""}
+          {sources.links.length ? `. Links: ${sources.links.join("; ")}` : ""}.
+        </p>
       )}
       <p className="text-[11px] text-muted-foreground">Indicative: links are one input. The page itself, the map pack and reviews matter too.</p>
     </div>

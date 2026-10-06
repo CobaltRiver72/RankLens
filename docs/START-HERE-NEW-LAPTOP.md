@@ -331,3 +331,10 @@ a check from another place than asked is set aside; maps read 100 businesses; `D
 Reads under load no longer use the shared rate limits; a stale score is marked "out of date" (content hash) and an edit reverted shows the older score; result
 types are validated and the screens can't be crashed by a strange one; the guard covers keys, errors and versions; jobs belong to a token id; bad path escape is 400;
 `score_page` uses the canonical page key. See docs/COMPETITOR-PLAN.md.
+
+### 2026-10-06 (night): release check of the workable core
+Walked Rank Tracker, SERP detail, Competitors, Client → Location, Backlinks → Compare, Imports (API connections, Integration tokens), Link Plan and the kit sheet at 800 px and
+375 px on a throwaway server (a fake DataForSEO on this machine, a seeded market store and vault), and ran the related MCP tools once against it. No page-level sideways
+scroll, no console errors, empty states say what to do. Fixed: What it takes kept a stale result (and no way to work it out again) after the chosen competitors changed; it now
+clears, and says where its numbers came from and when. Link gap's empty state (and `link_gap`) say to try "1 competitor"; a server with the rank schedule off says so in words.
+

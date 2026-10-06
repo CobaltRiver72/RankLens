@@ -207,7 +207,7 @@ export function registerCompetitorBacklinkTools(server, h) {
         total: gap.length,
         spam: includeSpam ? { included: true } : spamSummary(new Map([...reasons].filter(([d]) => all.some((x) => x.domain === d)))),
         gap: gap.slice(0, limit).map((d) => ({ domain: d.domain, dr: d.dr, ...(d.rank != null ? { dataforseoRank: d.rank } : {}), firstSeen: d.firstSeen, linksTo: d.competitors, ...(reasons.has(d.domain) ? { spam: SPAM_REASON_LABEL[reasons.get(d.domain)] } : {}) })),
-        ...(min > competitors.length ? { note: `Only ${competitors.length} competitor(s) imported: lower min or import more.` } : {}),
+        ...(min > competitors.length ? { note: `Only ${competitors.length} competitor(s) imported: lower min or import more.` } : gap.length === 0 && min > 1 ? { note: `No site links to ${min} of the ${competitors.length} competitors and not to the client. Try min: 1 for sites that link to any one of them.` } : {}),
       });
     },
   );

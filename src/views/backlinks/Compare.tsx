@@ -540,7 +540,7 @@ export function Compare({ projectId }: { projectId: string }) {
             </label>
           </div>
           {!gap ? null : !gap.length ? (
-            <p className="text-sm text-muted-foreground">Nothing at this level{min > 1 && summaries.length < min ? ` (only ${summaries.length} competitor${summaries.length === 1 ? "" : "s"} imported)` : ""}.</p>
+            <p className="text-sm text-muted-foreground">Nothing at this level{min > 1 && summaries.length < min ? ` (only ${summaries.length} competitor${summaries.length === 1 ? "" : "s"} imported)` : ""}.{min > 1 ? ` No site links to ${min} competitors and not to you: choose “1 competitor” above to see sites that link to any one of them.` : ""}</p>
           ) : (
             <div className="max-h-[28rem] overflow-auto rounded-md border">
               <table className="w-full min-w-[36rem] text-xs">

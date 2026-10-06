@@ -463,4 +463,15 @@ function fakeVault(tables) {
   ok("find my listing: cost first, spends only on confirm and through the spend guard, stored for free reads");
 }
 
+// --- a server with the rank schedule off says so in words, not a bare code -------------------------------------------
+{
+  const sent = [];
+  const api = createMarketApi({ store, sendJson: (res, status, body) => (sent.push({ status, body }), undefined) });
+  await api({ method: "GET", headers: {}, [Symbol.asyncIterator]: async function* () {} }, {}, new URL("http://x/api/market/preview?client=lister"));
+  assert.equal(sent[0].status, 503);
+  assert.equal(sent[0].body.code, "scheduler-off");
+  assert.match(sent[0].body.message, /rank schedule is off on this server/, "the app shows this text, so it has to read as a sentence");
+  ok("the rank schedule being off is explained in words");
+}
+
 console.log("local_accuracy_check: all passed");
