@@ -284,7 +284,8 @@ function securityHeaders(res) {
     "Content-Security-Policy",
     [
       "default-src 'self'",
-      "img-src 'self' data:",
+      // The map tiles behind Client → Location (src/components/PinMap.tsx): OpenStreetMap's own tile server, images only.
+      "img-src 'self' data: https://tile.openstreetmap.org",
       // 'unsafe-inline' for styles only: the app's CSS-in-JS and the Google
       // Fonts stylesheet both need it. Scripts stay strict.
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",

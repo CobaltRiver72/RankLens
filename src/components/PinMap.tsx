@@ -50,7 +50,12 @@ export function PinMap({
         const [L] = await Promise.all([import("leaflet"), import("leaflet/dist/leaflet.css")]);
         if (dead || !host.current) return;
         const map = L.map(host.current, { center: [center.lat, center.lng], zoom, scrollWheelZoom: false, zoomControl: true, attributionControl: true });
-        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
+        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+          maxZoom: 19,
+          attribution: "© OpenStreetMap",
+          // The site sends no referrer by default; OpenStreetMap's tile policy asks for one, so tiles send just the origin.
+          referrerPolicy: "strict-origin-when-cross-origin",
+        }).addTo(map);
         state.current = { L, map, layer: L.layerGroup().addTo(map) };
         draw();
       } catch {
