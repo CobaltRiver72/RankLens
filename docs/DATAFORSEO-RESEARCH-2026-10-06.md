@@ -137,3 +137,52 @@ $0.029 per keyword per scan.
 
 All of it for one client costs about **$4–5 a month** (most of it the weekly grid), so about **$160–200 a month for
 40 clients**. Today's daily organic + maps checks run about $1.15 per client.
+
+## 6. AI platforms in detail (deep read, 2026-10-06)
+
+**LLM Scraper: the real consumer app** (ChatGPT, Gemini only)
+- `keyword` up to 2,000 characters. Location and language required: country-level lists (Gemini 213 entries).
+  **Gemini also takes `location_coordinate` "lat,lng,radius(mm)"**; ChatGPT doesn't.
+- **ChatGPT:**
+  - `force_web_search` (citations still not guaranteed), `expand_citations`;
+  - returns `model`, `check_url`, `markdown`, `chat_gpt_local_businesses` (address, phone, rating), `sources[]`,
+    `search_results[]`, `fan_out_queries`, `brand_entities`.
+- **Gemini:** returns markdown and sources only.
+- Price: $0.0012 standard, $0.0024 priority, $0.004 live. 100 tasks per POST.
+
+**LLM Responses: the official model APIs** (ChatGPT, Claude, Gemini, Perplexity)
+- `user_prompt` up to 500 characters, `model_name`, `max_output_tokens`, `temperature`, `system_message`.
+- **Location:**
+  - `web_search_city` on **ChatGPT and Claude only**;
+  - Perplexity has the country only;
+  - Gemini has no location.
+- Returns text, `annotations` (citations), `fan_out_queries`, tokens, `money_spent`.
+- **Price:**
+  - live: $0.0006 + the provider's tokens and web-search fee;
+  - standard: $0.0002 + a $0.01 prepay, refunded the difference, up to 72 h.
+- Claude models include Haiku 4.5, Sonnet 5, Opus 5 (free `models` list). Perplexity: sonar, sonar-pro.
+- 30 concurrent live tasks per platform.
+
+**LLM Mentions: a database**
+- Google AI Overviews (~359M prompts) and ChatGPT (~27.6M, US/English only). Country-level, monthly history from
+  August 2025.
+- `search_mentions` by domain or keyword (scope: answer / sources / brand entities / fan-out); `top_mentioned_domains`
+  and `top_mentioned_pages` (where AI's citations come from).
+- **Pay-as-you-go since 2026-07-01** (the $100/month commitment was removed): $0.1 per request + $0.001 per row.
+
+**AI Keyword Data:** "AI search volume" from People Also Ask stats, country only. $0.01 per task + $0.0001 per keyword.
+
+**AI in the SERP API**
+- **Google AI Overview:** the `ai_overview` item (references: source, domain, url). `load_async_ai_overview` adds one
+  base price.
+- **Google AI Mode:** `/serp/google/ai_mode`, keyword up to 700 characters, coordinate + zoom, references.
+  $0.0012 standard.
+- **Bing Copilot search summary:** the `ai_overview` item on Bing organic. $0.0006.
+
+**Not offered:** Grok, Meta AI, DeepSeek, Copilot chat, a Claude consumer scrape, a Perplexity consumer scrape.
+
+**Variance:** "the same prompt run twice rarely returns the same answer" (DataForSEO help center). There's no
+sampling guidance, so we use 3 samples on the LLMs.
+
+**Sandbox:** the AI overview page says free sandbox testing is available. Per-endpoint coverage is unconfirmed. The
+`locations`, `languages` and `models` endpoints are free anyway.

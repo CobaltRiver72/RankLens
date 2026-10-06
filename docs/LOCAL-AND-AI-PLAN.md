@@ -196,12 +196,143 @@ Portfolio gets a "Share of top 3 (map grid)" column. A drop of 20+ points betwee
 
 ---
 
-## Phase AI: AI visibility tracker (new screen)
+## Phase AI: AI visibility tracker (new screen "AI Visibility")
 
-> Filled in from the AI research (`docs/DATAFORSEO-RESEARCH-2026-10-06.md` §AI) when it lands. Sections: platforms
-> and endpoints, prompt sets, sampling, metrics, data, UI/UX, MCP, costs.
+The question it answers: when someone asks an AI "best ceramic coating in Naples FL", is the client named, how high,
+is its site cited (which page), who else is named, and which sites does the AI trust? And how does that change over
+time?
 
----
+### Platforms and how each is read (DataForSEO, research in `docs/DATAFORSEO-RESEARCH-2026-10-06.md` §6)
+
+| Platform | Endpoint | What it is | Local context | Std price per run |
+|---|---|---|---|---|
+| ChatGPT | LLM Scraper (`chat_gpt/llm_scraper`), `force_web_search: true` | **the real app answer customers see**, plus `chat_gpt_local_businesses`, `brand_entities`, `sources`, `search_results`, `fan_out_queries` | city in the prompt (country-level location) | $0.0012 |
+| Gemini | LLM Scraper (`gemini/llm_scraper`) | the real app answer, with `sources` | `location_coordinate` = the client's city point, plus the city in the prompt | $0.0012 |
+| Google AI Overviews | Organic SERP advanced, `load_async_ai_overview: true` | the AI box on Google, with `references` | coordinate (same as L0) | +$0.0006 on the organic check we already run |
+| Google AI Mode | `/serp/google/ai_mode` | Google's AI Mode answer, with references | coordinate + zoom | $0.0012 |
+| Bing Copilot | Bing organic advanced, `ai_overview` item | the Copilot search summary (not Copilot chat) | Bing location | $0.0006 |
+| Claude | LLM Responses (`claude/llm_responses`), a Haiku model, `web_search` + `force_web_search` + `web_search_city` | **an API answer, not the consumer app**: labelled so | `web_search_city` | ~$0.02–0.04 (tokens pass through; measure) |
+| Perplexity | LLM Responses `sonar` | **an API answer**: labelled so | city in the prompt | ~$0.006–0.01 (measure) |
+
+- **Not available anywhere:** Grok, Meta AI, DeepSeek, Copilot chat, Claude's consumer app. The UI says so instead
+  of pretending.
+- **Optional:** a ChatGPT "API with your city" variant (LLM Responses + `web_search_city`), next to the app scrape.
+- **LLM Mentions** (a database of AI Overview and ChatGPT answers, US-wide, monthly history, now pay-as-you-go):
+  - a monthly discovery pull, "which AI answers already cite or name you", ≈ $0.5–1 per client;
+  - "which domains AI cites for these topics", for the Sources tab.
+
+### Prompt sets (the vault keeps them: small)
+- `project.aiPrompts = [{id, text, kind, keywordId?, platforms[], starred, active}]`.
+- **Generated from tracked keywords and edited by the user**, never sent unseen:
+  - per keyword, a commercial prompt ("best ceramic coating in Naples FL") and a question ("who installs PPF in
+    Naples FL", "how much does window tint cost in Naples");
+  - plus about 6 brand/compare prompts ("is {client} good for PPF", "{client} vs {competitor}");
+  - plus "near me" prompts, **only on the platforms that take coordinates** (Gemini, AI Overviews, AI Mode).
+- About 30 per client. Prompts are ≤ 500 characters.
+- **Identity matching:**
+  - client = name variants + domain + phone + GBP title;
+  - competitors = the chosen competitors + map competitors + the "both" list;
+  - aliases are editable in Settings.
+
+### Sampling and cadence
+AI answers change between runs:
+- **3 samples per cycle** on ChatGPT, Gemini, Claude and Perplexity, reported as "named in 2 of 3";
+- **1 sample** on AI Overviews, AI Mode and Copilot;
+- **weekly** by default, plus **daily for up to 5 starred prompts**;
+- a 4-week rolling average for trends.
+
+### Data (server SQLite, `ai.sqlite` or the market store; never the vault)
+```
+ai_run(id, client, prompt_id, platform, sample, run_at, endpoint, model, location_mode, cost_usd, status, check_url, error)
+ai_answer(run_id, mentioned, rank, cited, cited_urls JSON, competitors JSON [{name, mentioned, rank, cited}],
+          sources JSON [{domain, url, rank}], fan_out JSON, sentiment, snippet, markdown)
+```
+- Full `markdown` is kept for the latest 4 cycles. Older runs keep the extracted fields and a short snippet around
+  each mention, so 40 clients don't fill the disk.
+- Per-run cost comes from DataForSEO (`money_spent` on LLM Responses).
+
+### Metrics (per prompt × platform, per client, over time)
+- **Visibility:** the share of runs that name the client.
+- **Average rank:** the position among the businesses the answer names. The order comes from `local_businesses` /
+  `brand_entities` when present, otherwise from the first mention in the text.
+- **Citation rate**, and **the cited pages**: which of the client's pages earn citations.
+- **Share of voice vs competitors:** client mentions ÷ all tracked-brand mentions. Citation share the same way.
+- **Sentiment** of the sentence naming the client.
+  - DataForSEO has none. A small classifier call through LLM Responses (one vendor, ≈ $0.001), per client switch,
+    OFF by default.
+- **Sources leaderboard:** the domains AI cites most for the client's topics (Yelp, Reddit, BBB, manufacturer dealer
+  locators…), each marked "you're listed / not listed". Unlisted ones become citation or link targets: one click
+  adds them to the Link Plan.
+- **Fan-out queries** (the searches the AI ran): content ideas, readable by LinkMap.
+
+### UI/UX: client sidebar "AI Visibility" (under Competitors), five tabs
+1. **Overview**
+   - A score card per platform: visibility, average rank, citation rate, each with the change since last cycle.
+   - A trend line.
+   - A share-of-voice bar: you vs the top competitors.
+   - "What changed this week" (gained or lost mentions).
+2. **Prompts**
+   - A matrix: prompts down, platforms across. Each cell shows "2/3", the rank, and a cited icon, coloured by
+     visibility. Filter by keyword or kind; star a prompt for daily runs.
+   - **Click a cell for the answer drawer:**
+     - the answer text with the client and competitors highlighted;
+     - its sources with ranks;
+     - fan-out queries;
+     - the samples side by side;
+     - history;
+     - the "check" link where the platform gives one.
+3. **Sources:** the leaderboard above, with listed / not listed and "add to Link Plan".
+4. **Competitors:** who AI recommends instead of you, per platform. Each competitor's visibility and the prompts
+   where they're named and you aren't.
+5. **Settings**
+   - The prompt editor (generate from keywords → review → save).
+   - Platforms on/off.
+   - Samples, cadence, starred prompts.
+   - Brand aliases.
+   - **Monthly cost shown live as you change things.**
+   - "Run now", with its cost and a second click.
+
+- **Labels:** every API-based platform (Claude, Perplexity) carries "API answer: may differ from the app".
+  Not-available platforms are listed greyed out with "not offered by our data provider".
+- **Mobile:** the matrix collapses to one platform at a time (a platform picker), and the cells stay tappable.
+- **Fleet:** Portfolio gets an "AI visibility" column (the average across platforms). Today's Focus gets alerts:
+  "No longer named by ChatGPT for 'best ceramic coating in Naples' (was 3/3)".
+
+### MCP
+- `ai_prompts(project)` and `suggest_ai_prompts(project)` (from keywords; writes nothing).
+- `set_ai_prompts(project, prompts, dryRun)`.
+- `ai_visibility(project, platform?, from?, to?)`.
+- `ai_answer(project, promptId, platform, date?)`.
+- `ai_sources(project)`.
+- `run_ai_check(project, promptIds?, platforms?, confirm)` (cost first).
+- `set_ai_tracking(project, {...}, confirm)`.
+
+### LinkMap API
+- `/api/v1/clients/:id/ai`: visibility per prompt and platform, cited pages, sources, fan-out queries. Update the
+  contract first.
+- LinkMap uses sources as citation targets and fan-out queries as content gaps.
+
+### Cost (30 prompts, standard queue; Claude and Perplexity are estimates until a 10-call pilot reads `money_spent`)
+
+| Tier | What | Per client / month | 40 clients |
+|---|---|---|---|
+| **Core** (recommended start) | ChatGPT + Gemini (3 samples) + AI Overviews + AI Mode + Copilot, weekly | ≈ $1.30 | ≈ $53 |
+| **Standard** | Core + Claude and Perplexity on the 10 most important prompts, 1 sample, weekly | ≈ $3 | ≈ $120 |
+| Full | everything, 3 samples, weekly | ≈ $16 | ≈ $630 |
+| + daily starred | 5 prompts daily on Core platforms | + ≈ $1 | + ≈ $40 |
+
+### Build order
+- **AI-1:**
+  - data tables, prompt sets (generate, edit, save) and identity matching;
+  - ChatGPT and Gemini scrapers, AI Overviews (flag on the organic check), AI Mode, Copilot;
+  - the Overview and Prompts tabs with the answer drawer, Settings with live cost;
+  - MCP read tools.
+- **AI-2:**
+  - Claude and Perplexity through LLM Responses, after the 10-call cost pilot (user's yes);
+  - the Sources and Competitors tabs;
+  - alerts, the Portfolio column, `run_ai_check`;
+  - the LinkMap endpoint.
+- **AI-3:** the LLM Mentions monthly discovery, sentiment (switch), fan-out content ideas, the client report section.
 
 ## Phase D: demand and value (Rank Tracker)
 
@@ -250,16 +381,19 @@ Portfolio gets a "Share of top 3 (map grid)" column. A drop of 20+ points betwee
 | 1 | L0 accuracy foundation | small | here, or one new session |
 | 2 | L1 GBP intelligence | medium | new session "Local" |
 | 3 | L2 map grid | medium | the same "Local" session, after L1 |
-| 4 | AI visibility | medium–large | new session "AI" (can start in parallel with L1; it doesn't need L0) |
+| 4 | AI visibility (AI-1 → AI-2 → AI-3) | medium–large | new session "AI" (can start in parallel with L1; it doesn't need L0, but uses the L0 point for coordinates when present) |
 | 5 | L3 area shops, D volumes, R extras | small each | whichever session is free |
 
-**Estimated monthly API cost per client with everything on** (16 keywords; weekly grid, GBP daily, AI weekly): see
-the AI section for its share. Excluding AI: about $4 per client, about $160 for 40 clients. Each is switched on per
-client by the user.
+**Estimated monthly API cost per client with everything on** (16 keywords; weekly grid, GBP daily):
+- Local: about $4 per client, about $160 for 40 clients.
+- AI visibility "Core": +$1.30 per client (+$53 for 40); "Standard": +$3 (+$120 for 40).
+
+Each is switched on per client by the user.
 
 ## Decisions for the user
 
-1. **The new screen "AI Visibility"** in the client sidebar (under Competitors). GBP lives inside Competitors and
+1. **The new screen "AI Visibility"** in the client sidebar (under Competitors), and which AI tier to start with
+   (Core recommended). GBP lives inside Competitors and
    the map grid inside Local, so no other new top-level pages.
 2. **Grid default:** 7×7, 1 mile, weekly when switched on.
 3. **Which clients first:** SFSC as the pilot for every phase.
