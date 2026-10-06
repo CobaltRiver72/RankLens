@@ -207,3 +207,49 @@ lm_result(id, job_id, client, kind, subject_key, scored_at, linkmap_version, pay
   4. The user switches SFSC on.
   5. Jev's SFSC re-test must have passed before LinkMap posts Jev-based verdicts for a live client. Until then, the
      worker posts only the non-Jev factors, marked "Jev not run".
+
+## 7. Agreed shapes (v1.1, 2026-10-06; RankLens and LinkMap sessions)
+
+The sections above left these open. Both sides build to them. Change them here.
+
+**Lists and errors**
+- Every list response: `{schemaVersion: 1, client: {id, name, domain}, asOf, items: [...], nextCursor: string | null}`, taking
+  `?cursor=&limit=` (limit ≤ 1000). `GET /api/v1/clients` is the same without `client`. Single-object endpoints
+  (`what-it-takes`) return the object with `schemaVersion`, `client`, `asOf` beside it.
+- Errors: `{ok: false, code, message?}`. Codes in use: `unauthenticated` (401), `missing-scope` (403), `rate-limited` (429,
+  with `Retry-After`), `not-found` (404), `bad-request` (400), `lease_lost` (409), `server-error` (500). A worker that gets
+  401 or 403 backs off 15 minutes; a 429 follows `Retry-After`.
+- `GET /api/v1/me` (any valid token): `{ok, schemaVersion, token: {name, scopes}}`. For a worker to prove its token.
+
+**Queue**
+- `POST /api/v1/jobs/claim` `{kinds?, clients?, max}` → `{jobs: [{id, client, kind, subject, attempts, leaseUntil}]}`
+  (`leaseUntil` in ms since 1970).
+- `POST /api/v1/jobs/:id/heartbeat` → `{leaseUntil}`.
+- `POST /api/v1/jobs/:id/complete` `{result: <§5 payload>, costUsd: number, linkmapVersion: string, subjectKey?: string}` →
+  `{ok: true, resultId}`. The payload stays pure §5; cost and version sit beside it.
+- `POST /api/v1/jobs/:id/fail` `{error: string, retryable: boolean}` (plain text, no client data).
+- A lost lease (expired and re-claimed by another worker, or cancelled) is 409 `lease_lost` on heartbeat, complete and fail; an
+  unknown job is 404.
+- Subjects: `score_placement` `{itemId, stage: "draft" | "live"}`; `score_page` `{pageUrl, keyword?}`; `compare_options`
+  `{itemId, options: [{label, vendorDomain?, articleType?, anchor?, priceUsd?, articleText?}]}`.
+- "The same subject" (for cancel-the-older) is kind + client + (`itemId` + `stage`) or (`pageUrl`).
+
+**Read API additions**
+- `/placements?itemId=<id>` returns that one item. Each placement item: `{itemId, status, month, targetPage, anchor,
+  anchorType, vendorDomain, priceUsd, fees, rel, liveUrl, articleText, articleSha, truncated, liveVersion, verifiedAt, lostAt}`;
+  `liveVersion` is `{capturedAt, href, anchor, rel, block, placement, copyText, truncated}` or null. `block` is the sentence or
+  block around the link as the monitor read it. `placement` (body | sidebar | footer) is not recorded by the monitor today, so it
+  is `null` until it is; LinkMap judges it from the page. `articleSha` is the sha256 of the kit's article text (the dedupe key).
+- `/pages?url=<page>` returns one page (site-page record, service page, the keywords that target it); `/links?page=<canonical key>`
+  is already in §3.
+
+**Jev gate (until Jev's SFSC re-test has passed)**
+- LinkMap posts a normal `score_placement` payload with `"jev": {"run": false}`. Each Jev factor is
+  `{"verdict": null, "score": null, "by": "jev", "notRun": true}`; the top-level `verdict` is `null`; `value` and `roi` carry
+  `"upperBound": true`. RankLens shows "Jev not run" and labels the numbers "upper bound".
+
+**`compare_options` payload**: `{schemaVersion: 1, options: [{label, rank, payload: <score_placement payload>}], ranking: [labels in ROI order], estimate: true}`.
+
+**GSC-derived reads (Keyword Map snapshot).** Not in v1. A passthrough that runs the MCP tools inside the server would load the
+whole vault into the production server's memory (the reason the vault was shrunk), so it is not built. Real endpoints for those
+reads, from the server's own stores, are a follow-up (v1.2). Until then LinkMap keeps its MCP-child pull for them.

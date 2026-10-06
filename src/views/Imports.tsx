@@ -13,6 +13,7 @@ import { GscConnect } from "@/components/GscConnect";
 import { GscStorageCard } from "@/components/GscStorageCard";
 import { BacklinkImports } from "@/components/BacklinkImports";
 import { ApiConnections } from "@/components/ApiConnections";
+import { IntegrationTokens } from "@/components/IntegrationTokens";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
@@ -355,6 +356,7 @@ export function Imports() {
       {/* Backlinks: exports and API fetches for this client or its competitors, and the keys they use. */}
       {projectId && <BacklinkImports projectId={projectId} />}
       <ApiConnections />
+      <IntegrationTokens />
     </ScrollView>
   );
 }

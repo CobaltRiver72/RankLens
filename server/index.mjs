@@ -146,6 +146,14 @@ const { createApiKeys, createApiKeysApi } = await import("./apiKeys.mjs");
 const apiKeys = createApiKeys({ dir: path.join(STATE_DIR, "secrets") });
 await apiKeys.load();
 const apiKeysApi = createApiKeysApi({ keys: apiKeys, sendJson: json });
+// Integration tokens (integrationTokens.mjs): how LinkMap reaches /api/v1/* with no one signed in (docs/LINKMAP-API-CONTRACT.md).
+const { createIntegrationTokens, createIntegrationTokensApi } = await import("./integrationTokens.mjs");
+const { createV1Api } = await import("./v1Api.mjs");
+const integrationTokens = createIntegrationTokens({ dir: path.join(STATE_DIR, "secrets") });
+await integrationTokens.load();
+const integrationTokensApi = createIntegrationTokensApi({ tokens: integrationTokens, sendJson: json });
+const v1Api = createV1Api({ tokens: integrationTokens, sendJson: json });
+v1Api.add({ method: "GET", path: /^\/api\/v1\/me$/, scope: null, handler: ({ res, token }) => json(res, 200, { ok: true, schemaVersion: 1, token: { name: token.name, scopes: token.scopes } }) });
 
 const companion = createCompanionMount({ token: COMPANION_TOKEN, stateDir: STATE_DIR, sendJson: json });
 
@@ -392,6 +400,12 @@ const server = http.createServer(async (req, res) => {
       return res.end();
     }
 
+    // /api/v1/*: the direct API for other apps. Bearer token only, never a session cookie, so it sits BEFORE the
+    // session gate. Failed attempts are limited per address; a valid token has its own limit (120 a minute).
+    if (pathname.startsWith("/api/v1/")) {
+      return void (await v1Api.handle(req, res, url, { onAuthFail: () => overLimit(`${ip}:v1fail`, 30, 60 * 1000) }));
+    }
+
     // --- everything below requires a session -----------------------------
 
     const authed = isAuthed(req, SESSION_SECRET, SESSION_EPOCH);
@@ -517,6 +531,15 @@ const server = http.createServer(async (req, res) => {
         if (retryS) return rateLimited(res, retryS);
       }
       if (await apiKeysApi(req, res, url)) return;
+    }
+
+    // Integration tokens: list, make, revoke (making and revoking are browser-only).
+    if (pathname === "/api/settings/integration-tokens") {
+      if (req.method !== "GET") {
+        const retryS = overLimit(`${ip}:inttokens`, 20, 60 * 1000);
+        if (retryS) return rateLimited(res, retryS);
+      }
+      if (await integrationTokensApi(req, res, url)) return;
     }
 
     // SERP check history, competitors' positions and the rank schedule (marketApi.mjs).
