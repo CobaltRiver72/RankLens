@@ -330,3 +330,16 @@ The earlier stages, now fed by competitors:
   the LinkMap card (the switch with a confirm click, the queue with waiting / running / done / failed, cancel, retry, "check for changes
   now"). Test: `test/lm_queue_check.mjs` (the queue with a fake clock, the lease-expiry race, one-transaction complete, backoff, the
   planner, then a real server: scopes, the switch OFF, a full round trip).
+- **Step 4, results shown: BUILT 2026-10-06.** A result is stored exactly as LinkMap posted it (`lm_result`, written in the same transaction as the
+  completion) and every text RankLens DISPLAYS from it first passes the hard rules (`server/lmGuard.mjs`, built on
+  `src/lib/placement/guards.ts`: the agency's name and disavow, read the way a browser would: tags dropped, hidden characters, full-width
+  letters and percent-escapes folded); an offending text is replaced whole and counted (`withheld`). Shown in `src/components/LinkmapScore.tsx`:
+  the kit sheet's **LinkMap score** (value, verdict, ROI, factors, reasons, suggestions, "Score again"; the live stage once the link is live),
+  a **LinkMap** value / ROI column in the Link Plan, and **Page changes** for a keyword's target page in Rank Tracker (the keyword's sheet). Every
+  number says "estimate" while `estimate` is true; a result posted without Jev shows "Jev not run", "upper bound" and no verdict. Suggestions
+  are suggestions: nothing edits a kit, a page or the Link Plan. Tests: `test/lm_results_check.mjs`.
+- **Step 5, MCP: BUILT 2026-10-06.** `request_linkmap_score` (queues ONE job at the user's request; refused while the client's switch is off;
+  dryRun queues nothing; a newer request replaces the older queued one) and `linkmap_results` (one record's newest result with what's waiting and a
+  newer failure, or every record of a kind with the queue's counts). Both go through the app's `/api/linkmap/*` routes, so they read the same tables and
+  the same guard as the app. `docs/MCP-TOOLS.md` regenerated. Test: `test/lm_mcp_check.mjs`.
+- **Nothing is switched on for any real client.** The user switches SFSC on (Link Plan → LinkMap) after the end-to-end test with LinkMap.

@@ -22,6 +22,7 @@ import crypto from "node:crypto";
 import { KINDS, subjectKeyOf } from "./lmQueue.mjs";
 import { manualJob, plannedJobs } from "./lmEnqueue.mjs";
 import { readJsonBody } from "./v1Api.mjs";
+import { guardResult } from "./lmGuard.mjs";
 
 const MAX_NEW_PER_SCAN = 50;
 const bad = (status, code, message) => Object.assign(new Error(message), { status, code });
@@ -137,7 +138,7 @@ export function createLmApi({ queue, vault, sendJson, now = Date.now }) {
         const pr = await need();
         const kind = url.searchParams.get("kind");
         if (!KINDS.includes(kind)) throw bad(400, "bad-request", `kind must be among ${KINDS.join(", ")}`);
-        return sendJson(res, 200, { ok: true, on: switchedOn(pr), results: queue.latestResults(pr.id, kind), pending: queue.pendingSubjects(pr.id) }), true;
+        return sendJson(res, 200, { ok: true, on: switchedOn(pr), results: queue.latestResults(pr.id, kind).map(guardResult), pending: queue.pendingSubjects(pr.id) }), true;
       }
       if (req.method === "GET" && p === "/api/linkmap/result") {
         const pr = await need();
@@ -147,7 +148,7 @@ export function createLmApi({ queue, vault, sendJson, now = Date.now }) {
         if (!subject) throw bad(400, "bad-request", "subject is required (e.g. a Link Plan item id, with &stage=, or a page address)");
         const stage = url.searchParams.get("stage");
         const subj = kind === "score_page" ? { pageUrl: subject, keyword: url.searchParams.get("keyword") ?? undefined } : { itemId: subject, stage: stage ?? "draft" };
-        return sendJson(res, 200, { ok: true, on: switchedOn(pr), ...queue.latestResult(pr.id, kind, subjectKeyOf(kind, pr.id, subj)) }), true;
+        return sendJson(res, 200, { ok: true, on: switchedOn(pr), ...(({ result, ...rest }) => ({ result: guardResult(result), ...rest }))(queue.latestResult(pr.id, kind, subjectKeyOf(kind, pr.id, subj))) }), true;
       }
       if (req.method === "POST" && p === "/api/linkmap/jobs") {
         const pr = await need();

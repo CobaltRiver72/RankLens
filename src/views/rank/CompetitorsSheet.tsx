@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ResultLink } from "@/components/ResultLink";
 import { WhatItTakesPanel } from "@/views/rank/WhatItTakes";
+import { PageChangesCard } from "@/components/LinkmapScore";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -170,6 +171,12 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check }
           <Section title="What it takes">
             <WhatItTakesPanel project={project} keyword={keyword} check={check} />
           </Section>
+
+          {keyword.pageUrl && (
+            <Section title="Page changes">
+              <PageChangesCard projectId={project.id} pageUrl={keyword.pageUrl} keyword={keyword.query} />
+            </Section>
+          )}
 
           <Section title="This keyword's checks">
             <label className="flex flex-wrap items-center gap-2 text-sm">

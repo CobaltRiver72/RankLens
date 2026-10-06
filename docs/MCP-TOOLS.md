@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 109 tools: 90 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 111 tools: 92 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -994,6 +994,34 @@ Write the user's review of one change (an id from serp_changes) or a whole day (
 | `reviewed` | boolean |  |  |
 | `action` | string |  |  |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `request_linkmap_score`
+
+Queue ONE job for LinkMap (it runs on the user's Mac, pulls the job from RankLens and posts the result back): `score_placement` for a Link Plan item (stage 'draft' = the planned link as its kit is written, 'live' = the published link), `score_page` for a page (the changes it needs against the top competitor pages; pass the keyword), or `compare_options` for 2–3 vendor / article options for one planned link. Only for a client whose 'Send to LinkMap' switch is ON (the user's switch, in the app; refused otherwise). Queuing spends nothing: whatever LinkMap pays for it prices and caps itself. Jobs wait while the Mac is off. Read the answer later with linkmap_results. dryRun says whether it would queue.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `kind` | `score_placement` \| `score_page` \| `compare_options` | yes |  |
+| `itemId` | string |  | The Link Plan item id (score_placement, compare_options). |
+| `stage` | `draft` \| `live` |  | score_placement only; default draft. |
+| `pageUrl` | string |  | score_page: the page's address. |
+| `keyword` | string |  | score_page: the keyword the page should win. |
+| `options` | { label: string, vendorDomain?: string, articleType?: string, anchor?: string, priceUsd?: number, articleText?: string }[] |  | compare_options: the 2–3 options to compare. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `linkmap_results`
+
+Read-only. LinkMap's stored results for a client: with itemId (score_placement, plus stage) or pageUrl (score_page, plus keyword), that record's newest result, whether a job for it is waiting or running, and a newer failure; without them, the newest result of every record of `kind` (default score_placement) and what is queued. A result is the value (0–1), the factors, ROI, verdict, reasons and suggestions, always an ESTIMATE until 'Did it work?' has calibrated the weights; `upperBound` and `jev.run: false` mean some factors were not judged (Jev not run), so the number is an upper bound and there is no verdict. Suggestions are suggestions: nothing edits a kit, a page or the Link Plan; the user applies them. Text already passed RankLens's hard rules.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `kind` | `score_placement` \| `score_page` \| `compare_options` |  |  |
+| `itemId` | string |  |  |
+| `stage` | `draft` \| `live` |  |  |
+| `pageUrl` | string |  |  |
+| `keyword` | string |  |  |
 
 ### `what_it_takes`
 

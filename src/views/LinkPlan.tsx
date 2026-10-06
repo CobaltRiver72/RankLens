@@ -33,6 +33,7 @@ import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { LinkmapPanel } from "@/components/LinkmapPanel";
+import { ScoreCell, useItemScores } from "@/components/LinkmapScore";
 import { FillView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -148,6 +149,7 @@ export function LinkPlan() {
     [inMonth, showCancelled, by],
   );
 
+  const scores = useItemScores(projectId ?? "");
   const columns = React.useMemo<ColumnDef<LinkPlanItem, unknown>[]>(
     () => [
       {
@@ -265,6 +267,14 @@ export function LinkPlan() {
         meta: { label: "Last check" } satisfies ColumnMetaRL,
       },
       {
+        id: "linkmap",
+        header: "LinkMap",
+        size: 190,
+        accessorFn: (r) => scores.scores.get(r.id)?.value ?? -1,
+        cell: ({ row }) => <ScoreCell p={scores.scores.get(row.original.id)} scoring={scores.scoring.has(row.original.id)} />,
+        meta: { label: "LinkMap value / ROI (estimate)", align: "right" } satisfies ColumnMetaRL,
+      },
+      {
         id: "kit",
         header: "Kit",
         size: 90,
@@ -304,7 +314,7 @@ export function LinkPlan() {
         meta: { label: "Work item" } satisfies ColumnMetaRL,
       },
     ],
-    [openRecord, openLinksToPage],
+    [openRecord, openLinksToPage, scores],
   );
 
   if (!projectId) {
