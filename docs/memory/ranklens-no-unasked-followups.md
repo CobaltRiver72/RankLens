@@ -12,4 +12,4 @@ Don't pad reports with "still open" lists of things the user didn't ask for. On 
 
 **Why:** they decide what's next; nagging about unrequested items reads as pushing work on them.
 
-**How to apply:** report only on what was asked. Never raise the Disavow action or GSC access for other clients again unless the user does. Semrush: wait — don't test, set up or suggest it until the user brings it up. Related: [[ranklens-gsc-connect-rules]].
+**How to apply:** report only on what was asked. Never raise the Disavow action or GSC access for other clients again unless the user does. Semrush: wait — don't test, set up or suggest it until the user brings it up. 2026-10-06: also angry at repeated offers to pull SFSC's missing competitor links (~$1) and other pilot actions — don't offer data pulls, pilot steps or spending; the priority is finishing the build, and the user will ask when they want SEO actions run. Related: [[ranklens-gsc-connect-rules]].

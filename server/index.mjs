@@ -685,6 +685,15 @@ async function mountLinkmapQueue(store) {
   }
 }
 
+/** One optional part of the market's start-up: a failure is logged and skipped, never taking the rest down with it. */
+async function optionalStart(name, fn) {
+  try {
+    await fn();
+  } catch (e) {
+    console.error(`[ranklens] ${name} failed to start (the rest of the market runs without it):`, e);
+  }
+}
+
 async function startMarket() {
   try {
     const { openMarketStore } = await import("./marketStore.mjs");
@@ -693,11 +702,13 @@ async function startMarket() {
     if (!opened.ok) {
       console.warn(`[ranklens] market     store unavailable: ${opened.reason}`);
       marketApi = createMarketApi({ store: null, scheduler: null, sendJson: json });
-      await mountV1Read(null);
+      await optionalStart("LinkMap read API", () => mountV1Read(null));
       return;
     }
-    await mountV1Read(opened.store);
-    await mountLinkmapQueue(opened.store);
+    // The LinkMap API is optional: if it can't load (2026-10-06: a package missing on the host), the rank schedule and
+    // /api/market must still run.
+    await optionalStart("LinkMap read API", () => mountV1Read(opened.store));
+    await optionalStart("LinkMap job queue", () => mountLinkmapQueue(opened.store));
     let scheduler = null;
     if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_RANK_SCHEDULER ?? "").trim())) {
       console.log(`[ranklens] market     store on; rank schedule off (RANKLENS_RANK_SCHEDULER=${process.env.RANKLENS_RANK_SCHEDULER})`);
