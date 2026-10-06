@@ -348,3 +348,12 @@ The earlier stages, now fed by competitors:
   newer failure, or every record of a kind with the queue's counts). Both go through the app's `/api/linkmap/*` routes, so they read the same tables and
   the same guard as the app. `docs/MCP-TOOLS.md` regenerated. Test: `test/lm_mcp_check.mjs`.
 - **Nothing is switched on for any real client.** The user switches SFSC on (Link Plan → LinkMap) after the end-to-end test with LinkMap.
+- **Review fixes, 2026-10-06** (`docs/REVIEW-2026-10-06-linkmap-api.md`, 7 findings, each with a test; contract §7 "Review fixes (v1.2)" first):
+  (1) the read API's reuse of the MCP functions made loopback requests that used up the per-address vault limits (a worker's `/links` and
+  `what-it-takes` calls returned 500 and could lock the browser and MCP out): those requests now carry a per-boot secret and skip the per-address
+  buckets (a forged header does not), and a 429 from below is a 429 with `Retry-After`; (2) A→B→A edits: a dedupe hit now cancels the subject's other queued
+  jobs and re-queues a replaced one, and every job and result carries a content hash, so the Link Plan and kit sheet say "out of date" when the score is of
+  other content and show the older score again if the article is reverted; (3) result validation checks every field's type and the screens coerce defensively;
+  (4) the agency-name/disavow guard also covers object keys, job error text and `linkmapVersion`; (5) a job belongs to the token (its id), not its name;
+  (6) a malformed `%` escape is 400; (7) `score_page` subjects use the canonical page key. Tests: `test/lm_review_fixes_check.mjs`, `test/lm_ui_check.ts`,
+  and the updated `test/lm_queue_check.mjs`. The load test fails (62 of 132 calls not 200) with the internal header removed.

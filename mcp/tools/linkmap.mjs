@@ -23,6 +23,8 @@ const result = (r) =>
     scoredAt: iso(r.scoredAt),
     linkmapVersion: r.linkmapVersion,
     costUsd: r.costUsd,
+    // true: the article, anchor or competitors changed since it was scored, so the score is of other content.
+    stale: r.stale ?? null,
     // Estimates until "Did it work?" has calibrated them; text already passed RankLens's hard rules.
     payload: r.payload,
     ...(r.withheld?.length ? { withheld: r.withheld.length } : {}),
@@ -76,7 +78,7 @@ export function registerLinkmapTools(server) {
     {
       title: "What LinkMap said",
       description:
-        "Read-only. LinkMap's stored results for a client: with itemId (score_placement, plus stage) or pageUrl (score_page, plus keyword), that record's newest result, whether a job for it is waiting or running, and a newer failure; without them, the newest result of every record of `kind` (default score_placement) and what is queued. A result is the value (0–1), the factors, ROI, verdict, reasons and suggestions, always an ESTIMATE until 'Did it work?' has calibrated the weights; `upperBound` and `jev.run: false` mean some factors were not judged (Jev not run), so the number is an upper bound and there is no verdict. Suggestions are suggestions: nothing edits a kit, a page or the Link Plan; the user applies them. Text already passed RankLens's hard rules.",
+        "Read-only. LinkMap's stored results for a client: with itemId (score_placement, plus stage) or pageUrl (score_page, plus keyword), that record's newest result, whether a job for it is waiting or running, and a newer failure; without them, the newest result of every record of `kind` (default score_placement) and what is queued. A result is the value (0–1), the factors, ROI, verdict, reasons and suggestions, always an ESTIMATE until 'Did it work?' has calibrated the weights; `upperBound` and `jev.run: false` mean some factors were not judged (Jev not run), so the number is an upper bound and there is no verdict. `stale: true` means the record changed since it was scored (the score is of other content). Suggestions are suggestions: nothing edits a kit, a page or the Link Plan; the user applies them. Text already passed RankLens's hard rules.",
       inputSchema: {
         project: PROJECT,
         kind: z.enum(["score_placement", "score_page", "compare_options"]).optional(),

@@ -64,6 +64,9 @@ export interface LmResult<P = unknown> {
   scoredAt: number;
   linkmapVersion: string | null;
   costUsd: number | null;
+  /** A hash of what was scored, and whether that differs from the record's content now (null: unknown). */
+  contentHash?: string | null;
+  stale?: boolean | null;
   payload: P;
 }
 

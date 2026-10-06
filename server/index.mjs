@@ -211,7 +211,18 @@ const offsite = createOffsiteBackup({
 // window resets — which goes out as Retry-After, so a caller can wait exactly
 // that long instead of guessing.
 const buckets = new Map();
-function overLimit(key, max, windowMs) {
+// The server's own calls to itself (the read API reuses the MCP tools' functions through a loopback request) carry this per-boot
+// secret and are not counted in the per-address buckets, so a worker's reads cannot use up the limits a browser and the MCP share.
+const INTERNAL_SECRET = crypto.randomBytes(24).toString("hex");
+function isInternal(req) {
+  const h = String(req.headers["x-ranklens-internal"] ?? "");
+  const a = Buffer.from(h);
+  const b = Buffer.from(INTERNAL_SECRET);
+  const addr = req.socket?.remoteAddress ?? "";
+  return a.length === b.length && crypto.timingSafeEqual(a, b) && (addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1");
+}
+
+function overLimitRaw(key, max, windowMs) {
   const now = Date.now();
   const b = buckets.get(key);
   if (!b || now - b.start > windowMs) {
@@ -328,6 +339,8 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || "/", PUBLIC_BASE_URL || `http://localhost:${PORT}`);
     const pathname = url.pathname;
     const ip = clientIp(req);
+    const internal = isInternal(req);
+    const overLimit = (key, max, windowMs) => (internal ? 0 : overLimitRaw(key, max, windowMs));
 
     // --- unauthenticated surface (deliberately tiny) ---------------------
 
@@ -647,7 +660,7 @@ async function mountV1Read(store) {
   const { createV1Read } = await import("./v1Read.mjs");
   const { setTransport } = await import("../mcp/vaultSource.mjs");
   const M = await import("./placementMonitor.mjs");
-  setTransport((pathAndQuery, init = {}) => fetch(`http://127.0.0.1:${PORT}${pathAndQuery}`, { ...init, headers: { ...(init.headers ?? {}), cookie: issueCookie(SESSION_SECRET, SESSION_EPOCH).split(";")[0] } }));
+  setTransport((pathAndQuery, init = {}) => fetch(`http://127.0.0.1:${PORT}${pathAndQuery}`, { ...init, headers: { ...(init.headers ?? {}), cookie: issueCookie(SESSION_SECRET, SESSION_EPOCH).split(";")[0], "x-ranklens-internal": INTERNAL_SECRET } }));
   const read = createV1Read({ vault: M.createInProcessVault(vault.handle, "linkmap-api"), store, sendJson: json });
   v1Api.add(...read.routes);
 }

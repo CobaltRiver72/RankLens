@@ -17,6 +17,7 @@
 
 import crypto from "node:crypto";
 import { canonicalUrlKey } from "../src/lib/backlinks/urlKey.ts";
+import { subjectKeyOf } from "./lmQueue.mjs";
 
 const sha = (s) => crypto.createHash("sha256").update(String(s ?? "")).digest("hex");
 const short = (s) => sha(s).slice(0, 16);
@@ -30,6 +31,37 @@ export function draftSha(item, kit) {
 export function liveSha(version) {
   const c = version.linkContext;
   return short(`${version.copyText ?? ""}|${c?.href ?? ""}|${c?.anchor ?? ""}|${c?.rel ?? ""}`);
+}
+
+/** The hash of what a page score is about: the keyword's chosen competitors (the page's own text is read by LinkMap). */
+export function pageHash(keyword) {
+  return short((keyword.competitors ?? []).map((c) => c.domain).sort().join(","));
+}
+
+/**
+ * The CURRENT content hash of every subject a client has (subject key → hash): what a stored result must match to be current.
+ * Draft: the article, anchor and target page. Live: the newest live version. Page: the chosen competitors.
+ */
+export function currentHashes({ project, tables }) {
+  const mine = (rows) => (rows || []).filter((r) => r && r.projectId === project.id);
+  const out = new Map();
+  const kits = new Map(mine(tables.placementKit).map((k) => [k.linkPlanItemId, k]));
+  const liveBy = new Map();
+  for (const v of mine(tables.placementVersion)) {
+    if (v.kind !== "live") continue;
+    const cur = liveBy.get(v.linkPlanItemId);
+    if (!cur || v.capturedAt > cur.capturedAt) liveBy.set(v.linkPlanItemId, v);
+  }
+  for (const item of mine(tables.linkPlanItem)) {
+    const kit = kits.get(item.id);
+    if (kit) out.set(subjectKeyOf("score_placement", project.id, { itemId: item.id, stage: "draft" }), draftSha(item, kit));
+    const live = liveBy.get(item.id);
+    if (live) out.set(subjectKeyOf("score_placement", project.id, { itemId: item.id, stage: "live" }), liveSha(live));
+  }
+  for (const k of mine(tables.trackedKeyword)) {
+    if (k.pageUrl) out.set(subjectKeyOf("score_page", project.id, { pageUrl: k.pageUrl, keyword: k.query }), pageHash(k));
+  }
+  return out;
 }
 
 /**
@@ -54,11 +86,11 @@ export function plannedJobs({ project, tables, since = 0 }) {
     const isLive = item.status === "live" || item.status === "verified";
     // Before the link is live: the planned link, scored on the article as it stands.
     if (!isLive && kit && Math.max(kit.updatedAt ?? 0, item.updatedAt ?? 0) >= since) {
-      out.push({ kind: "score_placement", subject: { itemId: item.id, stage: "draft" }, dedupeKey: `placement|${item.id}|draft|${draftSha(item, kit)}`, priority: 5, trigger: "kit-saved" });
+      out.push({ kind: "score_placement", subject: { itemId: item.id, stage: "draft" }, dedupeKey: `placement|${item.id}|draft|${draftSha(item, kit)}`, contentHash: draftSha(item, kit), priority: 5, trigger: "kit-saved" });
     }
     // Once it is live (verified) or its live version changed: scored from what is published.
     if (isLive && live && Math.max(live.capturedAt ?? 0, item.verifiedAt ?? 0) >= since) {
-      out.push({ kind: "score_placement", subject: { itemId: item.id, stage: "live" }, dedupeKey: `placement|${item.id}|live|${live.id}|${liveSha(live)}`, priority: 4, trigger: "live-version" });
+      out.push({ kind: "score_placement", subject: { itemId: item.id, stage: "live" }, dedupeKey: `placement|${item.id}|live|${live.id}|${liveSha(live)}`, contentHash: liveSha(live), priority: 4, trigger: "live-version" });
     }
   }
   // A keyword's target page, set or changed (or its competitors changed): what the page needs.
@@ -68,7 +100,7 @@ export function plannedJobs({ project, tables, since = 0 }) {
     const key = canonicalUrlKey(k.pageUrl);
     if (!key) continue;
     const comps = (k.competitors ?? []).map((c) => c.domain).sort().join(",");
-    out.push({ kind: "score_page", subject: { pageUrl: k.pageUrl, keyword: k.query }, dedupeKey: `page|${key}|${String(k.query).toLowerCase()}|${short(comps)}`, priority: 6, trigger: "target-page" });
+    out.push({ kind: "score_page", subject: { pageUrl: k.pageUrl, keyword: k.query }, dedupeKey: `page|${key}|${String(k.query).toLowerCase()}|${short(comps)}`, contentHash: pageHash(k), priority: 6, trigger: "target-page" });
   }
   return out;
 }
@@ -79,12 +111,15 @@ export function manualJob({ project, tables, kind, subject, nonce }) {
   if (kind === "score_placement") {
     const item = mine(tables.linkPlanItem).find((i) => i.id === subject?.itemId);
     if (!item) throw Object.assign(new Error("No such Link Plan item for this client."), { status: 404, code: "not-found" });
-    return { kind, subject: { itemId: item.id, stage: subject.stage === "live" ? "live" : "draft" }, dedupeKey: `manual|${item.id}|${subject.stage === "live" ? "live" : "draft"}|${nonce}`, priority: 2, trigger: "manual" };
+    const stage = subject.stage === "live" ? "live" : "draft";
+    const hash = currentHashes({ project, tables }).get(subjectKeyOf("score_placement", project.id, { itemId: item.id, stage })) ?? null;
+    return { kind, subject: { itemId: item.id, stage }, dedupeKey: `manual|${item.id}|${stage}|${nonce}`, contentHash: hash, priority: 2, trigger: "manual" };
   }
   if (kind === "score_page") {
     const url = String(subject?.pageUrl ?? "");
     if (!canonicalUrlKey(url)) throw Object.assign(new Error("pageUrl must be a page address."), { status: 400, code: "bad-request" });
-    return { kind, subject: { pageUrl: url, ...(subject.keyword ? { keyword: String(subject.keyword) } : {}) }, dedupeKey: `manual|page|${canonicalUrlKey(url)}|${nonce}`, priority: 2, trigger: "manual" };
+    const kw = subject.keyword ? mine(tables.trackedKeyword).find((k) => String(k.query).toLowerCase() === String(subject.keyword).trim().toLowerCase()) : null;
+    return { kind, subject: { pageUrl: url, ...(subject.keyword ? { keyword: String(subject.keyword) } : {}) }, dedupeKey: `manual|page|${canonicalUrlKey(url)}|${nonce}`, contentHash: kw ? pageHash(kw) : null, priority: 2, trigger: "manual" };
   }
   if (kind === "compare_options") {
     const item = mine(tables.linkPlanItem).find((i) => i.id === subject?.itemId);

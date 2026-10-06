@@ -291,6 +291,26 @@ The sections above left these open. Both sides build to them. Change them here.
 - `score_page` results show under Rank Tracker → the keyword → "Page changes": the `consensusType`, each change (`type`, `what`, `why`,
   `evidence` URLs), and the entity gaps with `onPage: false`.
 
+**Review fixes (v1.2, 2026-10-06; REVIEW-2026-10-06-linkmap-api.md)**
+- **Content hash, so a stale score can be told.** Each job carries `contentHash`: a short hash of what the score is about (draft: the
+  article, the anchor and the target page; live: the live version's text, link and rel; page: the chosen competitors). `claim` returns it on
+  each job; `complete` may echo it back as `contentHash` (send the job's value; if you omit it RankLens uses the job's). Every stored result
+  carries it, and RankLens compares it with the record's CURRENT hash: a result whose hash differs is shown "out of date", and when an earlier
+  result matches the current content again (an edit reverted) that one is shown. Responses of `/api/linkmap/result(s)` add `stale: true|false|null`
+  (null: no hash on either side) and `currentContentHash`.
+- **Edits and the queue.** A job for content the queue already holds (the dedupe key) is no longer a no-op: it still cancels the subject's OTHER
+  queued jobs (so the latest content wins), and a cancelled job for the same content is queued again.
+- **Result validation is stricter** (400, the job stays leased, post again): numbers must be numbers or null (`value`, `roi.valuePer100Usd`,
+  `roi.priceUsd`, `factors.*.score`, `entityGaps[].inCompetitors`), `factors` an object of objects, `suggestions[]` `{what: string, why?: string}`,
+  `changes[]` `{what: string, why?: string, type?: string, evidence?: string[]}`, `reasons` a list of strings, `jev.run` / `estimate` /
+  `upperBound` booleans.
+- **Guard.** Besides every string value, RankLens guards object KEYS (factor names), job `error` text and `linkmapVersion` before any display. Use
+  the factor names exactly as in §5.
+- **Worker identity.** A job is owned by the TOKEN (its id), not its name: two tokens with the same name cannot act on each other's jobs even
+  without `lease`. Send `lease` anyway.
+- A malformed percent-escape in a URL path is 400 `bad-request`. A rate-limit refusal below (429) is passed on as 429 with `Retry-After`, not a 500.
+- `score_page` subjects are matched by the page's canonical key (www, trailing slash, case, fragment folded): variants replace each other.
+
 **Jev gate (until Jev's SFSC re-test has passed)**
 - LinkMap posts a normal `score_placement` payload with `"jev": {"run": false}`. Each Jev factor is
   `{"verdict": null, "score": null, "by": "jev", "notRun": true}`; the top-level `verdict` is `null`; `value` and `roi` carry

@@ -20,9 +20,9 @@
 
 import crypto from "node:crypto";
 import { KINDS, subjectKeyOf } from "./lmQueue.mjs";
-import { manualJob, plannedJobs } from "./lmEnqueue.mjs";
+import { currentHashes, manualJob, plannedJobs } from "./lmEnqueue.mjs";
 import { readJsonBody } from "./v1Api.mjs";
-import { guardResult } from "./lmGuard.mjs";
+import { guardJob, guardResult } from "./lmGuard.mjs";
 
 const MAX_NEW_PER_SCAN = 50;
 const bad = (status, code, message) => Object.assign(new Error(message), { status, code });
@@ -73,7 +73,8 @@ export function createLmApi({ queue, vault, sendJson, now = Date.now }) {
   }
 
   // --- for LinkMap ---------------------------------------------------------------------------------------
-  const auth = (token, body) => ({ worker: token.name, lease: typeof body?.lease === "string" ? body.lease : undefined });
+  // A job belongs to the TOKEN (its id), not its name: two tokens with one name cannot act on each other's jobs.
+  const auth = (token, body) => ({ worker: token.id, lease: typeof body?.lease === "string" ? body.lease : undefined });
   const v1Routes = [
     {
       method: "POST",
@@ -87,7 +88,7 @@ export function createLmApi({ queue, vault, sendJson, now = Date.now }) {
         const on = (await projects()).filter(switchedOn).map((p) => p.id);
         const clients = Array.isArray(b.clients) && b.clients.length ? b.clients.map(String).filter((c) => on.includes(c)) : on;
         if (!clients.length) return sendJson(res, 200, { ok: true, jobs: [] });
-        const jobs = queue.claim({ kinds, clients, max: b.max, worker: token.name });
+        const jobs = queue.claim({ kinds, clients, max: b.max, worker: token.id, workerName: token.name });
         sendJson(res, 200, { ok: true, jobs });
       },
     },
@@ -104,7 +105,7 @@ export function createLmApi({ queue, vault, sendJson, now = Date.now }) {
       handler: async ({ req, res, token, params }) => {
         if (!token.scopes.includes("results")) return sendJson(res, 403, { ok: false, code: "missing-scope", scope: "results" });
         const b = await readJsonBody(req);
-        const out = queue.complete(params[0], auth(token, b), { result: b.result, costUsd: b.costUsd, linkmapVersion: b.linkmapVersion, subjectKey: b.subjectKey });
+        const out = queue.complete(params[0], auth(token, b), { result: b.result, costUsd: b.costUsd, linkmapVersion: b.linkmapVersion, contentHash: b.contentHash });
         sendJson(res, 200, { ok: true, ...out });
       },
     },
@@ -132,13 +133,14 @@ export function createLmApi({ queue, vault, sendJson, now = Date.now }) {
       };
       if (req.method === "GET" && p === "/api/linkmap/queue") {
         const pr = await need();
-        return sendJson(res, 200, { ok: true, on: switchedOn(pr), since: pr.linkmapSync?.since ?? null, ...queue.list({ client: pr.id, status: url.searchParams.get("status") }) }), true;
+        return sendJson(res, 200, { ok: true, on: switchedOn(pr), since: pr.linkmapSync?.since ?? null, ...(({ jobs, counts }) => ({ counts, jobs: jobs.map(guardJob) }))(queue.list({ client: pr.id, status: url.searchParams.get("status") })) }), true;
       }
       if (req.method === "GET" && p === "/api/linkmap/results") {
         const pr = await need();
         const kind = url.searchParams.get("kind");
         if (!KINDS.includes(kind)) throw bad(400, "bad-request", `kind must be among ${KINDS.join(", ")}`);
-        return sendJson(res, 200, { ok: true, on: switchedOn(pr), results: queue.latestResults(pr.id, kind).map(guardResult), pending: queue.pendingSubjects(pr.id) }), true;
+        const hashes = currentHashes({ project: pr, tables: (await vault.read(SCAN_TABLES)).tables });
+        return sendJson(res, 200, { ok: true, on: switchedOn(pr), results: queue.latestResults(pr.id, kind, hashes).map(guardResult), pending: queue.pendingSubjects(pr.id) }), true;
       }
       if (req.method === "GET" && p === "/api/linkmap/result") {
         const pr = await need();
@@ -148,7 +150,10 @@ export function createLmApi({ queue, vault, sendJson, now = Date.now }) {
         if (!subject) throw bad(400, "bad-request", "subject is required (e.g. a Link Plan item id, with &stage=, or a page address)");
         const stage = url.searchParams.get("stage");
         const subj = kind === "score_page" ? { pageUrl: subject, keyword: url.searchParams.get("keyword") ?? undefined } : { itemId: subject, stage: stage ?? "draft" };
-        return sendJson(res, 200, { ok: true, on: switchedOn(pr), ...(({ result, ...rest }) => ({ result: guardResult(result), ...rest }))(queue.latestResult(pr.id, kind, subjectKeyOf(kind, pr.id, subj))) }), true;
+        const skey = subjectKeyOf(kind, pr.id, subj);
+        const want = currentHashes({ project: pr, tables: (await vault.read(SCAN_TABLES)).tables }).get(skey) ?? null;
+        const one = queue.latestResult(pr.id, kind, skey, want);
+        return sendJson(res, 200, { ok: true, on: switchedOn(pr), result: guardResult(one.result), pending: guardJob(one.pending), failed: guardJob(one.failed) }), true;
       }
       if (req.method === "POST" && p === "/api/linkmap/jobs") {
         const pr = await need();
@@ -156,12 +161,13 @@ export function createLmApi({ queue, vault, sendJson, now = Date.now }) {
         const b = await readJsonBody(req, 200_000);
         const snap = await vault.read(SCAN_TABLES);
         const job = manualJob({ project: pr, tables: snap.tables, kind: b.kind, subject: b.subject, nonce: crypto.randomBytes(4).toString("hex") });
-        return sendJson(res, 200, { ok: true, ...queue.enqueue({ client: pr.id, ...job }) }), true;
+        const made = queue.enqueue({ client: pr.id, ...job });
+        return sendJson(res, 200, { ok: true, ...made, job: guardJob(made.job) }), true;
       }
       const m = /^\/api\/linkmap\/jobs\/([^/]+)\/(cancel|retry)$/.exec(p);
       if (req.method === "POST" && m) {
         const pr = await need();
-        return sendJson(res, 200, { ok: true, job: m[2] === "cancel" ? queue.cancel(m[1], pr.id) : queue.retry(m[1], pr.id) }), true;
+        return sendJson(res, 200, { ok: true, job: guardJob(m[2] === "cancel" ? queue.cancel(m[1], pr.id) : queue.retry(m[1], pr.id)) }), true;
       }
       if (req.method === "POST" && p === "/api/linkmap/scan") {
         const pr = client ? await projectOf(client) : null;

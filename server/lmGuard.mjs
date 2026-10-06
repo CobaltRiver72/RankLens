@@ -50,15 +50,38 @@ export function guardPayload(payload) {
       return v;
     }
     if (Array.isArray(v)) return v.map((x, i) => walk(x, `${path}[${i}]`));
-    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, path ? `${path}.${k}` : k)]));
+    if (v && typeof v === "object") {
+      // Object KEYS are displayed too (factor names): a key that breaks a rule is renamed, and its value still guarded.
+      const out = {};
+      let n = 0;
+      for (const [k, x] of Object.entries(v)) {
+        const code = ruleBroken(k);
+        if (code) withheld.push({ path: `${path}{key}`, code });
+        let name = code ? `withheld-${++n}` : k;
+        while (name in out) name += "_";
+        out[name] = walk(x, path ? `${path}.${name}` : name);
+      }
+      return out;
+    }
     return v;
   };
   return { payload: walk(payload, ""), withheld };
 }
 
-/** A stored result with its payload guarded; `withheld` is added only when something was. */
+/** A text the user may see: the text, or the notice when it breaks a rule. */
+export const shown = (text) => (text != null && ruleBroken(text) ? WITHHELD : text);
+
+/** A stored result with its payload (keys and values), its version text guarded; `withheld` is added only when something was. */
 export function guardResult(r) {
   if (!r) return r;
   const g = guardPayload(r.payload);
-  return { ...r, payload: g.payload, ...(g.withheld.length ? { withheld: g.withheld } : {}) };
+  const versionBroken = r.linkmapVersion != null && ruleBroken(r.linkmapVersion);
+  if (versionBroken) g.withheld.push({ path: "linkmapVersion", code: versionBroken });
+  return { ...r, payload: g.payload, linkmapVersion: versionBroken ? WITHHELD : r.linkmapVersion, ...(g.withheld.length ? { withheld: g.withheld } : {}) };
+}
+
+/** A job with the text LinkMap supplied (its error, its worker's name) guarded. */
+export function guardJob(j) {
+  if (!j) return j;
+  return { ...j, error: shown(j.error), worker: shown(j.worker) };
 }
