@@ -14,7 +14,9 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db";
 import type { Project, TrackedKeyword } from "@/lib/db";
 import { competitorDomains, competitorLinks, competitorSummaries, pullEstimate, pullNow, pullSources, type CompetitorDomain, type PullSource } from "@/lib/market/backlinks";
-import type { MarketCheck } from "@/lib/market/client";
+import { latestMapsChecks, type MarketCheck } from "@/lib/market/client";
+import { mapsPositionOf } from "@/lib/market/competitorsView";
+import { rosterKey } from "@/lib/rank/types";
 import { competitorClassifier } from "@/lib/market/competitorAnchors";
 import { useCompetitorSpam } from "@/lib/market/useCompetitorSpam";
 import { whatItTakes, type Mix, type WhatItTakes as Result, type WitSite } from "@/lib/market/whatItTakes";
@@ -136,7 +138,7 @@ function PullMissing({ projectId, domains, onPulled }: { projectId: string; doma
   );
 }
 
-function SiteRow({ s, you, target }: { s: WitSite | { domain: string; pageDomains: number; strongPageDomains: number; siteDomains: number; dofollowShare: number | null; perMonth: number; pageMix: Mix | null; position?: number | null; page?: string | null; hasLinkData?: boolean }; you?: boolean; target?: boolean }) {
+function SiteRow({ s, you, target, mapsChecked }: { s: WitSite | { domain: string; pageDomains: number; strongPageDomains: number; siteDomains: number; dofollowShare: number | null; perMonth: number; pageMix: Mix | null; position?: number | null; mapsPosition?: number | null; page?: string | null; hasLinkData?: boolean }; you?: boolean; target?: boolean; mapsChecked?: boolean }) {
   const has = !("hasLinkData" in s) || s.hasLinkData !== false;
   return (
     <tr className={cn("border-t align-top", you && "bg-emerald-50/50 dark:bg-emerald-950/20", target && "bg-muted/50 font-medium")}>
@@ -144,7 +146,8 @@ function SiteRow({ s, you, target }: { s: WitSite | { domain: string; pageDomain
         <div className="[overflow-wrap:anywhere]">{target ? "Target (the competitors above you)" : you ? `You (${s.domain})` : s.domain}</div>
         {!target && (
           <div className="text-[10px] text-muted-foreground">
-            {"position" in s && s.position != null ? `#${s.position}` : "not in the results"}
+            {"position" in s && s.position != null ? `${mapsChecked ? "organic " : ""}#${s.position}` : mapsChecked ? "not in the organic results" : "not in the results"}
+            {mapsChecked ? ` · ${"mapsPosition" in s && s.mapsPosition != null ? `map pack #${s.mapsPosition}` : "not in the map pack"}` : ""}
             {"hasLinkData" in s && s.hasLinkData === false ? " · no link data" : ""}
           </div>
         )}
@@ -231,6 +234,8 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
   const [error, setError] = React.useState<string | null>(null);
   const [added, setAdded] = React.useState<number | null>(null);
   const [pending, setPending] = React.useState(false);
+  // The keyword's latest map pack check, when the map pack is tracked: map positions count too.
+  const [mapsCheck, setMapsCheck] = React.useState<MarketCheck | null>(null);
   // A target page chosen here, before the keyword row comes back from the database.
   const [chosenPage, setChosenPage] = React.useState<string | null>(null);
   const targetPage = keyword.pageUrl ?? chosenPage;
@@ -247,6 +252,8 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
     setBusy(true);
     setError(null);
     try {
+      const maps = await latestMapsChecks(project.id, 20).catch(() => [] as MarketCheck[]);
+      setMapsCheck(maps.filter((c) => c.keyword === rosterKey(keyword.query)).sort((a, b) => b.checkedAt - a.checkedAt)[0] ?? null);
       setDomains(await competitorDomains(project.id));
       setPending(true);
     } catch (e) {
@@ -271,6 +278,7 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
           competitors.push({
             domain: d,
             position: positionOf(check.items, d),
+            mapsPosition: mapsCheck ? mapsPositionOf(mapsCheck.items, d) : null,
             page: rankingUrl(check, d),
             hasLinkData: withData.has(d),
             classify: competitorClassifier(d, ourClassify),
@@ -284,7 +292,8 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
           whatItTakes({
             keyword: keyword.query,
             today: new Date().toISOString().slice(0, 10),
-            client: { domain: own, position: own ? positionOf(check.items, own) : null, page: targetPage ?? (own ? rankingUrl(check, own) : null), hasLinkData: true, classify: ourClassify, links: clientLinks },
+            mapsChecked: !!mapsCheck,
+            client: { domain: own, position: own ? positionOf(check.items, own) : null, mapsPosition: mapsCheck && own ? mapsPositionOf(mapsCheck.items, own, [project.name]) : null, page: targetPage ?? (own ? rankingUrl(check, own) : null), hasLinkData: true, classify: ourClassify, links: clientLinks },
             competitors,
           }),
         );
@@ -294,7 +303,7 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
         setBusy(false);
       }
     })();
-  }, [pending, domains, ourLinks, ready, check, spamOf, keyword, project, ourClassify, targetPage]);
+  }, [pending, domains, ourLinks, ready, check, mapsCheck, spamOf, keyword, project, ourClassify, targetPage]);
 
   async function addToPlan() {
     if (!result) return;
@@ -327,7 +336,10 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
     );
 
   const r = result;
-  const missing = r.competitors.filter((c) => !c.hasLinkData && c.position != null && (r.client.position == null || c.position < r.client.position)).map((c) => c.domain);
+  const mapsChecked = !!r.mapPack;
+  const missing = r.competitors
+    .filter((c) => !c.hasLinkData && ((c.position != null && (r.client.position == null || c.position < r.client.position)) || (mapsChecked && c.mapsPosition != null && (r.client.mapsPosition == null || c.mapsPosition < r.client.mapsPosition))))
+    .map((c) => c.domain);
   return (
     <div className="space-y-3 text-xs">
       <div className="overflow-x-auto rounded-md border">
@@ -344,9 +356,9 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
             </tr>
           </thead>
           <tbody>
-            <SiteRow s={r.client} you />
+            <SiteRow s={r.client} you mapsChecked={mapsChecked} />
             {r.competitors.map((c) => (
-              <SiteRow key={c.domain} s={c} />
+              <SiteRow key={c.domain} s={c} mapsChecked={mapsChecked} />
             ))}
             {r.target && <SiteRow target s={{ domain: "", ...r.target, pageMix: r.target.mix }} />}
           </tbody>

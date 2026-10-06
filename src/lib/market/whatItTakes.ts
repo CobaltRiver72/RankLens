@@ -42,6 +42,8 @@ export interface WitSiteInput {
   domain: string;
   /** Organic position in the latest check (null: not in the results read). */
   position: number | null;
+  /** Position in the map pack in the latest map check (null: not listed, or no map check). */
+  mapsPosition?: number | null;
   /** The page that ranks (from the check), or for the client its target page. */
   page?: string | null;
   links: readonly WitLink[];
@@ -55,6 +57,7 @@ export type Mix = Record<"branded" | "naked" | "exact" | "partial" | "generic" |
 export interface WitSite {
   domain: string;
   position: number | null;
+  mapsPosition: number | null;
   page: string | null;
   hasLinkData: boolean;
   /** Referring domains linking to the ranking / target page. */
@@ -81,6 +84,8 @@ export interface WhatItTakes {
   keyword: string;
   client: WitSite;
   competitors: WitSite[];
+  /** The map pack, when a map check exists for the keyword: where the client is and who is above it. */
+  mapPack: { clientPosition: number | null; above: { domain: string; position: number; inOrganic: number | null }[] } | null;
   /** The competitors the targets come from. */
   basis: string[];
   target: { pageDomains: number; siteDomains: number; strongPageDomains: number; dofollowShare: number | null; perMonth: number; mix: Mix | null } | null;
@@ -142,6 +147,7 @@ export function measureSite(s: WitSiteInput, today: string): WitSite {
   return {
     domain: s.domain,
     position: s.position,
+    mapsPosition: s.mapsPosition ?? null,
     page: s.page ?? null,
     hasLinkData: s.hasLinkData,
     pageDomains,
@@ -153,20 +159,49 @@ export function measureSite(s: WitSiteInput, today: string): WitSite {
   };
 }
 
-export function whatItTakes(input: { keyword: string; today: string; client: WitSiteInput; competitors: readonly WitSiteInput[]; maxPlanItems?: number }): WhatItTakes {
+/** "organic #4 · map pack #1" for a site, from what the checks show. */
+const whereRanks = (c: { position: number | null; mapsPosition: number | null }, mapsChecked: boolean) =>
+  [c.position != null ? `organic #${c.position}` : "not in the organic results", ...(mapsChecked ? [c.mapsPosition != null ? `map pack #${c.mapsPosition}` : "not in the map pack"] : [])].join(" · ");
+
+export function whatItTakes(input: { keyword: string; today: string; client: WitSiteInput; competitors: readonly WitSiteInput[]; maxPlanItems?: number; /** A map check exists for this keyword: its positions count too. */ mapsChecked?: boolean }): WhatItTakes {
   const notes: string[] = [];
   const client = measureSite(input.client, input.today);
   const competitors = input.competitors.map((c) => measureSite(c, input.today));
-  const above = competitors
-    .filter((c) => c.position != null && (client.position == null || c.position < client.position))
-    .sort((a, b) => (a.position as number) - (b.position as number));
+  const mapsChecked = !!input.mapsChecked;
+  // Above you in Google's organic results, or (local keywords) in the map pack: both belong in the comparison.
+  const organicAbove = (c: WitSite) => c.position != null && (client.position == null || c.position < client.position);
+  const mapsAbove = (c: WitSite) => mapsChecked && c.mapsPosition != null && (client.mapsPosition == null || c.mapsPosition < client.mapsPosition);
+  const bestRank = (c: WitSite) => Math.min(c.position ?? 999, c.mapsPosition ?? 999);
+  const above = competitors.filter((c) => organicAbove(c) || mapsAbove(c)).sort((a, b) => bestRank(a) - bestRank(b));
+  const mapPack = mapsChecked
+    ? {
+        clientPosition: client.mapsPosition,
+        above: competitors
+          .filter(mapsAbove)
+          .sort((a, b) => (a.mapsPosition as number) - (b.mapsPosition as number))
+          .map((c) => ({ domain: c.domain, position: c.mapsPosition as number, inOrganic: c.position })),
+      }
+    : null;
+  if (mapPack) {
+    notes.push(
+      mapPack.above.length
+        ? `Map pack: you are ${client.mapsPosition != null ? `#${client.mapsPosition}` : "not listed"}; above you: ${mapPack.above.map((c) => `${c.domain} (#${c.position})`).join(", ")}. The map pack follows the Business Profile (categories, reviews, distance) more than page links, so links alone won't move it.`
+        : client.mapsPosition != null
+          ? `Map pack: you are #${client.mapsPosition}; no chosen competitor is above you there.`
+          : "Map pack: you are not listed, and none of the chosen competitors is listed above you.",
+    );
+  }
   const noData = above.filter((c) => !c.hasLinkData);
   if (noData.length) {
-    const list = noData.map((c) => `${c.domain} (#${c.position})`).join(", ");
+    const list = noData.map((c) => `${c.domain} (${mapsChecked ? whereRanks(c, true) : `#${c.position}`})`).join(", ");
     notes.push(noData.length === 1 ? `${list} ranks above you but has no link data yet: pull or import its links to count it.` : `${list} rank above you but have no link data yet: pull or import their links to count them.`);
   }
-  const basis = above.filter((c) => c.hasLinkData).slice(0, 3);
-  const empty = { keyword: input.keyword, client, competitors, basis: basis.map((b) => b.domain), anchorPlan: {}, anchorIdeas: [], sitesFirst: [], plan: [], notes };
+  // Links are compared page against page: a competitor above you only in the map pack has no ranking page in Google's
+  // results to compare, so it adds to the picture (the table, the notes) but not to the page numbers.
+  const mapOnly = above.filter((c) => c.hasLinkData && !c.page);
+  const basis = above.filter((c) => c.hasLinkData && !!c.page).slice(0, 3);
+  if (mapOnly.length) notes.push(`${mapOnly.map((c) => c.domain).join(", ")} ${mapOnly.length === 1 ? "is" : "are"} above you in the map pack but ${mapOnly.length === 1 ? "has" : "have"} no page in Google's organic results, so ${mapOnly.length === 1 ? "its" : "their"} links aren't counted into the page numbers.`);
+  const empty = { keyword: input.keyword, client, competitors, mapPack, basis: basis.map((b) => b.domain), anchorPlan: {}, anchorIdeas: [], sitesFirst: [], plan: [], notes };
   if (!client.page) notes.push("This keyword has no target page: set one (Rank Tracker → Target page) so links are counted to the page that should win.");
   if (!basis.length) {
     if (!above.length) notes.push(client.position != null ? `Nothing to close: no chosen competitor ranks above you (#${client.position}).` : "No chosen competitor appears in the latest check.");
@@ -269,5 +304,5 @@ export function whatItTakes(input: { keyword: string; today: string; client: Wit
     });
   }
   if (needDomains > maxItems) notes.push(`The plan lists the first ${maxItems} of ${needDomains} links; the rest follow at the same pace.`);
-  return { keyword: input.keyword, client, competitors, basis: basis.map((b) => b.domain), target, need, anchorPlan, anchorIdeas, sitesFirst, plan, notes };
+  return { keyword: input.keyword, client, competitors, mapPack, basis: basis.map((b) => b.domain), target, need, anchorPlan, anchorIdeas, sitesFirst, plan, notes };
 }

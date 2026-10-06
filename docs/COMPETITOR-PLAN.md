@@ -246,6 +246,18 @@ Tab 2 "What changed" and tab 3 "Who moved when" of the Competitors page; MCP `se
 - Tests: `test/serp_changes_check.ts` (pure), `test/serp_changelog_check.mjs` (server), the MCP part of
   `test/competitors_mcp_check.mjs`. Checked in the browser at 800 px and 375 px on invented data.
 
+## What it takes counts the map pack (handoff item E) — BUILT 2026-10-06
+
+`whatItTakes` (and the panel, and MCP `what_it_takes`) now reads the keyword's latest map check when the client tracks the
+map pack: the client and each chosen competitor show **organic and map pack positions** (`mapsPositionOf` in
+`src/lib/market/competitorsView.ts`: matched by the listing's website, or by name when it has none). A competitor above the
+client in the map pack joins the comparison and the "no link data yet" list, shown as "organic #12 · map pack #2". One
+that is above only in the map pack and has no page in Google's organic results adds a note, not page numbers (links are
+compared page to page); a note also says where the client is in the map pack and who is above, and that the map pack
+follows the Business Profile (categories, reviews, distance) more than page links. With no map check nothing changes.
+MCP `competitor_positions` adds `mapPack` (map positions per check, and the top 10 now). Tests: the map pack cases in
+`test/what_it_takes_check.mjs`, the MCP part of `test/competitors_mcp_check.mjs`.
+
 ## Phase 4 — what the top pages have (with LinkMap)
 
 For each money keyword, LinkMap reads the top 3–4 competitor pages (only those pages, not whole sites)

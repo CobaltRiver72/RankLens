@@ -297,3 +297,7 @@ month. Stored in the market store as `maps` items. See docs/COMPETITOR-PLAN.md. 
 New sidebar page **Competitors**: organic / map pack / both, "What changed" (dated change log with review notes, page-type
 changes, probable Google updates) and "Who moved when". 4 new MCP tools (`market_competitors`, `serp_changes`,
 `competitor_timeline`, `review_serp_change`). See docs/COMPETITOR-PLAN.md. Tests `serp_changes_check.ts`, `serp_changelog_check.mjs`.
+
+### 2026-10-06 (later): item E built, What it takes counts the map pack
+Map pack positions beside organic ones for the client and each competitor; competitors above in the map pack join the
+comparison; `competitor_positions` carries map positions. See docs/COMPETITOR-PLAN.md.

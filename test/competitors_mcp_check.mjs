@@ -116,6 +116,8 @@ async function main() {
       check("m1", "ceramic coating naples", now - 3 * DAY, ["www.yelp.com", "rival.invalid", "client.invalid", "other.invalid"]),
       check("m2", "ceramic coating naples", now - 2 * DAY, ["rival.invalid", "www.yelp.com", "other.invalid", "client.invalid"]),
       check("m3", "ppf naples", now - 2 * DAY, ["client.invalid", "ppfshop.invalid"]),
+      // The map pack's businesses for one keyword (the market store keeps them as kind "maps"): the rival is #1, we are #2 (no website: found by name).
+      { id: "mm1", projectId: P.id, keyword: "ceramic coating naples", kind: "maps", locationScope: "local", locationName: "Naples,Florida,United States", device: "desktop", checkedAt: now - 2 * DAY + 1000, depth: 20, itemTypes: ["maps"], items: [{ type: "maps", rankGroup: 1, title: "Rival Detailing", domain: "rival.invalid", cid: "1" }, { type: "maps", rankGroup: 2, title: "Competitor Test Detailer", cid: "2" }, { type: "maps", rankGroup: 3, title: "Other Co", domain: "other.invalid", cid: "3" }] },
     ],
     workItem: [], annotation: [], issue: [], "~tombstones": [],
   });
@@ -124,7 +126,7 @@ async function main() {
   // A run copies the hand-made checks into the store; with no DataForSEO key it spends nothing and says so.
   const run = await market("POST", `run?client=${P.id}`);
   assert.equal(run.status, 200, JSON.stringify(run.body));
-  assert.equal(run.body.run.mirrored, 3);
+  assert.equal(run.body.run.mirrored, 4, "the three Google checks and the map pack check");
   assert.equal(run.body.run.due, 0, "the schedule is off: nothing is due");
   const latest = await market("GET", `latest?client=${P.id}`);
   assert.equal(latest.body.checks.length, 2);
@@ -161,6 +163,8 @@ async function main() {
     { "client.invalid": 4, "rival.invalid": 1, "other.invalid": 3 },
   ]);
   assert.deepEqual(pos.topNow.top.map((t) => t.domain), ["rival.invalid", "yelp.com", "other.invalid", "client.invalid"]);
+  assert.deepEqual(pos.mapPack.checks.map((c) => c.positions), [{ "client.invalid": 2, "rival.invalid": 1, "other.invalid": 3 }], "the map pack positions beside the organic ones");
+  assert.equal(pos.mapPack.topNow.top[0].name, "Rival Detailing");
   log("  ok: competitor_positions — ours and each competitor's, check by check, and the top 4 now");
 
   // The change log and the Competitors view: read from the stored checks, with the user's review kept beside the changes.
@@ -183,8 +187,10 @@ async function main() {
   assert.equal(tl.rows[0].name, "You");
   assert.deepEqual(tl.rows[0].positions, [3, 4], "our position by date");
   const mc = await call("market_competitors", { project: P.id });
-  assert.equal(mc.mapPackTracked, false, "no map checks stored: it says so and lists organic competitors");
-  assert.ok(mc.organicOnly.some((r) => r.domain === "rival.invalid"));
+  assert.equal(mc.mapPackTracked, true, "a map check is stored");
+  assert.deepEqual(mc.mainCompetitors.map((r) => r.domain).sort(), ["other.invalid", "rival.invalid"], "in the organic top 10 AND the map pack: the main competitors");
+  assert.deepEqual(mc.you.find((k) => k.keyword === "ceramic coating naples"), { keyword: "ceramic coating naples", organic: 4, maps: 2 }, "our own listing, found by name, in both lists");
+  assert.ok(mc.organicOnly.some((r) => r.domain === "yelp.com"), "organic only: the directory");
   log("  ok: serp_changes (baseline, our move), review_serp_change (dry run, review kept, unknown id refused), competitor_timeline, market_competitors");
 
   const off = await call("rank_schedule", { project: P.id });
@@ -314,6 +320,11 @@ async function main() {
   assert.ok(rv.pageDomains >= 1 && rv.pageDomains <= rv.siteDomains, "links to the ranking page, never more than to the site");
   assert.ok(!JSON.stringify(wit.sitesFirst).includes(".store") && !JSON.stringify(wit.sitesFirst).includes("net-"), "spam never in sites first");
   assert.ok(wit.need && typeof wit.need.pageDomains === "number");
+  assert.equal(wit.client.mapsPosition, 2, "our map pack position, found by our business name");
+  assert.deepEqual(wit.mapPack.above.map((c) => [c.domain, c.position]), [["rival.invalid", 1]], "the competitor above us in the map pack");
+  assert.equal(wit.competitors.find((c) => c.domain === "rival.invalid").mapsPosition, 1);
+  assert.ok(wit.notes.some((n) => /Map pack: you are #2; above you: rival\.invalid \(#1\)/.test(n)));
+  assert.ok(wit.mapCheck?.checkedAt);
   await call("what_it_takes", { project: P.id, keyword: "no location" }, { expectError: true });
   log("  ok: what_it_takes — the basis, ranking pages and counts from the latest check and the competitors' real links");
 }

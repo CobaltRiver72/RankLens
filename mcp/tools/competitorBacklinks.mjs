@@ -13,6 +13,7 @@ import { SPAM_REASON_LABEL, buildSpamContext, competitorSpamReason } from "../..
 import { whatItTakes } from "../../src/lib/market/whatItTakes.ts";
 import { competitorClassifier } from "../../src/lib/market/competitorAnchors.ts";
 import { positionOf } from "../../src/lib/rank/competitors.ts";
+import { mapsPositionOf } from "../../src/lib/market/competitorsView.ts";
 import { rosterKey } from "../../src/lib/rank/types.ts";
 import { projectDomain } from "../../src/lib/projectDomain.ts";
 
@@ -68,7 +69,7 @@ export function registerCompetitorBacklinkTools(server, h) {
     {
       title: "What it takes to outrank (one keyword)",
       description:
-        "Read-only. For one tracked keyword: the client's target page against the chosen competitors that rank ABOVE it in the latest Google check (real links only, spam left out): referring domains to the ranking page and the whole site, strong ones (DR 40+), dofollow, new linking sites a month, anchors by referring domain. Then how many more linking sites the page needs (the median of up to 3 competitors above, minus yours), at what pace (their pace, 2–8 a month), the anchor plan within the Link Plan's exact-match rule (≤20% of the page's referring domains from 5 of them; below that one a month), keyword anchors that worked for them, the sites to ask first (linking to their ranking pages, not to the client), and a month-by-month plan. Indicative: links are one input. To act: create_link_plan_item for the plan rows the user agrees (the app's 'Add to Link Plan' does it in one click).",
+        "Read-only. For one tracked keyword: the client's target page against the chosen competitors that rank ABOVE it in the latest Google check (real links only, spam left out): referring domains to the ranking page and the whole site, strong ones (DR 40+), dofollow, new linking sites a month, anchors by referring domain. Then how many more linking sites the page needs (the median of up to 3 competitors above, minus yours), at what pace (their pace, 2–8 a month), the anchor plan within the Link Plan's exact-match rule (≤20% of the page's referring domains from 5 of them; below that one a month), keyword anchors that worked for them, the sites to ask first (linking to their ranking pages, not to the client), and a month-by-month plan. When the client has map pack checks (set_maps_schedule), map positions count too: each site shows its organic AND map pack position, competitors above you in the map pack join the comparison (one with no organic ranking page adds a note, not page numbers), and the result says where you are in the map pack and who is above. Indicative: links are one input. To act: create_link_plan_item for the plan rows the user agrees (the app's 'Add to Link Plan' does it in one click).",
       inputSchema: { project: z.string(), keyword: z.string() },
     },
     async ({ project, keyword }) => {
@@ -82,6 +83,9 @@ export function registerCompetitorBacklinkTools(server, h) {
       const latest = (await latestRes.json().catch(() => null))?.checks ?? [];
       const check = latest.filter((c) => c.keyword === rosterKey(keyword)).sort((a, b) => b.checkedAt - a.checkedAt)[0];
       if (!check) throw new Error(`"${keyword}" has no Google check yet (run_serp_check, or switch its schedule on).`);
+      // The map pack's latest check for the keyword, when the client tracks it: its positions count too.
+      const mapsRes = await authedFetch(`/api/market/latest?client=${encodeURIComponent(id)}&items=100&kind=maps`);
+      const mapsCheck = ((await mapsRes.json().catch(() => null))?.checks ?? []).filter((c) => c.keyword === rosterKey(keyword)).sort((a, b) => b.checkedAt - a.checkedAt)[0] ?? null;
       const [mine, cls, { domains }, { competitors: summaries }] = await Promise.all([h.quarantinedLinks(p), h.anchorClassifier(p), market(`domains?client=${encodeURIComponent(id)}&limit=20000`), market(`summary?client=${encodeURIComponent(id)}`)]);
       const reasons = await spamReasons(p, mine, domains);
       const withData = new Set(summaries.map((s) => s.competitor));
@@ -92,12 +96,12 @@ export function registerCompetitorBacklinkTools(server, h) {
       const competitors = [];
       for (const d of k.competitors.map((c) => c.domain)) {
         const raw = withData.has(d) ? (await market(`links?client=${encodeURIComponent(id)}&competitor=${encodeURIComponent(d)}`)).links : [];
-        competitors.push({ domain: d, position: positionOf(check.items, d), page: rankingUrl(d), hasLinkData: withData.has(d), classify: competitorClassifier(d, cls.classify), links: raw.filter((l) => !reasons.has(l.sourceDomain)).map((l) => ({ sourceDomain: l.sourceDomain, targetUrl: l.targetUrl, anchor: l.anchor, nofollow: l.nofollow, firstSeen: l.firstSeen, dr: l.dr })) });
+        competitors.push({ domain: d, position: positionOf(check.items, d), mapsPosition: mapsCheck ? mapsPositionOf(mapsCheck.items, d) : null, page: rankingUrl(d), hasLinkData: withData.has(d), classify: competitorClassifier(d, cls.classify), links: raw.filter((l) => !reasons.has(l.sourceDomain)).map((l) => ({ sourceDomain: l.sourceDomain, targetUrl: l.targetUrl, anchor: l.anchor, nofollow: l.nofollow, firstSeen: l.firstSeen, dr: l.dr })) });
       }
       const own = projectDomain(p.project) ?? "";
       const clientLinks = mine.links.filter((l) => !l.quarantined).map((l) => ({ sourceDomain: l.sourceDomainKey, targetUrl: l.targetUrlKey ? `https://${l.targetUrlKey}` : null, anchor: l.anchor, nofollow: l.nofollow, firstSeen: l.firstSeen ?? null, dr: l.domainRating ?? null }));
-      const r = whatItTakes({ keyword: k.query, today: new Date().toISOString().slice(0, 10), client: { domain: own, position: own ? positionOf(check.items, own) : null, page: k.pageUrl ?? (own ? rankingUrl(own) : null), hasLinkData: true, classify: cls.classify, links: clientLinks }, competitors });
-      return json({ project: p.project.name, keyword: k.query, check: { checkedAt: new Date(check.checkedAt).toISOString(), location: check.location, device: check.device }, ...r });
+      const r = whatItTakes({ keyword: k.query, today: new Date().toISOString().slice(0, 10), mapsChecked: !!mapsCheck, client: { domain: own, position: own ? positionOf(check.items, own) : null, mapsPosition: mapsCheck && own ? mapsPositionOf(mapsCheck.items, own, [p.project.name]) : null, page: k.pageUrl ?? (own ? rankingUrl(own) : null), hasLinkData: true, classify: cls.classify, links: clientLinks }, competitors });
+      return json({ project: p.project.name, keyword: k.query, check: { checkedAt: new Date(check.checkedAt).toISOString(), location: check.location, device: check.device }, ...(mapsCheck ? { mapCheck: { checkedAt: new Date(mapsCheck.checkedAt).toISOString() } } : { mapCheck: null }), ...r });
     },
   );
 

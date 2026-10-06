@@ -77,6 +77,48 @@ const small = whatItTakes({ ...input, client: { ...input.client, links: [] }, co
 assert.ok((small.anchorPlan.exact ?? 0) <= small.need.months, "below 5 referring domains: at most one exact-match a month");
 ok("already ahead, already #1, and the per-month exact-match rule for a page with few links");
 
+// The map pack counts (handoff item E): a competitor at #1 in the map pack is no longer "not in the results".
+{
+  const D = "https://d.example/ceramic/";
+  const mapsInput = {
+    keyword: "ceramic coating naples",
+    today: TODAY,
+    mapsChecked: true,
+    client: { domain: "client.example", position: 9, mapsPosition: 5, page: "https://client.example/ceramic-coating/", hasLinkData: true, classify: cls("client"), links: links("client", "https://client.example/ceramic-coating/", 6) },
+    competitors: [
+      // organic #1, not in the map pack
+      { domain: "a.example", position: 1, mapsPosition: null, page: A, hasLinkData: true, classify: cls("a.example"), links: links("a", A, 30, { anchors: ["a.example"] }) },
+      // in the map pack at #1, nowhere in the organic results: above the client only on the map
+      { domain: "mapfirst.example", position: null, mapsPosition: 1, page: null, hasLinkData: true, classify: cls("mapfirst"), links: links("mapfirst", "https://mapfirst.example/", 20) },
+      // organic #12 (below the client) but #2 in the map pack: above on the map, and it has a ranking page
+      { domain: "d.example", position: 12, mapsPosition: 2, page: D, hasLinkData: true, classify: cls("d.example"), links: links("d", D, 24, { anchors: ["d.example"] }) },
+      // below the client in both
+      { domain: "low.example", position: 15, mapsPosition: 8, page: "https://low.example/", hasLinkData: false, classify: cls("low"), links: [] },
+    ],
+  };
+  const w = whatItTakes(mapsInput);
+  assert.deepEqual(w.mapPack.above.map((c) => [c.domain, c.position, c.inOrganic]), [["mapfirst.example", 1, null], ["d.example", 2, 12]], "above you in the map pack, best first, with their organic place");
+  assert.equal(w.mapPack.clientPosition, 5);
+  assert.equal(w.client.mapsPosition, 5);
+  assert.deepEqual(w.basis, ["a.example", "d.example"], "organic #1 and the map-pack competitor with a ranking page are the basis; the one with no ranking page is not");
+  assert.ok(w.notes.some((n) => /Map pack: you are #5; above you: mapfirst\.example \(#1\), d\.example \(#2\)/.test(n)));
+  assert.ok(w.notes.some((n) => /mapfirst\.example is above you in the map pack but has no page in Google's organic results/.test(n)));
+  assert.equal(w.competitors.find((c) => c.domain === "mapfirst.example").mapsPosition, 1, "shown in the table, not 'not in the results'");
+  // Without the map check, nothing changes: the map-only competitor isn't above anyone.
+  const plain = whatItTakes({ ...mapsInput, mapsChecked: false });
+  assert.equal(plain.mapPack, null);
+  assert.deepEqual(plain.basis, ["a.example"], "organic only, as before");
+  assert.ok(!plain.notes.some((n) => /Map pack/.test(n)));
+  // A client not listed in the pack at all.
+  const unlisted = whatItTakes({ ...mapsInput, client: { ...mapsInput.client, mapsPosition: null } });
+  assert.ok(unlisted.mapPack.above.some((c) => c.domain === "low.example"), "not listed: every listed competitor is above you");
+  assert.ok(unlisted.notes.some((n) => /you are not listed/.test(n)));
+  // The note about missing link data names both positions when the map pack is counted.
+  const noLinks = whatItTakes({ ...mapsInput, competitors: [{ ...mapsInput.competitors[2], hasLinkData: false, links: [] }] });
+  assert.ok(noLinks.notes.some((n) => /d\.example \(organic #12 · map pack #2\) ranks above you but has no link data yet/.test(n)));
+  ok("the map pack counts: competitors above you there join the comparison, shown with both positions; one with no ranking page adds a note, not page numbers; no map check, no change");
+}
+
 const m = measureSite({ domain: "x.example", position: 1, page: null, hasLinkData: true, classify: cls("x"), links: links("x", "https://x.example/", 3) }, TODAY);
 assert.equal(m.pageDomains, 0);
 assert.equal(m.siteDomains, 3);

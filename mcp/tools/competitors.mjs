@@ -13,6 +13,7 @@ import { normalizeDomain, projectDomain } from "../../src/lib/projectDomain.ts";
 import { positionOf, suggestCompetitors, topDomains, withCompetitors } from "../../src/lib/rank/competitors.ts";
 import { CADENCE_LABEL, effectiveSchedule, monthlyCost, normalizeSchedule, unschedulable } from "../../src/lib/rank/schedule.ts";
 import { mapsMonthlyCost, normalizeMapsSchedule } from "../../src/lib/rank/mapsSchedule.ts";
+import { mapsPositionOf } from "../../src/lib/market/competitorsView.ts";
 import { DEFAULT_PULL_SCHEDULE, competitorsToPull, monthlyPullCost, normalizePullSchedule } from "../../src/lib/market/pullSchedule.ts";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { authedFetch } from "../vaultSource.mjs";
@@ -135,6 +136,24 @@ export function registerCompetitorTools(server) {
       const { points } = await market(`positions?client=${encodeURIComponent(p.id)}&keyword=${encodeURIComponent(rosterKey(keyword))}&domains=${encodeURIComponent(list.join(","))}&days=${days}`);
       const { checks } = await market(`latest?client=${encodeURIComponent(p.id)}&items=10`);
       const latest = checks.filter((c) => c.keyword === rosterKey(keyword)).sort((a, b) => b.checkedAt - a.checkedAt)[0];
+      // The map pack (Google Maps' businesses), when the client tracks it: the same people, their map positions, over time.
+      let mapPack = null;
+      try {
+        const hist = await market(`history?client=${encodeURIComponent(p.id)}&keyword=${encodeURIComponent(rosterKey(keyword))}&days=${days}&kind=maps`);
+        const good = hist.checks.filter((c) => !c.suspect);
+        if (good.length) {
+          const names = [p.name];
+          const at = (items, d) => mapsPositionOf(items, d, d === own ? names : []);
+          const lastMaps = good[good.length - 1];
+          mapPack = {
+            note: "Positions in the map pack (Google Maps' businesses); null = not in the businesses read.",
+            checks: good.map((c) => ({ checkedAt: iso(c.checkedAt), depth: c.depth, positions: Object.fromEntries(list.map((d) => [d, at(c.items, d)])) })),
+            topNow: { checkedAt: iso(lastMaps.checkedAt), top: lastMaps.items.filter((i) => i.type === "maps").slice(0, 10).map((i) => ({ position: i.rankGroup, name: i.title ?? null, domain: i.domain ?? null, rating: i.ratingValue ?? null, reviews: i.ratingVotes ?? null })) },
+          };
+        }
+      } catch {
+        /* no map pack checks, or the store is unavailable: the organic answer stands */
+      }
       return json({
         project: projectRef(p),
         keyword: rosterKey(keyword),
@@ -143,6 +162,7 @@ export function registerCompetitorTools(server) {
         ...(rivals.length ? {} : { note: "No competitors chosen for this keyword yet: suggest_competitors, then set_keyword_competitors." }),
         checks: points.map((x) => ({ checkedAt: iso(x.checkedAt), location: x.location, device: x.device, depth: x.depth, positions: x.positions })),
         topNow: latest ? { checkedAt: iso(latest.checkedAt), top: topDomains(latest.items, 4) } : null,
+        mapPack,
       });
     }),
   );
