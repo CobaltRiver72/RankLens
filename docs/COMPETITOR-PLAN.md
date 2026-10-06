@@ -302,3 +302,13 @@ The earlier stages, now fed by competitors:
   user's go.
 - Still the user's: the daily spend ceiling (today `MAX_DATAFORSEO_USD_PER_DAY`, default $25) and the
   competitors per keyword (with Claude).
+
+### RankLens side of the direct API: build log (docs/LINKMAP-API-CONTRACT.md)
+
+- **Step 1, integration tokens: BUILT 2026-10-06.** `server/integrationTokens.mjs` (hashed storage in
+  `STATE_DIR/secrets/integration-tokens.json`, owner-only; `rl_` + 32 random bytes shown once; scopes read / jobs / results; 120
+  requests a minute per token with a sliding window; at most 20 active), `server/v1Api.mjs` (the bearer-only router for
+  `/api/v1/*`, mounted before the session gate so a cookie is never accepted there; failed attempts limited per address),
+  `GET /api/v1/me`. Made and revoked only from the app (`/api/settings/integration-tokens`, `Sec-Fetch-Site: same-origin`):
+  Imports → API connections → "Integration tokens". Tests: `test/integration_tokens_check.mjs` (store with a fake clock, then a
+  real throwaway server); shared helper `test/lib/throwawayServer.mjs`.

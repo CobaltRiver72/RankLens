@@ -301,3 +301,8 @@ changes, probable Google updates) and "Who moved when". 4 new MCP tools (`market
 ### 2026-10-06 (later): item E built, What it takes counts the map pack
 Map pack positions beside organic ones for the client and each competitor; competitors above in the map pack join the
 comparison; `competitor_positions` carries map positions. See docs/COMPETITOR-PLAN.md.
+
+### 2026-10-06 (later): LinkMap API, step 1 built (integration tokens)
+Tokens for LinkMap's access to `/api/v1/*`: hashed, scoped, made and revoked only in the app (Imports → API connections →
+Integration tokens), bearer-only, 120 a minute. Contract §7 records the shapes agreed with the LinkMap session. Nothing is
+switched on for any client. Build log: docs/COMPETITOR-PLAN.md, "RankLens side of the direct API".
