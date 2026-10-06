@@ -331,3 +331,9 @@ a check from another place than asked is set aside; maps read 100 businesses; `D
 Reads under load no longer use the shared rate limits; a stale score is marked "out of date" (content hash) and an edit reverted shows the older score; result
 types are validated and the screens can't be crashed by a strange one; the guard covers keys, errors and versions; jobs belong to a token id; bad path escape is 400;
 `score_page` uses the canonical page key. See docs/COMPETITOR-PLAN.md.
+
+### 2026-10-06 (later): the app's Content-Security-Policy now reaches the browser live
+Hostinger's CDN (hcdn) replaces the app's CSP header with its own `upgrade-insecure-requests` (its own HTTP→HTTPS 301 carries it too, so it is the edge's,
+not the app's). The policy now also goes out as a `<meta http-equiv>` tag in the sign-in page and the SPA shell (`server/csp.mjs`), which the edge leaves alone;
+the browser enforces both. `frame-ancestors` stays header-only (meta ignores it); X-Frame-Options DENY covers framing. `curl -I` will still show only the
+edge's header: check the page body (`curl -s …/login | grep http-equiv`) instead.
