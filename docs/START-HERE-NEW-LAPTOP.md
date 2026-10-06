@@ -282,3 +282,8 @@ SEMRUSH_API_KEY in Hostinger before it can be used.
 - **Next: `docs/HANDOFF-2026-10-06-serp-changes-maps.md`**: guard against bad checks, map pack top 10,
   separate organic and map competitors ("both" = main competitors), and a SERP change log with page-type
   ("consensus") changes over time.
+
+### 2026-10-06 (later, new session): item A built, a bad check never replaces a good one
+Detector `src/lib/serp/suspect.ts`; the scheduler flags, keeps and re-tries (see docs/COMPETITOR-PLAN.md, "Bad scheduled
+checks"). The SFSC 06:02 UTC run is marked suspect by the one-time re-read of history on the first run after deploy
+(`/api/market/status` → `suspectBackfill`). New `test/serp_suspect_check.mjs`; baseline was 86 suites + tsc green.

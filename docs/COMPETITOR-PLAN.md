@@ -173,6 +173,21 @@ Link Plan" turns into planned items (reason in the notes, stable keys: adding tw
 Indicative: links are one input. Shared pieces: `competitorAnchors.ts` (their brand = branded, keyword types by
 the client's keywords), `useCompetitorSpam.ts`.
 
+## Bad scheduled checks (handoff item A) — BUILT 2026-10-06
+
+`src/lib/serp/suspect.ts`, applied by `server/rankScheduler.mjs`. Every new scheduled check is read against the good
+check before it: far fewer organic results than the depth asked (under half, unless that keyword is always short),
+several of the top 10 naming another state, or the site and most of its chosen competitors dropping out at once on
+most (60%, at least 3) of a client's keywords in the same run. A suspect check is KEPT, flagged (`serp_check.suspect`),
+and does not become the latest: Rank Tracker, What it takes (`/api/market/latest`, `positions`) and the vault's `sched|`
+row stay on the last good check. It is re-tried once an hour later through the spend guard; if that is set aside too,
+the next normal slot is accepted (a lasting change is real; the check gets a `note`). A keyword with no good check
+before it is never suspect. The SERP detail sheet lists set-aside checks ("suspect check (re-checked)"); the
+Competitors sheet says a newer check was set aside. One-time re-read of history at the first run after deploy
+(`suspectBackfill` in `/api/market/status`): applies the rules to every stored scheduled check and marks the
+06:02 UTC run of 2026-10-06 for SFSC (`KNOWN_SUSPECT_RUNS`), then puts the vault rows back to the last good check.
+Test: `test/serp_suspect_check.mjs`.
+
 ## Phase 4 — what the top pages have (with LinkMap)
 
 For each money keyword, LinkMap reads the top 3–4 competitor pages (only those pages, not whole sites)

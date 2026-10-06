@@ -98,6 +98,11 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check }
           </p>
         </div>
         <div className="min-h-0 flex-1 overflow-auto scrollbar-thin py-1">
+          {check?.setAside && (
+            <div className="mx-6 mt-3 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">
+              A newer check ({new Date(check.setAside.checkedAt).toLocaleString()}) looked wrong{check.setAside.suspect ? `: ${check.setAside.suspect}` : ""}. It is kept, flagged, and not used here: this is the last good check.
+            </div>
+          )}
           {check && (
             <Section title="Top 4 now">
               <ol className="space-y-1 text-sm">

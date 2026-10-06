@@ -1,0 +1,171 @@
+// ---------------------------------------------------------------------------
+// Is a scheduled Google check broken? (docs/HANDOFF-2026-10-06-serp-changes-maps.md, item A.)
+//
+// On 2026-10-06 the 06:02 UTC daily run came back with results from other
+// states for every SFSC keyword; the client and its competitors vanished from
+// organic. A re-check minutes later was normal: a bad one-off, not Google. A
+// bad check must not replace a good one as "latest", so each new scheduled check
+// is read against the one before it:
+//
+//   1. far fewer organic results than the depth asked (under half);
+//   2. the client AND most of its chosen competitors dropped out of organic at
+//      once, on most of the client's keywords in the same run;
+//   3. results that are not local: several of the top 10 name another state.
+//
+// A suspect check is KEPT (flagged, never deleted) and the previous good check
+// stays the latest. It is re-tried once, an hour later. A check with no good
+// check before it is never suspect (there is nothing to keep), and after two
+// suspect checks in a row the third is accepted: a lasting change is real.
+//
+// Pure: the server, the app and the tests load it.
+// ---------------------------------------------------------------------------
+
+import { US_STATES } from "./usStates.ts";
+import { domainOf, type RankedItem } from "../rank/competitors.ts";
+import { normalizeDomain } from "../projectDomain.ts";
+
+/** Suspect checks in a row after which the next one is accepted as real. */
+export const ACCEPT_AFTER_SUSPECTS = 2;
+/** A suspect check is re-tried no sooner than this (ms). */
+export const RETRY_AFTER_MS = 60 * 60_000;
+
+export interface AssessInput {
+  id: string;
+  /** DataForSEO location_name, e.g. "Naples,Florida,United States". */
+  locationName: string;
+  depth: number;
+  items: readonly RankedItem[];
+  /** The client's own domain, if known. */
+  clientDomain?: string | null;
+  /** Competitors chosen for this keyword and the client's list (domains). */
+  competitors?: readonly string[];
+  /** The previous GOOD check's results (null: none, so nothing can be judged suspect). */
+  previous: readonly RankedItem[] | null;
+  /** Suspect checks in a row just before this one. */
+  earlierSuspects?: number;
+}
+
+const organic = (items: readonly RankedItem[]) => items.filter((i) => i.type === "organic" && i.rankGroup != null);
+const STATE_NAMES = US_STATES.map((s) => s.name);
+const ABBR_TO_NAME: Record<string, string> = {};
+for (const [abbr, name] of Object.entries({
+  AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware", FL: "Florida", GA: "Georgia",
+  HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland",
+  MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", MS: "Mississippi", MO: "Missouri", MT: "Montana", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire",
+  NJ: "New Jersey", NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania",
+  RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah", VT: "Vermont", VA: "Virginia", WA: "Washington",
+  WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming",
+})) ABBR_TO_NAME[abbr] = name;
+
+/** The US state a DataForSEO location name is in ("Naples,Florida,United States" → "Florida"), or null. */
+export function locationState(locationName: string): string | null {
+  const parts = String(locationName ?? "").split(",").map((p) => p.trim());
+  if (parts.length < 2 || !/^united states$/i.test(parts[parts.length - 1])) return parts.length === 2 && STATE_NAMES.includes(parts[0]) ? parts[0] : null;
+  const st = parts[parts.length - 2];
+  return STATE_NAMES.find((n) => n.toLowerCase() === st.toLowerCase()) ?? null;
+}
+
+const lower = (s: string) => s.toLowerCase();
+const wordRe = (name: string) => new RegExp(`(^|[^a-z])${name.toLowerCase().replace(/\s+/g, "[\\s-]+")}([^a-z]|$)`);
+const STATE_RES = STATE_NAMES.map((n) => ({ name: n, re: wordRe(n) }));
+
+/** The states a result's title and address name: full names, and ", ST" in the title. */
+export function statesNamed(it: { title?: string; url?: string }): Set<string> {
+  const out = new Set<string>();
+  const title = String(it.title ?? "");
+  const text = lower(`${title} ${decodeURIComponent(safe(it.url ?? "")).replace(/^https?:\/\/[^/]+/, " ")}`);
+  for (const s of STATE_RES) if (s.re.test(text)) out.add(s.name);
+  for (const m of title.matchAll(/,\s*([A-Z]{2})\b/g)) {
+    const n = ABBR_TO_NAME[m[1]];
+    if (n) out.add(n);
+  }
+  return out;
+}
+function safe(s: string) {
+  try {
+    decodeURIComponent(s);
+    return s;
+  } catch {
+    return "";
+  }
+}
+
+/** Rules 1 and 3: is this check broken on its own? Returns the reason, or null. */
+export function ownReason(c: Pick<AssessInput, "locationName" | "depth" | "items"> & { previous?: readonly RankedItem[] | null }): string | null {
+  const org = organic(c.items);
+  const got = new Set(org.map((i) => i.rankGroup)).size;
+  // A keyword whose results are always short (the previous good check was too) is not "broken" by being short again.
+  const usuallyShort = !!c.previous && new Set(organic(c.previous).map((i) => i.rankGroup)).size < Math.max(1, c.depth / 2);
+  if (!usuallyShort && got < Math.max(1, c.depth / 2)) return `only ${got} organic results came back, ${c.depth} were asked for`;
+  const home = locationState(c.locationName);
+  if (home) {
+    const top = org.filter((i) => (i.rankGroup as number) <= 10);
+    let other = 0;
+    let own = 0;
+    const seen = new Set<string>();
+    for (const it of top) {
+      const named = statesNamed(it);
+      if (named.has(home)) own++;
+      else if (named.size) {
+        other++;
+        for (const n of named) seen.add(n);
+      }
+    }
+    if (other >= 3 && other > own) return `${other} of the top ${top.length} name another state (${[...seen].slice(0, 3).join(", ")}), not ${home}`;
+  }
+  return null;
+}
+
+const inResults = (items: readonly RankedItem[], domain: string) => {
+  const want = normalizeDomain(domain);
+  if (!want) return false;
+  return organic(items).some((it) => {
+    const d = domainOf(it);
+    return !!d && (d === want || d.endsWith(`.${want}`));
+  });
+};
+
+/**
+ * Rule 2 for one keyword: "dropped" when the client was in the previous good check and is gone, and most of the
+ * competitors that were there are gone too. `null` when it cannot say (the client wasn't there to drop out).
+ */
+export function droppedOut(c: Pick<AssessInput, "items" | "clientDomain" | "competitors" | "previous">): boolean | null {
+  if (!c.previous || !c.clientDomain) return null;
+  if (!inResults(c.previous, c.clientDomain)) return null;
+  const was = [...new Set(c.competitors ?? [])].filter((d) => inResults(c.previous!, d));
+  const gone = was.filter((d) => !inResults(c.items, d)).length;
+  return !inResults(c.items, c.clientDomain) && (was.length === 0 || gone / was.length >= 0.6) && (was.length > 0 || false);
+}
+
+export interface RunVerdict {
+  /** check id → why it is suspect. */
+  suspect: Map<string, string>;
+  /** check id → note: unusual but accepted (after repeated suspect checks). */
+  accepted: Map<string, string>;
+}
+
+/**
+ * Judge one client's checks from one run. A check is suspect when it breaks rule 1 or 3 by itself, or when it
+ * dropped out (rule 2) and at least 60% of the run's judged keywords (three at least) did the same. Checks with no
+ * good check before them are never suspect; after `ACCEPT_AFTER_SUSPECTS` suspect checks in a row, the next is
+ * accepted with a note.
+ */
+export function assessRun(checks: readonly AssessInput[]): RunVerdict {
+  const suspect = new Map<string, string>();
+  const accepted = new Map<string, string>();
+  const judged = checks.filter((c) => c.previous);
+  const eligible = judged.map((c) => ({ c, dropped: droppedOut(c) })).filter((x) => x.dropped !== null);
+  const dropped = eligible.filter((x) => x.dropped);
+  const runWide = eligible.length >= 3 && dropped.length / eligible.length >= 0.6;
+  const droppedIds = new Set(runWide ? dropped.map((x) => x.c.id) : []);
+  for (const c of judged) {
+    let reason = ownReason(c);
+    if (!reason && droppedIds.has(c.id)) {
+      reason = `the site and most of its competitors dropped out of the organic results at once, on ${dropped.length} of ${eligible.length} keywords in this run`;
+    }
+    if (!reason) continue;
+    if ((c.earlierSuspects ?? 0) >= ACCEPT_AFTER_SUSPECTS) accepted.set(c.id, `unusual (${reason}) but it held after ${c.earlierSuspects} checks, so it is taken as real`);
+    else suspect.set(c.id, reason);
+  }
+  return { suspect, accepted };
+}

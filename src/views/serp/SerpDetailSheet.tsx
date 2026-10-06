@@ -13,6 +13,7 @@ import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { ResultLink } from "@/components/ResultLink";
+import { keywordHistory, type MarketCheck } from "@/lib/market/client";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -36,6 +37,22 @@ export function SerpDetailSheet({
   projectDomain?: string;
   identity?: ListingIdentity;
 }) {
+  const [setAside, setSetAside] = React.useState<Omit<MarketCheck, "previous">[]>([]);
+  const pid = check?.projectId;
+  const kw = check?.keyword;
+  const loc = check?.locationName;
+  React.useEffect(() => {
+    setSetAside([]);
+    if (!open || !pid || !kw) return;
+    let live = true;
+    keywordHistory(pid, kw, 60, loc).then(
+      (cs) => live && setSetAside(cs.filter((c) => c.suspect && c.device === check?.device)),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [open, pid, kw, loc, check?.device]);
   if (!check) return null;
 
   return (
@@ -51,6 +68,18 @@ export function SerpDetailSheet({
           {check.error && (
             <Section title="Error">
               <p className="text-sm text-amber-700">{check.error}</p>
+            </Section>
+          )}
+
+          {setAside.length > 0 && (
+            <Section title="Checks set aside">
+              <ul className="space-y-1 text-xs">
+                {[...setAside].reverse().map((c) => (
+                  <li key={c.id} className="rounded-md border border-amber-300 bg-amber-50 p-2 text-amber-900">
+                    <span className="font-medium">{new Date(c.checkedAt).toLocaleString()}: suspect check{c.rechecked ? " (re-checked)" : ""}.</span> {c.suspect}. Kept, not used: the snapshot below is the last good check.
+                  </li>
+                ))}
+              </ul>
             </Section>
           )}
 

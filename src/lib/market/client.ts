@@ -15,6 +15,12 @@ export interface MarketCheck {
   source: "schedule" | "manual" | "claude";
   items: RankedItem[];
   previous: Omit<MarketCheck, "previous"> | null;
+  /** A newer check that looked broken and was set aside (kept, flagged): this good check still answers. */
+  setAside?: { id: string; checkedAt: number; suspect?: string };
+  /** Why a check was flagged (history only) and whether a later good check followed it. */
+  suspect?: string;
+  rechecked?: boolean;
+  note?: string;
 }
 
 export interface ScheduleStatus {
@@ -33,6 +39,12 @@ async function get<T>(q: string): Promise<T> {
 }
 
 export const latestChecks = (projectId: string) => get<{ checks: MarketCheck[] }>(`latest?client=${encodeURIComponent(projectId)}&items=20`).then((b) => b.checks);
+
+/** One keyword's stored checks, newest last, flagged ones included (`suspect`, `rechecked`). */
+export const keywordHistory = (projectId: string, keyword: string, days = 60, location?: string) =>
+  get<{ checks: Omit<MarketCheck, "previous">[] }>(
+    `history?client=${encodeURIComponent(projectId)}&keyword=${encodeURIComponent(rosterKey(keyword))}&days=${days}${location ? `&location=${encodeURIComponent(location)}` : ""}`,
+  ).then((b) => b.checks);
 
 export const competitorPositions = (projectId: string, keyword: string, domains: string[], days = 90) =>
   get<{ points: { checkedAt: number; depth: number; location: string; device: string; positions: Record<string, number | null> }[] }>(

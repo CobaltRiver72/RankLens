@@ -30,6 +30,25 @@ import { toSerpLocation } from "../src/lib/serp/location.ts";
 import { compactSerpItems, serpCheckCost } from "../src/lib/serp/depth.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { competitorsToPull, isPullDue } from "../src/lib/market/pullSchedule.ts";
+import { assessRun, RETRY_AFTER_MS, ACCEPT_AFTER_SUSPECTS } from "../src/lib/serp/suspect.ts";
+import { normalizeDomain } from "../src/lib/projectDomain.ts";
+
+/**
+ * Runs the user named as bad by hand (2026-10-06): the 06:02 UTC daily run returned non-local results for every
+ * SFSC keyword; a re-check minutes later was normal. Flagged once, by the one-time re-read of history below.
+ */
+export const KNOWN_SUSPECT_RUNS = [
+  {
+    project: "91d47d31-db5f-4990-a55e-9a94baabcb39",
+    from: Date.parse("2026-10-06T06:00:00Z"),
+    to: Date.parse("2026-10-06T06:30:00Z"),
+    reason: "marked by hand: the 06:02 UTC run on 2026-10-06 returned results from other states and dropped the site and its competitors on every keyword; a re-check minutes later was normal",
+  },
+];
+/** Bump to re-read history again with a better rule set. */
+const SUSPECT_BACKFILL_VERSION = 1;
+/** Scheduled checks closer together than this belong to one run. */
+const RUN_GAP_MS = 30 * 60_000;
 
 /** Competitor backlink pulls one pass makes at most: a month's pulls spread over a few passes, not one burst. */
 const PULLS_PER_PASS = 5;
@@ -115,9 +134,15 @@ export function createRankScheduler({ vault, store, spend, serp, pullCompetitor 
         const loc = toSerpLocation(k.location);
         const prev = last.get(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}|${e.device}`);
         if (!force && prev && prev.depth >= e.depth && !isDue(prev.at, e.everyDays, at)) continue;
+        // A check since the last good one looked wrong and was set aside: wait an hour, re-try once; if the re-try was
+        // set aside too, wait for the next normal slot (the third is accepted whatever it shows).
+        if (!force && prev?.suspectAt && prev.suspectAt > prev.at) {
+          if (at - prev.suspectAt < RETRY_AFTER_MS) continue;
+          if (prev.suspectCount >= ACCEPT_AFTER_SUSPECTS && !isDue(prev.suspectAt, e.everyDays, at)) continue;
+        }
         const key = `${loc.locationName}|${loc.locationCode ?? ""}|${e.device}|${e.depth}`;
         if (!groups.has(key)) groups.set(key, { loc, device: e.device, depth: e.depth, items: [] });
-        groups.get(key).items.push({ project: p, keyword: k.query });
+        groups.get(key).items.push({ project: p, keyword: k.query, tracked: k });
         due++;
       }
     }
@@ -152,6 +177,122 @@ export function createRankScheduler({ vault, store, spend, serp, pullCompetitor 
           state.pullFailedAt = { ...(state.pullFailedAt ?? {}), [`${p.id}|${competitor}|${s.source}`]: at };
         }
       }
+    }
+    return out;
+  }
+
+  const competitorDomainsOf = (project, tracked) => [...new Set([...(tracked?.competitors ?? []).map((c) => c.domain), ...(project?.competitorDomains ?? [])].map((d) => normalizeDomain(d)).filter(Boolean))];
+
+  /**
+   * Read each stored check against the good one before it (src/lib/serp/suspect.ts); flag the broken ones in the
+   * store (kept, never deleted) and remark on the unusual ones that held. `entries`: { row (store shape), project, tracked }.
+   * Returns the ids set aside.
+   */
+  function judge(entries) {
+    const aside = new Map();
+    const byProject = new Map();
+    for (const en of entries) {
+      if (!byProject.has(en.project.id)) byProject.set(en.project.id, []);
+      byProject.get(en.project.id).push(en);
+    }
+    for (const list of byProject.values()) {
+      const inputs = list.map(({ row, project, tracked }) => {
+        const prev = store.lastGood(row.projectId, row.keyword, row.locationName, row.device, row.checkedAt);
+        return {
+          id: row.id,
+          locationName: row.locationName,
+          depth: row.depth,
+          items: row.items ?? [],
+          clientDomain: projectDomain(project),
+          competitors: competitorDomainsOf(project, tracked),
+          previous: prev ? prev.items : null,
+          earlierSuspects: store.suspectsBefore(row.projectId, row.keyword, row.locationName, row.device, row.checkedAt),
+        };
+      });
+      const v = assessRun(inputs);
+      for (const [id, reason] of v.suspect) if (store.markSuspect(id, reason)) aside.set(id, reason);
+      for (const [id, note] of v.accepted) store.noteCheck(id, note);
+    }
+    return aside;
+  }
+
+  /** The vault's one row per keyword for its latest scheduled check, put back to the latest GOOD check in the store. */
+  async function repairVaultRows(keys) {
+    const rows = [];
+    for (const k of keys) {
+      const g = store.lastGood(k.project.id, k.keyword, k.loc.locationName, k.device);
+      if (!g) continue;
+      const items = g.items;
+      rows.push({
+        id: scheduledRowId(k.project.id, k.keyword, k.loc.locationName, k.device),
+        projectId: k.project.id,
+        keyword: k.keyword,
+        locationScope: k.loc.scope,
+        ...(k.loc.locationCode != null ? { locationCode: k.loc.locationCode } : {}),
+        locationName: k.loc.locationName,
+        device: k.device,
+        checkedAt: g.checkedAt,
+        items: compactSerpItems(items, projectDomain(k.project)),
+        itemTypes: [...new Set(items.map((i) => i.type))],
+        depth: g.depth,
+        createdBy: SCHEDULE_ACTOR,
+      });
+    }
+    return rows.length ? writeLatest(rows) : { wrote: false };
+  }
+
+  /**
+   * One time: read every stored scheduled check again with the rules, flag the broken ones, flag the runs the user
+   * named, and put the vault's latest rows back to the last good check.
+   */
+  async function backfillSuspects() {
+    const snap = await vault.read(["project", "trackedKeyword"]);
+    if (!snap) return null;
+    const out = { at: now(), flagged: 0, known: 0, repaired: 0, version: SUSPECT_BACKFILL_VERSION };
+    const touched = new Map();
+    const projects = (snap.tables.project || []).filter((p) => p && !p.trashedAt && !p.deletedAt);
+    const kwOf = new Map();
+    for (const k of snap.tables.trackedKeyword || []) kwOf.set(`${k.projectId}|${rosterKey(k.query)}`, k);
+    const touch = (p, row) => {
+      const tracked = kwOf.get(`${p.id}|${row.keyword}`);
+      const loc = toSerpLocation(tracked?.location) ?? { scope: row.scope ?? "local", locationName: row.location, ...(row.location_code != null ? { locationCode: row.location_code } : {}) };
+      touched.set(`${p.id}|${row.keyword}|${row.location}|${row.device}`, { project: p, keyword: tracked?.query ?? row.keyword, loc, device: row.device });
+    };
+    for (const p of projects) {
+      let checks = store.scheduledChecks(p.id);
+      if (!checks.length) continue;
+      for (const known of KNOWN_SUSPECT_RUNS.filter((r) => r.project === p.id)) {
+        for (const c of checks) {
+          if (c.checked_at >= known.from && c.checked_at <= known.to && store.markSuspect(c.id, known.reason)) {
+            out.known++;
+            touch(p, c);
+          }
+        }
+      }
+      checks = store.scheduledChecks(p.id); // again: the runs just flagged are out
+      // Runs in time order; each is read against the good checks before it.
+      let run = [];
+      const flush = () => {
+        if (!run.length) return;
+        const entries = run.map((c) => ({ project: p, tracked: kwOf.get(`${p.id}|${c.keyword}`), row: { id: c.id, projectId: c.project, keyword: c.keyword, locationName: c.location, device: c.device, depth: c.depth, checkedAt: c.checked_at, items: c.items }, c }));
+        const aside = judge(entries);
+        for (const en of entries) if (aside.has(en.row.id)) touch(p, en.c);
+        out.flagged += aside.size;
+        run = [];
+      };
+      let lastAt = 0;
+      for (const c of checks) {
+        if (c.suspect) continue;
+        if (run.length && c.checked_at - lastAt > RUN_GAP_MS) flush();
+        run.push(c);
+        lastAt = c.checked_at;
+      }
+      flush();
+    }
+    if (touched.size) {
+      const w = await repairVaultRows([...touched.values()]);
+      out.repaired = w.wrote ? touched.size : 0;
+      if (w.failed) out.vault = w.failed;
     }
     return out;
   }
@@ -200,6 +341,13 @@ export function createRankScheduler({ vault, store, spend, serp, pullCompetitor 
     const run = { ranAt, due: 0, checked: 0, failed: 0, costUsd: 0, skipped: 0, ...(projectId ? { projectId } : {}), ...(force ? { force: true } : {}) };
     try {
       if (!state.mirroredAt || ranAt - state.mirroredAt >= MIRROR_EVERY_MS) run.mirrored = await mirror();
+      if (state.suspectBackfill?.version !== SUSPECT_BACKFILL_VERSION) {
+        const b = await backfillSuspects();
+        if (b) {
+          state.suspectBackfill = b;
+          log.log?.(`[rank] suspect checks: ${b.known} marked by hand, ${b.flagged} more found, ${b.repaired} vault rows put back to the last good check`);
+        }
+      }
       const snap = await vault.read(["project", "trackedKeyword"]);
       if (!snap) return { ...run, note: "no vault yet" };
       // Monthly competitor backlink pulls, for clients that switched them on (lib/market/pullSchedule.ts).
@@ -213,7 +361,7 @@ export function createRankScheduler({ vault, store, spend, serp, pullCompetitor 
         run.stopped = "no DataForSEO key on this server";
         return run;
       }
-      const latestRows = [];
+      const fresh = [];
       let budget = maxPerRun;
       outer: for (const g of groups) {
         for (let i = 0; i < g.items.length; i += BATCH) {
@@ -263,10 +411,18 @@ export function createRankScheduler({ vault, store, spend, serp, pullCompetitor 
               continue;
             }
             run.checked++;
-            latestRows.push({ ...row, id: scheduledRowId(c.project.id, c.keyword, g.loc.locationName, g.device), items: compactSerpItems(row.items, projectDomain(c.project)), createdBy: SCHEDULE_ACTOR });
+            fresh.push({ row, project: c.project, tracked: c.tracked, g, c });
           }
         }
       }
+      // Read each new check against the good one before it. A broken one is kept, flagged, and does NOT become the
+      // latest: the vault row and everything that reads "latest" stay on the previous good check.
+      const aside = judge(fresh);
+      run.suspect = aside.size;
+      if (aside.size) run.suspectWhy = [...new Set(aside.values())].slice(0, 3);
+      const latestRows = fresh
+        .filter((f) => !aside.has(f.row.id))
+        .map((f) => ({ ...f.row, id: scheduledRowId(f.c.project.id, f.c.keyword, f.g.loc.locationName, f.g.device), items: compactSerpItems(f.row.items, projectDomain(f.c.project)), createdBy: SCHEDULE_ACTOR }));
       const w = await writeLatest(latestRows);
       if (w.failed) run.vault = `the latest checks were stored, but not put in the vault: ${w.failed}`;
       return run;
@@ -310,6 +466,7 @@ export function createRankScheduler({ vault, store, spend, serp, pullCompetitor 
         skipped: state.skipped ?? [],
         dataforseo: !!serp && serp.available?.() !== false,
         store: store.stats(),
+        suspectBackfill: state.suspectBackfill ?? null,
       };
     },
     /** Every 15 minutes: cheap when nothing is due (two small vault reads). */
