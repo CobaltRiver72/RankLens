@@ -1,0 +1,209 @@
+# RankLens ⇄ LinkMap ⇄ Jev: direct API, no Claude in the middle (contract v1, 2026-10-06)
+
+Both sessions build against THIS file: the RankLens session builds the server side, the LinkMap session builds the
+worker. Change it here, by agreement, never only in code. The older plan (`PLAN-2026-09-25-linkmap-integration.md`)
+and LinkMap's current MCP-child pull are superseded by this, for everything new.
+
+## 1. Why and the shape
+
+The user's call (2026-10-06): the apps talk to each other through their APIs. Claude stays only for planning and
+approvals with the user, not for moving data.
+
+| App | Runs | Reachable |
+|---|---|---|
+| RankLens | Hostinger (public HTTPS) | by anything holding a token |
+| Jev (TypeSafe) | TypeSafe's cloud (public API) | by LinkMap, which holds `TYPESAFE_API_KEY` |
+| LinkMap | the user's Mac, `127.0.0.1:8765` | by nothing outside the Mac; it is off when the Mac is |
+
+Because RankLens cannot reach the Mac, **RankLens holds a job queue and LinkMap pulls jobs from it.**
+- LinkMap reads what it needs from RankLens's read API, does the work (crawl, page model, InfraNodus method run
+  locally, Jev judgments), and posts the result back.
+- RankLens shows the results.
+- When the Mac is off, jobs wait.
+
+```
+Jev (TypeSafe)  <-- judgments --  LinkMap (Mac)  -- poll jobs / read data / post results -->  RankLens (Hostinger)
+```
+
+- **Jev is called only from LinkMap.** Its prompts, thresholds and calibration live there; a second Jev setup in
+  RankLens would drift.
+- **The MCP stays** for Claude's conversations with the user. Nothing in this contract needs it.
+
+## 2. Auth: integration tokens
+
+- **Who creates them:** the user, in the app (Imports → API connections → "Integration tokens"). Creating or revoking
+  is browser-only: require `sec-fetch-site: same-origin`, the same pattern as `server/apiKeys.mjs`. The MCP and
+  tokens can never mint tokens.
+- **The token:**
+  - format `rl_` + 32 random bytes, base64url;
+  - shown once at creation, stored **hashed** (sha256) in `STATE_DIR/secrets/integration-tokens.json` (0600),
+    with `{id, name, scopes, createdAt, lastUsedAt, revokedAt}`.
+- **Scopes:**
+  - `read`: the §3 endpoints;
+  - `jobs`: claim, heartbeat, complete and fail jobs (§4);
+  - `results`: post results (§5).
+
+  LinkMap's token gets all three. No scope writes the vault.
+- **Sending it:** `Authorization: Bearer rl_…` on every `/api/v1/*` call.
+- **Not accepted for `/api/v1/*`:** a session cookie. Browsers use the app's own routes.
+- **Limits and errors:**
+  - Rate limit per token: 120 requests a minute; 429 with `Retry-After`.
+  - Unknown or revoked token: 401.
+  - Missing scope: 403.
+- **Never logged:** the token, or any client data in error messages.
+
+## 3. Read API (`GET`, scope `read`)
+
+**General rules**
+- JSON throughout. Every response carries `{schemaVersion: 1, client: {id, name, domain}, asOf}`.
+- Pages are canonical keys: the same `pageKey` / urlKey rules as `src/lib/rank/trackedPositions.ts` and the
+  canonical page key in the 2026-09-25 plan §6.1. Redirected variants are folded in.
+- Spam-quarantined referring domains are left out unless `includeSpam=1`.
+- **Nothing here spends money.**
+
+**Reuse, don't rewrite**
+- The same functions sit behind the MCP tools in `mcp/tools/*.mjs`: `links_to_page`, `list_site_pages`,
+  `list_tracked_keywords`, `placement_report`, `pr_syndication_report`, `competitor_positions`,
+  `competitor_backlinks`, `what_it_takes`, `serp_snapshot`.
+- The server reads the vault in-process (`createInProcessVault`, `server/placementMonitor.mjs`).
+- The market store is `server/marketStore.mjs`.
+
+| Endpoint | Returns |
+|---|---|
+| `/api/v1/clients` | every non-trashed client: id, name, domain, gscProperty?, schedules on/off |
+| `/api/v1/clients/:id/pages` | site pages (url, urlKey, kind), service pages, which keywords target each page |
+| `/api/v1/clients/:id/keywords` | tracked keywords: query, target page, location, device, tier, chosen competitors, latest organic and maps position |
+| `/api/v1/clients/:id/links?page=` | inbound links to one page (or the site): source url/domain, anchor, rel, DR, first/last seen, tools, spam verdict |
+| `/api/v1/clients/:id/placements?status=&since=` | Link Plan items and their kits: target page, anchor + type, vendor domain, price/costs, status, **article text** (the kit's copy, as stored), author, live URL, live version (the monitor's fetched copy: the link's surrounding block, rel, placement), verified/lost dates |
+| `/api/v1/clients/:id/prs` | PR releases: version text (approved one marked), facts, syndication URLs + status |
+| `/api/v1/clients/:id/serp?keyword=&kind=organic\|maps&from=&to=` | stored checks (good ones; suspect checks flagged), items with positions |
+| `/api/v1/clients/:id/competitors` | organic / maps / both per keyword (what the Competitors page shows), with each competitor's link summary |
+| `/api/v1/clients/:id/what-it-takes?keyword=` | the `what_it_takes` result. **RankLens is the one place that computes "links needed"** (the user's call, 2026-10-06; it answers LinkMap Q5/Q13). LinkMap reads it and does not compute its own. |
+
+Sizes: lists are paged (`cursor`, `limit` ≤ 1000). Article and version text are capped at 200 KB each, with a
+`truncated` flag.
+
+## 4. The job queue (scope `jobs`)
+
+**Storage:** server SQLite, a new table in `market.sqlite` (or its own file). Never the vault.
+
+```
+lm_job(
+  id TEXT PRIMARY KEY,           -- ulid
+  client TEXT NOT NULL,
+  kind TEXT NOT NULL,            -- see kinds below
+  subject TEXT NOT NULL,         -- JSON: what to score (ids, urls)
+  dedupe_key TEXT UNIQUE,        -- e.g. "placement|<itemId>|draft|<sha of article>"
+  status TEXT NOT NULL,          -- queued | claimed | done | failed | cancelled
+  priority INTEGER DEFAULT 5,    -- 1 = first
+  attempts INTEGER DEFAULT 0,
+  created_at, claimed_at, lease_until, finished_at INTEGER,
+  worker TEXT,                   -- the token's name
+  error TEXT,
+  result_id TEXT
+)
+```
+
+**Kinds (v1)**
+
+| kind | Enqueued when | LinkMap does |
+|---|---|---|
+| `score_placement` (`subject.stage = "draft"`) | a kit's article or anchor is saved or changed, or the user presses "Score with LinkMap" | value of the planned link to its target page, before buying (§5) |
+| `score_placement` (`subject.stage = "live"`) | the monitor verifies the link live, or the live version changes | the same, from the published version |
+| `score_page` | a keyword's target page is set or changed, the user presses it, or the page's competitors change | the page's entity gaps vs the top competitor pages and the linking articles, as a change list |
+| `compare_options` | the user asks to compare 2–3 vendors / article types for one planned link | scores each option; ROI ranking |
+
+**Endpoints**
+
+| Endpoint | Does |
+|---|---|
+| `POST /api/v1/jobs/claim` `{kinds?, clients?, max ≤ 10}` | leases up to `max` queued jobs (priority, then oldest) for 10 minutes; returns them with their subject |
+| `POST /api/v1/jobs/:id/heartbeat` | extends the lease 10 minutes |
+| `POST /api/v1/jobs/:id/complete` `{result}` | stores the result (§5) and marks the job done, in one transaction |
+| `POST /api/v1/jobs/:id/fail` `{error, retryable}` | retryable: back to queued with a backoff (5 min × attempts, max 3 attempts); otherwise failed |
+
+**Queue rules**
+- An expired lease returns the job to `queued`.
+- A newer job with the same subject cancels an older queued one, so the latest article wins.
+- **Enqueuing never spends.** Any paid step inside LinkMap (Jev, OpenAI, InfraNodus API) is LinkMap's to price and
+  cap. It reports its cost in the result. A job that would spend over LinkMap's own ceiling fails with
+  `retryable: false` and says why.
+
+**The user's controls in RankLens**
+- A per-client switch, "Send to LinkMap", OFF until the user turns it on. Nothing is queued for a client that's off.
+- A queue panel showing queued, running, done and failed, with retry and cancel.
+- MCP `request_linkmap_score` and `linkmap_results` for Claude, reading the same tables.
+
+## 5. Results (scope `results`; posted via `complete`)
+
+```
+lm_result(id, job_id, client, kind, subject_key, scored_at, linkmap_version, payload JSON, cost_usd REAL)
+```
+
+**`payload` for `score_placement`** (all numbers 0–1 unless said otherwise)
+
+```json
+{
+  "schemaVersion": 1,
+  "value": 0.49,
+  "factors": {
+    "neighborhood": {"verdict": "on-topic|adjacent|off-topic", "score": 1.0, "by": "jev"},
+    "anchorFit":    {"verdict": "yes|partial|no", "score": 0.7, "by": "jev"},
+    "blockFit":     {"verdict": "relevant|weak|irrelevant", "score": 1.0, "by": "jev"},
+    "placement":    {"where": "body|sidebar|footer", "score": 1.0},
+    "follow":       {"rel": "dofollow|nofollow|ugc|sponsored", "score": 1.0},
+    "entityOverlap":{"score": 0.62, "shared": ["ceramic coating", "Naples"], "missing": ["paint correction"]},
+    "assertion":    {"statesWhatTheBusinessIs": true},
+    "independence": {"network": "…", "countsAsNew": true}
+  },
+  "roi": {"valuePer100Usd": 0.31, "priceUsd": 160},
+  "verdict": "buy|improve-first|skip",
+  "reasons": ["plain-language lines"],
+  "suggestions": [{"what": "anchor → partial: 'ceramic coating in Naples'", "why": "…"}],
+  "estimate": true
+}
+```
+
+**`payload` for `score_page`**
+
+```json
+{
+  "schemaVersion": 1,
+  "page": "https://…",
+  "consensusType": "service|directory|blog|…",
+  "entityGaps": [{"entity": "…", "inCompetitors": 3, "onPage": false}],
+  "changes": [{"type": "section|mention|internal-link|title|h1|schema", "what": "…", "why": "…", "evidence": ["competitor url", "…"]}],
+  "estimate": true
+}
+```
+
+**Rules for results**
+- Every number says where it came from. `"estimate": true` until "Did it work?" has calibrated the weights on real
+  results (28/56/90 days).
+- Results are **suggestions**. Nothing here edits a kit, a page or the Link Plan. The user applies a suggestion in
+  the app.
+- The factor values are LinkMap's method §6.5/§8.4. LinkMap owns the formula; RankLens only stores and shows it.
+
+**Where RankLens shows results**
+- The kit sheet: a "LinkMap score" section with the value, ROI, factors, reasons and suggestions, and a "Score again"
+  button.
+- The Link Plan: a value / ROI column.
+- Rank Tracker → keyword → target page: "Page changes" from `score_page`.
+
+## 6. Ground rules (both sides)
+
+- **Privacy:** client data stays between these apps. No client data in git (LinkMap's privacy test). No page text
+  leaves the Mac except to a provider on a priced, capped action.
+- **Hard bans:** no disavow, anywhere; the agency name never in client-facing text. Results that suggest copy are
+  checked by RankLens's existing guards (`server/vaultGuards.mjs`) before display.
+- **Testing:**
+  - RankLens tests the API and queue on a throwaway server: tokens, scopes, the lease expiry race, dedupe/cancel,
+    complete-in-one-transaction, rate limits, 401/403.
+  - LinkMap tests its worker against a fake RankLens. One end-to-end run on throwaway data before any live client.
+- **Order:**
+  1. RankLens ships tokens, reads and the queue (with the switch OFF).
+  2. LinkMap ships the worker.
+  3. An end-to-end test on throwaway data.
+  4. The user switches SFSC on.
+  5. Jev's SFSC re-test must have passed before LinkMap posts Jev-based verdicts for a live client. Until then, the
+     worker posts only the non-Jev factors, marked "Jev not run".

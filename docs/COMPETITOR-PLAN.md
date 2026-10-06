@@ -246,6 +246,14 @@ Tab 2 "What changed" and tab 3 "Who moved when" of the Competitors page; MCP `se
 - Tests: `test/serp_changes_check.ts` (pure), `test/serp_changelog_check.mjs` (server), the MCP part of
   `test/competitors_mcp_check.mjs`. Checked in the browser at 800 px and 375 px on invented data.
 
+## RankLens ⇄ LinkMap ⇄ Jev: direct API (decided 2026-10-06, not built yet)
+
+The apps talk through their APIs, with no Claude in the middle for data. RankLens holds integration tokens, a read
+API, a job queue that LinkMap (on the Mac) pulls from, and the results it posts back: placement value / ROI per
+link, page change lists. Jev is called only from LinkMap. RankLens is the one place that computes "links needed".
+Spec: `docs/LINKMAP-API-CONTRACT.md`. Prompts: `docs/PROMPT-RANKLENS-LINKMAP-API.md` (RankLens side),
+`docs/PROMPT-LINKMAP-WORKER.md` (LinkMap side).
+
 ## Phase 4 — what the top pages have (with LinkMap)
 
 For each money keyword, LinkMap reads the top 3–4 competitor pages (only those pages, not whole sites)
