@@ -20,6 +20,7 @@ import { useClassifier, useReportLinks } from "@/views/backlinks/Anchors";
 import { ChecksList } from "./ChecksList";
 import { LinkCosts } from "./LinkCosts";
 import { LinkResults } from "./LinkResults";
+import { PlacementScoreCard } from "@/components/LinkmapScore";
 import { KitAuthors, AuthorForm, useAuthors } from "./KitAuthors";
 import { KitCopyFields } from "./KitCopy";
 import { advanceKit, blankKit, fileUrl, loadCheckInput, pendingImage, saveKit, type DraftImage } from "./KitData";
@@ -32,6 +33,7 @@ export function KitPanel({ item, onClose }: { item: LinkPlanItem; onClose: () =>
           <KitEditor item={item} />
           <div className="mt-6 space-y-6 border-t pr-4 pt-5">
             <LinkCosts item={item} />
+            <PlacementScoreCard projectId={item.projectId} itemId={item.id} live={item.status === "live" || item.status === "verified"} />
             <LinkResults item={item} />
           </div>
         </div>

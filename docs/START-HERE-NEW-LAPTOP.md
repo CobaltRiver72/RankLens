@@ -315,3 +315,9 @@ switched on for any client. Build log: docs/COMPETITOR-PLAN.md, "RankLens side o
 ### 2026-10-06 (later): LinkMap API, step 3 built (the job queue)
 `/api/v1/jobs/{claim,:id/heartbeat,:id/complete,:id/fail}` for LinkMap, the queue panel and the per-client "Send to LinkMap" switch (Link
 Plan → LinkMap card; OFF for every client; nothing is queued while off). Results are stored with the completion; showing them is step 4.
+
+### 2026-10-06 (later): LinkMap API, steps 4 and 5 built (results shown; MCP tools)
+LinkMap's results show in the kit sheet (LinkMap score), the Link Plan (value / ROI column) and Rank Tracker (Page changes), always labelled estimate
+(and "Jev not run" / upper bound when it was), and pass the agency-name / disavow guard before display. MCP: `request_linkmap_score`, `linkmap_results`.
+Nothing is switched on for any client; SFSC is the user's switch after the end-to-end test with LinkMap. Full build log: docs/COMPETITOR-PLAN.md,
+"RankLens side of the direct API"; the contract is docs/LINKMAP-API-CONTRACT.md.

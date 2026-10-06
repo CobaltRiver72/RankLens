@@ -282,6 +282,15 @@ The sections above left these open. Both sides build to them. Change them here.
   buy / improve-first / skip / null, `reasons` a list of text, `suggestions` a list of `{what, why}`; `score_page`: `changes` a list of
   `{type, what, why, evidence}`; `compare_options`: `options` and `ranking` lists. Extra fields are kept and ignored.
 
+**Results: as shown (2026-10-06)**
+- RankLens stores each result as posted and, before it displays any text from it (app or MCP), replaces whole any string that breaks a hard
+  rule (the agency's name, or disavow), counting them as `withheld`. LinkMap need not do anything about this.
+- The kit sheet shows the live-stage score once the item's status is `live` or `verified`, the draft-stage score before; the Link Plan column
+  shows the newest of the item's stages. "estimate" is shown while `estimate` is true (always, until "Did it work?" has calibrated the weights),
+  "Jev not run" when `jev.run` is false, "upper bound" (≤) when `upperBound` is true, and no verdict when `verdict` is null.
+- `score_page` results show under Rank Tracker → the keyword → "Page changes": the `consensusType`, each change (`type`, `what`, `why`,
+  `evidence` URLs), and the entity gaps with `onPage: false`.
+
 **Jev gate (until Jev's SFSC re-test has passed)**
 - LinkMap posts a normal `score_placement` payload with `"jev": {"run": false}`. Each Jev factor is
   `{"verdict": null, "score": null, "by": "jev", "notRun": true}`; the top-level `verdict` is `null`; `value` and `roi` carry
