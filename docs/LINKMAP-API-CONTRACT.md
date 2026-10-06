@@ -321,3 +321,31 @@ The sections above left these open. Both sides build to them. Change them here.
 **GSC-derived reads (Keyword Map snapshot).** Not in v1. A passthrough that runs the MCP tools inside the server would load the
 whole vault into the production server's memory (the reason the vault was shrunk), so it is not built. Real endpoints for those
 reads, from the server's own stores, are a follow-up (v1.2). Until then LinkMap keeps its MCP-child pull for them.
+
+## 8. Decisions (v1.3, 2026-10-06): turning results into work the operator approves
+
+RankLens turns each suggestion (`score_placement`) and page change (`score_page`) into a **decision**. Nothing changes without the
+operator's click (or a dryRun-first MCP call): "Apply" changes the kit and the Link Plan item, "Add to Work Plan" creates a
+work item, "Dismiss" hides it for good. One set of rules (`src/lib/linkmap/decisions.ts`) serves the app and the MCP.
+
+**One additive field LinkMap may send** on a suggestion, so RankLens need not read prose (optional; absent is fine):
+
+```json
+{"what": "anchor → partial: 'ceramic coating in Naples'", "why": "…", "apply": [{"field": "anchorType", "value": "partial"}, {"field": "anchorText", "value": "ceramic coating in Naples"}]}
+```
+
+`field` is `anchorText`, `anchorType` (branded | partial | exact | naked | generic) or `targetPage` (an address). Anything else is
+ignored. Without `apply`, RankLens reads these exact forms of `what`: `anchor → partial: 'text'`, `anchor → 'text'`,
+`anchor type → exact`, `target page → https://…`. A suggestion that maps to no field only gets "Add to Work Plan".
+
+**Rules**
+- Only the newest result of each record counts. A result that is **out of date** (`stale: true`, §7) is listed but cannot be applied or added.
+- **Key** (stable, so adding twice adds nothing): suggestion `lmd:s:<itemId>:<hash of what>`, page change
+  `lmd:p:<canonical page key>:<keyword>:<hash of type + what>`. The hash is of the lowercased words only, so reflowed text is the same decision.
+- **Add to Work Plan** creates ONE work item with id `wi|lmd|<client>|<key>` and `dedupeKey = <key>`, marked `source: "linkmap"`,
+  carrying `reason`, `evidenceUrls`, `keyword`, the page (`subjectValue`) and a title starting "LinkMap:". Page changes become
+  `internal-links`, `title-meta`, `headings`, `schema` or `copy` by their `type`; link suggestions become `link-purchase`.
+- **Dismiss** stores `lmDecision` (`lmd|<client>|<key>`, state `dismissed`); it stays hidden and is remembered. **Apply** stores `applied`.
+- Applying changes the Link Plan item's `anchorText` / `anchorType` / `targetPage` and the same fields on its kit (`targetUrl`), and runs the
+  kit's checks first: a hard block refuses the whole apply, and a link whose kit is already **sent** (or whose status is ordered or later) is not applied at all: what was sent is a record. "Add to Work Plan" still works.
+- Text has already passed the hard-rule guard (`server/lmGuard.mjs`) before anything shows or is added.

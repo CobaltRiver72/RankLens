@@ -70,6 +70,14 @@ export interface WorkItem extends Provenance {
   playbookId?: string;
   /** Which step of that playbook, so a step maps to a grid column. */
   stepKey?: string;
+  /** "linkmap" when the item came from a LinkMap suggestion or page change the operator approved (lib/linkmap/decisions.ts). */
+  source?: string;
+  /** The keyword a LinkMap page change was for. */
+  keyword?: string;
+  /** Why LinkMap said so. */
+  reason?: string;
+  /** The competitor pages it pointed at. */
+  evidenceUrls?: string[];
   createdAt: number;
   updatedAt: number;
 }

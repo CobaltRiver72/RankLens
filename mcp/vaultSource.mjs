@@ -78,6 +78,7 @@ const KEEP = {
   prRelease: "prReleases",
   syndication: "syndications",
   googleUpdate: "googleUpdates",
+  lmDecision: "lmDecisions",
 };
 
 const DEFAULT_TTL_MS = 5 * 60 * 1000;

@@ -8,13 +8,13 @@ import { z } from "zod";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject } from "../toolkit.mjs";
 import { authedFetch } from "../vaultSource.mjs";
 
-async function lm(method, pathAndQuery, body) {
+export async function lm(method, pathAndQuery, body) {
   const res = await authedFetch(`/api/linkmap/${pathAndQuery}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
   const out = await res.json().catch(() => null);
   if (!res.ok || !out?.ok) throw new Error(out?.message || `LinkMap queue: HTTP ${res.status}${out?.code ? ` (${out.code})` : ""}`);
   return out;
 }
-const q = encodeURIComponent;
+export const q = encodeURIComponent;
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 
 const job = (j) => j && { id: j.id, kind: j.kind, subject: j.subject, status: j.status, attempts: j.attempts, createdAt: iso(j.createdAt), error: j.error ?? null };

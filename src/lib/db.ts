@@ -17,6 +17,7 @@ import type { LinkVendor, MarketplaceImportRun } from "@/lib/marketplace/types";
 import type { SerpCheck } from "@/lib/serp/types";
 import type { RankFact, TrackedKeyword } from "@/lib/rank/types";
 import type { WorkItem } from "@/lib/work/types";
+import type { DecisionRow } from "@/lib/linkmap/decisions";
 import type { Playbook } from "@/lib/work/playbook";
 import type { LinkVerdict } from "@/lib/backlinks/verdict";
 import type { DomainFlag } from "@/lib/backlinks/quarantine";
@@ -371,6 +372,8 @@ export class RankLensDB extends Dexie {
   prRelease!: EntityTable<PrRelease, "id">;
   syndication!: EntityTable<Syndication, "id">;
   googleUpdate!: EntityTable<GoogleUpdate, "id">;
+  // v26 — what the operator did with a LinkMap suggestion (lib/linkmap/decisions.ts).
+  lmDecision!: EntityTable<DecisionRow, "id">;
 
   constructor() {
     super("ranklens");
@@ -685,6 +688,10 @@ export class RankLensDB extends Dexie {
       prRelease: "id, projectId, month, [projectId+month]",
       syndication: "id, projectId, prReleaseId",
       googleUpdate: "id, date",
+    });
+    // v26 — lmDecision: a LinkMap suggestion or page change dismissed or applied (one row each, never deleted).
+    this.version(26).stores({
+      lmDecision: "id, projectId, key",
     });
   }
 }

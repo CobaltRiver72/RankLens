@@ -129,13 +129,13 @@ function otherCopies(t, projects) {
 const planFacts = (i) => (i ? { id: i.id, month: i.month, targetPage: i.targetPage, anchorType: i.anchorType, anchorText: i.anchorText, vendorId: i.vendorId, vendorDomain: i.vendorDomain } : undefined);
 
 /** Everything the checks need that isn't in the tables: fetched once, before the (retried) write. */
-async function checkContext(p, kit, item) {
+export async function checkContext(p, kit, item) {
   const needsStats = (kit.link.anchorType ?? item?.anchorType) === "exact";
   const [stats, knownPages] = await Promise.all([needsStats ? pageAnchorStats(p, kit.link.targetUrl, item?.month).catch(() => null) : null, sitePagesFor(p)]);
   return { stats, knownPages };
 }
 
-function runChecks({ p, kit, t, projects, ctx }) {
+export function runChecks({ p, kit, t, projects, ctx }) {
   const item = (t.linkPlanItem || []).find((i) => i.id === kit.linkPlanItemId);
   const profiles = (t.authorProfile || []).filter((a) => a.projectId === p.id);
   const tags = new Map((t.linkVendor || []).map((v) => [v.id, v.tags]));
@@ -184,7 +184,7 @@ async function storeImages(images, dryRun) {
 }
 
 /** The hard rules are refused in the tool too, with the rule's words; the server refuses them again. */
-function assertNoBlocks(res, what) {
+export function assertNoBlocks(res, what) {
   // Keeping a kit ready or sent needs every block cleared; storing one needs only the server's rules.
   const hard = /^(create|save)/.test(what) ? storageBlocks(res) : res.blocks;
   if (hard.length) throw new Error(`Can't ${what}: ${hard.map((b) => b.message).join(" ")} Nothing was written.`);

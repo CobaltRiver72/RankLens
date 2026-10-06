@@ -35,6 +35,7 @@ import { registerClientReportTools } from "./tools/clientReport.mjs";
 import { registerCompetitorTools } from "./tools/competitors.mjs";
 import { registerSerpChangeTools } from "./tools/serpChanges.mjs";
 import { registerLinkmapTools } from "./tools/linkmap.mjs";
+import { registerLinkmapDecisionTools } from "./tools/linkmapDecisions.mjs";
 import { registerCompetitorBacklinkTools } from "./tools/competitorBacklinks.mjs";
 import { registerFleetKeywordTools } from "./tools/fleetKeywords.mjs";
 
@@ -1016,6 +1017,7 @@ registerClientReportTools(server);
 registerCompetitorTools(server);
 registerSerpChangeTools(server);
 registerLinkmapTools(server);
+registerLinkmapDecisionTools(server);
 registerCompetitorBacklinkTools(server, { resolveExp: resolveProject, quarantinedLinks, anchorClassifier });
 registerFleetKeywordTools(server);
 registerSiteTools(server);
