@@ -796,3 +796,55 @@ async function businessCheck(family, items, opts = {}) {
 export const businessInfo = (items, opts) => businessCheck("my_business_info", items, opts);
 export const businessReviews = (items, opts) => businessCheck("reviews", items, opts);
 export const businessUpdates = (items, opts) => businessCheck("my_business_updates", items, opts);
+
+// --- Business Listings: every shop in an area (phase L3, PAID, per client switch "All shops nearby") -------------------
+//
+// A database of Google businesses, searched live: $0.012 a call plus $0.00036 for each business returned
+// (src/lib/dataforseo/prices.ts). The category list is free.
+
+/** DataForSEO's category list ({ id: name }) as [{ id, name }]. FREE. */
+export async function listingsCategories({ login, password, signal } = {}) {
+  if (!login || !password) throw new Error("DataForSEO requires login and password.");
+  const json = await dfsRequest("/v3/business_data/business_listings/categories", "GET", authHeader(login, password), undefined, signal);
+  const r = json?.tasks?.[0]?.result;
+  const cats = Array.isArray(r) ? r[0]?.categories ?? r : r?.categories ?? r;
+  if (Array.isArray(cats)) return cats.map((c) => ({ id: String(c.category_id ?? c.id ?? ""), name: String(c.category_name ?? c.name ?? "") })).filter((c) => c.id && c.name);
+  if (cats && typeof cats === "object") return Object.entries(cats).filter(([, n]) => typeof n === "string").map(([id, name]) => ({ id, name }));
+  return [];
+}
+
+/** A `business_listing` item reduced to what the area view keeps. */
+export function parseListing(it) {
+  if (!it || typeof it !== "object" || !it.cid) return null;
+  return {
+    cid: String(it.cid),
+    title: String(it.title ?? ""),
+    ...(it.category ? { category: String(it.category) } : {}),
+    categories: Array.isArray(it.additional_categories) ? it.additional_categories.filter((c) => typeof c === "string").slice(0, 10) : [],
+    ...(typeof it.rating?.value === "number" ? { rating: it.rating.value } : {}),
+    ...(typeof it.rating?.votes_count === "number" ? { reviews: it.rating.votes_count } : {}),
+    ...(typeof it.is_claimed === "boolean" ? { claimed: it.is_claimed } : {}),
+    domain: typeof it.domain === "string" && it.domain ? it.domain.toLowerCase().replace(/^www\./, "") : null,
+    ...(typeof it.phone === "string" && it.phone ? { phone: it.phone } : {}),
+    ...(typeof it.address === "string" && it.address ? { address: it.address.slice(0, 300) } : {}),
+    ...(typeof it.latitude === "number" && typeof it.longitude === "number" ? { lat: it.latitude, lng: it.longitude } : {}),
+    listedSince: typeof it.first_seen === "string" ? it.first_seen.slice(0, 10) : null,
+  };
+}
+
+/**
+ * Search the listings database for businesses in these categories within `radiusKm` of a point: the busiest (most reviews) first, at most `limit`.
+ * LIVE and PAID: the caller reserves the cost first (the call plus `limit` businesses is the most it can be).
+ * @returns {Promise<{ total: number, shops: object[], checkUrl?: string }>}
+ */
+export async function listingsSearch({ login, password, categories, lat, lng, radiusKm = 25, limit = 150, signal }) {
+  if (!login || !password) throw new Error("DataForSEO requires login and password.");
+  if (!Array.isArray(categories) || !categories.length) throw new Error("categories are required");
+  const body = [{ categories: categories.slice(0, 10), location_coordinate: `${lat},${lng},${radiusKm}`, limit: Math.min(1000, Math.max(1, Math.floor(limit))), order_by: ["rating.votes_count,desc"] }];
+  const json = await dfsRequest("/v3/business_data/business_listings/search/live", "POST", authHeader(login, password), body, signal);
+  const task = json?.tasks?.[0];
+  if (task?.status_code && task.status_code >= 40000 && task.status_code !== 40102) throw new Error(task.status_message || `status ${task.status_code}`);
+  const r = task?.result?.[0] ?? {};
+  const shops = (Array.isArray(r.items) ? r.items : []).map(parseListing).filter(Boolean);
+  return { total: typeof r.total_count === "number" ? r.total_count : shops.length, shops };
+}

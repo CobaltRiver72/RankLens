@@ -53,7 +53,8 @@ CREATE TABLE IF NOT EXISTS ai_answer (
   fan_out TEXT,
   named TEXT,
   snippet TEXT,
-  markdown TEXT
+  markdown TEXT,
+  search_results TEXT
 );
 `;
 
@@ -74,6 +75,12 @@ export async function openAiStore(file) {
     const db = new DatabaseSync(file);
     db.exec("PRAGMA busy_timeout = 5000");
     db.exec(SCHEMA);
+    // Added after the first deploy (a database made before it has no such column).
+    try {
+      db.exec("ALTER TABLE ai_answer ADD COLUMN search_results TEXT");
+    } catch {
+      /* already there */
+    }
     return { ok: true, store: create(db, file) };
   } catch (e) {
     return { ok: false, reason: String(e?.message || e) };
@@ -159,7 +166,7 @@ function create(db, file) {
       tx(() => {
         const r = prep("SELECT status FROM ai_run WHERE id = ?").get(id);
         if (!r) throw new Error("no such run");
-        prep("INSERT OR REPLACE INTO ai_answer (run_id, mentioned, rank, cited, cited_urls, competitors, sources, fan_out, named, snippet, markdown) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+        prep("INSERT OR REPLACE INTO ai_answer (run_id, mentioned, rank, cited, cited_urls, competitors, sources, fan_out, named, snippet, markdown, search_results) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
           id,
           analysis.mentioned ? 1 : 0,
           analysis.rank ?? null,
@@ -171,6 +178,7 @@ function create(db, file) {
           j(analysis.named),
           analysis.snippet ?? null,
           parsed.text ?? "",
+          j(parsed.searchResults ?? []),
         );
         prep("UPDATE ai_run SET status = 'done', done_at = ?, error = NULL, check_url = COALESCE(?, check_url), model = COALESCE(?, model), cost_usd = COALESCE(?, cost_usd), cost_measured = ? WHERE id = ?").run(now, checkUrl, model, costUsd, costMeasured ? 1 : 0, id);
       });
@@ -214,7 +222,7 @@ function create(db, file) {
       return {
         ...runOut(r),
         answer: r.run_id
-          ? { mentioned: !!r.mentioned, rank: r.rank, cited: !!r.cited, citedUrls: p(r.cited_urls, []), competitors: p(r.competitors, []), sources: p(r.sources, []), fanOut: p(r.fan_out, []), named: p(r.named, []), snippet: r.snippet, markdown: r.markdown || null }
+          ? { mentioned: !!r.mentioned, rank: r.rank, cited: !!r.cited, citedUrls: p(r.cited_urls, []), competitors: p(r.competitors, []), sources: p(r.sources, []), fanOut: p(r.fan_out, []), named: p(r.named, []), searchResults: p(r.search_results, []), snippet: r.snippet, markdown: r.markdown || null }
           : null,
       };
     },
@@ -248,14 +256,20 @@ function create(db, file) {
     },
 
     /** Keep the full answer text for the newest `keep` cycles of each client; older answers keep their extracted fields and snippet. */
-    trimMarkdown(keep = 4) {
+    trimMarkdown(keep = 4, now = Date.now()) {
       let freed = 0;
       for (const { client } of prep("SELECT DISTINCT client FROM ai_run").all()) {
         const cycles = prep("SELECT DISTINCT cycle_at FROM ai_run WHERE client = ? AND kind = 'cycle' ORDER BY cycle_at DESC").all(client).map((r) => r.cycle_at);
         const cutoff = cycles[keep - 1];
-        if (cutoff == null) continue;
+        if (cutoff != null) {
+          freed += Number(
+            prep("UPDATE ai_answer SET markdown = '' WHERE markdown <> '' AND run_id IN (SELECT id FROM ai_run WHERE client = ? AND cycle_at < ? AND kind = 'cycle')").run(client, cutoff).changes,
+          );
+        }
+        // Daily and manual runs have no cycle of their own: they go as old as the newest cycle kept (or, with fewer cycles than that, after 60 days).
+        const before = cutoff ?? now - 60 * 86_400_000;
         freed += Number(
-          prep("UPDATE ai_answer SET markdown = '' WHERE markdown <> '' AND run_id IN (SELECT id FROM ai_run WHERE client = ? AND cycle_at < ? AND kind = 'cycle')").run(client, cutoff).changes,
+          prep("UPDATE ai_answer SET markdown = '' WHERE markdown <> '' AND run_id IN (SELECT id FROM ai_run WHERE client = ? AND kind IN ('daily', 'manual', 'pilot') AND COALESCE(done_at, created_at) < ?)").run(client, before).changes,
         );
       }
       return freed;

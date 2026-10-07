@@ -188,7 +188,8 @@ rating drop, or a competitor's review spike.
 - **Cost:** 49 Maps checks at $0.0006 = **$0.029 a keyword** for 7×7 (25 points $0.015, 81 points $0.049), reserved through the spend guard BEFORE any check is posted. A weekly scan of one keyword is about $0.13 a month. Each point reads 20 results (billed per 100, so the same price): rank 21 and beyond is "not found".
 - **How it runs:** the scan is posted 100 to a POST on the standard queue and runs in the background (a few minutes); the page polls and jumps to the new scan when it finishes. A restart closes a scan left running. A point whose check failed is kept, flagged "!", and left out of every number; all points failing is a failed scan. One scan per keyword at a time.
 - **Storage:** the market store (`grid_scan`, `grid_point`, `grid_biz`): per point the client's rank and the business keys in rank order (up to 20), so any competitor's rank at every point can be read back. About 12 KB a scan.
-- **Weekly:** `project.mapGrid.weekly` lists the keywords; the scheduler starts a scan for each one last scanned a week or more ago (at most 6 a pass). Never forced by "Check now".
+- **Weekly:** `project.mapGrid.weekly` lists the keywords; the scheduler starts a scan for each one last scanned a week or more ago (at most 6 a pass). Never forced by "Check now". **A failed scan counts** (fixed 2026-10-07 after the review in `docs/REVIEW-2026-10-07-ai1-grid.md`, which found a failed scan being re-bought every 15 minutes): after a failure it waits a day, tries once more, and after two failures in a row it stops and says so (`run.grid.gaveUp`); a scan by hand is always possible.
+- **Also fixed from that review:** the tracker start-ups (GBP, grid, area) are each isolated, so one failing to load can no longer take the rank schedule and `/api/market` down; a bigger grid for keywords already on the weekly switch needs the same confirm as a new keyword (MCP and app); two scans of one keyword cannot start at once; a scan is drawn with its own size and spacing; a stored scan's `top[rank - 1]` is the business at that Google rank (gaps and repeats no longer shift the ranks after them).
 - **MCP:** `grid_scan` (cost first, `confirm: true` to start), `grid_results` (the four numbers, the change, a text map, who owns the map), `grid_competitors` (their numbers and in which direction they beat you), `set_grid_schedule` (size, spacing, the weekly keywords; cost shown). **LinkMap:** `GET /api/v1/clients/:id/grid[?keyword=]` (contract updated first).
 - **Code:** `src/lib/grid/{geometry,metrics,client}.ts`, `server/gridScanner.mjs`, `src/views/local/MapGrid.tsx`, `mcp/tools/grid.mjs`. Tests: `grid_check.mjs`, `grid_mcp_check.mjs`.
 
@@ -236,6 +237,20 @@ and `grid_competitors(project, keyword)`.
 Portfolio gets a "Share of top 3 (map grid)" column. A drop of 20+ points between scans raises an alert.
 
 ---
+
+## Phase L3: every shop in the area (inside Competitors) — BUILT 2026-10-07 (OFF for every client)
+
+**Built as planned, with these notes (decided while building):**
+- **Competitors has a 5th tab, All shops nearby:** a switch (OFF; the most a pull can cost shown, a second click), the radius (10/25/50 km), Pull now (cost shown, second click), a map (your shop red; new shops green; shops in the map pack amber with their keyword count; the rest grey), and a list: rating, reviews, claimed, distance, "ranks for: 3 keywords in the map pack / none", a **new** badge, and **Watch** (adds the shop's website to the client's competitor list).
+- **How it runs:** once a month (every 28 days) for clients whose switch is ON and whose shop pin the user has CONFIRMED: one live Business Listings search for the client's categories (found by name in DataForSEO's free category list: car detailing, window tinting, paint protection film, auto restyling; cached a week) within the radius of the pin, the busiest 150 by review count. **Cost: $0.012 + $0.00036 a business, at most $0.066 a pull (about $0.07 a month); the most it can cost is reserved through the spend guard BEFORE the call**, and the real cost (the call plus what came back, about $0.05 for 100 shops) is recorded.
+- **New shops:** the first pull is the baseline. A shop that is absent from it, first seen in a later pull, within 60 days, is **new**: flagged, and one dated change-log event ("New window tinting listed 4.0 km away: Acme Tint.") in What changed. A shop keeps the date RankLens first saw it.
+- **Code:** `src/lib/area/{area,client}.ts`, `server/areaShops.mjs`, `listingsCategories` / `listingsSearch` in `companion/providers/dataforseo.mjs`, `mcp/tools/area.mjs`, `src/views/competitors/AreaShops.tsx`; tables `market_business` and `area_pull`. Tests: `area_check.mjs`, `area_mcp_check.mjs`.
+- **MCP:** `area_businesses`, `set_area_shops` (cost first, `confirm: true` to switch on). **LinkMap:** `GET /api/v1/clients/:id/area[?newOnly=1]` (contract updated first).
+- **`/healthz` now also says `market: "on"` once the market store and its API are up** (`"starting"` before, `"unavailable"` if they failed), so a deploy can be checked without signing in.
+- **The request format is the one thing not confirmed on a real account** (the coordinate with the radius in km, the category ids): one real pull (under 7 cents) confirms it before any client is switched on; needs the user's yes.
+- **Not built:** the Today's Focus alert feed (the new-shop event shows in What changed).
+
+**Original spec:**
 
 ## Phase L3: every shop in the area (inside Competitors)
 

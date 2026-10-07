@@ -164,6 +164,37 @@ CREATE TABLE IF NOT EXISTS grid_biz (
   domain TEXT,
   PRIMARY KEY (scan_id, key)
 );
+-- Every shop in the area (phase L3, paid, per client switch): the businesses a monthly Business Listings search found around
+-- the shop. first_seen is when RankLens first stored it (a shop absent from the FIRST pull and present later is new).
+CREATE TABLE IF NOT EXISTS market_business (
+  client TEXT NOT NULL,
+  cid TEXT NOT NULL,
+  title TEXT NOT NULL,
+  category TEXT,
+  categories TEXT,
+  rating REAL,
+  reviews INTEGER,
+  claimed INTEGER,
+  domain TEXT,
+  phone TEXT,
+  address TEXT,
+  lat REAL,
+  lng REAL,
+  listed_since TEXT,
+  first_seen INTEGER NOT NULL,
+  last_seen INTEGER NOT NULL,
+  PRIMARY KEY (client, cid)
+);
+CREATE TABLE IF NOT EXISTS area_pull (
+  client TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  found INTEGER NOT NULL,
+  total INTEGER,
+  cost REAL NOT NULL DEFAULT 0,
+  radius_km REAL,
+  categories TEXT,
+  PRIMARY KEY (client, at)
+);
 -- Competitors' backlinks (Phase 2): one import = one export file (Ahrefs, Semrush, Mangools) or one API pull,
 -- for ONE competitor of ONE client. Only complete imports count; the latest per tool + report is current.
 CREATE TABLE IF NOT EXISTS bl_import (
@@ -758,10 +789,51 @@ function createMarketStore(db, file) {
   function lastScans(client) {
     return Object.fromEntries(prep("SELECT keyword, MAX(started_at) AS at FROM grid_scan WHERE client = ? AND status IN ('done', 'partial', 'running') GROUP BY keyword").all(String(client)).map((r) => [r.keyword, r.at]));
   }
+  /** The newest scans of one keyword (any status), newest first: what the weekly rule reads (a failed scan counts, so it is never re-bought in a loop). */
+  const recentScans = (client, keyword, limit = 8) => prep("SELECT id, status, started_at FROM grid_scan WHERE client = ? AND keyword = ? ORDER BY started_at DESC LIMIT ?").all(String(client), kwKey(keyword), limit).map((r) => ({ id: r.id, status: r.status, startedAt: r.started_at }));
   /** A scan left "running" by a restart can never finish: mark it, keeping what it holds. */
   function failStaleScans(before, reason = "the server restarted while it ran") {
     return Number(prep("UPDATE grid_scan SET status = 'failed', finished_at = ?, error = ? WHERE status = 'running' AND started_at < ?").run(Date.now(), reason, before).changes);
   }
+
+
+  // --- every shop in the area (phase L3) -------------------------------------------------------------------------
+
+  /** Store a pull's businesses; a shop already stored keeps its first_seen. Returns the ones that are NEW to the store, in order. */
+  function putArea(client, at, shops, { total = null, cost = 0, radiusKm = null, categories = [] } = {}) {
+    const sel = prep("SELECT 1 FROM market_business WHERE client = ? AND cid = ?");
+    const ins = prep("INSERT INTO market_business (client, cid, title, category, categories, rating, reviews, claimed, domain, phone, address, lat, lng, listed_since, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    const upd = prep("UPDATE market_business SET title = ?, category = ?, categories = ?, rating = ?, reviews = ?, claimed = ?, domain = ?, phone = ?, address = ?, lat = ?, lng = ?, listed_since = COALESCE(?, listed_since), last_seen = ? WHERE client = ? AND cid = ?");
+    const fresh = [];
+    db.exec("BEGIN");
+    try {
+      for (const b of shops) {
+        const vals = [b.title, b.category ?? null, JSON.stringify(b.categories ?? []), b.rating ?? null, b.reviews ?? null, b.claimed == null ? null : b.claimed ? 1 : 0, b.domain ?? null, b.phone ?? null, b.address ?? null, b.lat ?? null, b.lng ?? null];
+        if (sel.get(String(client), String(b.cid))) upd.run(...vals, b.listedSince ?? null, Math.floor(at), String(client), String(b.cid));
+        else {
+          ins.run(String(client), String(b.cid), ...vals, b.listedSince ?? null, Math.floor(at), Math.floor(at));
+          fresh.push(b);
+        }
+      }
+      prep("INSERT OR REPLACE INTO area_pull (client, at, found, total, cost, radius_km, categories) VALUES (?, ?, ?, ?, ?, ?, ?)").run(String(client), Math.floor(at), shops.length, total, Number(cost) || 0, radiusKm, JSON.stringify(categories));
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+    return fresh;
+  }
+  const areaOut = (r) => ({ cid: r.cid, title: r.title, ...(r.category ? { category: r.category } : {}), categories: r.categories ? JSON.parse(r.categories) : [], ...(r.rating != null ? { rating: r.rating } : {}), ...(r.reviews != null ? { reviews: r.reviews } : {}), ...(r.claimed != null ? { claimed: !!r.claimed } : {}), domain: r.domain ?? null, ...(r.phone ? { phone: r.phone } : {}), ...(r.address ? { address: r.address } : {}), ...(r.lat != null ? { lat: r.lat, lng: r.lng } : {}), listedSince: r.listed_since ?? null, firstSeen: r.first_seen, lastSeen: r.last_seen });
+  /** Every stored business of a client seen in the newest pull. */
+  function areaShops(client) {
+    const last = prep("SELECT MAX(at) AS at FROM area_pull WHERE client = ?").get(String(client))?.at;
+    if (last == null) return [];
+    return prep("SELECT * FROM market_business WHERE client = ? AND last_seen >= ? ORDER BY COALESCE(reviews, 0) DESC, title").all(String(client), last).map(areaOut);
+  }
+  /** The pulls of a client, newest first. */
+  const areaPulls = (client, limit = 24) => prep("SELECT at, found, total, cost, radius_km, categories FROM area_pull WHERE client = ? ORDER BY at DESC LIMIT ?").all(String(client), limit).map((r) => ({ at: r.at, found: r.found, total: r.total, costUsd: r.cost, radiusKm: r.radius_km, categories: JSON.parse(r.categories || "[]") }));
+  /** When the first pull was made (a shop first seen after it is "new"), or null. */
+  const firstAreaPull = (client) => prep("SELECT MIN(at) AS at FROM area_pull WHERE client = ?").get(String(client))?.at ?? null;
 
   // --- the change log ----------------------------------------------------------------------------
 
@@ -1008,5 +1080,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, history, positions, lastChecked, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, finishScan, scansOf, scanById, scanPoints, lastScans, failStaleScans, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
+  return { file, db, addCheck, has, latest, history, positions, lastChecked, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, finishScan, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
 }

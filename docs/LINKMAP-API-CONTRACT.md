@@ -353,6 +353,11 @@ average total rank with "not found" counting as 21; the percentage of points whe
 With `?keyword=` the newest scan also carries `points: [{row, col, lat, lng, rank | null}]` (row 0 is the northern edge) and `leaders: [{name, domain, cid, shareTop3, avgTotalRank, foundAt}]`:
 who owns the map. A point whose check failed is left out of every number.
 
+**Every shop in the area (Local phase L3, 2026-10-07; `docs/LOCAL-AND-AI-PLAN.md`).** Read-only, scope `read`, spends nothing.
+`GET /api/v1/clients/:id/area[?newOnly=1]` returns `{schemaVersion, client, asOf, tracking: {on, radiusKm}, lastPullAt, firstPullAt, items: [shop], nextCursor}`; a shop: `{cid, title, category,
+categories[], rating, reviews, claimed, domain, address, km (from the shop), mapKeywords (keywords on which it is in the map top 10), bestMaps, isNew (first seen after the first pull,
+within 60 days), watched (on the client's competitor list), firstSeen, lastSeen}`. Empty until the client's "All shops nearby" switch has been on for one monthly pull.
+
 **GSC-derived reads (Keyword Map snapshot).** Not in v1. A passthrough that runs the MCP tools inside the server would load the
 whole vault into the production server's memory (the reason the vault was shrunk), so it is not built. Real endpoints for those
 reads, from the server's own stores, are a follow-up (v1.2). Until then LinkMap keeps its MCP-child pull for them.

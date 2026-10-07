@@ -34,6 +34,8 @@ export interface ParsedAnswer {
   /** Businesses and brands the answer lists, in its own order (empty when the platform gives none). */
   entities: Named[];
   sources: Source[];
+  /** Pages the platform read to build the answer without citing them (ChatGPT's `search_results`): kept, never counted as citations. */
+  searchResults?: Source[];
   fanOut: string[];
   checkUrl?: string;
   model?: string;
@@ -72,20 +74,34 @@ export function norm(s: string): string {
 }
 
 const SUFFIXES = /\b(llc|inc|co|corp|ltd|the)\b/g;
-const GENERIC_TAIL = new Set(["detailing", "detailers", "detailer", "auto", "autos", "automotive", "services", "service", "shop", "studio", "spa", "naples", "fl", "florida"]);
+/** Words of what a business IS (stripped from the end of a name to make a shorter variant): "So Fresh So Clean Detailers" → "so fresh so clean". Never a place. */
+const BUSINESS_TAIL = new Set(["detailing", "detailers", "detailer", "detail", "auto", "autos", "automotive", "services", "service", "shop", "studio", "spa", "wash", "mobile"]);
+/** Words that say nothing about WHICH business: its trade, a place, a connective. A variant made only of these matches everyone ("auto detailing"). */
+const GENERIC = new Set([
+  ...BUSINESS_TAIL,
+  ...["car", "cars", "truck", "trucks", "boat", "boats", "marine", "tint", "tinting", "window", "windows", "ppf", "paint", "protection", "film", "coating", "coatings", "ceramic", "wrap", "wraps", "and", "of", "in", "at", "for", "best", "top", "pro", "pros"],
+  ...["naples", "fl", "florida", "marco", "island", "bonita", "springs", "estero", "fort", "myers", "miami", "tampa", "orlando", "usa", "us", "america", "american", "national", "local"],
+]);
+const substantive = (v: string) => v.split(" ").some((w) => w && !GENERIC.has(w) && !/^\d+$/.test(w));
 
-/** Name variants worth matching: as written, without a company suffix, and without generic trailing words ("So Fresh So Clean Detailers" → "so fresh so clean"). */
+/**
+ * Name variants worth matching: the full name always (without a company suffix), plus shorter ones made by dropping a trailing word that
+ * only says what the business is ("So Fresh So Clean Detailers" → "so fresh so clean"). A shorter variant must keep a word that names the
+ * business (not a trade, a place or a connective), must keep at least two words and five letters, and never drops a place: "Ceramic Pro
+ * Naples" stays "ceramic pro naples", never the national brand "ceramic pro"; "Auto Detailing Naples FL" gets no variant at all.
+ */
 export function nameVariants(name: string): string[] {
   const base = norm(name).replace(SUFFIXES, " ").replace(/\s+/g, " ").trim();
   if (!base) return [];
   const out = new Set<string>([base]);
   const words = base.split(" ");
   let n = words.length;
-  while (n > 2 && GENERIC_TAIL.has(words[n - 1])) {
+  while (n > 2 && BUSINESS_TAIL.has(words[n - 1])) {
     n--;
-    out.add(words.slice(0, n).join(" "));
+    const v = words.slice(0, n).join(" ");
+    if (v.replace(/ /g, "").length >= 5 && substantive(v)) out.add(v);
   }
-  // A name of one short common word would match everything: keep only variants of some substance.
+  // A name of one short common word would match everything: the full name is kept only if it has some substance (five letters).
   return [...out].filter((v) => v.replace(/ /g, "").length >= 5);
 }
 
@@ -105,33 +121,54 @@ export function competitorIdentity(o: { domain: string; names?: readonly string[
   return { key: d, label: (o.names ?? [])[0] ?? d, names: [...names], domains: [d] };
 }
 
-const wordRe = (phrase: string) => new RegExp(`(?:^| )${phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: |$)`);
+const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** A phrase as whole words in a normalised text (letters, digits and spaces only). */
+const wordRe = (phrase: string, flags = "") => new RegExp(`(?<![a-z0-9_])${esc(phrase)}(?![a-z0-9_])`, flags);
+/** A domain as written in a text, on its own boundaries: "sfsc.com" is in "see sfsc.com/x" and "www.sfsc.com", not in "notsfsc.com" or "sfsc.com.au". */
+export const domainRe = (d: string, flags = "i") => new RegExp(`(?<![a-z0-9.-])(?:www\\.)?${esc(d.toLowerCase())}(?![a-z0-9-]|\\.[a-z])`, flags);
 
-/** Where an identity is first named in a normalised text (index into it), or -1. Names match whole words; a domain matches as written. */
-function firstMention(text: string, rawText: string, id: Identity): number {
-  let best = -1;
-  const take = (i: number) => {
-    if (i >= 0 && (best < 0 || i < best)) best = i;
+/**
+ * Where each identity is first named in an answer's text (index; the ordering only needs a rank), by name and by domain. Names are
+ * matched LONGEST FIRST and what a longer name matched is blanked out before the shorter ones are looked for, so the client "Detail Pros"
+ * is not credited with a mention of the competitor "Naples Detail Pros".
+ */
+function firstMentions(text: string, rawText: string, ids: readonly Identity[]): Map<string, number> {
+  const at = new Map<string, number>();
+  const take = (key: string, i: number) => {
+    if (i >= 0 && (!at.has(key) || i < (at.get(key) as number))) at.set(key, i);
   };
-  for (const n of id.names) {
-    const m = wordRe(n).exec(text);
-    if (m) take(m.index + (text[m.index] === " " ? 1 : 0));
+  const pairs = ids.flatMap((id) => id.names.map((n) => ({ id, n }))).sort((x, y) => y.n.length - x.n.length);
+  let work = text;
+  for (const { id, n } of pairs) {
+    const re = wordRe(n, "g");
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(work))) {
+      take(id.key, m.index);
+      work = `${work.slice(0, m.index)}${"_".repeat(n.length)}${work.slice(m.index + n.length)}`;
+      re.lastIndex = m.index + n.length;
+    }
   }
-  const raw = rawText.toLowerCase();
-  for (const d of id.domains) {
-    // The text index is only used for ordering, so a position in the raw text is enough.
-    take(raw.indexOf(d));
-    take(raw.indexOf(`www.${d}`));
-  }
-  return best;
+  for (const id of ids) for (const d of id.domains) take(id.key, rawText.search(domainRe(d)));
+  return at;
 }
 
-/** Does a named entity (a listed business or brand) match this identity, by name or domain? */
-function entityIs(e: Named, id: Identity): boolean {
+/** Which identity a listed business or brand is: by domain first, then by name: an exact name beats a name found inside, and the longest wins. */
+function entityOwner(e: Named, ids: readonly Identity[]): string | null {
   const d = normalizeDomain(e.domain ?? e.url ?? undefined);
-  if (d && id.domains.some((x) => d === x || d.endsWith(`.${x}`))) return true;
+  if (d) {
+    const hit = ids.find((id) => id.domains.some((x) => d === x || d.endsWith(`.${x}`)));
+    if (hit) return hit.key;
+  }
   const n = norm(e.name);
-  return !!n && id.names.some((x) => n === x || wordRe(x).test(n));
+  if (!n) return null;
+  let best: { key: string; score: number } | null = null;
+  for (const id of ids) {
+    for (const x of id.names) {
+      const score = n === x ? 1_000_000 + x.length : wordRe(x).test(n) ? x.length : 0;
+      if (score && (!best || score > best.score)) best = { key: id.key, score };
+    }
+  }
+  return best?.key ?? null;
 }
 
 const sourceIs = (s: Source, id: Identity) => {
@@ -142,12 +179,12 @@ const sourceIs = (s: Source, id: Identity) => {
 const plain = (md: string) => md.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`#>]+/g, "").replace(/\s+/g, " ").trim();
 
 /** The sentence of the answer that names an identity, markdown dropped (up to 240 characters). */
-function snippetFor(text: string, id: Identity): string | null {
+function snippetFor(text: string, id: Identity, others: readonly Identity[] = []): string | null {
   const flat = plain(text);
   const sentences = flat.split(/(?<=[.!?])\s+/);
   for (const s of sentences) {
-    const n = norm(s);
-    if (id.names.some((x) => wordRe(x).test(n)) || id.domains.some((d) => s.toLowerCase().includes(d))) return s.length > 240 ? `${s.slice(0, 237)}…` : s;
+    // The same rule as the mention itself: a sentence naming a longer competitor name that contains the client's is not the client's.
+    if (firstMentions(norm(s), s, [id, ...others]).has(id.key)) return s.length > 240 ? `${s.slice(0, 237)}…` : s;
   }
   return null;
 }
@@ -168,9 +205,10 @@ export function analyzeAnswer(a: ParsedAnswer, client: Identity, competitors: re
     seen.add(k);
     named.push({ name, who });
   };
-  for (const e of a.entities) add(e.name, all.find((id) => entityIs(e, id))?.key ?? null);
+  for (const e of a.entities) add(e.name, entityOwner(e, all));
+  const found = firstMentions(text, a.text, all);
   const inText = all
-    .map((id) => ({ id, at: firstMention(text, a.text, id) }))
+    .map((id) => ({ id, at: found.get(id.key) ?? -1 }))
     .filter((x) => x.at >= 0 && !seen.has(x.id.key))
     .sort((x, y) => x.at - y.at);
   for (const x of inText) add(x.id.label, x.id.key);
@@ -185,6 +223,6 @@ export function analyzeAnswer(a: ParsedAnswer, client: Identity, competitors: re
     ...me,
     competitors: competitors.map((c) => ({ key: c.key, name: c.label, ...(({ mentioned, rank, cited }) => ({ mentioned, rank, cited }))(read(c)) })),
     named,
-    snippet: me.mentioned ? snippetFor(a.text, client) : null,
+    snippet: me.mentioned ? snippetFor(a.text, client, competitors) : null,
   };
 }

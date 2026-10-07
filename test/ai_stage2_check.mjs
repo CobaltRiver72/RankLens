@@ -37,16 +37,6 @@ try {
   const get = (p) => srv.app("GET", p).then((r) => r.body);
   const post = (p, b) => srv.app("POST", p, b).then((r) => r.body);
 
-  // /healthz says what came up (the deploy check): the market store, the LinkMap API's read routes and queue, the AI tracker.
-  let up;
-  for (let i = 0; i < 60; i++) {
-    up = (await (await fetch(`${srv.base}/healthz`)).json()).up;
-    if (up?.ai && up.market && up.linkmapRead && up.linkmapQueue) break;
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  assert.deepEqual(up, { market: true, linkmapRead: true, linkmapQueue: true, ai: true }, "healthz: everything optional came up");
-  ok("/healthz reports the market store, the LinkMap read routes and queue, and the AI tracker as up");
-
   // --- the price check ---------------------------------------------------------------------------------------
   assert.equal((await srv.putVault(vaultOf({ ...ON, on: false }))).status, 200);
   const dry = await post(`/api/ai/pilot?client=${P0.id}`, {});

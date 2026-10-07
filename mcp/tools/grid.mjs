@@ -157,7 +157,10 @@ export function registerGridTools(server) {
       if (unknown.length) throw new Error(`Not active tracked keywords for ${p.name}: ${unknown.join(", ")}.`);
       const per = scanCost(cfg, 1).perKeywordUsd;
       const month = +(nextWeekly.length * per * (30 / 7)).toFixed(4);
-      const spendsMore = nextWeekly.length > (p.mapGrid?.weekly ?? []).length;
+      // Anything that raises what the weekly scans cost needs confirm: a keyword that is new, or a bigger grid for the keywords already on.
+      const before = p.mapGrid?.weekly ?? [];
+      const oldMonth = +(before.length * scanCost(normalizeGrid(p.mapGrid), 1).perKeywordUsd * (30 / 7)).toFixed(4);
+      const spendsMore = month > oldMonth + 1e-9 || nextWeekly.some((k) => !before.map(rosterKey).includes(k));
       if (dryRun || (spendsMore && !confirm)) {
         return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `${nextWeekly.length} keyword(s) scanned weekly on a ${cfg.size}×${cfg.size} grid, ${cfg.spacingMiles} mile(s) apart: $${per} a scan, about $${month} over 30 days.${spendsMore ? " This spends money: pass confirm: true to save it." : ""}`, grid: cfg, weekly: nextWeekly, costOver30Days: month });
       }

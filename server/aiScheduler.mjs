@@ -15,6 +15,7 @@
 import crypto from "node:crypto";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { toSerpLocation } from "../src/lib/serp/location.ts";
+import { confirmedHome } from "../src/lib/serp/point.ts";
 import { analyzeAnswer, clientIdentity, competitorIdentity } from "../src/lib/ai/identity.ts";
 import { moneySpent, parseAiResult } from "../src/lib/ai/parse.ts";
 import { PLATFORMS, platformOf } from "../src/lib/ai/platforms.ts";
@@ -64,11 +65,12 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
     const aliases = project.aiAliases ?? {};
     const withLoc = kws.find((k) => k.location);
     const loc = withLoc ? toSerpLocation(withLoc.location) : null;
-    const hp = project.homePoint;
+    // Only a pin the user confirmed is a place to ask from (an unconfirmed guess would put every answer in the wrong spot).
+    const hp = confirmedHome(project);
     return {
       client: clientIdentity({ name: project.name, domain: projectDomain(project), aliases: aliases.client }),
       competitors: [...domains].map((d) => competitorIdentity({ domain: d, names: names.get(d) ? [names.get(d)] : [], aliases: aliases.competitors?.[d] })),
-      request: { languageCode: "en", locationName: loc?.locationName ?? null, city: withLoc?.location ?? null, point: hp && Number.isFinite(hp.lat) && Number.isFinite(hp.lng) ? { lat: hp.lat, lng: hp.lng } : null },
+      request: { languageCode: "en", locationName: loc?.locationName ?? null, city: withLoc?.location ?? null, point: hp ? { lat: hp.lat, lng: hp.lng } : null },
     };
   }
 
@@ -130,17 +132,37 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
       const prompts = (p.aiPrompts ?? []).filter((x) => !promptIds || promptIds.includes(x.id));
       const existing = store.existing(p.id, at - 45 * DAY);
       const pl = planRuns({ tracking, prompts, existing, now: at, force });
-      const subset = !!(promptIds || platforms);
       const specs = pl.specs.filter((s) => !platforms || platforms.includes(s.platform));
       const byId = new Map(prompts.map((x) => [x.id, x]));
-      const runs = specs.map((s) => ({ id: runId(), client: p.id, promptId: s.promptId, promptText: byId.get(s.promptId).text, promptKind: byId.get(s.promptId).kind, platform: s.platform, sample: s.sample, kind: subset && s.kind === "cycle" ? "manual" : s.kind, cycleAt: s.cycleAt }));
+      const runs = specs.map((s) => ({ id: runId(), client: p.id, promptId: s.promptId, promptText: byId.get(s.promptId).text, promptKind: byId.get(s.promptId).kind, platform: s.platform, sample: s.sample, kind: s.kind, cycleAt: s.cycleAt }));
+      // A subset asked for now keeps the kind the plan gave it ("cycle" fills that cycle's slot): stored as "manual" it left the slot empty,
+      // and the next tick bought the same runs again.
       run.queued += store.addRuns(runs, at);
     }
   }
 
+  /** Why a queued run must NOT be posted now, or null. A price-check run (kind "pilot") is one confirmed action: it needs no tracking switch. */
+  function unwanted(r, project, at) {
+    if (!project || project.trashedAt || project.deletedAt) return "not sent: the client is gone";
+    if (r.kind === "pilot") return null;
+    if (!project.aiTracking?.on) return "not sent: AI tracking was switched off";
+    const age = at - r.cycleAt;
+    const limit = r.kind === "cycle" ? (project.aiTracking.cadence === "monthly" ? 31 * DAY : 8 * DAY) : 2 * DAY;
+    if (age > limit) return "not sent: it belonged to an earlier cycle";
+    return null;
+  }
+
   /** POST queued runs: per platform, batches of 100, each reserved through the spend guard first. */
-  async function post(run) {
-    const queued = store.queued(1000);
+  async function post(run, snap) {
+    // Re-check every queued run against the client NOW: a run left queued (the ceiling stopped a tick, there was no key) is bought later,
+    // so it must still be wanted: the client not trashed, its switch still on, and the run of the cycle in progress, not an old one.
+    const projects = new Map((snap?.tables.project ?? []).map((p) => [p.id, p]));
+    const at = now();
+    const queued = store.queued(1000).filter((r) => {
+      const why = unwanted(r, projects.get(r.client), at);
+      if (why) store.markError(r.id, why, at);
+      return !why;
+    });
     if (!queued.length) return;
     const prices = measuredUsd();
     for (const pl of PLATFORMS) {
@@ -198,7 +220,7 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
           ctxCache = contexts;
           await readPosted(contexts, run);
           if (!opts.noPlan) await plan(snap, run, opts);
-          await post(run);
+          await post(run, snap);
           store.trimMarkdown(4);
         } else run.note = "no vault yet";
       } catch (e) {
@@ -236,7 +258,7 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
      * The cost pilot for Claude and Perplexity (their price is the provider's token cost, so it is MEASURED, not guessed): ten real calls
      * (five prompts each, the client's own first prompts), after which the real `money_spent` of each replaces the estimate and the two
      * platforms can be switched on. Without `confirm` it only says what it would do and the most it could cost. It does not need the
-     * tracking switch (it is one explicit, confirmed action), is never planned by the schedule, and its runs are kept as manual ones.
+     * tracking switch (it is one explicit, confirmed action), is never planned by the schedule, and its runs are kept as kind "pilot" (posted though tracking is off; never part of a cycle).
      */
     async pilot({ clientId, confirm = false }) {
       const snap = await vault.read(["project"]);
@@ -255,7 +277,7 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
       for (const platform of platforms) {
         for (let i = 0; i < PILOT_CALLS; i++) {
           const pr = prompts[i % prompts.length];
-          runs.push({ id: runId(), client: p.id, promptId: pr.id, promptText: pr.text, promptKind: pr.kind, platform, sample: Math.floor(i / prompts.length) + 1, kind: "manual", cycleAt: at });
+          runs.push({ id: runId(), client: p.id, promptId: pr.id, promptText: pr.text, promptKind: pr.kind, platform, sample: Math.floor(i / prompts.length) + 1, kind: "pilot", cycleAt: at });
         }
       }
       store.addRuns(runs, at);

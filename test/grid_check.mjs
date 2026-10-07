@@ -10,7 +10,7 @@ import { DEFAULT_GRID, GRID_DEPTH, gridPoints, gridSpanMiles, normalizeGrid, poi
 import { allMetrics, BAND_COLOR, changeBetween, clientMetrics, deltaOf, metricsOver, rankBand, rankIn } from "../src/lib/grid/metrics.ts";
 import { distanceKm } from "../src/lib/serp/point.ts";
 import { openMarketStore } from "../server/marketStore.mjs";
-import { createGridScanner, bizKey } from "../server/gridScanner.mjs";
+import { createGridScanner, bizKey, weeklyDue } from "../server/gridScanner.mjs";
 import { createMarketApi } from "../server/marketApi.mjs";
 import { createRankScheduler } from "../server/rankScheduler.mjs";
 
@@ -202,6 +202,79 @@ function fakeMaps({ failRow = null, down = false } = {}) {
   assert.equal(scanner.sweepStale(3 * 3_600_000), 1);
   assert.equal(store.scansOf("p", { keyword: "stale kw" })[0].status, "failed");
   ok("one scan per keyword at a time; a failed point is flagged and left out; all points failing is a failed scan; the ceiling and a missing key stop it before anything is posted; a scan left running by a restart is closed");
+}
+
+
+// --- the review's findings (docs/REVIEW-2026-10-07-ai1-grid.md): a failed weekly scan is never re-bought in a loop ---------------------
+{
+  const H = 3_600_000;
+  const now = Date.parse("2026-10-14T12:00:00Z");
+  const S = (status, ago) => ({ id: `${status}${ago}`, status, startedAt: now - ago * H });
+  assert.equal(weeklyDue([], now).due, true, "never scanned: due");
+  assert.equal(weeklyDue([S("done", 24)], now).due, false, "scanned yesterday");
+  assert.equal(weeklyDue([S("done", 7 * 24)], now).due, true, "a week later");
+  assert.equal(weeklyDue([S("running", 1), S("done", 9 * 24)], now).why, "running", "one is running: not again");
+  assert.equal(weeklyDue([S("failed", 1), S("done", 9 * 24)], now).why, "backoff", "a failure waits a day");
+  assert.equal(weeklyDue([S("failed", 26), S("done", 9 * 24)], now).due, true, "then it may try once more");
+  const two = weeklyDue([S("failed", 26), S("failed", 50), S("done", 9 * 24)], now);
+  assert.deepEqual([two.due, two.stopped], [false, true], "two failures in a row: it stops, a person looks");
+  assert.equal(weeklyDue([S("failed", 26), S("failed", 50)], now).stopped, true, "never succeeded, failing: it stops too");
+  assert.equal(weeklyDue([S("failed", 26), S("done", 30), S("failed", 400)], now).due, false, "old failures before the last good scan do not count (fresh scan 30 h ago)");
+  assert.equal(weeklyDue([S("failed", 26), S("done", 8 * 24), S("failed", 9 * 24)], now).due, true, "failures before the last good scan are forgotten");
+
+  // Through the scanner: a scan that fails is not bought again every pass.
+  const store = (await openMarketStore(path.join(dir, "loop.sqlite"))).store;
+  let clock = Date.parse("2026-10-07T12:00:00Z");
+  const reserved = [];
+  const spend = { async reserve({ dataforseoUsd }) { reserved.push(dataforseoUsd); return { ok: true }; } };
+  const scanner = createGridScanner({ store, spend, maps: fakeMaps({ down: true }), now: () => clock });
+  const proj = { ...confirmed, mapGrid: { weekly: ["auto detailing"], size: 5 } };
+  const pass = async () => {
+    const r = {};
+    await scanner.run({ project: [proj], trackedKeyword: [] }, r, {});
+    await scanner.idle();
+    return r;
+  };
+  assert.equal((await pass()).grid.scans, 1, "the first try");
+  assert.equal(store.scansOf("p")[0].status, "failed");
+  for (let i = 0; i < 20; i++) {
+    clock += 15 * 60_000; // the scheduler's tick
+    await pass();
+  }
+  assert.equal(reserved.length, 1, "20 more passes in the next 5 hours bought nothing");
+  clock += DAY;
+  assert.equal((await pass()).grid.scans, 1, "a day later: one more try");
+  clock += 3 * DAY;
+  const r3 = await pass();
+  assert.equal(r3.grid?.scans ?? 0, 0, "two failures in a row: it stops");
+  assert.deepEqual(r3.grid.gaveUp, ["auto detailing"], "and says so");
+  assert.equal(reserved.length, 2);
+  ok("a failed weekly scan waits a day, tries once more, then stops and says so: it is never re-bought every 15 minutes");
+
+  // Two starts at once buy one scan.
+  const s2 = (await openMarketStore(path.join(dir, "race.sqlite"))).store;
+  const slowSpend = { async reserve({ dataforseoUsd }) { reserved.push(dataforseoUsd); await new Promise((r) => setTimeout(r, 25)); return { ok: true }; } };
+  const racer = createGridScanner({ store: s2, spend: slowSpend, maps: fakeMaps(), now: () => clock });
+  const before = reserved.length;
+  const [a, b] = await Promise.all([racer.start(confirmed, ["race kw"]), racer.start(confirmed, ["race kw"])]);
+  await racer.idle();
+  assert.equal(a.started.length + b.started.length, 1, "only one of two simultaneous starts runs");
+  assert.equal(reserved.length - before, 1, "and only one is paid for");
+
+  // A rank read from a scan is the rank Google gave, even where a result is missing or repeated.
+  const s3 = (await openMarketStore(path.join(dir, "pos.sqlite"))).store;
+  const gappy = async (items) => items.map((it) => ({ id: it.id, items: [{ type: "maps", rankGroup: 1, title: "Alpha", cid: "A" }, { type: "maps", rankGroup: 2, title: "Alpha again", cid: "A" }, { type: "maps", rankGroup: 4, title: "So Fresh Test Detailers", domain: "sofresh.invalid", cid: "42" }, { type: "maps", rankGroup: 5, title: "Echo", cid: "E" }], itemTypes: ["maps"] }));
+  gappy.available = () => true;
+  const gs = createGridScanner({ store: s3, spend, maps: gappy, now: () => clock });
+  await gs.start({ ...confirmed, mapGrid: { size: 5 } }, ["gap kw"]);
+  await gs.idle();
+  const gp = s3.scanPoints(s3.scansOf("p")[0].id).points[0];
+  assert.deepEqual(gp.top, ["A", "", "", "42", "E"], "the slot is the rank: a repeat and a gap do not shift the ones after");
+  assert.equal(gp.rank, 4);
+  assert.equal(rankIn(gp.top, "E"), 5, "a competitor's rank is read right");
+  assert.equal(rankIn(gp.top, "42"), gp.rank, "and agrees with the client's own");
+  assert.deepEqual(allMetrics([gp]).map((m) => m.key).sort(), ["42", "A", "E"], "an empty slot is not a business");
+  ok("two starts at once buy one scan; a rank read from a scan is the rank Google gave, with gaps and repeats");
 }
 
 // --- the weekly switch ----------------------------------------------------------------------------------------------

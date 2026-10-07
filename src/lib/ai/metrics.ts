@@ -15,7 +15,7 @@ export interface RunRow {
   at: number;
   /** The cycle it belongs to (the cycle's start, ms), or the day for a daily run. */
   cycleAt: number;
-  kind: "cycle" | "daily" | "manual";
+  kind: "cycle" | "daily" | "manual" | "pilot";
   mentioned: boolean;
   rank: number | null;
   cited: boolean;

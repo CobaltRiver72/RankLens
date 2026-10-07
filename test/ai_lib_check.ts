@@ -111,7 +111,8 @@ const mkPrompts = (n: number, o: Partial<AiPrompt> = {}): AiPrompt[] =>
   });
   assert.equal(chat.text, "Best: A and B.");
   assert.deepEqual(chat.entities.map((e) => [e.name, e.kind]), [["Shop A", "local"], ["Shop B", "local"], ["XPEL", "brand"]], "the local list first, in order, then brands");
-  assert.deepEqual(chat.sources.map((s) => [s.domain, s.rank]), [["yelp.com", 1], ["reddit.com", 2], ["bbb.org", 3]], "sources, then each item's, then search results; one per URL; ranked");
+  assert.deepEqual(chat.sources.map((s) => [s.domain, s.rank]), [["yelp.com", 1], ["reddit.com", 2]], "sources, then each item's; one per URL; ranked: the pages ChatGPT only read are not citations");
+  assert.deepEqual(chat.searchResults?.map((s) => s.domain), ["bbb.org"], "search results are kept apart");
   assert.deepEqual(chat.fanOut, ["ceramic coating cost naples"]);
   assert.equal(chat.checkUrl, "https://chatgpt.com/?q=x");
   assert.equal(chat.model, "gpt-4o");

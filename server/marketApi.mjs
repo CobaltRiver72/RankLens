@@ -28,6 +28,10 @@
 // POST /api/market/grid/scan?client=&keywords=a|b[&size=&spacing=&zoom=][&confirm=1]   start scans (they run in the background). Without confirm=1 only the cost.
 // GET  /api/market/grid/scans?client=[&keyword=]   the scans, newest first, each with the client's four numbers and the change since the scan before
 // GET  /api/market/grid/scan?client=&id=            one scan: every point's rank, the businesses ranked, who owns the map
+// Every shop in the area (phase L3; the monthly pull SPENDS, only for clients whose "All shops nearby" switch is on):
+// GET  /api/market/area/shops?client=[&newOnly=1]   the shops of the newest pull: distance, map pack keywords, new, watched
+// GET  /api/market/area/plan?client=   who would be searched for, and the most a pull costs
+// POST /api/market/area/pull?client=[&confirm=1]    pull now (the switch must be on). Without confirm=1 only the cost. SPENDS.
 // GET  /api/market/geocode?q=                               a place name → a point (OpenStreetMap), for "check from another city"
 //
 // Competitors' backlinks (Phase 2), never mixed with the client's own:
@@ -52,6 +56,7 @@ import { createGeocoder } from "./geocode.mjs";
 import { gbpCompare } from "./gbpTracker.mjs";
 import { reviewStats } from "../src/lib/gbp/tracking.ts";
 import { scanSummary } from "./gridScanner.mjs";
+import { areaView } from "./areaShops.mjs";
 import { clientMetrics, deltaOf } from "../src/lib/grid/metrics.ts";
 import { normalizeGrid } from "../src/lib/grid/geometry.ts";
 
@@ -73,7 +78,7 @@ async function readBody(req) {
   }
 }
 
-export function createMarketApi({ store, scheduler, sendJson, spend = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, readProject = null }) {
+export function createMarketApi({ store, scheduler, sendJson, spend = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, area = null, readProject = null }) {
   const days = (url, dflt) => {
     const n = Number(url.searchParams.get("days"));
     return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 3650) : dflt;
@@ -175,6 +180,27 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
           const run = {};
           await gbp.run({ project: [project] }, run, { projectId: client, force: true });
           return sendJson(res, run.gbp?.stopped ? 429 : 200, { ok: !run.gbp?.stopped, run: run.gbp ?? null, message: run.gbp?.stopped }), true;
+        }
+        return sendJson(res, 404, { ok: false, code: "not-found" }), true;
+      }
+      if (p.startsWith("/api/market/area/")) {
+        if (!needClient()) return true;
+        const q = (k) => url.searchParams.get(k);
+        const project = readProject ? await readProject(client) : null;
+        if (!project) return sendJson(res, 404, { ok: false, code: "no-such-client", message: "That client isn't in the vault (yet)." }), true;
+        if (!area) return sendJson(res, 503, { ok: false, code: "area-off", message: "Nearby shop reads aren't set up on this server." }), true;
+        if (req.method === "GET" && p === "/api/market/area/shops") {
+          const v = areaView(store, project, now());
+          return sendJson(res, 200, { ok: true, tracking: { on: !!project.areaShops?.on, radiusKm: project.areaShops?.radiusKm ?? 25 }, firstPullAt: v.firstPullAt, lastPullAt: v.pulls[0]?.at ?? null, pulls: v.pulls, shops: q("newOnly") === "1" ? v.rows.filter((r) => r.isNew) : v.rows }), true;
+        }
+        if (req.method === "GET" && p === "/api/market/area/plan") return sendJson(res, 200, { ok: true, ...(await area.plan(project)) }), true;
+        if (req.method === "POST" && p === "/api/market/area/pull") {
+          const pl = await area.plan(project);
+          if (!pl.cfg.on) return sendJson(res, 409, { ok: false, code: "off", message: "All shops nearby is off for this client: switch it on first (it shows its cost)." }), true;
+          if (pl.blocked) return sendJson(res, pl.blocked.code === "no-pin" ? 409 : 400, { ok: false, code: pl.blocked.code, message: pl.blocked.reason }), true;
+          if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, costMaxUsd: pl.costMaxUsd, categories: pl.categories.names, radiusKm: pl.cfg.radiusKm, lastPullAt: pl.lastPullAt }), true;
+          const r = await area.pull(project, { force: true });
+          return sendJson(res, r.ok ? 200 : r.code === "spend-ceiling" ? 429 : 400, { ...r, ok: !!r.ok, ...(r.ok ? {} : { message: r.reason }) }), true;
         }
         return sendJson(res, 404, { ok: false, code: "not-found" }), true;
       }

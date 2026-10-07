@@ -58,11 +58,37 @@ try {
   assert.equal((await call("ai_prompts", { project: P.id })).prompts.length, 3, "refusals wrote nothing");
   ok("set_ai_prompts refuses the agency name, 'disavow' and more than 5 starred; nothing written");
 
+  // set_ai_prompts keeps what it doesn't set (platforms, keyword) and, with tracking ON, shows what the list costs and needs a confirm to raise it.
+  const keep = { id: "ai|keep", text: "keep this one", kind: "commercial", starred: false, active: true, createdAt: 5, keyword: "ceramic coating naples", platforms: ["chatgpt"] };
+  const ON = { on: true, since: 1, tier: "core", platforms: ["chatgpt", "gemini", "ai_overview", "ai_mode", "copilot"], cadence: "weekly", starredDaily: false, apiPromptLimit: 10 };
+  const put2 = await srv.putVault({ project: [{ ...P, aiTracking: ON, aiPrompts: [keep] }], trackedKeyword: [tk("ceramic coating naples"), tk("window tinting naples")], linkPlanItem: [], placementKit: [], placementVersion: [], authorProfile: [], workItem: [], annotation: [], issue: [], "~tombstones": [] });
+  assert.equal(put2.status, 200, JSON.stringify(put2.body));
+  const more = [{ text: "keep this one", kind: "commercial" }, { text: "a brand new prompt", kind: "commercial" }, { text: "another new prompt", kind: "question" }];
+  const d = await call("set_ai_prompts", { project: P.id, prompts: more, dryRun: true });
+  assert.equal(d.costChange.trackingOn, true);
+  assert.ok(d.costChange.addedMonthlyUsd > 0, "tracking ON: two more prompts cost more");
+  assert.match(d.summary, /Tracking is ON: \$/);
+  const gate = await call("set_ai_prompts", { project: P.id, prompts: more });
+  assert.equal(gate.needsConfirm, true, "tracking ON and the cost rises: a confirm is needed");
+  assert.match(gate.summary, /Nothing was saved/);
+  assert.equal((await call("ai_prompts", { project: P.id })).prompts.length, 1, "nothing was saved");
+  const done = await call("set_ai_prompts", { project: P.id, prompts: more, confirm: true });
+  assert.match(done.summary, /it is ON/);
+  const rowsNow = ((await srv.app("GET", "/__vault/tables?names=project")).body.tables.project).find((x) => x.id === P.id).aiPrompts;
+  assert.equal(rowsNow.length, 3);
+  const old = rowsNow.find((x) => x.text === "keep this one");
+  assert.deepEqual([old.keyword, old.platforms, old.createdAt], ["ceramic coating naples", ["chatgpt"], 5], "a kept prompt keeps its platforms, keyword and age");
+  assert.equal(old.id, "ai|keep", "and its id (its history)");
+  // fewer prompts, or tracking off: no confirm
+  const fewer = await call("set_ai_prompts", { project: P.id, prompts: [{ text: "keep this one", kind: "commercial" }] });
+  assert.equal(fewer.needsConfirm, undefined);
+  ok("set_ai_prompts keeps platforms, keyword and age; with tracking ON it shows the monthly cost change and needs a confirm to raise it");
+
   const vis = await call("ai_visibility", { project: P.id });
   assert.equal(vis.runs, 0);
   assert.deepEqual(vis.changes, []);
-  assert.equal(vis.matrix.prompts.length, 3);
-  const ans = await call("ai_answer", { project: P.id, prompt: after.prompts[0].text, platform: "chatgpt" });
+  assert.equal(vis.matrix.prompts.length, 1);
+  const ans = await call("ai_answer", { project: P.id, prompt: "keep this one", platform: "chatgpt" });
   assert.deepEqual(ans.runs, []);
   assert.equal(ans.platform.id, "chatgpt");
   ok("ai_visibility and ai_answer: empty and honest before anything has run");
