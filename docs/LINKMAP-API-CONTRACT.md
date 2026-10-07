@@ -434,3 +434,161 @@ Envelope as everywhere (`schemaVersion`, `client`, `asOf`), then:
 - `platforms[].sentiment`: `{"positive": 3, "neutral": 5, "negative": 1}`, present only when the client's sentiment switch is ON and some answers were read. It counts the sentences of the newest cycle that name the client.
 - `discovery`: `{"pulledAt": "2026-10-01T…Z", "domain": {"google": {"total": 12}, "chatgpt": {"total": 3}}, "questions": [{"platform": "google", "question": "…", "cited": true}], "topSources": [{"domain": "yelp.com", "mentions": 41}]}`, present only when the client's monthly discovery switch is ON and a pull has run. It comes from DataForSEO's LLM Mentions database (Google AI Overviews and ChatGPT, US/English, every question, not RankLens's own prompts): which answers already name or cite the client's domain, and which domains the AIs cite most for its topics. `questions` has at most 30 rows, `topSources` at most 30.
 - `fanOut` (already in §9) is the list of content ideas LinkMap may use as gaps.
+
+## 10. Site plan: prune, merge, 301 (v1.5, 2026-10-07; agreed by both PMs)
+
+**Purpose**
+- LinkMap decides, for a set of pages (e.g. every `/area-we-serve/<city>/<service>/` page), whether each page stays,
+  is improved, is merged, or is deleted with a 301.
+- **The owner approves each page once, in RankLens Decisions, never again in LinkMap.** LinkMap reads the approved
+  state back.
+
+### 10.1 Read: Search Console per page (scope `read`)
+
+`GET /api/v1/clients/:id/gsc/pages`
+- Every page with Search Console data: `{url, urlKey, windows: {d28, d90, m12, lifetime}}`.
+- Each window is `{clicks, impressions, ctr, position}`.
+- Variants are folded (case, query string, `/index.html`).
+- **Only synced, settled history** (the `src/lib/gsc/coverage.ts` rules). The response carries
+  `coverage: {from, through, complete}`, and a window that history doesn't fully cover says so (`partial: true`).
+
+`GET /api/v1/clients/:id/gsc/page?url=`
+- That page's windows, as above.
+- `queries`: the top 50 per window, each `{query, clicks, impressions, position}`.
+- `backlinks: {referringDomains, dofollowDomains, bestDr, links}` (spam left out), plus `redirectsIn` (URLs known to
+  redirect to it).
+- `inSitemap`, and `kind` (the page kind from site pages).
+
+### 10.2 Job kind `site_plan`
+
+- **Subject:** `{pages: [url, …]}` or `{pattern: "/area-we-serve/*/*/"}` (the glob is matched against client page
+  keys), plus `reason?`.
+- **Queued by:** the owner in RankLens ("Plan these pages"), or Claude via MCP `request_linkmap_score` with
+  `kind: "site_plan"`, only while the client's "Send to LinkMap" is on.
+- **Dedupe:** one queued `site_plan` per client and subject at a time.
+
+### 10.3 Result payload (`complete`, scope `results`)
+
+```json
+{
+  "schemaVersion": 1,
+  "pages": [
+    {
+      "url": "https://www.example.com/area-we-serve/estero-fl/ceramic-coatings/",
+      "action": "keep | improve | merge | delete_301",
+      "target": "https://www.example.com/area-we-serve/estero-fl/",
+      "reason": "plain words",
+      "evidence": {
+        "clicks": {"d90": 0, "lifetime": 3}, "impressions": {"d90": 10, "lifetime": 210},
+        "bestPosition": 24.3, "topQueries": ["estero ceramic coating"],
+        "backlinks": {"referringDomains": 0}, "cannibalisesWith": ["https://www.example.com/area-we-serve/estero-fl/"],
+        "similarityTo": {"url": "https://www.example.com/ceramic-coating/", "score": 0.91}
+      },
+      "inlinksToFix": [
+        {"from": "https://www.example.com/ceramic-coating/", "anchor": "ceramic coating in Estero", "newTarget": "https://www.example.com/area-we-serve/estero-fl/"}
+      ],
+      "targetStatus": 200
+    }
+  ],
+  "estimate": true
+}
+```
+
+**Validation (RankLens refuses a payload that breaks any of these, `422` with the reason):**
+1. Every `url` and `target` is on the client's own domain.
+2. `target` is required for `merge` and `delete_301`.
+3. **No redirect chains:** a `target` must be a page whose action in the same payload is `keep` or `improve` (or one
+   not in the payload at all), never one being merged or deleted. `targetStatus` must be `200` (LinkMap checks it
+   before sending).
+4. `inlinksToFix` is required (may be empty) for `merge` / `delete_301`. Each entry's `newTarget` passes rule 3 too. Each entry's `newTarget` is never its own `from` page (no page links to itself).
+5. All text passes the hard-rule guard (agency name, disavow), like every LinkMap text.
+
+### 10.4 Decisions for a site plan (§8 rules apply)
+
+**Visual cards, not tables:** one card per page.
+- It shows the action, the target, the reason and the key evidence: impressions and clicks (90 days and lifetime),
+  best position, referring domains, and the inlinks to fix.
+- **Green = approve, red = reject; click to flip.** Nothing is applied until the owner clicks.
+- A page with **real clicks (≥ 10 lifetime) or any backlinks**, marked `delete_301`, shows a red warning band and
+  needs a second click.
+
+**Approved `merge` / `delete_301` becomes one Work Plan item per page** (stable dedupe key `siteplan|<urlKey>`, from
+LinkMap). It says "301 `<url>` → `<target>`, and change these links:", then lists each `inlinksToFix` entry (from
+page, anchor, new target). The work item is about changing links, not only adding a 301.
+
+**After approval**
+- "Copy redirect list" gives one line per approved 301 (`from → to`). It's offered as a copy button for the person
+  doing the redirects. The owner never has to work from a table.
+- "Verify redirects" checks each approved 301 once it's live: the source answers 301 to the target, the target answers
+  200, and there's no chain. It reuses the existing redirect check. A failure shows on the card.
+
+**`improve` decisions** become Work Plan items linking to the page's `score_page` changes when they exist.
+
+**State back to LinkMap:**
+- `GET /api/v1/clients/:id/site-plan` returns the newest plan with each page's state (`pending | approved | rejected
+  | done | verified`) and its work item id.
+- LinkMap shows that state and never asks for approval itself.
+
+**MCP:**
+- `linkmap_site_plan(project)` reads the plan and its states.
+- Approve and reject go through `apply_linkmap_decision` (dryRun first; the owner's yes).
+
+## 11. Observations: what LinkMap's crawl saw for approved work (v1.6, 2026-10-07; agreed by both PMs)
+
+**Purpose:** approved work (Decisions, site plan) is marked done in RankLens by evidence from LinkMap's crawl, so
+client reports fill themselves (`docs/REPORTS-PLAN.md`). **Redirects are not part of this.** They stay with
+RankLens's own "Verify redirects" check (§10.4): one source of truth.
+
+### 11.1 Watch list (RankLens → LinkMap)
+
+`GET /api/v1/clients/:id/watch` (scope `read`)
+- **Returns** the approved, not-yet-verified work items, each with the exact checks LinkMap can test against a crawl:
+  - `{"check": "link_present", "from": url, "to": url, "anchor"?: text}`
+  - `{"check": "link_absent", "from": url, "to": url}`. For `inlinksToFix`, an item carries both: the old link
+    absent and the new link present.
+  - `{"check": "field", "url": url, "field": "title" | "h1" | "meta_description" | "heading", "expect": "equals" |
+    "contains", "value": text}`
+- Each item is `{workItemId, kind, checks: [...], approvedAt, lastState?}`.
+- **Items with no checks are not listed.** LinkMap can't call them done.
+- On-page sections and entities come later, once LinkMap step 2 defines the change format; they'll be added here
+  then.
+
+### 11.2 Observations (LinkMap → RankLens): one batch per crawl
+
+`POST /api/v1/clients/:id/observations` (scope `results`)
+```json
+{
+  "crawl": {"snapshotId": "…", "crawledAt": "2026-10-08T14:02:00Z", "engine": "quick | full"},
+  "items": [
+    {"workItemId": "…", "state": "live | partial | not_yet | reverted | cannot_check",
+     "checks": [{"check": "link_present", "result": "pass | fail | cannot_check", "observed": "ceramic coating in Estero"}]}
+  ]
+}
+```
+- **Idempotent per (`workItemId`, `crawl.snapshotId`):** a re-post replays and never duplicates.
+- `observed` holds only the checked field or anchor, capped at 300 characters, **never the page body**.
+- Unknown `workItemId`s, or items not on the watch list, are ignored and listed in the reply.
+
+### 11.3 A bad scan never undoes work
+
+**LinkMap's side**
+- It posts only from a **usable crawl**: never a held or blocked scan (`pendingScan`), and never a 1-page crawl.
+- A page missing from the crawl, or one that didn't answer 200, gives `cannot_check`, never `reverted`.
+- `reverted` means the item was `live` in an earlier observation and now fails on a usable crawl where the page
+  answered 200.
+
+**RankLens's side**
+- `live` marks the work item **done** (with `crawledAt` as the done date).
+- `reverted` shows a **warning** for the owner. **RankLens never reopens an item on its own.**
+- `partial`, `not_yet` and `cannot_check` are kept and shown, with no state change.
+
+### 11.4 Evidence and data boundary
+- **Evidence stored in RankLens:** `{pageUrl, crawl.snapshotId, crawledAt}` plus the capped `observed` values.
+- **Screenshots and page text stay on LinkMap's machine.** This is a small, deliberate change to LinkMap's data
+  boundary; both projects' docs say so.
+
+### 11.5 Who posts, and when
+- LinkMap posts through its worker (the same token and scopes), only while the client's **"Send to LinkMap" is on**,
+  and never during or blocking a crawl.
+- A failed post is retried by the worker.
+- RankLens answers 409 for a client that is off.

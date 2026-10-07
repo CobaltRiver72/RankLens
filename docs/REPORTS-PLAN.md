@@ -1,0 +1,95 @@
+# Automatic client reports (plan v1, 2026-10-07)
+
+**The user's ask:** everything we fix, change or do for a client, in RankLens or LinkMap, lands in the client's
+report on its own. Reports build themselves; nobody asks Claude through the MCP to put one together.
+
+**What exists** (`src/lib/report/monthly.ts`, `gather.ts`, Reports screen, MCP `client_report(s)`):
+- a monthly report per client from real data: Search traffic, Work completed (Work Log items marked done), Links
+  (planned / live / verified, cost), Press release, Site issues, Next month;
+- built on request; nothing invented; disavow never shown.
+
+**The gaps:**
+1. Most changes reach the Work Log only if someone marks them done.
+2. Rankings, map pack, GBP and results aren't in it.
+3. Nothing builds or saves a report on its own.
+
+---
+
+## 1. One record of what was done, filled automatically with proof
+
+Every change becomes a Work Log item, **marked done by the evidence**, not by memory. Dedupe keys stop doubles.
+
+| Change | Created when | Marked done when (evidence) |
+|---|---|---|
+| Page removed or merged (301) | site plan decision approved (contract §10) | "Verify redirects" passes: the source answers 301 to the target, which answers 200 (date kept) |
+| Links changed away from a removed page (`inlinksToFix`) | same | LinkMap's next crawl no longer finds the old link and finds the new one |
+| On-page change (title, headings, sections, entities) | page change approved (Decisions) | LinkMap's next crawl sees the change on the live page (before → after kept) |
+| Internal link added | LinkMap link suggestion approved | LinkMap's next crawl finds the link (anchor and placement kept) |
+| Backlink / article placed | Link Plan item | the placement monitor verifies it live (already built) |
+| Press release | PR release | syndication URLs verified (already built) |
+| GBP change by us (category, services, post, photos) | owner logs it, or Claude via MCP | the GBP change log sees it on the profile (date kept) |
+| Review replies | — | GBP tracking sees new owner replies (count per month) |
+| Anything else done by hand | owner adds it in the Work Plan | the owner ticks it done |
+
+**LinkMap → RankLens: AGREED, contract §11** (watch list, observations per crawl, bad scans never undo work,
+redirects stay with RankLens). The original proposal below is superseded by §11:
+- After each crawl, LinkMap posts **observations** for approved items: `POST /api/v1/clients/:id/observations`
+  (scope `results`), `{workItemId | decisionId, observed: "live" | "not-yet" | "reverted", at, before?, after?,
+  evidence url}`.
+- RankLens marks the item done on `live`, keeps the before/after, and flags `reverted`.
+
+Every done item gets a **plain client-facing line** at creation, e.g.:
+- "Combined the Estero ceramic coating page into the Estero page and redirected it, so Google sees one strong page
+  instead of two weak ones."
+- "Added links from 3 service pages to the ceramic coating page."
+
+The line is checked by the hard-rule guard (no agency name in copy, no disavow). The owner can edit it.
+
+## 2. What the report shows (new sections; each skipped cleanly when there's no data)
+
+1. **Headline:** 3–5 plain lines, built from the biggest changes and wins.
+2. **Search traffic** (exists).
+3. **Rankings:** tracked keywords at the start vs the end of the month, Google and map pack side by side, plus
+   keywords that reached the top 3 or page 1. If the map grid is on: the share of top 3 across the area, start vs end,
+   with a small grid image.
+4. **Google Business Profile:** reviews gained vs the main competitors, rating, reply rate, posts. Profile changes we
+   made.
+5. **Work completed** (extended): grouped as Pages cleaned up / Page improvements / Internal links / Links and
+   articles / Press / Google Business Profile / Other. Each item has its plain line and date, and before → after
+   where kept.
+6. **Did it work?:** for work finished 28, 56 and 90 days earlier, the "Did it work?" verdicts (exists in the Work Log).
+   Labelled indicative.
+7. **Links and press** (exists).
+8. **AI visibility** (only if switched on): named in x of y answers, vs last month.
+9. **Market changes** (only if notable): "Google now shows more directories for 'ceramic coating near me'; we're
+   adjusting the page."
+10. **Next month** (exists, plus approved Decisions not yet done).
+11. **Notes on these numbers** (exists).
+
+## 3. Built automatically, reviewed by the owner, never sent on its own
+
+- **When:** on the 4th of each month (Search Console settles in about 3 days), the server builds every active
+  client's report for the previous month.
+- **Storage:** the HTML is saved to the file store (R2), with a small record in the vault:
+  `{clientId, month, status: draft | approved, fileRef, builtAt}`.
+- **Reports screen:** a "Ready for review" list. The owner opens one, edits the headline or any line, then clicks
+  **Approve**. That locks it and gives a print/PDF and a private share link.
+- **It is never emailed or sent to a client automatically.** Sending stays a person's action.
+- **Rebuild:** a draft can be rebuilt at any time (new data, fixed lines). An approved report stays as it was.
+- **MCP:** `client_report` returns the stored report. It no longer composes anything.
+
+## 4. Style
+
+- The Shop Positioner report style (the `seo-report-deck` rules: plain language for shop owners, on-page vs off-page
+  split, the honest part) applied to the HTML report.
+- Keep it **one style for every client**, print-friendly, and readable on a phone.
+
+## 5. Build order
+
+| Step | What | Who |
+|---|---|---|
+| R1 | Auto-done from evidence for what RankLens already sees (redirect verify, placement monitor, PR, GBP change log, review replies) + plain client lines | RankLens session |
+| R2 | New report sections (Rankings, GBP, grouped work with before → after, Did it work?, AI if on, market changes) | RankLens session |
+| R3 | Monthly auto-build, stored drafts, Ready-for-review list, Approve and lock, share link | RankLens session |
+| R4 | Observations endpoint (contract) + LinkMap posts observations after each crawl | both (contract first) |
+| R5 | The Shop Positioner style | RankLens session |
