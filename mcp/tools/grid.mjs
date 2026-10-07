@@ -72,9 +72,15 @@ export function registerGridTools(server) {
       const list = await market(`grid/scans?client=${q(p)}&keyword=${encodeURIComponent(rosterKey(keyword))}`);
       const cut = date ? Date.parse(`${date}T23:59:59Z`) : Infinity;
       const running = list.scans.filter((s) => s.status === "running");
+      /** "34 of 81 points answered, running for 2:10": a running scan's progress, in words. */
+      const progressOf = (s) => {
+        const pr = s.progress ?? { answered: 0, failed: 0, total: s.size * s.size, elapsedMs: Date.now() - s.startedAt };
+        const secs = Math.round(pr.elapsedMs / 1000);
+        return { scanId: s.id, status: "running", pointsAnswered: pr.answered, pointsFailed: pr.failed, pointsInGrid: pr.total, percent: pr.total ? Math.round((pr.answered / pr.total) * 100) : 0, running: `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`, text: `Scanning: ${pr.answered} of ${pr.total} points answered, running for ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}. Google Maps checks usually take 1-5 minutes and sometimes longer; a server restart does not lose them.` };
+      };
       const sc = list.scans.find((s) => (s.status === "done" || s.status === "partial") && s.startedAt <= cut);
       if (!sc) {
-        return json({ project: projectRef(p), keyword, found: false, ...(running.length ? { note: "A scan is running: it finishes in a few minutes." } : { note: "No map grid scan for this keyword yet: grid_scan (about $0.029 for 7×7), after the user confirms the shop's pin." }), history: list.scans.map((s) => ({ id: s.id, status: s.status, startedAt: iso(s.startedAt) })) });
+        return json({ project: projectRef(p), keyword, found: false, ...(running.length ? { scanning: running.map(progressOf), note: running.map((s) => progressOf(s).text).join(" ") } : { note: "No map grid scan for this keyword yet: grid_scan (about $0.029 for 7×7), after the user confirms the shop's pin." }), history: list.scans.map((s) => ({ id: s.id, status: s.status, startedAt: iso(s.startedAt) })) });
       }
       const d = await market(`grid/scan?client=${q(p)}&id=${sc.id}`);
       const m = d.metrics;
@@ -83,6 +89,7 @@ export function registerGridTools(server) {
         keyword: sc.keyword,
         scannedAt: iso(sc.startedAt),
         status: sc.status,
+        ...(running.length ? { newerScanRunning: running.map(progressOf) } : {}),
         ...(sc.error ? { problem: sc.error } : {}),
         grid: { size: sc.size, spacingMiles: sc.spacingMiles, zoom: sc.zoom, center: sc.center },
         you: { pointsCounted: m.points, averageRank: m.avgRank, averageTotalRank: m.avgTotalRank, shareOfTop3Percent: m.shareTop3, foundAtPercent: m.foundAt },

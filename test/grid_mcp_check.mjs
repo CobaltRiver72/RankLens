@@ -30,6 +30,10 @@ const srv = await startThrowawayServer({
     };
     seed("gs_old", now - 8 * DAY, false);
     seed("gs_new", now - DAY, true);
+    // A scan still running: 3 of its 25 points are in, each saved as its answer arrived.
+    store.createScan({ id: "gs_run", client: P.id, keyword: "ppf", center: HOME, size: 5, spacing: 1, zoom: 14, device: "desktop", startedAt: now - 90_000, cost: 0.015 });
+    store.addGridPoints("gs_run", gridPoints(HOME, { size: 5, spacingMiles: 1, zoom: 14 }).slice(0, 3).map((p) => ({ ...p, rank: 2, top: ["9", "42"] })), [{ key: "42", title: "So Fresh Test Detailers", domain: "sofresh.invalid" }]);
+    store.addGridTasks("gs_run", gridPoints(HOME, { size: 5, spacingMiles: 1, zoom: 14 }).slice(3).map((p) => ({ row: p.row, col: p.col, taskId: `T${p.row}${p.col}` })), now - 90_000); // 22 tasks still waiting; this server has no key to read them with
     store.close();
   },
 });
@@ -65,6 +69,15 @@ async function main() {
   for (const t of ["grid_scan", "grid_results", "grid_competitors", "set_grid_schedule"]) assert.ok(tools.includes(t), t);
 
   // Reading the newest scan: the four numbers, the change, the text map, who owns the map.
+  // A running scan shows its progress (read in words), with the points answered so far
+  const running = await call("grid_results", { keyword: "ppf" });
+  assert.equal(running.found, false);
+  assert.deepEqual([running.scanning[0].pointsAnswered, running.scanning[0].pointsInGrid, running.scanning[0].percent], [3, 25, 12]);
+  assert.match(running.note, /Scanning: 3 of 25 points answered, running for 1:\d\d\. Google Maps checks usually take 1-5 minutes and sometimes longer; a server restart does not lose them\./);
+  const live = await srv.app("GET", `/api/market/grid/scan?client=${P.id}&id=gs_run`);
+  assert.equal(live.body.points.length, 3, "a partial scan serves the dots it has");
+  assert.equal(live.body.scan.progress.answered, 3);
+  log("  ok: a running scan: grid_results says '3 of 25 points answered, running for …', and the scan route serves the 3 points already in");
   const r = await call("grid_results", { keyword: "auto detailing" });
   assert.equal(r.status, "done");
   assert.deepEqual([r.grid.size, r.grid.spacingMiles], [5, 1]);
@@ -99,7 +112,7 @@ async function main() {
   assert.deepEqual(ask.cost, { points: 25, checks: 50, usd: 0.03, perKeywordUsd: 0.015 });
   assert.match(ask.summary, /2 keyword\(s\) × 25 points = 50 map checks, about \$0\.03/);
   await call("grid_scan", { keywords: ["auto detailing"], confirm: true }, { expectError: true }); // no DataForSEO key on this server
-  assert.equal((await srv.app("GET", `/api/market/grid/scans?client=${P.id}`)).body.scans.length, 2, "no scan record for one that never started");
+  assert.equal((await srv.app("GET", `/api/market/grid/scans?client=${P.id}`)).body.scans.length, 3, "no scan record for one that never started (the three are the two finished scans and the running one seeded above)");
   log("  ok: grid_scan — the cost first; with no key on the server it refuses and nothing is recorded");
 
   // The weekly switch: OFF; cost shown; confirm to switch on; off needs none.

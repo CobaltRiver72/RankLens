@@ -262,6 +262,76 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
   /** The Local Finder checks that are due: the same, its own kind and its own counts. */
   const runFinderPass = (tables, run, o) => runListPass({ kind: "finder", provider: finder, dueFn: dueFinder, costOf: localFinderCost, prefix: "finder" }, tables, run, o);
 
+  /** The stored check of one list (maps / Local Finder) answer: from what was asked (`ask`, saved with the task) and what came back. */
+  function listRow(kind, ask, r) {
+    const checkedAt = r.checkedAt || now();
+    return {
+      // From the task id when there is one: reading the same answer twice (a restart between storing it and writing it down) stores one check.
+      id: r.taskId ? `${kind}|${r.taskId}` : `${kind}|${ask.projectId}|${rosterKey(ask.keyword)}|${String(ask.locationName).toLowerCase()}|${ask.device}|${checkedAt}`,
+      projectId: ask.projectId,
+      keyword: ask.keyword,
+      locationScope: ask.locationScope,
+      ...(ask.locationCode != null ? { locationCode: ask.locationCode } : {}),
+      locationName: ask.locationName,
+      device: ask.device,
+      checkedAt,
+      items: r.items ?? [],
+      itemTypes: r.itemTypes ?? [],
+      depth: ask.depth,
+      kind,
+      ...(r.proof ? { proof: r.proof } : {}),
+      checkedFrom: ask.from,
+      ...(r.taskId ? { taskId: r.taskId } : {}),
+      ...(r.error ? { error: String(r.error) } : {}),
+    };
+  }
+
+  /** Read new list checks against the good one before them: a thin one is kept, flagged, and does not become the latest. Returns how many were set aside. */
+  function judgeList(kind, rows) {
+    let aside = 0;
+    for (const row of rows) {
+      const prev = store.lastGood(row.projectId, row.keyword, row.locationName, row.device, row.checkedAt, kind);
+      const v = assessMaps({ kind, items: row.items, proof: row.proof ?? null, previous: prev?.items ?? null, earlierSuspects: store.suspectsBefore(row.projectId, row.keyword, row.locationName, row.device, row.checkedAt, kind) });
+      if (v.suspect && store.markSuspect(row.id, v.suspect)) aside++;
+      if (v.accepted) store.noteCheck(row.id, v.accepted);
+    }
+    return aside;
+  }
+
+  const LIST_DEADLINE_MS = 45 * 60_000;
+  const providerOf = (kind) => (kind === "finder" ? finder : maps);
+
+  /**
+   * Tasks posted by an earlier run that never had their answers stored (a restart in between): polled again, nothing is bought twice. Free. A task still open
+   * at its 45-minute deadline is stored as an errored check (its answer stays retrievable at DataForSEO for 30 days).
+   */
+  async function resumeLists() {
+    const out = { resumed: 0 };
+    for (const kind of ["maps", "finder"]) {
+      const provider = providerOf(kind);
+      const tasks = store.pendingListTasks(kind);
+      if (!tasks.length || !provider?.poll || provider.available?.() === false) continue;
+      const by = new Map(tasks.map((t) => [t.taskId, t]));
+      const rows = [];
+      try {
+        await provider.poll(tasks.map((t) => ({ id: t.request.item.id, taskId: t.taskId, item: t.request.item })), { deadline: Math.min(...tasks.map((t) => t.postedAt)) + LIST_DEADLINE_MS, initialDelayMs: 0 }, (r) => {
+          const t = by.get(r.taskId);
+          if (!t) return;
+          const row = listRow(kind, t.request.ask, r);
+          store.addCheck(row, "schedule");
+          store.finishListTask(t.taskId);
+          if (!r.error) rows.push(row);
+          out.resumed++;
+        });
+      } catch (e) {
+        log.warn?.(`[rank] resuming ${kind} tasks: ${e?.message || e}`); // stays pending: tried again next pass
+      }
+      judgeList(kind, rows);
+    }
+    return out;
+  }
+
+  /** The map checks that are due: each through the spend ceiling first, stored (never in the vault), judged like the rest. */
   async function runListPass({ kind, provider, dueFn, costOf, prefix }, tables, run, { projectId, force }) {
     if (!provider) return;
     const { groups, due } = dueFn(tables, { projectId, force });
@@ -271,6 +341,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
       run.stopped = "no DataForSEO key on this server";
       return;
     }
+    const durable = typeof provider.post === "function" && typeof provider.poll === "function";
     const fresh = [];
     run[`${prefix}Checked`] = 0;
     run[`${prefix}Failed`] = 0;
@@ -293,52 +364,64 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
         run.costUsd = +(run.costUsd + cost).toFixed(6);
         budget -= chunk.length;
         const req = requestItems(chunk, g, kind === "finder" ? "finder" : true);
-        let results;
-        try {
-          results = await provider(req);
-        } catch (e) {
-          // The whole call failed: every keyword of it is written down as an errored check, so the backoff above applies (not posted again next pass).
-          run.error = String(e?.message || e);
-          results = req.map((q) => ({ id: q.id, keyword: q.keyword, items: [], itemTypes: [], error: run.error }));
-        }
-        for (const r of results || []) {
-          const c = chunk[Number(r.id)];
-          if (!c) continue;
-          const checkedAt = r.checkedAt || now();
-          const row = {
-            id: `${kind}|${c.project.id}|${rosterKey(c.keyword)}|${String(g.loc.locationName).toLowerCase()}|${g.device}|${checkedAt}`,
-            projectId: c.project.id,
-            keyword: c.keyword,
-            locationScope: g.loc.scope,
-            ...(g.loc.locationCode != null ? { locationCode: g.loc.locationCode } : {}),
-            locationName: g.loc.locationName,
-            device: g.device,
-            checkedAt,
-            items: r.items ?? [],
-            itemTypes: r.itemTypes ?? [],
-            depth: g.depth,
-            kind,
-            ...(r.proof ? { proof: r.proof } : {}),
-            checkedFrom: c.from,
-            ...(r.taskId ? { taskId: r.taskId } : {}),
-            ...(r.error ? { error: String(r.error) } : {}),
-          };
+        const askOf = (c) => ({ projectId: c.project.id, keyword: c.keyword, locationScope: g.loc.scope, locationCode: g.loc.locationCode, locationName: g.loc.locationName, device: g.device, depth: g.depth, from: c.from });
+        const keep = (c, r) => {
+          const row = listRow(kind, askOf(c), r);
           store.addCheck(row, "schedule");
+          if (r.taskId) store.finishListTask(r.taskId);
           if (r.error) run[`${prefix}Failed`]++;
           else {
             run[`${prefix}Checked`]++;
             fresh.push(row);
           }
+        };
+        const failAll = (e) => req.map((q) => ({ id: q.id, keyword: q.keyword, items: [], itemTypes: [], error: String(e?.message || e) }));
+        let results;
+        if (durable) {
+          // Post, write each task id down AT ONCE, then poll: a restart from here on resumes these tasks (resumeLists) instead of losing what was paid for.
+          const postedAt = now();
+          let posted;
+          try {
+            posted = await provider.post(req);
+          } catch (e) {
+            run.error = String(e?.message || e);
+            posted = failAll(e).map((r) => ({ id: r.id, error: r.error }));
+          }
+          const tasks = [];
+          results = [];
+          for (const r of posted ?? []) {
+            const c = chunk[Number(r.id)];
+            if (!c) continue;
+            if (r.taskId) {
+              store.addListTask({ taskId: r.taskId, kind, project: c.project.id, postedAt, request: { ask: askOf(c), item: req[Number(r.id)] } });
+              tasks.push({ id: r.id, taskId: r.taskId, item: req[Number(r.id)] });
+            } else results.push({ id: r.id, keyword: req[Number(r.id)].keyword, items: [], itemTypes: [], error: r.error || "DataForSEO returned no task id" });
+          }
+          for (const r of results) keep(chunk[Number(r.id)], r);
+          try {
+            await provider.poll(tasks, { deadline: postedAt + LIST_DEADLINE_MS }, (r) => {
+              const c = chunk[Number(r.id)];
+              if (c) keep(c, r);
+            });
+          } catch (e) {
+            run.error = String(e?.message || e); // the tasks stay in the ledger: resumeLists reads them on the next pass
+          }
+          continue;
+        }
+        try {
+          results = await provider(req);
+        } catch (e) {
+          // The whole call failed: every keyword of it is written down as an errored check, so the backoff above applies (not posted again next pass).
+          run.error = String(e?.message || e);
+          results = failAll(e);
+        }
+        for (const r of results || []) {
+          const c = chunk[Number(r.id)];
+          if (c) keep(c, r);
         }
       }
     }
-    let aside = 0;
-    for (const row of fresh) {
-      const prev = store.lastGood(row.projectId, row.keyword, row.locationName, row.device, row.checkedAt, kind);
-      const v = assessMaps({ kind, items: row.items, proof: row.proof ?? null, previous: prev?.items ?? null, earlierSuspects: store.suspectsBefore(row.projectId, row.keyword, row.locationName, row.device, row.checkedAt, kind) });
-      if (v.suspect && store.markSuspect(row.id, v.suspect)) aside++;
-      if (v.accepted) store.noteCheck(row.id, v.accepted);
-    }
+    const aside = judgeList(kind, fresh);
     if (aside) run[`${prefix}Suspect`] = aside;
   }
 
@@ -605,6 +688,9 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
     const ranAt = now();
     const run = { ranAt, due: 0, checked: 0, failed: 0, costUsd: 0, skipped: 0, ...(projectId ? { projectId } : {}), ...(force ? { force: true } : {}) };
     try {
+      // Map and Local Finder tasks a restart interrupted (posted and paid, answer not yet stored): read now, free.
+      const lr = await resumeLists();
+      if (lr.resumed) run.listsResumed = lr.resumed;
       if (!state.mirroredAt || ranAt - state.mirroredAt >= MIRROR_EVERY_MS) run.mirrored = await mirror();
       if (state.suspectBackfill?.version !== SUSPECT_BACKFILL_VERSION) {
         const b = await backfillSuspects();
@@ -730,6 +816,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
 
   return {
     run,
+    resumeLists,
     /** What is due now, without spending: the counts and the cost. */
     async preview({ projectId = null } = {}) {
       const snap = await vault.read(["project", "trackedKeyword"]);
@@ -793,6 +880,17 @@ export function dataforseoMaps(env = process.env) {
     const { mapsCheck } = await import("../companion/providers/dataforseo.mjs");
     return mapsCheck(items, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, mode: "standard", locationBook: await locationBookFor(env) });
   };
+  // The two halves, for callers that write the task ids down between them (the map grid, the scheduled map checks): post, then poll later, also after a restart.
+  fn.post = async (items) => {
+    if (!env.DATAFORSEO_LOGIN || !env.DATAFORSEO_PASSWORD) throw new Error("no DataForSEO key on this server");
+    const { mapsPost } = await import("../companion/providers/dataforseo.mjs");
+    return mapsPost(items, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, locationBook: await locationBookFor(env) });
+  };
+  fn.poll = async (tasks, opts, onResult) => {
+    if (!env.DATAFORSEO_LOGIN || !env.DATAFORSEO_PASSWORD) throw new Error("no DataForSEO key on this server");
+    const { mapsPoll } = await import("../companion/providers/dataforseo.mjs");
+    return mapsPoll(tasks, { ...opts, login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD }, onResult);
+  };
   fn.available = () => !!(env.DATAFORSEO_LOGIN && env.DATAFORSEO_PASSWORD);
   return fn;
 }
@@ -803,6 +901,16 @@ export function dataforseoFinder(env = process.env) {
     if (!env.DATAFORSEO_LOGIN || !env.DATAFORSEO_PASSWORD) throw new Error("no DataForSEO key on this server");
     const { finderCheck } = await import("../companion/providers/dataforseo.mjs");
     return finderCheck(items, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, mode: "standard", locationBook: await locationBookFor(env) });
+  };
+  fn.post = async (items) => {
+    if (!env.DATAFORSEO_LOGIN || !env.DATAFORSEO_PASSWORD) throw new Error("no DataForSEO key on this server");
+    const { finderPost } = await import("../companion/providers/dataforseo.mjs");
+    return finderPost(items, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, locationBook: await locationBookFor(env) });
+  };
+  fn.poll = async (tasks, opts, onResult) => {
+    if (!env.DATAFORSEO_LOGIN || !env.DATAFORSEO_PASSWORD) throw new Error("no DataForSEO key on this server");
+    const { finderPoll } = await import("../companion/providers/dataforseo.mjs");
+    return finderPoll(tasks, { ...opts, login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD }, onResult);
   };
   fn.available = () => !!(env.DATAFORSEO_LOGIN && env.DATAFORSEO_PASSWORD);
   return fn;

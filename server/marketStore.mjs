@@ -157,6 +157,26 @@ CREATE TABLE IF NOT EXISTS grid_point (
   suspect TEXT,
   PRIMARY KEY (scan_id, row, col)
 );
+-- The DataForSEO task of each point, written down the moment the batch is posted: after a restart the open tasks are polled again (a paid answer stays
+-- retrievable for free for 30 days), nothing is bought twice.
+CREATE TABLE IF NOT EXISTS grid_task (
+  scan_id TEXT NOT NULL,
+  row INTEGER NOT NULL,
+  col INTEGER NOT NULL,
+  task_id TEXT NOT NULL,
+  posted_at INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',   -- pending | done
+  PRIMARY KEY (scan_id, row, col)
+);
+-- The same for scheduled map and Local Finder checks: one row per posted task until its answer is stored.
+CREATE TABLE IF NOT EXISTS list_task (
+  task_id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,                       -- maps | finder
+  project TEXT NOT NULL,
+  request TEXT NOT NULL,                    -- JSON: what was asked and what the stored check needs (keyword, place, device, depth, where from)
+  posted_at INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending'    -- pending | done
+);
 CREATE TABLE IF NOT EXISTS grid_biz (
   scan_id TEXT NOT NULL,
   key TEXT NOT NULL,
@@ -862,6 +882,34 @@ function createMarketStore(db, file) {
     }
   }
 
+  /** Write down each point's task id (status pending). Called right after a batch is posted. */
+  function addGridTasks(scanId, tasks, postedAt) {
+    const ins = prep("INSERT OR REPLACE INTO grid_task (scan_id, row, col, task_id, posted_at, status) VALUES (?, ?, ?, ?, ?, 'pending')");
+    db.exec("BEGIN");
+    try {
+      for (const t of tasks) ins.run(String(scanId), t.row, t.col, String(t.taskId), Math.floor(postedAt));
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+  const gridTasksOf = (scanId, status = null) => prep("SELECT row, col, task_id, posted_at, status FROM grid_task WHERE scan_id = ? AND (? IS NULL OR status = ?) ORDER BY row, col").all(String(scanId), status, status).map((r) => ({ row: r.row, col: r.col, taskId: r.task_id, postedAt: r.posted_at, status: r.status }));
+  const finishGridTask = (scanId, row, col) => prep("UPDATE grid_task SET status = 'done' WHERE scan_id = ? AND row = ? AND col = ?").run(String(scanId), row, col);
+  /** Scans still marked running (what a restart finds). */
+  const runningScans = () => prep("SELECT * FROM grid_scan WHERE status = 'running' ORDER BY started_at").all().map((r) => scanOut(r));
+  /** How far a scan has got: points saved (answered, or failed) of the grid's points. */
+  function scanProgress(scan, at = Date.now()) {
+    const row = prep("SELECT COUNT(*) AS n, SUM(CASE WHEN suspect IS NOT NULL THEN 1 ELSE 0 END) AS bad FROM grid_point WHERE scan_id = ?").get(scan.id);
+    const total = scan.size * scan.size;
+    return { answered: row.n, failed: row.bad ?? 0, total, elapsedMs: Math.max(0, (scan.finishedAt ?? at) - scan.startedAt) };
+  }
+
+  /** A task of a scheduled list check (maps or Local Finder): written down when posted, finished when its answer is stored. */
+  const addListTask = (t) => prep("INSERT OR REPLACE INTO list_task (task_id, kind, project, request, posted_at, status) VALUES (?, ?, ?, ?, ?, 'pending')").run(String(t.taskId), String(t.kind), String(t.project), JSON.stringify(t.request), Math.floor(t.postedAt));
+  const pendingListTasks = (kind = null) => prep("SELECT * FROM list_task WHERE status = 'pending' AND (? IS NULL OR kind = ?) ORDER BY posted_at").all(kind, kind).map((r) => ({ taskId: r.task_id, kind: r.kind, project: r.project, request: JSON.parse(r.request), postedAt: r.posted_at }));
+  const finishListTask = (taskId) => prep("UPDATE list_task SET status = 'done' WHERE task_id = ?").run(String(taskId));
+
   function finishScan(id, { status, finishedAt, error = null, cost = null }) {
     prep("UPDATE grid_scan SET status = ?, finished_at = ?, error = ?, cost = COALESCE(?, cost) WHERE id = ?").run(status, Math.floor(finishedAt), error ? String(error).slice(0, 500) : null, cost, String(id));
   }
@@ -869,12 +917,13 @@ function createMarketStore(db, file) {
   const scanOut = (r) => ({ id: r.id, client: r.client, keyword: r.keyword, center: { lat: r.center_lat, lng: r.center_lng }, size: r.size, spacingMiles: r.spacing, zoom: r.zoom, device: r.device, startedAt: r.started_at, finishedAt: r.finished_at, costUsd: r.cost, status: r.status, source: r.source, ...(r.error ? { error: r.error } : {}) });
 
   /** A client's scans, newest first, optionally for one keyword. */
+  const withProgress = (o) => (o.status === "running" ? { ...o, progress: scanProgress(o) } : o);
   function scansOf(client, { keyword = null, limit = 60 } = {}) {
-    return prep("SELECT * FROM grid_scan WHERE client = ? AND (? IS NULL OR keyword = ?) ORDER BY started_at DESC LIMIT ?").all(String(client), keyword ? kwKey(keyword) : null, keyword ? kwKey(keyword) : null, limit).map(scanOut);
+    return prep("SELECT * FROM grid_scan WHERE client = ? AND (? IS NULL OR keyword = ?) ORDER BY started_at DESC LIMIT ?").all(String(client), keyword ? kwKey(keyword) : null, keyword ? kwKey(keyword) : null, limit).map((r) => withProgress(scanOut(r)));
   }
   function scanById(client, id) {
     const r = prep("SELECT * FROM grid_scan WHERE client = ? AND id = ?").get(String(client), String(id));
-    return r ? scanOut(r) : null;
+    return r ? withProgress(scanOut(r)) : null;
   }
   /** A scan's points and the names of the businesses in them. */
   function scanPoints(id) {
@@ -1229,5 +1278,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, finishScan, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
+  return { file, db, addCheck, has, latest, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, finishScan, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
 }

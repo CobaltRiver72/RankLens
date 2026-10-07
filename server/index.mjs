@@ -884,7 +884,23 @@ async function startMarket() {
       const SH = await import("./shots.mjs");
       shotTracker = SH.createShotTracker({ store: opened.store, spend: companion.spend, files, provider: SH.dataforseoShots() });
     });
-    gridScanner?.sweepStale(0); // a scan left "running" by the last process can never finish
+    // A scan left "running" by the last process is RESUMED, not failed: its open DataForSEO tasks (paid, retrievable for 30 days) are polled again.
+    // The vault may not be readable yet at start-up, so it tries again a few times.
+    if (gridScanner) {
+      const readProjects = async () => (await M0.createInProcessVault(vault.handle, "grid-resume").read(["project"]))?.tables.project ?? [];
+      void (async () => {
+        for (let attempt = 0; attempt < 8; attempt++) {
+          try {
+            const r = await gridScanner.resume(readProjects);
+            if (r.resumed || r.finished || r.failed) console.log(`[ranklens] map grid  resumed ${r.resumed} scan(s) after the restart (${r.finished} closed, ${r.failed} failed)`);
+            return;
+          } catch (e) {
+            await new Promise((res) => setTimeout(res, 15_000 * (attempt + 1)));
+            if (attempt === 7) console.warn(`[ranklens] map grid  resume failed: ${e?.message || e}`);
+          }
+        }
+      })();
+    }
     if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_RANK_SCHEDULER ?? "").trim())) {
       console.log(`[ranklens] market     store on; rank schedule off (RANKLENS_RANK_SCHEDULER=${process.env.RANKLENS_RANK_SCHEDULER})`);
     } else {

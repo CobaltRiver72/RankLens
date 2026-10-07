@@ -29,6 +29,10 @@ const WEEK_MS = 7 * DAY - 60 * 60_000;
 /** After a failed weekly scan: wait a day, and stop after this many failures in a row (a person looks, then scans by hand). */
 const FAIL_WAIT_MS = DAY;
 const MAX_FAILS_IN_A_ROW = 2;
+/** DataForSEO answers a standard-queue task within 45 minutes (usually 1-5); after that a point is given up on (its answer stays retrievable there for 30 days). */
+const DEADLINE_MS = 45 * 60_000;
+/** After an unexpected error while polling: how long before polling again. */
+const POLL_RETRY_MS = 15_000;
 
 /**
  * Is a keyword's weekly scan due? Reads its newest scans: nothing while one is running; not within a week of the last one that worked;
@@ -76,7 +80,7 @@ export function scanSummary(store, scan, { leaders = 0 } = {}) {
  *   log?: Console,
  * }} o
  */
-export function createGridScanner({ store, spend, maps, now = Date.now, log = console }) {
+export function createGridScanner({ store, spend, maps, now = Date.now, log = console, pollRetryMs = POLL_RETRY_MS }) {
   const inflight = new Map(); // scanId → promise
   const busy = new Set(); // `${client}|${keyword}` being scanned
 
@@ -91,50 +95,162 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
     return { ok: true, home: { lat: home.lat, lng: home.lng }, cfg, keywords: kws, cost };
   }
 
-  /** Run one keyword's scan to the end: every point, in batches of 100, then store and close it. */
-  async function execute(project, scan, cfg, keyword, device) {
+  /**
+   * Save ONE point the moment its answer is read (not all at the end): a partial scan shows its dots while the rest come in. `r` is a provider result
+   * ({ id, items, error? }) or a bare failure. Marks the point's task done.
+   */
+  function savePoint(ctx, r) {
+    const { project, scan, ptOf } = ctx;
+    const p = ptOf.get(String(r.id));
+    if (!p) return;
     const id = identityOf(project);
+    let point;
+    const businesses = new Map();
+    if (!r || r.error) {
+      point = { ...p, rank: null, top: [], suspect: r?.error ? `the check failed: ${r.error}` : "no answer came back for this point" };
+    } else {
+      const items = (r.items ?? []).filter((it) => it.type === "maps" && it.rankGroup != null && it.rankGroup <= GRID_DEPTH).sort((a, b) => a.rankGroup - b.rankGroup);
+      // top[rank - 1] is the business at that rank, so a rank read from this list is the rank Google gave (a gap or a duplicate
+      // result leaves an empty slot, never shifts the ones after it).
+      const top = [];
+      let rank = null;
+      for (const it of items) {
+        const key = bizKey(it);
+        if (top.includes(key)) continue;
+        while (top.length < it.rankGroup - 1) top.push("");
+        top[it.rankGroup - 1] = key;
+        if (!businesses.has(key)) businesses.set(key, { key, title: it.title ?? null, domain: it.domain ?? null });
+        if (rank == null && isOwnListing(it, id)) rank = it.rankGroup;
+      }
+      point = { ...p, rank, top };
+    }
+    store.addGridPoints(scan.id, [point], [...businesses.values()]);
+    store.finishGridTask(scan.id, p.row, p.col);
+  }
+
+  /** Close a scan from what is stored: every point saved, none, or some failed. */
+  function closeScan(scan) {
+    const pr = store.scanProgress(scan);
+    const ok = pr.answered - pr.failed;
+    const missing = pr.total - pr.answered;
+    store.finishScan(scan.id, { status: ok === 0 ? "failed" : pr.failed || missing ? "partial" : "done", finishedAt: now(), error: pr.failed || missing ? `${pr.failed + missing} of ${pr.total} points had no usable answer` : null });
+  }
+
+  /** The requests of a scan, point by point. */
+  function requestsOf(project, scan, cfg, keyword, device) {
     const pts = gridPoints(scan.center, cfg);
     const searchPlaces = project.mapsSchedule?.searchPlaces === false ? { searchPlaces: false } : {};
-    const out = [];
-    const businesses = new Map();
-    let failed = 0;
-    for (let i = 0; i < pts.length; i += BATCH) {
-      const chunk = pts.slice(i, i + BATCH);
-      const req = chunk.map((p) => ({ id: `${p.row}:${p.col}`, keyword, locationCoordinate: pointCoordinate(p, cfg), device, depth: GRID_DEPTH, ...searchPlaces }));
-      let results;
+    const reqs = pts.map((p) => ({ id: `${p.row}:${p.col}`, keyword, locationCoordinate: pointCoordinate(p, cfg), device, depth: GRID_DEPTH, ...searchPlaces }));
+    return { pts, reqs, byId: new Map(reqs.map((r) => [r.id, r])), ptOf: new Map(pts.map((p) => [`${p.row}:${p.col}`, p])) };
+  }
+
+  /**
+   * Poll the open tasks of a scan until each answers or the 45-minute deadline (from when they were posted). Each answer is saved as it arrives. An
+   * unexpected error here never fails the scan (the money is spent and the answers are retrievable): it waits and polls again until the deadline.
+   */
+  async function pollOpen(ctx, byId, tasks, deadline, { first = true } = {}) {
+    let open = tasks;
+    let initialDelayMs = first ? undefined : 0;
+    while (open.length) {
       try {
-        results = await maps(req);
+        await maps.poll(open.map((t) => ({ id: `${t.row}:${t.col}`, taskId: t.taskId, item: byId.get(`${t.row}:${t.col}`) })), { deadline, initialDelayMs }, (r) => savePoint(ctx, r));
       } catch (e) {
-        results = req.map((r) => ({ id: r.id, error: String(e?.message || e) }));
+        log.warn?.(`[grid] polling ${ctx.scan.id}: ${e?.message || e}`);
+        if (now() >= deadline) break;
+        await new Promise((r) => setTimeout(r, pollRetryMs));
       }
-      const byId = new Map((results ?? []).map((r) => [String(r.id), r]));
-      for (const p of chunk) {
-        const r = byId.get(`${p.row}:${p.col}`);
-        if (!r || r.error) {
-          failed++;
-          out.push({ ...p, rank: null, top: [], suspect: r?.error ? `the check failed: ${r.error}` : "no answer came back for this point" });
-          continue;
-        }
-        const items = (r.items ?? []).filter((it) => it.type === "maps" && it.rankGroup != null && it.rankGroup <= GRID_DEPTH).sort((a, b) => a.rankGroup - b.rankGroup);
-        // top[rank - 1] is the business at that rank, so a rank read from this list is the rank Google gave (a gap or a duplicate
-        // result leaves an empty slot, never shifts the ones after it).
-        const top = [];
-        let rank = null;
-        for (const it of items) {
-          const key = bizKey(it);
-          if (top.includes(key)) continue;
-          while (top.length < it.rankGroup - 1) top.push("");
-          top[it.rankGroup - 1] = key;
-          if (!businesses.has(key)) businesses.set(key, { key, title: it.title ?? null, domain: it.domain ?? null });
-          if (rank == null && isOwnListing(it, id)) rank = it.rankGroup;
-        }
-        out.push({ ...p, rank, top });
+      open = store.gridTasksOf(ctx.scan.id, "pending").filter((t) => open.some((o) => o.row === t.row && o.col === t.col));
+      initialDelayMs = 0;
+      if (open.length && now() >= deadline) {
+        for (const t of open) savePoint(ctx, { id: `${t.row}:${t.col}`, error: "Timed out waiting for DataForSEO (45 minutes). The answer stays retrievable there, free, for 30 days." });
+        break;
       }
     }
-    store.addGridPoints(scan.id, out, [...businesses.values()]);
-    const ok = out.length - failed;
-    store.finishScan(scan.id, { status: ok === 0 ? "failed" : failed ? "partial" : "done", finishedAt: now(), error: failed ? `${failed} of ${out.length} points had no usable answer` : null });
+  }
+
+  /** Run one keyword's scan to the end: post the points (the task ids are written down at once), then read each answer as it arrives and save it. */
+  async function execute(project, scan, cfg, keyword, device) {
+    const { reqs, byId, ptOf } = requestsOf(project, scan, cfg, keyword, device);
+    const ctx = { project, scan, ptOf };
+    if (typeof maps.post === "function" && typeof maps.poll === "function") {
+      const postedAt = now();
+      let posted;
+      try {
+        posted = await maps.post(reqs);
+      } catch (e) {
+        posted = reqs.map((r) => ({ id: r.id, error: String(e?.message || e) }));
+      }
+      const tasks = [];
+      for (const r of posted ?? []) {
+        const p = ptOf.get(String(r.id));
+        if (p && r.taskId) tasks.push({ row: p.row, col: p.col, taskId: r.taskId, postedAt });
+        else if (p) savePoint(ctx, { id: r.id, error: r.error || "DataForSEO returned no task id" });
+      }
+      for (const r of reqs) if (!(posted ?? []).some((x) => String(x.id) === r.id)) savePoint(ctx, { id: r.id, error: "the check was never posted" });
+      // Written down BEFORE anything waits: a restart from here on resumes these tasks instead of buying them again.
+      store.addGridTasks(scan.id, tasks, postedAt);
+      await pollOpen(ctx, byId, tasks, postedAt + DEADLINE_MS);
+    } else {
+      // A provider that answers in one call (no task ids to keep): every point is saved when the call returns.
+      let results;
+      try {
+        results = await maps(reqs);
+      } catch (e) {
+        results = reqs.map((r) => ({ id: r.id, error: String(e?.message || e) }));
+      }
+      const byAnswer = new Map((results ?? []).map((r) => [String(r.id), r]));
+      for (const r of reqs) savePoint(ctx, byAnswer.get(r.id) ?? { id: r.id });
+    }
+    closeScan(scan);
+  }
+
+  /**
+   * After a restart: every scan still "running" polls its open tasks again (nothing is bought twice). Only tasks that fail, or are still open at their
+   * 45-minute deadline, are marked failed. `readProjects()` gives the clients (the vault may not be ready at once: the caller retries).
+   */
+  async function resume(readProjects) {
+    const out = { resumed: 0, finished: 0, failed: 0 };
+    for (const scan of store.runningScans()) {
+      if (inflight.has(scan.id)) continue;
+      const tasks = store.gridTasksOf(scan.id, "pending");
+      // Without a DataForSEO key the open tasks can't be read: the scan stays as it is until a key is there (nothing is failed for that).
+      if (tasks.length && maps.available?.() === false) continue;
+      if (!tasks.length) {
+        // Nothing waiting. Points saved: close it from them. Nothing at all: it stopped before its checks were posted.
+        if (store.scanProgress(scan).answered > 0) (closeScan(scan), out.finished++);
+        else (store.finishScan(scan.id, { status: "failed", finishedAt: now(), error: "The server restarted before this scan's checks were posted." }), out.failed++);
+        continue;
+      }
+      const project = (await readProjects()).find((x) => x && x.id === scan.client && !x.trashedAt && !x.deletedAt);
+      if (!project) {
+        store.finishScan(scan.id, { status: "failed", finishedAt: now(), error: "The client is gone, so the answers can't be read into a scan." });
+        out.failed++;
+        continue;
+      }
+      const cfg = normalizeGrid({ size: scan.size, spacingMiles: scan.spacingMiles, zoom: scan.zoom });
+      const { byId, ptOf } = requestsOf(project, scan, cfg, scan.keyword, scan.device);
+      const key = `${scan.client}|${rosterKey(scan.keyword)}`;
+      busy.add(key);
+      const ctx = { project, scan, ptOf };
+      const deadline = Math.min(...tasks.map((t) => t.postedAt)) + DEADLINE_MS;
+      const p = pollOpen(ctx, byId, tasks, deadline, { first: false })
+        .then(() => closeScan(scan))
+        .catch((e) => {
+          log.warn?.(`[grid] resumed scan ${scan.id}: ${e?.message || e}`);
+          try {
+            closeScan(scan);
+          } catch {
+            /* the store is closed */
+          }
+        })
+        .finally(() => {
+          busy.delete(key);
+          inflight.delete(scan.id);
+        });
+      inflight.set(scan.id, p);
+      out.resumed++;
+    }
+    return out;
   }
 
   /**
@@ -157,13 +273,15 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
         return { ok: started.length > 0, code: "spend-ceiling", reason: verdict.reason || "the daily DataForSEO spend ceiling", started, costUsd: +spent.toFixed(6), cfg: pl.cfg, cost: pl.cost };
       }
       spent += pl.cost.perKeywordUsd;
-      const scan = { id: `gs_${now().toString(36)}_${crypto.randomBytes(4).toString("hex")}`, center: pl.home };
-      store.createScan({ id: scan.id, client: project.id, keyword, center: pl.home, size: pl.cfg.size, spacing: pl.cfg.spacingMiles, zoom: pl.cfg.zoom, device, startedAt: now(), cost: pl.cost.perKeywordUsd, source });
+      const startedAt = now();
+      const scan = { id: `gs_${startedAt.toString(36)}_${crypto.randomBytes(4).toString("hex")}`, center: pl.home, size: pl.cfg.size, startedAt, finishedAt: null };
+      store.createScan({ id: scan.id, client: project.id, keyword, center: pl.home, size: pl.cfg.size, spacing: pl.cfg.spacingMiles, zoom: pl.cfg.zoom, device, startedAt, cost: pl.cost.perKeywordUsd, source });
       const p = execute(project, scan, pl.cfg, keyword, device)
         .catch((e) => {
           log.warn?.(`[grid] scan ${scan.id}: ${e?.message || e}`);
           try {
-            store.finishScan(scan.id, { status: "failed", finishedAt: now(), error: String(e?.message || e) });
+            // With tasks still waiting, the scan stays "running": a restart (or the next start-up) polls them again. Without any, nothing can finish it.
+            if (!store.gridTasksOf(scan.id, "pending").length) store.finishScan(scan.id, { status: "failed", finishedAt: now(), error: String(e?.message || e) });
           } catch {
             /* the store is closed */
           }
@@ -186,6 +304,7 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
       await Promise.all([...inflight.values()]);
     },
     inflight: () => inflight.size,
+    resume,
     /** A scan left "running" by a restart can never finish. */
     sweepStale(olderThanMs = 3 * 60 * 60_000) {
       return store.failStaleScans(now() - olderThanMs);

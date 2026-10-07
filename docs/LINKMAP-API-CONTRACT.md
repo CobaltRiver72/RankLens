@@ -354,7 +354,7 @@ data from before 2026-10-06):
 items: [scan], nextCursor}`. A scan: `{id, keyword, startedAt, finishedAt, status: "running" | "done" | "partial" | "failed", size, spacingMiles, zoom, costUsd,
 metrics: {points, avgRank, avgTotalRank, shareTop3, foundAt}, change?: {shareTop3, avgTotalRank}}`: the client's four numbers (average rank over the points where it was found;
 average total rank with "not found" counting as 21; the percentage of points where it is 1–3; the percentage of points where it is found), and the change since the scan before.
-With `?keyword=` the newest scan also carries `points: [{row, col, lat, lng, rank | null}]` (row 0 is the northern edge) and `leaders: [{name, domain, cid, shareTop3, avgTotalRank, foundAt}]`:
+A scan that is `running` also carries `progress: {pointsAnswered, pointsFailed, pointsInGrid, elapsedSeconds}` (each point is saved the moment its answer arrives, so progress moves while it runs; a scan survives a server restart). With `?keyword=` the newest scan also carries `points: [{row, col, lat, lng, rank | null}]` (row 0 is the northern edge) and `leaders: [{name, domain, cid, shareTop3, avgTotalRank, foundAt}]`:
 who owns the map. A point whose check failed is left out of every number.
 
 **Every shop in the area (Local phase L3, 2026-10-07; `docs/LOCAL-AND-AI-PLAN.md`).** Read-only, scope `read`, spends nothing.

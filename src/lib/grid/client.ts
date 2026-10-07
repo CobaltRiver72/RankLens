@@ -19,6 +19,8 @@ export interface GridScanRow {
   metrics: GridMetrics | null;
   previousId?: string;
   change?: { shareTop3: number | null; avgTotalRank: number | null; avgRank: number | null; foundAt: number | null };
+  /** A running scan: the points saved so far (answered, of which failed) of all the grid's points, and how long it has run. Each point is saved the moment its answer arrives. */
+  progress?: { answered: number; failed: number; total: number; elapsedMs: number };
 }
 
 export interface GridLeader extends GridMetrics {

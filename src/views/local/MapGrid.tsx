@@ -65,6 +65,37 @@ function Trend({ scans, metric }: { scans: GridScanRow[]; metric: "shareTop3" | 
   );
 }
 
+/** "Scanning… 34 of 81 points answered", a bar, the time it has run, and what to expect: Google Maps checks usually take 1–5 minutes, sometimes longer. */
+function ScanProgress({ scan }: { scan: GridScanRow }) {
+  const [now, setNow] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const total = scan.progress?.total ?? scan.size * scan.size;
+  const answered = scan.progress?.answered ?? 0;
+  const failed = scan.progress?.failed ?? 0;
+  const secs = Math.max(0, Math.round((now - scan.startedAt) / 1000));
+  const elapsed = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+  const pct = total ? Math.min(100, Math.round((answered / total) * 100)) : 0;
+  return (
+    <div role="status" aria-live="polite" className="space-y-1.5 rounded-md border px-3 py-2 text-sm">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <span className="font-medium">
+          Scanning… {answered} of {total} points answered
+        </span>
+        <span className="tabular-nums text-xs text-muted-foreground">running for {elapsed}</span>
+      </div>
+      <div className="h-2 w-full overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={answered} aria-label="Points answered">
+        <div className="h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${pct}%` }} />
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Google Maps checks usually take 1–5 minutes and sometimes longer. You can leave this page: the scan carries on, even if the server restarts. {failed ? `${failed} point${failed === 1 ? "" : "s"} couldn't be answered so far.` : ""}
+      </p>
+    </div>
+  );
+}
+
 export function MapGrid() {
   const { projectId, setView } = useAppState();
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
@@ -109,7 +140,8 @@ export function MapGrid() {
       alive = false;
     };
   }, [projectId, keyword, !!home, tick]);
-  const running = (scans ?? []).some((s) => s.status === "running");
+  const runningScan = (scans ?? []).find((s) => s.status === "running");
+  const running = !!runningScan;
   React.useEffect(() => {
     if (!running) return;
     const t = setInterval(() => setTick((n) => n + 1), 5000);
@@ -127,17 +159,24 @@ export function MapGrid() {
     setSel((cur) => (cur && finished.some((s) => s.id === cur) ? cur : finished[0]?.id ?? ""));
     setCmp((cur) => (cur && finished.some((s) => s.id === cur) ? cur : ""));
   }, [finished]);
+  // A running scan is shown as it fills in (each point is saved when its answer arrives); otherwise the chosen finished one.
+  const shownId = runningScan?.id ?? sel;
+  const refreshKey = runningScan ? tick : 0;
+  const lastShown = React.useRef("");
   React.useEffect(() => {
-    setDetail(null);
-    setPicked(null);
-    setViewKey("you");
-    if (!projectId || !sel) return;
+    if (lastShown.current !== shownId) {
+      setDetail(null);
+      setPicked(null);
+      setViewKey("you");
+      lastShown.current = shownId;
+    }
+    if (!projectId || !shownId) return;
     let alive = true;
-    gridScan(projectId, sel).then((d) => alive && setDetail(d), (e) => alive && setError(e instanceof Error ? e.message : String(e)));
+    gridScan(projectId, shownId).then((d) => alive && setDetail(d), (e) => alive && setError(e instanceof Error ? e.message : String(e)));
     return () => {
       alive = false;
     };
-  }, [projectId, sel]);
+  }, [projectId, shownId, refreshKey]);
   React.useEffect(() => {
     setCmpDetail(null);
     if (!projectId || !cmp) return;
@@ -348,16 +387,17 @@ export function MapGrid() {
         </section>
 
         {error && <p role="alert" className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100">{error}</p>}
-        {running && <p role="status" className="rounded-md border px-3 py-2 text-sm text-muted-foreground">A scan is running: Google Maps is being asked from each point. It takes a few minutes; this page updates by itself.</p>}
+        {runningScan && <ScanProgress scan={runningScan} />}
 
         {scans === null ? (
           <p className="text-sm text-muted-foreground">Reading the scans…</p>
-        ) : !finished.length ? (
+        ) : !finished.length && !runningScan ? (
           <EmptyState icon={MapPin} title="Not scanned yet" description={`A scan asks Google Maps for “${keyword}” from ${cfg.size * cfg.size} points around your shop and draws where you rank at each. It costs ${money(cost.perKeywordUsd)} and takes a few minutes. Press “Scan now” above.`} />
         ) : !detail ? (
           <p className="text-sm text-muted-foreground">Reading the scan…</p>
         ) : (
           <>
+            {detail.scan.status === "running" && <p className="rounded-md border px-3 py-2 text-xs text-muted-foreground">Showing the {detail.points.length} point{detail.points.length === 1 ? "" : "s"} answered so far. The numbers and the dots change as the rest come in.</p>}
             {detail.scan.status === "partial" && <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">{detail.scan.error}. Those points are marked “!” and left out of the numbers.</p>}
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <label className="flex items-center gap-1.5">

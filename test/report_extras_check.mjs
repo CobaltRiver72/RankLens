@@ -164,11 +164,12 @@ function fakeVault(tables) {
   });
   const serp = async (items) => items.map((it) => ({ id: it.id, keyword: it.keyword, checkedAt: clock, items: [{ type: "organic", rankGroup: 1, domain: "o.example", url: "https://o.example/" }], itemTypes: ["organic"], taskId: `T-${it.id}` }));
   const asked = [];
+  let fxTask = 0;
   let mode = "good";
   const fin = async (items) => {
     asked.push(...items);
     if (mode === "throw") throw new Error("boom");
-    return items.map((it) => ({ id: it.id, keyword: it.keyword, checkedAt: clock, items: Array.from({ length: mode === "good" ? 20 : 2 }, (_, i) => ({ type: "finder", rankGroup: i + 1, title: `B${i}`, cid: `c${i}` })), itemTypes: ["finder"], taskId: "FX" }));
+    return items.map((it) => ({ id: it.id, keyword: it.keyword, checkedAt: clock, items: Array.from({ length: mode === "good" ? 20 : 2 }, (_, i) => ({ type: "finder", rankGroup: i + 1, title: `B${i}`, cid: `c${i}` })), itemTypes: ["finder"], taskId: `FX${++fxTask}` }));
   };
   fin.available = () => true;
   const reserved = [];

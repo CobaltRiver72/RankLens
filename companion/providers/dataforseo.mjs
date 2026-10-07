@@ -662,6 +662,105 @@ export async function mapsCheck(items, opts = {}, onResult) {
 }
 
 
+// --- durable standard-queue checks: post, REMEMBER the task ids, poll later (also after a restart) ------------------------------------------------
+//
+// A paid task stays fetchable at DataForSEO, free, for 30 days. The one-call flow (mapsCheck / finderCheck: post then poll in the same await) loses the
+// ids if the process restarts in the middle. These two halves let the caller write each task id down the moment it is posted, and poll them again
+// from the ids alone (`mapsPost` / `mapsPoll`, `finderPost` / `finderPoll`).
+
+/** POST tasks, up to 100 to a POST (PAID: the caller reserves first). Returns one `{ id, taskId?, error? }` per item, in order. A task is only a task when DataForSEO says 20100. */
+async function postDurable(family, items, payloadFn, auth, signal) {
+  const out = [];
+  for (let i = 0; i < items.length; i += 100) {
+    if (signal?.aborted) break;
+    const batch = items.slice(i, i + 100);
+    let tasks = [];
+    let failed = null;
+    try {
+      const json = await dfsRequest(`/v3/serp/google/${family}/task_post`, "POST", auth, batch.map(payloadFn), signal);
+      tasks = Array.isArray(json.tasks) ? json.tasks : [];
+    } catch (e) {
+      failed = String(e?.message || e);
+    }
+    batch.forEach((it, n) => {
+      const t = tasks[n];
+      if (failed) out.push({ id: it.id, error: failed });
+      else if (t?.id && (t.status_code === undefined || t.status_code === 20100)) out.push({ id: it.id, taskId: String(t.id) });
+      else out.push({ id: it.id, error: t?.status_message || "DataForSEO returned no task id" });
+    });
+  }
+  return out;
+}
+
+/**
+ * Poll posted tasks until each is answered or the deadline passes, calling `onResult` for EACH ONE as it is read (so a caller can save it at once).
+ * `tasks`: [{ id, taskId, item }]. A task past the deadline gets an error result that says its answer stays retrievable. Network errors are retried.
+ */
+async function pollDurable(family, tasks, resultBuilder, auth, { deadline, signal, delayMs = POLL_DELAY_MS, initialDelayMs = POLL_DELAY_MS, concurrency = 6 } = {}, onResult) {
+  let pending = tasks.map((t) => ({ ...t, notFoundSince: 0 }));
+  if (initialDelayMs) await sleep(initialDelayMs);
+  while (pending.length && !signal?.aborted) {
+    const next = [];
+    let cursor = 0;
+    const worker = async () => {
+      for (;;) {
+        const t = pending[cursor++];
+        if (!t) return;
+        let json = null;
+        try {
+          json = await dfsRequest(`/v3/serp/google/${family}/task_get/advanced/${t.taskId}`, "GET", auth, undefined, signal);
+        } catch {
+          next.push(t); // a network blip: try again next round
+          continue;
+        }
+        const task = Array.isArray(json.tasks) ? json.tasks[0] : null;
+        const code = task?.status_code;
+        if (code === 20000) await onResult({ ...resultBuilder(t.item, organicItems(task), undefined, taskProof(task)), taskId: t.taskId });
+        else if (code === 40102) await onResult({ ...resultBuilder(t.item, [], undefined, taskProof(task)), taskId: t.taskId });
+        else if (code === 20100 || code === 40601 || code === 40602) next.push(t);
+        else if (/not found/i.test(task?.status_message || "")) {
+          t.notFoundSince ||= Date.now();
+          if (Date.now() - t.notFoundSince > NOT_FOUND_GRACE_MS) await onResult({ ...resultBuilder(t.item, undefined, `${task.status_message} (persisted past the grace window)`), taskId: t.taskId });
+          else next.push(t);
+        } else await onResult({ ...resultBuilder(t.item, undefined, task?.status_message || `task_get status ${code}`), taskId: t.taskId });
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, pending.length) }, worker));
+    pending = next;
+    if (!pending.length) break;
+    if (Date.now() >= deadline) {
+      for (const t of pending) await onResult({ ...resultBuilder(t.item, undefined, "Timed out waiting for DataForSEO (45 minutes). The answer stays retrievable there, free, for 30 days."), taskId: t.taskId });
+      break;
+    }
+    await sleep(delayMs);
+  }
+}
+
+const authOf = (opts) => {
+  if (!opts.login || !opts.password) throw new Error("DataForSEO requires login and password.");
+  return authHeader(opts.login, opts.password);
+};
+
+/** Post Google Maps tasks (PAID). One `{ id, taskId | error }` per item. */
+export async function mapsPost(items, opts = {}) {
+  const auth = authOf(opts);
+  if (opts.locationBook) await opts.locationBook.resolveItems(items);
+  return postDurable("maps", items, (it) => mapsTaskPayload(it, opts.language ?? DEFAULT_LANGUAGE), auth, opts.signal);
+}
+/** Poll posted Maps tasks (free): `tasks` [{ id, taskId, item }]; `opts.deadline` an absolute time (ms). `onResult` gets each answer as it arrives. */
+export function mapsPoll(tasks, opts = {}, onResult) {
+  return pollDurable("maps", tasks, buildMapsResult, authOf(opts), { deadline: opts.deadline ?? Date.now() + BATCH_DEADLINE_MS, signal: opts.signal, initialDelayMs: opts.initialDelayMs, delayMs: opts.delayMs }, onResult);
+}
+/** The same for the Local Finder. */
+export async function finderPost(items, opts = {}) {
+  const auth = authOf(opts);
+  if (opts.locationBook) await opts.locationBook.resolveItems(items);
+  return postDurable("local_finder", items, (it) => finderTaskPayload(it, opts.language ?? DEFAULT_LANGUAGE), auth, opts.signal);
+}
+export function finderPoll(tasks, opts = {}, onResult) {
+  return pollDurable("local_finder", tasks, buildFinderResult, authOf(opts), { deadline: opts.deadline ?? Date.now() + BATCH_DEADLINE_MS, signal: opts.signal, initialDelayMs: opts.initialDelayMs, delayMs: opts.delayMs }, onResult);
+}
+
 // --- Local Finder ("More places": the list behind the 3-pack) --------------------------------------------------------
 //
 // `/v3/serp/google/local_finder/{task_post,task_get/advanced,live/advanced}`: the businesses Google lists when someone taps
