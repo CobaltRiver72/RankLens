@@ -405,3 +405,11 @@ Rank Tracker has a **Keyword volumes** control (OFF; one $0.06 task per city a m
 labelled as such) and **Worth / mo** (an estimate: searches × 28% × CPC). Answers come 1–3 hours after the task is posted. New MCP: `keyword_volumes`, `set_keyword_volumes`; LinkMap route
 `/api/v1/clients/:id/volumes`. Tested on a fake DataForSEO only.
 
+
+### 2026-10-07: AI visibility, stage AI-3 (both extras OFF by default)
+Settings has two more switches. **Monthly discovery (LLM Mentions):** once a month, DataForSEO's database of Google AI Overview and ChatGPT answers (every question, US / English) is asked which answers already name or
+cite the client's web address and which sites the AIs cite for its top three topics: about $0.62 a month at most, cost first on "Run it now…", shown under Sources → "Already in the AI databases". **Sentiment:** one tiny
+model call per sentence that names the client (about $0.001), "positive / neutral / negative", "unclear" when the reply is none of them (never guessed, not retried); shown in the Overview and the drawer. Fan-out
+searches are content ideas (Add to Work Plan). The monthly client report gets an **AI visibility** section ("named in 7 of 9 answers", API answers labelled, what was lost, the sites the AIs lean on) when answers were
+read that month. MCP: `ai_discovery`, `run_ai_discovery` (dry run until confirm), `set_ai_tracking` takes `mentions` and `sentiment`; `client_report` carries the section. LinkMap: `sentiment` per platform and `discovery`
+on `/api/v1/clients/:id/ai` (contract §9, only while the switches are on). A client whose name has a city in it ("Demo Detailing Naples") is matched by its full name only: add an alias in Settings for how the AIs say it.

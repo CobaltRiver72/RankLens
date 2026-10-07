@@ -139,3 +139,89 @@ export async function readTask(platform, taskId, { env = process.env, fetchImpl 
   if (!t) return { state: "pending" };
   return { state: "error", message: t.status_message || `task_get status ${code}` };
 }
+
+// --- LLM Mentions (a database of Google AI Overview and ChatGPT answers, US / English, monthly history) --------------------------
+// Pay-as-you-go: $0.1 a request + $0.001 a row (DataForSEO, 2026-07-01). The request and result field names below are read defensively;
+// they are the documented ones as of 2026-10-06 and are UNCONFIRMED until the first real pull (like AI Mode's coordinate).
+
+export const MENTIONS_ENDPOINTS = { search: "/v3/ai_optimization/llm_mentions/search/live", topDomains: "/v3/ai_optimization/llm_mentions/top_domains/live" };
+
+const rec = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
+const arr = (v) => (Array.isArray(v) ? v : []);
+const text = (v, max = 400) => (typeof v === "string" ? v.slice(0, max) : "");
+const domainOfUrl = (u) => {
+  try {
+    return new URL(u).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+};
+
+/**
+ * Answers in the database that name or cite a domain, on one platform ("google" for AI Overviews, "chat_gpt").
+ * @returns {Promise<{ total: number, rows: { question: string, cited: boolean, named: boolean, sources: string[] }[], costUsd: number | null }>}
+ */
+export async function searchMentions({ domain, platform, limit = 30, locationName = "United States", languageCode = "en" }, { env = process.env, fetchImpl = globalThis.fetch } = {}) {
+  const body = [{ target: [{ domain, search_filter: "include", search_scope: ["answer", "sources"] }], platform, location_name: locationName, language_code: languageCode, limit }];
+  const json = await request("POST", MENTIONS_ENDPOINTS.search, env, fetchImpl, body);
+  const t = rec(arr(json.tasks)[0]);
+  if (typeof t.status_code === "number" && t.status_code >= 40000) throw new Error(`LLM Mentions: ${t.status_message || t.status_code}`);
+  const r = rec(arr(t.result)[0]);
+  const want = String(domain).toLowerCase().replace(/^www\./, "");
+  const rows = arr(r.items).map((it0) => {
+    const it = rec(it0);
+    const sources = arr(it.sources).map((s) => domainOfUrl(text(rec(s).url, 500)) || text(rec(s).domain, 120).toLowerCase()).filter(Boolean);
+    const answer = text(it.answer, 20_000).toLowerCase();
+    return { question: text(it.question, 300), cited: sources.some((d) => d === want || d.endsWith(`.${want}`)), named: answer.includes(want.split(".")[0]), sources: [...new Set(sources)].slice(0, 8) };
+  });
+  return { total: Number.isFinite(Number(r.total_count)) ? Number(r.total_count) : rows.length, rows, costUsd: typeof t.cost === "number" ? t.cost : null };
+}
+
+/**
+ * The domains the AIs cite most when the question is about a topic (a keyword), on one platform.
+ * @returns {Promise<{ rows: { domain: string, mentions: number }[], costUsd: number | null }>}
+ */
+export async function topMentionedDomains({ keyword, platform, limit = 20, locationName = "United States", languageCode = "en" }, { env = process.env, fetchImpl = globalThis.fetch } = {}) {
+  const body = [{ target: [{ keyword, search_filter: "include", search_scope: ["question"] }], platform, location_name: locationName, language_code: languageCode, items_list_limit: limit }];
+  const json = await request("POST", MENTIONS_ENDPOINTS.topDomains, env, fetchImpl, body);
+  const t = rec(arr(json.tasks)[0]);
+  if (typeof t.status_code === "number" && t.status_code >= 40000) throw new Error(`LLM Mentions: ${t.status_message || t.status_code}`);
+  const r = rec(arr(t.result)[0]);
+  const rows = arr(r.items)
+    .map((it0) => {
+      const it = rec(it0);
+      const domain = (text(it.key, 120) || text(it.domain, 120)).toLowerCase().replace(/^www\./, "");
+      const m = rec(it.mentions);
+      const mentions = Number(it.mentions_count ?? it.count ?? it.total_count ?? (typeof it.mentions === "number" ? it.mentions : m.count ?? m.total));
+      return { domain, mentions: Number.isFinite(mentions) ? mentions : 0 };
+    })
+    .filter((x) => x.domain);
+  return { rows, costUsd: typeof t.cost === "number" ? t.cost : null };
+}
+
+// --- sentiment: one tiny LLM Responses call per sentence that names the client ---------------------------------------------------
+
+export const SENTIMENTS = ["positive", "neutral", "negative"];
+
+/**
+ * The sentiment of a sentence toward a business: "positive", "neutral" or "negative"; null when the model's reply is none of them (never guessed).
+ * The live LLM Responses endpoint of the cheapest model, no web search, a few tokens out.
+ */
+export async function classifySentiment({ sentence, business }, { env = process.env, fetchImpl = globalThis.fetch } = {}) {
+  const user_prompt = `Does this sentence speak well or badly of the business "${String(business).slice(0, 80)}"? Reply with one word: positive, neutral or negative.\n\nSentence: ${String(sentence).slice(0, 400)}`;
+  const json = await request("POST", ENDPOINTS.claude.post.replace("task_post", "live"), env, fetchImpl, [{ user_prompt, model_name: API_MODELS.claude, max_output_tokens: 8, temperature: 0, web_search: false }]);
+  const t = rec(arr(json.tasks)[0]);
+  if (typeof t.status_code === "number" && t.status_code >= 40000) throw new Error(`sentiment: ${t.status_message || t.status_code}`);
+  const r = rec(arr(t.result)[0]);
+  const reply = arr(r.items)
+    .map(rec)
+    .filter((it) => text(it.type) === "message")
+    .flatMap((it) => arr(it.sections).map(rec))
+    .map((s) => text(s.text, 50))
+    .join(" ")
+    .trim()
+    .toLowerCase();
+  const word = SENTIMENTS.find((w) => new RegExp(`\\b${w}\\b`).test(reply)) ?? null;
+  const spent = Number(r.money_spent);
+  return { sentiment: word, costUsd: Number.isFinite(spent) ? spent : typeof t.cost === "number" ? t.cost : null };
+}

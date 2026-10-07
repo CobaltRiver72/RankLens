@@ -9,6 +9,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
+import { authedFetch } from "../vaultSource.mjs";
 import { isoDay } from "../../src/lib/placement/results.ts";
 import { measurable } from "../../src/lib/work/results.ts";
 import { gatherReport } from "../../src/lib/report/gather.ts";
@@ -73,7 +74,16 @@ async function reportFor(p, { month, today, preparedBy, tables, withResults }) {
       workNotes = Object.fromEntries(raw.map((r) => [r.itemId, { verdict: r.verdict, note: r.note }]));
     }
   }
-  const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, readers, gscNote, tables, workNotes, range });
+  // What the AIs said in the month, from the server's AI tracker (nothing when it has no answers for the month: then no section).
+  let ai = null;
+  try {
+    const res = await authedFetch(`/api/ai/report?client=${encodeURIComponent(p.id)}&month=${encodeURIComponent(month)}`);
+    const body = await res.json().catch(() => null);
+    if (res.ok && body?.ok) ai = body.part ?? null;
+  } catch {
+    /* the tracker isn't there: no AI section */
+  }
+  const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, readers, gscNote, tables, workNotes, range, ai });
   return buildReport(input);
 }
 

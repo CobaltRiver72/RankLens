@@ -26,6 +26,8 @@ export interface RunRow {
   fanOut?: string[];
   /** Every business or brand the answer named, tracked or not. */
   named?: { name: string; who: string | null }[];
+  /** The sentiment of the sentence that names the client (positive | neutral | negative | unclear), when the client's sentiment switch is on. */
+  sentiment?: string | null;
 }
 
 export interface Rate {
@@ -281,4 +283,18 @@ export function portfolioLine(rows: readonly RunRow[]): { cycleAt: number | null
   const a = rate(now.rows, (r) => r.mentioned);
   const b = rate(before.rows, (r) => r.mentioned);
   return { cycleAt: now.cycleAt, named: a, change: a.of && b.of ? Math.round((share(a)! - share(b)!) * 100) : null, lost: changes(rows).filter((c) => c.kind === "lost").length };
+}
+
+export type SentimentTally = { positive: number; neutral: number; negative: number; unclear: number };
+
+/** The sentiment of the sentences that name the client in the newest cycle, by platform (only platforms with any); null when none was read. */
+export function sentimentBoard(rows: readonly RunRow[]): Partial<Record<PlatformId, SentimentTally>> | null {
+  const out: Partial<Record<PlatformId, SentimentTally>> = {};
+  for (const r of latestCycle(rows).rows) {
+    if (!r.sentiment) continue;
+    const t = (out[r.platform] ??= { positive: 0, neutral: 0, negative: 0, unclear: 0 });
+    if (r.sentiment in t) t[r.sentiment as keyof SentimentTally]++;
+    else t.unclear++;
+  }
+  return Object.keys(out).length ? out : null;
 }

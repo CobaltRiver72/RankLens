@@ -54,8 +54,21 @@ CREATE TABLE IF NOT EXISTS ai_answer (
   named TEXT,
   snippet TEXT,
   markdown TEXT,
-  search_results TEXT
+  search_results TEXT,
+  sentiment TEXT
 );
+CREATE TABLE IF NOT EXISTS ai_mention (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  client TEXT NOT NULL,
+  pulled_at INTEGER NOT NULL,
+  platform TEXT NOT NULL,            -- google | chat_gpt
+  kind TEXT NOT NULL,                -- domain (answers naming or citing the client's domain) | topic (domains cited for a keyword)
+  target TEXT NOT NULL,              -- the domain or the keyword asked about
+  total INTEGER,
+  items TEXT,                        -- JSON: the rows, trimmed to what the screen shows
+  cost_usd REAL
+);
+CREATE INDEX IF NOT EXISTS ai_mention_client ON ai_mention (client, pulled_at);
 `;
 
 const j = (v) => JSON.stringify(v ?? null);
@@ -76,10 +89,12 @@ export async function openAiStore(file) {
     db.exec("PRAGMA busy_timeout = 5000");
     db.exec(SCHEMA);
     // Added after the first deploy (a database made before it has no such column).
-    try {
-      db.exec("ALTER TABLE ai_answer ADD COLUMN search_results TEXT");
-    } catch {
-      /* already there */
+    for (const col of ["search_results TEXT", "sentiment TEXT"]) {
+      try {
+        db.exec(`ALTER TABLE ai_answer ADD COLUMN ${col}`);
+      } catch {
+        /* already there */
+      }
     }
     return { ok: true, store: create(db, file) };
   } catch (e) {
@@ -192,7 +207,7 @@ function create(db, file) {
     /** Finished runs of a client, as the metrics read them (oldest first). */
     rows(client, { from = 0, to = Date.now() + 1, platform = null, promptId = null } = {}) {
       return prep(
-        `SELECT r.*, a.mentioned, a.rank, a.cited, a.cited_urls, a.competitors, a.sources, a.fan_out, a.named FROM ai_run r JOIN ai_answer a ON a.run_id = r.id
+        `SELECT r.*, a.mentioned, a.rank, a.cited, a.cited_urls, a.competitors, a.sources, a.fan_out, a.named, a.sentiment FROM ai_run r JOIN ai_answer a ON a.run_id = r.id
          WHERE r.client = ? AND r.status = 'done' AND r.done_at BETWEEN ? AND ? AND (? IS NULL OR r.platform = ?) AND (? IS NULL OR r.prompt_id = ?) ORDER BY r.done_at, r.id`,
       )
         .all(String(client), from, to, platform, platform, promptId, promptId)
@@ -212,6 +227,7 @@ function create(db, file) {
           sources: p(r.sources, []),
           fanOut: p(r.fan_out, []),
           named: p(r.named, []),
+          sentiment: r.sentiment ?? null,
         }));
     },
 
@@ -222,7 +238,7 @@ function create(db, file) {
       return {
         ...runOut(r),
         answer: r.run_id
-          ? { mentioned: !!r.mentioned, rank: r.rank, cited: !!r.cited, citedUrls: p(r.cited_urls, []), competitors: p(r.competitors, []), sources: p(r.sources, []), fanOut: p(r.fan_out, []), named: p(r.named, []), searchResults: p(r.search_results, []), snippet: r.snippet, markdown: r.markdown || null }
+          ? { mentioned: !!r.mentioned, rank: r.rank, cited: !!r.cited, citedUrls: p(r.cited_urls, []), competitors: p(r.competitors, []), sources: p(r.sources, []), fanOut: p(r.fan_out, []), named: p(r.named, []), searchResults: p(r.search_results, []), sentiment: r.sentiment ?? null, snippet: r.snippet, markdown: r.markdown || null }
           : null,
       };
     },
@@ -232,6 +248,35 @@ function create(db, file) {
       return prep("SELECT id FROM ai_run WHERE client = ? AND prompt_id = ? AND platform = ? ORDER BY COALESCE(done_at, created_at) DESC, id DESC LIMIT ?")
         .all(String(client), promptId, platform, limit)
         .map((r) => this.answer(r.id));
+    },
+
+    /** Answers that name the client, have the sentence that does, and have not been read for sentiment yet (newest first). */
+    needSentiment(limit = 40, since = 0) {
+      return prep(
+        `SELECT r.id AS run_id, r.client, a.snippet FROM ai_answer a JOIN ai_run r ON r.id = a.run_id
+         WHERE r.status = 'done' AND a.mentioned = 1 AND a.sentiment IS NULL AND a.snippet IS NOT NULL AND a.snippet <> '' AND r.done_at >= ? ORDER BY r.done_at DESC LIMIT ?`,
+      )
+        .all(since, limit)
+        .map((r) => ({ runId: r.run_id, client: r.client, snippet: r.snippet }));
+    },
+    setSentiment(runId, value) {
+      prep("UPDATE ai_answer SET sentiment = ? WHERE run_id = ?").run(value, runId);
+    },
+
+    /** One LLM Mentions pull: its rows, kept as they were read. */
+    addMention({ client, pulledAt, platform, kind, target, total = null, items = [], costUsd = null }) {
+      prep("INSERT INTO ai_mention (client, pulled_at, platform, kind, target, total, items, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(String(client), pulledAt, platform, kind, String(target), total, j(items), costUsd);
+    },
+    /** When the client's discovery last ran (ms), or null. */
+    lastMentionPull(client) {
+      return prep("SELECT MAX(pulled_at) AS at FROM ai_mention WHERE client = ?").get(String(client))?.at ?? null;
+    },
+    /** The newest pull's rows. */
+    mentions(client) {
+      const at = this.lastMentionPull(client);
+      if (at == null) return { pulledAt: null, rows: [] };
+      const rows = prep("SELECT * FROM ai_mention WHERE client = ? AND pulled_at = ? ORDER BY id").all(String(client), at).map((r) => ({ platform: r.platform, kind: r.kind, target: r.target, total: r.total, items: p(r.items, []), costUsd: r.cost_usd }));
+      return { pulledAt: at, rows };
     },
 
     /** Runs of a client that are not finished, and the last error, for the status line. */

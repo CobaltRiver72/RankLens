@@ -268,7 +268,7 @@ Portfolio gets a "Share of top 3 (map grid)" column. A drop of 20+ points betwee
 
 ---
 
-## Phase AI: AI visibility tracker (new screen "AI Visibility") — AI-1 BUILT 2026-10-06, AI-2 BUILT 2026-10-07 (OFF for every client; the Claude / Perplexity price check is built and NOT yet run, it waits for the user's yes; AI-3 next)
+## Phase AI: AI visibility tracker (new screen "AI Visibility") — AI-1 BUILT 2026-10-06, AI-2 and AI-3 BUILT 2026-10-07 (OFF for every client; the Claude / Perplexity price check is built and NOT yet run, it waits for the user's yes; LLM Mentions' request format is unconfirmed until its first real pull)
 
 The question it answers: when someone asks an AI "best ceramic coating in Naples FL", is the client named, how high,
 is its site cited (which page), who else is named, and which sites does the AI trust? And how does that change over
@@ -404,7 +404,7 @@ ai_answer(run_id, mentioned, rank, cited, cited_urls JSON, competitors JSON [{na
   - the Sources and Competitors tabs;
   - alerts, the Portfolio column, `run_ai_check`;
   - the LinkMap endpoint.
-- **AI-3:** the LLM Mentions monthly discovery, sentiment (switch), fan-out content ideas, the client report section.
+- **AI-3 (BUILT 2026-10-07):** the LLM Mentions monthly discovery (own switch, about $0.62 a month, once a month), sentiment (own switch, a tiny model call per sentence, "unclear" never guessed), fan-out content ideas (Sources tab, Add to Work Plan), the client report section.
 
 ## Phase D: demand and value (Rank Tracker) — BUILT 2026-10-07 (OFF for every client)
 

@@ -429,3 +429,8 @@ Envelope as everywhere (`schemaVersion`, `client`, `asOf`), then:
 - `fanOut`: the searches the AIs ran to build their answers (ChatGPT's `fan_out_queries`), most frequent first, at most 100: content gaps for LinkMap.
 - `competitors`: tracked competitors in the newest cycle, by mentions; `share` is of all tracked-brand mentions (the client included).
 - Texts have passed the hard-rule guard (`server/lmGuard.mjs`) like every LinkMap-visible text; one that breaks a rule is replaced by the withheld notice.
+
+**AI-3 additions to §9 (v1.5, 2026-10-07; additive, all optional)**
+- `platforms[].sentiment`: `{"positive": 3, "neutral": 5, "negative": 1}`, present only when the client's sentiment switch is ON and some answers were read. It counts the sentences of the newest cycle that name the client.
+- `discovery`: `{"pulledAt": "2026-10-01T…Z", "domain": {"google": {"total": 12}, "chatgpt": {"total": 3}}, "questions": [{"platform": "google", "question": "…", "cited": true}], "topSources": [{"domain": "yelp.com", "mentions": 41}]}`, present only when the client's monthly discovery switch is ON and a pull has run. It comes from DataForSEO's LLM Mentions database (Google AI Overviews and ChatGPT, US/English, every question, not RankLens's own prompts): which answers already name or cite the client's domain, and which domains the AIs cite most for its topics. `questions` has at most 30 rows, `topSources` at most 30.
+- `fanOut` (already in §9) is the list of content ideas LinkMap may use as gaps.

@@ -21,6 +21,7 @@ import type { LinkPlanItem, PrRelease } from "../db.ts";
 import { OPEN_ISSUE_STATUSES } from "../issues/model.ts";
 import { AREA_LABEL, AREA_ORDER, kindLabel, type WorkArea } from "../work/types.ts";
 import type { WorkVerdict } from "../work/results.ts";
+import type { AiReportPart } from "../ai/report.ts";
 
 export interface Totals {
   clicks: number;
@@ -91,6 +92,8 @@ export interface ReportInput {
   prReleases: readonly PrRelease[];
   syndication: readonly SyndicationRecord[];
   issues: readonly ReportIssue[];
+  /** What the AIs said about the client in the month (src/lib/ai/report.ts), when AI tracking has answers for it. Absent: no section. */
+  ai?: AiReportPart | null;
 }
 
 const pct = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 1000) / 10 : null);
@@ -201,6 +204,7 @@ export interface ClientReport {
   };
   pr: null | { releases: { headline: string; status: string; placements: number; live: number; independentSources: number; cost?: string }[]; spend: string; summary: string };
   issues: { open: number; openHighOrCritical: number };
+  ai: AiReportPart | null;
   next: { month: string; monthLabel: string; items: { title: string; why?: string }[]; more: number };
   notes: string[];
 }
@@ -332,6 +336,15 @@ export function buildReport(i: ReportInput): ClientReport {
     if (rep.summary.totalPlacements) headline.push(`Press release: ${pr.summary}.`);
   }
 
+  // --- AI visibility ---
+  const ai = i.ai && i.ai.runs > 0 ? i.ai : null;
+  if (ai) {
+    const hits = ai.platforms.reduce((n, p) => n + p.named.hits, 0);
+    const of = ai.platforms.reduce((n, p) => n + p.named.of, 0);
+    headline.push(`AI answers named ${i.client.name} in ${hits} of ${of} answers read this month.`);
+    for (const n of ai.notes) notes.push(n);
+  }
+
   // --- issues ---
   const open = i.issues.filter((x) => (OPEN_ISSUE_STATUSES as readonly string[]).includes(x.status));
   const issues = { open: open.length, openHighOrCritical: open.filter((x) => x.severity === "high" || x.severity === "critical").length };
@@ -341,7 +354,7 @@ export function buildReport(i: ReportInput): ClientReport {
   const nextPlan = { month: next, monthLabel: monthLabel(next), items: planned.slice(0, 8).map((w) => ({ title: w.title, ...(w.dedupeKey?.startsWith("plan:") && w.notes && w.notes.length < 220 ? { why: w.notes } : {}) })), more: Math.max(0, planned.length - 8) };
 
   if (!headline.length) headline.push(`No traffic numbers, finished work or placements are on record for ${monthLabel(i.month)}.`);
-  return { client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), headline, search, work: { total: done.length, byArea }, links, pr, issues, next: nextPlan, notes };
+  return { client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), headline, search, work: { total: done.length, byArea }, links, pr, issues, ai, next: nextPlan, notes };
 }
 
 // --- HTML ----------------------------------------------------------------------------------
@@ -382,6 +395,13 @@ ${s.watch.pages.length ? `<h3>Watching</h3><p class="sub">Pages that lost clicks
   }
   if (r.pr) {
     sections.push(`<section><h2>Press release</h2><p class="sub">${esc(r.pr.summary)}${r.pr.spend !== "—" ? ` · distribution ${esc(r.pr.spend)}` : ""}</p><div class="table-wrap"><table><thead><tr><th>Release</th><th>Status</th><th class="n">Placements</th><th class="n">Live</th><th class="n">Independent sources</th></tr></thead><tbody>${r.pr.releases.map((p) => `<tr><td>${esc(p.headline)}</td><td>${esc(p.status)}</td><td class="n">${p.placements}</td><td class="n">${p.live}</td><td class="n">${p.independentSources}</td></tr>`).join("")}</tbody></table></div></section>`);
+  }
+  if (r.ai) {
+    const a = r.ai;
+    const named = (x: { hits: number; of: number }) => `${x.hits} of ${x.of}`;
+    const chg = (n: number | null) => (n === null ? "first month read" : n === 0 ? "no change" : `${n > 0 ? "up" : "down"} ${Math.abs(n)} points`);
+    const mood = a.sentiment ? Object.entries(a.sentiment).map(([pl, t]) => `${esc(a.platforms.find((p) => p.platform === pl)?.label ?? pl)}: ${t.positive} positive, ${t.neutral} neutral, ${t.negative} negative`).join(" · ") : "";
+    sections.push(`<section><h2>AI visibility</h2><p class="sub">When people ask ChatGPT, Gemini and Google's AI the questions customers ask, this is how often ${esc(r.client.name)} is named (${a.runs} answers read in ${esc(r.monthLabel)}).</p><div class="table-wrap"><table><thead><tr><th>Where</th><th class="n">Named in</th><th class="n">Site cited in</th><th class="n">Average position</th><th>Change</th></tr></thead><tbody>${a.platforms.map((p) => `<tr><td>${esc(p.label)}${p.apiAnswer ? ` <span class="sub">(API answer)</span>` : ""}</td><td class="n">${esc(named(p.named))}</td><td class="n">${esc(named(p.cited))}</td><td class="n">${p.avgRank === null ? "—" : `#${p.avgRank}`}</td><td>${esc(chg(p.changePoints))}</td></tr>`).join("")}</tbody></table></div>${a.lost.length ? `<h3>No longer named</h3><ul class="work">${a.lost.map((c) => `<li>${esc(c.platform)}: “${esc(c.prompt)}” <span class="sub">(was ${esc(named(c.before))}, now ${esc(named(c.now))})</span></li>`).join("")}</ul>` : ""}${a.gained.length ? `<h3>Newly named</h3><ul class="work">${a.gained.map((c) => `<li>${esc(c.platform)}: “${esc(c.prompt)}” <span class="sub">(was ${esc(named(c.before))}, now ${esc(named(c.now))})</span></li>`).join("")}</ul>` : ""}${a.topSources.length ? `<h3>Sites the AIs lean on where ${esc(r.client.name)} isn't yet</h3><p class="sub">${a.topSources.map((s) => `${esc(s.domain)} (${s.citations})`).join(" · ")}</p>` : ""}${mood ? `<h3>How the sentences about ${esc(r.client.name)} read</h3><p class="sub">${mood}</p>` : ""}</section>`);
   }
   if (r.issues.open) {
     sections.push(`<section><h2>Site issues</h2><p class="sub">${r.issues.open} open${r.issues.openHighOrCritical ? ` (${r.issues.openHighOrCritical} high priority)` : ""}.</p></section>`);

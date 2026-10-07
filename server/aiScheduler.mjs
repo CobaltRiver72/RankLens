@@ -22,7 +22,8 @@ import { PLATFORMS, platformOf } from "../src/lib/ai/platforms.ts";
 import { aiCost } from "../src/lib/ai/cost.ts";
 import { planRuns } from "../src/lib/ai/schedule.ts";
 import { DEFAULT_TRACKING } from "../src/lib/ai/types.ts";
-import { postTasks, readTask } from "./aiProviders.mjs";
+import { MENTIONS_PLAN, MENTIONS_REQUEST_USD, MENTIONS_ROW_USD, SENTIMENT_USD } from "../src/lib/ai/cost.ts";
+import { classifySentiment, postTasks, readTask, searchMentions, topMentionedDomains } from "./aiProviders.mjs";
 
 const MINUTE = 60_000;
 const DAY = 86_400_000;
@@ -204,6 +205,96 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
     }
   }
 
+  // --- LLM Mentions: once a month, what the AI databases already say about the client ---------------------------------------------
+
+  /** The pull's plan for a client: its domain on each platform, then the domains cited for up to three of its topics. */
+  function mentionsPlan(project, tables) {
+    const domain = projectDomain(project);
+    const kws = (tables.trackedKeyword || []).filter((k) => k.projectId === project.id && k.status === "active");
+    const rank = (k) => (k.tier === "money" ? 0 : 1);
+    const topics = [...new Map([...kws].sort((a, b) => rank(a) - rank(b)).map((k) => [String(k.query).trim().toLowerCase(), k.query])).values()].slice(0, MENTIONS_PLAN.topics);
+    const requests = domain ? MENTIONS_PLAN.platforms.length + topics.length : 0;
+    const rows = domain ? MENTIONS_PLAN.platforms.length * MENTIONS_PLAN.domainRows + topics.length * MENTIONS_PLAN.topicRows : 0;
+    return { domain, topics, requests, maxUsd: +(requests * MENTIONS_REQUEST_USD + rows * MENTIONS_ROW_USD).toFixed(4) };
+  }
+
+  async function pullMentions(project, tables, run) {
+    const plan = mentionsPlan(project, tables);
+    if (!plan.domain) return { skipped: "this client has no web address to look up" };
+    const verdict = await spend.reserve({ dataforseoUsd: plan.maxUsd, aiUsd: plan.maxUsd });
+    if (!verdict.ok) return { stopped: verdict.reason };
+    const at = now();
+    let usd = 0;
+    let n = 0;
+    const done = (r) => (usd += r.costUsd ?? 0);
+    try {
+      for (const platform of MENTIONS_PLAN.platforms) {
+        const r = await searchMentions({ domain: plan.domain, platform, limit: MENTIONS_PLAN.domainRows }, { env, fetchImpl });
+        done(r);
+        store.addMention({ client: project.id, pulledAt: at, platform, kind: "domain", target: plan.domain, total: r.total, items: r.rows, costUsd: r.costUsd });
+        n++;
+      }
+      for (const topic of plan.topics) {
+        const r = await topMentionedDomains({ keyword: topic, platform: "google", limit: MENTIONS_PLAN.topicRows }, { env, fetchImpl });
+        done(r);
+        store.addMention({ client: project.id, pulledAt: at, platform: "google", kind: "topic", target: topic, total: r.rows.length, items: r.rows, costUsd: r.costUsd });
+        n++;
+      }
+    } catch (e) {
+      if (e?.code === "no-key") return { stopped: "no DataForSEO key on this server" };
+      run.error = String(e?.message || e);
+    }
+    run.costUsd = +(run.costUsd + (usd || plan.maxUsd)).toFixed(6);
+    return { pulled: n, costUsd: +usd.toFixed(4) };
+  }
+
+  /** The monthly discovery for every client whose switch is on and whose last pull is over 30 days old (or never). */
+  async function discover(snap, run, { clientId = null } = {}) {
+    for (const p of (snap.tables.project || []).filter((x) => x && !x.trashedAt && !x.deletedAt && (!clientId || x.id === clientId))) {
+      if (!p.aiTracking?.mentions) continue;
+      const last = store.lastMentionPull(p.id);
+      if (last != null && now() - last < 30 * DAY) continue;
+      const r = await pullMentions(p, snap.tables, run);
+      if (r.stopped) {
+        run.stopped = r.stopped;
+        return;
+      }
+      if (r.pulled) run.mentions = (run.mentions ?? 0) + r.pulled;
+    }
+  }
+
+  // --- sentiment: one tiny classifier call per sentence that names the client (a client switch, OFF by default) ------------------------
+
+  async function sentimentPass(snap, run) {
+    const on = new Map((snap.tables.project || []).filter((x) => x && !x.trashedAt && !x.deletedAt && x.aiTracking?.on && x.aiTracking?.sentiment).map((p) => [p.id, p]));
+    if (!on.size) return;
+    const todo = store.needSentiment(120, now() - 45 * DAY).filter((r) => on.has(r.client)).slice(0, 40);
+    if (!todo.length) return;
+    const verdict = await spend.reserve({ dataforseoUsd: +(todo.length * SENTIMENT_USD * 2).toFixed(6), aiUsd: +(todo.length * SENTIMENT_USD * 2).toFixed(6) });
+    if (!verdict.ok) {
+      run.stopped = verdict.reason;
+      return;
+    }
+    let i = 0;
+    const worker = async () => {
+      while (i < todo.length) {
+        const r = todo[i++];
+        try {
+          const out = await classifySentiment({ sentence: r.snippet, business: on.get(r.client).name }, { env, fetchImpl });
+          // A reply that is none of the three words is stored as "unclear" (never guessed, and not asked again every tick).
+          store.setSentiment(r.runId, out.sentiment ?? "unclear");
+          run.sentiments = (run.sentiments ?? 0) + 1;
+          run.costUsd = +(run.costUsd + (out.costUsd ?? SENTIMENT_USD)).toFixed(6);
+        } catch (e) {
+          if (e?.code === "no-key") return;
+          run.error = String(e?.message || e);
+          return;
+        }
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+  }
+
   async function tick(opts = {}) {
     if (running) {
       if (!Object.keys(opts).length) return running;
@@ -221,6 +312,8 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
           await readPosted(contexts, run);
           if (!opts.noPlan) await plan(snap, run, opts);
           await post(run, snap);
+          await sentimentPass(snap, run);
+          if (!opts.noPlan) await discover(snap, run, opts);
           store.trimMarkdown(4);
         } else run.note = "no vault yet";
       } catch (e) {
@@ -283,6 +376,23 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
       store.addRuns(runs, at);
       const run = await tick({ noPlan: true });
       return { ...info, dryRun: false, run };
+    },
+    /** What the monthly discovery would do and the most it could cost (spends nothing). */
+    async mentionsPreview(clientId) {
+      const snap = await vault.read(["project", "trackedKeyword"]);
+      const p = snap?.tables.project?.find((x) => x?.id === clientId && !x.trashedAt && !x.deletedAt);
+      if (!p) return null;
+      const plan = mentionsPlan(p, snap.tables);
+      return { requests: plan.requests, maxUsd: plan.maxUsd, domain: plan.domain, topics: plan.topics, lastPulledAt: store.lastMentionPull(p.id), on: !!p.aiTracking?.mentions };
+    },
+    /** Run the discovery for one client now, whatever its last pull (the caller showed the cost and asked first). Needs the client's discovery switch ON. */
+    async mentionsNow(clientId) {
+      const snap = await vault.read(["project", "trackedKeyword"]);
+      const p = snap?.tables.project?.find((x) => x?.id === clientId && !x.trashedAt && !x.deletedAt);
+      if (!p) return null;
+      const run = { at: now(), costUsd: 0 };
+      const r = await pullMentions(p, snap.tables, run);
+      return { ...r, ...(run.error ? { error: run.error } : {}) };
     },
     status() {
       return { on: !!timer, ...state };
