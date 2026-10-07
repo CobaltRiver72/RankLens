@@ -18,7 +18,10 @@ const ok = (m) => console.log(`  ✓ ${m}`);
     assert.equal(web2Kind(`some-user.${h}`), "web2", h);
     assert.equal(web2Kind(h), null, `${h} itself is the platform, not a user's blog`);
   }
-  assert.equal(WEB2_HOSTS.length, 9 + 118, "the nine named hosts and the 118 (no sibling host was added beyond the review's list)");
+  // The nine named hosts, the 118 of the 2026-10-08 scan, and the hosts added one by one since (each with where it was seen).
+  const later = ["answerblogs.com"];
+  for (const h of later) assert.equal(web2Kind(`some-user.${h}`), "web2", h);
+  assert.equal(WEB2_HOSTS.length, 9 + 118 + later.length, "no host added without being listed here");
   assert.equal(new Set(WEB2_HOSTS).size, WEB2_HOSTS.length, "no host twice");
   for (const h of ["marketminute.com", "newsnetmedia.com", "mybluehost.me", "gravatar.com", "dreamstime.com", "selfgrowth.com", "bizlistusa.com", "businesslistus.com", "us.com", "itxoft.com", "simplywebshop.shop", "review-link-system-link-baron.store", "seoexpress-keyword-network.store"]) {
     assert.equal(WEB2_HOSTS.includes(h), false, `${h} is NOT a Web 2.0 host`);

@@ -1,5 +1,9 @@
 # RankLens: the whole project on one page
 
+> **RankLens v1 is DONE (2026-10-08).** Everything in the plans is built, reviewed, fixed and live. What's on, what
+> costs money and how to switch each feature on: **`docs/SWITCHES.md`**. The section "7. What is left" below is kept
+> as history; what's left now is LinkMap's side (its own `SEO-ENGINE-PLAN.md`) and using RankLens.
+
 Written 2026-10-01 by the main session, for whoever continues: either
 laptop's Claude, or a person.
 
@@ -167,6 +171,39 @@ connected. Five have no Search Console access yet: Superior Sounds,
 Pristinedetailmn, Saints Auto Glass, Car Kulture and Pure Precision.
 
 ---
+
+### 2026-10-03 → 2026-10-08: competitors, local, AI, LinkMap connection, reports (v1 complete)
+- **Competitors:**
+  - competitors per keyword and the daily rank schedule;
+  - competitor backlinks (imports and API pulls), Compare, the link gap, junk-link detection;
+  - "What it takes" (links needed, pace, anchors, sites first);
+  - the Competitors page (organic / map pack / both), the SERP change log and "who moved when".
+- **Local:**
+  - exact-pin checks with saved proof (bad checks set aside);
+  - map pack top 10;
+  - Business profiles (GBP);
+  - the map grid (BrightLocal-style);
+  - all shops nearby;
+  - keyword volumes and $ worth;
+  - Local Finder, the Local Services Ads flag, SERP screenshots.
+- **AI visibility:** ChatGPT, Gemini, AI Overviews, AI Mode, Copilot, plus Claude and Perplexity after a price
+  check. It covers prompts, samples, citations, sources, competitors, LLM Mentions and sentiment.
+- **LinkMap connection** (`docs/LINKMAP-API-CONTRACT.md`):
+  - integration tokens and the read API;
+  - a job queue LinkMap pulls from;
+  - results, Decisions (Apply / Add to Work Plan);
+  - the site plan (prune / merge / 301 on approval cards, no redirect chains);
+  - observations, which mark approved work done from LinkMap's crawls.
+  - It was proven live on SFSC on 2026-10-07.
+- **Automatic client reports:** work marked done by evidence, plain client lines, monthly drafts on the 4th that you
+  approve and lock, a private share link, one style. Nothing is ever sent automatically.
+- **Reviews:** five independent code reviews (LinkMap API, Decisions, AI-1 and the grid, site plan and reports, AI-2/3
+  with volumes and extras), every finding fixed and verified.
+- **Live fixes found by these checks:**
+  - a missing root package that had stopped the market store;
+  - the server's loopback calls to itself on Hostinger;
+  - the CSP reaching the browser through a meta tag.
+- **MCP:** 145 tools. Tests: 136+ suites.
 
 ## 7. What is left, and when the project is finished
 

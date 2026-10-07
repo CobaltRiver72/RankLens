@@ -56,6 +56,8 @@ export const WEB2_HOSTS: readonly string[] = [
   "fireblogz.com", "mdkblog.com", "nizarblog.com", "timeblog.net",
   "tusblogos.com", "webbuzzfeed.com", "xzblogs.com", "epic-syndicate-link-baron-keyword.store",
   "seoexpress-master-digital-portal.store", "verified-digital-firm-seoexpress.store",
+  // Found after the 2026-10-08 scan (too few links to show there; same network, seen in SFSC's /paint-protection-film/ score):
+  "answerblogs.com",
 ];
 
 /** Blogger also lives on a country address of its own (acme.blogspot.co.uk, acme.blogspot.com.au, acme.blogspot.de). */

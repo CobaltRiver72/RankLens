@@ -1,0 +1,40 @@
+# RankLens switches: what's on, what costs money, how to turn it on (2026-10-08)
+
+Every paid feature is **off per client** until you switch it on. Switching on shows the monthly cost and asks a second
+click. Every paid call goes through the server's daily spend limits (`MAX_DATAFORSEO_USD_PER_DAY` and the AI
+ceiling). Costs are list prices, standard queue, for a client with 16 tracked keywords.
+
+**"Proven"** = it has run against the real API at least once. The others are built and tested on the sandbox or fakes;
+their first real request runs the first time you switch them on, and costs cents.
+
+| Feature | Where to switch it on | Cost per client / month | Proven |
+|---|---|---|---|
+| Google rank checks (daily, top 20) | Rank Tracker → schedule | ~$0.58 | Yes. SFSC is on. |
+| Exact shop pin for checks | Client → Location → Confirm pin | $0 | Location code yes; exact pin from SFSC's next daily run |
+| Map pack top 10 (daily) | Rank Tracker → schedule → "Map pack top 10" | ~$0.29 | Yes (same request as the map grid) |
+| Map grid scan | Local → Map grid → "Scan now" (or weekly per keyword) | $0.03 (7×7) / $0.05 (9×9) a scan; weekly 7×7 ~$0.13 a keyword | Yes. SFSC 7×7 and 9×9 ran. |
+| Competitor backlink pulls (monthly) | Backlinks → Compare → automatic pulls | up to ~$1.40 | Yes (manual pulls) |
+| Business profiles (GBP) tracking | Competitors → Business profiles → GBP tracking | ~$0.40 | No |
+| All shops nearby (monthly) | Competitors → All shops nearby | ~$0.05 | No |
+| Keyword volumes + $ worth (monthly) | Rank Tracker → volumes | ~$0.06 per city | No |
+| Local Finder rank | Rank Tracker → Local Finder | ~$0.30–0.60 | No |
+| SERP screenshots | SERP detail (one) or the monthly set | $0.004 each | No |
+| AI visibility "Core" (ChatGPT, Gemini, AI Overviews, AI Mode, Copilot; weekly) | AI Visibility → Settings | ~$1.30 | No |
+| AI visibility: Claude and Perplexity | AI Visibility → Settings, after the price check | unknown until the 10-call price check (your yes) | No |
+| AI: LLM Mentions monthly discovery | AI Visibility → Settings | ~$0.62 | No |
+| AI: sentiment | AI Visibility → Settings | a fraction of a cent per answer | No |
+| Send to LinkMap | Link Plan → LinkMap panel | $0 in RankLens (LinkMap caps its own: $0.05 a job, $1 a day) | Yes. SFSC is on; Jev off. |
+| Monthly client reports | automatic (drafts on the 4th) → Reports → Approve | $0 | Built; the first drafts arrive on the next 4th |
+
+**Free and always on:**
+- Search Console sync (for connected clients).
+- Backlink imports.
+- The placement monitor.
+- Decisions, the site plan cards and observations from LinkMap.
+- The change log, Competitors, "What it takes", the Work Plan and the Link Plan.
+
+**Jev in LinkMap's scores** is set in LinkMap, not here: `LINKMAP_WORKER_JEV` in LinkMap's service settings, about
+$0.0002 a score. It's the LinkMap PM's call.
+
+**Tokens and keys** (DataForSEO, Ahrefs, Semrush, integration tokens, TypeSafe) are entered by you. Rotate them all
+once the project is finished, as planned.

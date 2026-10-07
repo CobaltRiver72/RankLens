@@ -457,3 +457,10 @@ Local → Map grid shows "Scanning… 34 of 81 points answered" with a bar, the 
 
 ### 2026-10-08 (RankLens session): the final review (docs/REVIEW-2026-10-08-final.md) fixed, and 118 Web 2.0 hosts added
 Site plan: a 301 that is approved or done holds its target even after a newer plan changes that card (to another target, keep or improve): the Work Plan's redirect items (not dropped) now count as incoming 301s, so B → D can't be approved while A → B stands; a rejected removal no longer blocks anything; a `newTarget` is checked on every card kind. Grid: a scan left running (no key, an unreadable vault, every start-up try failed) is picked up again by every scheduler pass; open tasks older than DataForSEO's 30 days close it (saved points kept); an unreadable vault throws instead of failing every resumed scan as "client is gone"; running scans' keywords are held before anything waits; one resume at a time; a task id without status 20100 is not a task. Volumes: "stop after two failures" counts passes, not task rows, and keywords too long to ask no longer make a pull look done for 30 days; the screenshot set's worth and the MCP `keyword_volumes` use the keyword's own place; a Local Services box with only a heading is "not listed". `WEB2_HOSTS` gained the 118 hosts of the 2026-10-08 scan, exactly as listed (none of the "do not add" ones); the LinkMap PM should mirror it. Six MCP/server tests ended with exit code 0 even when a check failed (their failure timer was unref'd); fixed.
+
+### 2026-10-08: RankLens v1 DONE
+Every plan phase is built, reviewed, fixed and live: competitors, local (L0–L3, D, R), AI visibility (AI-1 to AI-3),
+the LinkMap connection (contract §1–§11, proven live on SFSC), and automatic reports (R1–R5). The last review fixes
+are in (7c2c5e3) and the Web 2.0 list has 128 hosts. **What's on, what costs money, how to switch on:
+`docs/SWITCHES.md`.** Still to come on the RankLens side: only using it (switching features on per client; each
+first real request costs cents). LinkMap continues on its own plan.
