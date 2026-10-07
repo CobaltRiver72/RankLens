@@ -29,6 +29,8 @@ const site = http.createServer((req, res) => {
 await new Promise((r) => site.listen(0, "127.0.0.1", r));
 const B = `http://127.0.0.1:${site.address().port}`;
 const none = async () => {};
+// The redirect test connects through the guarded fetch (companion/net.mjs), which refuses loopback unless told otherwise: this test's fake site is on loopback.
+process.env.RANKLENS_ALLOW_PRIVATE_FETCH = "1";
 try {
   const v = (from, to) => verifyRedirect(`${B}${from}`, `${B}${to}`, { guard: none });
   assert.deepEqual(await v("/old-ok", "/new/"), { ok: true, detail: "301 to the target, which answers 200" });
