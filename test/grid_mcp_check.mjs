@@ -1,0 +1,147 @@
+// The local map grid end to end (docs/LOCAL-AND-AI-PLAN.md, phase L2): a REAL server on a throwaway state directory (no DataForSEO
+// key: nothing can spend), two seeded scans, a real MCP client reading them and pricing a new one, and the LinkMap read route.
+// Run: node test/grid_mcp_check.mjs        (mcp/node_modules installed)
+import assert from "node:assert/strict";
+import path from "node:path";
+import { openMarketStore } from "../server/marketStore.mjs";
+import { gridPoints } from "../src/lib/grid/geometry.ts";
+import { startThrowawayServer } from "./lib/throwawayServer.mjs";
+
+const log = (...a) => console.log(...a);
+const DAY = 86_400_000;
+const HOME = { lat: 26.1421, lng: -81.7948 };
+const now = Date.now();
+const P = { id: "p-grid", name: "So Fresh Test Detailers", client: "https://sofresh.invalid/", domain: "sofresh.invalid", createdAt: 1, updatedAt: 1, homePoint: { ...HOME, source: "gbp", confirmedAt: 1, cid: "42" } };
+
+const srv = await startThrowawayServer({
+  password: "grid check",
+  async beforeStart(stateDir) {
+    const store = (await openMarketStore(path.join(stateDir, "market", "market.sqlite"))).store;
+    // Two scans of one keyword: the shop gains the east side in the newer one.
+    const seed = (id, at, better) => {
+      store.createScan({ id, client: P.id, keyword: "auto detailing", center: HOME, size: 5, spacing: 1, zoom: 14, device: "desktop", startedAt: at, cost: 0.015 });
+      const pts = gridPoints(HOME, { size: 5, spacingMiles: 1, zoom: 14 }).map((p) => {
+        const east = p.col >= 3;
+        const top = east && !better ? ["9", "5", "42"] : east ? ["42", "9", "5"] : ["5", "42", "9"];
+        return { ...p, rank: top.indexOf("42") + 1, top };
+      });
+      store.addGridPoints(id, pts, [{ key: "42", title: "So Fresh Test Detailers", domain: "sofresh.invalid" }, { key: "9", title: "Rival Detailing", domain: "rival.invalid" }, { key: "5", title: "Garage Guy", domain: null }]);
+      store.finishScan(id, { status: "done", finishedAt: at + 60_000 });
+    };
+    seed("gs_old", now - 8 * DAY, false);
+    seed("gs_new", now - DAY, true);
+    store.close();
+  },
+});
+let client;
+async function call(name, args = {}, { expectError = false } = {}) {
+  const res = await client.callTool({ name, arguments: { project: P.id, ...args } });
+  const text = res.content?.[0]?.text ?? "";
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = text;
+  }
+  if (expectError) assert.ok(res.isError, `${name} should have failed, got ${text.slice(0, 300)}`);
+  else assert.ok(!res.isError, `${name} failed: ${text.slice(0, 600)}`);
+  return body;
+}
+const vaultProject = async () => ((await (await fetch(`${srv.base}/__vault/tables?names=project`, { headers: { cookie: srv.cookie } })).json()).tables.project ?? [])[0];
+
+async function main() {
+  const kw = { id: `${P.id}|auto detailing`, projectId: P.id, query: "auto detailing", status: "active", addedAt: 1, location: "Naples, FL" };
+  assert.equal((await srv.putVault({ project: [P], trackedKeyword: [kw], serpCheck: [], workItem: [], annotation: [], issue: [], "~tombstones": [] })).status, 200);
+  process.env.RANKLENS_URL = srv.base;
+  process.env.RANKLENS_PASSWORD = "grid check";
+  const { server } = await import("../mcp/server.mjs");
+  const { Client } = await import("../mcp/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js");
+  const { InMemoryTransport } = await import("../mcp/node_modules/@modelcontextprotocol/sdk/dist/esm/inMemory.js");
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await server.connect(a);
+  client = new Client({ name: "grid-check", version: "1" });
+  await client.connect(b);
+  const tools = (await client.listTools()).tools.map((t) => t.name);
+  for (const t of ["grid_scan", "grid_results", "grid_competitors", "set_grid_schedule"]) assert.ok(tools.includes(t), t);
+
+  // Reading the newest scan: the four numbers, the change, the text map, who owns the map.
+  const r = await call("grid_results", { keyword: "auto detailing" });
+  assert.equal(r.status, "done");
+  assert.deepEqual([r.grid.size, r.grid.spacingMiles], [5, 1]);
+  assert.equal(r.you.pointsCounted, 25);
+  assert.equal(r.you.foundAtPercent, 100);
+  assert.equal(r.you.shareOfTop3Percent, 100, "ranked 1–3 everywhere in this seed");
+  assert.ok(r.you.averageRank < 2);
+  assert.equal(r.map.length, 5);
+  assert.match(r.map[0], /^ *2 +2 +2 +1 +1$/, "north row: #2 in the west, #1 in the east");
+  assert.ok(r.changeSinceLastScan.averageTotalRank < 0, "the average total rank improved since the scan before");
+  assert.equal(r.whoOwnsTheMap[0].name, "So Fresh Test Detailers", "everyone is in the top 3 everywhere here, so the best average rank decides: the shop owns this map");
+  assert.ok(r.whoOwnsTheMap.some((w) => w.name === "Garage Guy"));
+  assert.equal(r.history.length, 2);
+  const old = await call("grid_results", { keyword: "auto detailing", date: new Date(now - 4 * DAY).toISOString().slice(0, 10) });
+  assert.notEqual(old.scannedAt, r.scannedAt, "the scan on or before the date");
+  assert.equal(old.changeSinceLastScan, null, "nothing before the first");
+  const none = await call("grid_results", { keyword: "ceramic coating" });
+  assert.equal(none.found, false);
+  assert.match(none.note, /grid_scan/);
+  log("  ok: grid_results — the four numbers, the change since the scan before, a text map, who owns the map, the scan on a date");
+
+  const comp = await call("grid_competitors", { keyword: "auto detailing" });
+  const rival = comp.competitors.find((c) => c.name === "Rival Detailing");
+  assert.equal(rival.pointsWhereTheyBeatYou, 0, "the shop beats the rival everywhere in the newest scan");
+  const garage = comp.competitors.find((c) => c.name === "Garage Guy");
+  assert.ok(garage.pointsWhereTheyBeatYou > 0 && garage.wherePointsAreFromTheShop.west > 0, "the west side belongs to Garage Guy");
+  log("  ok: grid_competitors — their numbers and where they beat the client");
+
+  // Scanning: the cost first; never spends without confirm; needs a key on the server.
+  const ask = await call("grid_scan", { keywords: ["auto detailing", "ceramic coating"], size: 5 });
+  assert.equal(ask.wrote, false);
+  assert.deepEqual(ask.cost, { points: 25, checks: 50, usd: 0.03, perKeywordUsd: 0.015 });
+  assert.match(ask.summary, /2 keyword\(s\) × 25 points = 50 map checks, about \$0\.03/);
+  await call("grid_scan", { keywords: ["auto detailing"], confirm: true }, { expectError: true }); // no DataForSEO key on this server
+  assert.equal((await srv.app("GET", `/api/market/grid/scans?client=${P.id}`)).body.scans.length, 2, "no scan record for one that never started");
+  log("  ok: grid_scan — the cost first; with no key on the server it refuses and nothing is recorded");
+
+  // The weekly switch: OFF; cost shown; confirm to switch on; off needs none.
+  const w = await call("set_grid_schedule", { weekly: ["auto detailing"] });
+  assert.equal(w.wrote, false);
+  assert.match(w.summary, /\$0\.0294 a scan, about \$0\.1/);
+  assert.ok(!(await vaultProject()).mapGrid, "nothing written without confirm");
+  await call("set_grid_schedule", { weekly: ["not tracked"], confirm: true }, { expectError: true });
+  const on = await call("set_grid_schedule", { weekly: ["auto detailing"], size: 5, confirm: true });
+  assert.equal(on.wrote, true);
+  assert.deepEqual((await vaultProject()).mapGrid, { size: 5, spacingMiles: 1, zoom: 14, weekly: ["auto detailing"] });
+  const off = await call("set_grid_schedule", { weekly: [] });
+  assert.equal(off.wrote, true, "off needs no confirm");
+  assert.deepEqual((await vaultProject()).mapGrid.weekly, []);
+  log("  ok: set_grid_schedule — the weekly switch is off by default, shows its cost, needs confirm to switch on, none to switch off");
+
+  // LinkMap's read route.
+  const T = (await srv.app("POST", "/api/settings/integration-tokens", { name: "LinkMap", scopes: ["read"] })).body.token;
+  const v1 = await srv.v1(T, "GET", `/api/v1/clients/${P.id}/grid?keyword=auto%20detailing`);
+  assert.equal(v1.status, 200, JSON.stringify(v1.body));
+  assert.equal(v1.body.home.confirmed, true);
+  assert.equal(v1.body.items.length, 2);
+  const newest = v1.body.items[0];
+  assert.equal(newest.metrics.points, 25);
+  assert.ok(newest.change.avgTotalRank < 0);
+  assert.equal(newest.points.length, 25);
+  assert.ok(!("top" in newest.points[0]), "points carry the client's rank only");
+  assert.ok(newest.leaders.some((l) => l.name === "Garage Guy") && newest.leaders[0].name === "So Fresh Test Detailers");
+  assert.equal((await srv.v1(T, "GET", `/api/v1/clients/${P.id}/grid`)).body.items[0].points, undefined, "points only when a keyword is asked for");
+  assert.equal((await srv.v1(null, "GET", `/api/v1/clients/${P.id}/grid`)).status, 401);
+  log("  ok: /api/v1/clients/:id/grid — scans with their numbers and change; points and leaders for one keyword; token required");
+}
+
+main()
+  .then(async () => {
+    log("\ngrid MCP check: passed");
+    await srv.stop();
+    setTimeout(() => process.exit(0), 200).unref();
+  })
+  .catch(async (e) => {
+    console.error(e);
+    console.error("--- server log ---\n" + srv.log().slice(-3000));
+    await srv.stop();
+    setTimeout(() => process.exit(1), 200).unref();
+  });

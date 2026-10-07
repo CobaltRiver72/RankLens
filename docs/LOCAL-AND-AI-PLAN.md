@@ -180,6 +180,22 @@ rating drop, or a competitor's review spike.
 
 ---
 
+## Phase L2: the local map grid (inside Local) — BUILT 2026-10-07 (nothing scans unless a person starts it)
+
+**Built as planned, with these notes (decided while building):**
+- **Local has two tabs: Demand** (the old screen, unchanged) **and Map grid.** Keyword picker, grid size (5/7/9) and miles apart (saved on the client: `project.mapGrid`), a scan picker (history), "Compare with" (a ± change overlay per dot: ▲2, ▼1, new, lost), **Scan now · $0.029** (second click), a weekly switch per keyword (OFF; its monthly cost shown, second click), a Leaflet map with a numbered dot per point (green 1–3, yellow 4–10, orange 11–20, grey not found; the shop's own point ringed in red; every dot 36 px, so tappable at 375 px), a tap-a-dot box ("From here: #1 …, #2 …, #3 you"), a competitor overlay ("Show: Rival Detailing"), four metric cards with the change since the scan before, "Who owns the map" and a trend of share of top 3 and average total rank.
+- **A scan needs the shop's pin CONFIRMED by the user** (Client → Location). Without it the tab says so and nothing can be scanned.
+- **Cost:** 49 Maps checks at $0.0006 = **$0.029 a keyword** for 7×7 (25 points $0.015, 81 points $0.049), reserved through the spend guard BEFORE any check is posted. A weekly scan of one keyword is about $0.13 a month. Each point reads 20 results (billed per 100, so the same price): rank 21 and beyond is "not found".
+- **How it runs:** the scan is posted 100 to a POST on the standard queue and runs in the background (a few minutes); the page polls and jumps to the new scan when it finishes. A restart closes a scan left running. A point whose check failed is kept, flagged "!", and left out of every number; all points failing is a failed scan. One scan per keyword at a time.
+- **Storage:** the market store (`grid_scan`, `grid_point`, `grid_biz`): per point the client's rank and the business keys in rank order (up to 20), so any competitor's rank at every point can be read back. About 12 KB a scan.
+- **Weekly:** `project.mapGrid.weekly` lists the keywords; the scheduler starts a scan for each one last scanned a week or more ago (at most 6 a pass). Never forced by "Check now".
+- **MCP:** `grid_scan` (cost first, `confirm: true` to start), `grid_results` (the four numbers, the change, a text map, who owns the map), `grid_competitors` (their numbers and in which direction they beat you), `set_grid_schedule` (size, spacing, the weekly keywords; cost shown). **LinkMap:** `GET /api/v1/clients/:id/grid[?keyword=]` (contract updated first).
+- **Code:** `src/lib/grid/{geometry,metrics,client}.ts`, `server/gridScanner.mjs`, `src/views/local/MapGrid.tsx`, `mcp/tools/grid.mjs`. Tests: `grid_check.mjs`, `grid_mcp_check.mjs`.
+
+**Not built (still planned for L2):** the side-by-side view of two scans (the ± overlay is built), and the Portfolio column "Share of top 3 (map grid)" with the alert for a drop of 20+ points between scans. The request format (`lat,lng,14z`, `depth 20`, 49 tasks in a POST) is the same one the shop-pin check confirms: **one real scan of one keyword ($0.03) confirms it before the weekly switch is used for any client; needs the user's yes.**
+
+**Original spec:**
+
 ## Phase L2: the local map grid (inside Local)
 
 ### Data

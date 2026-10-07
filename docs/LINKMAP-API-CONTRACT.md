@@ -345,6 +345,14 @@ data from before 2026-10-06):
 - Changes (a category added, hours, rating drop, new post, a review burst) are change-log events of kind `gbp_*` under `/serp`-adjacent
   `GET /api/v1/clients/:id/gbp/changes?from=&to=` → `{items: [{id, at, day, kind, severity, who, summary}], nextCursor}`.
 
+**The local map grid (Local phase L2, 2026-10-07; `docs/LOCAL-AND-AI-PLAN.md`).** Read-only, scope `read`, spends nothing.
+`GET /api/v1/clients/:id/grid[?keyword=]` returns `{schemaVersion, client, asOf, home: {lat, lng, confirmed}, config: {size, spacingMiles, zoom, weekly: [keyword]},
+items: [scan], nextCursor}`. A scan: `{id, keyword, startedAt, finishedAt, status: "running" | "done" | "partial" | "failed", size, spacingMiles, zoom, costUsd,
+metrics: {points, avgRank, avgTotalRank, shareTop3, foundAt}, change?: {shareTop3, avgTotalRank}}`: the client's four numbers (average rank over the points where it was found;
+average total rank with "not found" counting as 21; the percentage of points where it is 1–3; the percentage of points where it is found), and the change since the scan before.
+With `?keyword=` the newest scan also carries `points: [{row, col, lat, lng, rank | null}]` (row 0 is the northern edge) and `leaders: [{name, domain, cid, shareTop3, avgTotalRank, foundAt}]`:
+who owns the map. A point whose check failed is left out of every number.
+
 **GSC-derived reads (Keyword Map snapshot).** Not in v1. A passthrough that runs the MCP tools inside the server would load the
 whole vault into the production server's memory (the reason the vault was shrunk), so it is not built. Real endpoints for those
 reads, from the server's own stores, are a follow-up (v1.2). Until then LinkMap keeps its MCP-child pull for them.

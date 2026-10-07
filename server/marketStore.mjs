@@ -125,6 +125,45 @@ CREATE TABLE IF NOT EXISTS gbp_run (
   fail_reason TEXT,
   PRIMARY KEY (client, cid, kind)
 );
+-- The local map grid (phase L2, paid per scan): one scan = one keyword over a square of points around the shop, each point one
+-- Google Maps check from that exact spot. rank is the CLIENT's rank at the point (null = not found in the results read);
+-- top is the business keys (cid) in rank order, so any competitor's rank at every point can be read back; grid_biz names them.
+CREATE TABLE IF NOT EXISTS grid_scan (
+  id TEXT PRIMARY KEY,
+  client TEXT NOT NULL,
+  keyword TEXT NOT NULL,
+  center_lat REAL NOT NULL,
+  center_lng REAL NOT NULL,
+  size INTEGER NOT NULL,
+  spacing REAL NOT NULL,
+  zoom INTEGER NOT NULL,
+  device TEXT NOT NULL,
+  started_at INTEGER NOT NULL,
+  finished_at INTEGER,
+  cost REAL NOT NULL DEFAULT 0,
+  status TEXT NOT NULL,           -- running | done | partial | failed
+  source TEXT NOT NULL DEFAULT 'manual',   -- manual | schedule | claude
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS grid_scan_kw ON grid_scan (client, keyword, started_at);
+CREATE TABLE IF NOT EXISTS grid_point (
+  scan_id TEXT NOT NULL,
+  row INTEGER NOT NULL,
+  col INTEGER NOT NULL,
+  lat REAL NOT NULL,
+  lng REAL NOT NULL,
+  rank INTEGER,
+  top TEXT,
+  suspect TEXT,
+  PRIMARY KEY (scan_id, row, col)
+);
+CREATE TABLE IF NOT EXISTS grid_biz (
+  scan_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  title TEXT,
+  domain TEXT,
+  PRIMARY KEY (scan_id, key)
+);
 -- Competitors' backlinks (Phase 2): one import = one export file (Ahrefs, Semrush, Mangools) or one API pull,
 -- for ONE competitor of ONE client. Only complete imports count; the latest per tool + report is current.
 CREATE TABLE IF NOT EXISTS bl_import (
@@ -670,6 +709,60 @@ function createMarketStore(db, file) {
     else prep("INSERT INTO gbp_run (client, cid, kind, fail_at, fail_reason) VALUES (?, ?, ?, ?, ?) ON CONFLICT(client, cid, kind) DO UPDATE SET fail_at = excluded.fail_at, fail_reason = excluded.fail_reason").run(String(client), String(cid), kind, Math.floor(at), String(reason ?? "").slice(0, 300));
   }
 
+
+  // --- the local map grid (phase L2) ------------------------------------------------------------------------------
+
+  /** Start a scan record (status "running"). */
+  function createScan(o) {
+    prep("INSERT INTO grid_scan (id, client, keyword, center_lat, center_lng, size, spacing, zoom, device, started_at, cost, status, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?)").run(
+      String(o.id), String(o.client), kwKey(o.keyword), o.center.lat, o.center.lng, o.size, o.spacing, o.zoom, o.device === "mobile" ? "mobile" : "desktop", Math.floor(o.startedAt), Number(o.cost) || 0, o.source ?? "manual",
+    );
+  }
+
+  /** The points of a scan (one transaction). `points`: { row, col, lat, lng, rank, top, suspect }. */
+  function addGridPoints(scanId, points, businesses = []) {
+    const ins = prep("INSERT OR REPLACE INTO grid_point (scan_id, row, col, lat, lng, rank, top, suspect) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+    const biz = prep("INSERT OR REPLACE INTO grid_biz (scan_id, key, title, domain) VALUES (?, ?, ?, ?)");
+    db.exec("BEGIN");
+    try {
+      for (const p of points) ins.run(String(scanId), p.row, p.col, p.lat, p.lng, p.rank ?? null, JSON.stringify((p.top ?? []).slice(0, 20)), p.suspect ? String(p.suspect).slice(0, 300) : null);
+      for (const b of businesses) biz.run(String(scanId), String(b.key).slice(0, 80), b.title ? String(b.title).slice(0, 200) : null, b.domain ? String(b.domain).slice(0, 120) : null);
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+
+  function finishScan(id, { status, finishedAt, error = null, cost = null }) {
+    prep("UPDATE grid_scan SET status = ?, finished_at = ?, error = ?, cost = COALESCE(?, cost) WHERE id = ?").run(status, Math.floor(finishedAt), error ? String(error).slice(0, 500) : null, cost, String(id));
+  }
+
+  const scanOut = (r) => ({ id: r.id, client: r.client, keyword: r.keyword, center: { lat: r.center_lat, lng: r.center_lng }, size: r.size, spacingMiles: r.spacing, zoom: r.zoom, device: r.device, startedAt: r.started_at, finishedAt: r.finished_at, costUsd: r.cost, status: r.status, source: r.source, ...(r.error ? { error: r.error } : {}) });
+
+  /** A client's scans, newest first, optionally for one keyword. */
+  function scansOf(client, { keyword = null, limit = 60 } = {}) {
+    return prep("SELECT * FROM grid_scan WHERE client = ? AND (? IS NULL OR keyword = ?) ORDER BY started_at DESC LIMIT ?").all(String(client), keyword ? kwKey(keyword) : null, keyword ? kwKey(keyword) : null, limit).map(scanOut);
+  }
+  function scanById(client, id) {
+    const r = prep("SELECT * FROM grid_scan WHERE client = ? AND id = ?").get(String(client), String(id));
+    return r ? scanOut(r) : null;
+  }
+  /** A scan's points and the names of the businesses in them. */
+  function scanPoints(id) {
+    const points = prep("SELECT row, col, lat, lng, rank, top, suspect FROM grid_point WHERE scan_id = ? ORDER BY row, col").all(String(id)).map((r) => ({ row: r.row, col: r.col, lat: r.lat, lng: r.lng, rank: r.rank, top: r.top ? JSON.parse(r.top) : [], ...(r.suspect ? { suspect: r.suspect } : {}) }));
+    const businesses = Object.fromEntries(prep("SELECT key, title, domain FROM grid_biz WHERE scan_id = ?").all(String(id)).map((r) => [r.key, { title: r.title, domain: r.domain }]));
+    return { points, businesses };
+  }
+  /** When each keyword was last scanned (a finished scan counts), for the weekly switch: { keyword → ms }. */
+  function lastScans(client) {
+    return Object.fromEntries(prep("SELECT keyword, MAX(started_at) AS at FROM grid_scan WHERE client = ? AND status IN ('done', 'partial', 'running') GROUP BY keyword").all(String(client)).map((r) => [r.keyword, r.at]));
+  }
+  /** A scan left "running" by a restart can never finish: mark it, keeping what it holds. */
+  function failStaleScans(before, reason = "the server restarted while it ran") {
+    return Number(prep("UPDATE grid_scan SET status = 'failed', finished_at = ?, error = ? WHERE status = 'running' AND started_at < ?").run(Date.now(), reason, before).changes);
+  }
+
   // --- the change log ----------------------------------------------------------------------------
 
   /** Store changes; one already stored (same id) is left alone. Returns how many were new. */
@@ -915,5 +1008,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, history, positions, lastChecked, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
+  return { file, db, addCheck, has, latest, history, positions, lastChecked, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, finishScan, scansOf, scanById, scanPoints, lastScans, failStaleScans, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
 }

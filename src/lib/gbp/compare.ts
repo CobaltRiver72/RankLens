@@ -114,6 +114,12 @@ const isYou = (b: { cid?: string | null; domain?: string | null; name: string },
   return false;
 };
 
+/** Is this Maps result the client's own listing: by cid, website, or exact name (a longer name that merely contains the client's is not). */
+export function isOwnListing(it: { cid?: string | null; domain?: string | null; url?: string | null; title?: string | null }, id: GbpIdentity): boolean {
+  const domain = host(it.domain ?? it.url);
+  return isYou({ cid: it.cid ?? null, domain, name: it.title ?? "" }, id);
+}
+
 /**
  * Every business in the newest map check of each keyword (top 20 read, "in the top 10" counted), with the numbers from its
  * newest appearance. `you` is marked by cid, website, or exact name.

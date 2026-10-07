@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 119 tools: 100 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 123 tools: 104 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -495,6 +495,34 @@ The per-client "GBP tracking" switch (OFF for every client until the user turns 
 | `posts` | boolean |  | Read posts weekly (default true). |
 | `backfill` | boolean |  | Also read each business's last 200 reviews once (default false). |
 | `confirm` | boolean |  | Must be true to switch on. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `grid_scan`
+
+Scan keywords over a grid of points around the shop (default 7×7, a mile apart): one Google Maps check from each point, on DataForSEO's standard queue ($0.0006 each, so about $0.029 a keyword for 7×7). It needs the shop's pin CONFIRMED by the user (Client → Location). SPENDS: without confirm: true it returns only the plan and the cost. With it, the scans start at once and finish in a few minutes: read them with grid_results. Agree it with the user first. Never loops: one scan per keyword, and a keyword already being scanned is skipped.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keywords` | string[] | yes |  |
+| `size` | `5` \| `7` \| `9` |  | Points per side (5, 7 or 9). Default: the client's grid, else 7. |
+| `spacing` | number |  | Miles between neighbouring points. Default: the client's grid, else 1. |
+| `zoom` | integer |  | Maps zoom per point. Default 14. |
+| `confirm` | boolean |  | Must be true to start the scans: they cost money. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_grid_schedule`
+
+Set a client's map grid (size 5/7/9, miles between points, zoom) and which keywords are scanned WEEKLY (the weekly switch, OFF for every keyword until set). Each weekly scan spends (about $0.029 a keyword for 7×7, so about $0.13 a month each); without confirm: true it returns only the cost. Needs the shop's pin confirmed by the user. Off (an empty list) needs no confirm. Agree it with the user first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `weekly` | string[] |  | The keywords to scan every week; [] switches them all off. Omit to leave as is. |
+| `size` | `5` \| `7` \| `9` |  |  |
+| `spacing` | number |  |  |
+| `zoom` | integer |  |  |
+| `confirm` | boolean |  | Must be true to switch weekly scans on. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `set_project_domain`
@@ -1066,6 +1094,26 @@ Read-only. Dated changes found by GBP tracking in the client's and its competito
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `from` | string |  | yyyy-mm-dd; default 90 days ago. |
 | `to` | string |  | yyyy-mm-dd; default now. |
+
+### `grid_results`
+
+Read-only. A keyword's map grid scan (the newest finished one, or the nearest on or before `date`): the client's four numbers (average rank over the points where it was found; average total rank with not-found counting as 21; the share of points in the top 3; the share of points where it is found at all), the change since the scan before, the ranks as a text map (north at the top, "." not found), and who owns the map (the businesses with the best share of top 3). Without a scan it says how to start one (grid_scan).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keyword` | string | yes |  |
+| `date` | string |  | yyyy-mm-dd: the scan on or before this day. |
+
+### `grid_competitors`
+
+Read-only. For a keyword's newest map grid scan: every competitor's four numbers (average rank, average total rank, share of top 3, found at) and where they beat the client: how many points they rank above it, and in which direction from the shop (north, east, ...). The competitor with the best share of top 3 owns the map.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keyword` | string | yes |  |
+| `limit` | integer |  |  |
 
 ### `request_linkmap_score`
 

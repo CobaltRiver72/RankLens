@@ -11,9 +11,14 @@ export interface PinMarker {
   lng: number;
   /** Text shown on hover and read by screen readers. */
   label?: string;
-  /** "shop" is the big red pin; "other" a small grey dot (a candidate listing). */
-  kind?: "shop" | "other";
+  /** "shop" is the big red pin; "other" a small grey dot (a candidate listing); "dot" a numbered round dot (the map grid). */
+  kind?: "shop" | "other" | "dot";
   draggable?: boolean;
+  /** For kind "dot": the text inside (a rank), its colour, its size in pixels, and whether it is ringed (the shop's own point). */
+  text?: string;
+  color?: string;
+  size?: number;
+  ring?: boolean;
 }
 
 export function PinMap({
@@ -24,6 +29,7 @@ export function PinMap({
   onPick,
   height = 260,
   label,
+  fitKey,
 }: {
   center: { lat: number; lng: number };
   zoom?: number;
@@ -35,6 +41,8 @@ export function PinMap({
   height?: number;
   /** What the map shows, for screen readers. */
   label?: string;
+  /** When this changes, the map zooms to fit all the markers (the map grid). */
+  fitKey?: string;
 }) {
   const host = React.useRef<HTMLDivElement | null>(null);
   const state = React.useRef<{ L: typeof Leaflet; map: Leaflet.Map; layer: Leaflet.LayerGroup } | null>(null);
@@ -75,6 +83,20 @@ export function PinMap({
     if (!s) return;
     s.layer.clearLayers();
     for (const m of markers) {
+      if (m.kind === "dot") {
+        const d = m.size ?? 34;
+        const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] as string);
+        const dot = s.L.divIcon({
+          className: "",
+          html: `<span style="display:flex;align-items:center;justify-content:center;width:${d}px;height:${d}px;border-radius:50%;background:${m.color ?? "#94a3b8"};color:#fff;font:700 ${d > 30 ? 13 : 11}px/1 system-ui,sans-serif;border:${m.ring ? "3px solid #dc2626" : "2px solid #fff"};box-shadow:0 1px 4px rgba(0,0,0,.45)">${esc(m.text ?? "")}</span>`,
+          iconSize: [d, d],
+          iconAnchor: [d / 2, d / 2],
+        });
+        const dm = s.L.marker([m.lat, m.lng], { icon: dot, title: m.label, keyboard: true }).addTo(s.layer);
+        if (m.label) dm.bindTooltip(m.label);
+        dm.on("click", () => cb.current.onPick?.(m.id));
+        continue;
+      }
       const shop = m.kind !== "other";
       const icon = s.L.divIcon({
         className: "",
@@ -96,9 +118,11 @@ export function PinMap({
   React.useEffect(() => {
     draw();
     const s = state.current;
-    if (s) s.map.setView([center.lat, center.lng], s.map.getZoom() || zoom);
+    if (!s) return;
+    if (fitKey && markers.length > 1) s.map.fitBounds(s.L.latLngBounds(markers.map((m) => [m.lat, m.lng] as [number, number])), { padding: [22, 22], animate: false });
+    else s.map.setView([center.lat, center.lng], s.map.getZoom() || zoom);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [markers, center.lat, center.lng]);
+  }, [markers, center.lat, center.lng, fitKey]);
 
   if (failed) {
     return (

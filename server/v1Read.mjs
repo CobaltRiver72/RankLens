@@ -8,6 +8,7 @@
 //   GET /api/v1/clients/:id/prs                   GET /api/v1/clients/:id/serp[?keyword=&kind=&from=&to=]
 //   GET /api/v1/clients/:id/competitors           GET /api/v1/clients/:id/what-it-takes?keyword=
 //   GET /api/v1/clients/:id/gbp                   GET /api/v1/clients/:id/gbp/changes[?from=&to=]
+//   GET /api/v1/clients/:id/grid[?keyword=]
 //
 // NOTHING HERE SPENDS and nothing writes. Rows come from the vault's tables in-process (a few tables, byte-sliced, never the
 // whole vault) and from the market store. The two reads that need the app's own reconciliation and spam rules (links and
@@ -30,6 +31,10 @@ import { linksWithQuarantine, anchorClassifier } from "../mcp/anchors.mjs";
 import { computeWhatItTakes } from "../mcp/tools/competitorBacklinks.mjs";
 import { __splitByProject } from "../mcp/vaultSource.mjs";
 import { gbpCompare } from "./gbpTracker.mjs";
+import { scanSummary } from "./gridScanner.mjs";
+import { clientMetrics, deltaOf } from "../src/lib/grid/metrics.ts";
+import { normalizeGrid } from "../src/lib/grid/geometry.ts";
+import { confirmedHome } from "../src/lib/serp/point.ts";
 import { clearTableCache, readTables } from "../mcp/vaultWrite.mjs";
 
 const SCHEMA_VERSION = 1;
@@ -435,6 +440,33 @@ export function createV1Read({ vault, store, sendJson, now = Date.now }) {
     const rows = store.events(p.id, { from, to }).filter((e) => String(e.kind).startsWith("gbp_")).map((e) => ({ id: e.id, at: iso(e.at), day: e.day, kind: e.kind, severity: e.severity, who: e.who ?? null, summary: e.summary }));
     const pg = pageOf(rows, url);
     sendJson(res, 200, { ...envelope(p), items: pg.items, nextCursor: pg.nextCursor });
+  });
+
+  // --- /grid (phase L2): the local map grid scans and who owns the map -------------------------------------------
+  route(/^\/api\/v1\/clients\/([^/]+)\/grid$/, async ({ res, url, params }) => {
+    const p = await projectOf(params[0]);
+    if (!store) throw fail(503, "market-store-unavailable", "The market store isn't available on this server.");
+    const keyword = url.searchParams.get("keyword");
+    const all = store.scansOf(p.id, { keyword });
+    const done = (x) => x.status === "done" || x.status === "partial";
+    const rows = all.map((sc) => {
+      const m = sc.status === "running" ? null : clientMetrics(store.scanPoints(sc.id).points);
+      const before = all.find((x) => x.keyword === sc.keyword && x.startedAt < sc.startedAt && done(x));
+      const bm = before && m ? clientMetrics(store.scanPoints(before.id).points) : null;
+      const d = m && bm ? deltaOf(bm, m) : null;
+      return { id: sc.id, keyword: sc.keyword, startedAt: iso(sc.startedAt), finishedAt: iso(sc.finishedAt), status: sc.status, size: sc.size, spacingMiles: sc.spacingMiles, zoom: sc.zoom, costUsd: sc.costUsd, metrics: m, ...(d ? { change: { shareTop3: d.shareTop3, avgTotalRank: d.avgTotalRank } } : {}) };
+    });
+    // With a keyword, the newest finished scan also carries its points and who owns the map.
+    const newest = keyword ? all.find(done) : null;
+    if (newest && rows.length) {
+      const sum = scanSummary(store, newest, { leaders: 10 });
+      const r = rows.find((x) => x.id === newest.id);
+      r.points = sum.points.filter((x) => !x.suspect).map((x) => ({ row: x.row, col: x.col, lat: x.lat, lng: x.lng, rank: x.rank }));
+      r.leaders = (sum.leaders ?? []).map((l) => ({ name: l.name, domain: l.domain, cid: l.key, shareTop3: l.shareTop3, avgTotalRank: l.avgTotalRank, foundAt: l.foundAt }));
+    }
+    const home = confirmedHome(p);
+    const pg = pageOf(rows, url);
+    sendJson(res, 200, { ...envelope(p), home: p.homePoint ? { lat: p.homePoint.lat, lng: p.homePoint.lng, confirmed: !!home } : null, config: { ...normalizeGrid(p.mapGrid), weekly: p.mapGrid?.weekly ?? [] }, items: pg.items, nextCursor: pg.nextCursor });
   });
 
   // --- /competitors ------------------------------------------------------------------------------

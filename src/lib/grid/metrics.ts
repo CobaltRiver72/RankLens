@@ -1,0 +1,102 @@
+// ---------------------------------------------------------------------------
+// What a map grid scan says (phase L2): four numbers per business, the same four for the client and for every competitor, so
+// "who owns the map" is one comparison.
+//
+//   Average rank          over the points where it was found (1–20)
+//   Average total rank    over ALL points, a point where it was not found counting as 21
+//   Share of top 3        the percentage of points where it is 1, 2 or 3
+//   Found at              the percentage of points where it is found at all
+//
+// A point whose check failed or looked wrong (`suspect`) is left out of every number: it says nothing.
+//
+// Pure: the app, the server and the MCP load it.
+// ---------------------------------------------------------------------------
+
+import { NOT_FOUND_RANK } from "./geometry.ts";
+
+export interface ScanPoint {
+  row: number;
+  col: number;
+  lat: number;
+  lng: number;
+  /** The client's rank here (1-based), null when not found in the results read. */
+  rank: number | null;
+  /** Business keys (cid, else place id) in rank order, up to 20. */
+  top: string[];
+  /** The check failed or looked wrong: no number counts it. */
+  suspect?: boolean;
+}
+
+export interface GridMetrics {
+  /** Points that count (checks that worked). */
+  points: number;
+  avgRank: number | null;
+  avgTotalRank: number | null;
+  /** 0–100. */
+  shareTop3: number | null;
+  /** 0–100. */
+  foundAt: number | null;
+}
+
+const r1 = (n: number) => Math.round(n * 10) / 10;
+
+/** The 1-based rank of a business in a point's list, or null. */
+export const rankIn = (top: readonly string[], key: string): number | null => {
+  const i = top.indexOf(key);
+  return i < 0 ? null : i + 1;
+};
+
+/** The metrics of one business over the points; `rankAt` says its rank at each (null = not found). */
+export function metricsOver(points: readonly ScanPoint[], rankAt: (p: ScanPoint) => number | null): GridMetrics {
+  const used = points.filter((p) => !p.suspect);
+  if (!used.length) return { points: 0, avgRank: null, avgTotalRank: null, shareTop3: null, foundAt: null };
+  const ranks = used.map(rankAt);
+  const found = ranks.filter((r): r is number => r != null);
+  return {
+    points: used.length,
+    avgRank: found.length ? r1(found.reduce((a, b) => a + b, 0) / found.length) : null,
+    avgTotalRank: r1(ranks.reduce<number>((a, r) => a + (r ?? NOT_FOUND_RANK), 0) / used.length),
+    shareTop3: Math.round((found.filter((r) => r <= 3).length / used.length) * 100),
+    foundAt: Math.round((found.length / used.length) * 100),
+  };
+}
+
+/** The client's metrics (its stored rank at each point). */
+export const clientMetrics = (points: readonly ScanPoint[]) => metricsOver(points, (p) => p.rank);
+
+export interface BusinessMetrics extends GridMetrics {
+  key: string;
+}
+
+/** Every business that appears anywhere in the scan, with its four numbers, the best share of the top 3 first. */
+export function allMetrics(points: readonly ScanPoint[]): BusinessMetrics[] {
+  const keys = new Set<string>();
+  for (const p of points) if (!p.suspect) for (const k of p.top) keys.add(k);
+  return [...keys]
+    .map((key) => ({ key, ...metricsOver(points, (p) => rankIn(p.top, key)) }))
+    .sort((a, b) => (b.shareTop3 ?? 0) - (a.shareTop3 ?? 0) || (a.avgTotalRank ?? 99) - (b.avgTotalRank ?? 99) || a.key.localeCompare(b.key));
+}
+
+export type RankBand = "top3" | "top10" | "top20" | "none";
+/** Green 1–3, yellow 4–10, orange 11–20, grey not found. */
+export const rankBand = (rank: number | null | undefined): RankBand => (rank == null ? "none" : rank <= 3 ? "top3" : rank <= 10 ? "top10" : "top20");
+export const BAND_COLOR: Record<RankBand, string> = { top3: "#16a34a", top10: "#eab308", top20: "#f97316", none: "#94a3b8" };
+
+/** How each point changed between two scans of the same grid: negative rank change = better. Points are matched by row and column. */
+export function changeBetween(prev: readonly ScanPoint[], cur: readonly ScanPoint[]): { row: number; col: number; before: number | null; after: number | null; change: number | null; gone: boolean; arrived: boolean }[] {
+  const at = new Map(prev.filter((p) => !p.suspect).map((p) => [`${p.row}:${p.col}`, p]));
+  return cur
+    .filter((p) => !p.suspect && at.has(`${p.row}:${p.col}`))
+    .map((p) => {
+      const b = at.get(`${p.row}:${p.col}`)!.rank;
+      const a = p.rank;
+      return { row: p.row, col: p.col, before: b, after: a, change: a != null && b != null ? a - b : null, gone: b != null && a == null, arrived: b == null && a != null };
+    });
+}
+
+/** The change since the last scan, in the cards: share of top 3 in points, average total rank. Null when there is no earlier scan. */
+export function deltaOf(prev: GridMetrics | null | undefined, cur: GridMetrics): { shareTop3: number | null; avgTotalRank: number | null; avgRank: number | null; foundAt: number | null } | null {
+  if (!prev || !prev.points || !cur.points) return null;
+  const d = (a: number | null, b: number | null) => (a != null && b != null ? r1(a - b) : null);
+  return { shareTop3: d(cur.shareTop3, prev.shareTop3), avgTotalRank: d(cur.avgTotalRank, prev.avgTotalRank), avgRank: d(cur.avgRank, prev.avgRank), foundAt: d(cur.foundAt, prev.foundAt) };
+}

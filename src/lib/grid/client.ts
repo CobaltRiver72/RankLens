@@ -1,0 +1,62 @@
+// The app's reads and the one paid action of the Map grid tab (server/marketApi.mjs, /api/market/grid/*).
+
+import type { GridConfig } from "./geometry";
+import type { GridMetrics, ScanPoint } from "./metrics";
+
+export interface GridScanRow {
+  id: string;
+  keyword: string;
+  center: { lat: number; lng: number };
+  size: number;
+  spacingMiles: number;
+  zoom: number;
+  startedAt: number;
+  finishedAt: number | null;
+  costUsd: number;
+  status: "running" | "done" | "partial" | "failed";
+  source: "manual" | "schedule" | "claude";
+  error?: string;
+  metrics: GridMetrics | null;
+  previousId?: string;
+  change?: { shareTop3: number | null; avgTotalRank: number | null; avgRank: number | null; foundAt: number | null };
+}
+
+export interface GridLeader extends GridMetrics {
+  key: string;
+  name: string;
+  domain: string | null;
+}
+
+export interface GridScanDetail {
+  scan: GridScanRow;
+  metrics: GridMetrics;
+  points: ScanPoint[];
+  businesses: Record<string, { title: string | null; domain: string | null }>;
+  leaders: GridLeader[];
+  previous?: { scan: GridScanRow; metrics: GridMetrics; points: ScanPoint[] };
+  change?: GridScanRow["change"];
+}
+
+export interface GridPlan {
+  canScan: boolean;
+  blocked: { code: string; reason: string } | null;
+  cfg: GridConfig;
+  keywords: string[];
+  cost: { points: number; checks: number; usd: number; perKeywordUsd: number };
+}
+
+async function call<T>(method: "GET" | "POST", q: string): Promise<T> {
+  const res = await fetch(`/api/market/grid/${q}`, { method, cache: "no-store" });
+  const body = (await res.json().catch(() => null)) as ({ ok?: boolean; message?: string; code?: string } & T) | null;
+  if (!res.ok || !body?.ok) throw new Error(body?.message || `Map grid: HTTP ${res.status}${body?.code ? ` (${body.code})` : ""}`);
+  return body;
+}
+const c = encodeURIComponent;
+const cfgQ = (g: Partial<GridConfig>) => `${g.size ? `&size=${g.size}` : ""}${g.spacingMiles ? `&spacing=${g.spacingMiles}` : ""}${g.zoom ? `&zoom=${g.zoom}` : ""}`;
+
+export const gridScans = (projectId: string, keyword?: string) => call<{ ok: true; config: GridConfig & { weekly: string[] }; scans: GridScanRow[] }>("GET", `scans?client=${c(projectId)}${keyword ? `&keyword=${c(keyword)}` : ""}`);
+export const gridScan = (projectId: string, id: string) => call<{ ok: true } & GridScanDetail>("GET", `scan?client=${c(projectId)}&id=${c(id)}`);
+/** What a scan would be and cost; nothing is posted or spent. */
+export const gridPlan = (projectId: string, keywords: string[], g: Partial<GridConfig>) => call<{ ok: true } & GridPlan>("GET", `plan?client=${c(projectId)}&keywords=${c(keywords.join("|"))}${cfgQ(g)}`);
+/** Start scans. SPENDS (about $0.03 a keyword for 7×7): call only after the second click. They run in the background. */
+export const gridStart = (projectId: string, keywords: string[], g: Partial<GridConfig>) => call<{ ok: true; started: { id: string; keyword: string }[]; costUsd: number }>("POST", `scan?client=${c(projectId)}&keywords=${c(keywords.join("|"))}${cfgQ(g)}&confirm=1`);

@@ -365,3 +365,10 @@ The 5-minute scan no longer cancels a manual "Score again" (a dedupe hit cancels
 `img-src` (exact origin from the R2 env, no wildcard), so kit images and author headshots load behind the meta tag. Apply never writes a withheld notice, the agency
 name or disavow, only takes a target page on the client's own site, and needs a known-current score. The MCP refuses apply/add on an applied decision like the app.
 A 429 from the vault passes its own Retry-After. Tests: `test/lm_decisions_review_check.ts`.
+
+### 2026-10-07 (later): Local phase L2 built, the map grid (nothing scans unless a person starts it)
+Local has two tabs: **Demand** (as before) and **Map grid**: pick a keyword, press **Scan now · $0.029** (second click), and 49 Google Maps checks from points around the shop are drawn as
+numbered dots (green 1–3 … grey not found), with four numbers (average rank, average total rank, share of the top 3, found at), who owns the map, a ± change against an earlier scan and a
+weekly switch per keyword (OFF; about $0.13 a month each). Needs the shop's pin confirmed (Client → Location). New MCP: `grid_scan`, `grid_results`, `grid_competitors`, `set_grid_schedule`;
+LinkMap route `/api/v1/clients/:id/grid`. Tested on a fake DataForSEO only. Not built: side-by-side scans, the Portfolio column and the 20-point-drop alert. See docs/LOCAL-AND-AI-PLAN.md.
+

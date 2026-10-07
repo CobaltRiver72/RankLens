@@ -701,6 +701,10 @@ async function startMarket() {
     const M0 = await import("./placementMonitor.mjs");
     const G = await import("./gbpTracker.mjs");
     const gbpTracker = G.createGbpTracker({ store: opened.store, spend: companion.spend, provider: G.dataforseoGbp() });
+    // The local map grid (phase L2, paid per scan): started by a person, or weekly for keywords on the weekly switch.
+    const RS = await import("./rankScheduler.mjs");
+    const gridScanner = (await import("./gridScanner.mjs")).createGridScanner({ store: opened.store, spend: companion.spend, maps: RS.dataforseoMaps() });
+    gridScanner.sweepStale(0); // a scan left "running" by the last process can never finish
     if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_RANK_SCHEDULER ?? "").trim())) {
       console.log(`[ranklens] market     store on; rank schedule off (RANKLENS_RANK_SCHEDULER=${process.env.RANKLENS_RANK_SCHEDULER})`);
     } else {
@@ -713,6 +717,7 @@ async function startMarket() {
         serp: R.dataforseoSerp(),
         maps: R.dataforseoMaps(),
         gbp: gbpTracker,
+        grid: gridScanner,
         // Monthly competitor backlink pulls (lib/market/pullSchedule.ts): off per client until switched on.
         pullCompetitor: async (o) => (await import("./backlinkPull.mjs")).pullCompetitorBacklinks({ store: opened.store, spend: companion.spend }, o),
         stateFile: path.join(STATE_DIR, "market", "schedule.json"),
@@ -720,7 +725,7 @@ async function startMarket() {
       scheduler.start();
       console.log("[ranklens] market     store on; rank schedule on (only clients whose schedule is switched on)");
     }
-    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, spend: companion.spend, gbp: gbpTracker, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
+    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
   } catch (e) {
     console.error("[ranklens] market store failed to start:", e);
   }

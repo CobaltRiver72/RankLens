@@ -1,0 +1,435 @@
+// Local → Map grid (docs/LOCAL-AND-AI-PLAN.md, phase L2): where the shop shows up on Google Maps, point by point, BrightLocal style.
+//
+// A scan asks Google Maps one keyword from every point of a square around the shop (7×7, a mile apart) and draws the rank at each
+// point: green 1–3, yellow 4–10, orange 11–20, grey not found. Four numbers say how well the shop is doing overall; pick a
+// competitor to see where THEY rank and where they beat you. A scan costs money (about $0.03 for 7×7), so it shows its cost
+// first and asks a second click; nothing is scanned unless a person starts it or puts a keyword on the weekly switch.
+
+import * as React from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { Loader2, MapPin, RefreshCw } from "lucide-react";
+import { db } from "@/lib/db";
+import { useAppState } from "@/store/appState";
+import { ScrollView } from "@/components/ViewContainer";
+import { PageHeader } from "@/components/PageHeader";
+import { EmptyState } from "@/components/EmptyState";
+import { Button } from "@/components/ui/button";
+import { PinMap, type PinMarker } from "@/components/PinMap";
+import { gridPlan, gridScan, gridScans, gridStart, type GridPlan, type GridScanDetail, type GridScanRow } from "@/lib/grid/client";
+import { GRID_SIZES, gridSpanMiles, normalizeGrid, scanCost, type GridConfig } from "@/lib/grid/geometry";
+import { BAND_COLOR, changeBetween, deltaOf, metricsOver, rankBand, rankIn, type GridMetrics, type ScanPoint } from "@/lib/grid/metrics";
+import { confirmedHome } from "@/lib/serp/point";
+import { rosterKey } from "@/lib/rank/types";
+import { cn } from "@/lib/utils";
+
+const money = (n: number) => (n > 0 && n < 0.1 ? `$${n.toFixed(3)}` : `$${n.toFixed(2)}`);
+const when = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+const SPACINGS = [0.5, 1, 2, 3];
+
+/** A change as a signed number, with the direction that is good ("lower" for ranks). */
+function Delta({ v, good, unit = "" }: { v: number | null | undefined; good: "lower" | "higher"; unit?: string }) {
+  if (v == null || v === 0) return <span className="text-[11px] text-muted-foreground">{v === 0 ? "no change" : ""}</span>;
+  const better = good === "lower" ? v < 0 : v > 0;
+  return <span className={cn("text-[11px] font-medium", better ? "text-emerald-600" : "text-rose-600")}>{v > 0 ? "+" : "−"}{Math.abs(v)}{unit} since the scan before</span>;
+}
+
+function Card({ label, value, hint, delta, good, unit }: { label: string; value: string; hint: string; delta?: number | null; good: "lower" | "higher"; unit?: string }) {
+  return (
+    <div className="min-w-0 rounded-lg border bg-card p-3">
+      <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</div>
+      <div className="mt-0.5 text-2xl font-semibold tabular-nums">{value}</div>
+      <div className="text-[11px] text-muted-foreground">{hint}</div>
+      <Delta v={delta} good={good} unit={unit} />
+    </div>
+  );
+}
+
+function Trend({ scans, metric }: { scans: GridScanRow[]; metric: "shareTop3" | "avgTotalRank" }) {
+  const pts = scans.filter((s) => s.metrics && (s.metrics[metric] != null)).slice().reverse();
+  if (pts.length < 2) return <p className="text-xs text-muted-foreground">The trend shows from the second scan.</p>;
+  const vals = pts.map((s) => s.metrics![metric] as number);
+  const lo = Math.min(...vals);
+  const hi = Math.max(...vals);
+  const span = hi - lo || 1;
+  const xy = vals.map((v, i) => [8 + (i / (vals.length - 1)) * 284, metric === "shareTop3" ? 42 - ((v - lo) / span) * 34 : 8 + ((v - lo) / span) * 34]);
+  return (
+    <figure>
+      <svg viewBox="0 0 300 50" className="h-14 w-full max-w-sm" role="img" aria-label={`${metric === "shareTop3" ? "Share of the top 3" : "Average total rank"} over ${pts.length} scans, from ${vals[0]} to ${vals[vals.length - 1]}`}>
+        <polyline fill="none" stroke="currentColor" strokeWidth="2" className="text-primary" points={xy.map(([x, y]) => `${x},${y}`).join(" ")} />
+        {xy.map(([x, y], i) => (
+          <circle key={i} cx={x} cy={y} r="3" className="fill-primary" />
+        ))}
+      </svg>
+      <figcaption className="text-[11px] text-muted-foreground">{metric === "shareTop3" ? "Share of the top 3" : "Average total rank"}, {when(pts[0].startedAt)} to {when(pts[pts.length - 1].startedAt)}</figcaption>
+    </figure>
+  );
+}
+
+export function MapGrid() {
+  const { projectId, setView } = useAppState();
+  const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  const tracked = useLiveQuery(() => (projectId ? db.trackedKeyword.where("projectId").equals(projectId).filter((k) => k.status === "active").toArray() : []), [projectId]);
+  const [keyword, setKeyword] = React.useState("");
+  const [scans, setScans] = React.useState<GridScanRow[] | null>(null);
+  const [sel, setSel] = React.useState("");
+  const [cmp, setCmp] = React.useState("");
+  const [detail, setDetail] = React.useState<GridScanDetail | null>(null);
+  const [cmpDetail, setCmpDetail] = React.useState<GridScanDetail | null>(null);
+  const [view, setViewKey] = React.useState("you");
+  const [picked, setPicked] = React.useState<string | null>(null);
+  const [plan, setPlan] = React.useState<GridPlan | null>(null);
+  const [confirm, setConfirm] = React.useState<null | "scan" | "weekly">(null);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState("");
+  const [tick, setTick] = React.useState(0);
+
+  const home = project ? confirmedHome(project) : null;
+  const cfg: GridConfig = normalizeGrid(project?.mapGrid);
+  const weekly = project?.mapGrid?.weekly ?? [];
+  const kws = React.useMemo(() => [...(tracked ?? [])].sort((a, b) => (a.tier === "money" ? 0 : 1) - (b.tier === "money" ? 0 : 1) || a.query.localeCompare(b.query)), [tracked]);
+  React.useEffect(() => {
+    if (!keyword && kws.length) setKeyword(kws[0].query);
+  }, [kws, keyword]);
+
+  // The scans of this keyword; while one runs, look again every few seconds.
+  React.useEffect(() => {
+    if (!projectId || !keyword || !home) return;
+    let alive = true;
+    gridScans(projectId, rosterKey(keyword)).then(
+      (r) => {
+        if (!alive) return;
+        setScans(r.scans);
+        setError("");
+      },
+      (e) => alive && (setScans([]), setError(e instanceof Error ? e.message : String(e))),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [projectId, keyword, !!home, tick]);
+  const running = (scans ?? []).some((s) => s.status === "running");
+  React.useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => setTick((n) => n + 1), 5000);
+    return () => clearInterval(t);
+  }, [running]);
+
+  const finished = React.useMemo(() => (scans ?? []).filter((s) => s.status === "done" || s.status === "partial"), [scans]);
+  // When the scan that was running finishes, show it (the newest).
+  const wasRunning = React.useRef(false);
+  React.useEffect(() => {
+    if (wasRunning.current && !running && finished[0]) setSel(finished[0].id);
+    wasRunning.current = running;
+  }, [running, finished]);
+  React.useEffect(() => {
+    setSel((cur) => (cur && finished.some((s) => s.id === cur) ? cur : finished[0]?.id ?? ""));
+    setCmp((cur) => (cur && finished.some((s) => s.id === cur) ? cur : ""));
+  }, [finished]);
+  React.useEffect(() => {
+    setDetail(null);
+    setPicked(null);
+    setViewKey("you");
+    if (!projectId || !sel) return;
+    let alive = true;
+    gridScan(projectId, sel).then((d) => alive && setDetail(d), (e) => alive && setError(e instanceof Error ? e.message : String(e)));
+    return () => {
+      alive = false;
+    };
+  }, [projectId, sel]);
+  React.useEffect(() => {
+    setCmpDetail(null);
+    if (!projectId || !cmp) return;
+    let alive = true;
+    gridScan(projectId, cmp).then((d) => alive && setCmpDetail(d), () => {});
+    return () => {
+      alive = false;
+    };
+  }, [projectId, cmp]);
+
+  // What a scan of this keyword would cost with this grid.
+  React.useEffect(() => {
+    setPlan(null);
+    if (!projectId || !keyword || !home) return;
+    let alive = true;
+    gridPlan(projectId, [keyword], { size: cfg.size, spacingMiles: cfg.spacingMiles, zoom: cfg.zoom }).then((p) => alive && setPlan(p), () => {});
+    return () => {
+      alive = false;
+    };
+  }, [projectId, keyword, !!home, cfg.size, cfg.spacingMiles, cfg.zoom]);
+  const cost = plan?.cost ?? scanCost(cfg, 1);
+  // The dots, rebuilt only when what they show changes (picking one must not redraw the map).
+  const markers = React.useMemo<PinMarker[]>(() => {
+    const pts = detail?.points ?? [];
+    const key = view === "you" ? null : view;
+    const mid0 = (cfg.size - 1) / 2;
+    const rk = (p: ScanPoint) => (key ? rankIn(p.top, key) : p.rank);
+    const ch = cmpDetail && detail && !key ? new Map(changeBetween(cmpDetail.points, pts).map((c) => [`${c.row}:${c.col}`, c])) : null;
+    return pts.map((p) => {
+      const r = rk(p);
+      const c = ch?.get(`${p.row}:${p.col}`);
+      let text = p.suspect ? "!" : r == null ? "–" : String(r);
+      let color = p.suspect ? "#64748b" : BAND_COLOR[rankBand(r)];
+      if (ch) {
+        if (!c) (text = "?"), (color = "#cbd5e1");
+        else if (c.arrived) (text = "new"), (color = "#16a34a");
+        else if (c.gone) (text = "lost"), (color = "#dc2626");
+        else if (c.change == null) (text = "–"), (color = "#94a3b8");
+        else (text = c.change === 0 ? "=" : `${c.change < 0 ? "▲" : "▼"}${Math.abs(c.change)}`), (color = c.change === 0 ? "#94a3b8" : c.change < 0 ? "#16a34a" : "#dc2626");
+      }
+      const label = p.suspect ? `This point's check failed: ${p.suspect}` : r == null ? "Not in the top 20 from here" : `#${r} from here`;
+      return { id: `${p.row}:${p.col}`, lat: p.lat, lng: p.lng, kind: "dot" as const, text, color, size: 36, ring: p.row === mid0 && p.col === mid0, label };
+    });
+  }, [detail, cmpDetail, view, cfg.size]);
+
+  async function saveGrid(patch: Partial<GridConfig> & { weekly?: string[] }) {
+    if (!project) return;
+    await db.project.update(project.id, { mapGrid: { ...project.mapGrid, ...patch }, updatedAt: Date.now() });
+  }
+  async function scanNow() {
+    if (!projectId) return;
+    setBusy(true);
+    setError("");
+    try {
+      await gridStart(projectId, [keyword], { size: cfg.size, spacingMiles: cfg.spacingMiles, zoom: cfg.zoom });
+      setConfirm(null);
+      setTick((n) => n + 1);
+    } catch (e) {
+      setError(/pin first/i.test(String(e)) ? "The server hasn't received the confirmed pin yet: try again in a few seconds." : e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!projectId || !project) return <EmptyState icon={MapPin} title="Pick a client" description="The map grid is a client's own: pick one first." />;
+  if (!home) {
+    return (
+      <EmptyState
+        icon={MapPin}
+        title="Confirm your shop's pin first"
+        description="The grid is centered on your shop. Open Client → Location, check the pin is on the shop's door and confirm it; then come back to scan."
+        action={<Button onClick={() => setView("client")}>Open Client → Location</Button>}
+      />
+    );
+  }
+  if (!kws.length) return <EmptyState icon={MapPin} title="No tracked keywords" description="Track a keyword in Rank Tracker first; a scan checks one keyword from every point." />;
+
+  const mid = (cfg.size - 1) / 2;
+  const points = detail?.points ?? [];
+  const nameOf = (key: string) => detail?.businesses[key]?.title ?? key;
+  const leaders = detail?.leaders ?? [];
+  // The client's own key in this scan (the business at its rank), so "Show" lists only the competitors.
+  const ownKey = (() => {
+    const p = points.find((x) => x.rank != null);
+    return p ? p.top[(p.rank as number) - 1] ?? null : null;
+  })();
+  const showKey = view === "you" ? null : view;
+  const rankOf = (p: ScanPoint) => (showKey ? rankIn(p.top, showKey) : p.rank);
+  const showMetrics: GridMetrics | null = detail ? (showKey ? metricsOver(points, rankOf) : detail.metrics) : null;
+  const prevMetrics: GridMetrics | null = detail?.previous ? (showKey ? metricsOver(detail.previous.points, (p) => rankIn(p.top, showKey)) : detail.previous.metrics) : null;
+  const d = showMetrics && prevMetrics ? deltaOf(prevMetrics, showMetrics) : null;
+  const changes = cmpDetail && detail && !showKey ? true : null;
+
+  const pickedPoint = points.find((p) => `${p.row}:${p.col}` === picked) ?? null;
+  const offset = (p: ScanPoint) => {
+    const n = (mid - p.row) * cfg.spacingMiles;
+    const e = (p.col - mid) * cfg.spacingMiles;
+    const parts = [n ? `${Math.abs(n)} mi ${n > 0 ? "north" : "south"}` : "", e ? `${Math.abs(e)} mi ${e > 0 ? "east" : "west"}` : ""].filter(Boolean);
+    return parts.length ? `${parts.join(", ")} of the shop` : "at the shop";
+  };
+  const weeklyOn = weekly.some((w) => rosterKey(w) === rosterKey(keyword));
+  const weeklyUsd = +(cost.perKeywordUsd * (30 / 7)).toFixed(3);
+  const newest = finished[0];
+
+  return (
+    <ScrollView>
+      <PageHeader title="Local" subtitle="Where your shop shows up on Google Maps, point by point around it." />
+      <div className="space-y-4 pb-6">
+        <section className="flex flex-wrap items-end gap-x-3 gap-y-2 rounded-xl border bg-card p-3 shadow-soft" aria-label="Scan settings">
+          <label className="flex min-w-0 flex-col gap-0.5 text-xs text-muted-foreground">
+            Keyword
+            <select value={keyword} onChange={(e) => (setKeyword(e.target.value), setConfirm(null), setScans(null))} className="h-9 max-w-[16rem] rounded-md border bg-background px-2 text-sm text-foreground">
+              {kws.map((k) => (
+                <option key={k.id} value={k.query}>{k.query}</option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-0.5 text-xs text-muted-foreground">
+            Grid
+            <select value={cfg.size} onChange={(e) => (void saveGrid({ size: Number(e.target.value) as GridConfig["size"] }), setConfirm(null))} className="h-9 rounded-md border bg-background px-2 text-sm text-foreground">
+              {GRID_SIZES.map((n) => (
+                <option key={n} value={n}>{n} × {n}</option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-0.5 text-xs text-muted-foreground">
+            Miles apart
+            <select value={cfg.spacingMiles} onChange={(e) => (void saveGrid({ spacingMiles: Number(e.target.value) }), setConfirm(null))} className="h-9 rounded-md border bg-background px-2 text-sm text-foreground">
+              {[...new Set([...SPACINGS, cfg.spacingMiles])].sort((a, b) => a - b).map((n) => (
+                <option key={n} value={n}>{n}</option>
+              ))}
+            </select>
+          </label>
+          {finished.length > 0 && (
+            <label className="flex flex-col gap-0.5 text-xs text-muted-foreground">
+              Scan
+              <select value={sel} onChange={(e) => setSel(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm text-foreground">
+                {finished.map((s) => (
+                  <option key={s.id} value={s.id}>{when(s.startedAt)} · {s.metrics?.shareTop3 ?? "–"}% in the top 3</option>
+                ))}
+              </select>
+            </label>
+          )}
+          {finished.length > 1 && (
+            <label className="flex flex-col gap-0.5 text-xs text-muted-foreground">
+              Compare with
+              <select value={cmp} onChange={(e) => setCmp(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm text-foreground">
+                <option value="">Nothing</option>
+                {finished.filter((s) => s.id !== sel).map((s) => (
+                  <option key={s.id} value={s.id}>{when(s.startedAt)}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {confirm === "scan" ? (
+              <>
+                <Button size="sm" disabled={busy} onClick={() => void scanNow()}>
+                  {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" aria-hidden />} Yes, scan for {money(cost.perKeywordUsd)}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Cancel</Button>
+              </>
+            ) : (
+              <Button size="sm" disabled={busy || running} onClick={() => setConfirm("scan")}>
+                {running ? <Loader2 className="mr-1 h-4 w-4 animate-spin" aria-hidden /> : <RefreshCw className="mr-1 h-4 w-4" aria-hidden />} {running ? "Scanning…" : `Scan now · ${money(cost.perKeywordUsd)}`}
+              </Button>
+            )}
+          </div>
+          <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            {confirm === "weekly" ? (
+              <>
+                <span>Scan “{keyword}” every week for about {money(weeklyUsd)} a month?</span>
+                <Button size="sm" onClick={() => (void saveGrid({ weekly: [...weekly, keyword] }), setConfirm(null))}>Yes, switch it on</Button>
+                <Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Cancel</Button>
+              </>
+            ) : (
+              <label className="flex items-center gap-1.5">
+                <input type="checkbox" checked={weeklyOn} onChange={(e) => (e.target.checked ? setConfirm("weekly") : void saveGrid({ weekly: weekly.filter((w) => rosterKey(w) !== rosterKey(keyword)) }))} />
+                Scan this keyword weekly <span className="text-muted-foreground">({weeklyOn ? "on" : `off · about ${money(weeklyUsd)} a month`})</span>
+              </label>
+            )}
+          </div>
+          <p className="w-full text-xs text-muted-foreground">
+            {cfg.size * cfg.size} points {cfg.spacingMiles} mile{cfg.spacingMiles === 1 ? "" : "s"} apart cover {gridSpanMiles(cfg)} × {gridSpanMiles(cfg)} miles around your shop ({cfg.size * cfg.size} Google Maps checks, {money(cost.perKeywordUsd)} a scan, a few minutes). A scan only starts when you press the button
+            {weeklyOn ? ", or weekly for this keyword" : ""}.
+          </p>
+        </section>
+
+        {error && <p role="alert" className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100">{error}</p>}
+        {running && <p role="status" className="rounded-md border px-3 py-2 text-sm text-muted-foreground">A scan is running: Google Maps is being asked from each point. It takes a few minutes; this page updates by itself.</p>}
+
+        {scans === null ? (
+          <p className="text-sm text-muted-foreground">Reading the scans…</p>
+        ) : !finished.length ? (
+          <EmptyState icon={MapPin} title="Not scanned yet" description={`A scan asks Google Maps for “${keyword}” from ${cfg.size * cfg.size} points around your shop and draws where you rank at each. It costs ${money(cost.perKeywordUsd)} and takes a few minutes. Press “Scan now” above.`} />
+        ) : !detail ? (
+          <p className="text-sm text-muted-foreground">Reading the scan…</p>
+        ) : (
+          <>
+            {detail.scan.status === "partial" && <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">{detail.scan.error}. Those points are marked “!” and left out of the numbers.</p>}
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <label className="flex items-center gap-1.5">
+                Show
+                <select value={view} onChange={(e) => (setViewKey(e.target.value), setPicked(null))} className="h-8 max-w-[14rem] rounded-md border bg-background px-2 text-sm">
+                  <option value="you">You</option>
+                  {leaders.filter((l) => l.key !== ownKey).slice(0, 12).map((l) => (
+                    <option key={l.key} value={l.key}>{l.name}</option>
+                  ))}
+                </select>
+              </label>
+              <span className="text-xs text-muted-foreground">{showKey ? `${nameOf(showKey)}: where they rank, and where they beat you` : "Your rank at each point"} · scanned {when(detail.scan.startedAt)}{changes ? ` · change since ${when(cmpDetail!.scan.startedAt)}` : ""}</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+              <Card label="Average rank" value={showMetrics?.avgRank != null ? String(showMetrics.avgRank) : "—"} hint="where it was found (1 is best)" delta={d?.avgRank} good="lower" />
+              <Card label="Average total rank" value={showMetrics?.avgTotalRank != null ? String(showMetrics.avgTotalRank) : "—"} hint="not found counts as 21" delta={d?.avgTotalRank} good="lower" />
+              <Card label="Share of top 3" value={showMetrics?.shareTop3 != null ? `${showMetrics.shareTop3}%` : "—"} hint="of the points, ranked 1–3" delta={d?.shareTop3} good="higher" unit=" pts" />
+              <Card label="Found at" value={showMetrics?.foundAt != null ? `${showMetrics.foundAt}%` : "—"} hint="of the points, in the top 20" delta={d?.foundAt} good="higher" unit=" pts" />
+            </div>
+
+            <div className="space-y-2">
+              <PinMap center={detail.scan.center} zoom={12} height={380} fitKey={`${detail.scan.id}`} markers={markers} onPick={(id) => setPicked(id)} label={`Map grid for ${keyword}: your rank from each of ${points.length} points around the shop`} />
+              <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="Colour key">
+                {[
+                  ["#16a34a", "1–3"],
+                  ["#eab308", "4–10"],
+                  ["#f97316", "11–20"],
+                  ["#94a3b8", "not in the top 20"],
+                ].map(([c, t]) => (
+                  <li key={t} className="flex items-center gap-1"><span className="inline-block h-3 w-3 rounded-full" style={{ background: c }} />{t}</li>
+                ))}
+                <li className="flex items-center gap-1"><span className="inline-block h-3 w-3 rounded-full border-2 border-red-600" />the shop</li>
+              </ul>
+              <div className="min-h-[3rem] rounded-md border bg-card p-3 text-sm" aria-live="polite">
+                {pickedPoint ? (
+                  <>
+                    <div className="text-xs text-muted-foreground">{offset(pickedPoint)}</div>
+                    {pickedPoint.suspect ? (
+                      <p>This point's check failed ({pickedPoint.suspect}); it is left out of the numbers.</p>
+                    ) : (
+                      <p>
+                        From here:{" "}
+                        {pickedPoint.top.slice(0, 3).map((k, i) => {
+                          const you = pickedPoint.rank === i + 1;
+                          return (
+                            <span key={k}>
+                              {i ? ", " : ""}
+                              <strong>#{i + 1}</strong> {you ? "you" : nameOf(k)}
+                            </span>
+                          );
+                        })}
+                        {pickedPoint.rank != null && pickedPoint.rank > 3 ? `. You are #${pickedPoint.rank}.` : pickedPoint.rank == null ? ". You are not in the top 20 here." : "."}
+                        {showKey && rankIn(pickedPoint.top, showKey) != null ? ` ${nameOf(showKey)} is #${rankIn(pickedPoint.top, showKey)}.` : ""}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-muted-foreground">Tap a dot to see who ranks #1, #2 and #3 from that spot.</p>
+                )}
+              </div>
+            </div>
+
+            <section className="rounded-xl border bg-card p-4 shadow-soft" aria-labelledby="grid-owns">
+              <h3 id="grid-owns" className="font-semibold leading-tight">Who owns the map</h3>
+              <p className="mt-0.5 text-xs text-muted-foreground">Businesses by their share of the top 3 over the {detail.metrics.points} points of this scan. Tap one to see where they rank.</p>
+              <div className="mt-2 max-w-full overflow-x-auto rounded-md border">
+                <table className="w-full min-w-[26rem] text-sm">
+                  <thead className="bg-muted text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                    <tr><th className="px-2 py-1.5 font-medium">Business</th><th className="px-2 py-1.5 text-right font-medium">Top 3</th><th className="px-2 py-1.5 text-right font-medium">Found at</th><th className="px-2 py-1.5 text-right font-medium">Avg total rank</th></tr>
+                  </thead>
+                  <tbody>
+                    {leaders.slice(0, 8).map((l) => (
+                      <tr key={l.key} className={cn("border-t", showKey === l.key && "bg-primary/5")}>
+                        <td className="px-2 py-1.5"><button type="button" onClick={() => setViewKey(l.key)} className="rounded text-left [overflow-wrap:anywhere] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{l.name}</button></td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{l.shareTop3}%</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{l.foundAt}%</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{l.avgTotalRank}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section className="rounded-xl border bg-card p-4 shadow-soft" aria-labelledby="grid-trend">
+              <h3 id="grid-trend" className="font-semibold leading-tight">How it has moved</h3>
+              <div className="mt-2 grid gap-4 sm:grid-cols-2">
+                <Trend scans={finished} metric="shareTop3" />
+                <Trend scans={finished} metric="avgTotalRank" />
+              </div>
+              <p className="mt-2 text-[11px] text-muted-foreground">Source: Google Maps checks from {detail.scan.size * detail.scan.size} points, {when(detail.scan.startedAt)}{newest && newest.id !== detail.scan.id ? ` (the newest scan is ${when(newest.startedAt)})` : ""}. Cost of this scan {money(detail.scan.costUsd)}.</p>
+            </section>
+          </>
+        )}
+      </div>
+    </ScrollView>
+  );
+}

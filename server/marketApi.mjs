@@ -23,6 +23,11 @@
 // GET  /api/market/gbp/reviews?client=&cid=[&unansweredOnly=1&limit=]   a business's stored reviews and their numbers
 // GET  /api/market/gbp/history?client=&cid=  a business's profile snapshots, oldest first
 // POST /api/market/gbp/run?client=[&confirm=1]   read what is due NOW (the switch must be on). Without confirm=1 only the cost. SPENDS.
+// The local map grid (phase L2; each scan SPENDS, a person starts it):
+// GET  /api/market/grid/plan?client=&keywords=a|b[&size=&spacing=&zoom=]   what a scan would be and cost. Spends nothing.
+// POST /api/market/grid/scan?client=&keywords=a|b[&size=&spacing=&zoom=][&confirm=1]   start scans (they run in the background). Without confirm=1 only the cost.
+// GET  /api/market/grid/scans?client=[&keyword=]   the scans, newest first, each with the client's four numbers and the change since the scan before
+// GET  /api/market/grid/scan?client=&id=            one scan: every point's rank, the businesses ranked, who owns the map
 // GET  /api/market/geocode?q=                               a place name → a point (OpenStreetMap), for "check from another city"
 //
 // Competitors' backlinks (Phase 2), never mixed with the client's own:
@@ -46,6 +51,9 @@ import { mapsCheckCost } from "../src/lib/serp/depth.ts";
 import { createGeocoder } from "./geocode.mjs";
 import { gbpCompare } from "./gbpTracker.mjs";
 import { reviewStats } from "../src/lib/gbp/tracking.ts";
+import { scanSummary } from "./gridScanner.mjs";
+import { clientMetrics, deltaOf } from "../src/lib/grid/metrics.ts";
+import { normalizeGrid } from "../src/lib/grid/geometry.ts";
 
 const DAY = 86_400_000;
 const MAX_BODY = 12 * 1024 * 1024;
@@ -65,7 +73,7 @@ async function readBody(req) {
   }
 }
 
-export function createMarketApi({ store, scheduler, sendJson, spend = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, readProject = null }) {
+export function createMarketApi({ store, scheduler, sendJson, spend = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, readProject = null }) {
   const days = (url, dflt) => {
     const n = Number(url.searchParams.get("days"));
     return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 3650) : dflt;
@@ -167,6 +175,50 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
           const run = {};
           await gbp.run({ project: [project] }, run, { projectId: client, force: true });
           return sendJson(res, run.gbp?.stopped ? 429 : 200, { ok: !run.gbp?.stopped, run: run.gbp ?? null, message: run.gbp?.stopped }), true;
+        }
+        return sendJson(res, 404, { ok: false, code: "not-found" }), true;
+      }
+      if (p.startsWith("/api/market/grid/")) {
+        if (!needClient()) return true;
+        const q = (k) => url.searchParams.get(k);
+        const project = readProject ? await readProject(client) : null;
+        if (!project) return sendJson(res, 404, { ok: false, code: "no-such-client", message: "That client isn't in the vault (yet)." }), true;
+        const overrides = { ...(q("size") ? { size: Number(q("size")) } : {}), ...(q("spacing") ? { spacingMiles: Number(q("spacing")) } : {}), ...(q("zoom") ? { zoom: Number(q("zoom")) } : {}) };
+        const keywords = (q("keywords") || "").split("|").map((k) => k.trim()).filter(Boolean).slice(0, 20);
+        // The client's four numbers for a scan, and how they moved since the scan of the same keyword before it.
+        const withMetrics = (list) =>
+          list.map((sc) => {
+            const m = sc.status === "running" ? null : clientMetrics(store.scanPoints(sc.id).points);
+            const before = list.find((x) => x.keyword === sc.keyword && x.startedAt < sc.startedAt && (x.status === "done" || x.status === "partial"));
+            const bm = before && m ? clientMetrics(store.scanPoints(before.id).points) : null;
+            return { ...sc, metrics: m, ...(m && bm ? { previousId: before.id, change: deltaOf(bm, m) } : {}) };
+          });
+        if (req.method === "GET" && p === "/api/market/grid/plan") {
+          if (!grid) return sendJson(res, 503, { ok: false, code: "grid-off", message: "Map grid scans aren't set up on this server." }), true;
+          const pl = grid.plan(project, keywords, overrides);
+          return sendJson(res, 200, { ...pl, ok: true, canScan: pl.ok, blocked: pl.ok ? null : { code: pl.code, reason: pl.reason } }), true;
+        }
+        if (req.method === "POST" && p === "/api/market/grid/scan") {
+          if (!grid) return sendJson(res, 503, { ok: false, code: "grid-off", message: "Map grid scans aren't set up on this server." }), true;
+          const pl = grid.plan(project, keywords, overrides);
+          if (!pl.ok) return sendJson(res, pl.code === "no-pin" ? 409 : 400, { ok: false, code: pl.code, message: pl.reason, cost: pl.cost }), true;
+          // Without confirm=1: the cost only. Nothing is posted and nothing is spent.
+          if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, ...pl }), true;
+          const device = q("device") === "mobile" ? "mobile" : "desktop";
+          const r = await grid.start(project, keywords, overrides, { source: q("source") === "claude" ? "claude" : "manual", device });
+          return sendJson(res, r.ok ? 202 : r.code === "spend-ceiling" ? 429 : 400, { ...r, ok: !!r.ok, ...(r.ok ? {} : { message: r.reason }) }), true;
+        }
+        if (req.method === "GET" && p === "/api/market/grid/scans") {
+          const list = store.scansOf(client, { keyword: q("keyword") });
+          return sendJson(res, 200, { ok: true, config: { ...normalizeGrid(project.mapGrid), weekly: project.mapGrid?.weekly ?? [] }, scans: withMetrics(list) }), true;
+        }
+        if (req.method === "GET" && p === "/api/market/grid/scan") {
+          const sc = store.scanById(client, q("id") || "");
+          if (!sc) return sendJson(res, 404, { ok: false, code: "no-such-scan" }), true;
+          const sum = scanSummary(store, sc, { leaders: 12 });
+          const before = store.scansOf(client, { keyword: sc.keyword }).find((x) => x.startedAt < sc.startedAt && (x.status === "done" || x.status === "partial"));
+          const prev = before ? { scan: before, ...store.scanPoints(before.id) } : null;
+          return sendJson(res, 200, { ok: true, ...sum, ...(prev ? { previous: { scan: prev.scan, metrics: clientMetrics(prev.points), points: prev.points }, change: deltaOf(clientMetrics(prev.points), sum.metrics) } : {}) }), true;
         }
         return sendJson(res, 404, { ok: false, code: "not-found" }), true;
       }

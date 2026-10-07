@@ -276,6 +276,10 @@ Competitors → **Business profiles**: the client's Google Business Profile next
 "What to fix" list with evidence, free from the stored map checks; with the per-client "GBP tracking" switch on (about $0.37 a month for six businesses, cost shown, second click):
 daily profile snapshots (changes become dated events in What changed), weekly reviews with the owner's replies, weekly posts. Details: docs/LOCAL-AND-AI-PLAN.md, Phase L1.
 
+## The local map grid (Local phase L2) — BUILT 2026-10-07, nothing scans unless a person starts it
+Local → **Map grid**: the shop's Google Maps rank at 49 points around it (7×7, a mile apart), drawn as numbered dots, with four numbers, who owns the map, a ± change against an earlier scan,
+a weekly switch per keyword (OFF). Needs the user's confirmed shop pin. About $0.029 a scan. Details: docs/LOCAL-AND-AI-PLAN.md, Phase L2.
+
 ## Phase 4 — what the top pages have (with LinkMap)
 
 For each money keyword, LinkMap reads the top 3–4 competitor pages (only those pages, not whole sites)

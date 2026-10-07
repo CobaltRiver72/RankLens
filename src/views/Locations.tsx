@@ -1,3 +1,5 @@
+import { tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
+import { MapGrid } from "@/views/local/MapGrid";
 import * as React from "react";
 import { MapPin, Upload, AlertTriangle, Plus } from "lucide-react";
 import { useAppState } from "@/store/appState";
@@ -64,7 +66,7 @@ function CellRow({ cell, onOpen }: { cell: LocalCell; onOpen: () => void }) {
   );
 }
 
-export function Locations() {
+function LocalDemand() {
   const { projectId, activeSnapshotId, compareSnapshotId, setView } = useAppState();
   const report = useLocalGrid(projectId, activeSnapshotId, compareSnapshotId);
   const [selected, setSelected] = React.useState<LocalCell | null>(null);
@@ -158,5 +160,29 @@ export function Locations() {
         onOpenKeywords={(search) => setView("keywords", { search })}
       />
     </ScrollView>
+  );
+}
+
+/** Local: the demand view (which places want which services) and the map grid (where the shop ranks on Google Maps, point by point). */
+export function Locations() {
+  const [tab, setTab] = React.useState<"demand" | "grid">("demand");
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="shrink-0 px-4 pt-3 sm:px-6">
+        <div role="tablist" aria-label="Local" className={tabsListClass}>
+          {(
+            [
+              ["demand", "Demand"],
+              ["grid", "Map grid"],
+            ] as const
+          ).map(([k, label]) => (
+            <button key={k} role="tab" type="button" aria-selected={tab === k} data-state={tab === k ? "active" : "inactive"} onClick={() => setTab(k)} className={tabsTriggerClass}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="min-h-0 flex-1">{tab === "demand" ? <LocalDemand /> : <MapGrid />}</div>
+    </div>
   );
 }
