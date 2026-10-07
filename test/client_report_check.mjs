@@ -135,7 +135,7 @@ function pageKeyOf(u) { return new URL(u).pathname; }
   assert.equal(r.links.items.length, 1, "only links that are up are listed");
   assert.equal(r.pr, null);
   assert.deepEqual(r.issues, { open: 2, openHighOrCritical: 1 }, "issues carry no fixed-on date, so only what is open is reported");
-  assert.deepEqual(r.next.items.map((n) => n.title), ["Refresh /old/", "Chase the vendor", "Monthly SEO report for 2026-10"], "next month's planned items, not dropped ones");
+  assert.deepEqual(r.next.items.map((n) => n.title), ["On-page copy.", "Link outreach.", "Monthly SEO report."], "next month's planned items, not dropped ones: the client line or the standard wording, never the internal title");
   assert.match(r.next.items[0].why, /Clicks down 78%/, "a drafted item's reason is shown");
   assert.equal(r.next.items[1].why, undefined, "an operator's own notes are internal: never printed in a client's report");
   assert.doesNotMatch(renderReportHtml(r), /slow to approve/);

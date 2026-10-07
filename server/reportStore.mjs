@@ -47,10 +47,12 @@ export class Locked extends Error {
   }
 }
 
+let DatabaseSync;
+
 /** @returns {Promise<{ ok: true, store: ReturnType<typeof create> } | { ok: false, reason: string }>} */
 export async function openReportStore(file) {
   try {
-    const { DatabaseSync } = await import("node:sqlite");
+    ({ DatabaseSync } = await import("node:sqlite"));
     if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
     const db = new DatabaseSync(file);
     db.exec("PRAGMA busy_timeout = 5000");
@@ -134,6 +136,31 @@ function create(db) {
       if (typeof token !== "string" || token.length < 20 || token.length > 80) return null;
       const r = prep("SELECT client, month, html FROM client_report WHERE share_token = ? AND status = 'approved'").get(token);
       return r ? { client: r.client, month: r.month, html: r.html } : null;
+    },
+    /**
+     * A consistent copy of the whole file to `dest`, taken while the store stays live (the daily off-site backup reads it). Written under a
+     * temporary name and renamed only once it opens and checks out, so a process killed mid-copy never leaves a half file under the real name.
+     */
+    backupTo(dest) {
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      const tmp = `${dest}.partial`;
+      for (const f of [tmp, `${tmp}-journal`]) fs.rmSync(f, { force: true });
+      try {
+        db.exec(`VACUUM INTO '${tmp.replaceAll("'", "''")}'`);
+        const check = new DatabaseSync(tmp, { readOnly: true });
+        try {
+          const ok = check.prepare("PRAGMA quick_check").get();
+          const tables = check.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'").get();
+          if (Object.values(ok ?? {})[0] !== "ok" || !tables?.n) throw new Error("the copy did not verify");
+        } finally {
+          check.close();
+        }
+        for (const f of [dest, `${dest}-journal`]) fs.rmSync(f, { force: true });
+        fs.renameSync(tmp, dest);
+      } catch (e) {
+        for (const f of [tmp, `${tmp}-journal`]) fs.rmSync(f, { force: true });
+        throw e;
+      }
     },
     close: () => db.close(),
   };

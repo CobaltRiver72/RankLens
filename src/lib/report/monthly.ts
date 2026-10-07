@@ -24,8 +24,9 @@ import type { WorkVerdict } from "../work/results.ts";
 import { LOCAL_CSS, buildLocalSections, localHeadline, renderLocalHtml, type LocalSections, type ReportLocalInput } from "./local.ts";
 import type { AiReportPart } from "../ai/report.ts";
 import type { RankingsPart } from "./rankings.ts";
-import { SIDE_LABEL, buildDidItWork, buildWorkGroups, type DidItWork, type WorkGroup } from "./workGroups.ts";
+import { SIDE_LABEL, buildDidItWork, buildWorkGroups, defaultLine, type DidItWork, type WorkGroup } from "./workGroups.ts";
 import { safeLine } from "./evidence.ts";
+import { ruleBrokenBy } from "../placement/guards.ts";
 
 export interface Totals {
   clicks: number;
@@ -401,7 +402,7 @@ export function buildReport(i: ReportInput): ClientReport {
 
   // --- next month ---
   const planned = plannedNext;
-  const nextPlan = { month: next, monthLabel: monthLabel(next), items: planned.slice(0, 8).map((w) => ({ title: w.title, ...(w.dedupeKey?.startsWith("plan:") && w.notes && w.notes.length < 220 ? { why: w.notes } : {}) })), more: Math.max(0, planned.length - 8) };
+  const nextPlan = { month: next, monthLabel: monthLabel(next), items: planned.slice(0, 8).map((w) => { const why = whyOf(w); return { title: safeLine(w.clientLine || defaultLine(w), defaultLine(w)), ...(why ? { why } : {}) }; }), more: Math.max(0, planned.length - 8) };
 
   // The biggest first (ties keep the order they were found in), at most five.
   const headline = cand.map((c, n) => ({ ...c, n })).sort((a, b) => b.s - a.s || a.n - b.n).slice(0, 5).map((c) => c.t);
@@ -421,6 +422,30 @@ function placesText(delta: number): string {
 
 const sgn = (n: number | null, suffix = "%") => (n === null ? "—" : `${n > 0 ? "+" : ""}${n}${suffix}`);
 const tone = (n: number | null, invert = false) => (n === null || n === 0 ? "" : (n > 0) !== invert ? "good" : "bad");
+
+/**
+ * The last check before a report is saved: the rendered page's visible text must not break a hard rule (the agency's name, "disavow"), whatever
+ * built it (a vendor name, an anchor, a headline, a title). The owner's own "Prepared by" is the one place the agency may be named.
+ */
+export function htmlRuleProblem(html: string, preparedBy?: string | null): "agency-name" | "disavow" | null {
+  let t = html.replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, " ");
+  const by = preparedBy?.trim();
+  if (by) t = t.split(`prepared by ${esc(by)}`).join(" ");
+  const decode = (x: string) => x.replace(/&(amp|lt|gt|quot|#39|apos);/g, (_m, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", apos: "'" })[e as string]!);
+  // Tags dropped two ways: glued (so "Shop<b></b>Positioner" is one word) and spaced (so list items don't run together).
+  for (const joined of [t.replace(/<[^>]*>/g, ""), t.replace(/<[^>]*>/g, " ")]) {
+    const hit = ruleBrokenBy(decode(joined));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** The reason a drafted item carries, if it has one a client can read: internal lines ("RankLens saw on …") and anything that breaks a hard rule are left out. */
+function whyOf(w: { dedupeKey?: string; notes?: string }): string {
+  if (!w.dedupeKey?.startsWith("plan:") || !w.notes) return "";
+  const t = w.notes.split("\n").filter((l) => !/^RankLens saw on /.test(l)).join(" ").replace(/\s+/g, " ").trim();
+  return t && t.length < 220 && !ruleBrokenBy(t) ? t : "";
+}
 
 /** A note written for the person running RankLens, made fit for the client who reads the report: no instructions about this app. */
 export function plainNote(n: string | undefined): string | undefined {

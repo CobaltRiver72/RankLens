@@ -111,7 +111,7 @@ try {
   assert.equal(s2.last?.ok, true, JSON.stringify(s2.last));
   assert.equal(s2.lastSetDate, today);
   const keys = [...fake.objects.keys()].sort();
-  assert.deepEqual(keys, [`sets/${today}/clients.json.gz`, `sets/${today}/gsc.sqlite.gz`, `sets/${today}/manifest.json`, `sets/${today}/vault.json.gz`]);
+  assert.deepEqual(keys, [`sets/${today}/clients.json.gz`, `sets/${today}/gsc.sqlite.gz`, `sets/${today}/manifest.json`, `sets/${today}/reports.sqlite.gz`, `sets/${today}/vault.json.gz`]);
   for (const [k, o] of fake.objects) {
     const text = k.endsWith(".gz") ? zlib.gunzipSync(o.body).toString("latin1") : o.body.toString();
     assert.ok(!text.includes("must-never-leave"), `${k} holds no Google token`);
@@ -121,7 +121,13 @@ try {
   const back = new DatabaseSync(restored, { readOnly: true });
   assert.equal(back.prepare("SELECT x FROM t").get().x, "history Google no longer has");
   back.close();
-  console.log(`  ✓ set ${today} in R2: GSC backup, vault, registry (no token); the GSC copy opens and reads`);
+  // The stored client reports are in the set too (approved ones can't be rebuilt the same): the copy opens as a real reports store.
+  const reportsCopy = path.join(stateDir, "restored-reports.sqlite");
+  fs.writeFileSync(reportsCopy, zlib.gunzipSync(fake.objects.get(`sets/${today}/reports.sqlite.gz`).body));
+  const rb = new DatabaseSync(reportsCopy, { readOnly: true });
+  assert.ok(rb.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'client_report'").get(), "the reports copy has its table");
+  rb.close();
+  console.log(`  ✓ set ${today} in R2: GSC backup, vault, registry (no token), reports; the GSC copy opens and reads`);
 
   const v = await (await fetch(`${base}/api/backup/offsite/verify?date=latest`, { method: "POST", headers: H })).json();
   assert.equal(v.ok, true, JSON.stringify(v));

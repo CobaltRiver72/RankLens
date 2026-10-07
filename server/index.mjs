@@ -200,12 +200,26 @@ const offsite = createOffsiteBackup({
     const today = new Date().toISOString().slice(0, 10);
     const gsc = path.join(GSC_DIR, "backups", `gsc-${today}.sqlite`);
     const gscReady = await fs.stat(gsc).then(() => true, () => false);
+    // The stored client reports (approved ones can't be rebuilt the same): a verified copy taken from the live store, one file kept per day.
+    let reports = null;
+    if (reportStore) {
+      try {
+        const dir = path.join(STATE_DIR, "reports", "backups");
+        reports = path.join(dir, `reports-${today}.sqlite`);
+        reportStore.backupTo(reports);
+        for (const f of await fs.readdir(dir)) if (/^reports-\d{4}-\d{2}-\d{2}\.sqlite$/.test(f) && f < `reports-${today}.sqlite`) await fs.rm(path.join(dir, f), { force: true });
+      } catch (e) {
+        reports = null;
+        console.warn(`[offsite] could not copy the reports store: ${e?.message || e}`);
+      }
+    }
     return {
       // The GSC store is copied from today's verified local backup, never
       // read live; while that is still being made, wait for it.
       waiting: gscStoreOpen && !gscReady ? "today's local GSC backup is not made yet" : undefined,
       files: [
         ...(gscReady ? [{ name: "gsc.sqlite", path: gsc }] : []),
+        ...(reports ? [{ name: "reports.sqlite", path: reports }] : []),
         { name: "vault.json", path: path.join(VAULT_DIR, "ranklens-vault.json") },
         { name: "activity.jsonl", path: path.join(VAULT_DIR, "activity.jsonl") },
         { name: "clients.json", path: path.join(process.env.RANKLENS_DATA_DIR, "clients.json") },

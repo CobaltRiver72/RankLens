@@ -82,9 +82,7 @@ export const lines = {
   placement: (l: Pick<LinkPlanItem, "vendorDomain" | "targetPage">) => safeLine(`Got a link to your ${pageWords(l.targetPage)} from ${l.vendorDomain ? hostOf(`https://${l.vendorDomain}`) || l.vendorDomain : "another site"}.`, `Got a link to your ${pageWords(l.targetPage)} from another site.`),
   press: (headline: string, live: number) => safeLine(`Published a press release, "${headline}", and it is live on ${live} site${live === 1 ? "" : "s"}.`, `Published a press release, and it is live on ${live} site${live === 1 ? "" : "s"}.`),
   gbpCategory: (added?: string[]) => safeLine(added?.length ? `Added ${added.slice(0, 3).join(", ")} to your Google Business Profile categories.` : "Updated the categories on your Google Business Profile.", "Updated the categories on your Google Business Profile."),
-  gbpPhotos: (n?: number) => (n && n > 0 ? `Added ${n} photo${n === 1 ? "" : "s"} to your Google Business Profile.` : "Added photos to your Google Business Profile."),
   gbpPost: () => "Posted an update on your Google Business Profile.",
-  gbpHours: () => "Updated your opening hours on Google.",
   replies: (n: number, monthName: string) => `Replied to ${n} customer review${n === 1 ? "" : "s"} on Google in ${monthName}.`,
   redirect: (from: string, to: string) => safeLine(`Combined your ${pageWords(from)} into your ${pageWords(to)} and redirected it, so Google sees one strong page instead of two.`, "Redirected an old page to the page that replaces it."),
 };
@@ -119,11 +117,12 @@ export interface EvidenceInput {
   clock: Clock;
 }
 
-const GBP_KIND: Record<string, { work: string }> = {
+const GBP_KIND: Record<string, { work: string; /** True: the change log sees it, but cannot tell who made it, so it is noted on the item and never marks it done. */ unsure?: boolean }> = {
   gbp_category: { work: "gmb-categories" },
-  gbp_photos: { work: "gmb-photos" },
   gbp_post: { work: "gmb-post" },
-  gbp_hours: { work: "gmb-hours" },
+  // A photo count also goes up when customers upload, and Google edits opening hours itself: neither is proof the owner did the work.
+  gbp_photos: { work: "gmb-photos", unsure: true },
+  gbp_hours: { work: "gmb-hours", unsure: true },
 };
 
 const monthName = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-US", { month: "long", timeZone: "UTC" });
@@ -187,11 +186,17 @@ export function reconcileEvidence(i: EvidenceInput): { puts: WorkItem[] } {
       if (cur.status === "done" || cur.status === "dropped") continue;
       const hit = own.filter((e) => GBP_KIND[e.kind].work === cur.kind && e.at >= cur.createdAt).sort((a, b) => a.at - b.at)[0];
       if (!hit) continue;
+      if (GBP_KIND[hit.kind].unsure) {
+        // Said on the item (internal notes, never printed on a report), once; the owner ticks it if they did it.
+        const seen = `RankLens saw on ${hit.day}: ${hit.summary}`;
+        if (!cur.notes?.includes(seen)) puts.set(cur.id, { ...cur, notes: `${cur.notes ? `${cur.notes}\n` : ""}${seen} It can't tell who made that change (customers can add photos and Google edits hours), so tick this done yourself if it was your work.`, updatedAt: i.clock.now, updatedBy: "evidence" });
+        continue;
+      }
       const d = (hit.detail ?? {}) as Record<string, unknown>;
       const before = typeof d.from === "string" || typeof d.from === "number" ? String(d.from) : undefined;
       const after = Array.isArray(d.added) ? (d.added as string[]).join(", ") : typeof d.to === "string" || typeof d.to === "number" ? String(d.to) : undefined;
       const proof: WorkProof = { source: "gbp-change", at: hit.day, ...(before ? { before } : {}), ...(after ? { after } : {}), note: hit.summary };
-      const line = hit.kind === "gbp_category" ? lines.gbpCategory(Array.isArray(d.added) ? (d.added as string[]) : after ? [after] : undefined) : hit.kind === "gbp_photos" ? lines.gbpPhotos(typeof d.to === "number" && typeof d.from === "number" ? d.to - d.from : undefined) : hit.kind === "gbp_post" ? lines.gbpPost() : lines.gbpHours();
+      const line = hit.kind === "gbp_category" ? lines.gbpCategory(Array.isArray(d.added) ? (d.added as string[]) : after ? [after] : undefined) : lines.gbpPost();
       done(cur, proof, line);
     }
     // 4. The owner's replies to reviews, a month at a time (the last three months).
