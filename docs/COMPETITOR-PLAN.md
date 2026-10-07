@@ -284,6 +284,10 @@ a weekly switch per keyword (OFF). Needs the user's confirmed shop pin. About $0
 Competitors → **All shops nearby**: a monthly Business Listings search of the client's categories within 25 km of the shop (at most $0.066 a pull; cost shown, second click), kept with
 the date first seen, so shops that appear after the first pull are flagged new (and logged in What changed). Details: docs/LOCAL-AND-AI-PLAN.md, Phase L3.
 
+## Search volume and value (Local phase D) — BUILT 2026-10-07, OFF for every client
+Rank Tracker → **Keyword volumes**: each tracked keyword's Google Ads searches a month in its own city (a county or state number is labelled as such) and what ranking #1 is worth (an
+estimate), monthly, one $0.06 task per place; columns "Searches / mo" and "Worth / mo". Details: docs/LOCAL-AND-AI-PLAN.md, Phase D.
+
 ## Phase 4 — what the top pages have (with LinkMap)
 
 For each money keyword, LinkMap reads the top 3–4 competitor pages (only those pages, not whole sites)

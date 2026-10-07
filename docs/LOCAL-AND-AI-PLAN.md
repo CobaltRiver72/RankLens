@@ -406,6 +406,19 @@ ai_answer(run_id, mentioned, rank, cited, cited_urls JSON, competitors JSON [{na
   - the LinkMap endpoint.
 - **AI-3:** the LLM Mentions monthly discovery, sentiment (switch), fan-out content ideas, the client report section.
 
+## Phase D: demand and value (Rank Tracker) — BUILT 2026-10-07 (OFF for every client)
+
+**Built as planned, with these notes (decided while building):**
+- **Rank Tracker gets a "Keyword volumes" control and two columns: "Searches / mo" (the keyword's own city, with the area written under it) and "Worth / mo"** (sortable, so keywords can be ordered by value). The keyword's sheet shows both in its header. The control is a per-client switch, OFF; it shows the monthly cost and asks a second click.
+- **How it runs:** once a month, one Google Ads `search_volume` task per PLACE the client's tracked keywords are checked in ($0.06 a task of up to 1,000 keywords), posted to the standard queue, reserved through the spend guard BEFORE each is posted. The answer takes 1–3 hours, so each task is written down (`kw_task`) and collected on later passes (free, and it continues if the switch is turned off meanwhile). A task unanswered after 24 hours is given up on; a failed task waits a day, and two failures in a row stop it.
+- **A small city with no number:** the keyword is asked again for the county (the city's parent in Google's own list), then the state, and **the number says which area it is for** ("Florida (state)"), highlighted in amber: never shown as the city's. A keyword with no number at all shows "no data", never 0. Cost: one task per place, up to two more per place if a city falls back ($0.06 for SFSC's 16 keywords in Naples; $0.18 at worst).
+- **"Worth a month at #1" is an ESTIMATE:** searches × 28% (the typical share of clicks at #1) × the Google Ads CPC, labelled "est." everywhere. **I did not use `ad_traffic_by_keywords`**: the search-volume answer already carries the CPC, so a second paid call per keyword would add cost for nothing.
+- **Code:** `src/lib/volumes/{volumes,client,types}.ts`, `server/volumes.mjs`, `adsLocations` / `volumesPost` / `volumesGet` in `companion/providers/dataforseo.mjs`, `mcp/tools/volumes.mjs`, `src/views/rank/VolumesControl.tsx`; tables `kw_task` and `kw_volume`. Tests: `volumes_check.mjs`, `volumes_mcp_check.mjs`.
+- **MCP:** `keyword_volumes` (read; with `refresh` + `confirm` it posts a new set) and `set_keyword_volumes` (cost first, `confirm: true`). **LinkMap:** `GET /api/v1/clients/:id/volumes` (contract updated first).
+- **Not built:** weighting What it takes and the Link Plan by value (the numbers are there to read: `worthPerMonthAtRank1`). **The request format is the one thing not confirmed on a real account:** one real task (6 cents) confirms it before a client is switched on; needs the user's yes.
+
+**Original spec:**
+
 ## Phase D: demand and value (Rank Tracker)
 
 - **Google Ads `search_volume`** per client city: one task per city per month for all tracked keywords

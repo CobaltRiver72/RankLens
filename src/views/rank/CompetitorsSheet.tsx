@@ -33,7 +33,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 const fmtDate = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 const posText = (p: number | null | undefined, depth?: number) => (p == null ? (depth ? `>${depth}` : "—") : `#${p}`);
 
-export function CompetitorsSheet({ open, onOpenChange, project, keyword, check }: { open: boolean; onOpenChange: (v: boolean) => void; project: Project; keyword: TrackedKeyword | null; check: MarketCheck | null }) {
+export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, volume }: { open: boolean; onOpenChange: (v: boolean) => void; project: Project; keyword: TrackedKeyword | null; check: MarketCheck | null; volume?: { volume: number | null; cpc: number | null; area: string; level: string; worth: number | null } | null }) {
   const own = projectDomain(project);
   const [picked, setPicked] = React.useState<string[]>([]);
   const [extra, setExtra] = React.useState("");
@@ -98,6 +98,12 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check }
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
             {check ? `${check.location} · ${check.device} · checked ${new Date(check.checkedAt).toLocaleString()} · top ${check.depth}` : "Not checked on Google yet: switch the schedule on, or run a SERP check."}
           </p>
+          {volume?.volume != null && (
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {volume.volume.toLocaleString()} searches a month in {volume.area}{volume.level !== "city" ? ` (the ${volume.level}'s number: the city had none)` : ""}
+              {volume.worth != null ? ` · ranking #1 is worth about $${volume.worth.toLocaleString()} a month (estimate: searches × 28% × the $${volume.cpc?.toFixed(2)} CPC)` : ""}.
+            </p>
+          )}
         </div>
         <div className="min-h-0 flex-1 overflow-auto scrollbar-thin py-1">
           {check?.setAside && (

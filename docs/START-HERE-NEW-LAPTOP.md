@@ -386,3 +386,8 @@ Competitors has a 5th tab, **All shops nearby**: a per-client switch (OFF; at mo
 within 25 km of the shop, with a map, a list (rating, reviews, claimed, distance, which rank in the map pack), a **new** badge for shops that appear after the first pull, and **Watch**. Needs the
 shop's pin confirmed. New MCP: `area_businesses`, `set_area_shops`; LinkMap route `/api/v1/clients/:id/area`. `/healthz` now reports `market: "on"`. Tested on a fake DataForSEO only.
 
+### 2026-10-07 (later): Local phase D built, search volume and value (OFF for every client)
+Rank Tracker has a **Keyword volumes** control (OFF; one $0.06 task per city a month, second click) and two columns, **Searches / mo** (in the keyword's own city; a county or state number is
+labelled as such) and **Worth / mo** (an estimate: searches × 28% × CPC). Answers come 1–3 hours after the task is posted. New MCP: `keyword_volumes`, `set_keyword_volumes`; LinkMap route
+`/api/v1/clients/:id/volumes`. Tested on a fake DataForSEO only.
+

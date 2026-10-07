@@ -760,6 +760,7 @@ async function startMarket() {
     let gbpTracker = null;
     let gridScanner = null;
     let areaTracker = null;
+    let volumeTracker = null;
     await optionalStart("GBP tracking", async () => {
       const G = await import("./gbpTracker.mjs");
       gbpTracker = G.createGbpTracker({ store: opened.store, spend: companion.spend, provider: G.dataforseoGbp() });
@@ -772,6 +773,10 @@ async function startMarket() {
     await optionalStart("All shops nearby", async () => {
       const AS = await import("./areaShops.mjs");
       areaTracker = AS.createAreaTracker({ store: opened.store, spend: companion.spend, provider: AS.dataforseoArea() });
+    });
+    await optionalStart("keyword volumes", async () => {
+      const V = await import("./volumes.mjs");
+      volumeTracker = V.createVolumeTracker({ store: opened.store, spend: companion.spend, provider: V.dataforseoVolumes() });
     });
     gridScanner?.sweepStale(0); // a scan left "running" by the last process can never finish
     if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_RANK_SCHEDULER ?? "").trim())) {
@@ -788,6 +793,7 @@ async function startMarket() {
         gbp: gbpTracker,
         grid: gridScanner,
         area: areaTracker,
+        volumes: volumeTracker,
         // Monthly competitor backlink pulls (lib/market/pullSchedule.ts): off per client until switched on.
         pullCompetitor: async (o) => (await import("./backlinkPull.mjs")).pullCompetitorBacklinks({ store: opened.store, spend: companion.spend }, o),
         stateFile: path.join(STATE_DIR, "market", "schedule.json"),
@@ -795,7 +801,7 @@ async function startMarket() {
       scheduler.start();
       console.log("[ranklens] market     store on; rank schedule on (only clients whose schedule is switched on)");
     }
-    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, area: areaTracker, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
+    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, area: areaTracker, volumes: volumeTracker, readTables: async (names) => (await M0.createInProcessVault(vault.handle, "market-api").read(names))?.tables ?? {}, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
     marketState = "on";
   } catch (e) {
     marketState = "unavailable";

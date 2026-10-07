@@ -136,7 +136,7 @@ function requestItems(chunk, g, maps) {
  *   maxPerRun?: number,
  * }} o
  */
-export function createRankScheduler({ vault, store, spend, serp, maps = null, gbp = null, grid = null, area = null, pullCompetitor = null, stateFile, now = Date.now, log = console, maxPerRun = 2000 }) {
+export function createRankScheduler({ vault, store, spend, serp, maps = null, gbp = null, grid = null, area = null, volumes = null, pullCompetitor = null, stateFile, now = Date.now, log = console, maxPerRun = 2000 }) {
   let state = { version: 1, runs: [] };
   let loaded = false;
   let running = null;
@@ -327,6 +327,15 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, gb
       } catch (e) {
         run.gbpError = String(e?.message || e);
         log.warn?.(`[rank] gbp: ${run.gbpError}`);
+      }
+    }
+    // Search volume per city (server/volumes.mjs): answers collected (free), a month posted for clients whose "Keyword volumes" switch is on.
+    if (volumes) {
+      try {
+        await volumes.run(tables, run, { projectId });
+      } catch (e) {
+        run.volumesError = String(e?.message || e);
+        log.warn?.(`[rank] volumes: ${run.volumesError}`);
       }
     }
     // Every shop in the area (server/areaShops.mjs): a monthly pull, only for clients whose "All shops nearby" switch is on.

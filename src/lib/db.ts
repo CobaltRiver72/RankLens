@@ -35,6 +35,7 @@ import type { HomePoint } from "./serp/point";
 import type { GbpTracking } from "./gbp/types";
 import type { GridConfig } from "./grid/geometry";
 import type { AreaConfig } from "./area/area";
+import type { VolumesConfig } from "./volumes/volumes";
 import type { Issue } from "@/lib/issues/model";
 import type { LinkBudget, LinkPlanItem } from "@/lib/linkplan/model";
 import type { AuthorProfile, GoogleUpdate, PlacementKit, PlacementVersion, PrRelease, Syndication } from "@/lib/placement/types";
@@ -150,6 +151,8 @@ export interface Project {
    * spends; absent or empty = nothing is scanned unless a person starts it).
    */
   mapGrid?: Partial<GridConfig> & { weekly?: string[] };
+  /** "Keyword volumes" (lib/volumes/volumes.ts): each tracked keyword's searches a month in its own city, monthly, and what #1 is worth (an estimate). Absent = off: nothing spends until it is switched on. */
+  keywordVolumes?: VolumesConfig;
   /** "All shops nearby" (lib/area/area.ts): a monthly search of every business in the client's categories around the shop. Absent = off: nothing spends until it is switched on. */
   areaShops?: AreaConfig;
   /** GBP tracking (lib/gbp/tracking.ts): daily profile snapshots, reviews and posts of the client and its main competitors. Absent = off: nothing spends until it is switched on. */

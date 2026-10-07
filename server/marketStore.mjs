@@ -195,6 +195,34 @@ CREATE TABLE IF NOT EXISTS area_pull (
   categories TEXT,
   PRIMARY KEY (client, at)
 );
+-- Search volume per city (phase D, paid, per client switch). A task is posted and collected 1-3 hours later (collecting is free).
+CREATE TABLE IF NOT EXISTS kw_task (
+  id TEXT PRIMARY KEY,
+  client TEXT NOT NULL,
+  place TEXT NOT NULL,
+  level TEXT NOT NULL,
+  location_code INTEGER NOT NULL,
+  location_name TEXT NOT NULL,
+  keywords TEXT NOT NULL,
+  posted_at INTEGER NOT NULL,
+  status TEXT NOT NULL,           -- pending | done | failed
+  cost REAL NOT NULL DEFAULT 0,
+  collected_at INTEGER,
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS kw_task_client ON kw_task (client, status, posted_at);
+CREATE TABLE IF NOT EXISTS kw_volume (
+  client TEXT NOT NULL,
+  keyword TEXT NOT NULL,
+  location_name TEXT NOT NULL,
+  level TEXT NOT NULL,
+  volume INTEGER,
+  cpc REAL,
+  competition TEXT,
+  monthly TEXT,
+  fetched_at INTEGER NOT NULL,
+  PRIMARY KEY (client, keyword)
+);
 -- Competitors' backlinks (Phase 2): one import = one export file (Ahrefs, Semrush, Mangools) or one API pull,
 -- for ONE competitor of ONE client. Only complete imports count; the latest per tool + report is current.
 CREATE TABLE IF NOT EXISTS bl_import (
@@ -835,6 +863,33 @@ function createMarketStore(db, file) {
   /** When the first pull was made (a shop first seen after it is "new"), or null. */
   const firstAreaPull = (client) => prep("SELECT MIN(at) AS at FROM area_pull WHERE client = ?").get(String(client))?.at ?? null;
 
+
+  // --- search volume per city (phase D) ----------------------------------------------------------------------------
+
+  function addVolumeTask(t) {
+    prep("INSERT INTO kw_task (id, client, place, level, location_code, location_name, keywords, posted_at, status, cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)").run(String(t.id), String(t.client), String(t.place), t.level, t.locationCode, String(t.locationName), JSON.stringify(t.keywords), Math.floor(t.postedAt), Number(t.cost) || 0);
+  }
+  const taskOut = (r) => ({ id: r.id, client: r.client, place: r.place, level: r.level, locationCode: r.location_code, locationName: r.location_name, keywords: JSON.parse(r.keywords), postedAt: r.posted_at, status: r.status, costUsd: r.cost, collectedAt: r.collected_at, error: r.error });
+  /** Tasks waiting for their answer (optionally one client's), oldest first. */
+  const pendingVolumeTasks = (client = null) => prep("SELECT * FROM kw_task WHERE status = 'pending' AND (? IS NULL OR client = ?) ORDER BY posted_at").all(client, client).map(taskOut);
+  const volumeTasks = (client, limit = 20) => prep("SELECT * FROM kw_task WHERE client = ? ORDER BY posted_at DESC LIMIT ?").all(String(client), limit).map(taskOut);
+  function finishVolumeTask(id, status, at, error = null) {
+    prep("UPDATE kw_task SET status = ?, collected_at = ?, error = ? WHERE id = ?").run(status, Math.floor(at), error ? String(error).slice(0, 300) : null, String(id));
+  }
+  /** Store the answers of a task (a keyword answered again is replaced). */
+  function putVolumes(client, rows, { locationName, level, at }) {
+    const up = prep("INSERT OR REPLACE INTO kw_volume (client, keyword, location_name, level, volume, cpc, competition, monthly, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    db.exec("BEGIN");
+    try {
+      for (const r of rows) up.run(String(client), kwKey(r.keyword), String(locationName), level, r.volume ?? null, r.cpc ?? null, r.competition ?? null, r.monthly?.length ? JSON.stringify(r.monthly) : null, Math.floor(at));
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+  const volumesOf = (client) => prep("SELECT keyword, location_name, level, volume, cpc, competition, monthly, fetched_at FROM kw_volume WHERE client = ?").all(String(client)).map((r) => ({ keyword: r.keyword, locationName: r.location_name, level: r.level, volume: r.volume, cpc: r.cpc, competition: r.competition, monthly: r.monthly ? JSON.parse(r.monthly) : [], fetchedAt: r.fetched_at }));
+
   // --- the change log ----------------------------------------------------------------------------
 
   /** Store changes; one already stored (same id) is left alone. Returns how many were new. */
@@ -1080,5 +1135,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, history, positions, lastChecked, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, finishScan, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
+  return { file, db, addCheck, has, latest, history, positions, lastChecked, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, finishScan, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
 }
