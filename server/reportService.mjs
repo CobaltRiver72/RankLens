@@ -6,7 +6,7 @@
 // RANKLENS_REPORTS=0 turns the monthly timer off.
 
 import { lineProblem } from "../src/lib/report/evidence.ts";
-import { renderReportHtml, prevMonth } from "../src/lib/report/monthly.ts";
+import { renderReportHtml, prevMonth, htmlRuleProblem } from "../src/lib/report/monthly.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { readJsonBody } from "./v1Api.mjs";
 import { MONTH_RE, Locked } from "./reportStore.mjs";
@@ -15,6 +15,13 @@ const HOUR = 3_600_000;
 const TABLES = ["project", "workItem", "linkPlanItem", "prRelease", "syndication", "issue", "annotation", "googleUpdate"];
 const bad = (status, code, message) => Object.assign(new Error(message), { status, code });
 const ym = (ms) => new Date(ms).toISOString().slice(0, 7);
+/** The page a report is saved as. It must pass the hard rules (the agency's name, "disavow") whatever text built it; otherwise nothing is saved. */
+function guardedHtml(report, preparedBy) {
+  const html = renderReportHtml(report);
+  const broken = htmlRuleProblem(html, preparedBy);
+  if (broken) throw bad(422, "rule-broken", `This report was not saved: a line in it ${broken === "disavow" ? 'mentions "disavow"' : "names the agency"}, which never goes in a client's report. Fix the text in the Work Log (a work item's client line, a link's vendor or anchor, a press headline), then rebuild.`);
+  return html;
+}
 
 /**
  * @param {{
@@ -39,7 +46,9 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
   /** The default builder: the same code the MCP's report used, run inside the server on the vault's tables. */
   async function defaultBuild(p, month, { preparedBy } = {}) {
     const { reportFor } = await import("../mcp/tools/clientReport.mjs");
-    const { readTables } = await import("../mcp/vaultWrite.mjs");
+    const { readTables, clearTableCache } = await import("../mcp/vaultWrite.mjs");
+    // A report is built from the vault as it is now, not from a table read a moment ago (the Work Log was just written by the evidence run).
+    clearTableCache();
     const { tables } = await readTables(TABLES);
     return reportFor({ ...p, domain: projectDomain(p) ?? undefined }, { month, today: new Date(now()).toISOString().slice(0, 10), preparedBy, tables, withResults: true });
   }
@@ -67,7 +76,7 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
       const built = await make(p, month, { preparedBy: prepared ?? undefined });
       const edit = cur?.headlineEdit ?? null;
       const report = withEdit(built, edit);
-      return store.saveDraft({ client: clientId, month, report, html: renderReportHtml(report), preparedBy: prepared, headlineEdit: edit, now: now() });
+      return store.saveDraft({ client: clientId, month, report, html: guardedHtml(report, prepared), preparedBy: prepared, headlineEdit: edit, now: now() });
     })().finally(() => building.delete(key));
     building.set(key, run);
     return run;
@@ -90,7 +99,7 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     // The built headline is whatever the first build gave; keep it in `builtHeadline` so "back to the built one" works after an edit.
     const base = cur.report.builtHeadline ? { ...cur.report, headline: cur.report.builtHeadline } : cur.report;
     const report = edit ? { ...base, builtHeadline: base.headline, headline: edit } : (({ builtHeadline: _b, ...r }) => r)(base);
-    return store.editHeadline({ client: clientId, month, headlineEdit: edit, report, html: renderReportHtml(report) });
+    return store.editHeadline({ client: clientId, month, headlineEdit: edit, report, html: guardedHtml(report, cur.preparedBy) });
   }
 
   /** What a month looks like across the clients: each active client with its report's state (or none). */
@@ -108,7 +117,16 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
   }
 
   /** On or after the 4th: every active client without a report for the previous month gets a draft. Existing reports are never touched. */
-  async function autoBuild({ force = false } = {}) {
+  let autoRun = null;
+  function autoBuild(o = {}) {
+    // One pass at a time: the timer, "build all" and a slow earlier pass must not build the same clients twice.
+    if (autoRun) return autoRun;
+    autoRun = autoBuildOnce(o).finally(() => {
+      autoRun = null;
+    });
+    return autoRun;
+  }
+  async function autoBuildOnce({ force = false } = {}) {
     const t = now();
     const day = new Date(t).getUTCDate();
     const month = prevMonth(ym(t));

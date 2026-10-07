@@ -23,7 +23,13 @@ const DEFAULT_BASE = "https://api.dataforseo.com";
 const SANDBOX_BASE = "https://sandbox.dataforseo.com";
 
 export const isSandbox = (env = process.env) => /^(1|true|yes|on)$/i.test(String(env.DATAFORSEO_SANDBOX ?? "").trim());
-export const dfsBase = (env = process.env) => String(env.DATAFORSEO_BASE_URL || (isSandbox(env) ? SANDBOX_BASE : DEFAULT_BASE)).replace(/\/+$/, "");
+// A fake DataForSEO on this machine, for tests and UI checks. Only a local address is accepted (as in the companion), so a stray
+// DATAFORSEO_BASE_URL can never send the account's login to another host.
+const LOCAL_BASE = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/;
+export const dfsBase = (env = process.env) => {
+  const local = String(env.DATAFORSEO_BASE_URL ?? "").trim().replace(/\/+$/, "");
+  return LOCAL_BASE.test(local) ? local : isSandbox(env) ? SANDBOX_BASE : DEFAULT_BASE;
+};
 
 const LLM = (vendor) => ({ post: `/v3/ai_optimization/${vendor}/llm_responses/task_post`, get: (id) => `/v3/ai_optimization/${vendor}/llm_responses/task_get/${id}`, models: `/v3/ai_optimization/${vendor}/llm_responses/models`, family: "llm_responses" });
 
@@ -221,7 +227,9 @@ export async function classifySentiment({ sentence, business }, { env = process.
     .join(" ")
     .trim()
     .toLowerCase();
-  const word = SENTIMENTS.find((w) => new RegExp(`\\b${w}\\b`).test(reply)) ?? null;
+  // Exactly one of the three words: "neutral to positive" is not "positive" (it is unclear, and stored as such).
+  const found = SENTIMENTS.filter((w) => new RegExp(`\\b${w}\\b`).test(reply));
+  const word = found.length === 1 ? found[0] : null;
   const spent = Number(r.money_spent);
   return { sentiment: word, costUsd: Number.isFinite(spent) ? spent : typeof t.cost === "number" ? t.cost : null };
 }

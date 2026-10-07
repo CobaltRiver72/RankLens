@@ -28,6 +28,8 @@ export interface RunRow {
   named?: { name: string; who: string | null }[];
   /** The sentiment of the sentence that names the client (positive | neutral | negative | unclear), when the client's sentiment switch is on. */
   sentiment?: string | null;
+  /** Some runs of this run's cycle are still queued or waiting for their answer, so the cycle is only half read. */
+  cyclePending?: boolean;
 }
 
 export interface Rate {
@@ -63,11 +65,16 @@ export function cellStats(rows: readonly RunRow[]): CellStats {
   };
 }
 
-/** The runs of the newest cycle that has any (weekly or monthly cycle runs, not the daily or manual extras). */
+/**
+ * The runs of the newest cycle that is fully read (weekly or monthly cycle runs, not the daily or manual extras). A cycle that still has runs
+ * queued or waiting is half read: its numbers (and the alerts built on them) would jump as the answers come in, so the newest settled cycle is
+ * shown instead. Only when no cycle has settled yet (the very first one) is the half-read cycle used.
+ */
 export function latestCycle(rows: readonly RunRow[]): { cycleAt: number | null; rows: RunRow[] } {
   const cyc = rows.filter((r) => r.kind === "cycle");
   if (!cyc.length) return { cycleAt: null, rows: [] };
-  const at = Math.max(...cyc.map((r) => r.cycleAt));
+  const ats = [...new Set(cyc.map((r) => r.cycleAt))].sort((a, b) => b - a);
+  const at = ats.find((t) => !cyc.some((r) => r.cycleAt === t && r.cyclePending)) ?? ats[0];
   return { cycleAt: at, rows: cyc.filter((r) => r.cycleAt === at) };
 }
 

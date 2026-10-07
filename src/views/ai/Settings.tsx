@@ -7,7 +7,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Loader2, Plus, Star, Trash2 } from "lucide-react";
 import { db, type Project } from "@/lib/db";
 import { aiPilotPreview, aiPilotRun, aiRunNow, aiRunPreview, aiSettings, aiSuggest, aiTick, type AiPilot, type AiSettings } from "@/lib/ai/client";
-import { aiCost, samplesOf, trackingForTier } from "@/lib/ai/cost";
+import { aiCost, monthlySpend, samplesOf, spendsMoreThanSaved, trackingForTier } from "@/lib/ai/cost";
 import { promptId, promptProblem } from "@/lib/ai/prompts";
 import { NOT_OFFERED, NOT_OFFERED_TEXT, PLATFORMS, TIER_LABEL, TIER_TEXT, type PlatformId, type Tier } from "@/lib/ai/platforms";
 import { DEFAULT_TRACKING, MAX_PROMPTS, MAX_PROMPT_CHARS, MAX_STARRED, PROMPT_KIND_LABEL, type AiAliases, type AiPrompt, type AiTracking, type PromptKind } from "@/lib/ai/types";
@@ -51,7 +51,7 @@ export function AiSettingsTab({ project }: { project: Project }) {
   const cost = aiCost(tracking, prompts, measured);
   const savedCost = aiCost(saved.tracking, saved.prompts, measured);
   const dirty = JSON.stringify({ tracking, prompts, aliases }) !== savedKey.replace(/^$/, "");
-  const spendsMore = tracking.on && (!saved.tracking.on || cost.monthlyUsd > savedCost.monthlyUsd + 0.004);
+  const spendsMore = spendsMoreThanSaved(tracking, saved.tracking, cost, savedCost);
   const competitors = React.useMemo(() => [...new Set([...(project.competitorDomains ?? []), ...(keywords ?? []).flatMap((k) => (k.competitors ?? []).map((c) => c.domain))])], [project.competitorDomains, keywords]);
 
   const set = (patch: Partial<AiTracking>) => (setTracking((t) => ({ ...t, ...patch })), setConfirming(false));
@@ -346,14 +346,14 @@ export function AiSettingsTab({ project }: { project: Project }) {
       <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">
         <div className="flex flex-wrap items-center gap-2">
           <Button onClick={() => void save()} disabled={!dirty}>
-            {confirming ? `Yes, spend about ${money(cost.monthlyUsd)} a month` : "Save settings"}
+            {confirming ? `Yes, spend about ${money(monthlySpend(tracking, cost))} a month` : "Save settings"}
           </Button>
           {confirming && (
             <Button variant="ghost" onClick={() => setConfirming(false)}>
               Cancel
             </Button>
           )}
-          {dirty && !confirming && <span className="text-xs text-muted-foreground">Unsaved changes{spendsMore ? `: this would spend about ${money(cost.monthlyUsd)} a month` : ""}.</span>}
+          {dirty && !confirming && <span className="text-xs text-muted-foreground">Unsaved changes{spendsMore ? `: this would spend about ${money(monthlySpend(tracking, cost))} a month` : ""}.</span>}
         </div>
         {problems.length > 0 && <p className="text-xs text-rose-600">{String(problems[0])}</p>}
         {error && <p className="text-xs text-rose-600">{error}</p>}

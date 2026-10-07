@@ -83,9 +83,20 @@ const lp = (id: string, o: Record<string, unknown> = {}) => ({ id, projectId: "c
   assert.equal(by("g1")?.doneOn, "2026-10-01");
   assert.equal(by("g1")?.proof?.after, "Paint protection");
   assert.equal(by("g1")?.clientLine, "Added Paint protection to your Google Business Profile categories.");
-  assert.equal(by("g2")?.proof?.before, "12");
-  assert.equal(by("g2")?.proof?.after, "31");
-  assert.equal(by("g2")?.clientLine, "Added 19 photos to your Google Business Profile.");
+  // A photo count also rises when customers upload, and Google edits opening hours: neither proves the owner did the work. The change is noted
+  // on the item (once), the item stays open, and nothing is claimed to a client.
+  assert.equal(by("g2")?.status, "planned", "a photo count going up is not proof of done");
+  assert.equal(by("g2")?.doneBy, undefined);
+  assert.equal(by("g2")?.clientLine, undefined, "no client line is claimed");
+  assert.match(by("g2")?.notes ?? "", /^RankLens saw on 2026-10-02: s e2 It can't tell who made that change/);
+  const again = reconcileEvidence(base({ work: apply([cat, photos, svc, post], r.puts), gbp: { replies: [], events: [ev("e2", "gbp_photos", "2026-10-02", { from: 12, to: 31 })] } }));
+  assert.equal(again.puts.find((p) => p.id === "g2"), undefined, "the note is added once");
+  const hoursItem = item("g5", "gmb-hours", { createdAt: Date.parse("2026-09-20T00:00:00Z"), notes: "owner's own note" });
+  const hrs = reconcileEvidence(base({ work: [hoursItem], gbp: { replies: [], events: [ev("e5", "gbp_hours", "2026-10-03", {})] } })).puts[0];
+  assert.equal(hrs.status, "planned", "an hours change is not proof either");
+  assert.match(hrs.notes ?? "", /^owner's own note\nRankLens saw on 2026-10-03: s e5/, "the owner's note is kept");
+  const ticked = reconcileEvidence(base({ work: [{ ...photos, status: "done", doneBy: "owner", doneOn: "2026-10-04" }], gbp: { replies: [], events: [ev("e2", "gbp_photos", "2026-10-02", { from: 12, to: 31 })] } }));
+  assert.equal(ticked.puts.length, 0, "an item the owner ticked is left alone");
   assert.equal(by("g3"), undefined, "services aren't in the change log: no evidence, stays open");
   assert.equal(by("g4"), undefined, "an event from before the item was made is not its proof");
   // a competitor's change (you: false) is nobody's evidence
@@ -101,7 +112,7 @@ const lp = (id: string, o: Record<string, unknown> = {}) => ({ id, projectId: "c
   assert.equal(b.puts.length, 1, "only October changed");
   assert.equal(b.puts[0].clientLine, "Replied to 3 customer reviews on Google in October.");
   assert.equal(reconcileEvidence(base({ work: apply(apply([], a.puts), b.puts), gbp: { events: [], replies: [rep("2026-10-01"), rep("2026-10-03"), rep("2026-10-06"), rep("2026-08-02")] } })).puts.length, 0, "idempotent");
-  ok("GBP: a logged change is done on the day the change log saw it (before → after kept); a competitor's change, an older event or an untracked kind is nothing; replies are one item a month, updated as they grow");
+  ok("GBP: a category change or post is done on the day the change log saw it (before → after kept); a competitor's change, an older event or an untracked kind is nothing; replies are one item a month, updated as they grow");
 }
 
 // --- a redirect RankLens tested --------------------------------------------------------------------------------------

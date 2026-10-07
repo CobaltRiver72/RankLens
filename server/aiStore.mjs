@@ -69,6 +69,16 @@ CREATE TABLE IF NOT EXISTS ai_mention (
   cost_usd REAL
 );
 CREATE INDEX IF NOT EXISTS ai_mention_client ON ai_mention (client, pulled_at);
+-- Paid calls that were SENT and did not work, so the scheduler can wait and then stop instead of re-sending every tick (the monthly discovery).
+CREATE TABLE IF NOT EXISTS ai_attempt (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  client TEXT NOT NULL,
+  kind TEXT NOT NULL,                -- mentions
+  at INTEGER NOT NULL,
+  ok INTEGER NOT NULL,
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS ai_attempt_client ON ai_attempt (client, kind, at);
 `;
 
 const j = (v) => JSON.stringify(v ?? null);
@@ -89,7 +99,7 @@ export async function openAiStore(file) {
     db.exec("PRAGMA busy_timeout = 5000");
     db.exec(SCHEMA);
     // Added after the first deploy (a database made before it has no such column).
-    for (const col of ["search_results TEXT", "sentiment TEXT"]) {
+    for (const col of ["search_results TEXT", "sentiment TEXT", "sentiment_tries INTEGER", "sentiment_try_at INTEGER"]) {
       try {
         db.exec(`ALTER TABLE ai_answer ADD COLUMN ${col}`);
       } catch {
@@ -160,6 +170,11 @@ function create(db, file) {
       return tx(() => runs.reduce((n, r) => n + Number(ins.run(r.id, r.client, r.promptId, r.promptText, r.promptKind ?? null, r.platform, r.sample, r.kind, r.cycleAt, now).changes), 0));
     },
 
+    /** Price-check runs still queued or waiting for their answer (any client: the prices are global). */
+    pilotPending() {
+      return prep("SELECT COUNT(*) AS n FROM ai_run WHERE kind = 'pilot' AND status IN ('queued', 'posted')").get().n;
+    },
+
     queued(limit = 500) {
       return prep("SELECT * FROM ai_run WHERE status = 'queued' ORDER BY created_at, id LIMIT ?").all(limit).map(runOut);
     },
@@ -207,7 +222,9 @@ function create(db, file) {
     /** Finished runs of a client, as the metrics read them (oldest first). */
     rows(client, { from = 0, to = Date.now() + 1, platform = null, promptId = null } = {}) {
       return prep(
-        `SELECT r.*, a.mentioned, a.rank, a.cited, a.cited_urls, a.competitors, a.sources, a.fan_out, a.named, a.sentiment FROM ai_run r JOIN ai_answer a ON a.run_id = r.id
+        `SELECT r.*, a.mentioned, a.rank, a.cited, a.cited_urls, a.competitors, a.sources, a.fan_out, a.named, a.sentiment,
+           (SELECT COUNT(*) FROM ai_run q WHERE q.client = r.client AND q.kind = 'cycle' AND q.cycle_at = r.cycle_at AND q.status IN ('queued', 'posted')) AS pending
+         FROM ai_run r JOIN ai_answer a ON a.run_id = r.id
          WHERE r.client = ? AND r.status = 'done' AND r.done_at BETWEEN ? AND ? AND (? IS NULL OR r.platform = ?) AND (? IS NULL OR r.prompt_id = ?) ORDER BY r.done_at, r.id`,
       )
         .all(String(client), from, to, platform, platform, promptId, promptId)
@@ -228,6 +245,8 @@ function create(db, file) {
           fanOut: p(r.fan_out, []),
           named: p(r.named, []),
           sentiment: r.sentiment ?? null,
+          // Runs of this cycle are still queued or waiting for their answer: the cycle is half read.
+          cyclePending: r.kind === "cycle" && r.pending > 0,
         }));
     },
 
@@ -251,16 +270,41 @@ function create(db, file) {
     },
 
     /** Answers that name the client, have the sentence that does, and have not been read for sentiment yet (newest first). */
-    needSentiment(limit = 40, since = 0) {
+    needSentiment(limit = 40, since = 0, retryBefore = Number.MAX_SAFE_INTEGER) {
+      // An answer whose reading failed is not asked for again until `retryBefore` (a day after the failure), and never after two failures.
       return prep(
         `SELECT r.id AS run_id, r.client, a.snippet FROM ai_answer a JOIN ai_run r ON r.id = a.run_id
-         WHERE r.status = 'done' AND a.mentioned = 1 AND a.sentiment IS NULL AND a.snippet IS NOT NULL AND a.snippet <> '' AND r.done_at >= ? ORDER BY r.done_at DESC LIMIT ?`,
+         WHERE r.status = 'done' AND a.mentioned = 1 AND a.sentiment IS NULL AND a.snippet IS NOT NULL AND a.snippet <> '' AND r.done_at >= ?
+           AND COALESCE(a.sentiment_tries, 0) < 2 AND (a.sentiment_try_at IS NULL OR a.sentiment_try_at <= ?) ORDER BY r.done_at DESC LIMIT ?`,
       )
-        .all(since, limit)
+        .all(since, retryBefore, limit)
         .map((r) => ({ runId: r.run_id, client: r.client, snippet: r.snippet }));
     },
     setSentiment(runId, value) {
       prep("UPDATE ai_answer SET sentiment = ? WHERE run_id = ?").run(value, runId);
+    },
+    /** A reading that failed: counted and timed; the second failure stores "unclear" so it is never sent again. */
+    sentimentFailed(runId, at, max = 2) {
+      prep("UPDATE ai_answer SET sentiment_tries = COALESCE(sentiment_tries, 0) + 1, sentiment_try_at = ? WHERE run_id = ?").run(at, runId);
+      const n = prep("SELECT sentiment_tries AS n FROM ai_answer WHERE run_id = ?").get(runId)?.n ?? 0;
+      if (n >= max) prep("UPDATE ai_answer SET sentiment = 'unclear' WHERE run_id = ? AND sentiment IS NULL").run(runId);
+      return n;
+    },
+
+    /** A paid call that was sent, and whether it worked. */
+    addAttempt({ client, kind, at, ok, error = null }) {
+      prep("INSERT INTO ai_attempt (client, kind, at, ok, error) VALUES (?, ?, ?, ?, ?)").run(String(client), kind, at, ok ? 1 : 0, error ? String(error).slice(0, 300) : null);
+    },
+    /** How the last attempts of a kind went: when the newest was, and how many failed in a row since the last success. */
+    attemptState(client, kind) {
+      let fails = 0;
+      let lastAt = null;
+      for (const r of prep("SELECT at, ok FROM ai_attempt WHERE client = ? AND kind = ? ORDER BY at DESC, id DESC LIMIT 20").all(String(client), kind)) {
+        if (lastAt == null) lastAt = r.at;
+        if (r.ok) break;
+        fails++;
+      }
+      return { lastAt, failsInRow: fails };
     },
 
     /** One LLM Mentions pull: its rows, kept as they were read. */

@@ -19,13 +19,14 @@ import { confirmedHome } from "../src/lib/serp/point.ts";
 import { analyzeAnswer, clientIdentity, competitorIdentity } from "../src/lib/ai/identity.ts";
 import { moneySpent, parseAiResult } from "../src/lib/ai/parse.ts";
 import { PLATFORMS, platformOf } from "../src/lib/ai/platforms.ts";
-import { aiCost } from "../src/lib/ai/cost.ts";
+import { aiCost, platformsFor, samplesOf } from "../src/lib/ai/cost.ts";
 import { planRuns } from "../src/lib/ai/schedule.ts";
 import { DEFAULT_TRACKING } from "../src/lib/ai/types.ts";
 import { MENTIONS_PLAN, MENTIONS_REQUEST_USD, MENTIONS_ROW_USD, SENTIMENT_USD } from "../src/lib/ai/cost.ts";
 import { classifySentiment, postTasks, readTask, searchMentions, topMentionedDomains } from "./aiProviders.mjs";
 
 const MINUTE = 60_000;
+const HOUR = 3_600_000;
 const DAY = 86_400_000;
 const BATCH = 100;
 /** A posted task not ready after this long failed (DataForSEO's standard queue answers within 45 minutes, up to 72 hours for LLM Responses). */
@@ -48,6 +49,8 @@ const runId = () => `air_${Date.now().toString(36)}_${crypto.randomBytes(5).toSt
  */
 export function createAiScheduler({ vault, store, spend, competitorNames = () => new Map(), env = process.env, fetchImpl = globalThis.fetch, now = Date.now, log = console }) {
   let running = null;
+  let sentimentPausedUntil = 0;
+  let pilotBusy = false;
   let timer = null;
   const state = { lastTickAt: null, lastTick: null, lastError: null };
 
@@ -136,6 +139,23 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
       const specs = pl.specs.filter((s) => !platforms || platforms.includes(s.platform));
       const byId = new Map(prompts.map((x) => [x.id, x]));
       const runs = specs.map((s) => ({ id: runId(), client: p.id, promptId: s.promptId, promptText: byId.get(s.promptId).text, promptKind: byId.get(s.promptId).kind, platform: s.platform, sample: s.sample, kind: s.kind, cycleAt: s.cycleAt }));
+      // A subset asked for now was priced in full (the dry run shows every prompt × platform × sample of it). The cycle's empty slots are filled
+      // above; a slot that is already filled this cycle gets a fresh extra run (kind "manual", never part of a cycle's numbers), so the person who
+      // confirmed the cost gets the runs, not zero. A slot whose run is still on its way is not bought twice.
+      if ((promptIds || platforms) && !force) {
+        const have = new Set(specs.filter((s) => s.kind === "cycle").map((s) => `${s.promptId}|${s.platform}|${s.sample}`));
+        const onItsWay = new Set(existing.filter((e) => e.kind === "cycle" && e.cycleAt === pl.cycleAt && (e.status === "queued" || e.status === "posted")).map((e) => `${e.promptId}|${e.platform}|${e.sample}`));
+        for (const pr of prompts.filter((x) => x.active)) {
+          for (const plat of platformsFor(pr, tracking, p.aiPrompts ?? prompts)) {
+            if (platforms && !platforms.includes(plat.id)) continue;
+            for (let n = 1; n <= samplesOf(tracking, plat); n++) {
+              const k = `${pr.id}|${plat.id}|${n}`;
+              if (have.has(k) || onItsWay.has(k)) continue;
+              runs.push({ id: runId(), client: p.id, promptId: pr.id, promptText: pr.text, promptKind: pr.kind, platform: plat.id, sample: n, kind: "manual", cycleAt: at });
+            }
+          }
+        }
+      }
       // A subset asked for now keeps the kind the plan gave it ("cycle" fills that cycle's slot): stored as "manual" it left the slot empty,
       // and the next tick bought the same runs again.
       run.queued += store.addRuns(runs, at);
@@ -226,6 +246,7 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
     const at = now();
     let usd = 0;
     let n = 0;
+    let failed = null;
     const done = (r) => (usd += r.costUsd ?? 0);
     try {
       for (const platform of MENTIONS_PLAN.platforms) {
@@ -242,10 +263,14 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
       }
     } catch (e) {
       if (e?.code === "no-key") return { stopped: "no DataForSEO key on this server" };
-      run.error = String(e?.message || e);
+      failed = String(e?.message || e);
+      run.error = failed;
     }
+    // A request was sent: remember how it went. A pull that failed is not re-sent on the next tick: the automatic pass waits a day, and stops
+    // after two in a row (until a pull works; "run now" is the person's call and always goes ahead).
+    store.addAttempt({ client: project.id, kind: "mentions", at, ok: !failed, error: failed });
     run.costUsd = +(run.costUsd + (usd || plan.maxUsd)).toFixed(6);
-    return { pulled: n, costUsd: +usd.toFixed(4) };
+    return { pulled: n, costUsd: +usd.toFixed(4), ...(failed ? { failed } : {}) };
   }
 
   /** The monthly discovery for every client whose switch is on and whose last pull is over 30 days old (or never). */
@@ -254,6 +279,9 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
       if (!p.aiTracking?.mentions) continue;
       const last = store.lastMentionPull(p.id);
       if (last != null && now() - last < 30 * DAY) continue;
+      const att = store.attemptState(p.id, "mentions");
+      if (att.failsInRow >= 2) continue; // stopped: two pulls in a row failed; it is only tried again when someone runs it
+      if (att.failsInRow === 1 && att.lastAt != null && now() - att.lastAt < DAY) continue; // a day after a failure
       const r = await pullMentions(p, snap.tables, run);
       if (r.stopped) {
         run.stopped = r.stopped;
@@ -268,7 +296,8 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
   async function sentimentPass(snap, run) {
     const on = new Map((snap.tables.project || []).filter((x) => x && !x.trashedAt && !x.deletedAt && x.aiTracking?.on && x.aiTracking?.sentiment).map((p) => [p.id, p]));
     if (!on.size) return;
-    const todo = store.needSentiment(120, now() - 45 * DAY).filter((r) => on.has(r.client)).slice(0, 40);
+    if (sentimentPausedUntil > now()) return; // a reading just failed: leave the classifier alone for an hour
+    const todo = store.needSentiment(120, now() - 45 * DAY, now() - DAY).filter((r) => on.has(r.client)).slice(0, 40);
     if (!todo.length) return;
     const verdict = await spend.reserve({ dataforseoUsd: +(todo.length * SENTIMENT_USD * 2).toFixed(6), aiUsd: +(todo.length * SENTIMENT_USD * 2).toFixed(6) });
     if (!verdict.ok) {
@@ -288,6 +317,9 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
         } catch (e) {
           if (e?.code === "no-key") return;
           run.error = String(e?.message || e);
+          // Counted against this answer (two failures and it is stored as "unclear"; one failure and it waits a day), and the whole pass rests for an hour.
+          store.sentimentFailed(r.runId, now());
+          sentimentPausedUntil = now() + HOUR;
           return;
         }
       }
@@ -365,6 +397,10 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
       if (!platforms.length) return { ...info, dryRun: !confirm, done: true };
       if (!prompts.length) return { ...info, dryRun: !confirm, blocked: "Save at least one prompt for this client first: the pilot asks the client's own prompts." };
       if (!confirm) return { ...info, dryRun: true };
+      // One price check at a time: its answers are still on their way (or this very call is still running), and confirming again would buy ~$0.19 twice.
+      if (pilotBusy || store.pilotPending()) return { ...info, dryRun: false, blocked: "A price check is already running: wait for its answers (a few minutes), then look at the prices again." };
+      pilotBusy = true;
+      try {
       const at = now();
       const runs = [];
       for (const platform of platforms) {
@@ -376,6 +412,9 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
       store.addRuns(runs, at);
       const run = await tick({ noPlan: true });
       return { ...info, dryRun: false, run };
+      } finally {
+        pilotBusy = false;
+      }
     },
     /** What the monthly discovery would do and the most it could cost (spends nothing). */
     async mentionsPreview(clientId) {
