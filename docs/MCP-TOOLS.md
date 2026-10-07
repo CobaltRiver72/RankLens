@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 144 tools: 125 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 145 tools: 126 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -979,27 +979,34 @@ Read-only: proposes next month's Work Plan for a client, each item with the reas
 
 ### `client_report`
 
-One client's monthly report, built from the same numbers RankLens holds: Search Console for the month against the month before and the same month last year (clicks, impressions, click-through rate, average position), the pages that gained, the keywords that reached page 1, what to watch; the work finished in the month with the operator's own notes and, for the first ten, an early 'did it work?' read labelled indicative; the links (planned, live, verified, lost, spend, cost per verified link) and press release (placements and independent sources) for the month; open issues; where the shop shows on the map (the newest map grid scans against the ones before), its Google Business Profile against the businesses it is compared with, whether AI assistants name it (a sample, said to be one) and pictures of Google's results already taken (each section only if the server holds that data); and next month's plan. Returns the report as data and as one self-contained printable HTML page (`html`). A month that isn't settled yet, a missing previous month and a client without Search Console are said plainly in `notes`; nothing is invented. `preparedBy` is printed only if you pass it (the user's agency name: never added on its own). Read-only.
+Read-only. The monthly report RankLens built for a client and month (it builds every client's by itself on the 4th as a draft): its status (draft = waiting for the owner's review, approved = locked), the headline, the report as data (Search Console traffic, Rankings at the start of the month against the end, work completed in plain lines, did it work at 28 / 56 / 90 days, links and press, AI visibility, changes in Google's results, next month, notes on the numbers) and, with includeHtml, the printable page. Nothing is composed here: if none has been built for that month it says so (build a draft with build_client_report). Drafts are the owner's to review: do not describe a draft as final, and never send a report anywhere. Approving is the owner's click, never yours.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `month` | string |  | The report month (default: last month). |
-| `preparedBy` | string |  | Printed as 'prepared by …' (e.g. the agency's name). Omitted unless given. |
-| `withResults` | boolean |  | Add an early 'did it work?' read to the month's finished work (default true; reads Search Console). |
 | `includeHtml` | boolean |  | Include the printable HTML page (default true). |
 
 ### `client_reports`
 
-Builds the monthly report for every client (or the ones named) from the same numbers, in one go: returns one line per client (headline, whether it has Search Console, finished work, links, what's missing), and with `outDir` writes each client's report as a self-contained HTML file (`<client>-<yyyy-mm>.html`; if display names collide, the client id is added) to that LOCAL folder (absolute path; created if needed; existing files with the same name are replaced). Clients without Search Console still get a report (work, links, press, issues, plan) with a note saying why there are no traffic numbers. Read-only on RankLens; the only thing written is the HTML files in `outDir`, and only if you pass it.
+Read-only (apart from writing files, if you ask). One line per active client for the month: whether its report is not built yet, a draft waiting for review, or approved, with the headline of the ones built. With `outDir`, the stored pages are written as self-contained HTML files (`<client>-<yyyy-mm>[-draft].html`) to that LOCAL folder (absolute path; created if needed; existing files with the same name are replaced). Nothing is composed or sent.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `month` | string |  | The report month (default: last month). |
 | `projects` | string[] |  | Only these clients (default: every client). |
-| `preparedBy` | string |  | Printed as 'prepared by …'. Omitted unless given. |
 | `outDir` | string |  | An absolute local folder to write the HTML files into. |
-| `withResults` | boolean |  | Add early 'did it work?' reads (default false for a batch: it reads Search Console once per finished item). |
+
+### `build_client_report`
+
+Builds (or rebuilds) a client's monthly report as a DRAFT, from today's numbers (it also brings the Work Log up to date with what RankLens can prove first). The server does this by itself on the 4th of each month; use this only when asked for one now. The owner's own headline edits stay on a rebuild. Refused for a report the owner has approved (approved reports are locked). Costs nothing. It does NOT approve or send anything: approving is the owner's click in the Reports screen. dryRun says what it would do.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `month` | string |  | The report month (default: last month). |
+| `preparedBy` | string |  | Printed as 'prepared by …' (the user's agency name: never added on its own). |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `suggest_competitors`
 

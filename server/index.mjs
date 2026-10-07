@@ -185,6 +185,9 @@ let lmApi = null;
 let aiApi = null;
 // Work marked done by evidence (evidence.mjs): its timer and the "check now" route.
 let evidence = null;
+// Stored client reports (reportStore.mjs, reportService.mjs): drafts, approval, private links.
+let reportStore = null;
+let reportsApi = null;
 
 // The daily off-server copy to RankLens's own Cloudflare R2 bucket
 // (offsiteBackup.mjs). Off until the RANKLENS_R2_* variables are set; capped
@@ -417,6 +420,32 @@ async function handleRequest(req, res) {
       return void (await v1Api.handle(req, res, url, { onAuthFail: () => overLimit(`${ip}:v1fail`, 30, 60 * 1000) }));
     }
 
+    // /r/<token>: an APPROVED client report by its private link, for the person the owner shared it with (no sign-in; the token is the key).
+    // Only an approved report with that exact token is served; anything else is the same plain 404. Never indexed, never cached.
+    if (pathname.startsWith("/r/") && req.method === "GET") {
+      const retryS = overLimit(`${ip}:rshare`, 60, 60 * 1000);
+      if (retryS) return rateLimited(res, retryS);
+      let token = pathname.slice(3);
+      try {
+        token = decodeURIComponent(token).trim();
+      } catch {
+        token = "";
+      }
+      const hit = reportStore?.byToken(token);
+      if (!hit) {
+        res.statusCode = 404;
+        res.setHeader("Content-Type", "text/plain; charset=utf-8");
+        res.setHeader("X-Robots-Tag", "noindex, nofollow");
+        return void res.end("Not found");
+      }
+      res.statusCode = 200;
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
+      res.setHeader("Referrer-Policy", "no-referrer");
+      return void res.end(hit.html);
+    }
+
     // --- everything below requires a session -----------------------------
 
     const authed = isAuthed(req, SESSION_SECRET, SESSION_EPOCH);
@@ -552,6 +581,16 @@ async function handleRequest(req, res) {
         if (retryS) return rateLimited(res, retryS);
       }
       if (await aiApi.handle(req, res, url)) return;
+    }
+
+    // Client reports: the monthly drafts, the Ready-for-review list, Approve, private links.
+    if (pathname.startsWith("/api/reports")) {
+      if (!reportsApi) return json(res, 503, { ok: false, code: "reports-starting" });
+      if (req.method === "POST") {
+        const retryS = overLimit(`${ip}:reports`, 30, 60 * 1000);
+        if (retryS) return rateLimited(res, retryS);
+      }
+      if (await reportsApi.handle(req, res, url)) return;
     }
 
     // Work done, proved by evidence: run the check for one client now (free; it only writes what the evidence says).
@@ -732,7 +771,7 @@ async function optionalStart(name, fn) {
   }
 }
 /** What came up, for /healthz. */
-const marketUp = { linkmapRead: false, linkmapQueue: false, ai: false, evidence: false };
+const marketUp = { linkmapRead: false, linkmapQueue: false, ai: false, evidence: false, reports: false };
 
 /**
  * The AI visibility tracker (aiStore.mjs, aiScheduler.mjs, aiApi.mjs): its own SQLite file, a scheduler that posts and reads runs for
@@ -792,12 +831,25 @@ async function startMarket() {
     // /api/market must still run.
     marketUp.linkmapRead = await optionalStart("LinkMap read API", () => mountV1Read(opened.store));
     marketUp.linkmapQueue = await optionalStart("LinkMap job queue", () => mountLinkmapQueue(opened.store));
+    // Client reports: built on the 4th of each month as drafts, approved by the owner, never sent. RANKLENS_REPORTS=0 turns the timer off.
+    // (After evidence below, which it asks to run before each report.)
     // Work marked done by evidence (a Work Log item is done when RankLens saw it happen). Free; RANKLENS_EVIDENCE=0 turns the timer off.
     marketUp.evidence = await optionalStart("evidence", async () => {
       const { createEvidence } = await import("./evidence.mjs");
       const M1 = await import("./placementMonitor.mjs");
       evidence = createEvidence({ vault: M1.createInProcessVault(vault.handle, "evidence"), store: opened.store });
       if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_EVIDENCE ?? "").trim())) evidence.start();
+    });
+    marketUp.reports = await optionalStart("client reports", async () => {
+      const { openReportStore } = await import("./reportStore.mjs");
+      const { createReportService } = await import("./reportService.mjs");
+      const M2 = await import("./placementMonitor.mjs");
+      const opened2 = await openReportStore(path.join(STATE_DIR, "reports", "reports.sqlite"));
+      if (!opened2.ok) throw new Error(opened2.reason);
+      reportStore = opened2.store;
+      const svc = createReportService({ store: opened2.store, vault: M2.createInProcessVault(vault.handle, "reports"), evidence, sendJson: json });
+      reportsApi = svc;
+      if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_REPORTS ?? "").trim())) svc.start();
     });
     void startAi(opened.store);
     let scheduler = null;

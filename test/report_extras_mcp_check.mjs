@@ -136,7 +136,8 @@ async function main() {
 
   // The client report carries the local sections the server holds (the picture can't be fetched here: no file store, so it is left out).
   const month = new Date(now - DAY).toISOString().slice(0, 7);
-  const rep = await call("client_report", { month, withResults: false });
+  await call("build_client_report", { month });
+  const rep = await call("client_report", { month });
   assert.ok(rep.report.local, "the local sections are in the report");
   assert.equal(rep.report.local.grid.rows[0].keyword, "auto detailing naples");
   assert.ok(rep.report.local.grid.rows[0].shareTop3 > rep.report.local.grid.rows[0].shareTop3Before, "more of the area than the scan before");

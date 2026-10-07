@@ -36,6 +36,8 @@ const OTHER = { key: "other", label: "Other" };
 export const groupOf = (kind: string): { key: string; label: string } => WORK_GROUPS.find((g) => g.kinds.includes(kind)) ?? OTHER;
 
 export interface WorkLine {
+  /** The work item's id, so the owner can edit the line it came from. */
+  id: string;
   line: string;
   doneOn: string;
   /** "Title: old → new" kept with the item: from the proof, or the owner's own note. */
@@ -65,7 +67,7 @@ export function buildWorkGroups(done: readonly GroupWork[]): WorkGroup[] {
         .sort((a, b) => (a.doneOn as string).localeCompare(b.doneOn as string))
         .map((w): WorkLine => {
           const ba = w.proof?.before || w.proof?.after ? `${w.proof?.before ? `${w.proof.before} → ` : ""}${w.proof?.after ?? ""}` : "";
-          return { line: safeLine(w.clientLine || defaultLine(w), defaultLine(w)), doneOn: w.doneOn as string, ...(ba ? { beforeAfter: ba } : {}), proven: w.doneBy === "evidence" };
+          return { id: w.id, line: safeLine(w.clientLine || defaultLine(w), defaultLine(w)), doneOn: w.doneOn as string, ...(ba ? { beforeAfter: ba } : {}), proven: w.doneBy === "evidence" };
         }),
     }))
     .filter((g) => g.items.length);

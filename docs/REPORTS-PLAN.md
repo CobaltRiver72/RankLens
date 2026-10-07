@@ -90,7 +90,7 @@ The line is checked by the hard-rule guard (no agency name in copy, no disavow).
 |---|---|---|
 | R1 | **BUILT 2026-10-07.** Auto-done from evidence for what RankLens already sees (redirect verify, placement monitor, PR, GBP change log, review replies) + plain client lines | RankLens session |
 | R2 | **BUILT 2026-10-07.** New report sections (Rankings, GBP, grouped work with before → after, Did it work?, AI if on, market changes) | RankLens session |
-| R3 | Monthly auto-build, stored drafts, Ready-for-review list, Approve and lock, share link | RankLens session |
+| R3 | **BUILT 2026-10-07.** Monthly auto-build, stored drafts, Ready-for-review list, Approve and lock, share link | RankLens session |
 | R4 | Observations endpoint (contract) + LinkMap posts observations after each crawl | both (contract first) |
 | R5 | The Shop Positioner style | RankLens session |
 
@@ -116,3 +116,12 @@ The line is checked by the hard-rule guard (no agency name in copy, no disavow).
   window first (`pickForResults`) in the app and the MCP.
 - **AI visibility** (AI-3, only when answers were read that month) and **Changes in Google's results** (notable page-type and AI-box changes from the change log; only when there are some).
 - Old `work.byArea` stays in the data for the MCP; the page shows the groups.
+
+## R3 as built (2026-10-07)
+- **Where reports live:** the server's own SQLite file `STATE_DIR/reports/reports.sqlite` (`server/reportStore.mjs`), not R2 plus a vault record as first planned: the server builds them, and a small file needs no signed links. One row per client and month: `status` draft | approved, the HTML, the data, the headline edit, `builtAt`, `approvedAt`, the private-link token.
+- **When:** `server/reportService.mjs` checks every 3 hours; from the 4th (UTC) it builds the previous month for every client that has no report yet. A client that fails is logged and skipped; the rest still build. `RANKLENS_REPORTS=0` turns it off. `/healthz` `up.reports`.
+- **Drafts:** a build runs the evidence check first, keeps the owner's headline edit and "Prepared by". Rebuild is allowed on a draft only.
+- **Approve** (`confirm: true`, the screen asks): locks the report for good; rebuild and edit are refused (409). A person approves; MCP never can.
+- **Private link:** `/r/<192-bit token>`, no sign-in, `no-store`, `noindex`, rate-limited; "New link" replaces it, "Turn the link off" revokes it. Only an approved report has one. RankLens never emails or sends anything.
+- **Reports screen:** month, "Prepared by", client list with Draft / Approved / None chips, Rebuild draft, Print / PDF, Approve, private link, and an editor for the headline (1–5 lines) and the work lines (saved on the work item as its `clientLine`, then the draft is rebuilt). Lines are checked against the hard rule (agency name, disavow) as you type.
+- **MCP:** `client_report` reads the stored report; `client_reports` lists them (and writes stored files); `build_client_report` builds a DRAFT (dry run available, refused when approved). It never returns the private link.

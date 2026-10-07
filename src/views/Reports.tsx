@@ -1,40 +1,26 @@
 // ---------------------------------------------------------------------------
-// Reports — the monthly client report (roadmap §3.6; lib/report/monthly.ts): one
-// per client, from the same numbers. Pick the month, open a client's report, and
-// print it (or save it as a PDF from the print dialog). It is read on request:
-// opening a report reads that client's Search Console history, nothing is
-// written, and nothing is invented (a client without Search Console says so).
+// Reports: one monthly report per client, built BY THE SERVER on the 4th of each month as a DRAFT (docs/REPORTS-PLAN.md §3).
+// The owner opens a draft, edits the headline or any line, and approves it: that locks it and gives a print / PDF and a private link.
+// A draft can be rebuilt at any time; an approved report stays exactly as it was. NOTHING here sends a report to a client: a person
+// prints it or copies its link.
 // ---------------------------------------------------------------------------
 
-import { aiReport } from "@/lib/ai/client";
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { FileText, Loader2, Printer } from "lucide-react";
-import { db, type Project } from "@/lib/db";
-import { clientSearchData } from "@/lib/gsc/clientSearchData";
+import { Check, Copy, FileText, Loader2, Lock, Printer } from "lucide-react";
+import { db } from "@/lib/db";
 import { isoDay } from "@/lib/placement/results";
-import { gatherReport, type GscReaders } from "@/lib/report/gather";
-import { readLocalInput } from "@/lib/report/local";
-import { gridScans } from "@/lib/grid/client";
-import { gbpCompare } from "@/lib/gbp/client";
-import { listShots } from "@/lib/shots/client";
-import { usableRange } from "@/lib/gsc/coverage";
-import { liveStatus } from "@/lib/gsc/live";
-import { measurable } from "@/lib/work/results";
-import { readWorkResult } from "@/views/work/DidItWork";
-import { pickForResults } from "@/lib/report/workGroups";
-import { buildReport, isReportableWork, monthLabel, monthRange, prevMonth, renderReportHtml, type ClientReport, type ReportInput } from "@/lib/report/monthly";
+import { lineProblem } from "@/lib/report/evidence";
+import { monthLabel, prevMonth } from "@/lib/report/monthly";
+import { reportApprove, reportBuild, reportHeadline, reportList, reportOne, reportShare, type ReportListRow, type StoredReport } from "@/lib/reports/client";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { FillView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 const PREPARED_KEY = "ranklens.report.preparedBy";
-
-function readersFor(project: Project): GscReaders {
-  const sc = clientSearchData(project);
-  return { summary: (start, end) => sc.summary(start, end), pages: (start, end) => sc.pages(start, end), queries: (start, end) => sc.queries(start, end) };
-}
+const when = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 
 function lastMonths(n: number): string[] {
   const out: string[] = [];
@@ -45,6 +31,13 @@ function lastMonths(n: number): string[] {
   }
   return out;
 }
+
+const CHIP: Record<ReportListRow["status"], string> = {
+  none: "bg-muted text-muted-foreground",
+  draft: "bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-100",
+  approved: "bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-100",
+};
+const CHIP_TEXT: Record<ReportListRow["status"], string> = { none: "Not built yet", draft: "Draft: needs your review", approved: "Approved" };
 
 export function Reports() {
   const projects = useLiveQuery(() => db.project.toArray(), []);
@@ -57,11 +50,10 @@ export function Reports() {
       return "";
     }
   });
-  const [open, setOpen] = React.useState<{ project: Project; report: ClientReport; html: string } | null>(null);
-  const [busy, setBusy] = React.useState<string | null>(null);
+  const [rows, setRows] = React.useState<ReportListRow[] | null>(null);
+  const [auto, setAuto] = React.useState<{ last: { built: number; failed: number } | null; lastError: string | null } | null>(null);
+  const [client, setClient] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
-  const frame = React.useRef<HTMLIFrameElement>(null);
-  // Only the latest request may show: a slow earlier one must not overwrite a later click or a changed month.
   const request = React.useRef(0);
 
   const setPrepared = (v: string) => {
@@ -72,85 +64,40 @@ export function Reports() {
       /* a convenience only */
     }
   };
-
-  async function openReport(project: Project) {
+  const refresh = React.useCallback(async () => {
     const mine = ++request.current;
-    setBusy(project.id);
-    setError(null);
     try {
-      const [workItem, linkPlanItem, prRelease, syndication, issue] = await Promise.all([
-        db.workItem.where("projectId").equals(project.id).toArray(),
-        db.linkPlanItem.where("projectId").equals(project.id).toArray(),
-        db.prRelease.where("projectId").equals(project.id).toArray(),
-        db.syndication.where("projectId").equals(project.id).toArray(),
-        db.issue.where("projectId").equals(project.id).toArray(),
-      ]);
-      const today = isoDay(Date.now());
-      const client = { id: project.id, name: project.name, ...(project.domain ? { domain: project.domain } : {}) };
-      const tables = { workItem, linkPlanItem, prRelease, syndication, issue };
-      // Numbers only inside the stored, synced, settled history (lib/gsc/coverage.ts), as in the MCP's report.
-      const range = usableRange((await liveStatus(true)).byProject.get(project.id), today);
-      // An early "did it work?" read for the month's first finished items, as the MCP's report gives.
-      // What the AIs said in the month, from the server's AI tracker; nothing when it has no answers (or isn't on this server): then no section.
-      const ai = await aiReport(project.id, month).then((r) => r.part, () => null);
-      // Rankings (start of the month against the end) and notable changes in Google's results, from the market store.
-      const reportData = await fetch(`/api/market/report-data?client=${encodeURIComponent(project.id)}&month=${encodeURIComponent(month)}`).then((r) => (r.ok ? r.json() : null), () => null);
-      const rankings = (reportData?.rankings ?? null) as ReportInput["rankings"];
-      const marketChanges = (reportData?.market ?? []) as NonNullable<ReportInput["market"]>;
-      let workNotes: ReportInput["workNotes"];
-      if (range.ok) {
-        const monthEnd = monthRange(month).end;
-        const picked = pickForResults(workItem, monthEnd, month, 10, (w) => measurable(w).ok && isReportableWork(w));
-        if (picked.length) {
-          const [annotations, updateRows] = await Promise.all([db.annotation.where("projectId").equals(project.id).toArray(), db.googleUpdate.toArray()]);
-          workNotes = {};
-          for (const w of picked) {
-            try {
-              const r = await readWorkResult(w, { range, today, annotations, workItems: workItem, updateRows });
-              workNotes[w.id] = { verdict: r.verdict, note: r.note };
-            } catch {
-              /* an early read is optional; the report stands without it */
-            }
-          }
-        }
+      const r = await reportList(month);
+      if (mine === request.current) {
+        setRows(r.reports);
+        setAuto(r.auto);
+        setError(null);
       }
-      // Where the shop shows on the map, its Business Profile, what AI assistants say, pictures of Google's results: whichever the server holds.
-      const local = await readLocalInput({
-        grid: () => gridScans(project.id),
-        gbp: () => gbpCompare(project.id),
-        shots: async () => ({ shots: await listShots(project.id) }),
-      });
-      let input;
-      try {
-        input = await gatherReport({ client, month, today, preparedBy: preparedBy.trim() || undefined, readers: readersFor(project), tables, workNotes, range, ai, local, rankings, market: marketChanges });
-      } catch (e) {
-        // The store is down: the rest of the report is still real.
-        const gscNote = e instanceof Error && e.message === "not-connected" ? "This client isn't connected to Search Console (connect it on Imports), so the report has no traffic numbers." : `Search Console couldn't be read (${e instanceof Error ? e.message : String(e)}), so the report has no traffic numbers.`;
-        input = await gatherReport({ client, month, today, preparedBy: preparedBy.trim() || undefined, readers: null, gscNote, tables, workNotes, ai, local, rankings, market: marketChanges });
-      }
-      const report = buildReport(input);
-      if (mine === request.current) setOpen({ project, report, html: renderReportHtml(report) });
     } catch (e) {
       if (mine === request.current) setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      if (mine === request.current) setBusy(null);
     }
-  }
+  }, [month]);
+  React.useEffect(() => {
+    setRows(null);
+    setClient(null);
+    void refresh();
+  }, [refresh]);
+  const open = rows?.find((r) => r.client === client) ?? null;
 
-  const sorted = [...(projects ?? [])].filter((p) => !p.trashedAt).sort((a, b) => a.name.localeCompare(b.name));
-
+  const drafts = rows?.filter((r) => r.status === "draft").length ?? 0;
+  const missing = rows?.filter((r) => r.status === "none").length ?? 0;
   return (
     <FillView>
       <PageHeader
         title="Reports"
-        subtitle="One monthly report per client, from the same numbers. Open one, then print it or save it as a PDF."
+        subtitle="Reports build themselves as drafts on the 4th of each month. You review one, edit what you like, and approve it. Nothing is ever sent to a client for you."
         actions={
           <div className="flex flex-wrap items-end gap-2">
             <div className="flex flex-col gap-1">
               <label htmlFor="rp-month" className="text-xs font-medium text-muted-foreground">
                 Month
               </label>
-              <select id="rp-month" value={month} onChange={(e) => (request.current++, setBusy(null), setMonth(e.target.value), setOpen(null))} className="h-9 rounded-md border bg-background px-2 text-sm">
+              <select id="rp-month" value={month} onChange={(e) => setMonth(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm">
                 {months.map((m) => (
                   <option key={m} value={m}>
                     {monthLabel(m)}
@@ -168,45 +115,269 @@ export function Reports() {
         }
       />
       {error && <div className="text-sm text-rose-600">{error}</div>}
-      {!projects ? null : sorted.length === 0 ? (
+      {!projects || !rows ? (
+        error ? null : <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading" />
+      ) : rows.length === 0 ? (
         <EmptyState icon={FileText} title="No clients yet" description="Add a client project first." />
       ) : (
-        <div className="grid min-h-0 flex-1 gap-4 xl:grid-cols-[16rem_1fr]">
-          <ul className="max-h-[45vh] min-h-[14rem] shrink-0 space-y-1 overflow-auto rounded-lg border bg-card p-2 xl:max-h-none xl:min-h-0" aria-label="Clients">
-            {sorted.map((p) => (
-              <li key={p.id}>
-                <button
-                  type="button"
-                  onClick={() => void openReport(p)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-sm hover:bg-muted ${open?.project.id === p.id ? "bg-muted font-medium" : ""}`}
-                  aria-label={`Open the ${monthLabel(month)} report for ${p.name}`}
-                >
-                  <span className="min-w-0 truncate">{p.name}</span>
-                  {busy === p.id ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> : <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
-                </button>
-              </li>
-            ))}
-          </ul>
+        <div className="grid shrink-0 gap-4 xl:min-h-0 xl:flex-1 xl:shrink xl:grid-cols-[18rem_1fr]">
+          <div className="flex flex-col gap-2 xl:min-h-0">
+            <p className="text-xs text-muted-foreground">
+              {monthLabel(month)}: {drafts} ready for review{missing ? `, ${missing} not built yet` : ""}.{auto?.last ? ` The last automatic pass built ${auto.last.built}${auto.last.failed ? ` and could not build ${auto.last.failed}` : ""}.` : ""}
+            </p>
+            <ul className="max-h-[45vh] shrink-0 space-y-1 overflow-auto rounded-lg border bg-card p-2 xl:max-h-none xl:min-h-0" aria-label="Clients">
+              {rows.map((r) => (
+                <li key={r.client}>
+                  <button
+                    type="button"
+                    onClick={() => setClient(r.client)}
+                    className={cn("flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-sm hover:bg-muted", client === r.client && "bg-muted font-medium")}
+                    aria-label={`Open the ${monthLabel(month)} report for ${r.name}`}
+                  >
+                    <span className="min-w-0 truncate">{r.name}</span>
+                    <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold", CHIP[r.status])}>{r.status === "approved" ? "Approved" : r.status === "draft" ? "Draft" : "None"}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
           <div className="flex min-h-[24rem] min-w-0 flex-col gap-2">
-            {open ? (
-              <>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-medium">{open.report.client.name}</div>
-                    <div className="text-xs text-muted-foreground">{monthLabel(month)} · {open.report.headline[0]}</div>
-                  </div>
-                  <Button size="sm" variant="outline" onClick={() => frame.current?.contentWindow?.print()}>
-                    <Printer className="mr-1 h-4 w-4" /> Print / save as PDF
-                  </Button>
-                </div>
-                <iframe ref={frame} title={`${open.report.client.name} — ${monthLabel(month)}`} srcDoc={open.html} sandbox="allow-same-origin allow-modals" className="min-h-[30rem] w-full flex-1 rounded-lg border bg-white" />
-              </>
-            ) : (
-              <EmptyState icon={FileText} title="Pick a client" description={`Open a client to read their ${monthLabel(month)} report.`} />
-            )}
+            {open ? <ReportPanel key={`${open.client}|${month}`} row={open} month={month} preparedBy={preparedBy} onChanged={refresh} /> : <EmptyState icon={FileText} title="Pick a client" description={`Open a client to read their ${monthLabel(month)} report.`} />}
           </div>
         </div>
       )}
     </FillView>
+  );
+}
+
+function ReportPanel({ row, month, preparedBy, onChanged }: { row: ReportListRow; month: string; preparedBy: string; onChanged: () => Promise<void> }) {
+  const [rep, setRep] = React.useState<StoredReport | null | undefined>(undefined);
+  const [busy, setBusy] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [asking, setAsking] = React.useState(false);
+  const [copied, setCopied] = React.useState(false);
+  const frame = React.useRef<HTMLIFrameElement>(null);
+  React.useEffect(() => {
+    let live = true;
+    reportOne(row.client, month).then(
+      (r) => live && setRep(r.report),
+      (e) => live && setError(e instanceof Error ? e.message : String(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [row.client, month]);
+
+  async function act(name: string, fn: () => Promise<{ report: StoredReport }>) {
+    setBusy(name);
+    setError(null);
+    try {
+      setRep((await fn()).report);
+      setAsking(false);
+      await onChanged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+  if (rep === undefined) return error ? <p className="text-sm text-rose-600">{error}</p> : <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading" />;
+  if (rep === null)
+    return (
+      <div className="space-y-3 rounded-lg border bg-card p-4">
+        <p className="text-sm">
+          No {monthLabel(month)} report for <strong>{row.name}</strong> has been built yet. It is built by itself on the 4th of the month; you can build the draft now.
+        </p>
+        <Button size="sm" disabled={!!busy} onClick={() => void act("build", () => reportBuild(row.client, month, preparedBy))}>
+          {busy === "build" && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Build the draft
+        </Button>
+        {error && <p className="text-xs text-rose-600">{error}</p>}
+      </div>
+    );
+  const approved = rep.status === "approved";
+  const link = rep.share ? `${window.location.origin}${rep.share.path}` : null;
+  return (
+    <>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="truncate text-sm font-medium">
+            {row.name} · {monthLabel(month)}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-semibold", CHIP[rep.status])}>{CHIP_TEXT[rep.status]}</span>
+            {approved ? (
+              <span className="inline-flex items-center gap-1">
+                <Lock className="h-3 w-3" /> approved {rep.approvedAt ? when(rep.approvedAt) : ""}: it stays exactly as it was
+              </span>
+            ) : (
+              <span>
+                built {when(rep.builtAt)}
+                {rep.builds > 1 ? ` (${rep.builds} times)` : ""}
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {!approved && (
+            <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void act("build", () => reportBuild(row.client, month, preparedBy))} title="Read today's numbers again. Your headline edits stay.">
+              {busy === "build" && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Rebuild draft
+            </Button>
+          )}
+          <Button size="sm" variant="outline" onClick={() => frame.current?.contentWindow?.print()}>
+            <Printer className="mr-1 h-4 w-4" /> Print / save as PDF
+          </Button>
+          {!approved && (
+            <Button size="sm" disabled={!!busy} onClick={() => setAsking((a) => !a)}>
+              <Check className="mr-1 h-4 w-4" /> Approve
+            </Button>
+          )}
+        </div>
+      </div>
+      {asking && !approved && (
+        <div className="space-y-1.5 rounded-lg border bg-background p-3 text-sm">
+          <p className="font-medium">Approve this report?</p>
+          <p className="text-xs text-muted-foreground">It is locked for good: no rebuild, no edit. It gets a private link you can copy. RankLens never sends it to anyone: sending stays your action.</p>
+          <div className="flex gap-2">
+            <Button size="sm" disabled={!!busy} onClick={() => void act("approve", () => reportApprove(row.client, month))}>
+              {busy === "approve" && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Yes, approve and lock it
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+      {error && <p className="text-xs text-rose-600 [overflow-wrap:anywhere]">{error}</p>}
+      {approved && (
+        <div className="space-y-1.5 rounded-lg border bg-card p-3 text-xs">
+          <p className="font-medium text-sm">Private link</p>
+          {link ? (
+            <>
+              <p className="text-muted-foreground">Anyone with this address can read this report, without signing in. Send it yourself, to the person it is for.</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <input readOnly value={link} aria-label="Private link" className="h-8 w-full min-w-0 rounded-md border bg-background px-2 font-mono text-[11px] sm:w-auto sm:flex-1" onFocus={(e) => e.currentTarget.select()} />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(link).then(() => setCopied(true));
+                    setTimeout(() => setCopied(false), 2000);
+                  }}
+                >
+                  <Copy className="mr-1 h-3.5 w-3.5" /> {copied ? "Copied" : "Copy"}
+                </Button>
+                <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void act("share-new", () => reportShare(row.client, month, "new"))} title="The old link stops working">
+                  New link
+                </Button>
+                <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void act("share-off", () => reportShare(row.client, month, "revoke"))}>
+                  Turn the link off
+                </Button>
+              </div>
+            </>
+          ) : (
+            <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void act("share-new", () => reportShare(row.client, month, "new"))}>
+              Make a private link
+            </Button>
+          )}
+        </div>
+      )}
+      {!approved && rep.report && <Editor rep={rep} onSaved={(r) => (setRep(r), void onChanged())} onRebuild={() => void act("build", () => reportBuild(row.client, month, preparedBy))} />}
+      <iframe ref={frame} title={`${row.name} — ${monthLabel(month)}`} srcDoc={rep.html} sandbox="allow-same-origin allow-modals" className="min-h-[30rem] w-full flex-1 rounded-lg border bg-white" />
+    </>
+  );
+}
+
+/** The headline and the work lines of a draft: edit either; every text passes the hard rules before it is saved. */
+function Editor({ rep, onSaved, onRebuild }: { rep: StoredReport; onSaved: (r: StoredReport) => void; onRebuild: () => void }) {
+  const report = rep.report!;
+  const [lines, setLines] = React.useState<string[]>(report.headline);
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState<string | null>(null);
+  const [workEdits, setWorkEdits] = React.useState<Record<string, string>>({});
+  React.useEffect(() => setLines(report.headline), [report.headline]);
+  const problems = lines.map((l) => (l.trim() ? lineProblem(l) : null));
+  const dirty = JSON.stringify(lines) !== JSON.stringify(report.headline);
+  async function save(next: string[]) {
+    setBusy(true);
+    setErr(null);
+    try {
+      onSaved((await reportHeadline(rep.client, rep.month, next)).report);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const workLines = report.workGroups.flatMap((g) => g.items.map((i) => ({ ...i, group: g.label })));
+  async function saveWork(id: string) {
+    const text = (workEdits[id] ?? "").trim();
+    const bad = lineProblem(text);
+    if (bad) return setErr(bad);
+    await db.workItem.update(id, { clientLine: text, updatedAt: Date.now() });
+    setWorkEdits((w) => {
+      const { [id]: _gone, ...rest } = w;
+      return rest;
+    });
+    onRebuild();
+  }
+  return (
+    <details className="rounded-lg border bg-card p-3 text-sm" open={false}>
+      <summary className="cursor-pointer text-sm font-medium">Edit the headline and the lines the client reads</summary>
+      <div className="mt-3 space-y-3">
+        <div className="space-y-1.5">
+          <p className="text-xs font-medium text-muted-foreground">Headline (up to 5 lines)</p>
+          {lines.map((l, i) => (
+            <div key={i} className="space-y-0.5">
+              <div className="flex gap-1.5">
+                <input value={l} onChange={(e) => setLines((ls) => ls.map((x, j) => (j === i ? e.target.value : x)))} aria-label={`Headline line ${i + 1}`} className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm" />
+                <Button size="sm" variant="ghost" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))} aria-label={`Remove headline line ${i + 1}`}>
+                  Remove
+                </Button>
+              </div>
+              {problems[i] && <p className="text-[11px] text-rose-600">{problems[i]}</p>}
+            </div>
+          ))}
+          <div className="flex flex-wrap gap-1.5">
+            {lines.length < 5 && (
+              <Button size="sm" variant="outline" onClick={() => setLines((ls) => [...ls, ""])}>
+                Add a line
+              </Button>
+            )}
+            <Button size="sm" disabled={busy || !dirty || problems.some(Boolean) || lines.every((l) => !l.trim())} onClick={() => void save(lines.map((l) => l.trim()).filter(Boolean))}>
+              Save headline
+            </Button>
+            {rep.headlineEdited && (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => void save([])}>
+                Back to the built headline
+              </Button>
+            )}
+          </div>
+        </div>
+        {workLines.length > 0 && (
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium text-muted-foreground">Work lines. A change here is saved on the work item itself, then the draft is rebuilt.</p>
+            {workLines.map((w) => {
+              const text = workEdits[w.id] ?? w.line;
+              const bad = workEdits[w.id] !== undefined ? lineProblem(text) : null;
+              return (
+                <div key={w.id} className="space-y-0.5">
+                  <div className="flex gap-1.5">
+                    <input value={text} onChange={(e) => setWorkEdits((x) => ({ ...x, [w.id]: e.target.value }))} aria-label={`Line for ${w.group}, ${w.doneOn}`} className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm" />
+                    {workEdits[w.id] !== undefined && workEdits[w.id] !== w.line && (
+                      <Button size="sm" disabled={!!bad} onClick={() => void saveWork(w.id)}>
+                        Save
+                      </Button>
+                    )}
+                  </div>
+                  {bad && <p className="text-[11px] text-rose-600">{bad}</p>}
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {err && <p className="text-xs text-rose-600 [overflow-wrap:anywhere]">{err}</p>}
+        <p className="text-[11px] text-muted-foreground">The agency's name and the word "disavow" are refused in any line.</p>
+      </div>
+    </details>
   );
 }

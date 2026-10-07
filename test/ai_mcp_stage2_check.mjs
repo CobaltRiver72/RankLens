@@ -30,7 +30,7 @@ try {
     return expectError ? text : JSON.parse(text);
   };
   const tools = (await client.listTools()).tools.map((t) => t.name);
-  for (const n of ["ai_sources", "run_ai_check", "run_ai_pilot", "set_ai_tracking", "ai_discovery", "run_ai_discovery", "client_report"]) assert.ok(tools.includes(n), n);
+  for (const n of ["ai_sources", "run_ai_check", "run_ai_pilot", "set_ai_tracking", "ai_discovery", "run_ai_discovery", "client_report", "build_client_report"]) assert.ok(tools.includes(n), n);
   const spent = async () => (await srv.app("GET", "/api/spend")).body.dataforseoUsd;
   const savedTracking = async () => (await call("ai_prompts", { project: P.id })).tracking;
 
@@ -97,11 +97,13 @@ try {
 
   // The report: the monthly client report carries an AI visibility section once answers were read this month.
   const month = new Date().toISOString().slice(0, 7);
-  const rep = await call("client_report", { project: P.id, month, withResults: false });
+  await call("build_client_report", { project: P.id, month });
+  const rep = await call("client_report", { project: P.id, month });
   assert.ok(rep.report.ai && rep.report.ai.runs > 0, "the report has the AI part");
   assert.match(rep.html, /<h2>AI visibility<\/h2>/);
   assert.match(rep.html, /Named in/);
-  const none = await call("client_report", { project: P.id, month: "2020-01", withResults: false });
+  await call("build_client_report", { project: P.id, month: "2020-01" });
+  const none = await call("client_report", { project: P.id, month: "2020-01" });
   assert.equal(none.report.ai, null, "a month with no answers has no section");
   assert.doesNotMatch(none.html, /AI visibility/);
   ok("client_report: an AI visibility section for a month with answers, none for a month without");

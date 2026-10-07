@@ -1,10 +1,11 @@
-// The monthly client report (roadmap §3.6; src/lib/report/monthly.ts).
-//   client_report    one client's report for a month: the data, and a self-contained printable HTML page.
-//   client_reports   every client's (or the chosen ones') at once, from the same numbers; optionally written to a
-//                    local folder as one HTML file each.
-// Read-only on RankLens. Nothing is invented: a client with no Search Console says so, a month that isn't settled
-// says so, and an "early read" on finished work is labelled indicative. `preparedBy` is whatever the user says (the
-// agency's name is never added on its own).
+// The monthly client report (roadmap §3.6; src/lib/report/monthly.ts, docs/REPORTS-PLAN.md).
+// The SERVER builds every client's report by itself on the 4th of each month, as a DRAFT the owner reviews and approves
+// (server/reportService.mjs). These tools read what is stored; they no longer compose anything, and they never approve:
+// approving (which locks a report) is the owner's click in the Reports screen. Nothing is ever sent to a client.
+//   client_report        the stored report for a client and month: its status (draft or approved), headline, data and page.
+//   client_reports       every client's stored report state for a month; optionally written to a local folder as HTML files.
+//   build_client_report  build (or rebuild) a client's DRAFT now. Refused for an approved report.
+// `reportFor` below is what the server's builder runs.
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -17,34 +18,17 @@ import { pickForResults } from "../../src/lib/report/workGroups.ts";
 import { readLocalInput } from "../../src/lib/report/local.ts";
 import { fileLink } from "../filesSource.mjs";
 import { market } from "./competitors.mjs";
-import { buildReport, isReportableWork, nextMonthOf, prevMonth, renderReportHtml } from "../../src/lib/report/monthly.ts";
+import { buildReport, isReportableWork, prevMonth } from "../../src/lib/report/monthly.ts";
 import { usableRange } from "../../src/lib/gsc/coverage.ts";
 import { gsc, gscClientForProject, makeEnricher, excluderFor, excludedQueriesFor } from "../gscSource.mjs";
-import { readTables } from "../vaultWrite.mjs";
-import { PROJECT, guarded, json, projectRef, resolveProject } from "../toolkit.mjs";
+import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, resolveProjects } from "../toolkit.mjs";
 import { computeWorkResults } from "./workResults.mjs";
 
 const MONTH = z.string().regex(/^\d{4}-\d{2}$/, "yyyy-mm").refine((s) => Number(s.slice(5, 7)) >= 1 && Number(s.slice(5, 7)) <= 12, "a real calendar month is required");
-const TABLES = ["project", "workItem", "linkPlanItem", "prRelease", "syndication", "issue", "annotation", "googleUpdate"];
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "client";
 const lastMonth = () => prevMonth(isoDay(Date.now()).slice(0, 7));
-// Two clients at a time: each report is a handful of Search Console reads on the shared server.
-const BATCH_CONCURRENCY = 2;
 /** Most finished items given an early "did it work?" read per report (each is a series read). */
 const RESULTS_CAP = 10;
-
-async function mapLimit(items, limit, fn) {
-  const results = new Array(items.length);
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (true) {
-      const index = next++;
-      if (index >= items.length) return;
-      results[index] = await fn(items[index], index);
-    }
-  }));
-  return results;
-}
 
 const MAX_INLINE_PICTURE = 2 * 1024 * 1024;
 
@@ -78,7 +62,7 @@ async function localFor(p) {
 }
 
 /** One client's report from the tables already read. */
-async function reportFor(p, { month, today, preparedBy, tables, withResults }) {
+export async function reportFor(p, { month, today, preparedBy, tables, withResults }) {
   const gscClient = await gscClientForProject(p.id);
   let readers = null;
   let gscNote;
@@ -130,81 +114,108 @@ async function reportFor(p, { month, today, preparedBy, tables, withResults }) {
   } catch {
     /* the tracker isn't there: no AI section */
   }
-  const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, readers, gscNote, tables, workNotes, range, ai, local });
+  const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, readers, gscNote, tables, workNotes, range, ai, local, rankings, market: marketChanges });
   return buildReport(input);
 }
+
+const out = async (res) => {
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body?.ok) throw new Error(body?.message || `Reports: HTTP ${res.status}${body?.code ? ` (${body.code})` : ""}`);
+  return body;
+};
+const api = async (method, pathAndQuery, body) => out(await authedFetch(`/api/reports${pathAndQuery}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined }));
+const q = encodeURIComponent;
+/** What a stored report says about itself (never its private link: that is the owner's to hand out). */
+const stateOf = (r) => ({ status: r.status, builtAt: new Date(r.builtAt).toISOString(), builds: r.builds, approvedAt: r.approvedAt ? new Date(r.approvedAt).toISOString() : null, preparedBy: r.preparedBy ?? null, headlineEdited: !!r.headlineEdited, hasPrivateLink: !!r.hasShare || !!r.share });
 
 export function registerClientReportTools(server) {
   server.registerTool(
     "client_report",
     {
-      title: "Monthly client report",
+      title: "A client's stored monthly report",
       description:
-        "One client's monthly report, built from the same numbers RankLens holds: Search Console for the month against the month before and the same month last year (clicks, impressions, click-through rate, average position), the pages that gained, the keywords that reached page 1, what to watch; the work finished in the month with the operator's own notes and, for the first ten, an early 'did it work?' read labelled indicative; the links (planned, live, verified, lost, spend, cost per verified link) and press release (placements and independent sources) for the month; open issues; where the shop shows on the map (the newest map grid scans against the ones before), its Google Business Profile against the businesses it is compared with, whether AI assistants name it (a sample, said to be one) and pictures of Google's results already taken (each section only if the server holds that data); and next month's plan. Returns the report as data and as one self-contained printable HTML page (`html`). A month that isn't settled yet, a missing previous month and a client without Search Console are said plainly in `notes`; nothing is invented. `preparedBy` is printed only if you pass it (the user's agency name: never added on its own). Read-only.",
+        "Read-only. The monthly report RankLens built for a client and month (it builds every client's by itself on the 4th as a draft): its status (draft = waiting for the owner's review, approved = locked), the headline, the report as data (Search Console traffic, Rankings at the start of the month against the end, work completed in plain lines, did it work at 28 / 56 / 90 days, links and press, AI visibility, changes in Google's results, next month, notes on the numbers) and, with includeHtml, the printable page. Nothing is composed here: if none has been built for that month it says so (build a draft with build_client_report). Drafts are the owner's to review: do not describe a draft as final, and never send a report anywhere. Approving is the owner's click, never yours.",
       inputSchema: {
         project: PROJECT,
         month: MONTH.optional().describe("The report month (default: last month)."),
-        preparedBy: z.string().max(120).optional().describe("Printed as 'prepared by …' (e.g. the agency's name). Omitted unless given."),
-        withResults: z.boolean().optional().describe("Add an early 'did it work?' read to the month's finished work (default true; reads Search Console)."),
         includeHtml: z.boolean().optional().describe("Include the printable HTML page (default true)."),
       },
     },
-    guarded(async ({ project, month, preparedBy, withResults = true, includeHtml = true }) => {
+    guarded(async ({ project, month, includeHtml = true }) => {
       const p = await resolveProject(project);
-      const { tables } = await readTables(TABLES);
       const m = month ?? lastMonth();
-      const report = await reportFor(p, { month: m, today: isoDay(Date.now()), preparedBy, tables, withResults });
-      return json({ project: projectRef(p), report, ...(includeHtml ? { html: renderReportHtml(report) } : {}), next: "Nothing was written. To keep it: save `html` to a file and open it in a browser (print to PDF), or ask for client_reports with outDir." });
+      const { report: r } = await api("GET", `/one?client=${q(p.id)}&month=${q(m)}`);
+      if (!r) return json({ project: projectRef(p), month: m, stored: false, note: "No report has been built for this client and month yet. RankLens builds them by itself on the 4th of each month; build a draft now with build_client_report." });
+      return json({ project: projectRef(p), month: m, stored: true, ...stateOf(r), headline: r.report?.headline ?? [], report: r.report, ...(includeHtml ? { html: r.html } : {}), note: r.status === "draft" ? "A DRAFT: the owner reviews, edits and approves it in the Reports screen. It has not been sent to anyone and never is automatically." : "Approved and locked. Sending it stays the owner's action." });
     }),
   );
 
   server.registerTool(
     "client_reports",
     {
-      title: "Monthly client reports, all at once",
+      title: "Every client's stored report for a month",
       description:
-        "Builds the monthly report for every client (or the ones named) from the same numbers, in one go: returns one line per client (headline, whether it has Search Console, finished work, links, what's missing), and with `outDir` writes each client's report as a self-contained HTML file (`<client>-<yyyy-mm>.html`; if display names collide, the client id is added) to that LOCAL folder (absolute path; created if needed; existing files with the same name are replaced). Clients without Search Console still get a report (work, links, press, issues, plan) with a note saying why there are no traffic numbers. Read-only on RankLens; the only thing written is the HTML files in `outDir`, and only if you pass it.",
+        "Read-only (apart from writing files, if you ask). One line per active client for the month: whether its report is not built yet, a draft waiting for review, or approved, with the headline of the ones built. With `outDir`, the stored pages are written as self-contained HTML files (`<client>-<yyyy-mm>[-draft].html`) to that LOCAL folder (absolute path; created if needed; existing files with the same name are replaced). Nothing is composed or sent.",
       inputSchema: {
         month: MONTH.optional().describe("The report month (default: last month)."),
         projects: z.array(PROJECT).optional().describe("Only these clients (default: every client)."),
-        preparedBy: z.string().max(120).optional().describe("Printed as 'prepared by …'. Omitted unless given."),
         outDir: z.string().max(1000).optional().describe("An absolute local folder to write the HTML files into."),
-        withResults: z.boolean().optional().describe("Add early 'did it work?' reads (default false for a batch: it reads Search Console once per finished item)."),
       },
     },
-    guarded(async ({ month, projects, preparedBy, outDir, withResults = false }) => {
+    guarded(async ({ month, projects, outDir }) => {
       if (outDir && !path.isAbsolute(outDir)) throw new Error("outDir must be an absolute path.");
-      // Report files go in the user's own folders or a temp folder, never over the system or the app's files.
-      if (outDir) {
-        const real = path.resolve(outDir);
-        const inside = (base) => real === base || real.startsWith(base + path.sep);
-        if (!inside(os.homedir()) && !inside(os.tmpdir()) && !inside("/tmp") && !inside("/private/tmp")) throw new Error("outDir must be inside your home folder or a temp folder.");
-        if (inside(path.resolve(import.meta.dirname, "../.."))) throw new Error("outDir must not be inside the RankLens app folder.");
-      }
-      const { tables } = await readTables(TABLES);
       const m = month ?? lastMonth();
-      const today = isoDay(Date.now());
-      const list = projects?.length ? await Promise.all(projects.map((q) => resolveProject(q))) : (tables.project || []).filter((x) => !x.trashedAt).map((x) => ({ id: x.id, name: x.name, domain: x.domain }));
+      if (outDir) {
+        const resolved = path.resolve(outDir);
+        const forbidden = [os.homedir() === resolved ? "your home folder itself" : null, resolved === path.parse(resolved).root ? "the disk root" : null].filter(Boolean);
+        if (forbidden.length) throw new Error(`outDir can't be ${forbidden[0]}: pick a folder for the reports.`);
+      }
+      const want = projects?.length ? new Set((await resolveProjects(projects)).map((p) => p.id)) : null;
+      const list = (await api("GET", `?month=${q(m)}`)).reports.filter((r) => !want || want.has(r.client));
       if (outDir) await fs.mkdir(outDir, { recursive: true });
       const nameCounts = new Map();
-      for (const p of list) nameCounts.set(slug(p.name), (nameCounts.get(slug(p.name)) ?? 0) + 1);
-      const rows = await mapLimit(list, BATCH_CONCURRENCY, async (p) => {
-        try {
-          const report = await reportFor(p, { month: m, today, preparedBy, tables, withResults });
-          let file;
-          if (outDir) {
-            // Several clients may share a business name; keep every report in
-            // the batch instead of silently replacing the previous file.
-            const sameName = (nameCounts.get(slug(p.name)) ?? 0) > 1;
-            file = path.join(outDir, `${slug(p.name)}${sameName ? `-${slug(p.id)}` : ""}-${m}.html`);
-            await fs.writeFile(file, renderReportHtml(report), "utf8");
-          }
-          return { project: { id: p.id, name: p.name }, headline: report.headline, searchConsole: !!report.search, clicks: report.search?.totals.clicks ?? null, clicksVsLastMonth: report.search?.vsPrevious?.clicks ?? null, workFinished: report.work.total, links: report.links ? { live: report.links.live, verified: report.links.verified } : null, press: report.pr?.summary ?? null, openIssues: report.issues.open, notes: report.notes, ...(file ? { file } : {}) };
-        } catch (e) {
-          return { project: { id: p.id, name: p.name }, error: String(e?.message || e) };
+      for (const r of list) nameCounts.set(slug(r.name), (nameCounts.get(slug(r.name)) ?? 0) + 1);
+      const rows = [];
+      for (const r of list) {
+        if (r.status === "none") {
+          rows.push({ project: { id: r.client, name: r.name }, status: "none" });
+          continue;
         }
-      });
-      return json({ month: m, clients: rows.length, written: outDir ? rows.filter((r) => r.file).length : 0, outDir: outDir ?? null, reports: rows, next: nextMonthOf(m) ? "Open any file in a browser and print to PDF; or call client_report for one client to read the full data." : undefined });
+        const full = (await api("GET", `/one?client=${q(r.client)}&month=${q(m)}`)).report;
+        let file;
+        if (outDir && full) {
+          const sameName = (nameCounts.get(slug(r.name)) ?? 0) > 1;
+          file = path.join(outDir, `${slug(r.name)}${sameName ? `-${slug(r.client)}` : ""}-${m}${full.status === "draft" ? "-draft" : ""}.html`);
+          await fs.writeFile(file, full.html, "utf8");
+        }
+        rows.push({ project: { id: r.client, name: r.name }, ...(full ? stateOf(full) : { status: r.status }), headline: full?.report?.headline ?? [], ...(file ? { file } : {}) });
+      }
+      const count = (s) => rows.filter((r) => r.status === s).length;
+      return json({ month: m, clients: rows.length, notBuilt: count("none"), drafts: count("draft"), approved: count("approved"), written: outDir ? rows.filter((r) => r.file).length : 0, outDir: outDir ?? null, reports: rows, next: "Drafts are for the owner to review and approve in the Reports screen. Nothing was sent." });
+    }),
+  );
+
+  server.registerTool(
+    "build_client_report",
+    {
+      title: "Build a client's draft report now",
+      description:
+        "Builds (or rebuilds) a client's monthly report as a DRAFT, from today's numbers (it also brings the Work Log up to date with what RankLens can prove first). The server does this by itself on the 4th of each month; use this only when asked for one now. The owner's own headline edits stay on a rebuild. Refused for a report the owner has approved (approved reports are locked). Costs nothing. It does NOT approve or send anything: approving is the owner's click in the Reports screen. dryRun says what it would do.",
+      inputSchema: {
+        project: PROJECT,
+        month: MONTH.optional().describe("The report month (default: last month)."),
+        preparedBy: z.string().max(120).optional().describe("Printed as 'prepared by …' (the user's agency name: never added on its own)."),
+        dryRun: DRY_RUN,
+      },
+    },
+    guarded(async ({ project, month, preparedBy, dryRun }) => {
+      const p = await resolveProject(project);
+      const m = month ?? lastMonth();
+      const { report: cur } = await api("GET", `/one?client=${q(p.id)}&month=${q(m)}`);
+      if (cur?.status === "approved") throw new Error("That report is approved and locked: an approved report stays exactly as it was.");
+      if (dryRun) return json({ project: projectRef(p), month: m, dryRun: true, wouldDo: cur ? "rebuild the draft (the owner's headline edits stay)" : "build a new draft", note: "Nothing was built." });
+      const { report: r } = await api("POST", `/build?client=${q(p.id)}&month=${q(m)}`, { preparedBy });
+      return json({ project: projectRef(p), month: m, ...stateOf(r), headline: r.report?.headline ?? [], note: "A DRAFT. The owner reviews and approves it in the Reports screen; nothing was sent." });
     }),
   );
 }

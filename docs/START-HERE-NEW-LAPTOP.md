@@ -443,3 +443,4 @@ The monthly report now opens on a headline of the 3–5 biggest changes and has:
 page 1, what slipped), **Work completed** grouped the way a shop owner thinks of it (pages cleaned up, page improvements, internal links, links and articles, press, Google Business Profile, other) as the plain client lines with
 "seen by RankLens" on what was proved and before → after where kept, **Did it work?** at 28 / 56 / 90 days (indicative), and **Changes in Google's results** when something notable moved. Never an internal title or the
 agency's name. The Rankings and market parts come from `GET /api/market/report-data?client=&month=`. Next: R3 (built on the 4th, stored drafts, Approve), then R5 (the style).
+- 2026-10-07 (RankLens session): Reports R3 built: monthly auto-drafts on the 4th, stored in `STATE_DIR/reports`, Approve locks, private link `/r/<token>`, nothing is ever sent. `up.reports` in /healthz. Next: R5 (one print-friendly style). R4 waits on LinkMap.
