@@ -6,6 +6,7 @@
 // never varies by rel (see the SEO correctness rules in the contract).
 // ---------------------------------------------------------------------------
 
+import { web2Kind } from "@/lib/backlinks/web2Hosts";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ExternalLink } from "lucide-react";
 import type { LinkEntity, DomainEntity } from "@/lib/backlinks/types";
@@ -90,6 +91,11 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
           ) : (
             <span className="min-w-0 flex-1 truncate" title={url}>
               {url}
+            </span>
+          )}
+          {web2Kind(url) && (
+            <span className="shrink-0 rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-900 dark:bg-sky-500/20 dark:text-sky-100" title="Web 2.0: a free blog on a hosting platform (acme.blogspot.com). A label only: it isn't flagged as spam and is counted like any other link.">
+              Web 2.0
             </span>
           )}
           {count > 1 && (

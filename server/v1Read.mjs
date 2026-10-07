@@ -42,6 +42,7 @@ import { confirmedHome } from "../src/lib/serp/point.ts";
 import { clearTableCache, readTables } from "../mcp/vaultWrite.mjs";
 import { coverageOf, pageDetail, pagesReport } from "./gscPages.mjs";
 import { foldKey } from "../src/lib/gsc/pageWindows.ts";
+import { web2Kind } from "../src/lib/backlinks/web2Hosts.ts";
 
 const SCHEMA_VERSION = 1;
 const TEXT_CAP = 200 * 1024;
@@ -318,6 +319,8 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
             linkLive: l.linkLive ?? null,
             tools: [l.gsc ? "gsc" : null, l.inAhrefs ? "ahrefs" : null, l.inSemrush ? "semrush" : null, l.inMangools ? "mangools" : null, l.inDataforseo ? "dataforseo" : null].filter(Boolean),
             spam: l.quarantined ? { quarantined: true, reason: l.quarantineReason } : { quarantined: false },
+            // A user subdomain of a blog-hosting platform: a label for LinkMap, never a spam flag (nothing is quarantined or counted differently).
+            sourceKind: web2Kind(knownSource ? src : l.sourceDomainKey),
           };
         }),
         nextCursor: pg.nextCursor,
