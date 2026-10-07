@@ -1,7 +1,7 @@
 // The app's reads of the AI visibility routes (server/aiApi.mjs). docs/LOCAL-AND-AI-PLAN.md, Phase AI.
 
 import type { Cost } from "./cost";
-import type { CellStats, PlatformScore } from "./metrics";
+import type { CellStats, CompetitorRow, PlatformScore, Rate } from "./metrics";
 import type { PlatformId } from "./platforms";
 import type { AiPrompt, AiTracking } from "./types";
 
@@ -90,3 +90,40 @@ export const aiSuggest = (c: string) => call<{ prompts: AiPrompt[]; notes: strin
 export const aiRunPreview = (c: string, o: { promptIds?: string[]; platforms?: string[] } = {}) => call<{ dryRun: true; runs: number; costUsd: number; estimate: boolean; needsPilot: string[] }>("POST", `run?client=${q(c)}`, o);
 export const aiRunNow = (c: string, o: { promptIds?: string[]; platforms?: string[] } = {}) => call<{ run: { posted: number; queued: number; costUsd: number; stopped?: string; error?: string } }>("POST", `run?client=${q(c)}`, { ...o, confirm: true });
 export const aiTick = (c: string) => call<{ run: { posted: number; ingested: number; queued: number; stopped?: string } }>("POST", `tick?client=${q(c)}`);
+
+export interface AiCompetitors {
+  competitors: CompetitorRow[];
+  alsoNamed: { name: string; count: number }[];
+  runs: number;
+  prompts: { id: string; text: string }[];
+}
+export interface AiSources {
+  clientDomain: string | null;
+  leaderboard: { domain: string; citations: number; promptsCiting: number; clientCited: boolean; example?: string }[];
+  citedPages: { url: string; citations: number; prompts: number }[];
+  fanOut: { query: string; count: number; prompts: number }[];
+  runs: number;
+}
+export interface AiPortfolioLine {
+  on: boolean;
+  cycleAt: number | null;
+  named: Rate;
+  change: number | null;
+  lost: number;
+}
+export interface AiPilot {
+  dryRun: boolean;
+  platforms: string[];
+  calls: number;
+  estimateUsd: number;
+  alreadyMeasured: string[];
+  prompts: number;
+  done?: boolean;
+  blocked?: string;
+  run?: { posted: number; queued: number; costUsd: number; stopped?: string; error?: string };
+}
+export const aiCompetitors = (c: string) => call<AiCompetitors>("GET", `competitors?client=${q(c)}`);
+export const aiSources = (c: string) => call<AiSources>("GET", `sources?client=${q(c)}`);
+export const aiPortfolio = () => call<{ clients: Record<string, AiPortfolioLine> }>("GET", "portfolio");
+export const aiPilotPreview = (c: string) => call<AiPilot>("POST", `pilot?client=${q(c)}`, {});
+export const aiPilotRun = (c: string) => call<AiPilot>("POST", `pilot?client=${q(c)}`, { confirm: true });

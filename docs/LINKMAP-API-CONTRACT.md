@@ -401,3 +401,31 @@ ignored. Without `apply`, RankLens reads these exact forms of `what`: `anchor �
 - A value is applied only if it passes the hard rules (never a "[withheld…]" notice, the agency's name or "disavow"), and a `targetPage` only if it is on the client's own site (a bare `/path` is resolved to it).
 - Once applied or dismissed, neither the app nor the MCP applies or adds it again.
 - The scan re-finding an unchanged record never cancels a manual "Score again": a dedupe hit cancels only queued jobs for OTHER content.
+
+## 9. AI visibility (v1.4, 2026-10-07): `GET /api/v1/clients/:id/ai` (scope `read`)
+
+What the AIs say about the client, from RankLens's AI visibility tracker (`docs/LOCAL-AND-AI-PLAN.md`, Phase AI). Reading it spends nothing. It
+answers 200 for every client; a client whose AI tracking is off, or that has no answers yet, gets `tracking.on: false` or empty lists, never 404.
+Envelope as everywhere (`schemaVersion`, `client`, `asOf`), then:
+
+```json
+{
+  "tracking": {"on": true, "cadence": "weekly", "platforms": ["chatgpt","gemini","ai_overview","ai_mode","copilot"]},
+  "cycleAt": "2026-10-05T00:00:00.000Z",
+  "runs": 27,
+  "platforms": [{"platform": "chatgpt", "label": "ChatGPT", "apiAnswer": false, "named": {"hits": 7, "of": 9}, "cited": {"hits": 3, "of": 9}, "avgRank": 3.0}],
+  "prompts": [{"id": "ai|best", "text": "…", "kind": "commercial", "cells": {"chatgpt": {"named": {"hits": 2, "of": 3}, "cited": {"hits": 1, "of": 3}, "avgRank": 3.0}}}],
+  "citedPages": [{"url": "https://client.example/ceramic-coating/", "citations": 3, "prompts": 2}],
+  "sources": [{"domain": "yelp.com", "citations": 12, "promptsCiting": 5, "clientCited": false, "example": "https://yelp.com/…"}],
+  "fanOut": [{"query": "ceramic coating cost naples", "count": 4, "prompts": 2}],
+  "competitors": [{"name": "Rival One", "mentions": 18, "share": 0.4}]
+}
+```
+
+- **Counts, never bare rates:** `{hits, of}` is "named in 2 of 3 runs" for the newest cycle. A platform with no runs is absent.
+- `apiAnswer: true` (Claude, Perplexity): an API answer, not the consumer app; it may differ from what a person sees.
+- `citedPages`: the client's own pages the AIs cited, with how many runs cited them. `sources`: the domains the AIs cite across the cycles
+  RankLens keeps (most cited first, at most 50), `clientCited` when the client's own site is among the cited pages of that domain.
+- `fanOut`: the searches the AIs ran to build their answers (ChatGPT's `fan_out_queries`), most frequent first, at most 100: content gaps for LinkMap.
+- `competitors`: tracked competitors in the newest cycle, by mentions; `share` is of all tracked-brand mentions (the client included).
+- Texts have passed the hard-rule guard (`server/lmGuard.mjs`) like every LinkMap-visible text; one that breaks a rule is replaced by the withheld notice.

@@ -31,6 +31,8 @@ const BATCH = 100;
 const GIVE_UP_MS = 6 * 3_600_000;
 const GIVE_UP_LLM_MS = 74 * 3_600_000;
 const POLL_PER_TICK = 300;
+const PILOT_PLATFORMS = ["claude", "perplexity"];
+const PILOT_CALLS = 5;
 
 const runId = () => `air_${Date.now().toString(36)}_${crypto.randomBytes(5).toString("hex")}`;
 
@@ -217,7 +219,7 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
           for (const p of snap.tables.project || []) if (p && !p.trashedAt && !p.deletedAt) contexts.set(p.id, contextFor(p, snap.tables));
           ctxCache = contexts;
           await readPosted(contexts, run);
-          await plan(snap, run, opts);
+          if (!opts.noPlan) await plan(snap, run, opts);
           await post(run, snap);
           store.trimMarkdown(4);
         } else run.note = "no vault yet";
@@ -251,6 +253,36 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
     /** Run a client's prompts now: all of them (a new cycle) or a subset (manual runs). The caller shows the cost and asks first. */
     async runNow({ clientId, promptIds = null, platforms = null }) {
       return tick({ clientId, force: !promptIds && !platforms, promptIds, platforms });
+    },
+    /**
+     * The cost pilot for Claude and Perplexity (their price is the provider's token cost, so it is MEASURED, not guessed): ten real calls
+     * (five prompts each, the client's own first prompts), after which the real `money_spent` of each replaces the estimate and the two
+     * platforms can be switched on. Without `confirm` it only says what it would do and the most it could cost. It does not need the
+     * tracking switch (it is one explicit, confirmed action), is never planned by the schedule, and its runs are kept as kind "pilot" (posted though tracking is off; never part of a cycle).
+     */
+    async pilot({ clientId, confirm = false }) {
+      const snap = await vault.read(["project"]);
+      const p = snap?.tables.project?.find((x) => x?.id === clientId && !x.trashedAt && !x.deletedAt);
+      if (!p) return null;
+      const prices = store.measuredPrices();
+      const platforms = PILOT_PLATFORMS.filter((id) => !prices[id]);
+      const prompts = (p.aiPrompts ?? []).filter((x) => x.active !== false);
+      const estimateUsd = +platforms.reduce((n, id) => n + PILOT_CALLS * (platformOf(id)?.usd ?? 0), 0).toFixed(4);
+      const info = { platforms, calls: platforms.length * PILOT_CALLS, estimateUsd, alreadyMeasured: PILOT_PLATFORMS.filter((id) => prices[id]), prompts: prompts.length };
+      if (!platforms.length) return { ...info, dryRun: !confirm, done: true };
+      if (!prompts.length) return { ...info, dryRun: !confirm, blocked: "Save at least one prompt for this client first: the pilot asks the client's own prompts." };
+      if (!confirm) return { ...info, dryRun: true };
+      const at = now();
+      const runs = [];
+      for (const platform of platforms) {
+        for (let i = 0; i < PILOT_CALLS; i++) {
+          const pr = prompts[i % prompts.length];
+          runs.push({ id: runId(), client: p.id, promptId: pr.id, promptText: pr.text, promptKind: pr.kind, platform, sample: Math.floor(i / prompts.length) + 1, kind: "pilot", cycleAt: at });
+        }
+      }
+      store.addRuns(runs, at);
+      const run = await tick({ noPlan: true });
+      return { ...info, dryRun: false, run };
     },
     status() {
       return { on: !!timer, ...state };

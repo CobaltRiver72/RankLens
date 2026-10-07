@@ -192,7 +192,7 @@ function create(db, file) {
     /** Finished runs of a client, as the metrics read them (oldest first). */
     rows(client, { from = 0, to = Date.now() + 1, platform = null, promptId = null } = {}) {
       return prep(
-        `SELECT r.*, a.mentioned, a.rank, a.cited, a.cited_urls, a.competitors, a.sources FROM ai_run r JOIN ai_answer a ON a.run_id = r.id
+        `SELECT r.*, a.mentioned, a.rank, a.cited, a.cited_urls, a.competitors, a.sources, a.fan_out, a.named FROM ai_run r JOIN ai_answer a ON a.run_id = r.id
          WHERE r.client = ? AND r.status = 'done' AND r.done_at BETWEEN ? AND ? AND (? IS NULL OR r.platform = ?) AND (? IS NULL OR r.prompt_id = ?) ORDER BY r.done_at, r.id`,
       )
         .all(String(client), from, to, platform, platform, promptId, promptId)
@@ -210,6 +210,8 @@ function create(db, file) {
           citedUrls: p(r.cited_urls, []),
           competitors: p(r.competitors, []),
           sources: p(r.sources, []),
+          fanOut: p(r.fan_out, []),
+          named: p(r.named, []),
         }));
     },
 
@@ -267,7 +269,7 @@ function create(db, file) {
         // Daily and manual runs have no cycle of their own: they go as old as the newest cycle kept (or, with fewer cycles than that, after 60 days).
         const before = cutoff ?? now - 60 * 86_400_000;
         freed += Number(
-          prep("UPDATE ai_answer SET markdown = '' WHERE markdown <> '' AND run_id IN (SELECT id FROM ai_run WHERE client = ? AND kind IN ('daily', 'manual') AND COALESCE(done_at, created_at) < ?)").run(client, before).changes,
+          prep("UPDATE ai_answer SET markdown = '' WHERE markdown <> '' AND run_id IN (SELECT id FROM ai_run WHERE client = ? AND kind IN ('daily', 'manual', 'pilot') AND COALESCE(done_at, created_at) < ?)").run(client, before).changes,
         );
       }
       return freed;

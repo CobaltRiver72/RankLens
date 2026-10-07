@@ -15,6 +15,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Briefcase, Loader2 } from "lucide-react";
 import { db, type Project } from "@/lib/db";
+import { aiPortfolio, type AiPortfolioLine } from "@/lib/ai/client";
 import { useAppState } from "@/store/appState";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { EmptyState } from "@/components/EmptyState";
@@ -68,6 +69,8 @@ interface Row {
   impressions: number | null;
   prevImpressions: number | null;
   position: number | null;
+  /** The AI tracker's line for the client (named in how many of the newest cycle's answers), or null when the tracker isn't there. */
+  ai: AiPortfolioLine | null;
 }
 
 const DAY = 86_400_000;
@@ -142,6 +145,21 @@ function ValueWithDelta({ value, prev }: { value: number | null; prev: number | 
   );
 }
 
+/** AI visibility: "named in 7 of 9 answers" with the change since the cycle before, or why there is no number. */
+function AiCell({ line }: { line: AiPortfolioLine | null }) {
+  if (!line) return <span className="text-xs text-muted-foreground">—</span>;
+  if (!line.named.of) return <span className="text-xs text-muted-foreground">{line.on ? "no answers yet" : "off"}</span>;
+  return (
+    <span className="inline-flex items-baseline gap-2 text-xs" title={`${line.named.hits} of ${line.named.of} answers in the newest cycle named the client${line.lost ? `; ${line.lost} prompt${line.lost === 1 ? "" : "s"} lost since the cycle before` : ""}`}>
+      <span className="tabular-nums">
+        {line.named.hits} of {line.named.of}
+      </span>
+      {line.change != null && line.change !== 0 && <span className={cn("tabular-nums", line.change > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")}>{line.change > 0 ? `▲${line.change}` : `▼${Math.abs(line.change)}`}</span>}
+      {line.lost > 0 && <span className="text-rose-600 dark:text-rose-400">{line.lost} lost</span>}
+    </span>
+  );
+}
+
 const COLUMNS: ColumnDef<Row, unknown>[] = [
   {
     id: "client",
@@ -172,6 +190,14 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
     meta: { label: "Impressions", align: "right" } satisfies ColumnMetaRL,
   },
   { id: "position", header: "Position", size: 85, accessorFn: (r) => r.position ?? 999, cell: ({ row }) => <span className="tabular-nums">{row.original.position ? row.original.position.toFixed(1) : "—"}</span>, meta: { label: "Avg position", align: "right" } satisfies ColumnMetaRL },
+  {
+    id: "ai",
+    header: "AI visibility",
+    size: 150,
+    accessorFn: (r) => (r.ai?.named.of ? r.ai.named.hits / r.ai.named.of : -1),
+    cell: ({ row }) => <AiCell line={row.original.ai} />,
+    meta: { label: "AI visibility (named in the newest AI answers)", align: "right" } satisfies ColumnMetaRL,
+  },
   { id: "history", header: "GSC history", size: 150, accessorFn: (r) => r.history, cell: ({ row }) => <HistoryCell row={row.original} />, meta: { label: "GSC history" } satisfies ColumnMetaRL },
   // Off by default (the change shows beside each number); on, they sort by change, and they are always in the CSV.
   { id: "clicksDelta", header: "Clicks change", size: 120, accessorFn: (r) => delta(r.clicks, r.prevClicks) ?? -Infinity, cell: ({ row }) => <Delta value={delta(row.original.clicks, row.original.prevClicks)} />, meta: { label: "Clicks change (sortable)", align: "right", defaultHidden: true, exportAlways: true } satisfies ColumnMetaRL },
@@ -379,6 +405,19 @@ export function Portfolio() {
     };
   }, [status?.available, complete]);
 
+  // The AI tracker's line per client; nothing (the column shows a dash) when the tracker isn't on this server.
+  const [aiLines, setAiLines] = React.useState<Record<string, AiPortfolioLine> | null>(null);
+  React.useEffect(() => {
+    let live = true;
+    aiPortfolio().then(
+      (r) => live && setAiLines(r.clients),
+      () => live && setAiLines(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+
   const rows = React.useMemo<Row[]>(() => {
     const cur = new Map((fleet?.cur ?? []).filter((c) => c.projectId).map((c) => [c.projectId as string, c]));
     const prev = new Map((fleet?.prev ?? []).filter((c) => c.projectId).map((c) => [c.projectId as string, c]));
@@ -416,10 +455,11 @@ export function Portfolio() {
           impressions: s ? s.impressions : history === "complete" ? 0 : null,
           prevImpressions: p ? p.impressions : null,
           position: s?.position || null,
+          ai: aiLines?.[project.id] ?? null,
         };
       })
       .sort((a, b) => (b.clicks ?? -1) - (a.clicks ?? -1) || a.project.name.localeCompare(b.project.name));
-  }, [projects, fleet, status]);
+  }, [projects, fleet, status, aiLines]);
 
   const totals = React.useMemo(() => {
     const t = { clicks: 0, prevClicks: 0, impressions: 0, prevImpressions: 0 };

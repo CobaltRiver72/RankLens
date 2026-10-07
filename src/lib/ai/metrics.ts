@@ -15,13 +15,17 @@ export interface RunRow {
   at: number;
   /** The cycle it belongs to (the cycle's start, ms), or the day for a daily run. */
   cycleAt: number;
-  kind: "cycle" | "daily" | "manual";
+  kind: "cycle" | "daily" | "manual" | "pilot";
   mentioned: boolean;
   rank: number | null;
   cited: boolean;
   citedUrls: string[];
   competitors: { key: string; name: string; mentioned: boolean; rank: number | null; cited: boolean }[];
   sources: { domain: string; url?: string; rank: number }[];
+  /** The searches the AI ran to build its answer (ChatGPT's fan-out queries). */
+  fanOut?: string[];
+  /** Every business or brand the answer named, tracked or not. */
+  named?: { name: string; who: string | null }[];
 }
 
 export interface Rate {
@@ -148,7 +152,10 @@ export function changes(rows: readonly RunRow[]): Change[] {
     const y = rate(prev, (r) => r.mentioned);
     const named = (r: Rate) => r.hits * 2 > r.of;
     if (named(x) === named(y)) continue;
-    const [promptId, platform] = k.split("|");
+    // A prompt id may itself contain "|"; a platform id never does.
+    const cut = k.lastIndexOf("|");
+    const promptId = k.slice(0, cut);
+    const platform = k.slice(cut + 1);
     out.push({ promptId, platform: platform as PlatformId, kind: named(x) ? "gained" : "lost", before: y, now: x });
   }
   return out.sort((p, q) => (p.kind === q.kind ? 0 : p.kind === "lost" ? -1 : 1));
@@ -181,4 +188,97 @@ export function sourceLeaderboard(rows: readonly RunRow[], clientDomain: string 
   return [...by.entries()]
     .map(([domain, e]) => ({ domain, citations: e.citations, promptsCiting: e.prompts.size, clientCited: !!clientDomain && (domain === clientDomain || domain.endsWith(`.${clientDomain}`)), ...(e.example ? { example: e.example } : {}) }))
     .sort((a, b) => b.citations - a.citations || a.domain.localeCompare(b.domain));
+}
+
+const majority = (r: Rate) => r.hits * 2 > r.of;
+
+export interface CompetitorRow {
+  key: string;
+  name: string;
+  mentions: number;
+  share: number | null;
+  /** Named in how many of the newest cycle's runs, per platform. */
+  byPlatform: Partial<Record<PlatformId, Rate>>;
+  /** Prompts × platforms where they are named (in most runs) and the client is not. */
+  ahead: { promptId: string; platform: PlatformId; theirs: Rate; ours: Rate }[];
+}
+
+/**
+ * Who the AIs recommend: each tracked competitor's visibility per platform in the newest cycle, and the prompts where they are named and
+ * the client isn't. `alsoNamed` is what the answers named that is neither the client nor a tracked competitor (most often first).
+ */
+export function competitorBoard(rows: readonly RunRow[]): { competitors: CompetitorRow[]; alsoNamed: { name: string; count: number }[]; runs: number } {
+  const now = latestCycle(rows).rows;
+  const sov = shareOfVoice(now).filter((x) => x.key !== "client");
+  const competitors = sov.map((e) => {
+    const byPlatform: Partial<Record<PlatformId, Rate>> = {};
+    const cells = new Map<string, { theirs: Rate; ours: Rate; promptId: string; platform: PlatformId }>();
+    for (const r of now) {
+      const c = r.competitors.find((x) => x.key === e.key);
+      const p = (byPlatform[r.platform] ??= { hits: 0, of: 0 });
+      p.of++;
+      if (c?.mentioned) p.hits++;
+      const k = `${r.promptId}|${r.platform}`;
+      const cell = cells.get(k) ?? { theirs: { hits: 0, of: 0 }, ours: { hits: 0, of: 0 }, promptId: r.promptId, platform: r.platform };
+      cell.theirs.of++;
+      cell.ours.of++;
+      if (c?.mentioned) cell.theirs.hits++;
+      if (r.mentioned) cell.ours.hits++;
+      cells.set(k, cell);
+    }
+    const ahead = [...cells.values()].filter((c) => majority(c.theirs) && !majority(c.ours)).sort((a, b) => a.promptId.localeCompare(b.promptId) || a.platform.localeCompare(b.platform));
+    return { key: e.key, name: e.name, mentions: e.mentions, share: e.share, byPlatform, ahead };
+  });
+  const tracked = new Set(now.flatMap((r) => r.competitors.map((c) => c.name.toLowerCase())));
+  const tally = new Map<string, { name: string; count: number }>();
+  for (const r of now) {
+    for (const n of r.named ?? []) {
+      const k = n.name.trim().toLowerCase();
+      // `who` is set when the answer's entity matched the client or a tracked competitor (by name, alias or domain): not "also named".
+      if (!k || n.who || tracked.has(k) || k === "you") continue;
+      const e = tally.get(k) ?? { name: n.name.trim(), count: 0 };
+      e.count++;
+      tally.set(k, e);
+    }
+  }
+  return { competitors, alsoNamed: [...tally.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).slice(0, 15), runs: now.length };
+}
+
+/** The client's own pages the AIs cited, most cited first (how many runs cited each, and for how many prompts). */
+export function citedPages(rows: readonly RunRow[]): { url: string; citations: number; prompts: number }[] {
+  const by = new Map<string, { citations: number; prompts: Set<string> }>();
+  for (const r of rows) {
+    for (const u of new Set(r.citedUrls)) {
+      const e = by.get(u) ?? { citations: 0, prompts: new Set<string>() };
+      e.citations++;
+      e.prompts.add(r.promptId);
+      by.set(u, e);
+    }
+  }
+  return [...by.entries()].map(([url, e]) => ({ url, citations: e.citations, prompts: e.prompts.size })).sort((a, b) => b.citations - a.citations || a.url.localeCompare(b.url));
+}
+
+/** The searches the AIs ran (fan-out), most frequent first: what people's questions break down into, as content ideas. */
+export function fanOutBoard(rows: readonly RunRow[]): { query: string; count: number; prompts: number }[] {
+  const by = new Map<string, { query: string; count: number; prompts: Set<string> }>();
+  for (const r of rows) {
+    for (const q of new Set(r.fanOut ?? [])) {
+      const k = q.trim().toLowerCase();
+      if (!k) continue;
+      const e = by.get(k) ?? { query: q.trim(), count: 0, prompts: new Set<string>() };
+      e.count++;
+      e.prompts.add(r.promptId);
+      by.set(k, e);
+    }
+  }
+  return [...by.values()].map((e) => ({ query: e.query, count: e.count, prompts: e.prompts.size })).sort((a, b) => b.count - a.count || a.query.localeCompare(b.query));
+}
+
+/** One line for a client in the Portfolio: the share of the newest cycle's runs that named the client, and the change since the cycle before. */
+export function portfolioLine(rows: readonly RunRow[]): { cycleAt: number | null; named: Rate; change: number | null; lost: number } {
+  const now = latestCycle(rows);
+  const before = previousCycle(rows, now.cycleAt);
+  const a = rate(now.rows, (r) => r.mentioned);
+  const b = rate(before.rows, (r) => r.mentioned);
+  return { cycleAt: now.cycleAt, named: a, change: a.of && b.of ? Math.round((share(a)! - share(b)!) * 100) : null, lost: changes(rows).filter((c) => c.kind === "lost").length };
 }

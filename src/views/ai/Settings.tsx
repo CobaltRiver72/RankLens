@@ -6,7 +6,7 @@ import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Loader2, Plus, Star, Trash2 } from "lucide-react";
 import { db, type Project } from "@/lib/db";
-import { aiRunNow, aiRunPreview, aiSettings, aiSuggest, aiTick, type AiSettings } from "@/lib/ai/client";
+import { aiPilotPreview, aiPilotRun, aiRunNow, aiRunPreview, aiSettings, aiSuggest, aiTick, type AiPilot, type AiSettings } from "@/lib/ai/client";
 import { aiCost, samplesOf, trackingForTier } from "@/lib/ai/cost";
 import { promptId, promptProblem } from "@/lib/ai/prompts";
 import { NOT_OFFERED, NOT_OFFERED_TEXT, PLATFORMS, TIER_LABEL, TIER_TEXT, type PlatformId, type Tier } from "@/lib/ai/platforms";
@@ -30,6 +30,7 @@ export function AiSettingsTab({ project }: { project: Project }) {
   const [suggest, setSuggest] = React.useState<{ prompts: AiPrompt[]; notes: string[]; picked: Set<string> } | null>(null);
   const [busy, setBusy] = React.useState<string | null>(null);
   const [runPreview, setRunPreview] = React.useState<{ runs: number; costUsd: number; estimate: boolean } | null>(null);
+  const [pilot, setPilot] = React.useState<AiPilot | null>(null);
   const keywords = useLiveQuery(() => db.trackedKeyword.filter((k) => k.projectId === project.id && k.status === "active").toArray(), [project.id]);
 
   const refresh = React.useCallback(() => aiSettings(project.id).then(setInfo, (e) => setError(e instanceof Error ? e.message : String(e))), [project.id]);
@@ -103,6 +104,31 @@ export function AiSettingsTab({ project }: { project: Project }) {
       const r = await aiRunNow(project.id);
       setRunPreview(null);
       setNote(r.run.stopped ? `Stopped: ${r.run.stopped}` : `Queued and sent ${r.run.posted} runs (${money(r.run.costUsd)}). The answers arrive within minutes to an hour.`);
+      void refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+  async function pilotLook() {
+    setBusy("pilot");
+    setError(null);
+    try {
+      setPilot(await aiPilotPreview(project.id));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+  async function pilotGo() {
+    setBusy("pilot");
+    setError(null);
+    try {
+      const r = await aiPilotRun(project.id);
+      setPilot(null);
+      setNote(r.run?.stopped ? `Stopped: ${r.run.stopped}` : `Sent ${r.run?.posted ?? 0} of ${r.calls} price-check calls. The answers arrive within minutes to a few hours; once they are in, Claude and Perplexity show their real price here and can be ticked.`);
       void refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -317,6 +343,39 @@ export function AiSettingsTab({ project }: { project: Project }) {
         {error && <p className="text-xs text-rose-600">{error}</p>}
         {note && <p className="text-xs text-emerald-700 dark:text-emerald-300">{note}</p>}
       </section>
+
+      {info && (
+        <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">
+          <h3 className="text-sm font-semibold">Claude and Perplexity: price check</h3>
+          <p className="text-xs text-muted-foreground">
+            Their answers are made through the model providers' APIs and priced by tokens, so the price is measured, not guessed: ten real calls (five each, on this client's own prompts), then the real cost of each replaces the estimate. They are labelled "API answer": it may differ from what the app shows a person.
+          </p>
+          <p className="text-xs">
+            Claude: {info.measured.claude ? <strong>{money(info.measured.claude.usd)} a run (measured on {info.measured.claude.runs})</strong> : "not measured yet"} · Perplexity: {info.measured.perplexity ? <strong>{money(info.measured.perplexity.usd)} a run (measured on {info.measured.perplexity.runs})</strong> : "not measured yet"}
+          </p>
+          {info.measured.claude && info.measured.perplexity ? null : !pilot ? (
+            <Button size="sm" variant="outline" onClick={() => void pilotLook()} disabled={busy === "pilot" || !prompts.length} title={prompts.length ? "" : "Save a prompt first"}>
+              Check the price…
+            </Button>
+          ) : pilot.blocked ? (
+            <p className="text-xs text-amber-700">{pilot.blocked}</p>
+          ) : (
+            <div className="space-y-1 rounded-md border bg-background p-2 text-xs">
+              <p className="font-medium">
+                This sends {pilot.calls} real calls ({pilot.platforms.join(" and ")}), about {money(pilot.estimateUsd)} by the estimate, through the server's daily AI limit.
+              </p>
+              <div className="flex gap-1.5">
+                <Button size="sm" onClick={() => void pilotGo()} disabled={busy === "pilot"}>
+                  {busy === "pilot" && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Yes, run the price check
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setPilot(null)}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       {info && (
         <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">
