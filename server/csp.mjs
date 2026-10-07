@@ -19,10 +19,33 @@
 // reach the browser, covers framing.
 // ---------------------------------------------------------------------------
 
-const DIRECTIVES = [
+/**
+ * Where the file store's signed links point (server/filesApi.mjs answers /api/files/<sha> with a 302 to one): the R2 endpoint,
+ * https://<account id>.r2.cloudflarestorage.com, or RANKLENS_R2_ENDPOINT when set. A browser checks a redirect against
+ * img-src, so a kit image or an author headshot is blocked unless this origin is allowed. Empty when the file store isn't set up.
+ */
+export function r2Origin(env = process.env) {
+  const endpoint = (env.RANKLENS_R2_ENDPOINT || "").trim();
+  if (endpoint) {
+    try {
+      const u = new URL(endpoint);
+      if (u.protocol === "https:" || u.protocol === "http:") return u.origin;
+    } catch {
+      /* fall through to the account id */
+    }
+  }
+  const raw = (env.RANKLENS_R2_ACCOUNT_ID || "").trim();
+  const id = (/[0-9a-f]{32}/i.exec(raw)?.[0] ?? "").toLowerCase();
+  return id ? `https://${id}.r2.cloudflarestorage.com` : "";
+}
+
+/** The directives for an environment. */
+export function directivesFor(env = process.env) {
+  return [
   "default-src 'self'",
-  // The map tiles behind Client → Location (src/components/PinMap.tsx): OpenStreetMap's own tile server, images only.
-  "img-src 'self' data: https://tile.openstreetmap.org",
+  // The map tiles behind Client → Location (src/components/PinMap.tsx): OpenStreetMap's own tile server. The file store's
+  // R2 host: kit images and author headshots (see r2Origin). Images only.
+  `img-src 'self' data: https://tile.openstreetmap.org${r2Origin(env) ? ` ${r2Origin(env)}` : ""}`,
   // 'unsafe-inline' for styles only: the app's CSS-in-JS and the Google
   // Fonts stylesheet both need it. Scripts stay strict.
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
@@ -33,7 +56,10 @@ const DIRECTIVES = [
   "base-uri 'self'",
   "form-action 'self'",
   "object-src 'none'",
-];
+  ];
+}
+
+const DIRECTIVES = directivesFor();
 
 /** The full policy, for the response header. */
 export const CSP_HEADER = DIRECTIVES.join("; ");

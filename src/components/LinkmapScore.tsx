@@ -10,6 +10,9 @@
 
 import * as React from "react";
 import { Loader2 } from "lucide-react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { db } from "@/lib/db";
+import { projectDomain } from "@/lib/projectDomain";
 import { lmPageResult, lmPlacementResult, lmRequest, lmResults, type LmFactor, type LmResult, type PageScore, type PlacementScore, type SubjectState } from "@/lib/linkmap/client";
 import { decisionsFromResults, type Decision } from "@/lib/linkmap/decisions";
 import { DecisionActions } from "@/components/DecisionActions";
@@ -227,12 +230,19 @@ export function PageChangesResult({ p, withheld, decisions }: { p: PageScore; wi
 }
 
 /** The decisions in one result (the keys the Work Plan list and the MCP use too). */
-const decisionsOf = (projectId: string, r: LmResult<unknown>) => decisionsFromResults(projectId, [{ kind: r.kind, subjectKey: r.subjectKey, scoredAt: r.scoredAt, stale: r.stale, payload: r.payload }]);
+const decisionsOf = (projectId: string, r: LmResult<unknown>, domain?: string) => decisionsFromResults(projectId, [{ kind: r.kind, subjectKey: r.subjectKey, scoredAt: r.scoredAt, stale: r.stale, payload: r.payload }], { domain });
+
+/** The client's own domain, for the target-page rule. */
+function useClientDomain(projectId: string): string | undefined {
+  const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
+  return project ? (projectDomain(project) ?? undefined) : undefined;
+}
 
 /** The kit sheet's "LinkMap score" for one Link Plan item: draft before it is live, live once it is. */
 export function PlacementScoreCard({ projectId, itemId, live }: { projectId: string; itemId: string; live: boolean }) {
   const stage = live ? "live" : "draft";
   const { state, error, refresh } = useSubject<PlacementScore>(() => lmPlacementResult(projectId, itemId, stage), `${projectId}|${itemId}|${stage}`);
+  const domain = useClientDomain(projectId);
   const [busy, setBusy] = React.useState(false);
   const [err, setErr] = React.useState<string | null>(null);
   async function again() {
@@ -259,7 +269,7 @@ export function PlacementScoreCard({ projectId, itemId, live }: { projectId: str
       ) : !r ? (
         <p className="text-xs text-muted-foreground">{state.pending ? "Queued: LinkMap will score it when your Mac picks the job up." : state.failed ? `LinkMap couldn't score it: ${text(state.failed.error) || "failed"}` : "Not scored yet."}</p>
       ) : (
-        <PlacementScoreResult p={p!} withheld={withheld} failed={state.failed} decisions={decisionsOf(projectId, r!)} />
+        <PlacementScoreResult p={p!} withheld={withheld} failed={state.failed} decisions={decisionsOf(projectId, r!, domain)} />
       )}
       {state?.on && (
         <div className="flex flex-wrap items-center gap-2">
@@ -277,6 +287,7 @@ export function PlacementScoreCard({ projectId, itemId, live }: { projectId: str
 /** Rank Tracker → a keyword → its target page: what LinkMap says the page needs ("Page changes"). */
 export function PageChangesCard({ projectId, pageUrl, keyword }: { projectId: string; pageUrl: string; keyword: string }) {
   const { state, error, refresh } = useSubject<PageScore>(() => lmPageResult(projectId, pageUrl, keyword), `${projectId}|${pageUrl}|${keyword}`);
+  const domain = useClientDomain(projectId);
   const [busy, setBusy] = React.useState(false);
   const [err, setErr] = React.useState<string | null>(null);
   async function again() {
@@ -303,7 +314,7 @@ export function PageChangesCard({ projectId, pageUrl, keyword }: { projectId: st
       ) : !r ? (
         <p className="text-xs text-muted-foreground">{state.pending ? "Queued: LinkMap will read the page when your Mac picks the job up." : state.failed ? `LinkMap couldn't read the page: ${text(state.failed.error) || "failed"}` : "Not looked at yet."}</p>
       ) : (
-        <PageChangesResult p={p!} withheld={withheld} decisions={decisionsOf(projectId, r!)} />
+        <PageChangesResult p={p!} withheld={withheld} decisions={decisionsOf(projectId, r!, domain)} />
       )}
       {state?.on && (
         <div className="flex flex-wrap items-center gap-2">

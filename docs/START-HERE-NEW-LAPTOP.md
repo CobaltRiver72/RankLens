@@ -359,3 +359,9 @@ list with evidence, and a business drawer. The per-client **GBP tracking** switc
 (about $0.37 a month for six businesses). New MCP: `gbp_compare`, `gbp_reviews`, `gbp_changes`, `set_gbp_tracking`; LinkMap read route `/api/v1/clients/:id/gbp`. Tested on a fake DataForSEO only; the
 Business Data request formats still want one real read (a few hundredths of a cent, the user's yes first). Portfolio column and Today's Focus alerts for GBP are not built. See docs/LOCAL-AND-AI-PLAN.md.
 
+
+### 2026-10-06 (night): the review of Decisions, 5 defects and a nit fixed
+The 5-minute scan no longer cancels a manual "Score again" (a dedupe hit cancels only queued jobs for other content). The CSP now allows the file store's R2 host in
+`img-src` (exact origin from the R2 env, no wildcard), so kit images and author headshots load behind the meta tag. Apply never writes a withheld notice, the agency
+name or disavow, only takes a target page on the client's own site, and needs a known-current score. The MCP refuses apply/add on an applied decision like the app.
+A 429 from the vault passes its own Retry-After. Tests: `test/lm_decisions_review_check.ts`.

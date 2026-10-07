@@ -5,7 +5,8 @@ import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, type LinkPlanItem } from "@/lib/db";
 import { lmResults } from "@/lib/linkmap/client";
-import { applyPlan, decisionRowId, decisionsFromResults, stateOf, workInputOf, workItemIdOf, type Decision } from "@/lib/linkmap/decisions";
+import { applyPlan, decisionRowId, decisionsFromResults, stateOf, valueProblem, workInputOf, workItemIdOf, type Decision } from "@/lib/linkmap/decisions";
+import { projectDomain } from "@/lib/projectDomain";
 import { buildWorkItem } from "@/lib/work/model";
 import { monthKey, todayIso } from "@/lib/work/store";
 import { loadCheckInput, saveKit } from "@/views/linkplan/KitData";
@@ -18,19 +19,21 @@ export function useDecisions(projectId: string) {
   const [all, setAll] = React.useState<Decision[]>([]);
   const [on, setOn] = React.useState<boolean | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
+  const domain = project ? (projectDomain(project) ?? undefined) : undefined;
   const rows = useLiveQuery(() => db.lmDecision.where("projectId").equals(projectId).toArray(), [projectId]) ?? [];
   const work = useLiveQuery(() => db.workItem.where("projectId").equals(projectId).toArray(), [projectId]) ?? [];
   const items = useLiveQuery(() => db.linkPlanItem.where("projectId").equals(projectId).toArray(), [projectId]) ?? [];
   const load = React.useCallback(async () => {
     try {
       const [a, b] = await Promise.all([lmResults<unknown>(projectId, "score_placement"), lmResults<unknown>(projectId, "score_page")]);
-      setAll(decisionsFromResults(projectId, [...a.results, ...b.results]));
+      setAll(decisionsFromResults(projectId, [...a.results, ...b.results], { domain }));
       setOn(a.on);
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [projectId]);
+  }, [projectId, domain]);
   React.useEffect(() => {
     setAll([]);
     void load();
@@ -61,12 +64,17 @@ export async function dismissDecision(d: Decision): Promise<void> {
 }
 
 /** Why a suggestion can't be applied right now, or null. Same rules as the MCP's apply. */
-export function applyBlock(d: Decision, item: LinkPlanItem | undefined, kitSent: boolean): string | null {
+export function applyBlock(d: Decision, item: LinkPlanItem | undefined, kitSent: boolean, domain?: string): string | null {
   if (d.kind !== "suggestion" || !d.apply.length) return "This one doesn't map to a field. Add it to the Work Plan instead.";
-  if (d.stale) return "Out of date: the link changed since it was scored. Score it again first.";
   if (!item) return "The planned link no longer exists.";
   if (BOUGHT.has(item.status)) return `This link is already ${item.status}: what was ordered is a record. Add it to the Work Plan instead.`;
   if (kitSent) return "This link's kit was already sent to the vendor: what was sent is a record. Add it to the Work Plan instead.";
+  if (d.stale) return "Out of date: the link changed since it was scored. Score it again first.";
+  if (!d.current) return "Can't tell whether the link changed since it was scored (no record of what was scored). Score it again first.";
+  for (const c of d.apply) {
+    const bad = valueProblem(c.field, c.value, domain);
+    if (bad) return bad;
+  }
   if (!applyPlan(d, item).length) return "It already says that: nothing would change.";
   return null;
 }
@@ -75,7 +83,8 @@ export function applyBlock(d: Decision, item: LinkPlanItem | undefined, kitSent:
 export async function applyDecision(d: Decision): Promise<{ refused?: string[] }> {
   const item = d.itemId ? await db.linkPlanItem.get(d.itemId) : undefined;
   const kit = item ? await db.placementKit.where("linkPlanItemId").equals(item.id).first() : undefined;
-  const block = applyBlock(d, item, kit?.status === "sent");
+  const project = await db.project.get(d.projectId);
+  const block = applyBlock(d, item, kit?.status === "sent", project ? (projectDomain(project) ?? undefined) : undefined);
   if (block) return { refused: [block] };
   if (await db.lmDecision.get(decisionRowId(d.projectId, d.key))) return { refused: ["This was dismissed or applied already."] };
   const plan = applyPlan(d, item);
