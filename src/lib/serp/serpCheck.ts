@@ -116,6 +116,7 @@ interface RawSerpResult {
   itemTypes: string[];
   error?: string;
   proof?: RawProof;
+  taskId?: string;
 }
 
 interface JobStatusResponse {
@@ -346,6 +347,7 @@ async function storeResults(job: InflightSerpJob, results: RawSerpResult[]): Pro
     ...(r.proof?.seDomain ? { seDomain: r.proof.seDomain } : {}),
     ...(r.proof?.resultsCount != null ? { resultsCount: r.proof.resultsCount } : {}),
     ...(job.origins?.[r.id] ? { checkedFrom: job.origins[r.id] } : {}),
+    ...(r.taskId ? { taskId: r.taskId } : {}),
     ...(r.error ? { error: r.error } : {}),
   }));
   if (rows.length > 0) await db.serpCheck.bulkPut(rows);
@@ -553,7 +555,7 @@ export function isDomainMatch(
     const host = item.domain ? normalizeHost(item.domain) : item.url ? normalizeHost(item.url) : undefined;
     if (host === target) return true;
   }
-  if (item.type === "local_pack" && identity) {
+  if ((item.type === "local_pack" || item.type === "local_services") && identity) {
     const phone = phoneKey(identity.phone);
     if (phone && phoneKey(item.phone) === phone) return true;
     const name = nameKey(identity.name);

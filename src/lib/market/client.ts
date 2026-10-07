@@ -51,6 +51,9 @@ export const latestChecks = (projectId: string) => get<{ checks: MarketCheck[] }
 /** The latest map pack check per keyword: Google Maps' businesses in order (kind "maps"). */
 export const latestMapsChecks = (projectId: string, items = 20) => get<{ checks: MarketCheck[] }>(`latest?client=${encodeURIComponent(projectId)}&items=${items}&kind=maps`).then((b) => b.checks);
 
+/** The latest Local Finder check per keyword ("More places"; kind "finder"). */
+export const latestFinderChecks = (projectId: string, items = 20) => get<{ checks: MarketCheck[] }>(`latest?client=${encodeURIComponent(projectId)}&items=${items}&kind=finder`).then((b) => b.checks);
+
 /** One keyword's stored checks, newest last, flagged ones included (`suspect`, `rechecked`). */
 export const keywordHistory = (projectId: string, keyword: string, days = 60, location?: string) =>
   get<{ checks: Omit<MarketCheck, "previous">[] }>(
@@ -64,7 +67,7 @@ export const competitorPositions = (projectId: string, keyword: string, domains:
 
 export const scheduleStatus = () => get<ScheduleStatus>("status");
 
-export const duePreview = (projectId: string) => get<{ due: number; costUsd: number; mapsDue?: number }>(`preview?client=${encodeURIComponent(projectId)}`);
+export const duePreview = (projectId: string) => get<{ due: number; costUsd: number; mapsDue?: number; finderDue?: number }>(`preview?client=${encodeURIComponent(projectId)}`);
 
 /** Check this client's due keywords now (force: every scheduled one). Spends. */
 export async function runChecksNow(projectId: string, force = false) {

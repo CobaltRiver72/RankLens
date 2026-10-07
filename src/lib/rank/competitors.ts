@@ -25,6 +25,11 @@ export interface RankedItem {
   domain?: string;
   url?: string;
   title?: string;
+  /** Businesses (local pack, maps, Local Finder, Local Services Ads). */
+  cid?: string;
+  phone?: string;
+  ratingValue?: number;
+  ratingVotes?: number;
 }
 
 /**

@@ -1,0 +1,157 @@
+// Report extras (docs/LOCAL-AND-AI-PLAN.md, phase R):
+//   local_finder_ranks         READ. Where the shop stands in Google's "More places" list (the Local Finder) per keyword, from the stored checks.
+//   set_local_finder           WRITE. The per-client "Local Finder rank" switch (OFF by default): $0.0006 per 10 results on the Google schedule.
+//                              Switching on SPENDS: without confirm: true it only shows the cost.
+//   serp_screenshots           READ. The pictures of Google's results already taken, with links.
+//   save_serp_screenshot       WRITE, SPENDS $0.004. A picture of one keyword's latest stored search, copied to file storage. Dry run until confirm.
+//   set_report_screenshots     WRITE. The per-client "Report screenshots" switch (OFF by default): up to N keywords' pictures a month for the client report.
+// (Local Services Ads need no tool: serp_snapshot lists them, free.)
+import { z } from "zod";
+import { finderMonthlyCost, normalizeFinderSchedule } from "../../src/lib/rank/finderSchedule.ts";
+import { monthlyShotsCost, normalizeReportShots } from "../../src/lib/shots/shots.ts";
+import { rosterKey } from "../../src/lib/rank/types.ts";
+import { finderPositionOf } from "../../src/lib/market/competitorsView.ts";
+import { projectDomain } from "../../src/lib/projectDomain.ts";
+import { clock, readTables, writeTables } from "../vaultWrite.mjs";
+import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
+import { market } from "./competitors.mjs";
+
+const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
+const q = (p) => encodeURIComponent(p.id);
+
+async function freshProject(project) {
+  const p = await resolveProject(project);
+  const { tables } = await readTables(["project", "trackedKeyword"]);
+  return { p: (tables.project || []).find((x) => x.id === p.id) ?? p, tables };
+}
+
+export function registerReportExtraTools(server) {
+  server.registerTool(
+    "local_finder_ranks",
+    {
+      title: "Where the shop stands in Google's \"More places\" list",
+      description:
+        "Read-only. For each tracked keyword with a stored Local Finder check, the shop's rank in Google's \"More places\" list (the list behind the 3-pack; its order differs from the map's and from the pack's), the change since the check before, and the top businesses. Exists only for clients whose Local Finder switch (set_local_finder) is on and has run.",
+      inputSchema: { project: PROJECT, keyword: z.string().optional().describe("One tracked keyword (default: all)."), top: z.number().int().min(1).max(20).optional().describe("Businesses to list per keyword (default 5).") },
+    },
+    guarded(async ({ project, keyword, top }) => {
+      const { p } = await freshProject(project);
+      const r = await market(`latest?client=${q(p)}&items=30&kind=finder`);
+      const own = projectDomain(p);
+      const names = [p.business?.gmbName, p.name].filter(Boolean);
+      const rows = (r.checks || []).filter((c) => !keyword || c.keyword === rosterKey(keyword));
+      return json({
+        project: projectRef(p),
+        switchOn: !!p.finderSchedule?.on,
+        ...(rows.length ? {} : { note: p.finderSchedule?.on ? "The switch is on but no Local Finder check is stored yet (the next scheduled run makes one)." : "Local Finder checks are off for this client (set_local_finder shows the cost). Nothing is stored." }),
+        keywords: rows.map((c) => {
+          const now = own || names.length ? finderPositionOf(c.items, own ?? "", names) : null;
+          const before = c.previous ? finderPositionOf(c.previous.items, own ?? "", names) : null;
+          return {
+            keyword: c.keyword,
+            location: c.location,
+            checkedAt: iso(c.checkedAt),
+            rank: now ?? `not in the top ${c.depth}`,
+            ...(c.previous ? { rankBefore: before ?? `not in the top ${c.previous.depth}` } : {}),
+            top: [...c.items].filter((i) => i.type === "finder").sort((a, b) => (a.rankGroup ?? 99) - (b.rankGroup ?? 99)).slice(0, top ?? 5).map((i) => ({ rank: i.rankGroup, name: i.title ?? i.domain ?? null, rating: i.ratingValue ?? null, reviews: i.ratingVotes ?? null })),
+          };
+        }),
+      });
+    }),
+  );
+
+  server.registerTool(
+    "set_local_finder",
+    {
+      title: "Switch a client's Local Finder rank checks on or off",
+      description:
+        "The per-client \"Local Finder rank\" switch (OFF for every client until the user turns it on): where the shop stands in Google's \"More places\" list, per keyword, on the same schedule as the client's Google checks (so that must be on). $0.0006 per 10 results on the standard queue: 20 results = $0.0012 a check. Switching on SPENDS: without confirm: true it only returns the cost over 30 days. Off needs no confirm. Agree it with the user first.",
+      inputSchema: { project: PROJECT, on: z.boolean(), depth: z.number().int().min(10).max(100).optional().describe("Businesses read per check (default 20)."), confirm: z.boolean().optional().describe("Must be true to switch on."), dryRun: DRY_RUN },
+    },
+    guarded(async ({ project, on, depth, confirm, dryRun }) => {
+      const { p, tables } = await freshProject(project);
+      const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active");
+      const sched = normalizeFinderSchedule({ on, depth });
+      const cost = finderMonthlyCost({ ...p, finderSchedule: { on: true, depth: sched.depth } }, roster);
+      const needsGoogle = !p.rankSchedule || p.rankSchedule.cadence === "off";
+      if (on && (!confirm || dryRun || needsGoogle)) {
+        return json({
+          project: projectRef(p),
+          dryRun: true,
+          wrote: false,
+          summary: needsGoogle
+            ? `${p.name}'s Google checks are off, and Local Finder checks follow that schedule: switch them on first (set_rank_schedule).`
+            : `Local Finder checks for ${p.name}: ${cost.keywords} keyword(s) at $${cost.perCheck} a check, about $${cost.usd} over 30 days. This spends money: pass confirm: true to switch them on.`,
+          costOver30Days: cost,
+        });
+      }
+      const out = await writeTables(["project"], (t) => {
+        const cur = (t.project || []).find((x) => x.id === p.id);
+        if (!cur) throw new Error(`${p.name} was not found.`);
+        return { ops: [{ op: "put", table: "project", row: { ...cur, finderSchedule: sched, updatedAt: clock().now } }] };
+      });
+      return json({ project: projectRef(p), ...writeReport(on ? `Local Finder checks on (about $${cost.usd} over 30 days).` : "Local Finder checks off.", out), costOver30Days: cost });
+    }),
+  );
+
+  server.registerTool(
+    "serp_screenshots",
+    {
+      title: "Pictures of Google's results already taken",
+      description: "Read-only. The screenshots kept for a client (newest first): the keyword, where and when it was searched, when the picture was taken, and a link that opens it (sign in to RankLens first). Taken with save_serp_screenshot, the monthly report set (set_report_screenshots) or the SERP detail in the app.",
+      inputSchema: { project: PROJECT },
+    },
+    guarded(async ({ project }) => {
+      const p = await resolveProject(project);
+      const r = await market(`shots?client=${q(p)}`);
+      return json({ project: projectRef(p), count: r.shots.length, pictures: r.shots.map((s) => ({ keyword: s.keyword, location: s.location, device: s.device, searchedAt: iso(s.checkedAt), pictureTakenAt: iso(s.shotAt), source: s.source, open: s.url, sha256: s.sha256 })) });
+    }),
+  );
+
+  server.registerTool(
+    "save_serp_screenshot",
+    {
+      title: "Take a picture of a keyword's Google results",
+      description:
+        "SPENDS $0.004. A picture of the latest stored Google check for a tracked keyword, copied to RankLens's file storage so the client report can show how the page looked. DataForSEO keeps a search for 30 days, so the check must be newer than 29 days and have a task id (checks made before 8 Oct 2026 do not). Without confirm: true it is a dry run that shows the cost and whether the picture can be taken. A check already photographed is returned and costs nothing.",
+      inputSchema: { project: PROJECT, keyword: z.string(), confirm: z.boolean().optional().describe("Must be true to spend $0.004."), dryRun: DRY_RUN },
+    },
+    guarded(async ({ project, keyword, confirm, dryRun }) => {
+      const p = await resolveProject(project);
+      const latest = await market(`latest?client=${q(p)}&items=0`);
+      const check = (latest.checks || []).filter((c) => c.keyword === rosterKey(keyword)).sort((a, b) => b.checkedAt - a.checkedAt)[0];
+      if (!check) return json({ project: projectRef(p), keyword, wrote: false, summary: `No stored Google check for "${keyword}" yet (run_serp_check, or switch the schedule on).` });
+      const dry = await market(`shots/take?client=${q(p)}&check=${encodeURIComponent(check.id)}`, { method: "POST" }).catch((e) => ({ refused: String(e?.message || e) }));
+      if (dry.refused) return json({ project: projectRef(p), keyword, dryRun: true, wrote: false, summary: dry.refused });
+      if (dry.shot) return json({ project: projectRef(p), keyword, wrote: false, summary: "That search already has a picture (nothing spent).", picture: { open: dry.shot.url, searchedAt: iso(dry.shot.checkedAt) } });
+      if (!confirm || dryRun) return json({ project: projectRef(p), keyword, dryRun: true, wrote: false, summary: `A picture of the ${new Date(check.checkedAt).toISOString().slice(0, 10)} search for "${keyword}" costs $${dry.costUsd}. Pass confirm: true to take it.`, costUsd: dry.costUsd });
+      const done = await market(`shots/take?client=${q(p)}&check=${encodeURIComponent(check.id)}&confirm=1`, { method: "POST" });
+      return json({ project: projectRef(p), keyword, wrote: true, summary: `Picture saved ($${done.costUsd}).`, picture: { open: done.shot.url, searchedAt: iso(done.shot.checkedAt) } });
+    }),
+  );
+
+  server.registerTool(
+    "set_report_screenshots",
+    {
+      title: "Switch a client's monthly report screenshots on or off",
+      description:
+        "The per-client \"Report screenshots\" switch (OFF for every client until the user turns it on): every 28 days the server takes a picture of Google's results for the client's most important tracked keywords (money keywords first, then the most valuable), up to `max` (default 6), $0.004 each, kept in file storage for the client report. Switching on SPENDS: without confirm: true it returns only the monthly cost. Off needs no confirm. Agree it with the user first.",
+      inputSchema: { project: PROJECT, on: z.boolean(), max: z.number().int().min(1).max(20).optional().describe("Keywords photographed per month (default 6)."), confirm: z.boolean().optional().describe("Must be true to switch on."), dryRun: DRY_RUN },
+    },
+    guarded(async ({ project, on, max, confirm, dryRun }) => {
+      const { p, tables } = await freshProject(project);
+      const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active");
+      const cfg = normalizeReportShots({ on, max: max ?? p.reportShots?.max });
+      const cost = monthlyShotsCost(cfg, roster.length);
+      if (on && (!confirm || dryRun)) {
+        return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `Up to ${cost.pictures} picture(s) a month for ${p.name}: about $${cost.usd} a month ($${cost.perPicture} each). This spends money: pass confirm: true to switch it on.`, cost });
+      }
+      const out = await writeTables(["project"], (t) => {
+        const cur = (t.project || []).find((x) => x.id === p.id);
+        if (!cur) throw new Error(`${p.name} was not found.`);
+        return { ops: [{ op: "put", table: "project", row: { ...cur, reportShots: on ? { ...cfg, since: cur.reportShots?.on ? cur.reportShots.since ?? clock().now : clock().now } : { ...cfg, on: false }, updatedAt: clock().now } }] };
+      });
+      return json({ project: projectRef(p), ...writeReport(on ? `Report screenshots on (up to ${cost.pictures} a month, about $${cost.usd}).` : "Report screenshots off.", out), cost });
+    }),
+  );
+}

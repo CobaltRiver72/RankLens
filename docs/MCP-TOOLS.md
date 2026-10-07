@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 132 tools: 113 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 137 tools: 118 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -548,6 +548,41 @@ The per-client "Keyword volumes" switch (OFF for every client until the user tur
 | `confirm` | boolean |  | Must be true to switch on. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
+### `set_local_finder`
+
+The per-client "Local Finder rank" switch (OFF for every client until the user turns it on): where the shop stands in Google's "More places" list, per keyword, on the same schedule as the client's Google checks (so that must be on). $0.0006 per 10 results on the standard queue: 20 results = $0.0012 a check. Switching on SPENDS: without confirm: true it only returns the cost over 30 days. Off needs no confirm. Agree it with the user first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `on` | boolean | yes |  |
+| `depth` | integer |  | Businesses read per check (default 20). |
+| `confirm` | boolean |  | Must be true to switch on. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `save_serp_screenshot`
+
+SPENDS $0.004. A picture of the latest stored Google check for a tracked keyword, copied to RankLens's file storage so the client report can show how the page looked. DataForSEO keeps a search for 30 days, so the check must be newer than 29 days and have a task id (checks made before 8 Oct 2026 do not). Without confirm: true it is a dry run that shows the cost and whether the picture can be taken. A check already photographed is returned and costs nothing.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keyword` | string | yes |  |
+| `confirm` | boolean |  | Must be true to spend $0.004. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_report_screenshots`
+
+The per-client "Report screenshots" switch (OFF for every client until the user turns it on): every 28 days the server takes a picture of Google's results for the client's most important tracked keywords (money keywords first, then the most valuable), up to `max` (default 6), $0.004 each, kept in file storage for the client report. Switching on SPENDS: without confirm: true it returns only the monthly cost. Off needs no confirm. Agree it with the user first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `on` | boolean | yes |  |
+| `max` | integer |  | Keywords photographed per month (default 6). |
+| `confirm` | boolean |  | Must be true to switch on. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
 ### `set_project_domain`
 
 Set the canonical domain a client is resolved by (any form accepted; stored as a bare host like acme.com).
@@ -941,7 +976,7 @@ Read-only: proposes next month's Work Plan for a client, each item with the reas
 
 ### `client_report`
 
-One client's monthly report, built from the same numbers RankLens holds: Search Console for the month against the month before and the same month last year (clicks, impressions, click-through rate, average position), the pages that gained, the keywords that reached page 1, what to watch; the work finished in the month with the operator's own notes and, for the first ten, an early 'did it work?' read labelled indicative; the links (planned, live, verified, lost, spend, cost per verified link) and press release (placements and independent sources) for the month; open issues; and next month's plan. Returns the report as data and as one self-contained printable HTML page (`html`). A month that isn't settled yet, a missing previous month and a client without Search Console are said plainly in `notes`; nothing is invented. `preparedBy` is printed only if you pass it (the user's agency name: never added on its own). Read-only.
+One client's monthly report, built from the same numbers RankLens holds: Search Console for the month against the month before and the same month last year (clicks, impressions, click-through rate, average position), the pages that gained, the keywords that reached page 1, what to watch; the work finished in the month with the operator's own notes and, for the first ten, an early 'did it work?' read labelled indicative; the links (planned, live, verified, lost, spend, cost per verified link) and press release (placements and independent sources) for the month; open issues; where the shop shows on the map (the newest map grid scans against the ones before), its Google Business Profile against the businesses it is compared with, whether AI assistants name it (a sample, said to be one) and pictures of Google's results already taken (each section only if the server holds that data); and next month's plan. Returns the report as data and as one self-contained printable HTML page (`html`). A month that isn't settled yet, a missing previous month and a client without Search Console are said plainly in `notes`; nothing is invented. `preparedBy` is printed only if you pass it (the user's agency name: never added on its own). Read-only.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1158,6 +1193,24 @@ Each tracked keyword's Google Ads searches a month in ITS OWN city (not the whol
 | `refresh` | boolean |  | Post a new set of tasks now (the switch must be on). |
 | `confirm` | boolean |  | Must be true, with refresh, to spend. |
 
+### `local_finder_ranks`
+
+Read-only. For each tracked keyword with a stored Local Finder check, the shop's rank in Google's "More places" list (the list behind the 3-pack; its order differs from the map's and from the pack's), the change since the check before, and the top businesses. Exists only for clients whose Local Finder switch (set_local_finder) is on and has run.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keyword` | string |  | One tracked keyword (default: all). |
+| `top` | integer |  | Businesses to list per keyword (default 5). |
+
+### `serp_screenshots`
+
+Read-only. The screenshots kept for a client (newest first): the keyword, where and when it was searched, when the picture was taken, and a link that opens it (sign in to RankLens first). Taken with save_serp_screenshot, the monthly report set (set_report_screenshots) or the SERP detail in the app.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
 ### `request_linkmap_score`
 
 Queue ONE job for LinkMap (it runs on the user's Mac, pulls the job from RankLens and posts the result back): `score_placement` for a Link Plan item (stage 'draft' = the planned link as its kit is written, 'live' = the published link), `score_page` for a page (the changes it needs against the top competitor pages; pass the keyword), or `compare_options` for 2–3 vendor / article options for one planned link. Only for a client whose 'Send to LinkMap' switch is ON (the user's switch, in the app; refused otherwise). Queuing spends nothing: whatever LinkMap pays for it prices and caps itself. Jobs wait while the Mac is off. Read the answer later with linkmap_results. dryRun says whether it would queue.
@@ -1224,13 +1277,14 @@ Read-only. Prompts generated from the client's tracked keywords (service + city 
 
 ### `set_ai_prompts`
 
-Write (dryRun: true first, show the user, run it only on their yes). Replaces the client's saved prompt list with the one given (at most 60; at most 5 starred = run daily; text at most 500 characters; never the agency's name or 'disavow'). It changes ONLY the list: it never switches AI tracking on and spends nothing, so nothing is sent until the user switches tracking on in the app. Ids are made from the text, so the same prompt keeps its history.
+Write (dryRun: true first, show the user, run it only on their yes). Replaces the client's saved prompt list with the one given (at most 60; at most 5 starred = run daily; text at most 500 characters; never the agency's name or 'disavow'). It changes ONLY the list and never switches AI tracking on or off. With tracking OFF it spends nothing (nothing is sent until the user switches tracking on in the app). With tracking ON more prompts mean more runs and a higher monthly cost: the dry run shows the monthly cost before and after, and the save needs confirm: true when it rises. Ids are made from the text, so the same prompt keeps its history, and a prompt kept from the old list keeps its other fields (platforms, keyword).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `prompts` | { text: string, kind: `commercial` \| `question` \| `brand` \| `compare` \| `near-me`, starred?: boolean, active?: boolean }[] | yes |  |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+| `confirm` | boolean |  | true: save even though, with tracking ON, the monthly cost rises (after the user's yes). |
 
 ### `ai_visibility`
 

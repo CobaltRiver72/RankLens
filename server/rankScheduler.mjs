@@ -33,6 +33,8 @@ import { competitorsToPull, isPullDue } from "../src/lib/market/pullSchedule.ts"
 import { assessRun, assessMaps, RETRY_AFTER_MS, ACCEPT_AFTER_SUSPECTS } from "../src/lib/serp/suspect.ts";
 import { mapsCheckCost } from "../src/lib/serp/depth.ts";
 import { effectiveMapsSchedule } from "../src/lib/rank/mapsSchedule.ts";
+import { effectiveFinderSchedule } from "../src/lib/rank/finderSchedule.ts";
+import { localFinderCost } from "../src/lib/dataforseo/prices.ts";
 import { syncEvents } from "./serpChanges.mjs";
 import { normalizeDomain } from "../src/lib/projectDomain.ts";
 import { resolveCheckPoint, organicCoordinate, mapsCoordinate, checkedFromLabel, DEFAULT_MAPS_ZOOM } from "../src/lib/serp/point.ts";
@@ -105,11 +107,12 @@ function originOf(project, tracked, loc) {
   return { pt, from };
 }
 
-/** The request items one chunk sends: a point asks by coordinate, otherwise by the city's location code (or name). */
+/** The request items one chunk sends: a point asks by coordinate, otherwise by the city's location code (or name). `maps` is false (organic), true (Google Maps) or "finder" (Local Finder: zoom 4z-18z). */
 function requestItems(chunk, g, maps) {
   return chunk.map((c, n) => {
+    const zoom = Math.min(maps === "finder" ? 18 : 21, c.project.mapsSchedule?.zoom ?? DEFAULT_MAPS_ZOOM);
     const where = c.pt
-      ? { locationCoordinate: maps ? mapsCoordinate(c.pt, c.project.mapsSchedule?.zoom ?? DEFAULT_MAPS_ZOOM) : organicCoordinate(c.pt) }
+      ? { locationCoordinate: maps ? mapsCoordinate(c.pt, zoom) : organicCoordinate(c.pt) }
       : g.loc.locationCode != null
         ? { locationCode: g.loc.locationCode }
         : { locationName: g.loc.locationName };
@@ -119,7 +122,7 @@ function requestItems(chunk, g, maps) {
       ...where,
       device: g.device,
       depth: g.depth,
-      ...(maps && c.project.mapsSchedule?.searchPlaces === false ? { searchPlaces: false } : {}),
+      ...(maps === true && c.project.mapsSchedule?.searchPlaces === false ? { searchPlaces: false } : {}),
     };
   });
 }
@@ -136,7 +139,7 @@ function requestItems(chunk, g, maps) {
  *   maxPerRun?: number,
  * }} o
  */
-export function createRankScheduler({ vault, store, spend, serp, maps = null, gbp = null, grid = null, area = null, volumes = null, pullCompetitor = null, stateFile, now = Date.now, log = console, maxPerRun = 2000 }) {
+export function createRankScheduler({ vault, store, spend, serp, maps = null, finder = null, shots = null, gbp = null, grid = null, area = null, volumes = null, pullCompetitor = null, stateFile, now = Date.now, log = console, maxPerRun = 2000 }) {
   let state = { version: 1, runs: [] };
   let loaded = false;
   let running = null;
@@ -209,15 +212,26 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, gb
   }
 
   /** Every keyword whose map check (Google Maps' businesses) is due, for clients that switched the map pack on. */
-  function dueMaps(tables, { projectId = null, force = false } = {}) {
+  function dueMaps(tables, o = {}) {
+    return dueList(tables, { ...o, kind: "maps" });
+  }
+
+  /** Every keyword whose Local Finder check is due, for clients that switched it on. */
+  function dueFinder(tables, o = {}) {
+    return dueList(tables, { ...o, kind: "finder" });
+  }
+
+  function dueList(tables, { projectId = null, force = false, kind = "maps" } = {}) {
     const at = now();
     const groups = new Map();
     let due = 0;
+    const switchOf = kind === "finder" ? (p) => p.finderSchedule?.on : (p) => p.mapsSchedule?.on;
+    const scheduleOf = kind === "finder" ? effectiveFinderSchedule : effectiveMapsSchedule;
     for (const p of (tables.project || []).filter((x) => x && !x.trashedAt && !x.deletedAt && (!projectId || x.id === projectId))) {
-      if (!p.mapsSchedule?.on || !p.rankSchedule || p.rankSchedule.cadence === "off") continue;
-      const last = store.lastChecked(p.id, "maps");
+      if (!switchOf(p) || !p.rankSchedule || p.rankSchedule.cadence === "off") continue;
+      const last = store.lastChecked(p.id, kind);
       for (const k of (tables.trackedKeyword || []).filter((x) => x.projectId === p.id && x.status === "active")) {
-        const e = effectiveMapsSchedule(p, k);
+        const e = scheduleOf(p, k);
         if (!e || unschedulable(k)) continue;
         const loc = toSerpLocation(k.location);
         const prev = last.get(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}|${e.device}`);
@@ -236,19 +250,23 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, gb
   }
 
   /** The map checks that are due: each through the spend ceiling first, stored (never in the vault), judged like the rest. */
-  async function runMapsPass(tables, run, { projectId, force }) {
-    if (!maps) return;
-    const { groups, due } = dueMaps(tables, { projectId, force });
-    run.mapsDue = due;
+  const runMapsPass = (tables, run, o) => runListPass({ kind: "maps", provider: maps, dueFn: dueMaps, costOf: mapsCheckCost, prefix: "maps" }, tables, run, o);
+  /** The Local Finder checks that are due: the same, its own kind and its own counts. */
+  const runFinderPass = (tables, run, o) => runListPass({ kind: "finder", provider: finder, dueFn: dueFinder, costOf: localFinderCost, prefix: "finder" }, tables, run, o);
+
+  async function runListPass({ kind, provider, dueFn, costOf, prefix }, tables, run, { projectId, force }) {
+    if (!provider) return;
+    const { groups, due } = dueFn(tables, { projectId, force });
+    run[`${prefix}Due`] = due;
     if (!due || run.stopped) return;
-    if (maps.available?.() === false) {
+    if (provider.available?.() === false) {
       run.stopped = "no DataForSEO key on this server";
       return;
     }
     const fresh = [];
-    run.mapsChecked = 0;
-    run.mapsFailed = 0;
-    run.mapsCostUsd = 0;
+    run[`${prefix}Checked`] = 0;
+    run[`${prefix}Failed`] = 0;
+    run[`${prefix}CostUsd`] = 0;
     let budget = maxPerRun;
     outer: for (const g of groups) {
       for (let i = 0; i < g.items.length; i += BATCH) {
@@ -257,21 +275,21 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, gb
           run.stopped = `the most checks one run makes (${maxPerRun}); the rest go next time`;
           break outer;
         }
-        const cost = +(chunk.length * mapsCheckCost(g.depth)).toFixed(6);
+        const cost = +(chunk.length * costOf(g.depth)).toFixed(6);
         const verdict = await spend.reserve({ dataforseoUsd: cost });
         if (!verdict.ok) {
           run.stopped = verdict.reason || "the daily DataForSEO spend ceiling";
           break outer;
         }
-        run.mapsCostUsd = +(run.mapsCostUsd + cost).toFixed(6);
+        run[`${prefix}CostUsd`] = +(run[`${prefix}CostUsd`] + cost).toFixed(6);
         run.costUsd = +(run.costUsd + cost).toFixed(6);
         budget -= chunk.length;
-        const req = requestItems(chunk, g, true);
+        const req = requestItems(chunk, g, kind === "finder" ? "finder" : true);
         let results;
         try {
-          results = await maps(req);
+          results = await provider(req);
         } catch (e) {
-          run.mapsFailed += chunk.length;
+          run[`${prefix}Failed`] += chunk.length;
           run.error = String(e?.message || e);
           continue;
         }
@@ -280,7 +298,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, gb
           if (!c) continue;
           const checkedAt = r.checkedAt || now();
           const row = {
-            id: `maps|${c.project.id}|${rosterKey(c.keyword)}|${String(g.loc.locationName).toLowerCase()}|${g.device}|${checkedAt}`,
+            id: `${kind}|${c.project.id}|${rosterKey(c.keyword)}|${String(g.loc.locationName).toLowerCase()}|${g.device}|${checkedAt}`,
             projectId: c.project.id,
             keyword: c.keyword,
             locationScope: g.loc.scope,
@@ -291,15 +309,16 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, gb
             items: r.items ?? [],
             itemTypes: r.itemTypes ?? [],
             depth: g.depth,
-            kind: "maps",
+            kind,
             ...(r.proof ? { proof: r.proof } : {}),
             checkedFrom: c.from,
+            ...(r.taskId ? { taskId: r.taskId } : {}),
             ...(r.error ? { error: String(r.error) } : {}),
           };
           store.addCheck(row, "schedule");
-          if (r.error) run.mapsFailed++;
+          if (r.error) run[`${prefix}Failed`]++;
           else {
-            run.mapsChecked++;
+            run[`${prefix}Checked`]++;
             fresh.push(row);
           }
         }
@@ -307,12 +326,12 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, gb
     }
     let aside = 0;
     for (const row of fresh) {
-      const prev = store.lastGood(row.projectId, row.keyword, row.locationName, row.device, row.checkedAt, "maps");
-      const v = assessMaps({ items: row.items, proof: row.proof ?? null, previous: prev?.items ?? null, earlierSuspects: store.suspectsBefore(row.projectId, row.keyword, row.locationName, row.device, row.checkedAt, "maps") });
+      const prev = store.lastGood(row.projectId, row.keyword, row.locationName, row.device, row.checkedAt, kind);
+      const v = assessMaps({ kind, items: row.items, proof: row.proof ?? null, previous: prev?.items ?? null, earlierSuspects: store.suspectsBefore(row.projectId, row.keyword, row.locationName, row.device, row.checkedAt, kind) });
       if (v.suspect && store.markSuspect(row.id, v.suspect)) aside++;
       if (v.accepted) store.noteCheck(row.id, v.accepted);
     }
-    if (aside) run.mapsSuspect = aside;
+    if (aside) run[`${prefix}Suspect`] = aside;
   }
 
   /**
@@ -355,6 +374,17 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, gb
         run.gridError = String(e?.message || e);
         log.warn?.(`[rank] grid: ${run.gridError}`);
       }
+    }
+  }
+
+  /** The monthly report screenshots (server/shots.mjs): only for clients whose "Report screenshots" switch is on. */
+  async function runShotsPass(tables, run, projectId) {
+    if (run.stopped || !shots) return;
+    try {
+      await shots.run(tables, run, { projectId });
+    } catch (e) {
+      run.shotsError = String(e?.message || e);
+      log.warn?.(`[rank] shots: ${run.shotsError}`);
     }
   }
 
@@ -585,7 +615,9 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, gb
       state.skipped = skipped.slice(0, 200);
       if (!due) {
         await runMapsPass(snap.tables, run, { projectId, force });
+        await runFinderPass(snap.tables, run, { projectId, force });
         await runGbpPass(snap.tables, run, projectId);
+        await runShotsPass(snap.tables, run, projectId);
         return run;
       }
       if (!serp || serp.available?.() === false) {
@@ -635,6 +667,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, gb
               itemTypes: r.itemTypes ?? [],
               depth: g.depth,
               ...(r.proof ? { proof: r.proof } : {}),
+              ...(r.taskId ? { taskId: r.taskId } : {}),
               checkedFrom: c.from,
               ...(r.error ? { error: String(r.error) } : {}),
             };
@@ -662,7 +695,9 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, gb
       const w = await writeLatest(latestRows);
       if (w.failed) run.vault = `the latest checks were stored, but not put in the vault: ${w.failed}`;
       await runMapsPass(snap.tables, run, { projectId, force });
+      await runFinderPass(snap.tables, run, { projectId, force });
       await runGbpPass(snap.tables, run, projectId);
+      await runShotsPass(snap.tables, run, projectId);
       return run;
     } catch (e) {
       run.error = String(e?.message || e);
@@ -694,7 +729,9 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, gb
       const { groups, skipped, due } = dueOf(snap.tables, { projectId });
       const m = maps ? dueMaps(snap.tables, { projectId }) : { groups: [], due: 0 };
       const mapsCostUsd = +m.groups.reduce((n, g) => n + g.items.length * mapsCheckCost(g.depth), 0).toFixed(4);
-      return { due, mapsDue: m.due, costUsd: +(groups.reduce((n, g) => n + g.items.length * serpCheckCost(g.depth), 0) + mapsCostUsd).toFixed(4), mapsCostUsd, skipped };
+      const f = finder ? dueFinder(snap.tables, { projectId }) : { groups: [], due: 0 };
+      const finderCostUsd = +f.groups.reduce((n, g) => n + g.items.length * localFinderCost(g.depth), 0).toFixed(4);
+      return { due, mapsDue: m.due, ...(f.due ? { finderDue: f.due } : {}), costUsd: +(groups.reduce((n, g) => n + g.items.length * serpCheckCost(g.depth), 0) + mapsCostUsd + finderCostUsd).toFixed(4), mapsCostUsd, ...(f.due ? { finderCostUsd } : {}), skipped };
     },
     async status() {
       await load();
@@ -747,6 +784,17 @@ export function dataforseoMaps(env = process.env) {
     if (!env.DATAFORSEO_LOGIN || !env.DATAFORSEO_PASSWORD) throw new Error("no DataForSEO key on this server");
     const { mapsCheck } = await import("../companion/providers/dataforseo.mjs");
     return mapsCheck(items, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, mode: "standard", locationBook: await locationBookFor(env) });
+  };
+  fn.available = () => !!(env.DATAFORSEO_LOGIN && env.DATAFORSEO_PASSWORD);
+  return fn;
+}
+
+/** DataForSEO's Local Finder call as the scheduler uses it (standard queue, $0.0006 per 10 results). */
+export function dataforseoFinder(env = process.env) {
+  const fn = async (items) => {
+    if (!env.DATAFORSEO_LOGIN || !env.DATAFORSEO_PASSWORD) throw new Error("no DataForSEO key on this server");
+    const { finderCheck } = await import("../companion/providers/dataforseo.mjs");
+    return finderCheck(items, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, mode: "standard", locationBook: await locationBookFor(env) });
   };
   fn.available = () => !!(env.DATAFORSEO_LOGIN && env.DATAFORSEO_PASSWORD);
   return fn;

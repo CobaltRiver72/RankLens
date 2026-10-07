@@ -190,15 +190,17 @@ async function liveBatch(batch, auth, payloadFn, resultBuilder, signal, family =
   const tasks = Array.isArray(json.tasks) ? json.tasks : [];
   return batch.map((it, i) => {
     const task = tasks[i];
+    // The task id travels with a result (a screenshot of that very SERP can be asked for within 30 days).
+    const withId = (r) => (task?.id ? { ...r, taskId: task.id } : r);
     // 40102 "No Search Results" IS a valid answer (e.g. a site: query on an
     // unindexed page, or a keyword with no results at that location) — record
     // it as an empty result, never an error (an error would be re-billed on
     // every subsequent run).
-    if (task?.status_code === 40102) return resultBuilder(it, [], undefined, taskProof(task));
+    if (task?.status_code === 40102) return withId(resultBuilder(it, [], undefined, taskProof(task)));
     if (!task || (task.status_code && task.status_code >= 40000)) {
       return resultBuilder(it, undefined, task?.status_message || "No task result returned");
     }
-    return resultBuilder(it, organicItems(task), undefined, taskProof(task));
+    return withId(resultBuilder(it, organicItems(task), undefined, taskProof(task)));
   });
 }
 
@@ -414,6 +416,31 @@ function serpTaskPayload(item, language) {
   };
 }
 
+/**
+ * The advertisers inside one Local Services Ads box, as `local_services` items ranked 1, 2, 3 (in the order shown). A box
+ * with no readable list is still one item (a box was shown), so the flag never depends on the inner shape.
+ */
+export function lsaAdvertisers(box) {
+  const inner = Array.isArray(box?.items) ? box.items.filter((x) => x && typeof x === "object") : [];
+  const list = inner.length ? inner : [box];
+  const out = [];
+  for (const a of list.slice(0, 12)) {
+    const row = { type: "local_services", rankGroup: out.length + 1, rankAbsolute: box.rank_absolute };
+    const title = a.title ?? a.name ?? a.business_name;
+    if (typeof title === "string" && title) row.title = title.slice(0, 200);
+    if (typeof a.url === "string" && a.url) row.url = a.url;
+    if (typeof a.domain === "string" && a.domain) row.domain = a.domain;
+    if (a.cid) row.cid = String(a.cid);
+    if (a.phone) row.phone = String(a.phone);
+    const rv = a.rating?.value ?? (typeof a.rating === "number" ? a.rating : undefined);
+    const rc = a.rating?.votes_count ?? a.reviews_count ?? a.rating_count;
+    if (typeof rv === "number") row.ratingValue = rv;
+    if (typeof rc === "number") row.ratingVotes = rc;
+    out.push(row);
+  }
+  return out;
+}
+
 /** Trim a raw DataForSEO items array to what the SERP Tracker UI needs. Keeps
  *  the full SERP module structure (organic + local_pack + whatever else
  *  Google showed — never collapsed to a single number) but drops SERP-layout
@@ -422,6 +449,12 @@ function trimSerpItems(rawItems) {
   const out = [];
   for (const it of rawItems) {
     if (!it || typeof it.type !== "string") continue;
+    // Local Services Ads (the "Google guaranteed" box): free in every organic answer. One item per advertiser, in the
+    // order Google shows them, so "who runs ads here" is a list. The box's own shape varies, so read it defensively.
+    if (it.type === "local_services" || it.type === "local_services_pack") {
+      out.push(...lsaAdvertisers(it));
+      continue;
+    }
     const row = {
       type: it.type,
       rankGroup: it.rank_group,
@@ -625,6 +658,117 @@ export async function mapsCheck(items, opts = {}, onResult) {
   return runBatched(items, auth, mode, payloadFn, buildMapsResult, (it, e) => buildMapsResult(it, undefined, e?.message || e), onResult, signal, "maps");
 }
 
+
+// --- Local Finder ("More places": the list behind the 3-pack) --------------------------------------------------------
+//
+// `/v3/serp/google/local_finder/{task_post,task_get/advanced,live/advanced}`: the businesses Google lists when someone taps
+// "More places". Its order is not Maps' order, so it is its own check kind ("finder"). A location by coordinate is
+// "lat,lng,Nz" (4z–18z), like Maps. Billed $0.0006 per 10 results on the standard queue.
+
+/** The Local Finder task for one keyword: 20 results by default (two pages: the 3-pack's list and the next). */
+function finderTaskPayload(item, language) {
+  return {
+    keyword: String(item.keyword),
+    language_code: language,
+    device: item.device === "mobile" ? "mobile" : "desktop",
+    depth: Math.min(100, Math.max(10, Math.ceil((Number(item.depth) || 20) / 10) * 10)),
+    ...locationFields(item),
+  };
+}
+
+/** The businesses in Local Finder order. Google labels them `local_pack`; they are stored as `finder`, never mixed with the 3-pack. */
+export function trimFinderItems(rawItems) {
+  const out = [];
+  for (const it of Array.isArray(rawItems) ? rawItems : []) {
+    if (!it || (it.type !== "local_pack" && it.type !== "local_finder")) continue;
+    const row = { type: "finder", rankGroup: it.rank_group, rankAbsolute: it.rank_absolute };
+    if (it.title) row.title = it.title;
+    if (it.url) row.url = it.url;
+    if (it.domain) row.domain = it.domain;
+    if (it.cid) row.cid = String(it.cid);
+    if (it.place_id) row.placeId = String(it.place_id);
+    if (it.phone) row.phone = it.phone;
+    if (it.address) row.address = it.address;
+    if (it.category) row.category = it.category;
+    if (it.rating && typeof it.rating === "object") {
+      if (it.rating.value != null) row.ratingValue = it.rating.value;
+      if (it.rating.votes_count != null) row.ratingVotes = it.rating.votes_count;
+    }
+    if (typeof it.latitude === "number" && typeof it.longitude === "number") {
+      row.lat = it.latitude;
+      row.lng = it.longitude;
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+function buildFinderResult(item, rawItems, error, proof) {
+  if (error !== undefined) return { id: item.id, keyword: item.keyword, checkedAt: Date.now(), items: [], itemTypes: [], error: String(error) };
+  const items = trimFinderItems(rawItems || []);
+  return {
+    id: item.id,
+    keyword: item.keyword,
+    checkedAt: Date.now(),
+    items,
+    itemTypes: items.length ? ["finder"] : [],
+    ...(proof ? { proof: { ...proof, sent: askedOf(item, finderTaskPayload(item, DEFAULT_LANGUAGE)) } } : {}),
+  };
+}
+
+/** Local Finder for each {keyword, location, device}: the businesses in "More places" order. */
+export async function finderCheck(items, opts = {}, onResult) {
+  const { login, password, mode = "standard", language = DEFAULT_LANGUAGE, signal, locationBook } = opts;
+  if (!login || !password) throw new Error("DataForSEO requires login and password.");
+  const auth = authHeader(login, password);
+  if (locationBook) await locationBook.resolveItems(items);
+  const payloadFn = (it) => finderTaskPayload(it, language);
+  return runBatched(items, auth, mode, payloadFn, buildFinderResult, (it, e) => buildFinderResult(it, undefined, e?.message || e), onResult, signal, "local_finder");
+}
+
+// --- SERP screenshot (phase R, $0.004) -----------------------------------------------------------------------------------
+//
+// `POST /v3/serp/screenshot` with the id of a stored SERP task (kept 30 days) answers with a link to a picture of that results
+// page. The link lasts ONE DAY, so the caller copies the bytes straight into the file store (server/shots.mjs).
+
+const MAX_SHOT_BYTES = 10 * 1024 * 1024;
+
+/** The picture link inside a screenshot answer; the shape varies a little, so look in the likely places. */
+export function screenshotUrl(task) {
+  const r0 = Array.isArray(task?.result) ? task.result[0] : null;
+  const first = Array.isArray(r0?.items) ? r0.items[0] : r0;
+  for (const k of ["image", "image_url", "url"]) {
+    const v = first?.[k] ?? r0?.[k];
+    if (typeof v === "string" && /^https?:\/\//i.test(v)) return v;
+  }
+  return null;
+}
+
+/**
+ * Ask for the picture of one stored SERP task and download it (at most 10 MB). The link is only followed when it is https, or on
+ * the same host as the API itself (the sandbox and the test fake): nothing else the answer names is fetched.
+ * @returns {Promise<{ bytes: Buffer, contentType: string }>}
+ */
+export async function serpScreenshot(taskId, opts = {}) {
+  const { login, password, signal } = opts;
+  if (!login || !password) throw new Error("DataForSEO requires login and password.");
+  if (!taskId) throw new Error("This check has no DataForSEO task id, so it cannot be photographed.");
+  const json = await dfsRequest("/v3/serp/screenshot", "POST", authHeader(login, password), [{ task_id: String(taskId) }], signal);
+  const task = Array.isArray(json.tasks) ? json.tasks[0] : null;
+  if (!task || (task.status_code && task.status_code >= 40000)) throw new Error(task?.status_message || "DataForSEO returned no screenshot");
+  const link = screenshotUrl(task);
+  if (!link) throw new Error("DataForSEO's answer had no picture link");
+  const u = new URL(link);
+  const api = new URL(dataforseoBase());
+  if (u.protocol !== "https:" && u.origin !== api.origin) throw new Error("The picture link is not https; it was not followed");
+  const res = await fetch(link, { signal });
+  if (!res.ok) throw new Error(`The picture could not be downloaded (HTTP ${res.status})`);
+  const len = Number(res.headers.get("content-length") || 0);
+  if (len > MAX_SHOT_BYTES) throw new Error("The picture is larger than 10 MB; it was not stored");
+  const bytes = Buffer.from(await res.arrayBuffer());
+  if (bytes.length > MAX_SHOT_BYTES) throw new Error("The picture is larger than 10 MB; it was not stored");
+  return { bytes, contentType: res.headers.get("content-type") || "" };
+}
 
 // --- the free Google locations list ----------------------------------------------------------------
 

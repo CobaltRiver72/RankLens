@@ -21,6 +21,7 @@ import type { LinkPlanItem, PrRelease } from "../db.ts";
 import { OPEN_ISSUE_STATUSES } from "../issues/model.ts";
 import { AREA_LABEL, AREA_ORDER, kindLabel, type WorkArea } from "../work/types.ts";
 import type { WorkVerdict } from "../work/results.ts";
+import { LOCAL_CSS, buildLocalSections, localHeadline, renderLocalHtml, type LocalSections, type ReportLocalInput } from "./local.ts";
 
 export interface Totals {
   clicks: number;
@@ -91,6 +92,8 @@ export interface ReportInput {
   prReleases: readonly PrRelease[];
   syndication: readonly SyndicationRecord[];
   issues: readonly ReportIssue[];
+  /** The map grid, Business Profile, AI answers and Google pictures the caller read (src/lib/report/local.ts). Absent: no local sections. */
+  local?: ReportLocalInput;
 }
 
 const pct = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 1000) / 10 : null);
@@ -201,6 +204,8 @@ export interface ClientReport {
   };
   pr: null | { releases: { headline: string; status: string; placements: number; live: number; independentSources: number; cost?: string }[]; spend: string; summary: string };
   issues: { open: number; openHighOrCritical: number };
+  /** Where the shop shows on the map, its Business Profile against the businesses it is compared with, AI answers, pictures of Google's results. */
+  local?: LocalSections;
   next: { month: string; monthLabel: string; items: { title: string; why?: string }[]; more: number };
   notes: string[];
 }
@@ -336,12 +341,22 @@ export function buildReport(i: ReportInput): ClientReport {
   const open = i.issues.filter((x) => (OPEN_ISSUE_STATUSES as readonly string[]).includes(x.status));
   const issues = { open: open.length, openHighOrCritical: open.filter((x) => x.severity === "high" || x.severity === "critical").length };
 
+  // --- the local sections (map grid, Business Profile, AI answers, pictures) ---
+  let local: LocalSections | undefined;
+  if (i.local) {
+    const l = buildLocalSections(i.local, i.month);
+    if (l.grid || l.gbp || l.ai || l.shots.length) {
+      local = l;
+      headline.push(...localHeadline(l));
+    }
+  }
+
   // --- next month ---
   const planned = plannedNext;
   const nextPlan = { month: next, monthLabel: monthLabel(next), items: planned.slice(0, 8).map((w) => ({ title: w.title, ...(w.dedupeKey?.startsWith("plan:") && w.notes && w.notes.length < 220 ? { why: w.notes } : {}) })), more: Math.max(0, planned.length - 8) };
 
   if (!headline.length) headline.push(`No traffic numbers, finished work or placements are on record for ${monthLabel(i.month)}.`);
-  return { client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), headline, search, work: { total: done.length, byArea }, links, pr, issues, next: nextPlan, notes };
+  return { client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), headline, search, work: { total: done.length, byArea }, links, pr, issues, ...(local ? { local } : {}), next: nextPlan, notes };
 }
 
 // --- HTML ----------------------------------------------------------------------------------
@@ -374,6 +389,7 @@ ${s.wins.reachedPageOne.length ? `<h3>Keywords that reached page 1</h3><div clas
 ${s.topQueries.length ? `<h3>Top searches</h3><div class="table-wrap"><table><thead><tr><th>Search</th><th class="n">Clicks</th><th class="n">Impressions</th><th class="n">Position</th></tr></thead><tbody>${s.topQueries.map((q) => `<tr><td>${esc(q.query)}${q.branded ? ' <span class="tag">brand</span>' : ""}</td><td class="n">${fmt(q.clicks)}</td><td class="n">${fmt(q.impressions)}</td><td class="n">${q.position}</td></tr>`).join("")}</tbody></table></div>` : ""}
 ${s.watch.pages.length ? `<h3>Watching</h3><p class="sub">Pages that lost clicks this month.</p><div class="table-wrap"><table><thead><tr><th>Page</th><th class="n">Clicks</th><th class="n">Last month</th><th class="n">Change</th></tr></thead><tbody>${s.watch.pages.map((p) => `<tr><td>${esc(pathOf(p.page))}${p.onNextPlan ? ` <span class="sub">(on next month's plan)</span>` : ""}</td><td class="n">${fmt(p.clicks)}</td><td class="n">${fmt(p.before)}</td><td class="n bad">${esc(sgn(p.changePct))}</td></tr>`).join("")}</tbody></table></div>` : ""}</section>`);
   }
+  if (r.local) sections.push(renderLocalHtml(r.local));
   if (r.work.total) {
     sections.push(`<section><h2>Work completed</h2><p class="sub">${r.work.total} item${r.work.total === 1 ? "" : "s"} finished in ${esc(r.monthLabel)}.</p>${r.work.byArea.map((a) => `<h3>${esc(a.label)}</h3><ul class="work">${a.items.map((w) => `<li><span class="d">${esc(w.doneOn)}</span> <strong>${esc(w.title)}</strong>${w.subject ? ` <span class="sub">${esc(w.subject)}</span>` : ""}${w.observed ? `<div class="sub">${esc(w.observed)}</div>` : ""}${w.earlyRead ? `<div class="sub early">Early read: ${esc(w.earlyRead)}</div>` : ""}</li>`).join("")}</ul>`).join("")}</section>`);
   }
@@ -400,6 +416,6 @@ h1{margin:0;font-size:24px}h2{font-size:17px;margin:24px 0 4px}h3{font-size:14px
 .good{color:var(--good)}.bad{color:var(--bad)}table{width:100%;border-collapse:collapse;font-size:13px;margin:6px 0}th,td{text-align:left;padding:6px 8px;border-top:1px solid var(--line);vertical-align:top}
 th{color:var(--mute);font-weight:600;font-size:12px;border-top:0}.n{text-align:right;font-variant-numeric:tabular-nums}.tag{background:#eef0f6;color:var(--mute);border-radius:4px;padding:0 4px;font-size:11px}
 ul.work{margin:4px 0;padding-left:18px}ul.work li{margin:4px 0}.d{color:var(--mute);font-variant-numeric:tabular-nums}.early{font-style:italic}.notes{background:#f7f7fa;border-radius:8px;padding:4px 14px 10px;margin-top:24px}
-.table-wrap{overflow-x:auto}@media print{main{padding:0}section{break-inside:avoid-page}.kpi{break-inside:avoid}}
+.table-wrap{overflow-x:auto}${LOCAL_CSS}@media print{main{padding:0}section{break-inside:avoid-page}.kpi{break-inside:avoid}}
 </style></head><body><main><header><h1>${esc(r.client.name)}</h1><div class="sub">Monthly SEO report — ${esc(r.monthLabel)}${r.client.domain ? ` · ${esc(r.client.domain)}` : ""}${r.preparedBy ? ` · prepared by ${esc(r.preparedBy)}` : ""}</div></header>${sections.join("")}</main></body></html>`;
 }

@@ -204,14 +204,15 @@ export function assessRun(checks: readonly AssessInput[]): RunVerdict {
  * it (under half, when that one had at least 5). With no good check before it, never suspect; after two in a row the
  * next is accepted, as for organic checks.
  */
-export function assessMaps(c: { items: readonly RankedItem[]; previous: readonly RankedItem[] | null; earlierSuspects?: number; proof?: CheckProof | null }): { suspect?: string; accepted?: string } {
+export function assessMaps(c: { items: readonly RankedItem[]; previous: readonly RankedItem[] | null; earlierSuspects?: number; proof?: CheckProof | null; /** "finder" judges the Local Finder list the same way. */ kind?: "maps" | "finder" }): { suspect?: string; accepted?: string } {
   const wrong = locationMismatch(c.proof);
   if (wrong) return (c.earlierSuspects ?? 0) >= ACCEPT_AFTER_SUSPECTS ? { accepted: `unusual (${wrong}) but it held after ${c.earlierSuspects} checks, so it is taken as real` } : { suspect: wrong };
   if (!c.previous) return {};
-  const count = (items: readonly RankedItem[]) => new Set(items.filter((i) => i.type === "maps" && i.rankGroup != null).map((i) => i.rankGroup)).size;
+  const type = c.kind ?? "maps";
+  const count = (items: readonly RankedItem[]) => new Set(items.filter((i) => i.type === type && i.rankGroup != null).map((i) => i.rankGroup)).size;
   const got = count(c.items);
   const was = count(c.previous);
   if (was < 5 || got >= was / 2) return {};
-  const reason = `only ${got} businesses came back from Google Maps, ${was} the time before`;
+  const reason = `only ${got} businesses came back from ${type === "finder" ? "the Local Finder" : "Google Maps"}, ${was} the time before`;
   return (c.earlierSuspects ?? 0) >= ACCEPT_AFTER_SUSPECTS ? { accepted: `unusual (${reason}) but it held after ${c.earlierSuspects} checks, so it is taken as real` } : { suspect: reason };
 }

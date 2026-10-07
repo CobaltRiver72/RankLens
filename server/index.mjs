@@ -785,6 +785,11 @@ async function startMarket() {
       const V = await import("./volumes.mjs");
       volumeTracker = V.createVolumeTracker({ store: opened.store, spend: companion.spend, provider: V.dataforseoVolumes() });
     });
+    let shotTracker = null;
+    await optionalStart("report screenshots", async () => {
+      const SH = await import("./shots.mjs");
+      shotTracker = SH.createShotTracker({ store: opened.store, spend: companion.spend, files, provider: SH.dataforseoShots() });
+    });
     gridScanner?.sweepStale(0); // a scan left "running" by the last process can never finish
     if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_RANK_SCHEDULER ?? "").trim())) {
       console.log(`[ranklens] market     store on; rank schedule off (RANKLENS_RANK_SCHEDULER=${process.env.RANKLENS_RANK_SCHEDULER})`);
@@ -797,6 +802,8 @@ async function startMarket() {
         spend: companion.spend,
         serp: R.dataforseoSerp(),
         maps: R.dataforseoMaps(),
+        finder: R.dataforseoFinder(),
+        shots: shotTracker,
         gbp: gbpTracker,
         grid: gridScanner,
         area: areaTracker,
@@ -808,7 +815,7 @@ async function startMarket() {
       scheduler.start();
       console.log("[ranklens] market     store on; rank schedule on (only clients whose schedule is switched on)");
     }
-    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, area: areaTracker, volumes: volumeTracker, readTables: async (names) => (await M0.createInProcessVault(vault.handle, "market-api").read(names))?.tables ?? {}, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
+    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, area: areaTracker, volumes: volumeTracker, shots: shotTracker, readTables: async (names) => (await M0.createInProcessVault(vault.handle, "market-api").read(names))?.tables ?? {}, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
     marketState = "on";
   } catch (e) {
     marketState = "unavailable";

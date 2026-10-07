@@ -13,6 +13,7 @@ import { db, type Project, type TrackedKeyword } from "@/lib/db";
 import { CADENCE_LABEL, DEFAULT_RANK_SCHEDULE, monthlyCost, normalizeSchedule, type RankCadence, type RankSchedule } from "@/lib/rank/schedule";
 import { SERP_DEPTHS } from "@/lib/serp/depth";
 import { mapsMonthlyCost, normalizeMapsSchedule } from "@/lib/rank/mapsSchedule";
+import { finderMonthlyCost, normalizeFinderSchedule } from "@/lib/rank/finderSchedule";
 import { duePreview, runChecksNow, scheduleStatus, type ScheduleStatus } from "@/lib/market/client";
 import { Button } from "@/components/ui/button";
 
@@ -31,8 +32,9 @@ export function ScheduleControl({ project, keywords, onChecked }: { project: Pro
   const [confirming, setConfirming] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [status, setStatus] = React.useState<ScheduleStatus | null>(null);
-  const [due, setDue] = React.useState<{ due: number; costUsd: number; mapsDue?: number } | null>(null);
+  const [due, setDue] = React.useState<{ due: number; costUsd: number; mapsDue?: number; finderDue?: number } | null>(null);
   const [confirmMaps, setConfirmMaps] = React.useState(false);
+  const [confirmFinder, setConfirmFinder] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [note, setNote] = React.useState<string | null>(null);
 
@@ -84,6 +86,23 @@ export function ScheduleControl({ project, keywords, onChecked }: { project: Pro
     try {
       await db.project.update(project.id, { mapsSchedule: normalizeMapsSchedule({ on, depth: project.mapsSchedule?.depth }), updatedAt: Date.now() });
       setConfirmMaps(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  // The Local Finder rank ("More places"): the same kind of switch, off until turned on, with its cost and a second click.
+  const finderOn = !!project.finderSchedule?.on;
+  const finderCost = finderMonthlyCost({ rankSchedule: project.rankSchedule, finderSchedule: { on: true, depth: project.finderSchedule?.depth } }, keywords);
+  async function setFinder(on: boolean) {
+    if (on && !confirmFinder) {
+      setConfirmFinder(true);
+      return;
+    }
+    setError(null);
+    try {
+      await db.project.update(project.id, { finderSchedule: normalizeFinderSchedule({ on, depth: project.finderSchedule?.depth }), updatedAt: Date.now() });
+      setConfirmFinder(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -159,7 +178,7 @@ export function ScheduleControl({ project, keywords, onChecked }: { project: Pro
         {saved.cadence !== "off" && !changed && (
           <Button size="sm" variant="outline" onClick={() => void checkNow()} disabled={busy}>
             {busy && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
-            {due ? (due.due || due.mapsDue ? `Check ${due.due}${due.mapsDue ? ` + ${due.mapsDue} map` : ""} now (${money(due.costUsd)})` : "Nothing due") : "Check now…"}
+            {due ? (due.due || due.mapsDue || due.finderDue ? `Check ${due.due}${due.mapsDue ? ` + ${due.mapsDue} map` : ""}${due.finderDue ? ` + ${due.finderDue} Local Finder` : ""} now (${money(due.costUsd)})` : "Nothing due") : "Check now…"}
           </Button>
         )}
       </div>
@@ -198,6 +217,29 @@ export function ScheduleControl({ project, keywords, onChecked }: { project: Pro
             : mapsOn
               ? `On: ${mapsCost.keywords} keyword${mapsCost.keywords === 1 ? "" : "s"}, about ${money(mapsCost.usd)} over 30 days.`
               : `Off. Google Maps' top 10 businesses for each keyword, on the same schedule: ${money(mapsCost.perCheck)} a check, about ${money(mapsCost.usd)} over 30 days for ${mapsCost.keywords} keyword${mapsCost.keywords === 1 ? "" : "s"}.`}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 border-t pt-1.5">
+        <label className="flex items-center gap-1.5">
+          <input type="checkbox" className="h-4 w-4" checked={finderOn || confirmFinder} disabled={saved.cadence === "off"} onChange={(e) => (e.target.checked ? void setFinder(true) : finderOn ? void setFinder(false) : setConfirmFinder(false))} aria-label="Local Finder rank (More places)" />
+          <span className="font-medium">Local Finder rank</span>
+        </label>
+        {confirmFinder && (
+          <>
+            <Button size="sm" onClick={() => void setFinder(true)}>
+              {`Yes, spend about ${money(finderCost.usd)} / 30 days`}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setConfirmFinder(false)}>
+              Cancel
+            </Button>
+          </>
+        )}
+        <span className="text-muted-foreground">
+          {saved.cadence === "off"
+            ? "Needs the Google checks above to be on: it follows the same schedule."
+            : finderOn
+              ? `On: ${finderCost.keywords} keyword${finderCost.keywords === 1 ? "" : "s"}, about ${money(finderCost.usd)} over 30 days.`
+              : `Off. Where the shop stands in Google's "More places" list behind the 3-pack (its order differs from the map's): ${money(finderCost.perCheck)} a check, about ${money(finderCost.usd)} over 30 days for ${finderCost.keywords} keyword${finderCost.keywords === 1 ? "" : "s"}.`}
         </span>
       </div>
       {note && <div className="text-emerald-700 dark:text-emerald-300">{note}</div>}

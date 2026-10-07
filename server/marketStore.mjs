@@ -223,6 +223,23 @@ CREATE TABLE IF NOT EXISTS kw_volume (
   fetched_at INTEGER NOT NULL,
   PRIMARY KEY (client, keyword)
 );
+-- Screenshots of a Google results page (phase R, $0.004 each): the image itself is in the file store (R2, by sha256);
+-- this row says whose search it shows. One per check.
+CREATE TABLE IF NOT EXISTS serp_shot (
+  check_id TEXT PRIMARY KEY,
+  client TEXT NOT NULL,
+  keyword TEXT NOT NULL,
+  location TEXT,
+  device TEXT,
+  checked_at INTEGER NOT NULL,    -- when the SERP was fetched
+  shot_at INTEGER NOT NULL,       -- when the picture was taken (and copied)
+  sha256 TEXT NOT NULL,
+  bytes INTEGER,
+  content_type TEXT,
+  source TEXT NOT NULL,           -- "set" (the monthly report set) | "manual" | "claude"
+  cost REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS serp_shot_client ON serp_shot (client, shot_at);
 -- Competitors' backlinks (Phase 2): one import = one export file (Ahrefs, Semrush, Mangools) or one API pull,
 -- for ONE competitor of ONE client. Only complete imports count; the latest per tool + report is current.
 CREATE TABLE IF NOT EXISTS bl_import (
@@ -300,7 +317,8 @@ export async function openMarketStore(file) {
     // The proof of where a check was really run (docs/LOCAL-AND-AI-PLAN.md, L0): DataForSEO's own `check_url` to open
     // and compare, what we asked (`asked_location`, JSON, with the point it came from) and where it says it ran
     // (`used_location`, JSON), the Google domain, and how many results Google reported.
-    for (const col of ["check_url TEXT", "asked_location TEXT", "used_location TEXT", "se_domain TEXT", "results_count INTEGER"]) {
+    // `task_id` is DataForSEO's id for the task (kept so a screenshot of that very SERP can be asked for within 30 days).
+    for (const col of ["check_url TEXT", "asked_location TEXT", "used_location TEXT", "se_domain TEXT", "results_count INTEGER", "task_id TEXT"]) {
       try {
         db.exec(`ALTER TABLE serp_check ADD COLUMN ${col}`);
       } catch {
@@ -322,6 +340,9 @@ export async function openMarketStore(file) {
     return { ok: false, reason: String(e?.message || e) };
   }
 }
+
+/** A check's kind: the Google results page ("organic"), Google Maps' businesses ("maps"), or the Local Finder's "More places" ("finder"). */
+const kindOf = (k) => (k === "maps" || k === "finder" ? k : "organic");
 
 function createMarketStore(db, file) {
   const prepared = new Map();
@@ -351,7 +372,7 @@ function createMarketStore(db, file) {
     db.exec("BEGIN");
     try {
       prep(
-        "INSERT INTO serp_check (id, project, keyword, location, location_code, scope, device, depth, checked_at, source, error, item_types, suspect, note, kind, check_url, asked_location, used_location, se_domain, results_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO serp_check (id, project, keyword, location, location_code, scope, device, depth, checked_at, source, error, item_types, suspect, note, kind, check_url, asked_location, used_location, se_domain, results_count, task_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ).run(
         String(c.id),
         String(c.projectId),
@@ -367,16 +388,20 @@ function createMarketStore(db, file) {
         Array.isArray(c.itemTypes) ? c.itemTypes.join(",") : null,
         suspect ? String(suspect).slice(0, 500) : null,
         note ? String(note).slice(0, 500) : null,
-        c.kind === "maps" ? "maps" : "organic",
+        kindOf(c.kind),
         checkUrl ? String(checkUrl).slice(0, 2000) : null,
         asked && Object.keys(asked).length ? JSON.stringify(asked).slice(0, 2000) : null,
         used && Object.keys(used).length ? JSON.stringify(used).slice(0, 1000) : null,
         seDomain ? String(seDomain).slice(0, 80) : null,
         Number.isFinite(Number(resultsCount)) && resultsCount != null ? Math.floor(Number(resultsCount)) : null,
+        (c.taskId ?? pr.taskId) ? String(c.taskId ?? pr.taskId).slice(0, 80) : null,
       );
       const ins = prep("INSERT INTO serp_item (check_id, type, pos, domain, url, title) VALUES (?, ?, ?, ?, ?, ?)");
       let pack = 0;
-      const insMaps = prep("INSERT INTO serp_item (check_id, type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng, extra) VALUES (?, 'maps', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+      let lsa = 0;
+      // A maps check's businesses are `maps` items; a Local Finder check's are `finder` items (never mixed with the maps pack).
+      const itemKind = kindOf(c.kind);
+      const insMaps = prep("INSERT INTO serp_item (check_id, type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
       const t = (v, n) => (v == null || v === "" ? null : String(v).slice(0, n));
       const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
       // The listing's other profile facts (phase L1): extra categories, photos, claimed, rating spread, hours, price level.
@@ -391,8 +416,8 @@ function createMarketStore(db, file) {
         return Object.keys(x).length ? JSON.stringify(x).slice(0, 2000) : null;
       };
       for (const it of c.items ?? []) {
-        if (c.kind === "maps") {
-          if (it?.type === "maps" && it.rankGroup != null) insMaps.run(String(c.id), Math.floor(it.rankGroup), host(it.domain || it.url), t(it.url, 2000), t(it.title, 300), t(it.cid, 40), t(it.placeId, 80), num(it.ratingValue), num(it.ratingVotes), t(it.category, 120), t(it.address, 300), t(it.phone, 40), num(it.lat), num(it.lng), extraOf(it));
+        if (itemKind !== "organic") {
+          if (it?.type === itemKind && it.rankGroup != null) insMaps.run(String(c.id), itemKind, Math.floor(it.rankGroup), host(it.domain || it.url), t(it.url, 2000), t(it.title, 300), t(it.cid, 40), t(it.placeId, 80), num(it.ratingValue), num(it.ratingVotes), t(it.category, 120), t(it.address, 300), t(it.phone, 40), num(it.lat), num(it.lng), extraOf(it));
           continue;
         }
         if (it?.type === "organic" && it.rankGroup != null) {
@@ -400,6 +425,10 @@ function createMarketStore(db, file) {
         } else if (it?.type === "local_pack") {
           pack++;
           ins.run(String(c.id), "local_pack", pack, host(it.domain || it.url), it.url ? String(it.url).slice(0, 2000) : null, it.title ? String(it.title).slice(0, 300) : null);
+        } else if (it?.type === "local_services") {
+          // A Local Services Ads advertiser (free, from the organic answer): who pays for the "Google guaranteed" box here.
+          lsa++;
+          insMaps.run(String(c.id), "local_services", lsa, host(it.domain || it.url), t(it.url, 2000), t(it.title, 300), t(it.cid, 40), null, num(it.ratingValue), num(it.ratingVotes), null, null, t(it.phone, 40), null, null, null);
         }
       }
       db.exec("COMMIT");
@@ -430,9 +459,12 @@ function createMarketStore(db, file) {
     }
   };
 
+  // Local Services Ads advertisers are read apart from the limit: they are few, and must never push organic results out.
   const itemsOf = (checkId, limit = 100) =>
-    prep("SELECT type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng, extra FROM serp_item WHERE check_id = ? ORDER BY type, pos LIMIT ?")
-      .all(String(checkId), limit)
+    [
+      ...prep("SELECT type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng, extra FROM serp_item WHERE check_id = ? AND type != 'local_services' ORDER BY type, pos LIMIT ?").all(String(checkId), limit),
+      ...prep("SELECT type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng, extra FROM serp_item WHERE check_id = ? AND type = 'local_services' ORDER BY pos LIMIT 12").all(String(checkId)),
+    ]
       .map((r) => ({
         type: r.type,
         rankGroup: r.pos,
@@ -479,7 +511,8 @@ function createMarketStore(db, file) {
     depth: r.depth,
     checkedAt: r.checked_at,
     source: r.source,
-    ...(r.kind === "maps" ? { kind: "maps" } : {}),
+    ...(r.kind === "maps" || r.kind === "finder" ? { kind: r.kind } : {}),
+    ...(r.task_id ? { taskId: r.task_id } : {}),
     ...(r.error ? { error: r.error } : {}),
     ...(r.suspect ? { suspect: r.suspect } : {}),
     ...(r.note ? { note: r.note } : {}),
@@ -890,6 +923,30 @@ function createMarketStore(db, file) {
   }
   const volumesOf = (client) => prep("SELECT keyword, location_name, level, volume, cpc, competition, monthly, fetched_at FROM kw_volume WHERE client = ?").all(String(client)).map((r) => ({ keyword: r.keyword, locationName: r.location_name, level: r.level, volume: r.volume, cpc: r.cpc, competition: r.competition, monthly: r.monthly ? JSON.parse(r.monthly) : [], fetchedAt: r.fetched_at }));
 
+  // --- screenshots (phase R) ---------------------------------------------------------------------
+
+  const shotOut = (r) => ({ checkId: r.check_id, client: r.client, keyword: r.keyword, location: r.location, device: r.device, checkedAt: r.checked_at, shotAt: r.shot_at, sha256: r.sha256, bytes: r.bytes, contentType: r.content_type, source: r.source, cost: r.cost });
+  /** One check row as stored (no items), or null. */
+  const checkRow = (id) => {
+    const r = prep("SELECT * FROM serp_check WHERE id = ?").get(String(id));
+    return r ? { ...rowOut(r, 0), project: r.project } : null;
+  };
+  /** Keep a screenshot's row; a check already shot is left as it was (returns false). */
+  function addShot(r) {
+    const info = prep("INSERT OR IGNORE INTO serp_shot (check_id, client, keyword, location, device, checked_at, shot_at, sha256, bytes, content_type, source, cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+      String(r.checkId), String(r.client), kwKey(r.keyword), r.location ?? null, r.device ?? null, Math.floor(r.checkedAt), Math.floor(r.shotAt), String(r.sha256), r.bytes ?? null, r.contentType ?? null, String(r.source || "manual"), Number(r.cost) || 0,
+    );
+    return info.changes > 0;
+  }
+  const shotOf = (checkId) => {
+    const r = prep("SELECT * FROM serp_shot WHERE check_id = ?").get(String(checkId));
+    return r ? shotOut(r) : null;
+  };
+  /** A client's screenshots, newest first. */
+  const shotsOf = (client, { from = 0, limit = 100 } = {}) => prep("SELECT * FROM serp_shot WHERE client = ? AND shot_at >= ? ORDER BY shot_at DESC LIMIT ?").all(String(client), Math.floor(from), limit).map(shotOut);
+  /** When this client's monthly report set was last taken (0 = never). */
+  const lastShotSetAt = (client) => prep("SELECT MAX(shot_at) AS at FROM serp_shot WHERE client = ? AND source = 'set'").get(String(client))?.at ?? 0;
+
   // --- the change log ----------------------------------------------------------------------------
 
   /** Store changes; one already stored (same id) is left alone. Returns how many were new. */
@@ -1135,5 +1192,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, history, positions, lastChecked, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, finishScan, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
+  return { file, db, addCheck, has, latest, history, positions, lastChecked, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, finishScan, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
 }

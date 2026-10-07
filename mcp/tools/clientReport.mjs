@@ -12,6 +12,10 @@ import { z } from "zod";
 import { isoDay } from "../../src/lib/placement/results.ts";
 import { measurable } from "../../src/lib/work/results.ts";
 import { gatherReport } from "../../src/lib/report/gather.ts";
+import { readLocalInput } from "../../src/lib/report/local.ts";
+import { authedFetch } from "../vaultSource.mjs";
+import { fileLink } from "../filesSource.mjs";
+import { market } from "./competitors.mjs";
 import { buildReport, isReportableWork, nextMonthOf, prevMonth, renderReportHtml } from "../../src/lib/report/monthly.ts";
 import { usableRange } from "../../src/lib/gsc/coverage.ts";
 import { gsc, gscClientForProject, makeEnricher, excluderFor, excludedQueriesFor } from "../gscSource.mjs";
@@ -39,6 +43,42 @@ async function mapLimit(items, limit, fn) {
     }
   }));
   return results;
+}
+
+const MAX_INLINE_PICTURE = 2 * 1024 * 1024;
+
+/**
+ * The map grid, Business Profile, AI answers and Google pictures the server holds for one client (whichever exist). The pictures are
+ * put INTO the page (a saved report stays whole): a link from the file store is fetched here, a picture that can't be is left out.
+ */
+async function localFor(p) {
+  const id = encodeURIComponent(p.id);
+  const local = await readLocalInput({
+    grid: () => market(`grid/scans?client=${id}`),
+    gbp: () => market(`gbp/compare?client=${id}`),
+    ai: async () => {
+      const r = await authedFetch(`/api/ai/overview?client=${id}`);
+      if (!r.ok) throw new Error(`AI: HTTP ${r.status}`);
+      return r.json();
+    },
+    shots: () => market(`shots?client=${id}`),
+  });
+  local.shots = (
+    await Promise.all(
+      (local.shots ?? []).slice(0, 6).map(async (s) => {
+        try {
+          const res = await fetch((await fileLink(s.sha256)).url);
+          const type = res.headers.get("content-type") || "image/png";
+          const bytes = Buffer.from(await res.arrayBuffer());
+          if (!res.ok || !/^image\//.test(type) || bytes.length > MAX_INLINE_PICTURE) return null;
+          return { ...s, dataUri: `data:${type};base64,${bytes.toString("base64")}` };
+        } catch {
+          return null;
+        }
+      }),
+    )
+  ).filter(Boolean);
+  return local;
 }
 
 /** One client's report from the tables already read. */
@@ -73,7 +113,8 @@ async function reportFor(p, { month, today, preparedBy, tables, withResults }) {
       workNotes = Object.fromEntries(raw.map((r) => [r.itemId, { verdict: r.verdict, note: r.note }]));
     }
   }
-  const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, readers, gscNote, tables, workNotes, range });
+  const local = await localFor(p);
+  const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, readers, gscNote, tables, workNotes, range, local });
   return buildReport(input);
 }
 
@@ -83,7 +124,7 @@ export function registerClientReportTools(server) {
     {
       title: "Monthly client report",
       description:
-        "One client's monthly report, built from the same numbers RankLens holds: Search Console for the month against the month before and the same month last year (clicks, impressions, click-through rate, average position), the pages that gained, the keywords that reached page 1, what to watch; the work finished in the month with the operator's own notes and, for the first ten, an early 'did it work?' read labelled indicative; the links (planned, live, verified, lost, spend, cost per verified link) and press release (placements and independent sources) for the month; open issues; and next month's plan. Returns the report as data and as one self-contained printable HTML page (`html`). A month that isn't settled yet, a missing previous month and a client without Search Console are said plainly in `notes`; nothing is invented. `preparedBy` is printed only if you pass it (the user's agency name: never added on its own). Read-only.",
+        "One client's monthly report, built from the same numbers RankLens holds: Search Console for the month against the month before and the same month last year (clicks, impressions, click-through rate, average position), the pages that gained, the keywords that reached page 1, what to watch; the work finished in the month with the operator's own notes and, for the first ten, an early 'did it work?' read labelled indicative; the links (planned, live, verified, lost, spend, cost per verified link) and press release (placements and independent sources) for the month; open issues; where the shop shows on the map (the newest map grid scans against the ones before), its Google Business Profile against the businesses it is compared with, whether AI assistants name it (a sample, said to be one) and pictures of Google's results already taken (each section only if the server holds that data); and next month's plan. Returns the report as data and as one self-contained printable HTML page (`html`). A month that isn't settled yet, a missing previous month and a client without Search Console are said plainly in `notes`; nothing is invented. `preparedBy` is printed only if you pass it (the user's agency name: never added on its own). Read-only.",
       inputSchema: {
         project: PROJECT,
         month: MONTH.optional().describe("The report month (default: last month)."),

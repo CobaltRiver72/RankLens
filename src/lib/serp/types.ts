@@ -80,6 +80,8 @@ export interface SerpCheck {
   usedLocation?: { locationCode?: number; languageCode?: string; seDomain?: string };
   seDomain?: string;
   resultsCount?: number;
+  /** DataForSEO's id for the task (kept 30 days there): a screenshot of this very results page can be asked for with it. */
+  taskId?: string;
   /** Where the keyword was checked from: the shop, a placed point, a city's point, or the city's center (no point). */
   checkedFrom?: SerpCheckedFrom;
 }

@@ -8,6 +8,7 @@
 
 import * as React from "react";
 import { isDomainMatch, type ListingIdentity } from "@/lib/serp/serpCheck";
+import { lsaOf } from "@/lib/serp/lsa";
 import type { SerpCheckRow } from "@/views/serp/columns";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Badge } from "@/components/ui/badge";
@@ -15,7 +16,9 @@ import { cn } from "@/lib/utils";
 import { ResultLink } from "@/components/ResultLink";
 import { keywordHistory, type MarketCheck } from "@/lib/market/client";
 import { PinMap } from "@/components/PinMap";
-import { ExternalLink } from "lucide-react";
+import { Camera, ExternalLink, Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { shotStatus, storeCheckId, takeShot, type ShotView } from "@/lib/shots/client";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -23,6 +26,71 @@ function Section({ title, children }: { title: string; children: React.ReactNode
       <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h4>
       {children}
     </div>
+  );
+}
+
+/** A picture of this search (phase R, $0.004): shown if one was taken, otherwise offered with its cost and a second click. */
+function ShotSection({ check }: { check: SerpCheckRow }) {
+  const id = storeCheckId(check);
+  const [state, setState] = React.useState<{ shot: ShotView | null; canTake: boolean; reason: string | null; costUsd: number } | null>(null);
+  const [confirming, setConfirming] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState("");
+  React.useEffect(() => {
+    let live = true;
+    setState(null);
+    setConfirming(false);
+    setError("");
+    shotStatus(check.projectId, id).then(
+      (s) => live && setState(s),
+      () => live && setState(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [check.projectId, id]);
+  // A hand-made check not copied into the server's store yet has nothing to offer here: say nothing.
+  if (!state || (!state.shot && !state.canTake && /store yet/.test(state.reason ?? ""))) return null;
+  async function take() {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await takeShot(check.projectId, id, true);
+      if (r.shot) setState({ shot: r.shot, canTake: false, reason: null, costUsd: 0 });
+      setConfirming(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Section title="Picture of this search">
+      {state.shot ? (
+        <a href={state.shot.url} target="_blank" rel="noreferrer noopener" className="block overflow-hidden rounded border" title="Open the picture">
+          <img src={state.shot.url} alt={`Google's results for ${check.keyword}`} loading="lazy" className="max-h-48 w-full object-cover object-top" />
+        </a>
+      ) : state.canTake ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {confirming ? (
+            <>
+              <Button size="sm" disabled={busy} onClick={() => void take()}>
+                {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" aria-hidden />} Yes, spend ${state.costUsd.toFixed(3)}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>Cancel</Button>
+            </>
+          ) : (
+            <Button size="sm" variant="outline" onClick={() => setConfirming(true)}>
+              <Camera className="mr-1 h-4 w-4" aria-hidden /> Save a picture · ${state.costUsd.toFixed(3)}
+            </Button>
+          )}
+          <span className="text-xs text-muted-foreground">Keeps how Google looked on that day, for the client report.</span>
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">No picture can be taken: {state.reason}.</p>
+      )}
+      {error && <p role="alert" className="mt-1 text-xs text-destructive">{error}</p>}
+    </Section>
   );
 }
 
@@ -55,6 +123,7 @@ export function SerpDetailSheet({
       live = false;
     };
   }, [open, pid, kw, loc, check?.device]);
+  const lsa = React.useMemo(() => lsaOf(check?.items, projectDomain, identity, check?.itemTypes), [check, projectDomain, identity]);
   if (!check) return null;
 
   return (
@@ -120,6 +189,26 @@ export function SerpDetailSheet({
             )}
             {check.resultsCount != null && <p className="mt-1 text-xs text-muted-foreground">Google reported about {check.resultsCount.toLocaleString()} results{check.seDomain ? ` on ${check.seDomain}` : ""}.</p>}
           </Section>
+
+          {!check.error && <ShotSection check={check} />}
+
+          {lsa.shown && (
+            <Section title="Local Services Ads">
+              <p className="text-sm">{lsa.text}</p>
+              {lsa.advertisers.length > 0 && (
+                <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+                  {lsa.advertisers.map((a, i) => (
+                    <li key={i} className={cn("[overflow-wrap:anywhere]", a.mine && "font-medium text-emerald-700")}>
+                      {a.name}
+                      {a.rating != null ? ` · ★ ${a.rating}${a.votes != null ? ` (${a.votes})` : ""}` : ""}
+                      {a.mine ? " · you" : ""}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="mt-1 text-[11px] text-muted-foreground">Read free from every Google check. These are paid ads, so a competitor listed here is buying the leads you want.</p>
+            </Section>
+          )}
 
           <Section title={`SERP snapshot (${check.items.length} element${check.items.length === 1 ? "" : "s"})`}>
             {check.items.length === 0 ? (

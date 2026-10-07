@@ -398,3 +398,10 @@ Rank Tracker has a **Keyword volumes** control (OFF; one $0.06 task per city a m
 labelled as such) and **Worth / mo** (an estimate: searches × 28% × CPC). Answers come 1–3 hours after the task is posted. New MCP: `keyword_volumes`, `set_keyword_volumes`; LinkMap route
 `/api/v1/clients/:id/volumes`. Tested on a fake DataForSEO only.
 
+**Phase R (report extras), built 2026-10-08, every paid part OFF.** Free: Local Services Ads are read from every Google check (an "Ads" chip in Rank Tracker, a section in the SERP detail, `localServicesAds` in `serp_snapshot`).
+Paid, per client, cost shown and a second click: **Local Finder rank** (Google checks → checkbox; a "Local Finder" column; $0.0012 a check at 20 results; MCP `set_local_finder`, `local_finder_ranks`) and
+**Report screenshots** ($0.004 a picture: "Save a picture" in the SERP detail, or a monthly set of up to 6 keywords behind a switch under Rank Tracker; copied to file storage; MCP `save_serp_screenshot`,
+`serp_screenshots`, `set_report_screenshots`). Only Google checks made from 8 Oct 2026 on can be photographed (they keep DataForSEO's task id). The monthly client report gains *Visibility on the map*, *Google
+Business Profile*, *AI assistants* and *Google's results on the day* sections, each only when the data exists. Tests: `report_extras_check.mjs`, `report_extras_mcp_check.mjs`, `report_local_check.mjs`. Tested on a
+fake DataForSEO only; one real small check each (Local Services box, Local Finder, screenshot) is still to do with the user's yes.
+

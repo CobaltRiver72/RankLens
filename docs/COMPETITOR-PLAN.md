@@ -288,6 +288,12 @@ the date first seen, so shops that appear after the first pull are flagged new (
 Rank Tracker → **Keyword volumes**: each tracked keyword's Google Ads searches a month in its own city (a county or state number is labelled as such) and what ranking #1 is worth (an
 estimate), monthly, one $0.06 task per place; columns "Searches / mo" and "Worth / mo". Details: docs/LOCAL-AND-AI-PLAN.md, Phase D.
 
+### Phase R: report extras (2026-10-08)
+
+Rank Tracker → the Google column shows an **Ads** chip when Local Services Ads run for the keyword (free); Google checks → **Local Finder rank** (OFF; $0.0012 a check at 20 results, second click) adds a "Local Finder"
+column; **Report screenshots** (OFF; $0.004 a picture, up to 6 keywords a month) and "Save a picture" in the SERP detail keep pictures of Google's results in file storage; the monthly client report gains the map
+grid, Business Profile and AI-answer sections. Details: docs/LOCAL-AND-AI-PLAN.md, Phase R.
+
 ## Phase 4 — what the top pages have (with LinkMap)
 
 For each money keyword, LinkMap reads the top 3–4 competitor pages (only those pages, not whole sites)
