@@ -32,6 +32,12 @@
 // GET  /api/market/area/shops?client=[&newOnly=1]   the shops of the newest pull: distance, map pack keywords, new, watched
 // GET  /api/market/area/plan?client=   who would be searched for, and the most a pull costs
 // POST /api/market/area/pull?client=[&confirm=1]    pull now (the switch must be on). Without confirm=1 only the cost. SPENDS.
+// Report screenshots (phase R; a picture SPENDS $0.004, copied to the file store; the switch is off until turned on):
+// GET  /api/market/shots?client=[&check=]   the client's pictures; with check: that check's picture, or whether (and for how much) one can be taken
+// GET  /api/market/shots/plan?client=       the next monthly set: which keywords, the cost
+// POST /api/market/shots/take?client=&check=[&confirm=1]   a picture of one stored check. Without confirm=1 only the cost. SPENDS.
+// POST /api/market/shots/set?client=[&confirm=1]           take the monthly set now (the switch must be on). Without confirm=1 only the count and cost. SPENDS.
+// /api/market/latest|history|checks also take ?kind=finder (the Local Finder lists).
 // Search volume per city (phase D; a refresh SPENDS, only for clients whose "Keyword volumes" switch is on):
 // GET  /api/market/volumes?client=   each tracked keyword's searches a month, CPC, the area the number is for, and what #1 is worth (an estimate)
 // POST /api/market/volumes/pull?client=[&confirm=1]   post a month's tasks now (the switch must be on). Without confirm=1 only the cost. SPENDS.
@@ -61,6 +67,7 @@ import { reviewStats } from "../src/lib/gbp/tracking.ts";
 import { scanSummary } from "./gridScanner.mjs";
 import { areaView } from "./areaShops.mjs";
 import { areaLabel, worthPerMonth } from "../src/lib/volumes/volumes.ts";
+import { monthlyShotsCost, normalizeReportShots, pickForSet, shotsCost } from "../src/lib/shots/shots.ts";
 import { clientMetrics, deltaOf } from "../src/lib/grid/metrics.ts";
 import { normalizeGrid } from "../src/lib/grid/geometry.ts";
 
@@ -82,14 +89,14 @@ async function readBody(req) {
   }
 }
 
-export function createMarketApi({ store, scheduler, sendJson, spend = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, area = null, volumes = null, readTables = null, readProject = null }) {
+export function createMarketApi({ store, scheduler, sendJson, spend = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, area = null, volumes = null, shots = null, readTables = null, readProject = null }) {
   const days = (url, dflt) => {
     const n = Number(url.searchParams.get("days"));
     return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 3650) : dflt;
   };
   const opt = (url, k) => url.searchParams.get(k) || null;
-  /** ?kind=maps reads the map pack checks (Google Maps' businesses); the default is the Google results page. */
-  const kindOf = (url) => (url.searchParams.get("kind") === "maps" ? "maps" : "organic");
+  /** ?kind=maps reads the map pack checks (Google Maps' businesses), ?kind=finder the Local Finder lists; the default is the Google results page. */
+  const kindOf = (url) => (["maps", "finder"].includes(url.searchParams.get("kind")) ? url.searchParams.get("kind") : "organic");
 
   return async function handle(req, res, url) {
     const p = url.pathname;
@@ -184,6 +191,47 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
           const run = {};
           await gbp.run({ project: [project] }, run, { projectId: client, force: true });
           return sendJson(res, run.gbp?.stopped ? 429 : 200, { ok: !run.gbp?.stopped, run: run.gbp ?? null, message: run.gbp?.stopped }), true;
+        }
+        return sendJson(res, 404, { ok: false, code: "not-found" }), true;
+      }
+      if (p.startsWith("/api/market/shots")) {
+        if (!needClient()) return true;
+        const project = readProject ? await readProject(client) : null;
+        if (!project) return sendJson(res, 404, { ok: false, code: "no-such-client", message: "That client isn't in the vault (yet)." }), true;
+        if (!shots) return sendJson(res, 503, { ok: false, code: "shots-off", message: "Report screenshots aren't set up on this server." }), true;
+        const check = url.searchParams.get("check");
+        if (req.method === "GET" && p === "/api/market/shots") {
+          if (check) {
+            const pl = shots.plan(client, check);
+            return sendJson(res, 200, { ok: true, shot: pl.existing, canTake: !pl.existing && !pl.reason, reason: pl.reason, costUsd: pl.costUsd }), true;
+          }
+          return sendJson(res, 200, { ok: true, shots: store.shotsOf(client, { from: Number(url.searchParams.get("from")) || 0, limit: 200 }).map((x) => ({ ...x, url: `/api/files/${x.sha256}` })) }), true;
+        }
+        if (req.method === "GET" && p === "/api/market/shots/plan") {
+          const cfg = normalizeReportShots(project.reportShots);
+          const tables = await readTables(["trackedKeyword"]);
+          const picks = pickForSet(shots.candidates(project, tables), cfg.max);
+          const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === client && k.status === "active").length;
+          return sendJson(res, 200, { ok: true, on: cfg.on, max: cfg.max, lastSetAt: store.lastShotSetAt(client) || null, picks: picks.map((c) => ({ keyword: c.keyword, checkId: c.checkId, checkedAt: c.checkedAt })), cost: monthlyShotsCost(cfg, roster) }), true;
+        }
+        if (req.method === "POST" && p === "/api/market/shots/take") {
+          if (!check) return sendJson(res, 400, { ok: false, code: "check-required", message: "?check=<check id> is required" }), true;
+          const pl = shots.plan(client, check);
+          if (pl.existing) return sendJson(res, 200, { ok: true, shot: pl.existing, deduped: true, costUsd: 0 }), true;
+          if (pl.reason) return sendJson(res, 409, { ok: false, code: "cannot", message: `No picture can be taken: ${pl.reason}.` }), true;
+          if (url.searchParams.get("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, costUsd: pl.costUsd }), true;
+          const r = await shots.shoot({ client, checkId: check, source: "manual" });
+          return sendJson(res, r.ok ? 200 : r.code === "ceiling" ? 429 : 502, r), true;
+        }
+        if (req.method === "POST" && p === "/api/market/shots/set") {
+          const cfg = normalizeReportShots(project.reportShots);
+          if (!project.reportShots?.on) return sendJson(res, 409, { ok: false, code: "off", message: "Report screenshots is off for this client: switch it on first (it shows its cost)." }), true;
+          const tables = await readTables(["trackedKeyword", "project"]);
+          const picks = pickForSet(shots.candidates(project, tables), cfg.max);
+          if (url.searchParams.get("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, pictures: picks.length, costUsd: shotsCost(picks.length) }), true;
+          const out = { costUsd: 0 };
+          await shots.run({ ...tables, project: [project] }, out, { projectId: client, force: true });
+          return sendJson(res, out.stopped ? 429 : 200, { ok: !out.stopped, taken: out.shotsTaken ?? 0, costUsd: out.shotsCostUsd ?? 0, message: out.stopped ?? out.shotsNote }), true;
         }
         return sendJson(res, 404, { ok: false, code: "not-found" }), true;
       }

@@ -10,6 +10,7 @@
 //   GET /api/v1/clients/:id/gbp                   GET /api/v1/clients/:id/gbp/changes[?from=&to=]
 //   GET /api/v1/clients/:id/grid[?keyword=]       GET /api/v1/clients/:id/area[?newOnly=1]
 //   GET /api/v1/clients/:id/volumes
+//   GET /api/v1/clients/:id/gsc/pages             GET /api/v1/clients/:id/gsc/page?url=      (Search Console per page, §10.1)
 //
 // NOTHING HERE SPENDS and nothing writes. Rows come from the vault's tables in-process (a few tables, byte-sliced, never the
 // whole vault) and from the market store. The two reads that need the app's own reconciliation and spam rules (links and
@@ -39,6 +40,8 @@ import { clientMetrics, deltaOf } from "../src/lib/grid/metrics.ts";
 import { normalizeGrid } from "../src/lib/grid/geometry.ts";
 import { confirmedHome } from "../src/lib/serp/point.ts";
 import { clearTableCache, readTables } from "../mcp/vaultWrite.mjs";
+import { coverageOf, pageDetail, pagesReport } from "./gscPages.mjs";
+import { foldKey } from "../src/lib/gsc/pageWindows.ts";
 
 const SCHEMA_VERSION = 1;
 const TEXT_CAP = 200 * 1024;
@@ -104,7 +107,7 @@ const sameKey = (a, b) => {
  *   now?: () => number,
  * }} o
  */
-export function createV1Read({ vault, store, sendJson, now = Date.now }) {
+export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () => null }) {
   async function tablesOf(names) {
     const snap = await vault.read(names);
     if (!snap) throw fail(503, "no-vault", "The vault has no data yet.");
@@ -143,6 +146,47 @@ export function createV1Read({ vault, store, sendJson, now = Date.now }) {
       throw e;
     }
   };
+
+  /**
+   * What the vault and the link tables say about pages: each page's non-spam backlinks (referring domains, dofollow, best DR; spam counted apart),
+   * keyed by the page's folded key. `hasData` is false when the client has no backlink data at all: then the counts are unknown, not zero.
+   */
+  async function backlinkFacts(p, keys) {
+    const want = new Set(keys);
+    const out = new Map([...want].map((k) => [k, { hasData: false, domains: new Set(), dofollowDomains: new Set(), links: 0, dofollowLinks: 0, bestDr: null, spamDomains: new Set(), spamLinks: 0 }]));
+    try {
+      const { links, hasData } = await passRateLimit(async () => linksWithQuarantine(await expFor(p)));
+      for (const f of out.values()) f.hasData = !!hasData;
+      for (const l of links) {
+        const k = l.targetUrlKey ? foldKey(`https://${l.targetUrlKey}`) : null;
+        const f = k && out.get(k);
+        if (!f) continue;
+        if (l.quarantined) {
+          f.spamLinks++;
+          f.spamDomains.add(l.sourceDomainKey);
+          continue;
+        }
+        const follow = !l.nofollow && !l.ugc && !l.sponsored;
+        f.links++;
+        f.domains.add(l.sourceDomainKey);
+        if (follow) {
+          f.dofollowLinks++;
+          f.dofollowDomains.add(l.sourceDomainKey);
+        }
+        if (typeof l.domainRating === "number" && (f.bestDr == null || l.domainRating > f.bestDr)) f.bestDr = l.domainRating;
+      }
+    } finally {
+      clearTableCache();
+    }
+    return new Map([...out].map(([k, f]) => [k, { hasData: f.hasData, referringDomains: f.domains.size, dofollowDomains: f.dofollowDomains.size, links: f.links, dofollowLinks: f.dofollowLinks, bestDr: f.bestDr, spamLeftOut: { domains: f.spamDomains.size, links: f.spamLinks } }]));
+  }
+
+  /** The Search Console numbers for a client's usable history, or the plain reason there are none (409 not-ready). */
+  function usableGsc(p) {
+    const c = coverageOf(gsc(), p, iso(now()).slice(0, 10));
+    if (!c.ok) throw fail(409, "not-ready", c.reason);
+    return c;
+  }
 
   const R = [];
   const route = (path, handler, scope = "read") => R.push({ method: "GET", path, scope, handler });
@@ -559,5 +603,43 @@ export function createV1Read({ vault, store, sendJson, now = Date.now }) {
     }
   });
 
-  return { routes: R, passRateLimit };
+  // --- /gsc/pages and /gsc/page (the site plan, contract §10.1) ------------------------------------
+  route(/^\/api\/v1\/clients\/([^/]+)\/gsc\/pages$/, async ({ res, url, params }) => {
+    const p = await projectOf(params[0]);
+    const c = usableGsc(p);
+    const t = await tablesOf(["sitePage"]);
+    const rep = await pagesReport(gsc(), c, forClient(t.sitePage, p).map((s) => s.url).filter(Boolean));
+    const pg = pageOf(rep.items, url);
+    sendJson(res, 200, { ...envelope(p), coverage: rep.coverage, total: pg.total, ...(rep.truncated ? { truncated: true } : {}), items: pg.items.map((i) => ({ url: i.url, urlKey: i.urlKey, inInventory: i.inInventory, variants: i.variants, windows: i.windows })), nextCursor: pg.nextCursor });
+  });
+
+  route(/^\/api\/v1\/clients\/([^/]+)\/gsc\/page$/, async ({ res, url, params }) => {
+    const p = await projectOf(params[0]);
+    const want = url.searchParams.get("url");
+    if (!want || !foldKey(want)) throw fail(400, "bad-request", "url must be a page address");
+    const c = usableGsc(p);
+    const detail = await pageDetail(gsc(), c, want);
+    const t = await tablesOf(["sitePage", "redirectResult"]);
+    const key = detail.urlKey;
+    const inv = forClient(t.sitePage, p).find((s) => foldKey(s.url) === key);
+    if (!detail.variants.length && !inv) throw fail(404, "not-found", "That page has no Search Console rows and is not in the client's page inventory.");
+    const facts = (await backlinkFacts(p, [key])).get(key);
+    const redirectsIn = (t.redirectResult || [])
+      .filter((r) => r?.finalUrl && foldKey(r.finalUrl) === key && foldKey(r.url) !== key && (r.chain?.[0]?.status ?? 0) >= 300 && (r.chain?.[0]?.status ?? 0) < 400)
+      .map((r) => r.url)
+      .slice(0, 50);
+    sendJson(res, 200, {
+      ...envelope(p),
+      coverage: detail.coverage,
+      page: { url: detail.variants[0] ?? inv?.url ?? want, urlKey: key, variants: detail.variants.slice(1) },
+      windows: detail.windows,
+      backlinks: facts,
+      redirectsIn,
+      // The page inventory is read from the site's sitemap.
+      inSitemap: !!inv,
+      kind: inv?.kind ?? null,
+    });
+  });
+
+  return { routes: R, passRateLimit, backlinkFacts, usableGsc };
 }

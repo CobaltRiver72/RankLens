@@ -24,11 +24,14 @@ import { rosterKey } from "@/lib/rank/types";
 import { useFocusRecord } from "@/lib/recordNav";
 import { ByFilterSwitch, ClaudeBadge, EvidenceLine, matchesBy, type ByFilter } from "@/components/Provenance";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
-import { checkFor, latestChecks, type MarketCheck } from "@/lib/market/client";
+import { checkFor, latestChecks, latestFinderChecks, type MarketCheck } from "@/lib/market/client";
+import { finderPositionOf } from "@/lib/market/competitorsView";
 import { positionOf } from "@/lib/rank/competitors";
+import { lsaOf } from "@/lib/serp/lsa";
 import { projectDomain } from "@/lib/projectDomain";
 import { ScheduleControl } from "@/views/rank/ScheduleControl";
 import { VolumesControl } from "@/views/rank/VolumesControl";
+import { ShotsControl } from "@/views/rank/ShotsControl";
 import { keywordVolumes, type VolumeRow, type VolumesResponse } from "@/lib/volumes/client";
 import { CompetitorsSheet } from "@/views/rank/CompetitorsSheet";
 import { cn, fmtInt, fmtPos } from "@/lib/utils";
@@ -43,6 +46,8 @@ interface Row {
   /** The latest Google check for this keyword (server market store), and the client's domain. */
   g?: MarketCheck | null;
   own?: string;
+  /** The latest Local Finder ("More places") check for this keyword, when that switch is on. */
+  f?: MarketCheck | null;
   /** Its searches a month in its own city, and what #1 is worth (phase D). */
   vol?: VolumeRow;
   /** For where the keyword is checked from (the shop's pin, its own point). */
@@ -116,14 +121,43 @@ function makeColumns(onCompetitors: (k: TrackedKeyword) => void): ColumnDef<Row,
       if (!g) return <span className="text-[11px] text-muted-foreground">not checked</span>;
       const now = own ? positionOf(g.items, own) : null;
       const before = g.previous && own ? positionOf(g.previous.items, own) : undefined;
+      const project = row.original.project;
+      const lsa = lsaOf(g.items, own, project?.business ? { phone: project.business.telephone, name: project.business.gmbName } : undefined);
       return (
         <div className="text-xs" title={`${g.location} · ${g.device} · ${new Date(g.checkedAt).toLocaleString()} (${g.source})`}>
           <Moved now={now} before={before} depth={g.depth} />
           <div className="text-[11px] text-muted-foreground">{new Date(g.checkedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</div>
+          {lsa.shown && (
+            <div className="mt-0.5">
+              <span className={cn("rounded px-1 py-px text-[10px] font-medium", lsa.mineRuns ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200" : "bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200")} title={lsa.text}>
+                Ads {lsa.advertisers.length || ""}
+              </span>
+            </div>
+          )}
         </div>
       );
     },
     meta: { label: "Google position (latest check)", align: "right" } satisfies ColumnMetaRL,
+  },
+  {
+    id: "finder",
+    header: "Local Finder",
+    size: 110,
+    accessorFn: (r) => (r.f && r.own ? finderPositionOf(r.f.items, r.own, r.project?.business?.gmbName ? [r.project.business.gmbName] : [r.project?.name ?? ""]) ?? 999 : 1000),
+    cell: ({ row }) => {
+      const { f, own, project } = row.original;
+      if (!f) return <span className="text-[11px] text-muted-foreground" title="Local Finder checks are off, or have not run yet">—</span>;
+      const names = [project?.business?.gmbName, project?.name].filter((n): n is string => !!n);
+      const now = own ? finderPositionOf(f.items, own, names) : null;
+      const before = f.previous && own ? finderPositionOf(f.previous.items, own, names) : undefined;
+      return (
+        <div className="text-xs" title={`Google's "More places" list behind the 3-pack · ${f.location} · ${new Date(f.checkedAt).toLocaleString()}`}>
+          <Moved now={now} before={before} depth={f.depth} />
+          <div className="text-[11px] text-muted-foreground">{new Date(f.checkedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</div>
+        </div>
+      );
+    },
+    meta: { label: "Local Finder rank (\"More places\")", align: "right" } satisfies ColumnMetaRL,
   },
   {
     id: "competitors",
@@ -317,6 +351,15 @@ export function TrackedPanel({ projectId }: { projectId: string }) {
       live = false;
     };
   }, [projectId, reload, project?.keywordVolumes?.on]);
+  const [finder, setFinder] = React.useState<MarketCheck[]>([]);
+  React.useEffect(() => {
+    let live = true;
+    if (project?.finderSchedule?.on) latestFinderChecks(projectId).then((c) => live && setFinder(c), () => live && setFinder([]));
+    else setFinder([]);
+    return () => {
+      live = false;
+    };
+  }, [projectId, reload, project?.finderSchedule?.on]);
   const [sheetFor, setSheetFor] = React.useState<string | null>(null);
   React.useEffect(() => {
     let live = true;
@@ -368,9 +411,9 @@ export function TrackedPanel({ projectId }: { projectId: string }) {
     () =>
       (tracked ?? [])
         .filter((k) => matchesBy(k, by))
-        .map((k) => ({ k, ...(summaries.get(k.id) ?? { s: null, source: "none" as const }), g: checks ? checkFor(checks, k, project?.rankSchedule?.device) : null, own: project ? projectDomain(project) : undefined, project, vol: volumes?.volumes.find((v) => v.keyword === rosterKey(k.query)) }))
+        .map((k) => ({ k, ...(summaries.get(k.id) ?? { s: null, source: "none" as const }), g: checks ? checkFor(checks, k, project?.rankSchedule?.device) : null, own: project ? projectDomain(project) : undefined, project, f: finder.length ? checkFor(finder, k, project?.rankSchedule?.device) : null, vol: volumes?.volumes.find((v) => v.keyword === rosterKey(k.query)) }))
         .sort((a, b) => (a.k.tier === "money" ? 0 : 1) - (b.k.tier === "money" ? 0 : 1) || a.k.query.localeCompare(b.k.query)),
-    [tracked, summaries, by, checks, project, volumes],
+    [tracked, summaries, by, checks, project, volumes, finder],
   );
 
   if (!tracked) return null;
@@ -391,6 +434,7 @@ export function TrackedPanel({ projectId }: { projectId: string }) {
       </div>
       {project && tracked.length > 0 && <ScheduleControl project={project} keywords={tracked} onChecked={() => setReload((n) => n + 1)} />}
       {project && tracked.length > 0 && <VolumesControl project={project} data={volumes} onChanged={() => setReload((n) => n + 1)} />}
+      {project && tracked.length > 0 && <ShotsControl project={project} keywords={tracked.length} onChanged={() => setReload((n) => n + 1)} />}
       {checksError && <p className="text-[11px] text-muted-foreground">Google checks couldn't be read: {checksError}</p>}
       {tracked.length > 0 && (
         // Sized to the rows (up to a cap), so two keywords do not sit in a tall empty box.

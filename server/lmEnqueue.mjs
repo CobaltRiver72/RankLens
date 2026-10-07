@@ -17,7 +17,8 @@
 
 import crypto from "node:crypto";
 import { canonicalUrlKey } from "../src/lib/backlinks/urlKey.ts";
-import { subjectKeyOf } from "./lmQueue.mjs";
+import { siteSetHash, subjectKeyOf } from "./lmQueue.mjs";
+import { projectDomain } from "../src/lib/projectDomain.ts";
 
 const sha = (s) => crypto.createHash("sha256").update(String(s ?? "")).digest("hex");
 const short = (s) => sha(s).slice(0, 16);
@@ -120,6 +121,25 @@ export function manualJob({ project, tables, kind, subject, nonce }) {
     if (!canonicalUrlKey(url)) throw Object.assign(new Error("pageUrl must be a page address."), { status: 400, code: "bad-request" });
     const kw = subject.keyword ? mine(tables.trackedKeyword).find((k) => String(k.query).toLowerCase() === String(subject.keyword).trim().toLowerCase()) : null;
     return { kind, subject: { pageUrl: url, ...(subject.keyword ? { keyword: String(subject.keyword) } : {}) }, dedupeKey: `manual|page|${canonicalUrlKey(url)}|${nonce}`, contentHash: kw ? pageHash(kw) : null, priority: 2, trigger: "manual" };
+  }
+  if (kind === "site_plan") {
+    // The owner's "Plan these pages": a set of pages and/or a pattern, all on the client's own site.
+    const own = projectDomain(project);
+    const bad = (m) => Object.assign(new Error(m), { status: 400, code: "bad-request" });
+    const pages = Array.isArray(subject?.pages) ? subject.pages.map((u) => String(u).trim()).filter(Boolean) : undefined;
+    const pattern = typeof subject?.pattern === "string" && subject.pattern.trim() ? subject.pattern.trim() : undefined;
+    if (!own) throw bad("This client has no domain set, so its pages can't be planned.");
+    for (const u of pages ?? []) {
+      let h = null;
+      try {
+        h = new URL(u).hostname.toLowerCase().replace(/^www\./, "");
+      } catch {
+        /* handled below */
+      }
+      if (h !== own) throw bad(`${u} is not on ${own}.`);
+    }
+    const subj = { ...(pages ? { pages } : {}), ...(pattern ? { pattern } : {}), ...(typeof subject?.reason === "string" && subject.reason.trim() ? { reason: subject.reason.trim().slice(0, 500) } : {}) };
+    return { kind, subject: subj, dedupeKey: `manual|site_plan|${siteSetHash(subj)}|${nonce}`, priority: 2, trigger: "manual" };
   }
   if (kind === "compare_options") {
     const item = mine(tables.linkPlanItem).find((i) => i.id === subject?.itemId);

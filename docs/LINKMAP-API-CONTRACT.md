@@ -533,6 +533,28 @@ page, anchor, new target). The work item is about changing links, not only addin
 - `linkmap_site_plan(project)` reads the plan and its states.
 - Approve and reject go through `apply_linkmap_decision` (dryRun first; the owner's yes).
 
+### 10.5 As built in RankLens (2026-10-08): what is added or read a particular way
+
+Built to §10; these are the places the text left a choice. Tell RankLens if any should change.
+- **Not ready is 409, not zeros.** `gsc/pages` and `gsc/page` answer **409 `not-ready`** with the plain reason when the client isn't connected, isn't
+  synced, or its history is still downloading (the `coverage.ts` rules). When they answer, `coverage.complete` is always true; a shorter-than-named
+  window says `partial: true` with a `note`. A page with no rows in a covered window has zeros, never null; `position` is null only with no impressions.
+- **`gsc/pages` extras:** each item also has `inInventory` and `variants` (the other addresses folded into it); the answer has `total` and pages with `cursor`/`limit`.
+  `gsc/page` also has `windows.<w>.totals` and `backlinks.hasData` / `dofollowLinks` / `spamLeftOut: {domains, links}`. `hasData: false` means the client
+  has no backlink data at all: the counts are unknown, not zero. Lifetime = everything RankLens has stored (Search Console keeps about 16 months).
+- **422 `invalid-plan`** is used for every §10.3 rule and for a malformed plan; the job stays leased, so the worker can fix it and post again. Also refused: the
+  same page twice, more than 500 pages, a `newTarget` that is the removed page itself, and a `newTarget` equal to its own `from` page (v1.5.1).
+- **Red = RankLens's own numbers.** The red warning band and second click use RankLens's Search Console clicks (≥ 10 in the stored history) and non-spam
+  referring domains (≥ 1) for the page, **not LinkMap's `evidence`** (which is shown, labelled as LinkMap's). It applies to `merge` as well as `delete_301`
+  (a merge also removes the page), and when RankLens can't tell (no synced history, no backlink data) the page is red.
+- **A changed plan asks again.** The key stays `siteplan|<urlKey>`; the stored answer also keeps a signature of the action and target. A later plan that
+  changes either makes the card pending again ("the plan changed after you approved/rejected this"); approving it updates the same Work Plan item.
+- **Several plans.** Each page set's newest result counts; a page in two sets takes the newest. `GET /site-plan` returns `plan` (the newest), `plans`, and
+  `pages: [{url, urlKey, action, target?, state, workItemId?, verification?: {verdict, checkedAt}}]` with `state` = `pending | approved | rejected | done | verified`
+  (`done`: the Work Plan item is done; `verified`: a live check found one 301 to the target answering 200). `keep` pages are listed with `state: "pending"` and never need an answer.
+- **A chain across plans** (a target that another plan removes) is shown as a warning on the card and blocks approval until the plan is fixed.
+- **Verify** also fails a redirect that takes two hops even when it ends at the target (a chain), a 302/307, a target that isn't 2xx, a loop, and an unredirected page.
+
 ## 11. Observations: what LinkMap's crawl saw for approved work (v1.6, 2026-10-07; agreed by both PMs)
 
 **Purpose:** approved work (Decisions, site plan) is marked done in RankLens by evidence from LinkMap's crawl, so
@@ -592,3 +614,17 @@ RankLens's own "Verify redirects" check (§10.4): one source of truth.
   and never during or blocking a crawl.
 - A failed post is retried by the worker.
 - RankLens answers 409 for a client that is off.
+
+### 11.6 As built in RankLens (2026-10-08)
+
+- **What is on the watch list today:** approved site plan pages with `inlinksToFix` (for each: `link_absent` from → the removed page, `link_present` from → `newTarget` with the anchor). An item
+  with no checks (a plain 301, an `improve`) is not listed. Page changes and anchor edits from Decisions have no structured change format yet, so nothing from them is listed (§11.1).
+- **Items stay on the list after `live`** (with `lastState`), as long as they are approved and not dropped: `reverted` can only be told for work that was seen live, so LinkMap must keep seeing it. `approvedAt` is ISO text.
+  Each check is as in §11.1 (RankLens adds nothing to it); answer the checks **in the order listed**.
+- **`live` is accepted only if every listed check is answered, in order, and passes** (anything else is ignored with the reason, in the reply's `ignored`): a sloppy post can't mark work done. Then the work item is
+  marked done with the crawl's date (UTC `yyyy-mm-dd`) and its evidence line says "Confirmed by LinkMap's crawl on <date> (snapshot <id>)". A work item the owner already marked done keeps its own date.
+- **Reply:** `{ok, schemaVersion, crawl: {snapshotId}, accepted: [{workItemId, state, status: "recorded" | "replayed", workItem?: "done" | "already"}], ignored: [{workItemId, reason}]}`. The same item and `snapshotId` again is
+  `replayed` (nothing added; a `live` whose vault write failed the first time is tried again).
+- **Errors:** 400 for a malformed body (no `snapshotId`, a `crawledAt` that isn't a time or is in the future, more than 200 items); 403 without the `results` scope; **409 `switch-off`** for a client whose Send to LinkMap is off.
+- **Warnings:** `reverted` after an earlier `live` shows an amber warning on the item's site plan card and in `linkmap_site_plan`; `reverted` with no earlier live is kept without a warning. `partial`, `not_yet` and
+  `cannot_check` are kept and shown on the card. **Nothing is ever reopened by RankLens.** Observations are kept in the server's database (not the vault); only the done mark touches the vault.

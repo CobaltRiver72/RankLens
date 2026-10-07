@@ -11,7 +11,7 @@ import { kindLabel } from "@/lib/work/types";
 import { projectDomain } from "@/lib/projectDomain";
 import { Button } from "@/components/ui/button";
 
-const SAY = { added: "Added to the Work Plan", applied: "Applied to the link and its kit", dismissed: "Dismissed" } as const;
+const SAY = { added: "Added to the Work Plan", applied: "Applied to the link and its kit", dismissed: "Dismissed", approved: "Approved", rejected: "Rejected" } as const;
 
 export function DecisionActions({ d }: { d: Decision }) {
   const rows = useLiveQuery(() => db.lmDecision.where("projectId").equals(d.projectId).toArray(), [d.projectId]) ?? [];

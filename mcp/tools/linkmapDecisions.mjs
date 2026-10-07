@@ -14,6 +14,7 @@ import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { lm, q } from "./linkmap.mjs";
 import { assertNoBlocks, checkContext, runChecks } from "./placement.mjs";
+import { applySitePlanDecision } from "./sitePlan.mjs";
 
 /** Order statuses from which a link counts as bought (applying then would rewrite a record, not a plan). */
 const BOUGHT = new Set(["ordered", "live", "verified", "wrong-target", "lost"]);
@@ -66,10 +67,11 @@ export function registerLinkmapDecisionTools(server) {
       title: "Act on one LinkMap decision",
       description:
         "Write (dryRun: true first, show the user, then run it only on their yes). One decision from linkmap_decisions: 'add' puts it in the client's Work Plan (one work item with the reason, evidence pages, page and keyword, marked from LinkMap; adding twice adds nothing); 'apply' (suggestions that map to a field) sets the planned link's anchor text / anchor type / target page and the same on its kit, after the kit's checks; any hard block, a link already ordered or later, or a kit already sent refuses it, and nothing is written; 'dismiss' hides it for good. An out-of-date result can't be added or applied. Suggestions are estimates.",
-      inputSchema: { project: PROJECT, id: z.string().describe("The decision id from linkmap_decisions."), action: z.enum(["add", "apply", "dismiss"]), dryRun: DRY_RUN },
+      inputSchema: { project: PROJECT, id: z.string().describe("The decision id from linkmap_decisions, or a site plan page's id from linkmap_site_plan (starts with siteplan|): 'add' approves it (one Work Plan item), 'dismiss' rejects it."), action: z.enum(["add", "apply", "dismiss"]), acknowledgeRisk: z.boolean().optional().describe("Site plan pages only: true, after the owner has seen why it is red (clicks or backlinks to lose), to approve a red page."), dryRun: DRY_RUN },
     },
-    guarded(async ({ project, id, action, dryRun }) => {
+    guarded(async ({ project, id, action, acknowledgeRisk, dryRun }) => {
       const p = await resolveProject(project);
+      if (id.startsWith("siteplan|")) return applySitePlanDecision({ p, id, action, dryRun, acknowledgeRisk });
       const { all } = await loadDecisions(p);
       const d = all.find((x) => x.key === id);
       if (!d) throw new Error(`No current LinkMap decision with id ${id} for ${p.name}. List them with linkmap_decisions (a re-score can retire one).`);

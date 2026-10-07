@@ -405,6 +405,23 @@ Rank Tracker has a **Keyword volumes** control (OFF; one $0.06 task per city a m
 labelled as such) and **Worth / mo** (an estimate: searches × 28% × CPC). Answers come 1–3 hours after the task is posted. New MCP: `keyword_volumes`, `set_keyword_volumes`; LinkMap route
 `/api/v1/clients/:id/volumes`. Tested on a fake DataForSEO only.
 
+**Phase R (report extras), built 2026-10-08, every paid part OFF.** Free: Local Services Ads are read from every Google check (an "Ads" chip in Rank Tracker, a section in the SERP detail, `localServicesAds` in `serp_snapshot`).
+Paid, per client, cost shown and a second click: **Local Finder rank** (Google checks → checkbox; a "Local Finder" column; $0.0012 a check at 20 results; MCP `set_local_finder`, `local_finder_ranks`) and
+**Report screenshots** ($0.004 a picture: "Save a picture" in the SERP detail, or a monthly set of up to 6 keywords behind a switch under Rank Tracker; copied to file storage; MCP `save_serp_screenshot`,
+`serp_screenshots`, `set_report_screenshots`). Only Google checks made from 8 Oct 2026 on can be photographed (they keep DataForSEO's task id). The monthly client report gains *Visibility on the map*, *Google
+Business Profile* and *Google's results on the day* sections, each only when the data exists. Tests: `report_extras_check.mjs`, `report_extras_mcp_check.mjs`, `report_local_check.mjs`. Tested on a
+fake DataForSEO only; one real small check each (Local Services box, Local Finder, screenshot) is still to do with the user's yes.
+
+**Site plan for LinkMap (contract §10), built 2026-10-08.** Read API: `/api/v1/clients/:id/gsc/pages` and `/gsc/page?url=` (Search Console per page in 28d / 90d / 12m / lifetime, URL variants folded,
+only from synced settled history, else 409 `not-ready`; a page's top queries and non-spam backlinks) and `/site-plan` (each page's state back to LinkMap). New job kind `site_plan` (Link Plan → LinkMap →
+**Site plan** → "Plan these pages…", or MCP `request_linkmap_score` kind `site_plan`). The plan comes back as **one card per page**: click flips green (approve → one Work Plan item "301 <page> → <target>,
+and change these links:") and red (reject); a page with clicks or backlinks to lose (RankLens's own check) wears a red band and needs a second click. "Copy redirect list" and "Verify redirects" (free HTTP
+check of each approved 301). MCP: `linkmap_site_plan`; approve/reject through `apply_linkmap_decision` (`acknowledgeRisk` for red pages). Rules and as-built notes: `docs/LINKMAP-API-CONTRACT.md` §10 and §10.5.
+**What LinkMap's crawl saw (contract §11):** `GET /api/v1/clients/:id/watch` lists approved work a crawl can test (for each link to change: the old link gone, the new one there); `POST .../observations`
+(scope `results`, one batch per crawl, idempotent) marks an item done when LinkMap says `live` and every check passed (the crawl's date); a `reverted` is a warning on the card, never a reopen. Redirects stay with "Verify redirects".
+Tests: `site_plan_check.mjs`, `site_plan_server_check.mjs`. (the §11 rules are in `site_plan_check.mjs` and the end of `site_plan_server_check.mjs`).
+
+
 
 ### 2026-10-07: AI visibility, stage AI-3 (both extras OFF by default)
 Settings has two more switches. **Monthly discovery (LLM Mentions):** once a month, DataForSEO's database of Google AI Overview and ChatGPT answers (every question, US / English) is asked which answers already name or

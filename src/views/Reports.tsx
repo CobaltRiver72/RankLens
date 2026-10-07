@@ -14,6 +14,10 @@ import { db, type Project } from "@/lib/db";
 import { clientSearchData } from "@/lib/gsc/clientSearchData";
 import { isoDay } from "@/lib/placement/results";
 import { gatherReport, type GscReaders } from "@/lib/report/gather";
+import { readLocalInput } from "@/lib/report/local";
+import { gridScans } from "@/lib/grid/client";
+import { gbpCompare } from "@/lib/gbp/client";
+import { listShots } from "@/lib/shots/client";
 import { usableRange } from "@/lib/gsc/coverage";
 import { liveStatus } from "@/lib/gsc/live";
 import { measurable } from "@/lib/work/results";
@@ -104,13 +108,19 @@ export function Reports() {
           }
         }
       }
+      // Where the shop shows on the map, its Business Profile, what AI assistants say, pictures of Google's results: whichever the server holds.
+      const local = await readLocalInput({
+        grid: () => gridScans(project.id),
+        gbp: () => gbpCompare(project.id),
+        shots: async () => ({ shots: await listShots(project.id) }),
+      });
       let input;
       try {
-        input = await gatherReport({ client, month, today, preparedBy: preparedBy.trim() || undefined, readers: readersFor(project), tables, workNotes, range, ai });
+        input = await gatherReport({ client, month, today, preparedBy: preparedBy.trim() || undefined, readers: readersFor(project), tables, workNotes, range, ai, local });
       } catch (e) {
         // The store is down: the rest of the report is still real.
         const gscNote = e instanceof Error && e.message === "not-connected" ? "This client isn't connected to Search Console (connect it on Imports), so the report has no traffic numbers." : `Search Console couldn't be read (${e instanceof Error ? e.message : String(e)}), so the report has no traffic numbers.`;
-        input = await gatherReport({ client, month, today, preparedBy: preparedBy.trim() || undefined, readers: null, gscNote, tables, workNotes, ai });
+        input = await gatherReport({ client, month, today, preparedBy: preparedBy.trim() || undefined, readers: null, gscNote, tables, workNotes, ai, local });
       }
       const report = buildReport(input);
       if (mine === request.current) setOpen({ project, report, html: renderReportHtml(report) });

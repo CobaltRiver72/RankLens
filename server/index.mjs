@@ -54,6 +54,7 @@ import { openGscStore } from "./gscStore.mjs";
 import { createGscIngest } from "./gscIngest.mjs";
 import { createGscApi } from "./gscApi.mjs";
 import { createGscReader } from "./gscReader.mjs";
+import { historyOf } from "./gscHistory.mjs";
 import { createGscWriter } from "./gscWriter.mjs";
 import { backupPaced, prunePurgeCopies } from "./gscBackup.mjs";
 import { createSelfTestRunner } from "./gscSelfTestRunner.mjs";
@@ -674,13 +675,19 @@ async function startPlacementMonitor() {
  * tools' functions, which reach the server through an in-process transport: a loopback request carrying a session cookie
  * minted here, never a password. Nothing it serves spends or writes.
  */
+/** The GSC store as the LinkMap read API uses it ({ read, info }); set by openGsc once the store is open, null until then or without one. */
+let gscAccess = null;
+/** The read API's page facts (Search Console clicks, backlinks), for the site plan's safety checks; set by mountV1Read. */
+let pageFactsFn = null;
+
 async function mountV1Read(store) {
   const { createV1Read } = await import("./v1Read.mjs");
   const { setTransport } = await import("../mcp/vaultSource.mjs");
   const M = await import("./placementMonitor.mjs");
   setTransport((pathAndQuery, init = {}) => fetch(`http://127.0.0.1:${PORT}${pathAndQuery}`, { ...init, headers: { ...(init.headers ?? {}), cookie: issueCookie(SESSION_SECRET, SESSION_EPOCH).split(";")[0], "x-ranklens-internal": INTERNAL_SECRET } }));
-  const read = createV1Read({ vault: M.createInProcessVault(vault.handle, "linkmap-api"), store, sendJson: json });
+  const read = createV1Read({ vault: M.createInProcessVault(vault.handle, "linkmap-api"), store, sendJson: json, gsc: () => gscAccess });
   v1Api.add(...read.routes);
+  pageFactsFn = { backlinkFacts: read.backlinkFacts, usableGsc: read.usableGsc };
 }
 
 /**
@@ -694,7 +701,13 @@ async function mountLinkmapQueue(store) {
   const { createLmApi } = await import("./lmApi.mjs");
   const M = await import("./placementMonitor.mjs");
   const queue = createLmQueue({ db: store.db });
-  lmApi = createLmApi({ queue, vault: M.createInProcessVault(vault.handle, "linkmap-api"), sendJson: json });
+  const lmVault = M.createInProcessVault(vault.handle, "linkmap-api");
+  // The site plan (sitePlan.mjs): cards, the red check from RankLens's own Search Console and link data, redirect verification.
+  const { createSitePlan } = await import("./sitePlan.mjs");
+  const { createObservationStore, createObservations } = await import("./observations.mjs");
+  const obsStore = createObservationStore(store.db);
+  const sitePlan = createSitePlan({ queue, db: store.db, vault: lmVault, obs: obsStore, facts: { gsc: () => gscAccess, backlinkFacts: (p, keys) => (pageFactsFn ? pageFactsFn.backlinkFacts(p, keys) : Promise.resolve(new Map())) } });
+  lmApi = createLmApi({ queue, vault: lmVault, sendJson: json, sitePlan, observations: createObservations({ obs: obsStore, sitePlan, vault: lmVault }) });
   v1Api.add(...lmApi.v1Routes);
   if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_LINKMAP_SCAN ?? "").trim())) {
     const tick = () => void lmApi.scan().catch((e) => console.warn(`[ranklens] linkmap scan: ${e?.message || e}`));
@@ -809,6 +822,11 @@ async function startMarket() {
       const V = await import("./volumes.mjs");
       volumeTracker = V.createVolumeTracker({ store: opened.store, spend: companion.spend, provider: V.dataforseoVolumes() });
     });
+    let shotTracker = null;
+    await optionalStart("report screenshots", async () => {
+      const SH = await import("./shots.mjs");
+      shotTracker = SH.createShotTracker({ store: opened.store, spend: companion.spend, files, provider: SH.dataforseoShots() });
+    });
     gridScanner?.sweepStale(0); // a scan left "running" by the last process can never finish
     if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_RANK_SCHEDULER ?? "").trim())) {
       console.log(`[ranklens] market     store on; rank schedule off (RANKLENS_RANK_SCHEDULER=${process.env.RANKLENS_RANK_SCHEDULER})`);
@@ -821,6 +839,8 @@ async function startMarket() {
         spend: companion.spend,
         serp: R.dataforseoSerp(),
         maps: R.dataforseoMaps(),
+        finder: R.dataforseoFinder(),
+        shots: shotTracker,
         gbp: gbpTracker,
         grid: gridScanner,
         area: areaTracker,
@@ -832,7 +852,7 @@ async function startMarket() {
       scheduler.start();
       console.log("[ranklens] market     store on; rank schedule on (only clients whose schedule is switched on)");
     }
-    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, area: areaTracker, volumes: volumeTracker, readTables: async (names) => (await M0.createInProcessVault(vault.handle, "market-api").read(names))?.tables ?? {}, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
+    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, area: areaTracker, volumes: volumeTracker, shots: shotTracker, readTables: async (names) => (await M0.createInProcessVault(vault.handle, "market-api").read(names))?.tables ?? {}, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
     marketState = "on";
   } catch (e) {
     marketState = "unavailable";
@@ -963,6 +983,10 @@ async function openGsc() {
   // Range reads on a worker thread, so a big one never holds every other
   // request (audit item 12). Falls back to reading here if it cannot start.
   const reader = process.env.RANKLENS_GSC_READ_WORKER === "0" ? null : await createGscReader(store);
+  gscAccess = {
+    read: reader ? reader.read : async (fn, ...args) => store[fn](...args),
+    info: (site) => ({ tracked: store.trackedSites().includes(site), history: historyOf(store, site) }),
+  };
   const selfTest = createSelfTestRunner({ dir: path.join(STATE_DIR, "gsc-selftest") });
   gscApi = createGscApi({
     store,

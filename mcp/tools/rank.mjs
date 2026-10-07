@@ -21,6 +21,7 @@ import { toSerpLocation } from "../../src/lib/serp/location.ts";
 import { authedFetch } from "../vaultSource.mjs";
 import { organicCoordinate, resolveCheckPoint, checkedFromLabel } from "../../src/lib/serp/point.ts";
 
+import { lsaOf } from "../../src/lib/serp/lsa.ts";
 import { DEFAULT_SERP_DEPTH, LEGACY_SERP_DEPTH, compactSerpItems, normalizeSerpDepth, serpCheckCost } from "../../src/lib/serp/depth.ts";
 /** A check this recent for the same keyword, location and device is not bought again unless asked. */
 const SERP_FRESH_MS = 12 * 60 * 60 * 1000;
@@ -334,6 +335,11 @@ export function registerRankTools(server) {
         client: positionInSerp(check, domain),
         organic: organic.slice(0, top ?? 20).map((it) => ({ position: it.rankGroup, url: it.url, domain: it.domain, title: it.title, isClient: !!own(it) })),
         localPack: (check.items || []).filter((it) => it.type === "local_pack").map((it, i) => ({ position: i + 1, title: it.title, domain: it.domain ?? null, rating: it.ratingValue ?? null, votes: it.ratingVotes ?? null, isClient: !!own(it) })),
+        // Free with every check: who runs Local Services Ads (the "Google guaranteed" box) for this keyword.
+        localServicesAds: (() => {
+          const f = lsaOf(check.items, domain, { phone: p.business?.telephone, name: p.business?.gmbName }, check.itemTypes);
+          return f.shown ? { text: f.text, advertisers: f.advertisers } : null;
+        })(),
         competitors: [...new Set(organic.slice(0, 10).filter((it) => !own(it)).map((it) => it.domain))],
         serpFeatures: check.itemTypes ?? [],
         otherChecks: checks.slice(1, 6).map((c) => ({ checkedAt: iso(c.checkedAt), position: positionInSerp(c, domain).position })),
@@ -556,6 +562,7 @@ export function registerRankTools(server) {
           ...(r.proof?.seDomain ? { seDomain: r.proof.seDomain } : {}),
           ...(r.proof?.resultsCount != null ? { resultsCount: r.proof.resultsCount } : {}),
           checkedFrom: origins[r.id],
+          ...(r.taskId ? { taskId: r.taskId } : {}),
           ...(r.error ? { error: r.error } : {}),
           createdBy: CLAUDE,
         }));

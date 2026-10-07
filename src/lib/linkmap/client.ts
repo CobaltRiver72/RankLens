@@ -1,14 +1,14 @@
 // The app's side of the LinkMap queue (server/lmApi.mjs): the panel's queue, one result, cancel / retry / scan.
 // docs/LINKMAP-API-CONTRACT.md §4, §5.
 
-export type JobKind = "score_placement" | "score_page" | "compare_options";
+export type JobKind = "score_placement" | "score_page" | "compare_options" | "site_plan";
 export type JobStatus = "queued" | "claimed" | "done" | "failed" | "cancelled";
 
 export interface LmJob {
   id: string;
   client: string;
   kind: JobKind;
-  subject: { itemId?: string; stage?: "draft" | "live"; pageUrl?: string; keyword?: string; options?: unknown[] };
+  subject: { itemId?: string; stage?: "draft" | "live"; pageUrl?: string; keyword?: string; options?: unknown[]; pages?: string[]; pattern?: string; reason?: string };
   status: JobStatus;
   priority: number;
   attempts: number;
@@ -96,5 +96,18 @@ export const lmPlacementResult = (client: string, itemId: string, stage: "draft"
 export const lmPageResult = (client: string, pageUrl: string, keyword?: string) => call<SubjectState<PageScore>>("GET", `result?client=${q(client)}&kind=score_page&subject=${q(pageUrl)}${keyword ? `&keyword=${q(keyword)}` : ""}`);
 export const lmResults = <P>(client: string, kind: JobKind) => call<{ on: boolean; results: LmResult<P>[]; pending: { subjectKey: string; status: JobStatus }[] }>("GET", `results?client=${q(client)}&kind=${kind}`);
 
-export const JOB_LABEL: Record<JobKind, string> = { score_placement: "Score a link", score_page: "Page changes", compare_options: "Compare options" };
+export const JOB_LABEL: Record<JobKind, string> = { score_placement: "Score a link", score_page: "Page changes", compare_options: "Compare options", site_plan: "Site plan" };
 export const STATUS_LABEL: Record<JobStatus, string> = { queued: "Waiting", claimed: "Running", done: "Done", failed: "Failed", cancelled: "Cancelled" };
+
+// --- the site plan (docs/LINKMAP-API-CONTRACT.md §10) ---------------------------------------------------------------------------------
+import type { SitePlanCard } from "@/lib/siteplan/plan";
+export interface SitePlanView {
+  on: boolean;
+  cards: SitePlanCard[];
+  redirectLines: string[];
+  plans: { subjectKey: string; scoredAt: number; pages: number; estimate: boolean }[];
+  pending: { subjectKey: string; status: JobStatus }[];
+}
+export const lmSitePlan = (client: string) => call<SitePlanView>("GET", `site-plan?client=${q(client)}`);
+/** Trace every approved 301 now (free, plain HTTP). */
+export const lmVerifyRedirects = (client: string) => call<{ checked: number }>("POST", `site-plan/verify?client=${q(client)}`);

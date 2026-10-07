@@ -6,6 +6,7 @@
 import type { LinkPlanItem, PrRelease } from "../db.ts";
 import type { SyndicationRecord } from "../pr/syndicationRows.ts";
 import { covers, type UsableRange } from "../gsc/coverage.ts";
+import type { ReportLocalInput } from "./local.ts";
 import { monthLabel, prevMonth, reportPeriods, type GscPart, type PageRow, type QueryRow, type ReportInput, type ReportIssue, type ReportWork, type Totals, yearAgo, monthRange } from "./monthly.ts";
 
 export interface GscReaders {
@@ -39,6 +40,8 @@ export async function gatherReport(o: {
   ai?: ReportInput["ai"];
   /** The days the stored, synced history covers (lib/gsc/coverage.ts). Without it, no traffic numbers. */
   range?: UsableRange;
+  /** The map grid, Business Profile, AI answers and Google pictures (lib/report/local.ts readLocalInput). Left out: no local sections. */
+  local?: ReportLocalInput;
 }): Promise<ReportInput> {
   const { client, month, today, tables } = o;
   const mine = <T extends { projectId: string }>(rows: readonly T[] | undefined) => (rows ?? []).filter((r) => r.projectId === client.id);
@@ -105,6 +108,7 @@ export async function gatherReport(o: {
     prReleases: mine(tables.prRelease),
     syndication: mine(tables.syndication),
     issues,
+    ...(o.local ? { local: o.local } : {}),
   };
 }
 

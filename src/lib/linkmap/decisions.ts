@@ -53,9 +53,12 @@ export interface DecisionRow {
   id: string;
   projectId: string;
   key: string;
-  state: "dismissed" | "applied";
+  /** dismissed / applied: suggestions and page changes. approved / rejected: a site plan's page (src/lib/siteplan/plan.ts), which the owner may flip. */
+  state: "dismissed" | "applied" | "approved" | "rejected";
   at: number;
   by?: string;
+  /** Site plan: a short signature of what was proposed when the owner answered; a changed proposal asks again. */
+  sig?: string;
 }
 export const decisionRowId = (projectId: string, key: string) => `lmd|${projectId}|${key}`;
 
@@ -213,7 +216,7 @@ export function decisionsFromResults(projectId: string, results: readonly Result
   return out.sort((a, b) => b.scoredAt - a.scoredAt || a.key.localeCompare(b.key));
 }
 
-export type DecisionState = "pending" | "added" | "applied" | "dismissed";
+export type DecisionState = "pending" | "added" | "applied" | "dismissed" | "approved" | "rejected";
 
 /** Where each decision stands: dismissed/applied from the stored rows, added from the Work Plan (by dedupeKey). */
 export function stateOf(d: Decision, rows: readonly DecisionRow[], work: readonly Pick<WorkItem, "projectId" | "dedupeKey" | "id">[]): { state: DecisionState; workItemId?: string } {

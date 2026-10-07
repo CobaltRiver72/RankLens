@@ -97,12 +97,12 @@ export function brandMatch(name: string, domain: string): boolean {
  * A site's position in a map check (Google Maps' businesses), or null when it isn't listed: matched by the listing's
  * website, or (no website) by a confident name match to the domain's brand or to one of `names`.
  */
-export function mapsPositionOf(items: readonly RankedItem[], domain: string, names: readonly string[] = []): number | null {
+export function mapsPositionOf(items: readonly RankedItem[], domain: string, names: readonly string[] = [], type: "maps" | "finder" = "maps"): number | null {
   const want = normalizeDomain(domain);
   if (!want) return null;
   let best: number | null = null;
   for (const it of items) {
-    if (it.type !== "maps" || it.rankGroup == null) continue;
+    if (it.type !== type || it.rankGroup == null) continue;
     const d = domainOf(it);
     const title = it.title ?? "";
     const hit = d ? d === want || d.endsWith(`.${want}`) : !!title && (brandMatch(title, want) || names.some((n) => letters(n).length >= 6 && letters(n) === letters(title)));
@@ -110,6 +110,9 @@ export function mapsPositionOf(items: readonly RankedItem[], domain: string, nam
   }
   return best;
 }
+
+/** A site's position in a Local Finder check ("More places"): the same matching as the map list, on `finder` items. */
+export const finderPositionOf = (items: readonly RankedItem[], domain: string, names: readonly string[] = []): number | null => mapsPositionOf(items, domain, names, "finder");
 
 interface Entity {
   key: string;

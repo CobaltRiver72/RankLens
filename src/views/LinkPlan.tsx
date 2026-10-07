@@ -32,7 +32,7 @@ import { ByFilterSwitch, ClaudeBadge, EvidenceLine, matchesBy, type ByFilter } f
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
-import { LinkmapPanel } from "@/components/LinkmapPanel";
+import { LinkmapWithSitePlan } from "@/components/LinkmapPanel";
 import { ScoreCell, useItemScores } from "@/components/LinkmapScore";
 import { FillView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
@@ -364,7 +364,7 @@ export function LinkPlan() {
         highlight={isFocus(linkBudgetId(projectId, month))}
       />
 
-      <LinkmapPanel projectId={projectId} />
+      <LinkmapWithSitePlan projectId={projectId} />
 
       {orderMsg && (
         <div role="alert" className={cn("flex items-start justify-between gap-3 rounded-md border p-2 text-xs", orderMsg.tone === "block" ? "border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-100" : "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100")}>

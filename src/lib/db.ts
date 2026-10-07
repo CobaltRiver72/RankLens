@@ -1,5 +1,7 @@
 import type { RankSchedule } from "./rank/schedule";
 import type { MapsSchedule } from "./rank/mapsSchedule";
+import type { FinderSchedule } from "./rank/finderSchedule";
+import type { ReportShots } from "./shots/shots";
 import type { AiAliases, AiPrompt, AiTracking } from "./ai/types";
 import type { CompetitorPullSchedule } from "./market/pullSchedule";
 import Dexie, { type EntityTable } from "dexie";
@@ -159,6 +161,10 @@ export interface Project {
   gbpTracking?: GbpTracking;
   /** The map pack's top 10 (Google Maps) on the same cadence (lib/rank/mapsSchedule.ts). Absent = off: nothing spends until it is switched on. */
   mapsSchedule?: MapsSchedule;
+  /** The Local Finder rank ("More places") on the same cadence (lib/rank/finderSchedule.ts). Absent = off: nothing spends until it is switched on. */
+  finderSchedule?: FinderSchedule;
+  /** A monthly set of Google results screenshots for the client report, copied to file storage (lib/shots/shots.ts). Absent = off. */
+  reportShots?: ReportShots;
   /** Monthly re-pull of the competitors chosen on its keywords (lib/market/pullSchedule.ts). Absent = off. */
   competitorPulls?: CompetitorPullSchedule;
   // Spam/unwanted URL exclusions (non-destructive; hide from all views).
