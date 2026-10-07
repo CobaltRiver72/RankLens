@@ -1,0 +1,61 @@
+// ---------------------------------------------------------------------------
+// AI Visibility: when someone asks an AI "best ceramic coating in Naples FL", is the client named, how high, is its site cited, who else
+// is named, and how does that change over time? Prompts tracked across ChatGPT, Gemini, Google AI Overviews, AI Mode and Bing Copilot
+// (and, after a cost pilot, Claude and Perplexity). docs/LOCAL-AND-AI-PLAN.md, Phase AI.
+//
+// OFF for every client until switched on in Settings (which shows the monthly cost first); nothing is sent to an AI platform before.
+// ---------------------------------------------------------------------------
+
+import * as React from "react";
+import * as Tabs from "@radix-ui/react-tabs";
+import { useLiveQuery } from "dexie-react-hooks";
+import { Sparkles } from "lucide-react";
+import { db } from "@/lib/db";
+import { useAppState } from "@/store/appState";
+import { FillView } from "@/components/ViewContainer";
+import { PageHeader } from "@/components/PageHeader";
+import { EmptyState } from "@/components/EmptyState";
+import { tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
+import { Overview } from "@/views/ai/Overview";
+import { Prompts } from "@/views/ai/Prompts";
+import { AiSettingsTab } from "@/views/ai/Settings";
+
+type Tab = "overview" | "prompts" | "settings";
+const TABS: { key: Tab; label: string }[] = [
+  { key: "overview", label: "Overview" },
+  { key: "prompts", label: "Prompts" },
+  { key: "settings", label: "Settings" },
+];
+
+export function AiVisibility() {
+  const { projectId } = useAppState();
+  const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  const [tab, setTab] = React.useState<Tab>("overview");
+  return (
+    <FillView>
+      <PageHeader title="AI Visibility" subtitle="Is the client named when people ask an AI, how high, is its site cited, who else is named, and how that changes." />
+      {!projectId || !project ? (
+        <EmptyState icon={Sparkles} title="Pick a client" description="AI visibility is tracked per client, from prompts you review and save." />
+      ) : (
+        <Tabs.Root value={tab} onValueChange={(v) => setTab(v as Tab)} className="flex min-h-0 flex-1 flex-col gap-4">
+          <Tabs.List className={tabsListClass}>
+            {TABS.map((t) => (
+              <Tabs.Trigger key={t.key} value={t.key} className={tabsTriggerClass}>
+                {t.label}
+              </Tabs.Trigger>
+            ))}
+          </Tabs.List>
+          <Tabs.Content value="overview" className="min-h-0 flex-1 outline-none">
+            <Overview key={project.id} project={project} goSettings={() => setTab("settings")} />
+          </Tabs.Content>
+          <Tabs.Content value="prompts" className="min-h-0 flex-1 outline-none">
+            <Prompts key={project.id} project={project} goSettings={() => setTab("settings")} />
+          </Tabs.Content>
+          <Tabs.Content value="settings" className="min-h-0 flex-1 outline-none">
+            <AiSettingsTab key={project.id} project={project} />
+          </Tabs.Content>
+        </Tabs.Root>
+      )}
+    </FillView>
+  );
+}

@@ -1,5 +1,6 @@
 import type { RankSchedule } from "./rank/schedule";
 import type { MapsSchedule } from "./rank/mapsSchedule";
+import type { AiAliases, AiPrompt, AiTracking } from "./ai/types";
 import type { CompetitorPullSchedule } from "./market/pullSchedule";
 import Dexie, { type EntityTable } from "dexie";
 import type {
@@ -128,6 +129,12 @@ export interface Project {
   rankSchedule?: RankSchedule;
   /** The day the SEO project started (ms, UTC midnight): the SERP change log counts from here. Absent = from the first check. */
   startedAt?: number;
+  /** AI visibility tracking (lib/ai): OFF until switched on; nothing is sent to an AI platform before. */
+  aiTracking?: AiTracking;
+  /** The prompts tracked across AI platforms (about 30): small, so the vault keeps them. */
+  aiPrompts?: AiPrompt[];
+  /** Extra names that identify the client and its competitors in AI answers. */
+  aiAliases?: AiAliases;
   /** "Send to LinkMap": OFF until switched on. `since` is when it was switched on; only records changed from then on are queued (server/lmEnqueue.mjs). */
   linkmapSync?: { on: boolean; since: number };
   /**

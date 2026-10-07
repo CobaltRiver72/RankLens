@@ -48,6 +48,9 @@ export function createSpendGuard(stateDir) {
   const maxUsd = envCeiling("MAX_DATAFORSEO_USD_PER_DAY", 25);
   // Semrush bills 40 units per line of a backlinks report: 20,000 a day is 500 lines.
   const maxSemrush = envCeiling("MAX_SEMRUSH_UNITS_PER_DAY", 20000);
+  // AI visibility runs (server/aiScheduler.mjs) count against the DataForSEO total AND against their own daily ceiling, so a big
+  // AI cycle can never use up the day's rank checks.
+  const maxAi = envCeiling("MAX_AI_USD_PER_DAY", 5);
 
   const today = () => new Date().toISOString().slice(0, 10);
   const file = () => path.join(dir, `${today()}.json`);
@@ -57,9 +60,9 @@ export function createSpendGuard(stateDir) {
       const rec = JSON.parse(await fs.readFile(file(), "utf8"));
       // Coerced: a record missing a field read as undefined + n = NaN, and a
       // NaN total never exceeds anything.
-      return { ahrefsUnits: num(rec?.ahrefsUnits), dataforseoUsd: num(rec?.dataforseoUsd), semrushUnits: num(rec?.semrushUnits) };
+      return { ahrefsUnits: num(rec?.ahrefsUnits), dataforseoUsd: num(rec?.dataforseoUsd), semrushUnits: num(rec?.semrushUnits), aiUsd: num(rec?.aiUsd) };
     } catch {
-      return { ahrefsUnits: 0, dataforseoUsd: 0, semrushUnits: 0 };
+      return { ahrefsUnits: 0, dataforseoUsd: 0, semrushUnits: 0, aiUsd: 0 };
     }
   }
 
@@ -80,7 +83,10 @@ export function createSpendGuard(stateDir) {
     return run;
   };
 
-  function verdictFor(rec, ahrefsUnits, dataforseoUsd, semrushUnits = 0) {
+  function verdictFor(rec, ahrefsUnits, dataforseoUsd, semrushUnits = 0, aiUsd = 0) {
+    if (rec.aiUsd + aiUsd > maxAi) {
+      return { ok: false, reason: `daily AI visibility ceiling reached ($${rec.aiUsd.toFixed(2)}/$${maxAi} used; this request needs $${aiUsd.toFixed(2)})` };
+    }
     if (rec.semrushUnits + semrushUnits > maxSemrush) {
       return { ok: false, reason: `daily Semrush ceiling reached (${rec.semrushUnits}/${maxSemrush} units used; this request needs ${semrushUnits})` };
     }
@@ -101,34 +107,36 @@ export function createSpendGuard(stateDir) {
 
   return {
     /** @returns {Promise<{ok:true}|{ok:false,reason:string}>} */
-    async check({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0 }) {
-      return serial(async () => verdictFor(await read(), num(ahrefsUnits), num(dataforseoUsd), num(semrushUnits)));
+    async check({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0, aiUsd = 0 }) {
+      return serial(async () => verdictFor(await read(), num(ahrefsUnits), num(dataforseoUsd), num(semrushUnits), num(aiUsd)));
     },
-    async record({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0 }) {
+    async record({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0, aiUsd = 0 }) {
       return serial(async () => {
         const rec = await read();
         rec.ahrefsUnits += num(ahrefsUnits);
         rec.dataforseoUsd += num(dataforseoUsd);
         rec.semrushUnits += num(semrushUnits);
+        rec.aiUsd += num(aiUsd);
         await write(rec).catch(() => {});
       });
     },
     /** Check and, when allowed, record — atomically. What the mount uses. */
-    async reserve({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0 }) {
+    async reserve({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0, aiUsd = 0 }) {
       return serial(async () => {
         const rec = await read();
-        const verdict = verdictFor(rec, num(ahrefsUnits), num(dataforseoUsd), num(semrushUnits));
+        const verdict = verdictFor(rec, num(ahrefsUnits), num(dataforseoUsd), num(semrushUnits), num(aiUsd));
         if (!verdict.ok) return verdict;
         rec.ahrefsUnits += num(ahrefsUnits);
         rec.dataforseoUsd += num(dataforseoUsd);
         rec.semrushUnits += num(semrushUnits);
+        rec.aiUsd += num(aiUsd);
         await write(rec).catch(() => {});
         return verdict;
       });
     },
     async status() {
       const rec = await read();
-      return { ...rec, maxUnits, maxUsd, maxSemrush, day: today() };
+      return { ...rec, maxUnits, maxUsd, maxSemrush, maxAi, day: today() };
     },
   };
 }

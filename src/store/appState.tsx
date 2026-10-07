@@ -22,6 +22,7 @@ export type ViewKey =
   | "serp"
   | "ranktracker"
   | "competitors"
+  | "ai"
   | "workplan"
   | "campaigns"
   | "marketplace"
