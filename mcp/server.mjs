@@ -38,6 +38,7 @@ import { registerLocalPointTools } from "./tools/localPoint.mjs";
 import { registerGbpTools } from "./tools/gbp.mjs";
 import { registerLinkmapTools } from "./tools/linkmap.mjs";
 import { registerLinkmapDecisionTools } from "./tools/linkmapDecisions.mjs";
+import { registerAiTools } from "./tools/ai.mjs";
 import { registerCompetitorBacklinkTools } from "./tools/competitorBacklinks.mjs";
 import { registerFleetKeywordTools } from "./tools/fleetKeywords.mjs";
 
@@ -1022,6 +1023,7 @@ registerLocalPointTools(server);
 registerGbpTools(server);
 registerLinkmapTools(server);
 registerLinkmapDecisionTools(server);
+registerAiTools(server);
 registerCompetitorBacklinkTools(server, { resolveExp: resolveProject, quarantinedLinks, anchorClassifier });
 registerFleetKeywordTools(server);
 registerSiteTools(server);

@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 119 tools: 100 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 124 tools: 105 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -1114,6 +1114,51 @@ Write (dryRun: true first, show the user, then run it only on their yes). One de
 | `id` | string | yes | The decision id from linkmap_decisions. |
 | `action` | `add` \| `apply` \| `dismiss` | yes |  |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `ai_prompts`
+
+Read-only. The prompts saved for a client (what is asked of each AI), whether AI tracking is switched ON (the user's switch, in the app: OFF means nothing is sent and nothing is spent), the tier, platforms, samples and cadence, what that costs a month as set (an estimate where the model provider prices it), what is queued and the last error. Platforms the data provider does not offer (Grok, Meta AI, DeepSeek, Copilot chat) are never faked.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
+### `suggest_ai_prompts`
+
+Read-only. Prompts generated from the client's tracked keywords (service + city questions, commercial searches, brand, compare, and 'near me' only where a point is saved), not already saved. Nothing is saved or sent: show them to the user, who reviews and edits; then save the chosen ones with set_ai_prompts.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
+### `set_ai_prompts`
+
+Write (dryRun: true first, show the user, run it only on their yes). Replaces the client's saved prompt list with the one given (at most 60; at most 5 starred = run daily; text at most 500 characters; never the agency's name or 'disavow'). It changes ONLY the list: it never switches AI tracking on and spends nothing, so nothing is sent until the user switches tracking on in the app. Ids are made from the text, so the same prompt keeps its history.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `prompts` | { text: string, kind: `commercial` \| `question` \| `brand` \| `compare` \| `near-me`, starred?: boolean, active?: boolean }[] | yes |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `ai_visibility`
+
+Read-only. For the newest cycle: per platform, in how many answers the client was named ('named in 2 of 3 runs', with the date and the sample count, never a bare percentage), the share of voice against competitors, the trend over the last cycles, what was lost or gained since the cycle before, and the prompts × platforms matrix. Empty until the user switches AI tracking on and the first answers arrive. Claude and Perplexity cells (when on) are API answers that may differ from the app.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `matrix` | boolean |  | Include the prompts × platforms matrix (default true). |
+
+### `ai_answer`
+
+Read-only. One prompt on one platform: every run for the newest cycles with the answer text, whether the client was named, at what rank, cited or not, which competitors were named, the sources, the model and where it was asked from, and the provider's check link. Platform ids: chatgpt, gemini, ai_overview, ai_mode, copilot (and claude, perplexity when on).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `prompt` | string | yes | The prompt's id (from ai_prompts) or its exact text. |
+| `platform` | string | yes |  |
 
 ### `what_it_takes`
 

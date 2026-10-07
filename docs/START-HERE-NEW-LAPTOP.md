@@ -365,3 +365,11 @@ The 5-minute scan no longer cancels a manual "Score again" (a dedupe hit cancels
 `img-src` (exact origin from the R2 env, no wildcard), so kit images and author headshots load behind the meta tag. Apply never writes a withheld notice, the agency
 name or disavow, only takes a target page on the client's own site, and needs a known-current score. The MCP refuses apply/add on an applied decision like the app.
 A 429 from the vault passes its own Retry-After. Tests: `test/lm_decisions_review_check.ts`.
+
+### 2026-10-06 (night): AI visibility, stage AI-1 (switched OFF for every client)
+New screen **AI Visibility** (Overview, Prompts matrix with the answer drawer, Settings). Prompts are generated from the tracked keywords and you review and save them; nothing is
+sent unseen. Core tier (ChatGPT, Gemini x3, Google AI Overviews, AI Mode, Bing Copilot, weekly) is about $1.30 a client a month; Settings shows the cost live and asks a second click
+before anything is switched on. Claude and Perplexity stay locked until a 10-call cost pilot (your yes first). Grok, Meta AI, DeepSeek and Copilot chat are shown as not offered. Own
+SQLite file `STATE_DIR/ai/ai.sqlite`, AI category in the spend guard (`MAX_AI_USD_PER_DAY`, default $5). MCP: `ai_prompts`, `suggest_ai_prompts`, `set_ai_prompts` (dryRun first, never
+switches tracking on), `ai_visibility`, `ai_answer`. Not yet run against the real provider: the first real check confirms the AI Mode and Gemini request formats. AI-2 (Claude and
+Perplexity, Sources and Competitors tabs, alerts, LinkMap endpoint) and AI-3 are next.

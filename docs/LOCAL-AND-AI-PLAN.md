@@ -237,7 +237,7 @@ Portfolio gets a "Share of top 3 (map grid)" column. A drop of 20+ points betwee
 
 ---
 
-## Phase AI: AI visibility tracker (new screen "AI Visibility")
+## Phase AI: AI visibility tracker (new screen "AI Visibility") — AI-1 BUILT 2026-10-06 (OFF for every client; AI-2 and AI-3 not started)
 
 The question it answers: when someone asks an AI "best ceramic coating in Naples FL", is the client named, how high,
 is its site cited (which page), who else is named, and which sites does the AI trust? And how does that change over
@@ -363,7 +363,7 @@ ai_answer(run_id, mentioned, rank, cited, cited_urls JSON, competitors JSON [{na
 | + daily starred | 5 prompts daily on Core platforms | + ≈ $1 | + ≈ $40 |
 
 ### Build order
-- **AI-1:**
+- **AI-1 (BUILT 2026-10-06; deviation: AI Overviews are a separate organic call at about $0.0012 a run, not a flag on the organic check, so `companion/providers/dataforseo.mjs` stays untouched; the request formats for AI Mode `lat,lng,14z` and Gemini by coordinate are unconfirmed until one real check):**
   - data tables, prompt sets (generate, edit, save) and identity matching;
   - ChatGPT and Gemini scrapers, AI Overviews (flag on the organic check), AI Mode, Copilot;
   - the Overview and Prompts tabs with the answer drawer, Settings with live cost;

@@ -157,11 +157,11 @@ export function AiSettingsTab({ project }: { project: Project }) {
             const pilot = p.needsPilot && !info?.measured[p.id];
             return (
               <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                <label className="flex min-w-[11rem] items-center gap-1.5">
+                <label className="flex min-w-[11rem] flex-1 items-center gap-1.5">
                   <input type="checkbox" className="h-4 w-4" checked={on} disabled={pilot} onChange={(e) => set({ tier: "custom", platforms: e.target.checked ? [...tracking.platforms, p.id] : tracking.platforms.filter((x) => x !== p.id) })} aria-label={p.label} />
                   <span className="font-medium">{p.label}</span>
                 </label>
-                <span className="min-w-0 flex-1 text-muted-foreground">
+                <span className="order-last basis-full pl-[22px] text-[11px] text-muted-foreground">
                   {p.what}
                   {p.caveat ? ` · ${p.caveat}` : ""}
                   {pilot ? " · needs a 10-call cost pilot first (ask Claude; it asks you before spending)" : ""}
