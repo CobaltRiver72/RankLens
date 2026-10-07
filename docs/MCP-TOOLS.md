@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 134 tools: 115 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 136 tools: 117 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -534,6 +534,17 @@ The per-client "All shops nearby" switch (OFF for every client until the user tu
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `on` | boolean | yes |  |
 | `radiusKm` | integer |  | Search radius around the shop (default 25). |
+| `confirm` | boolean |  | Must be true to switch on. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_keyword_volumes`
+
+The per-client "Keyword volumes" switch (OFF for every client until the user turns it on): once a month the server asks Google Ads' search volume for the client's tracked keywords, one task per PLACE they are checked in ($0.06 a task of up to 1,000 keywords; a place with no number falls back to its county and state, at most two more tasks). Switching on SPENDS: without confirm: true it returns only the cost (about $0.06 a month for a client with all keywords in one city). Off needs no confirm. Agree it with the user first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `on` | boolean | yes |  |
 | `confirm` | boolean |  | Must be true to switch on. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
@@ -1136,6 +1147,16 @@ Read-only. The businesses in the client's categories (car detailing, window tint
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `newOnly` | boolean |  | Only the shops that are new since the first pull. |
 | `limit` | integer |  |  |
+
+### `keyword_volumes`
+
+Each tracked keyword's Google Ads searches a month in ITS OWN city (not the whole country), the CPC, and what ranking #1 is worth a month: searches × 28% (the typical share of clicks at #1) × CPC. That last number is an ESTIMATE for ordering keywords by value, not a revenue forecast. A small city with no number falls back to its county and then its state, and each number says which area it is for (`area`, `areaLevel`). Sorted by worth. Numbers exist only once the client's switch (set_keyword_volumes) has run a task (the answer takes 1-3 hours). With `refresh: true` AND `confirm: true` it posts a new month's tasks now ($0.06 a place, plus up to two more for a place that falls back); without confirm it only shows the cost.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `refresh` | boolean |  | Post a new set of tasks now (the switch must be on). |
+| `confirm` | boolean |  | Must be true, with refresh, to spend. |
 
 ### `request_linkmap_score`
 

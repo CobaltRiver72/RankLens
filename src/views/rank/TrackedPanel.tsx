@@ -28,6 +28,8 @@ import { checkFor, latestChecks, type MarketCheck } from "@/lib/market/client";
 import { positionOf } from "@/lib/rank/competitors";
 import { projectDomain } from "@/lib/projectDomain";
 import { ScheduleControl } from "@/views/rank/ScheduleControl";
+import { VolumesControl } from "@/views/rank/VolumesControl";
+import { keywordVolumes, type VolumeRow, type VolumesResponse } from "@/lib/volumes/client";
 import { CompetitorsSheet } from "@/views/rank/CompetitorsSheet";
 import { cn, fmtInt, fmtPos } from "@/lib/utils";
 
@@ -41,6 +43,8 @@ interface Row {
   /** The latest Google check for this keyword (server market store), and the client's domain. */
   g?: MarketCheck | null;
   own?: string;
+  /** Its searches a month in its own city, and what #1 is worth (phase D). */
+  vol?: VolumeRow;
   /** For where the keyword is checked from (the shop's pin, its own point). */
   project?: Project;
 }
@@ -146,6 +150,41 @@ function makeColumns(onCompetitors: (k: TrackedKeyword) => void): ColumnDef<Row,
       );
     },
     meta: { label: "Competitors (latest check)", filterType: "text" } satisfies ColumnMetaRL,
+  },
+  {
+    id: "searches",
+    header: "Searches / mo",
+    size: 110,
+    accessorFn: (r) => r.vol?.volume ?? -1,
+    cell: ({ row }) => {
+      const v = row.original.vol;
+      if (!v) return <span className="text-[11px] text-muted-foreground" title="Keyword volumes is off, or has not been answered yet">—</span>;
+      if (v.volume == null) return <span className="text-[11px] text-muted-foreground" title={`Google Ads has no number for this keyword, not even for ${v.area}`}>no data</span>;
+      return (
+        <div className="text-xs" title={`Google Ads searches a month for ${v.areaName}, ${new Date(v.fetchedAt).toLocaleDateString()}${v.level !== "city" ? `. The city had no number, so this is the ${v.level}'s: far more than the city alone.` : ""}`}>
+          <span className="tabular-nums">{fmtInt(v.volume)}</span>
+          <div className={cn("text-[11px]", v.level === "city" ? "text-muted-foreground" : "font-medium text-amber-700 dark:text-amber-400")}>{v.level === "city" ? v.area : `${v.area} (${v.level})`}</div>
+        </div>
+      );
+    },
+    meta: { label: "Searches a month (in the keyword's own city)", align: "right" } satisfies ColumnMetaRL,
+  },
+  {
+    id: "worth",
+    header: "Worth / mo",
+    size: 100,
+    accessorFn: (r) => r.vol?.worth ?? -1,
+    cell: ({ row }) => {
+      const v = row.original.vol;
+      if (!v || v.worth == null) return <span className="text-[11px] text-muted-foreground">—</span>;
+      return (
+        <div className="text-xs" title={`An estimate: ${fmtInt(v.volume ?? 0)} searches × 28% of clicks at #1 × the Google Ads CPC of $${v.cpc?.toFixed(2)}. For ordering keywords by value, not a forecast.`}>
+          <span className="tabular-nums">${fmtInt(v.worth)}</span>
+          <div className="text-[11px] text-muted-foreground">at #1 · est.</div>
+        </div>
+      );
+    },
+    meta: { label: "Worth a month at #1 (estimate)", align: "right" } satisfies ColumnMetaRL,
   },
   ...COLUMNS.slice(2),
   ];
@@ -267,6 +306,17 @@ export function TrackedPanel({ projectId }: { projectId: string }) {
   const [checks, setChecks] = React.useState<MarketCheck[] | null>(null);
   const [checksError, setChecksError] = React.useState<string | null>(null);
   const [reload, setReload] = React.useState(0);
+  const [volumes, setVolumes] = React.useState<VolumesResponse | null>(null);
+  React.useEffect(() => {
+    let live = true;
+    keywordVolumes(projectId).then(
+      (v) => live && setVolumes(v),
+      () => live && setVolumes(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [projectId, reload, project?.keywordVolumes?.on]);
   const [sheetFor, setSheetFor] = React.useState<string | null>(null);
   React.useEffect(() => {
     let live = true;
@@ -318,9 +368,9 @@ export function TrackedPanel({ projectId }: { projectId: string }) {
     () =>
       (tracked ?? [])
         .filter((k) => matchesBy(k, by))
-        .map((k) => ({ k, ...(summaries.get(k.id) ?? { s: null, source: "none" as const }), g: checks ? checkFor(checks, k, project?.rankSchedule?.device) : null, own: project ? projectDomain(project) : undefined, project }))
+        .map((k) => ({ k, ...(summaries.get(k.id) ?? { s: null, source: "none" as const }), g: checks ? checkFor(checks, k, project?.rankSchedule?.device) : null, own: project ? projectDomain(project) : undefined, project, vol: volumes?.volumes.find((v) => v.keyword === rosterKey(k.query)) }))
         .sort((a, b) => (a.k.tier === "money" ? 0 : 1) - (b.k.tier === "money" ? 0 : 1) || a.k.query.localeCompare(b.k.query)),
-    [tracked, summaries, by, checks, project],
+    [tracked, summaries, by, checks, project, volumes],
   );
 
   if (!tracked) return null;
@@ -340,6 +390,7 @@ export function TrackedPanel({ projectId }: { projectId: string }) {
         {tracked.length > 0 && <ByFilterSwitch size="sm" value={by} onChange={setBy} counts={{ claude, total: tracked.length }} />}
       </div>
       {project && tracked.length > 0 && <ScheduleControl project={project} keywords={tracked} onChecked={() => setReload((n) => n + 1)} />}
+      {project && tracked.length > 0 && <VolumesControl project={project} data={volumes} onChanged={() => setReload((n) => n + 1)} />}
       {checksError && <p className="text-[11px] text-muted-foreground">Google checks couldn't be read: {checksError}</p>}
       {tracked.length > 0 && (
         // Sized to the rows (up to a cap), so two keywords do not sit in a tall empty box.
@@ -363,6 +414,10 @@ export function TrackedPanel({ projectId }: { projectId: string }) {
           onOpenChange={(v) => !v && setSheetFor(null)}
           project={project}
           keyword={tracked.find((k) => k.id === sheetFor) ?? null}
+          volume={(() => {
+            const k = tracked.find((x) => x.id === sheetFor);
+            return k ? volumes?.volumes.find((v) => v.keyword === rosterKey(k.query)) ?? null : null;
+          })()}
           check={(() => {
             const k = tracked.find((x) => x.id === sheetFor);
             return k && checks ? checkFor(checks, k, project.rankSchedule?.device) : null;

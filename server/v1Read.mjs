@@ -9,6 +9,7 @@
 //   GET /api/v1/clients/:id/competitors           GET /api/v1/clients/:id/what-it-takes?keyword=
 //   GET /api/v1/clients/:id/gbp                   GET /api/v1/clients/:id/gbp/changes[?from=&to=]
 //   GET /api/v1/clients/:id/grid[?keyword=]       GET /api/v1/clients/:id/area[?newOnly=1]
+//   GET /api/v1/clients/:id/volumes
 //
 // NOTHING HERE SPENDS and nothing writes. Rows come from the vault's tables in-process (a few tables, byte-sliced, never the
 // whole vault) and from the market store. The two reads that need the app's own reconciliation and spam rules (links and
@@ -33,6 +34,7 @@ import { __splitByProject } from "../mcp/vaultSource.mjs";
 import { gbpCompare } from "./gbpTracker.mjs";
 import { scanSummary } from "./gridScanner.mjs";
 import { areaView } from "./areaShops.mjs";
+import { areaLabel, worthPerMonth } from "../src/lib/volumes/volumes.ts";
 import { clientMetrics, deltaOf } from "../src/lib/grid/metrics.ts";
 import { normalizeGrid } from "../src/lib/grid/geometry.ts";
 import { confirmedHome } from "../src/lib/serp/point.ts";
@@ -481,6 +483,19 @@ export function createV1Read({ vault, store, sendJson, now = Date.now }) {
     }));
     const pg = pageOf(rows, url);
     sendJson(res, 200, { ...envelope(p), tracking: { on: !!p.areaShops?.on, radiusKm: p.areaShops?.radiusKm ?? 25 }, lastPullAt: iso(v.pulls[0]?.at), firstPullAt: iso(v.firstPullAt), items: pg.items, nextCursor: pg.nextCursor });
+  });
+
+  // --- /volumes (phase D): searches a month per keyword in its city, and what #1 is worth (an estimate) -------------
+  route(/^\/api\/v1\/clients\/([^/]+)\/volumes$/, async ({ res, params }) => {
+    const p = await projectOf(params[0]);
+    if (!store) throw fail(503, "market-store-unavailable", "The market store isn't available on this server.");
+    const rows = store.volumesOf(p.id).sort((a, b) => (b.volume ?? -1) - (a.volume ?? -1) || a.keyword.localeCompare(b.keyword));
+    sendJson(res, 200, {
+      ...envelope(p),
+      tracking: { on: !!p.keywordVolumes?.on },
+      lastAt: iso(rows.reduce((m, v) => Math.max(m, v.fetchedAt), 0) || null),
+      items: rows.map((v) => ({ keyword: v.keyword, searchesPerMonth: v.volume, cpc: v.cpc, area: areaLabel(v.locationName), areaLevel: v.level, worthPerMonthAtRank1: worthPerMonth(v.volume, v.cpc), fetchedAt: iso(v.fetchedAt) })),
+    });
   });
 
   // --- /competitors ------------------------------------------------------------------------------

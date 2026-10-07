@@ -848,3 +848,58 @@ export async function listingsSearch({ login, password, categories, lat, lng, ra
   const shops = (Array.isArray(r.items) ? r.items : []).map(parseListing).filter(Boolean);
   return { total: typeof r.total_count === "number" ? r.total_count : shops.length, shops };
 }
+
+// --- Keywords Data: Google Ads search volume per city (phase D, PAID, per client switch "Keyword volumes") ---------------
+//
+// $0.06 a TASK of up to 1,000 keywords (src/lib/dataforseo/prices.ts), standard queue: the answer arrives in 1-3 hours, so a task is
+// posted, its id kept, and collected later (collecting is free). The location list is free.
+
+/** Google Ads' US locations: [{ location_code, location_name, location_code_parent, location_type }]. FREE. */
+export async function adsLocations({ login, password, signal } = {}) {
+  if (!login || !password) throw new Error("DataForSEO requires login and password.");
+  const json = await dfsRequest("/v3/keywords_data/google_ads/locations/us", "GET", authHeader(login, password), undefined, signal);
+  const rows = json?.tasks?.[0]?.result;
+  return Array.isArray(rows) ? rows : [];
+}
+
+/** One keyword row of a search_volume result. */
+export function parseVolumeItem(it) {
+  if (!it || typeof it.keyword !== "string") return null;
+  const n = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  return {
+    keyword: it.keyword,
+    volume: n(it.search_volume),
+    cpc: n(it.cpc),
+    competition: typeof it.competition === "string" ? it.competition : null,
+    lowBid: n(it.low_top_of_page_bid),
+    highBid: n(it.high_top_of_page_bid),
+    monthly: Array.isArray(it.monthly_searches) ? it.monthly_searches.slice(0, 12).map((m) => ({ year: m.year, month: m.month, volume: n(m.search_volume) })) : [],
+  };
+}
+
+/** Post ONE search-volume task (up to 1,000 keywords) for a location code. PAID ($0.06): the caller reserves first. Returns the task id. */
+export async function volumesPost({ login, password, keywords, locationCode, signal }) {
+  if (!login || !password) throw new Error("DataForSEO requires login and password.");
+  if (!Array.isArray(keywords) || !keywords.length) throw new Error("keywords are required");
+  if (typeof locationCode !== "number") throw new Error("a location code is required");
+  const body = [{ keywords: keywords.slice(0, 1000).map((k) => String(k).slice(0, 80)), location_code: locationCode, language_code: "en" }];
+  const json = await dfsRequest("/v3/keywords_data/google_ads/search_volume/task_post", "POST", authHeader(login, password), body, signal);
+  const t = json?.tasks?.[0];
+  if (!t?.id) throw new Error(t?.status_message || "DataForSEO returned no task id");
+  return String(t.id);
+}
+
+/** Read a posted task (FREE). { status: "ready" | "pending" | "failed", items?, error? }. */
+export async function volumesGet({ login, password, id, signal }) {
+  if (!login || !password) throw new Error("DataForSEO requires login and password.");
+  const json = await dfsRequest(`/v3/keywords_data/google_ads/search_volume/task_get/${encodeURIComponent(id)}`, "GET", authHeader(login, password), undefined, signal);
+  const t = Array.isArray(json.tasks) ? json.tasks[0] : null;
+  const code = t?.status_code;
+  if (code === 20000) {
+    const r = t.result;
+    const rows = Array.isArray(r) ? (r[0]?.items ?? r) : [];
+    return { status: "ready", items: rows.map(parseVolumeItem).filter(Boolean) };
+  }
+  if (code === 20100 || code === 40601 || code === 40602 || /not found|in queue/i.test(t?.status_message || "")) return { status: "pending" };
+  return { status: "failed", error: t?.status_message || `status ${code}` };
+}

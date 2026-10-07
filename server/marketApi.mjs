@@ -32,6 +32,9 @@
 // GET  /api/market/area/shops?client=[&newOnly=1]   the shops of the newest pull: distance, map pack keywords, new, watched
 // GET  /api/market/area/plan?client=   who would be searched for, and the most a pull costs
 // POST /api/market/area/pull?client=[&confirm=1]    pull now (the switch must be on). Without confirm=1 only the cost. SPENDS.
+// Search volume per city (phase D; a refresh SPENDS, only for clients whose "Keyword volumes" switch is on):
+// GET  /api/market/volumes?client=   each tracked keyword's searches a month, CPC, the area the number is for, and what #1 is worth (an estimate)
+// POST /api/market/volumes/pull?client=[&confirm=1]   post a month's tasks now (the switch must be on). Without confirm=1 only the cost. SPENDS.
 // GET  /api/market/geocode?q=                               a place name → a point (OpenStreetMap), for "check from another city"
 //
 // Competitors' backlinks (Phase 2), never mixed with the client's own:
@@ -57,6 +60,7 @@ import { gbpCompare } from "./gbpTracker.mjs";
 import { reviewStats } from "../src/lib/gbp/tracking.ts";
 import { scanSummary } from "./gridScanner.mjs";
 import { areaView } from "./areaShops.mjs";
+import { areaLabel, worthPerMonth } from "../src/lib/volumes/volumes.ts";
 import { clientMetrics, deltaOf } from "../src/lib/grid/metrics.ts";
 import { normalizeGrid } from "../src/lib/grid/geometry.ts";
 
@@ -78,7 +82,7 @@ async function readBody(req) {
   }
 }
 
-export function createMarketApi({ store, scheduler, sendJson, spend = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, area = null, readProject = null }) {
+export function createMarketApi({ store, scheduler, sendJson, spend = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, area = null, volumes = null, readTables = null, readProject = null }) {
   const days = (url, dflt) => {
     const n = Number(url.searchParams.get("days"));
     return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 3650) : dflt;
@@ -180,6 +184,27 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
           const run = {};
           await gbp.run({ project: [project] }, run, { projectId: client, force: true });
           return sendJson(res, run.gbp?.stopped ? 429 : 200, { ok: !run.gbp?.stopped, run: run.gbp ?? null, message: run.gbp?.stopped }), true;
+        }
+        return sendJson(res, 404, { ok: false, code: "not-found" }), true;
+      }
+      if (p.startsWith("/api/market/volumes")) {
+        if (!needClient()) return true;
+        const project = readProject ? await readProject(client) : null;
+        if (!project) return sendJson(res, 404, { ok: false, code: "no-such-client", message: "That client isn't in the vault (yet)." }), true;
+        if (!volumes || !readTables) return sendJson(res, 503, { ok: false, code: "volumes-off", message: "Keyword volumes aren't set up on this server." }), true;
+        const tracked = ((await readTables(["trackedKeyword"])).trackedKeyword || []).filter((k) => k.projectId === project.id && k.status === "active");
+        if (req.method === "GET" && p === "/api/market/volumes") {
+          const pl = await volumes.plan(project, tracked);
+          const rows = store.volumesOf(client).map((v) => ({ keyword: v.keyword, volume: v.volume, cpc: v.cpc, area: areaLabel(v.locationName), areaName: v.locationName, level: v.level, fetchedAt: v.fetchedAt, worth: worthPerMonth(v.volume, v.cpc) }));
+          return sendJson(res, 200, { ok: true, on: pl.cfg.on, pending: pl.pending, lastAt: pl.lastAt, due: pl.due, places: pl.places.map((x) => ({ place: x.place, keywords: x.keywords.length })), noPlace: pl.noPlace, cost: pl.cost, tasks: store.volumeTasks(client, 6).map((t) => ({ id: t.id, place: t.place, level: t.level, status: t.status, postedAt: t.postedAt, error: t.error })), volumes: rows }), true;
+        }
+        if (req.method === "POST" && p === "/api/market/volumes/pull") {
+          const pl = await volumes.plan(project, tracked);
+          if (!pl.cfg.on) return sendJson(res, 409, { ok: false, code: "off", message: "Keyword volumes is off for this client: switch it on first (it shows its cost)." }), true;
+          if (!pl.places.length) return sendJson(res, 400, { ok: false, code: "no-places", message: "None of the tracked keywords has a place to look up (add a location to them)." }), true;
+          if (url.searchParams.get("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, places: pl.places.map((x) => ({ place: x.place, keywords: x.keywords.length })), cost: pl.cost, pending: pl.pending }), true;
+          const r = await volumes.post(project, tracked);
+          return sendJson(res, r.ok ? 200 : r.code === "spend-ceiling" ? 429 : 400, { ...r, ok: !!r.ok, ...(r.ok ? {} : { message: r.reason }) }), true;
         }
         return sendJson(res, 404, { ok: false, code: "not-found" }), true;
       }
