@@ -6,3 +6,5 @@
 - [GSC connect rules](ranklens-gsc-connect-rules.md) — HARD: only the user connects GSC (Imports, or MCP connect_gsc_property after their yes); connected clients then sync in BG; no Google = no sync
 - [Competitor plan](ranklens-competitor-plan.md) — docs/COMPETITOR-PLAN.md roadmap; all 3 APIs, daily top 20 (off until switched on), pilot SFSC
 - [No unasked follow-ups](ranklens-no-unasked-followups.md) — no 'still open' lists; never re-raise Disavow, GSC for other clients; Semrush: wait
+- [RankLens v1 status](ranklens-v1-status.md) — DONE 2026-10-08; docs/SWITCHES.md = what's on/cost/proven; live LinkMap worker on this MacBook Air, SFSC Send-to-LinkMap ON, Jev off
+- [Hostinger gotchas](ranklens-hostinger-loopback.md) — root deps only (server_deps_check), no loopback self-calls (inProcessFetch), CSP via meta tag; check /healthz market+up after deploys
