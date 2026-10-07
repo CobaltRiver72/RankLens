@@ -326,7 +326,8 @@ process.on("uncaughtException", (err) => {
   console.error("[ranklens] uncaught exception (kept alive):", err);
 });
 
-const server = http.createServer(async (req, res) => {
+/** The whole app: every route. Also called in-process by the read API (inProcessFetch.mjs). */
+async function handleRequest(req, res) {
   try {
     securityHeaders(res);
     const url = new URL(req.url || "/", PUBLIC_BASE_URL || `http://localhost:${PORT}`);
@@ -631,7 +632,8 @@ const server = http.createServer(async (req, res) => {
     if (!res.headersSent) json(res, 500, { ok: false, code: "internal" });
     else res.end();
   }
-});
+}
+const server = http.createServer(handleRequest);
 
 // Long enough for a 24 MB uncompressed snapshot on a slow uplink; the platform
 // proxy may still impose its own shorter limit, which Ship 1 measures.
@@ -684,7 +686,10 @@ async function mountV1Read(store) {
   const { createV1Read } = await import("./v1Read.mjs");
   const { setTransport } = await import("../mcp/vaultSource.mjs");
   const M = await import("./placementMonitor.mjs");
-  setTransport((pathAndQuery, init = {}) => fetch(`http://127.0.0.1:${PORT}${pathAndQuery}`, { ...init, headers: { ...(init.headers ?? {}), cookie: issueCookie(SESSION_SECRET, SESSION_EPOCH).split(";")[0], "x-ranklens-internal": INTERNAL_SECRET } }));
+  // In-process, never a socket: on Hostinger a request to 127.0.0.1 from inside the app is refused (2026-10-08, every
+  // /api/v1 read that needed the vault answered 500 live). See inProcessFetch.mjs.
+  const { createInProcessFetch } = await import("./inProcessFetch.mjs");
+  setTransport(createInProcessFetch(handleRequest, () => ({ cookie: issueCookie(SESSION_SECRET, SESSION_EPOCH).split(";")[0], "x-ranklens-internal": INTERNAL_SECRET })));
   const read = createV1Read({ vault: M.createInProcessVault(vault.handle, "linkmap-api"), store, sendJson: json, gsc: () => gscAccess });
   v1Api.add(...read.routes);
   pageFactsFn = { backlinkFacts: read.backlinkFacts, usableGsc: read.usableGsc };
