@@ -122,7 +122,7 @@ const facts = (over = {}) => new Map(Object.entries({ "www.example.com/area-we-s
   assert.equal(planCards("c1", [result(good())], { rows: [row("approved", sig)], work: [work("planned")] })[0].state, "approved");
   assert.equal(planCards("c1", [result(good())], { rows: [row("approved", sig)], work: [work("done")] })[0].state, "done");
   assert.equal(planCards("c1", [result(good())], { rows: [row("rejected", sig)] })[0].state, "rejected");
-  const ver = new Map([[c.urlKey, { verdict: "ok", checkedAt: 1, detail: "" }]]);
+  const ver = new Map([[c.urlKey, { verdict: "ok", checkedAt: 1, detail: "", targetKey: foldKey(u("/area-we-serve/estero-fl/")) }]]);
   assert.equal(planCards("c1", [result(good())], { rows: [row("approved", sig)], work: [work("done")], verifications: ver })[0].state, "verified");
   assert.equal(planCards("c1", [result(good())], { rows: [row("rejected", sig)], verifications: ver })[0].state, "rejected", "a rejected card is not verified whatever an old trace says");
   const changed = good();
@@ -159,6 +159,62 @@ const facts = (over = {}) => new Map(Object.entries({ "www.example.com/area-we-s
   assert.deepEqual(redirectLines(cards), [], "nothing approved, nothing to copy");
   assert.equal(toVerify(approved).length, 2);
   ok("work item: kind redirect, '301 <from> → <to>, and change these links:' with each inlink, the red warning carried; improve → copy with the page's changes; the redirect list is one line per approved 301");
+}
+
+// --- the review's fixes: chains across plans, stale verifications (docs/REVIEW-2026-10-08-siteplan-reports.md) -----------------------------------
+{
+  const { chainWarnings } = await import("../src/lib/siteplan/plan.ts");
+  const mk = (page, target, extra = {}) => ({ url: u(page), action: "delete_301", target: u(target), reason: "x", inlinksToFix: [], targetStatus: 200, ...extra });
+  const plan = (pages) => ({ schemaVersion: 1, pages });
+  const rowFor = (page, target, state = "approved", at = 100) => ({ projectId: "c1", key: cardKey(foldKey(u(page))), state, sig: planSig("delete_301", u(target)), at });
+  const cardsOf = (results, o = {}) => planCards("c1", results, o);
+  const by = (cards, page) => cards.find((c) => c.url === u(page));
+
+  // #1: A → B approved in plan 1; plan 2 says B → C. B may not be approved, and neither redirect goes on the copy or verify lists.
+  const p1 = result(plan([mk("/a/", "/b/"), { url: u("/b/"), action: "keep", reason: "stays" }]), "site_plan|c1|one", T0);
+  const p2 = result(plan([mk("/b/", "/c/")]), "site_plan|c1|two", T0 + 1000);
+  const before = cardsOf([p1, p2], { rows: [] });
+  assert.match(by(before, "/a/").warnings[0], /target page is itself planned/, "A's target B is removed by plan 2: A can't be approved either");
+  const approvedA = cardsOf([p1, p2], { rows: [rowFor("/a/", "/b/")] });
+  const b = by(approvedA, "/b/");
+  assert.match(b.warnings.join(" "), /An approved 301 from http.*\/a\/ points at this page/, "B is the target of an approved 301");
+  assert.equal(b.state, "pending");
+  assert.deepEqual(redirectLines(approvedA), [], "the chain is on neither line: A → B is held back while B → C is proposed");
+  assert.equal(toVerify(approvedA).length, 0, "nor is it checked");
+  const { approveBlock } = await import("../src/lib/siteplan/plan.ts");
+  assert.equal(approveBlock(b, true).code, "chain", "approval is blocked, even with the red acknowledgement");
+  // both approved before the check existed: both held back, nothing copied
+  const both = cardsOf([p1, p2], { rows: [rowFor("/a/", "/b/"), rowFor("/b/", "/c/")] });
+  assert.equal(by(both, "/a/").warnings.length > 0 && by(both, "/b/").warnings.length > 0, true);
+  assert.deepEqual(redirectLines(both), []);
+  // the same page set (same plan) stays validated by checkSitePlanPayload; a clean pair of plans shows no warning
+  const clean = cardsOf([result(plan([mk("/a/", "/b/")]), "site_plan|c1|one", T0), result(plan([mk("/x/", "/y/")]), "site_plan|c1|two", T0 + 1)], { rows: [rowFor("/a/", "/b/"), rowFor("/x/", "/y/")] });
+  assert.deepEqual(clean.map((c) => c.warnings.length), [0, 0]);
+  assert.deepEqual(redirectLines(clean).length, 2);
+  // a loop across plans (A → B, B → A) warns both
+  const loop = cardsOf([result(plan([mk("/a/", "/b/")]), "site_plan|c1|one", T0), result(plan([mk("/b/", "/a/")]), "site_plan|c1|two", T0 + 1)], { rows: [rowFor("/a/", "/b/")] });
+  assert.ok(loop.every((c) => c.warnings.length > 0));
+  // the app's local re-check with its own answers
+  const local = chainWarnings(by(cardsOf([p1, p2]), "/a/") && cardsOf([p1, p2], { rows: [rowFor("/a/", "/b/")] }));
+  assert.ok(local.get(foldKey(u("/b/")))?.length, "chainWarnings alone gives the same answer from the cards");
+
+  // #2: a link to change must not be re-pointed at a page another plan removes
+  const link = mk("/old/", "/new/", { inlinksToFix: [{ from: u("/home/"), anchor: "old thing", newTarget: u("/mid/") }] });
+  const linkCards = cardsOf([result(plan([link]), "site_plan|c1|one", T0), result(plan([mk("/mid/", "/final/")]), "site_plan|c1|two", T0 + 1)]);
+  assert.match(by(linkCards, "/old/").warnings.join(" "), /link to change on .*\/home\/ is to be pointed at .*\/mid\/, which another plan merges or deletes/);
+  assert.equal(approveBlock(by(linkCards, "/old/"), true).code, "chain", "blocked from approval");
+  assert.equal(by(cardsOf([result(plan([link]), "site_plan|c1|one", T0)]), "/old/").warnings.length, 0, "no other plan: fine");
+
+  // #3: a "verified" from an earlier target (or from before the answer) is not evidence now
+  const proposal = result(plan([mk("/old/", "/target-2/")]));
+  const sigNow = planSig("delete_301", u("/target-2/"));
+  const rowNow = { projectId: "c1", key: cardKey(foldKey(u("/old/"))), state: "approved", sig: sigNow, at: 1000 };
+  const okFor = (target, at) => new Map([[foldKey(u("/old/")), { verdict: "ok", checkedAt: at, detail: "", targetKey: foldKey(u(target)) }]]);
+  assert.equal(by(cardsOf([proposal], { rows: [rowNow], verifications: okFor("/target-2/", 2000) }), "/old/").state, "verified", "a check of this target after the answer counts");
+  assert.equal(by(cardsOf([proposal], { rows: [rowNow], verifications: okFor("/target-1/", 2000) }), "/old/").state, "approved", "a check of the earlier target does not");
+  assert.equal(by(cardsOf([proposal], { rows: [rowNow], verifications: okFor("/target-2/", 900) }), "/old/").state, "approved", "a check from before the owner's answer does not");
+  assert.equal(by(cardsOf([proposal], { rows: [rowNow], verifications: okFor("/target-2/", 900) }), "/old/").verification, undefined);
+  ok("review #1-#3: A → B approved then B → C proposed holds both back (no approval, no copy, no verify); a link re-pointed at a removed page is blocked; a verification of an earlier target or from before the answer is not evidence");
 }
 
 // --- verification of a live trace --------------------------------------------------------------------------------------------------

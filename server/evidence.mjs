@@ -7,6 +7,7 @@
 import { reconcileEvidence } from "../src/lib/report/evidence.ts";
 import { canonicalUrlKey } from "../src/lib/backlinks/urlKey.ts";
 import { assertPublicUrl } from "./syndication.mjs";
+import { safeFetch } from "../companion/net.mjs";
 import { businessesFor } from "./gbpTracker.mjs";
 
 const HOUR = 3_600_000;
@@ -19,11 +20,17 @@ const clockOf = (now) => {
 };
 
 /**
+ * The fetch the redirect test uses: the project's guarded one (companion/net.mjs). It judges the address at CONNECT time, on the very lookup it
+ * connects with, so there is no gap between "is it public?" and the request (a global fetch looked the name up a second time).
+ */
+const guardedFetch = (url, o = {}) => safeFetch(url, { redirect: "manual", headers: o.headers, timeoutMs: 12_000 });
+
+/**
  * Does `from` answer with a permanent redirect to `to`, and `to` with 200 (no chain)? One request each, never following; a private or
  * unresolvable host is refused before anything is sent.
  * @returns {Promise<{ ok: boolean, detail: string }>}
  */
-export async function verifyRedirect(from, to, { fetchImpl = globalThis.fetch, guard = assertPublicUrl, timeoutMs = 12_000 } = {}) {
+export async function verifyRedirect(from, to, { fetchImpl = guardedFetch, guard = assertPublicUrl, timeoutMs = 12_000 } = {}) {
   const hit = async (url) => {
     await guard(url);
     const c = new AbortController();
@@ -31,7 +38,7 @@ export async function verifyRedirect(from, to, { fetchImpl = globalThis.fetch, g
     try {
       const res = await fetchImpl(url, { redirect: "manual", signal: c.signal, headers: { "user-agent": "RankLens-redirect-check/1" } });
       try {
-        await res.body?.cancel?.();
+        await (res.cancel ? res.cancel() : res.body?.cancel?.());
       } catch {
         /* nothing to read */
       }
@@ -62,7 +69,7 @@ export async function verifyRedirect(from, to, { fetchImpl = globalThis.fetch, g
  *   now?: () => number, fetchImpl?: typeof fetch, guard?: Function, log?: Console,
  * }} o
  */
-export function createEvidence({ vault, store = null, now = Date.now, fetchImpl = globalThis.fetch, guard = assertPublicUrl, log = console }) {
+export function createEvidence({ vault, store = null, now = Date.now, fetchImpl = guardedFetch, guard = assertPublicUrl, log = console }) {
   let timer = null;
   let running = null;
   const state = { lastRunAt: null, last: null, lastError: null };

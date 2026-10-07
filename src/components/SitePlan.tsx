@@ -9,7 +9,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { AlertTriangle, ArrowRight, Check, ClipboardCopy, Loader2, ShieldCheck, X } from "lucide-react";
 import { db } from "@/lib/db";
 import { lmRequest, lmResults, lmSitePlan, lmVerifyRedirects, type SitePlanView } from "@/lib/linkmap/client";
-import { NEEDS_TARGET, cardState, decisionRow, workInputOf, workItemIdOf, type SitePlanCard } from "@/lib/siteplan/plan";
+import { NEEDS_TARGET, cardState, chainWarnings, decisionRow, workInputOf, workItemIdOf, type SitePlanCard } from "@/lib/siteplan/plan";
 import { foldKey } from "@/lib/gsc/pageWindows";
 import { buildWorkItem } from "@/lib/work/model";
 import { monthKey, todayIso } from "@/lib/work/store";
@@ -66,16 +66,17 @@ export function SitePlan({ projectId, on }: { projectId: string; on: boolean }) 
   }, [load]);
 
   // The state is read live from this browser's own answers (so a click shows at once); the cards' content and the live checks come from the server.
-  const cards = React.useMemo(
-    () =>
-      (view?.cards ?? []).map((c) => {
-        const row = rows.find((r) => r.key === c.key);
-        const w = work.find((x) => x.dedupeKey === c.key);
-        return { ...c, ...cardState({ action: c.action, target: c.target }, row, w, c.verification), workItemId: w?.id };
-      }),
-    [view, rows, work],
-  );
-  const approved = cards.filter((c) => NEEDS_TARGET.has(c.action) && c.target && ["approved", "done", "verified"].includes(c.state));
+  const cards = React.useMemo(() => {
+    const local = (view?.cards ?? []).map((c) => {
+      const row = rows.find((r) => r.key === c.key);
+      const w = work.find((x) => x.dedupeKey === c.key);
+      return { ...c, ...cardState({ action: c.action, target: c.target }, row, w, c.verification), workItemId: w?.id };
+    });
+    // The chain checks again with the answers held here, so an approval just made counts at once (the server's view can lag a few seconds).
+    const warned = chainWarnings(local);
+    return local.map((c) => ({ ...c, warnings: warned.get(c.urlKey) ?? [] }));
+  }, [view, rows, work]);
+  const approved = cards.filter((c) => NEEDS_TARGET.has(c.action) && c.target && !c.warnings.length && ["approved", "done", "verified"].includes(c.state));
   const lines = approved.map((c) => `${c.url} → ${c.target}`);
 
   async function approve(c: SitePlanCard) {

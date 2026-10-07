@@ -180,6 +180,8 @@ export function riskOf(action: string, facts: PageFacts | undefined, evidence?: 
 export type CardState = "pending" | "approved" | "rejected" | "done" | "verified";
 
 export interface RedirectVerdict {
+  /** The folded target this check was made against: a check of an earlier target is never evidence for the current one. */
+  targetKey?: string;
   verdict: "ok" | "temporary" | "wrong-target" | "not-redirected" | "chain" | "target-not-200" | "loop" | "error";
   checkedAt: number;
   detail: string;
@@ -229,6 +231,8 @@ export interface PlanRow {
   key: string;
   state: string;
   sig?: string;
+  /** When the owner answered (ms). */
+  at?: number;
 }
 export interface PlanWork {
   id: string;
@@ -258,6 +262,42 @@ export function cardState(
 }
 
 /**
+ * Redirect chains no single plan can show (contract §10.3 rule 3 holds inside a plan; these hold across plans and answers). Per page, the blocking warnings:
+ *  - its target is a page some plan merges or deletes (A → B, and B goes too);
+ *  - it is itself the target of a 301 the owner approved (A → B approved, now B → C);
+ *  - a link it asks to change is to be pointed at a page that is merged or deleted (the link would go through a redirect).
+ * The app calls this again with the answers it holds locally, so an approval just made is counted at once. Cards with a warning can't be approved and are
+ * kept off the redirect list, the verification and the copy list.
+ */
+export function chainWarnings(cards: readonly Pick<SitePlanCard, "urlKey" | "url" | "action" | "target" | "state" | "inlinksToFix">[]): Map<string, string[]> {
+  const removes = (c: { action: string }) => NEEDS_TARGET.has(c.action);
+  const removedKeys = new Set(cards.filter(removes).map((c) => c.urlKey));
+  const incoming = new Map<string, string[]>();
+  for (const c of cards) {
+    const tk = c.target ? foldKey(c.target) : null;
+    if (removes(c) && tk && ["approved", "done", "verified"].includes(c.state)) incoming.set(tk, [...(incoming.get(tk) ?? []), c.url]);
+  }
+  const out = new Map<string, string[]>();
+  for (const c of cards) {
+    if (!removes(c)) continue;
+    const w: string[] = [];
+    const tk = c.target ? foldKey(c.target) : null;
+    if (tk && removedKeys.has(tk)) w.push("The target page is itself planned to be merged or deleted in another plan: that would make a redirect chain.");
+    const from = (incoming.get(c.urlKey) ?? []).filter((u) => foldKey(u) !== c.urlKey);
+    if (from.length) w.push(`${from.length === 1 ? "An approved 301 from" : `${from.length} approved 301s, such as from`} ${from[0]} points at this page, so redirecting this page too would make a redirect chain.`);
+    for (const l of c.inlinksToFix ?? []) {
+      const nk = isRec(l) && typeof l.newTarget === "string" ? foldKey(l.newTarget) : null;
+      if (nk && nk !== c.urlKey && removedKeys.has(nk)) {
+        w.push(`A link to change on ${l.from} is to be pointed at ${l.newTarget}, which another plan merges or deletes: that would send the link through a redirect.`);
+        break;
+      }
+    }
+    if (w.length) out.set(c.urlKey, w);
+  }
+  return out;
+}
+
+/**
  * One card per page: the newest result of each page set, a page in several sets taken from the newest. `keep` pages are cards too (shown, never
  * a decision: they start and stay "approved-free"; the app shows them as a plain note).
  */
@@ -282,18 +322,20 @@ export function planCards(
       entries.push({ r, p: raw as unknown as PlanPage, key });
     }
   }
-  for (const { r, p, key } of entries) {
-    const warnings: string[] = [];
-    const tk = p.target ? foldKey(p.target) : null;
-    // A chain this plan alone can't show: the target is removed by a plan of ANOTHER page set.
-    if (NEEDS_TARGET.has(p.action) && tk && (actionOf.get(tk) === "merge" || actionOf.get(tk) === "delete_301")) warnings.push("The target page is itself planned to be merged or deleted in another plan: that would make a redirect chain.");
-    const ck = cardKey(key);
+  const stateFor = (e: { p: PlanPage; key: string }) => {
+    const ck = cardKey(e.key);
     const row = (o.rows ?? []).find((x) => x.projectId === projectId && x.key === ck);
     const work = (o.work ?? []).find((w) => w.projectId === projectId && w.dedupeKey === ck);
-    const verification = o.verifications?.get(key);
-    const { state, changedSince } = cardState({ action: p.action, target: p.target }, row, work, verification);
+    const tk = e.p.target ? foldKey(e.p.target) : null;
+    const v = o.verifications?.get(e.key);
+    // A live check counts only for THIS target and only if it was made after the owner's answer: an old "ok" is not evidence for a new proposal.
+    const verification = v && v.targetKey && v.targetKey === tk && (!row?.at || v.checkedAt > row.at) ? v : undefined;
+    return { work, verification, ...cardState({ action: e.p.action, target: e.p.target }, row, work, verification) };
+  };
+  for (const { r, p, key } of entries) {
+    const st = stateFor({ p, key });
     seen.set(key, {
-      key: ck,
+      key: cardKey(key),
       urlKey: key,
       url: p.url,
       action: p.action,
@@ -303,15 +345,18 @@ export function planCards(
       inlinksToFix: Array.isArray(p.inlinksToFix) ? p.inlinksToFix.filter((l) => isRec(l)) : [],
       estimate: p.estimate !== false,
       risk: riskOf(p.action, o.facts?.get(key), isRec(p.evidence) ? p.evidence : undefined),
-      warnings,
-      state,
-      ...(changedSince ? { changedSince } : {}),
-      ...(work ? { workItemId: work.id } : {}),
-      ...(verification && state !== "pending" ? { verification } : {}),
+      warnings: [],
+      state: st.state,
+      ...(st.changedSince ? { changedSince: st.changedSince } : {}),
+      ...(st.work ? { workItemId: st.work.id } : {}),
+      ...(st.verification && st.state !== "pending" ? { verification: st.verification } : {}),
       scoredAt: r.scoredAt,
       subjectKey: r.subjectKey,
     });
   }
+  // The chain checks need every card and its state at once.
+  const warned = chainWarnings([...seen.values()]);
+  for (const c of seen.values()) c.warnings = warned.get(c.urlKey) ?? [];
   const rank = { delete_301: 0, merge: 1, improve: 2, keep: 3 } as const;
   return [...seen.values()].sort((a, b) => rank[a.action] - rank[b.action] || Number(b.risk.red) - Number(a.risk.red) || a.urlKey.localeCompare(b.urlKey));
 }
@@ -360,13 +405,14 @@ export function workInputOf(c: SitePlanCard, scoreChanges: readonly { what: stri
 
 /** One line per approved 301 whose target is valid: "from → to". */
 export function redirectLines(cards: readonly SitePlanCard[]): string[] {
+  // A card with a blocking warning (a chain) is never on the list the owner copies, whatever its state.
   return cards
-    .filter((c) => NEEDS_TARGET.has(c.action) && c.target && (c.state === "approved" || c.state === "done" || c.state === "verified"))
+    .filter((c) => NEEDS_TARGET.has(c.action) && c.target && !c.warnings.length && (c.state === "approved" || c.state === "done" || c.state === "verified"))
     .map((c) => `${c.url} → ${c.target}`);
 }
 
 /** The redirects to check: the approved ones. */
-export const toVerify = (cards: readonly SitePlanCard[]) => cards.filter((c) => NEEDS_TARGET.has(c.action) && c.target && ["approved", "done", "verified"].includes(c.state));
+export const toVerify = (cards: readonly SitePlanCard[]) => cards.filter((c) => NEEDS_TARGET.has(c.action) && c.target && !c.warnings.length && ["approved", "done", "verified"].includes(c.state));
 
 export interface TraceLike {
   url?: string;

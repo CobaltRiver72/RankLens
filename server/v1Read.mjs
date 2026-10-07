@@ -636,6 +636,7 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
       coverage: detail.coverage,
       page: { url: detail.variants[0] ?? inv?.url ?? want, urlKey: key, variants: detail.variants.slice(1) },
       windows: detail.windows,
+      ...(detail.variantsMayBeIncomplete ? { variantsMayBeIncomplete: true } : {}),
       backlinks: facts,
       redirectsIn,
       // The page inventory is read from the site's sitemap.

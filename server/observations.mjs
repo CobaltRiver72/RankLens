@@ -9,7 +9,8 @@
 // value capped at 300 characters: never a page body. Writes the vault only to mark a work item done (a small patch).
 // ---------------------------------------------------------------------------
 
-import { MAX_ITEMS_PER_POST, OBSERVED_STATES, CHECK_RESULTS, capObserved, checksOf, crawlDay, latestOf, liveProblem } from "../src/lib/siteplan/watch.ts";
+import { MAX_ITEMS_PER_POST, OBSERVED_STATES, CHECK_KINDS, CHECK_RESULTS, capObserved, checksOf, crawlDay, latestOf, liveProblem } from "../src/lib/siteplan/watch.ts";
+import { ruleBrokenBy } from "../src/lib/placement/guards.ts";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS lm_observation (
@@ -22,6 +23,7 @@ CREATE TABLE IF NOT EXISTS lm_observation (
   checks TEXT NOT NULL,
   page_url TEXT,
   received_at INTEGER NOT NULL,
+  marked INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (client, work_item_id, snapshot_id)
 );
 CREATE INDEX IF NOT EXISTS lm_observation_item ON lm_observation (client, work_item_id, crawled_at);
@@ -31,19 +33,27 @@ const bad = (message, code = "bad-request", status = 400) => Object.assign(new E
 
 export function createObservationStore(db, now = Date.now) {
   db.exec(SCHEMA);
+  // A database made before the `marked` column (whether the done mark was written) has the table without it.
+  try {
+    db.exec("ALTER TABLE lm_observation ADD COLUMN marked INTEGER NOT NULL DEFAULT 0");
+  } catch {
+    /* already there */
+  }
   const prepared = new Map();
   const prep = (sql) => {
     let s = prepared.get(sql);
     if (!s) prepared.set(sql, (s = db.prepare(sql)));
     return s;
   };
-  const out = (r) => ({ workItemId: r.work_item_id, snapshotId: r.snapshot_id, crawledAt: r.crawled_at, engine: r.engine, state: r.state, checks: JSON.parse(r.checks), pageUrl: r.page_url });
+  const out = (r) => ({ marked: !!r.marked, workItemId: r.work_item_id, snapshotId: r.snapshot_id, crawledAt: r.crawled_at, engine: r.engine, state: r.state, checks: JSON.parse(r.checks), pageUrl: r.page_url });
   return {
     /** Keep one observation; the same (item, snapshot) again keeps the first and says so. */
     add(client, o) {
       const info = prep("INSERT OR IGNORE INTO lm_observation (client, work_item_id, snapshot_id, crawled_at, engine, state, checks, page_url, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(String(client), o.workItemId, o.snapshotId, o.crawledAt, o.engine ?? null, o.state, JSON.stringify(o.checks), o.pageUrl ?? null, now());
       return info.changes > 0;
     },
+    /** The done mark for this observation was written (or was not needed): a replay must not write it again. */
+    setMarked: (client, workItemId, snapshotId) => prep("UPDATE lm_observation SET marked = 1 WHERE client = ? AND work_item_id = ? AND snapshot_id = ?").run(String(client), String(workItemId), String(snapshotId)),
     get: (client, workItemId, snapshotId) => {
       const r = prep("SELECT * FROM lm_observation WHERE client = ? AND work_item_id = ? AND snapshot_id = ?").get(String(client), String(workItemId), String(snapshotId));
       return r ? out(r) : null;
@@ -91,13 +101,13 @@ export function createObservations({ obs, sitePlan, vault, now = Date.now }) {
   }
 
   /** Mark a work item done with the crawl's date (a small vault patch; a conflict is re-read and tried again). */
-  async function markDone(workItemId, day, snapshotId) {
+  async function markDone(workItemId, day, snapshotId, pageUrl) {
     for (let attempt = 0; attempt < 4; attempt++) {
       const snap = await vault.read(["workItem"]);
       const w = (snap?.tables.workItem || []).find((x) => x.id === workItemId);
       if (!w) return "gone";
       if (w.status === "done") return "already";
-      const res = await vault.patch([{ op: "put", table: "workItem", keyPath: "id", row: { ...w, status: "done", doneOn: day, updatedAt: now(), updatedBy: "linkmap", evidence: `Confirmed by LinkMap's crawl on ${day} (snapshot ${snapshotId}).` } }], snap.mtimeMs);
+      const res = await vault.patch([{ op: "put", table: "workItem", keyPath: "id", row: { ...w, status: "done", doneOn: day, doneBy: "evidence", proof: { source: "crawl", at: day, ...(pageUrl ? { url: pageUrl } : {}), note: `LinkMap's crawl, snapshot ${snapshotId}` }, updatedAt: now(), updatedBy: "linkmap", evidence: `Confirmed by LinkMap's crawl on ${day} (snapshot ${snapshotId}).` } }], snap.mtimeMs);
       if (res.ok) return "done";
       if (res.status !== 412) return `failed (HTTP ${res.status})`;
     }
@@ -138,12 +148,21 @@ export function createObservations({ obs, sitePlan, vault, now = Date.now }) {
         continue;
       }
       const checksIn = Array.isArray(it.checks) ? it.checks : [];
-      if (!checksIn.every((c) => c && typeof c.check === "string" && CHECK_RESULTS.includes(c.result))) {
-        ignored.push({ workItemId: id, reason: "each check needs a check name and a result of pass, fail or cannot_check" });
+      if (checksIn.length > 200 || !checksIn.every((c) => c && CHECK_KINDS.includes(c.check) && CHECK_RESULTS.includes(c.result))) {
+        ignored.push({ workItemId: id, reason: `each check needs a check of ${CHECK_KINDS.join(", ")} and a result of pass, fail or cannot_check (at most 200)` });
         continue;
       }
-      const checks = checksIn.slice(0, 200).map((c) => ({ check: c.check, result: c.result, ...(c.observed !== undefined && c.observed !== null ? { observed: capObserved(c.observed) } : {}) }));
+      // `observed` is shown in the app and by the MCP: text that breaks a hard rule is dropped (the check's result is kept).
+      const checks = checksIn.map((c) => {
+        const seen = c.observed !== undefined && c.observed !== null ? capObserved(c.observed) : null;
+        return { check: c.check, result: c.result, ...(seen !== null && !ruleBrokenBy(seen) ? { observed: seen } : {}) };
+      });
       if (it.state === "live") {
+        // A crawl from before the owner approved the work can't be evidence that it was done: it saw the page as it was.
+        if (crawledAt < (w.item.approvedAt ?? 0)) {
+          ignored.push({ workItemId: id, reason: `not accepted as live: the crawl (${new Date(crawledAt).toISOString()}) is from before the work was approved (${new Date(w.item.approvedAt).toISOString()})` });
+          continue;
+        }
         const why = liveProblem(w.item.checks, checks);
         if (why) {
           ignored.push({ workItemId: id, reason: `not accepted as live: ${why}` });
@@ -154,7 +173,13 @@ export function createObservations({ obs, sitePlan, vault, now = Date.now }) {
       // The stored one counts, whatever a re-post says; a `live` already stored is made sure of (a vault write that failed the first time is tried again).
       const kept = fresh ? { state: it.state } : obs.get(project.id, id, crawl.snapshotId);
       let marked;
-      if (kept.state === "live") marked = await markDone(id, crawlDay(crawledAt), crawl.snapshotId);
+      if (kept.state === "live") {
+        // Written once. A replay marks again only if the first write never landed (an owner who reopened the item since is not overruled).
+        if (fresh || !kept.marked) {
+          marked = await markDone(id, crawlDay(kept.crawledAt ?? crawledAt), crawl.snapshotId, w.card.url);
+          if (marked === "done" || marked === "already" || marked === "gone") obs.setMarked(project.id, id, crawl.snapshotId);
+        } else marked = "already";
+      }
       accepted.push({ workItemId: id, state: kept.state, status: fresh ? "recorded" : "replayed", ...(marked ? { workItem: marked } : {}) });
     }
     return { crawl: { snapshotId: crawl.snapshotId }, accepted, ignored };

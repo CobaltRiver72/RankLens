@@ -50,6 +50,9 @@ export function createSitePlan({ queue, db, vault, obs = null, facts = {}, trace
     return s;
   };
 
+  // The click numbers come from reading up to four windows of every page the store has: kept per client until the store has a newer day, so the
+  // 30-second refresh of an open screen doesn't read them again.
+  const clicksCache = new Map();
   /** RankLens's own numbers for these pages (Search Console clicks, non-spam referring domains); unknowns stay unknown. */
   async function pageFacts(project, keys) {
     let gscReady = false;
@@ -58,7 +61,12 @@ export function createSitePlan({ queue, db, vault, obs = null, facts = {}, trace
       const gsc = facts.gsc?.();
       const c = coverageOf(gsc, project, new Date(now()).toISOString().slice(0, 10));
       if (c.ok) {
-        clicks = await clickFacts(gsc, c);
+        const cached = clicksCache.get(project.id);
+        if (cached && cached.through === c.through && cached.to === c.range.to) clicks = cached.clicks;
+        else {
+          clicks = await clickFacts(gsc, c);
+          clicksCache.set(project.id, { through: c.through, to: c.range.to, clicks });
+        }
         gscReady = true;
       }
     } catch {
@@ -78,7 +86,7 @@ export function createSitePlan({ queue, db, vault, obs = null, facts = {}, trace
     );
   }
 
-  const verifications = (client) => new Map(prep("SELECT * FROM sp_verify WHERE client = ?").all(String(client)).map((r) => [r.url_key, { verdict: r.verdict, checkedAt: r.checked_at, detail: r.detail ?? "", ...(r.final_url ? { finalUrl: r.final_url } : {}), ...(r.final_status != null ? { finalStatus: r.final_status } : {}) }]));
+  const verifications = (client) => new Map(prep("SELECT * FROM sp_verify WHERE client = ?").all(String(client)).map((r) => [r.url_key, { verdict: r.verdict, checkedAt: r.checked_at, detail: r.detail ?? "", ...(r.final_url ? { finalUrl: r.final_url } : {}), ...(r.final_status != null ? { finalStatus: r.final_status } : {}), ...(r.target_key ? { targetKey: r.target_key } : {}) }]));
 
   async function view(project, { facts: withFacts = true } = {}) {
     const snap = await vault.read(["lmDecision", "workItem"]);
@@ -104,7 +112,18 @@ export function createSitePlan({ queue, db, vault, obs = null, facts = {}, trace
   }
 
   /** Trace every approved 301 now (free, plain HTTP, own domain only) and store what each says. */
+  const verifying = new Set();
   async function verify(project) {
+    // One trace run per client at a time: a second press while one is running is told so, not run in parallel.
+    if (verifying.has(project.id)) throw Object.assign(new Error("Redirects are already being checked for this client. Wait for it to finish."), { status: 409, code: "already-running" });
+    verifying.add(project.id);
+    try {
+      return await verifyNow(project);
+    } finally {
+      verifying.delete(project.id);
+    }
+  }
+  async function verifyNow(project) {
     const { cards } = await view(project);
     const own = projectDomain(project);
     const todo = toVerify(cards).filter((c) => foldKey(c.url) && c.target).slice(0, MAX_VERIFY);

@@ -729,3 +729,11 @@ RankLens's own "Verify redirects" check (§10.4): one source of truth.
 - **Errors:** 400 for a malformed body (no `snapshotId`, a `crawledAt` that isn't a time or is in the future, more than 200 items); 403 without the `results` scope; **409 `switch-off`** for a client whose Send to LinkMap is off.
 - **Warnings:** `reverted` after an earlier `live` shows an amber warning on the item's site plan card and in `linkmap_site_plan`; `reverted` with no earlier live is kept without a warning. `partial`, `not_yet` and
   `cannot_check` are kept and shown on the card. **Nothing is ever reopened by RankLens.** Observations are kept in the server's database (not the vault); only the done mark touches the vault.
+
+### 11.7 Review fixes (2026-10-08; REVIEW-2026-10-08-siteplan-reports.md)
+
+- **A `live` from a crawl made before the owner approved the work is ignored** (reply: `ignored`, with the reason): it saw the page as it was. Other states from earlier crawls are kept.
+- **Checks are only `link_present`, `link_absent` or `field`** (at most 200 per item); anything else ignores the item. An `observed` text that breaks a hard rule (the agency's name, disavow) is dropped; the check's result is kept.
+- **Done marks are written once.** A replay of a `live` post marks the item done only if the first write never landed; an owner who reopened the item is not overruled. An item done by a crawl carries `doneBy: "evidence"` and `proof: {source: "crawl", at, url, note}`.
+- **Chains across plans** (§10.5): a removed page that is the target of an approved 301, a target another plan removes, and a link re-pointed at a removed page each block approval, and such a card is left off the copy list and the verification. A live check counts only for the card's **current target** and only if made **after** the owner's answer.
+- `gsc/page` says `variantsMayBeIncomplete: true` when more addresses matched than the 5,000 rows read.

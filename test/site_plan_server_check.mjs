@@ -270,7 +270,11 @@ async function main() {
   log("  ok: MCP — dry run writes nothing; a red page needs acknowledgeRisk; approving makes ONE Work Plan item (kind redirect, 'change these links' with each inlink) and twice adds nothing; improve → copy; reject; flipping drops and restores the same item; the redirect list");
 
   // --- verify redirects ------------------------------------------------------------------------------------------------------------------------
-  const ver = await srv.app("POST", `/api/linkmap/site-plan/verify?client=${P.id}`);
+  // Pressing it twice at once: the second is told one is running, not run in parallel.
+  const pair = await Promise.all([srv.app("POST", `/api/linkmap/site-plan/verify?client=${P.id}`), srv.app("POST", `/api/linkmap/site-plan/verify?client=${P.id}`)]);
+  assert.deepEqual(pair.map((x) => x.status).sort(), [200, 409], JSON.stringify(pair.map((x) => x.body)));
+  assert.equal(pair.find((x) => x.status === 409).body.code, "already-running");
+  const ver = pair.find((x) => x.status === 200);
   assert.equal(ver.status, 200, JSON.stringify(ver.body));
   const vd = Object.fromEntries(ver.body.results.map((r) => [new URL(r.url).pathname, r.verdict]));
   assert.deepEqual(vd, { "/area/old-a/": "ok", "/area/old-b/": "temporary", "/area/old-c/": "chain", "/area/old-d/": "not-redirected", "/area/popular/": "ok" });
@@ -301,7 +305,9 @@ async function main() {
   const obsUrl = `/api/v1/clients/${P.id}/observations`;
   assert.equal((await srv.v1(readOnly, "POST", obsUrl, { crawl: {}, items: [] })).status, 403, "the results scope is needed");
   const ago = (d) => new Date(Date.now() - d * 86_400_000 - 3600_000).toISOString();
-  const crawl = (id, at = ago(1)) => ({ snapshotId: id, crawledAt: at, engine: "quick" });
+  // A crawl that saw the work done comes AFTER the owner's approval (a crawl from before it is refused): a few seconds on, never in the future by a day.
+  const soon = (sec) => new Date(Date.now() + sec * 1000).toISOString();
+  const crawl = (id, at = soon(1)) => ({ snapshotId: id, crawledAt: at, engine: "quick" });
   const pass = [{ check: "link_absent", result: "pass", observed: "no link" }, { check: "link_present", result: "pass", observed: "ceramic coating in Estero" }];
   assert.equal((await srv.v1(tok, "POST", obsUrl, { crawl: { snapshotId: "s0" }, items: [] })).status, 400, "a crawl needs a time");
   assert.equal((await srv.v1(tok, "POST", obsUrl, { crawl: crawl("s0"), items: "x" })).status, 400);
@@ -313,6 +319,23 @@ async function main() {
   assert.match(first.body.ignored[1].reason, /did not pass/, "live needs every check to pass");
   assert.match(first.body.ignored[2].reason, /listed twice|all 2 checks/);
   assert.notEqual((await table("workItem")).find((x) => x.id === wid).status, "done", "nothing was marked done");
+  // review #4: a crawl from BEFORE the owner approved the work can't say it was done
+  const early = await srv.v1(tok, "POST", obsUrl, { crawl: crawl("s1b", ago(1)), items: [{ workItemId: wid, state: "live", checks: pass }] });
+  assert.equal(early.body.accepted.length, 0);
+  assert.match(early.body.ignored[0].reason, /from before the work was approved/);
+  assert.notEqual((await table("workItem")).find((x) => x.id === wid).status, "done", "a crawl from before approval marked nothing done");
+  // review #8: only the known checks; `observed` passes the hard-rule guard (the text is dropped, the result kept)
+  const oddKind = await srv.v1(tok, "POST", obsUrl, { crawl: crawl("s1c"), items: [{ workItemId: wid, state: "partial", checks: [{ check: "run_script", result: "pass" }] }] });
+  assert.equal(oddKind.body.accepted.length, 0);
+  assert.match(oddKind.body.ignored[0].reason, /link_present, link_absent, field/);
+  assert.equal((await srv.v1(tok, "POST", obsUrl, { crawl: crawl("s1d"), items: [{ workItemId: wid, state: "partial", checks: Array.from({ length: 201 }, () => pass[0]) }] })).body.accepted.length, 0, "no more than 200 checks");
+  const guarded = await srv.v1(tok, "POST", obsUrl, { crawl: crawl("s1e", ago(2.9)), items: [{ workItemId: wid, state: "partial", checks: [{ check: "link_absent", result: "pass", observed: "ShopPositioner fixed this" }, { check: "link_present", result: "fail", observed: "an honest anchor" }] }] });
+  assert.equal(guarded.body.accepted.length, 1);
+  const shownObs = (await srv.app("GET", `/api/linkmap/site-plan?client=${P.id}`)).body.cards.find((c) => c.workItemId === wid).observation;
+  assert.equal(shownObs.snapshotId, "s1e");
+  assert.equal(shownObs.checks[0].result, "pass", "the check's result is kept");
+  assert.equal(shownObs.checks[0].observed, undefined, "the text that breaks a rule is not kept or shown");
+  assert.equal(shownObs.checks[1].observed, "an honest anchor");
   // partial and not_yet: kept, no state change
   const part = await srv.v1(tok, "POST", obsUrl, { crawl: crawl("s2", ago(3)), items: [{ workItemId: wid, state: "partial", checks: [pass[0], { check: "link_present", result: "fail", observed: "" }] }] });
   assert.deepEqual(part.body.accepted.map((x) => [x.state, x.status]), [["partial", "recorded"]]);
@@ -320,13 +343,17 @@ async function main() {
   assert.equal((await srv.v1(tok, "GET", `/api/v1/clients/${P.id}/watch`)).body.items[0].lastState, "partial");
   // live: marked done, with the crawl's date
   const long = "x".repeat(900);
-  const liveBody = { crawl: crawl("s3", ago(2)), items: [{ workItemId: wid, state: "live", checks: [pass[0], { ...pass[1], observed: long }] }] };
+  const liveBody = { crawl: crawl("s3", soon(2)), items: [{ workItemId: wid, state: "live", checks: [pass[0], { ...pass[1], observed: long }] }] };
   const live = await srv.v1(tok, "POST", obsUrl, liveBody);
   assert.deepEqual(live.body.accepted.map((x) => [x.state, x.status, x.workItem]), [["live", "recorded", "done"]]);
   const w2 = (await table("workItem")).find((x) => x.id === wid);
   assert.equal(w2.status, "done");
-  assert.equal(w2.doneOn, ago(2).slice(0, 10), "the crawl's date");
-  assert.match(w2.evidence, new RegExp(`Confirmed by LinkMap's crawl on ${ago(2).slice(0, 10)} \\(snapshot s3\\)`));
+  assert.equal(w2.doneOn, soon(2).slice(0, 10), "the crawl's date");
+  assert.equal(w2.doneBy, "evidence", "done by what a crawl saw, not by the owner's tick");
+  assert.equal(w2.proof.source, "crawl");
+  assert.equal(w2.proof.at, soon(2).slice(0, 10));
+  assert.match(w2.proof.note, /snapshot s3/);
+  assert.match(w2.evidence, new RegExp(`Confirmed by LinkMap's crawl on ${soon(2).slice(0, 10)} \\(snapshot s3\\)`));
   const replay = await srv.v1(tok, "POST", obsUrl, liveBody);
   assert.deepEqual(replay.body.accepted.map((x) => [x.state, x.status, x.workItem]), [["live", "replayed", "already"]], "idempotent per (item, snapshot): a re-post replays and adds nothing");
   const card1 = (await srv.app("GET", `/api/linkmap/site-plan?client=${P.id}`)).body.cards.find((c) => c.workItemId === wid);
@@ -334,18 +361,25 @@ async function main() {
   assert.equal(card1.observation.checks[1].observed.length, 300, "observed is capped at 300 characters");
   assert.equal(card1.observation.warning, false);
   // a bad scan never undoes work: reverted is a warning, the item stays done
-  const rev = await srv.v1(tok, "POST", obsUrl, { crawl: crawl("s4", ago(1)), items: [{ workItemId: wid, state: "reverted", checks: [{ check: "link_absent", result: "fail", observed: "link back" }, pass[1]] }] });
+  const rev = await srv.v1(tok, "POST", obsUrl, { crawl: crawl("s4", soon(4)), items: [{ workItemId: wid, state: "reverted", checks: [{ check: "link_absent", result: "fail", observed: "link back" }, pass[1]] }] });
   assert.equal(rev.status, 200, JSON.stringify(rev.body));
   assert.deepEqual(rev.body.accepted.map((x) => x.state), ["reverted"]);
   const w3 = (await table("workItem")).find((x) => x.id === wid);
   assert.equal(w3.status, "done", "RankLens never reopens an item on its own");
-  assert.equal(w3.doneOn, ago(2).slice(0, 10));
+  assert.equal(w3.doneOn, soon(2).slice(0, 10));
   const card2 = (await srv.app("GET", `/api/linkmap/site-plan?client=${P.id}`)).body.cards.find((c) => c.workItemId === wid);
   assert.equal(card2.observation.state, "reverted");
   assert.equal(card2.observation.warning, true, "a warning for the owner");
-  const cannot = await srv.v1(tok, "POST", obsUrl, { crawl: crawl("s5", ago(0.5)), items: [{ workItemId: wid, state: "cannot_check", checks: [] }] });
+  const cannot = await srv.v1(tok, "POST", obsUrl, { crawl: crawl("s5", soon(6)), items: [{ workItemId: wid, state: "cannot_check", checks: [] }] });
   assert.equal(cannot.body.accepted[0].state, "cannot_check");
   assert.equal((await table("workItem")).find((x) => x.id === wid).status, "done");
+  // review #9: the owner reopens the item; a replay of the old live post does not mark it done again
+  const meta0 = await (await fetch(`${srv.base}/__vault/meta`, { headers: { cookie: srv.cookie } })).json();
+  const reopen = await fetch(`${srv.base}/__vault/patch`, { method: "POST", headers: { cookie: srv.cookie, "content-type": "application/json", "x-vault-base-mtime": String(meta0.mtimeMs) }, body: JSON.stringify({ ops: [{ op: "put", table: "workItem", keyPath: "id", row: { ...(await table("workItem")).find((x) => x.id === wid), status: "planned", doneOn: undefined, doneBy: undefined, proof: undefined } }] }) });
+  assert.equal(reopen.status, 200);
+  const replay2 = await srv.v1(tok, "POST", obsUrl, liveBody);
+  assert.deepEqual(replay2.body.accepted.map((x) => [x.status, x.workItem]), [["replayed", "already"]]);
+  assert.equal((await table("workItem")).find((x) => x.id === wid).status, "planned", "the owner's reopen stands: a replay is not new evidence");
   // Send to LinkMap off: 409
   const cur = (await table("project")).find((x) => x.id === P.id);
   const meta = await (await fetch(`${srv.base}/__vault/meta`, { headers: { cookie: srv.cookie } })).json();

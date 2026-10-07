@@ -13,6 +13,8 @@ import { WINDOW_NAMES, foldKey, mergeMetrics, windowsFor, ZERO } from "../src/li
 
 const MAX_PAGES_READ = 50_000;
 const TOP_QUERIES = 50;
+/** Rows read when looking for a page's address variants: a hub page ("/area/") is a substring of hundreds of others. */
+const VARIANT_SEARCH_LIMIT = 5000;
 
 /** The usable range for a client, or why there is none. */
 export function coverageOf(gsc, project, today) {
@@ -79,11 +81,11 @@ export async function pageDetail(gsc, c, url) {
   const path = key.slice(key.indexOf("/"));
   const needle = path === "/" ? key.slice(0, key.indexOf("/")) : path;
   const life = c.windows.find((w) => w.name === "lifetime");
-  const { rows: cands } = await gsc.read("pages", c.site, life.start, life.end, { search: needle, limit: 500, order: "impressions" });
+  const { total: candTotal, rows: cands } = await gsc.read("pages", c.site, life.start, life.end, { search: needle, limit: VARIANT_SEARCH_LIMIT, order: "impressions" });
   const variants = cands.filter((r) => foldKey(r.page) === key).map((r) => r.page);
   const windows = {};
   for (const w of c.windows) {
-    const { rows: inWindow } = await gsc.read("pages", c.site, w.start, w.end, { search: needle, limit: 500, order: "impressions" });
+    const { rows: inWindow } = await gsc.read("pages", c.site, w.start, w.end, { search: needle, limit: VARIANT_SEARCH_LIMIT, order: "impressions" });
     const totals = inWindow.filter((r) => foldKey(r.page) === key);
     const queries = new Map();
     for (const v of variants.slice(0, 12)) {
@@ -103,7 +105,8 @@ export async function pageDetail(gsc, c, url) {
         .map(({ query, clicks, impressions, position }) => ({ query, clicks, impressions, position })),
     };
   }
-  return { urlKey: key, variants, windows, coverage: coverageBody(c) };
+  // Addresses further down than the rows read are not seen: said, never hidden.
+  return { urlKey: key, variants, windows, coverage: coverageBody(c), ...(candTotal > cands.length ? { variantsMayBeIncomplete: true } : {}) };
 }
 
 /** What a safety check needs about pages: lifetime and 12-month clicks, from the stored history. A Map of urlKey → metrics. */
