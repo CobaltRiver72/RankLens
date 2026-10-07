@@ -1,10 +1,10 @@
 // ---------------------------------------------------------------------------
 // The local sections of the monthly client report (docs/LOCAL-AND-AI-PLAN.md, phase R): where the shop shows on the map, how its Google
-// Business Profile compares, whether AI assistants name it, and pictures of Google's results.
+// Business Profile compares, and pictures of Google's results.
 //
-// Pure: callers read the stored numbers (the map grid scans, the profile comparison, the AI overview, the pictures) and pass them in; this
+// Pure: callers read the stored numbers (the map grid scans, the profile comparison, the pictures) and pass them in; this
 // turns them into report sections and HTML. Nothing is invented: a section with no data is left out, a number the data doesn't have is
-// left blank, every number says when it was taken, and AI answers are said to be a sample. The agency's name is never added here.
+// left blank, every number says when it was taken. The agency's name is never added here.
 // ---------------------------------------------------------------------------
 
 /** One map grid scan as the server lists it (src/lib/grid/client.ts GridScanRow, the parts a report reads). */
@@ -40,13 +40,6 @@ export interface ReportGbpInput {
   hasPaid: boolean;
 }
 
-/** The AI overview (server/aiApi.mjs /api/ai/overview, the parts a report reads). */
-export interface ReportAiInput {
-  cycleAt: number | null;
-  platforms: readonly { platform: string; now: { mentioned: { hits: number; of: number }; cited: { hits: number; of: number }; avgRank: number | null; runs: number }; visibilityChange: number | null }[];
-  shareOfVoice: readonly { key: string; name: string; mentions: number; share: number | null }[];
-}
-
 export interface ReportShot {
   keyword: string;
   location?: string | null;
@@ -60,7 +53,6 @@ export interface ReportShot {
 export interface ReportLocalInput {
   grid?: readonly ReportGridScan[] | null;
   gbp?: ReportGbpInput | null;
-  ai?: ReportAiInput | null;
   shots?: readonly ReportShot[] | null;
 }
 
@@ -78,24 +70,13 @@ export interface LocalGridRow {
 export interface LocalGbpRow extends ReportGbpRow {
   categoryCount: number;
 }
-export interface LocalAiRow {
-  platform: string;
-  named: string;
-  namedPct: number | null;
-  cited: string;
-  change: number | null;
-}
-
 export interface LocalSections {
   grid: null | { rows: LocalGridRow[]; note: string };
   gbp: null | { asOf: string; rows: LocalGbpRow[]; hasPaid: boolean; summary: string[] };
-  ai: null | { cycleOn: string | null; rows: LocalAiRow[]; others: { name: string; mentions: number }[]; note: string };
   shots: { keyword: string; location: string | null; searchedOn: string; sha256: string; dataUri?: string }[];
 }
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-const pct = (hits: number, of: number) => (of ? Math.round((hits / of) * 100) : null);
-const PLATFORM_LABEL: Record<string, string> = { chatgpt: "ChatGPT", gemini: "Gemini", ai_overview: "Google AI Overviews", ai_mode: "Google AI Mode", copilot: "Microsoft Copilot", claude: "Claude", perplexity: "Perplexity" };
 
 // --- from the server's answers (the app and the MCP read the same routes) -----------------------------------------------------
 
@@ -124,18 +105,12 @@ export function fromGbpApi(r: { asOf?: number; hasMaps?: boolean; table?: { rows
   };
 }
 
-/** `/api/ai/overview` → the AI numbers a report reads; null when no AI run has been read. */
-export function fromAiApi(r: { cycleAt?: number | null; runs?: number; platforms?: ReportAiInput["platforms"]; shareOfVoice?: ReportAiInput["shareOfVoice"] } | null | undefined): ReportAiInput | null {
-  if (!r?.runs || !r.platforms?.length) return null;
-  return { cycleAt: r.cycleAt ?? null, platforms: r.platforms, shareOfVoice: r.shareOfVoice ?? [] };
-}
-
 /** `/api/market/shots` → the pictures a report reads. */
 export const fromShotsApi = (r: { shots?: readonly { keyword: string; location: string | null; checkedAt: number; sha256: string }[] } | null | undefined): ReportShot[] =>
   (r?.shots ?? []).map((s) => ({ keyword: s.keyword, location: s.location, checkedAt: s.checkedAt, sha256: s.sha256 }));
 
 /** Read every local source a client has; one that is missing or fails is left out (the rest of the report stands). */
-export async function readLocalInput(f: { grid?: () => Promise<unknown>; gbp?: () => Promise<unknown>; ai?: () => Promise<unknown>; shots?: () => Promise<unknown> }): Promise<ReportLocalInput> {
+export async function readLocalInput(f: { grid?: () => Promise<unknown>; gbp?: () => Promise<unknown>; shots?: () => Promise<unknown> }): Promise<ReportLocalInput> {
   const safe = async <T>(fn: (() => Promise<unknown>) | undefined, map: (x: never) => T, empty: T): Promise<T> => {
     if (!fn) return empty;
     try {
@@ -144,13 +119,12 @@ export async function readLocalInput(f: { grid?: () => Promise<unknown>; gbp?: (
       return empty;
     }
   };
-  const [grid, gbp, ai, shots] = await Promise.all([
+  const [grid, gbp, shots] = await Promise.all([
     safe(f.grid, fromGridApi, [] as ReportGridScan[]),
     safe(f.gbp, fromGbpApi, null as ReportGbpInput | null),
-    safe(f.ai, fromAiApi, null as ReportAiInput | null),
     safe(f.shots, fromShotsApi, [] as ReportShot[]),
   ]);
-  return { grid, gbp, ai, shots };
+  return { grid, gbp, shots };
 }
 
 /** The last day of the report's month, as a time (ms, end of that UTC day). */
@@ -161,7 +135,7 @@ const monthEnd = (month: string) => {
 
 /**
  * The report's local sections. Map grid: each keyword's newest finished scan on or before the month's end (at most 5, the best share of the top 3
- * last), against the scan before it. Profile: the client and up to four of the businesses it is compared with. AI: the newest cycle, a sample.
+ * last), against the scan before it. Profile: the client and up to four of the businesses it is compared with. (What the AIs said is its own section: src/lib/ai/report.ts.)
  */
 export function buildLocalSections(i: ReportLocalInput, month: string): LocalSections {
   const end = monthEnd(month);
@@ -215,24 +189,6 @@ export function buildLocalSections(i: ReportLocalInput, month: string): LocalSec
     gbp = { asOf: day(i.gbp.asOf), rows, hasPaid: i.gbp.hasPaid, summary };
   }
 
-  // --- AI answers ---
-  let ai: LocalSections["ai"] = null;
-  const plats = (i.ai?.platforms ?? []).filter((p) => p.now.runs > 0);
-  if (i.ai && plats.length) {
-    ai = {
-      cycleOn: i.ai.cycleAt ? day(i.ai.cycleAt) : null,
-      rows: plats.map((p) => ({
-        platform: PLATFORM_LABEL[p.platform] ?? p.platform,
-        named: `${p.now.mentioned.hits} of ${p.now.mentioned.of}`,
-        namedPct: pct(p.now.mentioned.hits, p.now.mentioned.of),
-        cited: `${p.now.cited.hits} of ${p.now.cited.of}`,
-        change: p.visibilityChange,
-      })),
-      others: i.ai.shareOfVoice.filter((s) => s.key !== "client" && s.mentions > 0).slice(0, 3).map((s) => ({ name: s.name, mentions: s.mentions })),
-      note: "AI assistants answer differently each time they are asked, so this is a sample of answers to the questions customers ask, not a ranking.",
-    };
-  }
-
   // --- pictures ---
   const shots = (i.shots ?? [])
     .filter((s) => s.checkedAt <= end)
@@ -240,7 +196,7 @@ export function buildLocalSections(i: ReportLocalInput, month: string): LocalSec
     .slice(0, 6)
     .map((s) => ({ keyword: s.keyword, location: s.location ?? null, searchedOn: day(s.checkedAt), sha256: s.sha256, ...(s.dataUri ? { dataUri: s.dataUri } : {}) }));
 
-  return { grid, gbp, ai, shots };
+  return { grid, gbp, shots };
 }
 
 /** Lines for the report's opening list: what the local sections found, in plain words. */
@@ -256,16 +212,10 @@ export function localHeadline(l: LocalSections): string[] {
     const up = g.filter((r) => (r.shareTop3 as number) > (r.shareTop3Before as number)).length;
     if (up) out.push(`On the map, the shop is more visible around the area for ${up} of ${g.length} keywords scanned.`);
   }
-  if (l.ai?.rows.length) {
-    const hits = l.ai.rows.reduce((n, r) => n + Number(r.named.split(" of ")[0]), 0);
-    const of = l.ai.rows.reduce((n, r) => n + Number(r.named.split(" of ")[1]), 0);
-    if (of) out.push(`AI assistants named the shop in ${hits} of ${of} answers sampled.`);
-  }
   return out;
 }
 
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
-const sgn = (n: number | null, unit = "") => (n == null ? "—" : `${n > 0 ? "+" : ""}${n}${unit}`);
 const tone = (n: number | null) => (n == null || n === 0 ? "" : n > 0 ? "good" : "bad");
 const fmt = (n: number | undefined) => (n == null ? "—" : n.toLocaleString("en-US"));
 
@@ -282,11 +232,6 @@ export function renderLocalHtml(l: LocalSections): string {
     out.push(`<section><h2>Google Business Profile</h2><p class="sub">The shop's profile next to the businesses it is compared with, as of ${esc(l.gbp.asOf)}.</p>${l.gbp.summary.length ? `<ul class="work">${l.gbp.summary.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>` : ""}<div class="table-wrap"><table><thead><tr><th>Business</th><th class="n">Rating</th><th class="n">Reviews</th><th class="n">Photos</th><th class="n">Categories</th>${paid ? `<th class="n">New reviews (30 days)</th><th class="n">Reviews answered</th>` : ""}</tr></thead><tbody>${l.gbp.rows
       .map((r) => `<tr><td>${esc(r.name)}${r.isYou ? ' <span class="tag">you</span>' : ""}</td><td class="n">${r.rating == null ? "—" : r.rating}</td><td class="n">${fmt(r.reviews)}</td><td class="n">${fmt(r.photos)}</td><td class="n">${r.categoryCount || "—"}</td>${paid ? `<td class="n">${fmt(r.reviews30)}</td><td class="n">${r.replyRate == null ? "—" : `${Math.round(r.replyRate * 100)}%`}</td>` : ""}</tr>`)
       .join("")}</tbody></table></div></section>`);
-  }
-  if (l.ai) {
-    out.push(`<section><h2>AI assistants</h2><p class="sub">${esc(l.ai.note)}${l.ai.cycleOn ? ` Asked on ${esc(l.ai.cycleOn)}.` : ""}</p><div class="table-wrap"><table><thead><tr><th>Assistant</th><th class="n">Named the shop</th><th class="n">Linked to the site</th><th class="n">Change</th></tr></thead><tbody>${l.ai.rows
-      .map((r) => `<tr><td>${esc(r.platform)}</td><td class="n">${esc(r.named)}${r.namedPct == null ? "" : ` (${r.namedPct}%)`}</td><td class="n">${esc(r.cited)}</td><td class="n ${tone(r.change)}">${sgn(r.change, " pts")}</td></tr>`)
-      .join("")}</tbody></table></div>${l.ai.others.length ? `<p class="sub">Named most often besides the shop: ${l.ai.others.map((o) => `${esc(o.name)} (${o.mentions})`).join(", ")}.</p>` : ""}</section>`);
   }
   if (l.shots.length) {
     out.push(`<section><h2>Google's results on the day</h2><p class="sub">What Google showed for these searches, as it was.</p><div class="shots">${l.shots

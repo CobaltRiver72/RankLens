@@ -30,7 +30,7 @@ try {
     return expectError ? text : JSON.parse(text);
   };
   const tools = (await client.listTools()).tools.map((t) => t.name);
-  for (const n of ["ai_sources", "run_ai_check", "run_ai_pilot", "set_ai_tracking"]) assert.ok(tools.includes(n), n);
+  for (const n of ["ai_sources", "run_ai_check", "run_ai_pilot", "set_ai_tracking", "ai_discovery", "run_ai_discovery", "client_report"]) assert.ok(tools.includes(n), n);
   const spent = async () => (await srv.app("GET", "/api/spend")).body.dataforseoUsd;
   const savedTracking = async () => (await call("ai_prompts", { project: P.id })).tracking;
 
@@ -94,6 +94,47 @@ try {
   assert.ok(Array.isArray(s.sources) && s.sources.some((x) => x.domain === "yelp.com"));
   assert.ok(Array.isArray(s.searchesTheAIsRan));
   ok("ai_sources: the cited domains, the client's cited pages and the fan-out searches");
+
+  // The report: the monthly client report carries an AI visibility section once answers were read this month.
+  const month = new Date().toISOString().slice(0, 7);
+  const rep = await call("client_report", { project: P.id, month, withResults: false });
+  assert.ok(rep.report.ai && rep.report.ai.runs > 0, "the report has the AI part");
+  assert.match(rep.html, /<h2>AI visibility<\/h2>/);
+  assert.match(rep.html, /Named in/);
+  const none = await call("client_report", { project: P.id, month: "2020-01", withResults: false });
+  assert.equal(none.report.ai, null, "a month with no answers has no section");
+  assert.doesNotMatch(none.html, /AI visibility/);
+  ok("client_report: an AI visibility section for a month with answers, none for a month without");
+
+  // Discovery: off asks nothing; the paid steps are dry runs until confirm.
+  const dOff = await call("ai_discovery", { project: P.id });
+  assert.equal(dOff.discoveryOn, false);
+  assert.equal(dOff.pulledAt, null);
+  const refusedRun = await call("run_ai_discovery", { project: P.id, confirm: true }, true);
+  assert.match(refusedRun, /off for this client|Turn it on/i);
+  assert.equal(fake.log.mentions.length, 0);
+  const dryOn = await call("set_ai_tracking", { project: P.id, mentions: true });
+  assert.equal(dryOn.dryRun, true, "switching discovery ON costs money: a dry run first");
+  assert.match(dryOn.summary, /monthly discovery ON/);
+  assert.ok(!(await savedTracking()).mentions, "nothing changed");
+  await call("set_ai_tracking", { project: P.id, mentions: true, confirm: true });
+  assert.equal((await savedTracking()).mentions, true);
+  const rd = await call("run_ai_discovery", { project: P.id });
+  assert.equal(rd.dryRun, true);
+  assert.ok(rd.requests >= 3, "the site on two platforms and the topics");
+  assert.ok(rd.maxCostUsd <= 0.62);
+  assert.equal(fake.log.mentions.length, 0, "no confirm: nothing asked");
+  const rg = await call("run_ai_discovery", { project: P.id, confirm: true });
+  assert.ok(rg.pulled >= 3);
+  assert.equal(fake.log.mentions.length, rg.pulled);
+  const dOn = await call("ai_discovery", { project: P.id });
+  assert.equal(dOn.discoveryOn, true);
+  assert.ok(dOn.pulledAt);
+  assert.ok(dOn.answersNamingOrCitingTheSite.google);
+  // sentiment switch likewise
+  const sDry = await call("set_ai_tracking", { project: P.id, sentiment: true });
+  assert.equal(sDry.dryRun, true);
+  ok("ai_discovery reads; set_ai_tracking (mentions, sentiment) and run_ai_discovery are dry runs until confirm, and ask nothing while off");
 } finally {
   await srv.stop();
   await fake.close();

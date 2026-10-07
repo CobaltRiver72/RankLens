@@ -13,6 +13,7 @@ import { useDomainEntities } from "@/lib/useBacklinks";
 import { safeHref } from "@/lib/safeHref";
 import { Button } from "@/components/ui/button";
 import { FanOutIdeas } from "@/views/ai/FanOutIdeas";
+import { Discovery } from "@/views/ai/Discovery";
 import { cn } from "@/lib/utils";
 
 const bare = (d: string) => d.trim().toLowerCase().replace(/^www\./, "");
@@ -82,9 +83,12 @@ export function Sources({ project, goSettings }: { project: Project; goSettings:
   if (!data) return <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading" />;
   if (!data.runs)
     return (
-      <p className="text-sm text-muted-foreground">
-        No answers yet. Sources appear after the first cycle runs. <button type="button" className="underline" onClick={goSettings}>Settings</button> has the switch and the cost.
-      </p>
+      <div className="h-full space-y-4 overflow-auto pb-6 scrollbar-thin">
+        <p className="text-sm text-muted-foreground">
+          No answers yet. Sources appear after the first cycle runs. <button type="button" className="underline" onClick={goSettings}>Settings</button> has the switch and the cost.
+        </p>
+        <Discovery project={project} goSettings={goSettings} />
+      </div>
     );
   return (
     <div className="h-full space-y-4 overflow-auto pb-6 scrollbar-thin">
@@ -164,6 +168,8 @@ export function Sources({ project, goSettings }: { project: Project; goSettings:
       </section>
 
       <FanOutIdeas project={project} fanOut={data.fanOut} clientDomain={data.clientDomain} />
+
+      <Discovery project={project} goSettings={goSettings} />
     </div>
   );
 }

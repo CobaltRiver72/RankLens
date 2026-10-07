@@ -150,6 +150,7 @@ export function registerAiTools(server) {
         shareOfVoice: o.shareOfVoice,
         trend: o.trend.map((t) => ({ ...t, cycleAt: iso(t.cycleAt) })),
         changes: o.changes,
+        ...(o.sentiment ? { sentiment: o.sentiment } : {}),
         status: o.status,
         ...(m ? { matrix: { platforms: m.platforms, prompts: m.prompts.map((x) => ({ id: x.id, text: x.text })), cells: m.cells } } : {}),
       });
@@ -244,16 +245,18 @@ export function registerAiTools(server) {
         cadence: z.enum(["weekly", "monthly"]).optional(),
         starredDaily: z.boolean().optional(),
         apiPromptLimit: z.number().int().min(1).max(100).optional(),
+        mentions: z.boolean().optional().describe("Monthly LLM Mentions discovery (about $0.62 a month). Switching it ON costs money: confirm."),
+        sentiment: z.boolean().optional().describe("Read the sentiment of each sentence that names the client (about $0.001 each). Switching it ON costs money: confirm."),
         confirm: z.boolean().optional(),
       },
     },
-    guarded(async ({ project, on, tier, platforms, cadence, starredDaily, apiPromptLimit, confirm }) => {
+    guarded(async ({ project, on, tier, platforms, cadence, starredDaily, apiPromptLimit, mentions, sentiment, confirm }) => {
       const p = await resolveProject(project);
       const settings = await ai("GET", `settings?client=${q(p.id)}`);
       const prompts = await savedPrompts(p.id);
       const cur = { ...DEFAULT_TRACKING, ...(settings.tracking ?? {}) };
       let next = tier ? trackingForTier(tier, { ...cur, ...(platforms ? { platforms } : {}) }) : { ...cur, ...(platforms ? { platforms, tier: "custom" } : {}) };
-      next = { ...next, ...(on !== undefined ? { on } : {}), ...(cadence ? { cadence } : {}), ...(starredDaily !== undefined ? { starredDaily } : {}), ...(apiPromptLimit ? { apiPromptLimit } : {}) };
+      next = { ...next, ...(on !== undefined ? { on } : {}), ...(cadence ? { cadence } : {}), ...(starredDaily !== undefined ? { starredDaily } : {}), ...(apiPromptLimit ? { apiPromptLimit } : {}), ...(mentions !== undefined ? { mentions } : {}), ...(sentiment !== undefined ? { sentiment } : {}) };
       const bad = next.platforms.filter((x) => !isPlatformId(x));
       if (bad.length) throw new Error(`Unknown platform ${bad.join(", ")}.`);
       const unpriced = next.platforms.filter((x) => platformOf(x)?.needsPilot && !settings.measured?.[x]);
@@ -261,8 +264,8 @@ export function registerAiTools(server) {
       const measured = Object.fromEntries(Object.entries(settings.measured ?? {}).map(([k, v]) => [k, v.usd]));
       const cost = aiCost(next, prompts, measured);
       const before = aiCost(cur, prompts, measured);
-      const spendsMore = next.on && (!cur.on || cost.monthlyUsd > before.monthlyUsd + 0.004);
-      const summary = `${next.on ? "ON" : "OFF"}: ${cost.cycleRuns} runs per ${next.cadence === "weekly" ? "week" : "month"}${next.starredDaily ? " plus the starred prompts daily" : ""}, about $${cost.monthlyUsd.toFixed(2)} a month${cost.estimate ? " (an estimate)" : ""}.`;
+      const spendsMore = (next.on && !cur.on) || ((next.on || next.mentions) && cost.monthlyUsd > before.monthlyUsd + 0.004);
+      const summary = `${next.on ? "ON" : "OFF"}${next.mentions ? ", monthly discovery ON" : ""}${next.sentiment ? ", sentiment ON" : ""}: ${cost.cycleRuns} runs per ${next.cadence === "weekly" ? "week" : "month"}${next.starredDaily ? " plus the starred prompts daily" : ""}, about $${cost.monthlyUsd.toFixed(2)} a month${cost.estimate ? " (an estimate)" : ""}.`;
       if (spendsMore && confirm !== true) return json({ project: projectRef(p), dryRun: true, wouldBe: next, costAsSet: cost, summary: `Would switch tracking ${summary} Nothing was changed: pass confirm: true after the user's yes.` });
       const c = clock();
       const out = await writeTables(
@@ -275,6 +278,37 @@ export function registerAiTools(server) {
         {},
       );
       return json({ project: projectRef(p), ...writeReport(`AI tracking is now ${summary}`, out), costAsSet: cost });
+    }),
+  );
+
+  server.registerTool(
+    "ai_discovery",
+    {
+      title: "What the AI databases already say about a client",
+      description:
+        "Read-only. The newest monthly LLM Mentions pull (DataForSEO's database of Google AI Overview and ChatGPT answers, US / English, every question and not only the tracked prompts): how many answers name or cite the client's web address per platform, example questions, and the sites the AIs cite most for the client's topics. Empty unless the client's monthly discovery switch is ON (the user's switch, in the app) and a pull has run. Counts of answers in a database, not rankings.",
+      inputSchema: { project: PROJECT },
+    },
+    guarded(async ({ project }) => {
+      const p = await resolveProject(project);
+      const d = await ai("GET", `mentions?client=${q(p.id)}`);
+      return json({ project: projectRef(p), discoveryOn: d.on, pulledAt: d.pulledAt, answersNamingOrCitingTheSite: d.domain ?? {}, questions: d.questions ?? [], sitesCitedForTheTopics: d.topSources ?? [], costPerMonthUsd: d.cost });
+    }),
+  );
+
+  server.registerTool(
+    "run_ai_discovery",
+    {
+      title: "Run the LLM Mentions discovery for a client now",
+      description:
+        "Costs money (DataForSEO, at most about $0.62): a dry run until confirm: true, so always call it first without confirm, show the user the number of requests and the ceiling, and run it only on their yes. Needs the client's monthly discovery switch ON (set_ai_tracking with mentions: true, after the user's yes). The server also runs it by itself once a month while the switch is on.",
+      inputSchema: { project: PROJECT, confirm: z.boolean().optional() },
+    },
+    guarded(async ({ project, confirm }) => {
+      const p = await resolveProject(project);
+      const out = await ai("POST", `mentions?client=${q(p.id)}`, { confirm: confirm === true });
+      if (out.dryRun) return json({ project: projectRef(p), dryRun: true, requests: out.requests, maxCostUsd: out.maxUsd, domain: out.domain, topics: out.topics, summary: out.domain ? `Would ask DataForSEO ${out.requests} times (${out.domain} on Google and ChatGPT, then the sites cited for ${out.topics.length} topic${out.topics.length === 1 ? "" : "s"}), at most $${out.maxUsd}. Nothing was asked: pass confirm: true after the user's yes.` : "This client has no web address to look up." });
+      return json({ project: projectRef(p), pulled: out.run?.pulled ?? 0, costUsd: out.run?.costUsd ?? null, stopped: out.run?.stopped ?? null, skipped: out.run?.skipped ?? null, error: out.run?.error ?? null });
     }),
   );
 }

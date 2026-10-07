@@ -46,6 +46,7 @@ function Sample({ run, project, clientDomain }: { run: AiAnswerRun; project: Pro
     <div className="space-y-3 text-sm">
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
         <span className={cn("rounded-full px-2 py-0.5 font-semibold", a.mentioned ? "bg-emerald-100 text-emerald-900" : "bg-rose-100 text-rose-900")}>{a.mentioned ? `Named${a.rank ? `, position #${a.rank}` : ""}` : "Not named"}</span>
+        {a.mentioned && a.sentiment && <span className={cn("rounded-full px-2 py-0.5 font-semibold", a.sentiment === "positive" ? "bg-emerald-100 text-emerald-900" : a.sentiment === "negative" ? "bg-rose-100 text-rose-900" : "bg-muted text-muted-foreground")} title="How the sentence naming the client reads (read by a small model call)">{a.sentiment === "unclear" ? "tone unclear" : `${a.sentiment} tone`}</span>}
         <span className="text-muted-foreground">{a.cited ? "Site cited" : "Site not cited"}</span>
         {run.model && <span className="text-muted-foreground">model {run.model}</span>}
         {run.askedLocation && <span className="text-muted-foreground">asked from: {run.askedLocation}</span>}

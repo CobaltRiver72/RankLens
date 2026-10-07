@@ -9,11 +9,11 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
+import { authedFetch } from "../vaultSource.mjs";
 import { isoDay } from "../../src/lib/placement/results.ts";
 import { measurable } from "../../src/lib/work/results.ts";
 import { gatherReport } from "../../src/lib/report/gather.ts";
 import { readLocalInput } from "../../src/lib/report/local.ts";
-import { authedFetch } from "../vaultSource.mjs";
 import { fileLink } from "../filesSource.mjs";
 import { market } from "./competitors.mjs";
 import { buildReport, isReportableWork, nextMonthOf, prevMonth, renderReportHtml } from "../../src/lib/report/monthly.ts";
@@ -56,11 +56,6 @@ async function localFor(p) {
   const local = await readLocalInput({
     grid: () => market(`grid/scans?client=${id}`),
     gbp: () => market(`gbp/compare?client=${id}`),
-    ai: async () => {
-      const r = await authedFetch(`/api/ai/overview?client=${id}`);
-      if (!r.ok) throw new Error(`AI: HTTP ${r.status}`);
-      return r.json();
-    },
     shots: () => market(`shots?client=${id}`),
   });
   local.shots = (
@@ -114,7 +109,16 @@ async function reportFor(p, { month, today, preparedBy, tables, withResults }) {
     }
   }
   const local = await localFor(p);
-  const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, readers, gscNote, tables, workNotes, range, local });
+  // What the AIs said in the month, from the server's AI tracker (nothing when it has no answers for the month: then no section).
+  let ai = null;
+  try {
+    const res = await authedFetch(`/api/ai/report?client=${encodeURIComponent(p.id)}&month=${encodeURIComponent(month)}`);
+    const body = await res.json().catch(() => null);
+    if (res.ok && body?.ok) ai = body.part ?? null;
+  } catch {
+    /* the tracker isn't there: no AI section */
+  }
+  const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, readers, gscNote, tables, workNotes, range, ai, local });
   return buildReport(input);
 }
 

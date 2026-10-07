@@ -11,6 +11,9 @@
 //   GET  /api/ai/competitors?client=       who the AIs recommend: each tracked competitor per platform, where they are named and you aren't
 //   GET  /api/ai/sources?client=           the domains the AIs cite (listed or not is the app's to say), the client's cited pages, the fan-out searches
 //   GET  /api/ai/portfolio                 one line per client for the Portfolio column
+//   GET  /api/ai/mentions?client=          the newest monthly LLM Mentions pull (answers naming or citing the client's domain; domains cited for its topics)
+//   POST /api/ai/mentions?client=          body { confirm? }: without confirm what it would do and its ceiling; with it, the pull now (needs the client's discovery switch ON)
+//   GET  /api/ai/report?client=&month=     the AI visibility part of the monthly client report (null when no answer was read that month)
 //   POST /api/ai/pilot?client=             body { confirm? }: the 10-call price check for Claude and Perplexity; without confirm, what it would do and its ceiling
 // And, for LinkMap: GET /api/v1/clients/:id/ai (docs/LINKMAP-API-CONTRACT.md §9).
 //
@@ -20,7 +23,8 @@
 import { aiCost } from "../src/lib/ai/cost.ts";
 import { generatePrompts } from "../src/lib/ai/prompts.ts";
 import { PLATFORMS, platformOf } from "../src/lib/ai/platforms.ts";
-import { changes, cellStats, citedPages, competitorBoard, fanOutBoard, latestCycle, platformScores, portfolioLine, shareOfVoice, sourceLeaderboard, visibilityTrend } from "../src/lib/ai/metrics.ts";
+import { changes, cellStats, citedPages, competitorBoard, fanOutBoard, latestCycle, platformScores, portfolioLine, sentimentBoard, shareOfVoice, sourceLeaderboard, visibilityTrend } from "../src/lib/ai/metrics.ts";
+import { aiReportPart } from "../src/lib/ai/report.ts";
 import { guardPayload } from "./lmGuard.mjs";
 import { DEFAULT_TRACKING } from "../src/lib/ai/types.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
@@ -45,6 +49,21 @@ export function createAiApi({ store, scheduler, vault, sendJson, env = process.e
   const measured = () => Object.fromEntries(Object.entries(store.measuredPrices()).map(([k, v]) => [k, v.usd]));
   const SOURCE_WINDOW = 120 * DAY;
   const rowsOf = (p) => store.rows(p.id, { from: now() - SOURCE_WINDOW });
+
+  /** The newest discovery pull as the screens and LinkMap read it: counts per platform, the questions, the topic domains. */
+  function discoveryOut(d) {
+    const domain = {};
+    const questions = [];
+    const topics = new Map();
+    for (const r of d.rows) {
+      if (r.kind === "domain") {
+        domain[r.platform === "chat_gpt" ? "chatgpt" : r.platform] = { total: r.total ?? 0 };
+        for (const it of r.items) if (it.question && questions.length < 30) questions.push({ platform: r.platform === "chat_gpt" ? "chatgpt" : r.platform, question: it.question, cited: !!it.cited });
+      } else for (const it of r.items) topics.set(it.domain, (topics.get(it.domain) ?? 0) + (it.mentions ?? 0));
+    }
+    const topSources = [...topics.entries()].map(([dom, mentions]) => ({ domain: dom, mentions })).sort((a, b) => b.mentions - a.mentions || a.domain.localeCompare(b.domain)).slice(0, 30);
+    return { pulledAt: new Date(d.pulledAt).toISOString(), domain, questions, topSources };
+  }
 
   /** The AI endpoint for LinkMap: counts, cited pages, sources, fan-out, competitors. Every text passes the hard-rule guard. */
   function v1Payload(p) {
@@ -81,6 +100,11 @@ export function createAiApi({ store, scheduler, vault, sendJson, env = process.e
       fanOut: fanOutBoard(rows).slice(0, 100),
       competitors: competitorBoard(rows).competitors.map((c) => ({ name: c.name, mentions: c.mentions, share: c.share })),
     };
+    // AI-3 (contract §9): sentiment per platform when its switch is on; the monthly discovery when its switch is on and a pull has run.
+    const mood = t.sentiment ? sentimentBoard(rows) : null;
+    if (mood) for (const pl of out.platforms) if (mood[pl.platform]) pl.sentiment = mood[pl.platform];
+    const disc = t.mentions ? store.mentions(p.id) : null;
+    if (disc?.pulledAt) out.discovery = discoveryOut(disc);
     return guardPayload(out).payload;
   }
   const enabled = (p) => trackingOf(p).platforms.map(platformOf).filter(Boolean);
@@ -116,6 +140,7 @@ export function createAiApi({ store, scheduler, vault, sendJson, env = process.e
           platforms: platformScores(rows, plats),
           trend: visibilityTrend(rows),
           shareOfVoice: shareOfVoice(cyc.rows).slice(0, 8),
+          sentiment: sentimentBoard(rows),
           changes: changes(rows).map((c) => ({ ...c, prompt: (p.aiPrompts ?? []).find((x) => x.id === c.promptId)?.text ?? c.promptId })),
           cycleAt: cyc.cycleAt,
           runs: rows.length,
@@ -166,6 +191,27 @@ export function createAiApi({ store, scheduler, vault, sendJson, env = process.e
           clients[p.id] = { on: !!p.aiTracking?.on, ...line };
         }
         return sendJson(res, 200, { ok: true, clients }), true;
+      }
+      if (req.method === "GET" && path === "/api/ai/mentions") {
+        const { p } = await load(client);
+        const d = store.mentions(p.id);
+        return sendJson(res, 200, { ok: true, on: !!p.aiTracking?.mentions, ...(d.pulledAt ? discoveryOut(d) : { pulledAt: null }), cost: aiCost({ ...DEFAULT_TRACKING, mentions: true }, [], {}).mentionsUsd }), true;
+      }
+      if (req.method === "POST" && path === "/api/ai/mentions") {
+        const { p } = await load(client);
+        if (!p.aiTracking?.mentions) throw bad(409, "switch-off", "Monthly discovery is off for this client. Turn it on in Settings first; nothing is asked while it's off.");
+        const b = await readJsonBody(req, 10_000);
+        const plan = await scheduler.mentionsPreview(p.id);
+        if (b.confirm !== true) return sendJson(res, 200, { ok: true, dryRun: true, ...plan }), true;
+        const out = await scheduler.mentionsNow(p.id);
+        return sendJson(res, 200, { ok: true, ...plan, run: out }), true;
+      }
+      if (req.method === "GET" && path === "/api/ai/report") {
+        const { p } = await load(client);
+        const month = url.searchParams.get("month") ?? "";
+        if (!/^\d{4}-\d{2}$/.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
+        const part = aiReportPart(rowsOf(p), (p.aiPrompts ?? []).map((x) => ({ id: x.id, text: x.text })), { month, clientDomain: projectDomain(p) ?? null });
+        return sendJson(res, 200, { ok: true, part: part ? guardPayload(part).payload : null }), true;
       }
       if (req.method === "POST" && path === "/api/ai/pilot") {
         const { p } = await load(client);

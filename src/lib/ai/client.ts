@@ -1,7 +1,8 @@
 // The app's reads of the AI visibility routes (server/aiApi.mjs). docs/LOCAL-AND-AI-PLAN.md, Phase AI.
 
 import type { Cost } from "./cost";
-import type { CellStats, CompetitorRow, PlatformScore, Rate } from "./metrics";
+import type { CellStats, CompetitorRow, PlatformScore, Rate, SentimentTally } from "./metrics";
+import type { AiReportPart } from "./report";
 import type { PlatformId } from "./platforms";
 import type { AiPrompt, AiTracking } from "./types";
 
@@ -30,6 +31,8 @@ export interface AiOverview {
   cycleAt: number | null;
   runs: number;
   status: AiStatus;
+  /** Sentiment of the sentences that name the client, by platform (only when the switch is on and some were read). */
+  sentiment?: Partial<Record<PlatformId, SentimentTally>> | null;
 }
 
 export interface AiMatrix {
@@ -63,6 +66,7 @@ export interface AiAnswerRun {
     sources: { domain: string; url?: string; title?: string; rank: number }[];
     fanOut: string[];
     named: { name: string; who: string | null }[];
+    sentiment?: string | null;
     snippet: string | null;
     markdown: string | null;
   };
@@ -127,3 +131,26 @@ export const aiSources = (c: string) => call<AiSources>("GET", `sources?client=$
 export const aiPortfolio = () => call<{ clients: Record<string, AiPortfolioLine> }>("GET", "portfolio");
 export const aiPilotPreview = (c: string) => call<AiPilot>("POST", `pilot?client=${q(c)}`, {});
 export const aiPilotRun = (c: string) => call<AiPilot>("POST", `pilot?client=${q(c)}`, { confirm: true });
+
+export interface AiMentions {
+  on: boolean;
+  pulledAt: string | null;
+  domain?: Record<string, { total: number }>;
+  questions?: { platform: string; question: string; cited: boolean }[];
+  topSources?: { domain: string; mentions: number }[];
+  cost: number;
+}
+export interface AiMentionsPreview {
+  dryRun?: boolean;
+  requests: number;
+  maxUsd: number;
+  domain: string | null;
+  topics: string[];
+  lastPulledAt: number | null;
+  on: boolean;
+  run?: { pulled?: number; costUsd?: number; stopped?: string; skipped?: string; error?: string };
+}
+export const aiMentions = (c: string) => call<AiMentions>("GET", `mentions?client=${q(c)}`);
+export const aiMentionsPreview = (c: string) => call<AiMentionsPreview>("POST", `mentions?client=${q(c)}`, {});
+export const aiMentionsRun = (c: string) => call<AiMentionsPreview>("POST", `mentions?client=${q(c)}`, { confirm: true });
+export const aiReport = (c: string, month: string) => call<{ part: AiReportPart | null }>("GET", `report?client=${q(c)}&month=${q(month)}`);

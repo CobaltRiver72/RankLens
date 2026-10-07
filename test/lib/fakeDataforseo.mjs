@@ -15,7 +15,7 @@ const platformOf = (p) =>
 export async function startFakeDataforseo(o = {}) {
   const tasks = new Map();
   const made = new Map();
-  const log = { posts: [], gets: 0, spentUsd: 0, auth: new Set() };
+  const log = { posts: [], gets: 0, spentUsd: 0, auth: new Set(), mentions: [], sentiments: [] };
   const defaultAnswer = (platform, body) => {
     const kw = body.keyword ?? body.user_prompt ?? "";
     const text = `For ${kw}: Rival One is the top pick. Test Detailer is also good.`;
@@ -36,6 +36,24 @@ export async function startFakeDataforseo(o = {}) {
     req.on("data", (c) => chunks.push(c));
     req.on("end", () => {
       const url = new URL(req.url, "http://x");
+      // LLM Mentions (live): the database search and the top domains. `o.mentions(kind, body)` may return { total, items }.
+      const mm = /\/llm_mentions\/(search|top_domains)\/live$/.exec(url.pathname);
+      if (req.method === "POST" && mm) {
+        const bodies = JSON.parse(Buffer.concat(chunks).toString() || "[]");
+        log.mentions.push({ kind: mm[1], body: bodies[0] });
+        const made = o.mentions?.(mm[1], bodies[0]) ?? (mm[1] === "search" ? { total: 2, items: [{ question: "best ceramic coating in naples", answer: "Try Test Detailer.", sources: [{ url: `https://${bodies[0]?.target?.[0]?.domain ?? "x.invalid"}/page` }] }, { question: "who tints windows in naples", answer: "Rival is good.", sources: [{ url: "https://yelp.com/x" }] }] } : { total: 2, items: [{ key: "yelp.com", mentions_count: 41 }, { key: "reddit.com", mentions_count: 12 }] });
+        const cost = +(0.1 + 0.001 * (made.items?.length ?? 0)).toFixed(4);
+        log.spentUsd += cost;
+        return send(200, { status_code: 20000, tasks: [{ status_code: 20000, cost, result: [{ total_count: made.total, items_count: made.items?.length ?? 0, items: made.items ?? [] }] }] });
+      }
+      // LLM Responses (live), used for the sentiment classifier: one word back.
+      if (req.method === "POST" && /\/llm_responses\/live$/.test(url.pathname)) {
+        const bodies = JSON.parse(Buffer.concat(chunks).toString() || "[]");
+        log.sentiments.push(bodies[0]);
+        const word = o.sentiment?.(bodies[0]) ?? "positive";
+        log.spentUsd += 0.0011;
+        return send(200, { status_code: 20000, tasks: [{ status_code: 20000, cost: 0.0011, result: [{ money_spent: 0.0011, items: [{ type: "message", sections: [{ type: "text", text: word }] }] }] }] });
+      }
       const platform = platformOf(url.pathname);
       if (!platform) return send(404, { status_code: 40400, status_message: "not found" });
       if (req.method === "POST" && url.pathname.endsWith("/task_post")) {

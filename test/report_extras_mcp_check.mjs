@@ -141,13 +141,11 @@ async function main() {
   assert.equal(rep.report.local.grid.rows[0].keyword, "auto detailing naples");
   assert.ok(rep.report.local.grid.rows[0].shareTop3 > rep.report.local.grid.rows[0].shareTop3Before, "more of the area than the scan before");
   assert.equal(rep.report.local.gbp.rows[0].name, "So Fresh Test Detailers", "the shop first, then the businesses compared");
-  assert.equal(rep.report.local.ai, null, "no AI runs read: no AI section, nothing invented");
   assert.deepEqual(rep.report.local.shots, [], "a picture that can't be fetched is left out of the page");
   assert.match(rep.html, /Visibility on the map/);
   assert.match(rep.html, /Google Business Profile/);
-  assert.doesNotMatch(rep.html, /AI assistants/);
   assert.doesNotMatch(rep.html, /shop[\s._-]*positioner/i);
-  log("  ok: client_report — the map grid and the Business Profile sections from the server's data; no AI section when none was read; an unfetchable picture left out");
+  log("  ok: client_report — the map grid and the Business Profile sections from the server's data; an unfetchable picture left out");
 
   // The routes refuse before spending when the file store is missing.
   const r = await srv.app("POST", `/api/market/shots/take?client=${P.id}&check=f1&confirm=1`);

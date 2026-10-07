@@ -138,6 +138,23 @@ export function Overview({ project, goSettings }: { project: Project; goSettings
           </ul>
         </section>
       </div>
+      {data.sentiment && (
+        <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">
+          <h3 className="text-sm font-semibold">How the sentences about the client read</h3>
+          <p className="text-xs text-muted-foreground">Each sentence of the latest cycle that names the client, read by a small model call (positive, neutral or negative; "unclear" when it could not tell).</p>
+          <ul className="space-y-1 text-xs">
+            {Object.entries(data.sentiment).map(([id, t]) => (
+              <li key={id} className="flex flex-wrap gap-x-3">
+                <span className="min-w-[8rem] font-medium">{platformOf(id)?.label ?? id}</span>
+                <span className="text-emerald-700 dark:text-emerald-300">{t!.positive} positive</span>
+                <span className="text-muted-foreground">{t!.neutral} neutral</span>
+                <span className="text-rose-700 dark:text-rose-300">{t!.negative} negative</span>
+                {t!.unclear > 0 && <span className="text-muted-foreground">{t!.unclear} unclear</span>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">
         <h3 className="text-sm font-semibold">What changed since the last cycle</h3>
         {data.changes.length === 0 ? (

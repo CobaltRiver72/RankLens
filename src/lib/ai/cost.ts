@@ -55,6 +55,15 @@ export function platformsFor(prompt: AiPrompt, t: AiTracking, prompts: readonly 
   return list.filter((p) => p.source !== "api" || api.has(prompt.id));
 }
 
+/** LLM Mentions: pay-as-you-go, $0.1 a request and $0.001 a row (DataForSEO, 2026-07-01). The monthly pull: the client's domain on Google and on ChatGPT (30 rows each), then the domains cited for up to 3 topics (20 rows each). */
+export const MENTIONS_REQUEST_USD = 0.1;
+export const MENTIONS_ROW_USD = 0.001;
+export const MENTIONS_PLAN = { domainRows: 30, topicRows: 20, topics: 3, platforms: ["google", "chat_gpt"] as const };
+export const mentionsRequests = () => MENTIONS_PLAN.platforms.length + MENTIONS_PLAN.topics;
+export const MENTIONS_MONTHLY_USD = +(mentionsRequests() * MENTIONS_REQUEST_USD + (MENTIONS_PLAN.platforms.length * MENTIONS_PLAN.domainRows + MENTIONS_PLAN.topics * MENTIONS_PLAN.topicRows) * MENTIONS_ROW_USD).toFixed(4);
+/** Sentiment: one tiny LLM Responses call per answer that names the client (about $0.001: the model's tokens). An upper bound is shown: every run counted. */
+export const SENTIMENT_USD = 0.001;
+
 export interface Cost {
   /** Runs in one cycle, and what they cost. */
   cycleRuns: number;
@@ -70,6 +79,10 @@ export interface Cost {
   byPlatform: { platform: PlatformId; runs: number; usd: number; estimate: boolean }[];
   /** Platforms that need the cost pilot before they can run. */
   needsPilot: PlatformId[];
+  /** A month of LLM Mentions discovery, when its switch is on (included in monthlyUsd). */
+  mentionsUsd: number;
+  /** A month of sentiment reading, when its switch and tracking are on: an upper bound, counting every run (included in monthlyUsd). */
+  sentimentUsd: number;
 }
 
 /** The cost of a client's AI tracking as set: per cycle, per month, by platform. */
@@ -102,7 +115,9 @@ export function aiCost(t: AiTracking, prompts: readonly AiPrompt[], measured?: M
       }
     }
   }
-  const monthlyUsd = cycleUsd * CYCLES_PER_MONTH[t.cadence] + dailyUsd;
+  const mentionsUsd = t.mentions ? MENTIONS_MONTHLY_USD : 0;
+  const sentimentUsd = t.sentiment && t.on ? (cycleRuns * CYCLES_PER_MONTH[t.cadence] + dailyRuns) * SENTIMENT_USD : 0;
+  const monthlyUsd = cycleUsd * CYCLES_PER_MONTH[t.cadence] + dailyUsd + mentionsUsd + sentimentUsd;
   return {
     cycleRuns,
     cycleUsd: +cycleUsd.toFixed(4),
@@ -112,5 +127,7 @@ export function aiCost(t: AiTracking, prompts: readonly AiPrompt[], measured?: M
     estimate,
     byPlatform: [...by.entries()].map(([platform, v]) => ({ platform, runs: v.runs, usd: +v.usd.toFixed(4), estimate: v.estimate })),
     needsPilot: t.platforms.filter((id) => platformOf(id)?.needsPilot && measured?.[id] == null),
+    mentionsUsd: +mentionsUsd.toFixed(4),
+    sentimentUsd: +sentimentUsd.toFixed(4),
   };
 }

@@ -10,6 +10,10 @@ import { generatePrompts, promptId, promptProblem, serviceOf } from "../src/lib/
 import { planRuns, startOfDay, type Existing } from "../src/lib/ai/schedule";
 import { changes, cellStats, citedPages, competitorBoard, fanOutBoard, platformScores, portfolioLine, shareOfVoice, sourceLeaderboard, visibilityTrend, type RunRow } from "../src/lib/ai/metrics";
 import { ideaItemId, ideaKey, ideaWorkInput } from "../src/lib/ai/ideas";
+import { aiReportPart } from "../src/lib/ai/report";
+import { MENTIONS_MONTHLY_USD, SENTIMENT_USD } from "../src/lib/ai/cost";
+import { sentimentBoard } from "../src/lib/ai/metrics";
+import { buildReport, renderReportHtml, type ReportInput } from "../src/lib/report/monthly";
 import type { AiPrompt } from "../src/lib/ai/types";
 
 const ok = (m: string) => console.log(`  ✓ ${m}`);
@@ -294,6 +298,60 @@ const mkPrompts = (n: number, o: Partial<AiPrompt> = {}): AiPrompt[] =>
   assert.match(idea.notes, /ran this search 3 times while answering 2 of the client's prompts/);
   assert.match(idea.title, /^Content idea: /);
   ok("AI-2 metrics: the competitor board (named where you are not), also-named, cited pages, fan-out, the portfolio line, a prompt id with | in it; content ideas have a stable key");
+}
+
+// --- AI-3: the extras' cost, sentiment, the report section ------------------------------------------------------
+{
+  const prompts = mkPrompts(10);
+  const core = trackingForTier("core");
+  const base = aiCost(core, prompts);
+  assert.equal(base.mentionsUsd, 0);
+  assert.equal(base.sentimentUsd, 0);
+  const withMentions = aiCost({ ...core, mentions: true }, prompts);
+  assert.equal(MENTIONS_MONTHLY_USD, 0.62, "5 requests at $0.1 plus 120 rows at $0.001");
+  assert.equal(withMentions.mentionsUsd, 0.62);
+  assert.equal(+(withMentions.monthlyUsd - base.monthlyUsd).toFixed(2), 0.62, "the monthly total includes it");
+  assert.equal(aiCost({ ...core, on: false, mentions: true }, prompts).mentionsUsd, 0.62, "discovery doesn't need the tracking switch");
+  const withSent = aiCost({ ...core, on: true, sentiment: true }, prompts);
+  assert.equal(+(withSent.sentimentUsd).toFixed(4), +((withSent.cycleRuns * (52 / 12) + withSent.dailyRuns) * SENTIMENT_USD).toFixed(4), "an upper bound: every run counted");
+  assert.equal(aiCost({ ...core, on: false, sentiment: true }, prompts).sentimentUsd, 0, "sentiment needs tracking on");
+  assert.equal(aiCost({ ...core, on: true, mentions: false, sentiment: false }, prompts).monthlyUsd, aiCost({ ...core, on: true }, prompts).monthlyUsd, "off is free");
+
+  const T = Date.UTC(2026, 9, 6);
+  const mk = (id: string, platform: RunRow["platform"], promptId: string, cycleAt: number, o: Partial<RunRow> = {}): RunRow => ({ id, promptId, platform, sample: 1, at: cycleAt + 5000, cycleAt, kind: "cycle", mentioned: false, rank: null, cited: false, citedUrls: [], competitors: [], sources: [{ domain: "yelp.com", rank: 1 }], fanOut: [], named: [], sentiment: null, ...o });
+  const rows: RunRow[] = [
+    mk("p1", "chatgpt", "q1", T - 30 * DAY, { mentioned: true }),
+    mk("p2", "chatgpt", "q1", T - 30 * DAY, { mentioned: true }),
+    mk("c1", "chatgpt", "q1", T, { mentioned: true, cited: true, sentiment: "positive" }),
+    mk("c2", "chatgpt", "q1", T, { mentioned: true, sentiment: "neutral" }),
+    mk("c3", "chatgpt", "q1", T, { sentiment: null }),
+    mk("c4", "claude", "q1", T, { mentioned: true, sentiment: "negative" }),
+    mk("c5", "claude", "q2", T, { mentioned: false }),
+  ];
+  const board = sentimentBoard(rows)!;
+  assert.deepEqual(board.chatgpt, { positive: 1, neutral: 1, negative: 0, unclear: 0 });
+  assert.deepEqual(board.claude, { positive: 0, neutral: 0, negative: 1, unclear: 0 });
+  assert.equal(sentimentBoard([mk("x", "chatgpt", "q1", T)]), null, "none read: no board");
+  const part = aiReportPart(rows, [{ id: "q1", text: "best ceramic coating naples" }, { id: "q2", text: "ppf prices naples" }], { month: "2026-10", clientDomain: "client.example" })!;
+  assert.equal(part.runs, 5);
+  assert.deepEqual(part.platforms.map((p) => [p.platform, p.named.hits, p.named.of, p.apiAnswer]), [["chatgpt", 2, 3, false], ["claude", 1, 2, true]]);
+  assert.equal(part.platforms[0].changePoints, Math.round((2 / 3 - 1) * 100), "against the cycle before (2 of 2)");
+  assert.deepEqual(part.topSources, [{ domain: "yelp.com", citations: 5 }]);
+  assert.ok(part.notes.some((n) => /API/.test(n)), "API answers are labelled");
+  assert.equal(aiReportPart(rows, [], { month: "2026-11" }), null, "no cycle was read in November: no section");
+  assert.equal(aiReportPart(rows, [], { month: "2026-09" })?.runs, 2, "September: the earlier cycle");
+  // the report: the section appears only with answers, in plain words
+  const input = (ai: ReportInput["ai"]): ReportInput => ({ client: { id: "c", name: "Naples Shop" , domain: "client.example" }, month: "2026-10", today: "2026-10-30", gsc: null, work: [], links: [], prReleases: [], syndication: [], issues: [], ai });
+  const withAi = renderReportHtml(buildReport(input(part)));
+  assert.match(withAi, /<h2>AI visibility<\/h2>/);
+  assert.match(withAi, /named in|Named in/);
+  assert.match(withAi, />2 of 3</, '"2 of 3": a count with its sample, never a bare percentage');
+  assert.match(withAi, /\(API answer\)/);
+  assert.match(withAi, /1 positive, 1 neutral, 0 negative/);
+  assert.equal(buildReport(input(part)).headline.some((h) => /AI answers named Naples Shop in 3 of 5 answers/.test(h)), true);
+  assert.doesNotMatch(renderReportHtml(buildReport(input(null))), /AI visibility/);
+  assert.doesNotMatch(renderReportHtml(buildReport(input({ ...part, runs: 0 }))), /AI visibility/);
+  ok("AI-3: the extras' cost (discovery $0.62, sentiment an upper bound, each free when off), sentiment tally, the report part and its section in words");
 }
 
 console.log("ai_lib_check: all passed");

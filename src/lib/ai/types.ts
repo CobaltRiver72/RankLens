@@ -45,6 +45,10 @@ export interface AiTracking {
   starredDaily: boolean;
   /** Claude and Perplexity run only on this many of the most important prompts (starred first). */
   apiPromptLimit: number;
+  /** Once a month, ask DataForSEO's LLM Mentions database which AI answers already name or cite the client (OFF by default; its own cost). Independent of `on`. */
+  mentions?: boolean;
+  /** Read the sentiment of each sentence that names the client, with a small classifier call (OFF by default; its own cost). Needs `on`. */
+  sentiment?: boolean;
 }
 
 /** What names the client, and each competitor, in an answer. Edited in Settings. */
@@ -65,6 +69,8 @@ export const DEFAULT_TRACKING: AiTracking = {
   cadence: "weekly",
   starredDaily: false,
   apiPromptLimit: 10,
+  mentions: false,
+  sentiment: false,
 };
 
 export type RunStatus = "queued" | "posted" | "done" | "error";

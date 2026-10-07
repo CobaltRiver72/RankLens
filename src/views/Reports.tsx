@@ -6,6 +6,7 @@
 // written, and nothing is invented (a client without Search Console says so).
 // ---------------------------------------------------------------------------
 
+import { aiReport } from "@/lib/ai/client";
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { FileText, Loader2, Printer } from "lucide-react";
@@ -89,6 +90,8 @@ export function Reports() {
       // Numbers only inside the stored, synced, settled history (lib/gsc/coverage.ts), as in the MCP's report.
       const range = usableRange((await liveStatus(true)).byProject.get(project.id), today);
       // An early "did it work?" read for the month's first finished items, as the MCP's report gives.
+      // What the AIs said in the month, from the server's AI tracker; nothing when it has no answers (or isn't on this server): then no section.
+      const ai = await aiReport(project.id, month).then((r) => r.part, () => null);
       let workNotes: ReportInput["workNotes"];
       if (range.ok) {
         const picked = workItem.filter((w) => w.status === "done" && w.doneOn?.startsWith(month) && measurable(w).ok && isReportableWork(w)).slice(0, 10);
@@ -109,20 +112,15 @@ export function Reports() {
       const local = await readLocalInput({
         grid: () => gridScans(project.id),
         gbp: () => gbpCompare(project.id),
-        ai: async () => {
-          const r = await fetch(`/api/ai/overview?client=${encodeURIComponent(project.id)}`, { cache: "no-store" });
-          if (!r.ok) throw new Error(String(r.status));
-          return r.json();
-        },
         shots: async () => ({ shots: await listShots(project.id) }),
       });
       let input;
       try {
-        input = await gatherReport({ client, month, today, preparedBy: preparedBy.trim() || undefined, readers: readersFor(project), tables, workNotes, range, local });
+        input = await gatherReport({ client, month, today, preparedBy: preparedBy.trim() || undefined, readers: readersFor(project), tables, workNotes, range, ai, local });
       } catch (e) {
         // The store is down: the rest of the report is still real.
         const gscNote = e instanceof Error && e.message === "not-connected" ? "This client isn't connected to Search Console (connect it on Imports), so the report has no traffic numbers." : `Search Console couldn't be read (${e instanceof Error ? e.message : String(e)}), so the report has no traffic numbers.`;
-        input = await gatherReport({ client, month, today, preparedBy: preparedBy.trim() || undefined, readers: null, gscNote, tables, workNotes, local });
+        input = await gatherReport({ client, month, today, preparedBy: preparedBy.trim() || undefined, readers: null, gscNote, tables, workNotes, ai, local });
       }
       const report = buildReport(input);
       if (mine === request.current) setOpen({ project, report, html: renderReportHtml(report) });

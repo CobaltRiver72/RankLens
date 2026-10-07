@@ -238,6 +238,22 @@ export function AiSettingsTab({ project }: { project: Project }) {
       </section>
 
       <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">
+        <h3 className="text-sm font-semibold">Two extras, each its own switch (off until you turn them on)</h3>
+        <label className="flex items-start gap-2 text-xs">
+          <input type="checkbox" className="mt-0.5 h-4 w-4" checked={!!tracking.mentions} onChange={(e) => set({ mentions: e.target.checked })} aria-label="Monthly discovery" />
+          <span>
+            <span className="font-medium">Monthly discovery (LLM Mentions).</span> Once a month, ask DataForSEO's database of Google AI Overview and ChatGPT answers (all of them, US / English, not only your prompts) which answers already name or cite this client's web address, and which sites the AIs cite for its topics. About {money(cost.mentionsUsd || 0.62)} a month. It does not need the tracking switch.
+          </span>
+        </label>
+        <label className="flex items-start gap-2 text-xs">
+          <input type="checkbox" className="mt-0.5 h-4 w-4" checked={!!tracking.sentiment} onChange={(e) => set({ sentiment: e.target.checked })} aria-label="Sentiment" />
+          <span>
+            <span className="font-medium">Sentiment.</span> Read whether each sentence that names the client speaks well or badly of it, with one tiny model call per sentence (about $0.001 each; at most {money(aiCost({ ...tracking, sentiment: true, on: true }, prompts, measured).sentimentUsd)} a month by the number of runs). Works with tracking on. A reply that isn't positive, neutral or negative is marked "unclear", never guessed.
+          </span>
+        </label>
+      </section>
+
+      <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-sm font-semibold">Prompts ({prompts.length})</h3>
           <Button size="sm" variant="outline" onClick={() => void doSuggest()} disabled={busy === "suggest"}>

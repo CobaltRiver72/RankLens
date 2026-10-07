@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 142 tools: 123 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 144 tools: 125 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -1359,6 +1359,25 @@ Switching ON spends money from then on (weekly or monthly runs), so it is a dry 
 | `cadence` | `weekly` \| `monthly` |  |  |
 | `starredDaily` | boolean |  |  |
 | `apiPromptLimit` | integer |  |  |
+| `mentions` | boolean |  | Monthly LLM Mentions discovery (about $0.62 a month). Switching it ON costs money: confirm. |
+| `sentiment` | boolean |  | Read the sentiment of each sentence that names the client (about $0.001 each). Switching it ON costs money: confirm. |
+| `confirm` | boolean |  |  |
+
+### `ai_discovery`
+
+Read-only. The newest monthly LLM Mentions pull (DataForSEO's database of Google AI Overview and ChatGPT answers, US / English, every question and not only the tracked prompts): how many answers name or cite the client's web address per platform, example questions, and the sites the AIs cite most for the client's topics. Empty unless the client's monthly discovery switch is ON (the user's switch, in the app) and a pull has run. Counts of answers in a database, not rankings.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
+### `run_ai_discovery`
+
+Costs money (DataForSEO, at most about $0.62): a dry run until confirm: true, so always call it first without confirm, show the user the number of requests and the ceiling, and run it only on their yes. Needs the client's monthly discovery switch ON (set_ai_tracking with mentions: true, after the user's yes). The server also runs it by itself once a month while the switch is on.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `confirm` | boolean |  |  |
 
 ### `what_it_takes`

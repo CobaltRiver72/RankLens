@@ -1,10 +1,10 @@
-// The local sections of the client report (docs/LOCAL-AND-AI-PLAN.md, phase R): the map grid, the Business Profile comparison, AI answers and
+// The local sections of the client report (docs/LOCAL-AND-AI-PLAN.md, phase R): the map grid, the Business Profile comparison and
 // pictures of Google's results. Pure data in, report out: nothing invented, a section with no data left out, every number dated, the agency's
 // name never added. No server, no paid call.
 // Run: node test/report_local_check.mjs
 import assert from "node:assert/strict";
 import { buildReport, renderReportHtml } from "../src/lib/report/monthly.ts";
-import { buildLocalSections, fromAiApi, fromGbpApi, fromGridApi, readLocalInput, renderLocalHtml } from "../src/lib/report/local.ts";
+import { buildLocalSections, fromGbpApi, fromGridApi, readLocalInput, renderLocalHtml } from "../src/lib/report/local.ts";
 
 const ok = (m) => console.log(`  ✓ ${m}`);
 const T = (iso) => Date.parse(`${iso}T12:00:00Z`);
@@ -57,29 +57,6 @@ const scan = (id, keyword, day, share, over = {}) => ({ id, keyword, size: 7, sp
   ok("Business Profile: the client and four others, plain sentences, dated, the paid columns only when those reads are on, nothing when the shop isn't in the list");
 }
 
-// --- AI answers ----------------------------------------------------------------------------------------------------------------
-{
-  const ai = fromAiApi({
-    runs: 12,
-    cycleAt: T("2026-10-05"),
-    platforms: [
-      { platform: "chatgpt", now: { mentioned: { hits: 2, of: 3 }, cited: { hits: 1, of: 3 }, avgRank: 2, runs: 3 }, visibilityChange: 33 },
-      { platform: "gemini", now: { mentioned: { hits: 0, of: 0 }, cited: { hits: 0, of: 0 }, avgRank: null, runs: 0 }, visibilityChange: null },
-    ],
-    shareOfVoice: [{ key: "client", name: "You", mentions: 2, share: 0.4 }, { key: "r1", name: "Rival One", mentions: 3, share: 0.6 }, { key: "r2", name: "Rival Two", mentions: 0, share: 0 }],
-  });
-  const l = buildLocalSections({ ai }, "2026-09");
-  assert.deepEqual(l.ai.rows, [{ platform: "ChatGPT", named: "2 of 3", namedPct: 67, cited: "1 of 3", change: 33 }], "a platform with no runs is left out");
-  assert.deepEqual(l.ai.others, [{ name: "Rival One", mentions: 3 }]);
-  const html = renderLocalHtml(l);
-  assert.match(html, /answer differently each time/, "said to be a sample");
-  assert.match(html, /Asked on 2026-10-05/);
-  assert.match(html, /\+33 pts/);
-  assert.equal(fromAiApi({ runs: 0, platforms: [] }), null);
-  assert.equal(buildLocalSections({ ai: null }, "2026-09").ai, null);
-  ok("AI answers: named x of y per assistant, linked x of y, change in points, who else is named, said to be a sample and dated; an assistant with no runs left out");
-}
-
 // --- pictures and the whole report ---------------------------------------------------------------------------------------------
 {
   const shots = [
@@ -104,8 +81,8 @@ const scan = (id, keyword, day, share, over = {}) => ({ id, keyword, size: 7, sp
   assert.doesNotMatch(page, /shop[\s._-]*positioner/i, "the agency's name is never added");
   const plain = buildReport(base);
   assert.equal(plain.local, undefined, "no local data: no local sections, the report as before");
-  assert.doesNotMatch(renderReportHtml(plain), /Visibility on the map|AI assistants|Google Business Profile/);
-  assert.equal(buildReport({ ...base, local: { grid: [], gbp: null, ai: null, shots: [] } }).local, undefined, "all empty: no section at all");
+  assert.doesNotMatch(renderReportHtml(plain), /Visibility on the map|Google Business Profile/);
+  assert.equal(buildReport({ ...base, local: { grid: [], gbp: null, shots: [] } }).local, undefined, "all empty: no section at all");
   ok("pictures: by the month's end, newest first, inside the page when the caller fetched them; the whole report keeps its old shape without local data and never carries the agency's name");
 }
 
@@ -118,7 +95,6 @@ const scan = (id, keyword, day, share, over = {}) => ({ id, keyword, size: 7, sp
   const out = await readLocalInput({ grid: async () => { throw new Error("store down"); }, gbp: async () => ({ hasMaps: false }), shots: async () => ({ shots: [{ keyword: "k", location: null, checkedAt: 1, sha256: "d".repeat(64) }] }) });
   assert.deepEqual(out.grid, [], "a source that fails is left out");
   assert.equal(out.gbp, null);
-  assert.equal(out.ai, null);
   assert.equal(out.shots.length, 1);
   ok("the readers: only what a report reads; a source that fails or is missing is left out and the rest stands");
 }
