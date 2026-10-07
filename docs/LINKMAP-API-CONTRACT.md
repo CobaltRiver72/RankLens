@@ -555,6 +555,103 @@ Built to §10; these are the places the text left a choice. Tell RankLens if any
 - **A chain across plans** (a target that another plan removes) is shown as a warning on the card and blocks approval until the plan is fixed.
 - **Verify** also fails a redirect that takes two hops even when it ends at the target (a chain), a 302/307, a target that isn't 2xx, a loop, and an unredirected page.
 
+### 10.6 Exact response shapes (as built, 2026-10-08; requested by the LinkMap PM)
+
+All three use the v1 envelope: `{ok: true, schemaVersion: 1, client: {id, name, domain}, asOf}`.
+
+**Errors** are `{ok: false, error: {code, message}}`:
+- 401 / 403: token or scope;
+- 404: no such client, or the page has no data;
+- 409 `not-ready`: Search Console not connected, synced or settled; the message gives the reason;
+- 503 `site-plan-off`: the site plan isn't set up on this server.
+
+A **window** is one of `d28 | d90 | m12 | lifetime`. **Metrics** are `{clicks, impressions, ctr, position}`:
+- `ctr` is 0–1;
+- `position` is `null` only when impressions are 0;
+- numbers are never null otherwise.
+
+**`GET /api/v1/clients/:id/gsc/pages?limit=&cursor=`**
+- A paged **list envelope**: `limit` defaults to 200 (max 1000), and `cursor` is the opaque `nextCursor` from the
+  previous page.
+- Sorted by lifetime impressions, then lifetime clicks.
+```json
+{
+  "ok": true, "schemaVersion": 1, "client": {"id": "…", "name": "…", "domain": "example.com"}, "asOf": "2026-10-08T15:00:00.000Z",
+  "coverage": {"from": "2025-05-25", "to": "2026-10-05", "through": "2026-10-05", "complete": true,
+               "windows": {"d28": {"start": "2026-09-08", "end": "2026-10-05", "days": 28, "partial": false},
+                           "d90": {"start": "…", "end": "…", "days": 90, "partial": false},
+                           "m12": {"start": "…", "end": "…", "days": 365, "partial": false},
+                           "lifetime": {"start": "2025-05-25", "end": "2026-10-05", "days": 499, "partial": false, "note": "Everything stored, …"}}},
+  "total": 136,
+  "truncated": true,
+  "items": [
+    {"url": "https://www.example.com/area-we-serve/estero-fl/ceramic-coatings/", "urlKey": "example.com/area-we-serve/estero-fl/ceramic-coatings",
+     "inInventory": true, "variants": ["https://example.com/area-we-serve/estero-fl/ceramic-coatings"],
+     "windows": {"d28": {"clicks": 0, "impressions": 4, "ctr": 0, "position": 22.5},
+                 "d90": {"clicks": 0, "impressions": 10, "ctr": 0, "position": 24.3},
+                 "m12": {"clicks": 1, "impressions": 140, "ctr": 0.0071, "position": 27.1},
+                 "lifetime": {"clicks": 3, "impressions": 210, "ctr": 0.0143, "position": 28.0}}}
+  ],
+  "nextCursor": "MjAw"
+}
+```
+- `truncated` is present only when Search Console had more pages than RankLens reads per window.
+- `nextCursor` is `null` on the last page.
+
+**`GET /api/v1/clients/:id/gsc/page?url=`**
+```json
+{
+  "ok": true, "schemaVersion": 1, "client": {"id": "…", "name": "…", "domain": "example.com"}, "asOf": "…",
+  "coverage": { "…": "same as gsc/pages" },
+  "page": {"url": "https://www.example.com/area-we-serve/estero-fl/ceramic-coatings/", "urlKey": "example.com/area-we-serve/estero-fl/ceramic-coatings",
+           "variants": ["https://example.com/area-we-serve/estero-fl/ceramic-coatings"]},
+  "windows": {
+    "d28":      {"totals": {"clicks": 0, "impressions": 4, "ctr": 0, "position": 22.5}, "queries": [{"query": "estero ceramic coating", "clicks": 0, "impressions": 3, "position": 24.0}]},
+    "d90":      {"totals": { "…": "metrics" }, "queries": [ "…top 50 by clicks, then impressions" ]},
+    "m12":      {"totals": { "…": "metrics" }, "queries": [ "…" ]},
+    "lifetime": {"totals": { "…": "metrics" }, "queries": [ "…" ]}
+  },
+  "backlinks": {"hasData": true, "referringDomains": 0, "dofollowDomains": 0, "links": 0, "dofollowLinks": 0, "bestDr": null,
+                "spamLeftOut": {"domains": 2, "links": 14}},
+  "redirectsIn": ["https://www.example.com/old-estero-page/"],
+  "inSitemap": true,
+  "kind": "location"
+}
+```
+- `backlinks.hasData: false` means the counts are **unknown**, not zero.
+- `kind` is `null` when the page isn't in the inventory.
+- `queries` rows have no `ctr`.
+
+**`GET /api/v1/clients/:id/site-plan`**
+- **Correction to LinkMap's reading:** the page list is at the **top level** (`pages`), not inside `plan`. `plan` is
+  only the newest plan's date and estimate flag, and is `null` when no plan exists yet.
+```json
+{
+  "ok": true, "schemaVersion": 1, "client": {"id": "…", "name": "…", "domain": "example.com"}, "asOf": "…",
+  "plan":  {"scoredAt": "2026-10-08T14:10:00.000Z", "estimate": true},
+  "plans": [{"scoredAt": "2026-10-08T14:10:00.000Z", "pages": 24, "estimate": true}],
+  "pages": [
+    {"url": "https://www.example.com/area-we-serve/estero-fl/ceramic-coatings/", "urlKey": "example.com/area-we-serve/estero-fl/ceramic-coatings",
+     "action": "delete_301", "target": "https://www.example.com/area-we-serve/estero-fl/",
+     "state": "approved", "workItemId": "wi_…",
+     "verification": {"verdict": "ok", "checkedAt": "2026-10-09T09:00:00.000Z"}},
+    {"url": "https://www.example.com/area-we-serve/estero-fl/", "urlKey": "example.com/area-we-serve/estero-fl", "action": "keep", "state": "pending"}
+  ]
+}
+```
+
+**Field rules for `pages[]`**
+- `action`: `keep | improve | merge | delete_301`.
+- `target`: only for `merge` / `delete_301`.
+- `state`: `pending | approved | rejected | done | verified`.
+  - `keep` pages stay `pending` and never need an answer.
+  - `done`: the Work Plan item is done.
+  - `verified`: the live redirect check passed.
+- `workItemId`: present once approved.
+- `verification`: present once checked. `verdict` is one of
+  `ok | temporary | wrong-target | not-redirected | chain | target-not-200 | loop | error`.
+- `plans[].pages` is a **count** (how many pages that plan covered), not a list.
+
 ## 11. Observations: what LinkMap's crawl saw for approved work (v1.6, 2026-10-07; agreed by both PMs)
 
 **Purpose:** approved work (Decisions, site plan) is marked done in RankLens by evidence from LinkMap's crawl, so
