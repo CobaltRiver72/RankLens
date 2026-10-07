@@ -16,7 +16,7 @@ import crypto from "node:crypto";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { toSerpLocation } from "../src/lib/serp/location.ts";
 import { confirmedHome } from "../src/lib/serp/point.ts";
-import { analyzeAnswer, clientIdentity, competitorIdentity } from "../src/lib/ai/identity.ts";
+import { ANALYSIS_VERSION, analyzeAnswer, clientIdentity, competitorIdentity } from "../src/lib/ai/identity.ts";
 import { moneySpent, parseAiResult } from "../src/lib/ai/parse.ts";
 import { PLATFORMS, platformOf } from "../src/lib/ai/platforms.ts";
 import { aiCost, platformsFor, samplesOf } from "../src/lib/ai/cost.ts";
@@ -114,6 +114,26 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
       store.complete(r.id, { analysis, parsed, costUsd: spent ?? out.costUsd ?? r.costUsd, costMeasured: spent != null, checkUrl: parsed.checkUrl ?? null, model: parsed.model ?? null }, now());
       run.ingested++;
     }
+  }
+
+  /**
+   * When the matching rules change (ANALYSIS_VERSION), read the stored answers again with the new rules, once: the answers are kept (the
+   * newest cycles' text), only who they name, in what rank and whose pages they cite is redone. Free: nothing is asked of any provider.
+   * Older answers whose text was trimmed keep their numbers. The business list an answer gave is kept in its stored order.
+   */
+  function rereadStored(contexts, run) {
+    if (Number(store.meta("analysisVersion") ?? 1) >= ANALYSIS_VERSION) return;
+    let n = 0;
+    for (const a of store.answersToReread()) {
+      const ctx = contexts.get(a.client);
+      if (!ctx) continue;
+      const parsed = { text: a.markdown, entities: (a.named || []).map((x) => ({ name: x.name, kind: "local" })), sources: a.sources, searchResults: a.searchResults, fanOut: a.fanOut };
+      store.updateAnalysis(a.id, analyzeAnswer(parsed, ctx.client, ctx.competitors));
+      n++;
+    }
+    store.setMeta("analysisVersion", ANALYSIS_VERSION);
+    run.reread = n;
+    if (n) log.info?.(`[ai] re-read ${n} stored answers with matching rules v${ANALYSIS_VERSION}`);
   }
 
   let ctxCache = new Map();
@@ -341,6 +361,7 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
           const contexts = new Map();
           for (const p of snap.tables.project || []) if (p && !p.trashedAt && !p.deletedAt) contexts.set(p.id, contextFor(p, snap.tables));
           ctxCache = contexts;
+          rereadStored(contexts, run);
           await readPosted(contexts, run);
           if (!opts.noPlan) await plan(snap, run, opts);
           await post(run, snap);

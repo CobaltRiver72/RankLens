@@ -121,9 +121,21 @@ export function competitorIdentity(o: { domain: string; names?: readonly string[
   return { key: d, label: (o.names ?? [])[0] ?? d, names: [...names], domains: [d] };
 }
 
+/**
+ * The version of the rules below. Bump it whenever matching changes: the server re-reads the answers it has stored with the new rules
+ * (server/aiScheduler.mjs), so old numbers don't keep an old mistake.
+ *   2 (2026-10-08): "So Fresh & So Clean" is "So Fresh So Clean" (an "and" between the words of a name is optional).
+ */
+export const ANALYSIS_VERSION = 2;
+
 const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** A phrase as whole words in a normalised text (letters, digits and spaces only). */
-const wordRe = (phrase: string, flags = "") => new RegExp(`(?<![a-z0-9_])${esc(phrase)}(?![a-z0-9_])`, flags);
+/**
+ * A phrase as whole words in a normalised text (letters, digits and spaces only). An "and" between two of its words is optional, so
+ * "so fresh so clean" also matches "so fresh and so clean" ("&" is normalised to "and"): businesses are written both ways.
+ */
+const wordRe = (phrase: string, flags = "") => new RegExp(`(?<![a-z0-9_])${phrase.split(" ").map(esc).join(" (?:and )?")}(?![a-z0-9_])`, flags);
+/** A normalised name without its "and"s: the same business written with or without one. */
+const loose = (s: string) => s.replace(/\band\b/g, " ").replace(/\s+/g, " ").trim();
 /** A domain as written in a text, on its own boundaries: "sfsc.com" is in "see sfsc.com/x" and "www.sfsc.com", not in "notsfsc.com" or "sfsc.com.au". */
 export const domainRe = (d: string, flags = "i") => new RegExp(`(?<![a-z0-9.-])(?:www\\.)?${esc(d.toLowerCase())}(?![a-z0-9-]|\\.[a-z])`, flags);
 
@@ -144,8 +156,9 @@ function firstMentions(text: string, rawText: string, ids: readonly Identity[]):
     let m: RegExpExecArray | null;
     while ((m = re.exec(work))) {
       take(id.key, m.index);
-      work = `${work.slice(0, m.index)}${"_".repeat(n.length)}${work.slice(m.index + n.length)}`;
-      re.lastIndex = m.index + n.length;
+      const len = m[0].length; // longer than the name when the text has an "and" the name doesn't
+      work = `${work.slice(0, m.index)}${"_".repeat(len)}${work.slice(m.index + len)}`;
+      re.lastIndex = m.index + len;
     }
   }
   for (const id of ids) for (const d of id.domains) take(id.key, rawText.search(domainRe(d)));
@@ -164,7 +177,7 @@ function entityOwner(e: Named, ids: readonly Identity[]): string | null {
   let best: { key: string; score: number } | null = null;
   for (const id of ids) {
     for (const x of id.names) {
-      const score = n === x ? 1_000_000 + x.length : wordRe(x).test(n) ? x.length : 0;
+      const score = n === x || loose(n) === loose(x) ? 1_000_000 + x.length : wordRe(x).test(n) ? x.length : 0;
       if (score && (!best || score > best.score)) best = { key: id.key, score };
     }
   }

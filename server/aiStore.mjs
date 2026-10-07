@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS ai_attempt (
   error TEXT
 );
 CREATE INDEX IF NOT EXISTS ai_attempt_client ON ai_attempt (client, kind, at);
+CREATE TABLE IF NOT EXISTS ai_meta (key TEXT PRIMARY KEY, value TEXT);
 `;
 
 const j = (v) => JSON.stringify(v ?? null);
@@ -342,6 +343,35 @@ function create(db, file) {
       const out = {};
       for (const r of prep("SELECT platform, AVG(cost_usd) AS usd, COUNT(*) AS n FROM ai_run WHERE cost_measured = 1 AND status = 'done' GROUP BY platform").all()) out[r.platform] = { usd: r.usd, runs: r.n };
       return out;
+    },
+
+    /** A small setting of the store itself (e.g. which matching rules the stored answers were read with). */
+    meta(key) {
+      return prep("SELECT value FROM ai_meta WHERE key = ?").get(String(key))?.value ?? null;
+    },
+    setMeta(key, value) {
+      prep("INSERT OR REPLACE INTO ai_meta (key, value) VALUES (?, ?)").run(String(key), String(value));
+    },
+
+    /** Stored answers that still have their text (the newest cycles), as an answer can be re-read: for re-scoring after the matching rules change. */
+    answersToReread() {
+      return prep("SELECT r.id, r.client, a.markdown, a.sources, a.search_results, a.fan_out, a.named FROM ai_run r JOIN ai_answer a ON a.run_id = r.id WHERE r.status = 'done' AND a.markdown <> ''")
+        .all()
+        .map((r) => ({ id: r.id, client: r.client, markdown: r.markdown, sources: p(r.sources, []), searchResults: p(r.search_results, []), fanOut: p(r.fan_out, []), named: p(r.named, []) }));
+    },
+
+    /** Replace what an answer was read to say (who it names, in what rank, whose pages it cites); the answer itself is not touched. */
+    updateAnalysis(id, analysis) {
+      prep("UPDATE ai_answer SET mentioned = ?, rank = ?, cited = ?, cited_urls = ?, competitors = ?, named = ?, snippet = ? WHERE run_id = ?").run(
+        analysis.mentioned ? 1 : 0,
+        analysis.rank ?? null,
+        analysis.cited ? 1 : 0,
+        j(analysis.citedUrls),
+        j(analysis.competitors),
+        j(analysis.named),
+        analysis.snippet ?? null,
+        id,
+      );
     },
 
     /** Keep the full answer text for the newest `keep` cycles of each client; older answers keep their extracted fields and snippet. */
