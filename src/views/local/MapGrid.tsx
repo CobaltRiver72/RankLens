@@ -79,6 +79,8 @@ export function MapGrid() {
   const [picked, setPicked] = React.useState<string | null>(null);
   const [plan, setPlan] = React.useState<GridPlan | null>(null);
   const [confirm, setConfirm] = React.useState<null | "scan" | "weekly">(null);
+  // A bigger grid raises the cost of every weekly scan: it asks first (a size change while no keyword is weekly saves at once).
+  const [sizeAsk, setSizeAsk] = React.useState<GridConfig["size"] | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
   const [tick, setTick] = React.useState(0);
@@ -161,7 +163,7 @@ export function MapGrid() {
   const markers = React.useMemo<PinMarker[]>(() => {
     const pts = detail?.points ?? [];
     const key = view === "you" ? null : view;
-    const mid0 = (cfg.size - 1) / 2;
+    const mid0 = ((detail?.scan.size ?? cfg.size) - 1) / 2;
     const rk = (p: ScanPoint) => (key ? rankIn(p.top, key) : p.rank);
     const ch = cmpDetail && detail && !key ? new Map(changeBetween(cmpDetail.points, pts).map((c) => [`${c.row}:${c.col}`, c])) : null;
     return pts.map((p) => {
@@ -213,7 +215,10 @@ export function MapGrid() {
   }
   if (!kws.length) return <EmptyState icon={MapPin} title="No tracked keywords" description="Track a keyword in Rank Tracker first; a scan checks one keyword from every point." />;
 
-  const mid = (cfg.size - 1) / 2;
+  // An older scan is drawn with ITS size and spacing, not today's setting.
+  const scanSize = detail?.scan.size ?? cfg.size;
+  const scanSpacing = detail?.scan.spacingMiles ?? cfg.spacingMiles;
+  const mid = (scanSize - 1) / 2;
   const points = detail?.points ?? [];
   const nameOf = (key: string) => detail?.businesses[key]?.title ?? key;
   const leaders = detail?.leaders ?? [];
@@ -231,8 +236,8 @@ export function MapGrid() {
 
   const pickedPoint = points.find((p) => `${p.row}:${p.col}` === picked) ?? null;
   const offset = (p: ScanPoint) => {
-    const n = (mid - p.row) * cfg.spacingMiles;
-    const e = (p.col - mid) * cfg.spacingMiles;
+    const n = (mid - p.row) * scanSpacing;
+    const e = (p.col - mid) * scanSpacing;
     const parts = [n ? `${Math.abs(n)} mi ${n > 0 ? "north" : "south"}` : "", e ? `${Math.abs(e)} mi ${e > 0 ? "east" : "west"}` : ""].filter(Boolean);
     return parts.length ? `${parts.join(", ")} of the shop` : "at the shop";
   };
@@ -255,7 +260,16 @@ export function MapGrid() {
           </label>
           <label className="flex flex-col gap-0.5 text-xs text-muted-foreground">
             Grid
-            <select value={cfg.size} onChange={(e) => (void saveGrid({ size: Number(e.target.value) as GridConfig["size"] }), setConfirm(null))} className="h-9 rounded-md border bg-background px-2 text-sm text-foreground">
+            <select
+              value={cfg.size}
+              onChange={(e) => {
+                const next = Number(e.target.value) as GridConfig["size"];
+                setConfirm(null);
+                if (weekly.length > 0 && scanCost({ ...cfg, size: next }, 1).perKeywordUsd > scanCost(cfg, 1).perKeywordUsd) setSizeAsk(next);
+                else void saveGrid({ size: next });
+              }}
+              className="h-9 rounded-md border bg-background px-2 text-sm text-foreground"
+            >
               {GRID_SIZES.map((n) => (
                 <option key={n} value={n}>{n} × {n}</option>
               ))}
@@ -304,6 +318,15 @@ export function MapGrid() {
               </Button>
             )}
           </div>
+          {sizeAsk && (
+            <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-sm" role="alert">
+              <span>
+                {sizeAsk} × {sizeAsk} costs {money(scanCost({ ...cfg, size: sizeAsk }, 1).perKeywordUsd)} a scan, and {weekly.length} keyword{weekly.length === 1 ? " is" : "s are"} scanned weekly: about {money(+(scanCost({ ...cfg, size: sizeAsk }, weekly.length).usd * (30 / 7)).toFixed(3))} a month (now {money(+(scanCost(cfg, weekly.length).usd * (30 / 7)).toFixed(3))}).
+              </span>
+              <Button size="sm" onClick={() => (void saveGrid({ size: sizeAsk }), setSizeAsk(null))}>Yes, use {sizeAsk} × {sizeAsk}</Button>
+              <Button size="sm" variant="ghost" onClick={() => setSizeAsk(null)}>Cancel</Button>
+            </div>
+          )}
           <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-sm">
             {confirm === "weekly" ? (
               <>

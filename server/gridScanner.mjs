@@ -26,6 +26,23 @@ const BATCH = 100;
 /** Scans a weekly pass starts at most. */
 const SCANS_PER_PASS = 6;
 const WEEK_MS = 7 * DAY - 60 * 60_000;
+/** After a failed weekly scan: wait a day, and stop after this many failures in a row (a person looks, then scans by hand). */
+const FAIL_WAIT_MS = DAY;
+const MAX_FAILS_IN_A_ROW = 2;
+
+/**
+ * Is a keyword's weekly scan due? Reads its newest scans: nothing while one is running; not within a week of the last one that worked;
+ * after a failure, not for a day; and not at all after two failures in a row (it would be buying the same broken scan again).
+ */
+export function weeklyDue(scans, now) {
+  if (scans.some((s) => s.status === "running")) return { due: false, why: "running" };
+  const ok = scans.find((s) => s.status === "done" || s.status === "partial");
+  const failsSince = scans.filter((s) => s.status === "failed" && (!ok || s.startedAt > ok.startedAt));
+  if (failsSince.length >= MAX_FAILS_IN_A_ROW) return { due: false, why: "failed", stopped: true };
+  if (failsSince.length && now - failsSince[0].startedAt < FAIL_WAIT_MS) return { due: false, why: "backoff" };
+  if (ok && now - ok.startedAt < WEEK_MS) return { due: false, why: "fresh" };
+  return { due: true };
+}
 const letters = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /** The key a business is known by in a scan: its Google cid, else its place id, else its name. */
@@ -100,12 +117,15 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
           continue;
         }
         const items = (r.items ?? []).filter((it) => it.type === "maps" && it.rankGroup != null && it.rankGroup <= GRID_DEPTH).sort((a, b) => a.rankGroup - b.rankGroup);
+        // top[rank - 1] is the business at that rank, so a rank read from this list is the rank Google gave (a gap or a duplicate
+        // result leaves an empty slot, never shifts the ones after it).
         const top = [];
         let rank = null;
         for (const it of items) {
           const key = bizKey(it);
           if (top.includes(key)) continue;
-          top.push(key);
+          while (top.length < it.rankGroup - 1) top.push("");
+          top[it.rankGroup - 1] = key;
           if (!businesses.has(key)) businesses.set(key, { key, title: it.title ?? null, domain: it.domain ?? null });
           if (rank == null && isOwnListing(it, id)) rank = it.rankGroup;
         }
@@ -130,12 +150,15 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
     for (const keyword of pl.keywords) {
       const key = `${project.id}|${rosterKey(keyword)}`;
       if (busy.has(key)) continue; // already scanning it
+      busy.add(key); // before the reserve: two starts at once must not both pass
       const verdict = await spend.reserve({ dataforseoUsd: pl.cost.perKeywordUsd });
-      if (!verdict.ok) return { ok: started.length > 0, code: "spend-ceiling", reason: verdict.reason || "the daily DataForSEO spend ceiling", started, costUsd: +spent.toFixed(6), cfg: pl.cfg, cost: pl.cost };
+      if (!verdict.ok) {
+        busy.delete(key);
+        return { ok: started.length > 0, code: "spend-ceiling", reason: verdict.reason || "the daily DataForSEO spend ceiling", started, costUsd: +spent.toFixed(6), cfg: pl.cfg, cost: pl.cost };
+      }
       spent += pl.cost.perKeywordUsd;
       const scan = { id: `gs_${now().toString(36)}_${crypto.randomBytes(4).toString("hex")}`, center: pl.home };
       store.createScan({ id: scan.id, client: project.id, keyword, center: pl.home, size: pl.cfg.size, spacing: pl.cfg.spacingMiles, zoom: pl.cfg.zoom, device, startedAt: now(), cost: pl.cost.perKeywordUsd, source });
-      busy.add(key);
       const p = execute(project, scan, pl.cfg, keyword, device)
         .catch((e) => {
           log.warn?.(`[grid] scan ${scan.id}: ${e?.message || e}`);
@@ -177,11 +200,11 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
       const out = { scans: 0, costUsd: 0 };
       for (const p of projects) {
         if (!confirmedHome(p)) continue;
-        const last = store.lastScans(p.id);
         for (const kw of p.mapGrid.weekly) {
           if (out.scans >= SCANS_PER_PASS || out.stopped) break;
-          const at = last[rosterKey(kw)];
-          if (at != null && now() - at < WEEK_MS) continue;
+          const d = weeklyDue(store.recentScans(p.id, kw), now());
+          if (d.stopped) (out.gaveUp ??= []).push(kw);
+          if (!d.due) continue;
           const device = (tables.trackedKeyword || []).find((k) => k.projectId === p.id && rosterKey(k.query) === rosterKey(kw))?.device ?? "desktop";
           const r = await start(p, [kw], {}, { source: "schedule", device });
           if (r.started?.length) {
@@ -191,7 +214,7 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
           if (r.code === "spend-ceiling" || r.code === "no-key") out.stopped = r.reason;
         }
       }
-      if (out.scans || out.stopped) run.grid = out;
+      if (out.scans || out.stopped || out.gaveUp) run.grid = out;
       if (out.costUsd) run.costUsd = +((run.costUsd ?? 0) + out.costUsd).toFixed(6);
     },
     deltaOf,

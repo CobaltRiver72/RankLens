@@ -789,6 +789,8 @@ function createMarketStore(db, file) {
   function lastScans(client) {
     return Object.fromEntries(prep("SELECT keyword, MAX(started_at) AS at FROM grid_scan WHERE client = ? AND status IN ('done', 'partial', 'running') GROUP BY keyword").all(String(client)).map((r) => [r.keyword, r.at]));
   }
+  /** The newest scans of one keyword (any status), newest first: what the weekly rule reads (a failed scan counts, so it is never re-bought in a loop). */
+  const recentScans = (client, keyword, limit = 8) => prep("SELECT id, status, started_at FROM grid_scan WHERE client = ? AND keyword = ? ORDER BY started_at DESC LIMIT ?").all(String(client), kwKey(keyword), limit).map((r) => ({ id: r.id, status: r.status, startedAt: r.started_at }));
   /** A scan left "running" by a restart can never finish: mark it, keeping what it holds. */
   function failStaleScans(before, reason = "the server restarted while it ran") {
     return Number(prep("UPDATE grid_scan SET status = 'failed', finished_at = ?, error = ? WHERE status = 'running' AND started_at < ?").run(Date.now(), reason, before).changes);
@@ -1078,5 +1080,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, history, positions, lastChecked, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, finishScan, scansOf, scanById, scanPoints, lastScans, failStaleScans, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
+  return { file, db, addCheck, has, latest, history, positions, lastChecked, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, finishScan, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
 }

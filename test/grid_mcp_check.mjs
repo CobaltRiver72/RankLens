@@ -111,6 +111,15 @@ async function main() {
   const on = await call("set_grid_schedule", { weekly: ["auto detailing"], size: 5, confirm: true });
   assert.equal(on.wrote, true);
   assert.deepEqual((await vaultProject()).mapGrid, { size: 5, spacingMiles: 1, zoom: 14, weekly: ["auto detailing"] });
+  // A bigger grid for keywords already on the weekly switch raises the cost: it needs confirm too (the review's finding 8a).
+  const bigger = await call("set_grid_schedule", { size: 9 });
+  assert.equal(bigger.wrote, false, "9 × 9 costs more a scan: not without confirm");
+  assert.match(bigger.summary, /This spends money/);
+  assert.equal((await vaultProject()).mapGrid.size, 5);
+  const swap = await call("set_grid_schedule", { weekly: ["auto detailing"], size: 5, dryRun: true });
+  assert.equal(swap.wrote, false);
+  const smaller = await call("set_grid_schedule", { size: 5 });
+  assert.equal(smaller.wrote, true, "the same cost: no confirm needed");
   const off = await call("set_grid_schedule", { weekly: [] });
   assert.equal(off.wrote, true, "off needs no confirm");
   assert.deepEqual((await vaultProject()).mapGrid.weekly, []);

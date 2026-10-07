@@ -755,14 +755,25 @@ async function startMarket() {
     // Google Business Profile reads (phase L1, paid): only for clients whose "GBP tracking" switch is on. Made here so the
     // switch's own run-now route works even when the timer is off.
     const M0 = await import("./placementMonitor.mjs");
-    const G = await import("./gbpTracker.mjs");
-    const gbpTracker = G.createGbpTracker({ store: opened.store, spend: companion.spend, provider: G.dataforseoGbp() });
+    // Each paid tracker is built on its own: if one fails to load, the rank schedule and /api/market still run without it
+    // (the 2026-10-06 failure: one throw here took the whole market down). A missing tracker is passed on as null.
+    let gbpTracker = null;
+    let gridScanner = null;
+    let areaTracker = null;
+    await optionalStart("GBP tracking", async () => {
+      const G = await import("./gbpTracker.mjs");
+      gbpTracker = G.createGbpTracker({ store: opened.store, spend: companion.spend, provider: G.dataforseoGbp() });
+    });
     // The local map grid (phase L2, paid per scan): started by a person, or weekly for keywords on the weekly switch.
-    const RS = await import("./rankScheduler.mjs");
-    const gridScanner = (await import("./gridScanner.mjs")).createGridScanner({ store: opened.store, spend: companion.spend, maps: RS.dataforseoMaps() });
-    const AS = await import("./areaShops.mjs");
-    const areaTracker = AS.createAreaTracker({ store: opened.store, spend: companion.spend, provider: AS.dataforseoArea() });
-    gridScanner.sweepStale(0); // a scan left "running" by the last process can never finish
+    await optionalStart("map grid", async () => {
+      const RS = await import("./rankScheduler.mjs");
+      gridScanner = (await import("./gridScanner.mjs")).createGridScanner({ store: opened.store, spend: companion.spend, maps: RS.dataforseoMaps() });
+    });
+    await optionalStart("All shops nearby", async () => {
+      const AS = await import("./areaShops.mjs");
+      areaTracker = AS.createAreaTracker({ store: opened.store, spend: companion.spend, provider: AS.dataforseoArea() });
+    });
+    gridScanner?.sweepStale(0); // a scan left "running" by the last process can never finish
     if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_RANK_SCHEDULER ?? "").trim())) {
       console.log(`[ranklens] market     store on; rank schedule off (RANKLENS_RANK_SCHEDULER=${process.env.RANKLENS_RANK_SCHEDULER})`);
     } else {
