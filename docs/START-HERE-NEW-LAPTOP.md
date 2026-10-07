@@ -381,6 +381,13 @@ SQLite file `STATE_DIR/ai/ai.sqlite`, AI category in the spend guard (`MAX_AI_US
 switches tracking on), `ai_visibility`, `ai_answer`. Not yet run against the real provider: the first real check confirms the AI Mode and Gemini request formats. AI-2 (Claude and
 Perplexity, Sources and Competitors tabs, alerts, LinkMap endpoint) and AI-3 are next.
 
+### 2026-10-07: the AI part of the AI-1 / grid review fixed (docs/REVIEW-2026-10-07-ai1-grid.md)
+Queued AI runs are re-checked just before they are posted (client not trashed, switch still on, run of the current cycle; a price-check run is exempt), so nothing is bought after the switch goes off.
+Mentions: a domain matches on its boundaries (notsfsc.com, sfsc.com.au no longer count), a client name inside a longer competitor name is the competitor's (longest name first), name variants never shrink to a
+trade, a place or a national brand ("Ceramic Pro Naples" stays whole). ChatGPT's `search_results` are kept apart and never count as citations (links written in the answer do). `set_ai_prompts` keeps a prompt's
+platforms, keyword and id, shows the monthly cost before and after, and needs `confirm` to raise it while tracking is on. Daily and manual answers are trimmed like the cycles'; runs are asked from a confirmed,
+rounded pin only; "Run now" for a subset fills that cycle's slots instead of leaving the cycle to buy them again. `/healthz` also has `up: {linkmapRead, linkmapQueue, ai}` next to `market`. Tests: `test/ai_review_fixes_check.ts`.
+
 ### 2026-10-07 (later): Local phase L3 built, every shop in the area (OFF for every client)
 Competitors has a 5th tab, **All shops nearby**: a per-client switch (OFF; at most $0.066 a pull, about $0.07 a month, second click) for a monthly search of every shop in the client's categories
 within 25 km of the shop, with a map, a list (rating, reviews, claimed, distance, which rank in the map pack), a **new** badge for shops that appear after the first pull, and **Watch**. Needs the

@@ -36,6 +36,13 @@ function sourcesOf(lists: unknown[][]): Source[] {
   return out;
 }
 
+/** The links written in an answer's markdown: what the answer itself points readers to (these, and `sources`, are what "cited" means). */
+function linksIn(text: string): unknown[] {
+  const out: unknown[] = [];
+  for (const m of text.matchAll(/\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g)) out.push({ url: m[2], title: m[1] });
+  return out;
+}
+
 const queries = (v: unknown): string[] => arr(v).map((x) => (typeof x === "string" ? x : str(rec(x).query) || str(rec(x).text))).filter(Boolean);
 
 /** ChatGPT's scraper result (and Gemini's, which has the same markdown and sources). */
@@ -64,7 +71,9 @@ function scraper(result: R, platform: "chatgpt" | "gemini"): ParsedAnswer {
   return {
     text,
     entities,
-    sources: sourcesOf([arr(result.sources), ...items.map((it) => arr(it.sources)), arr(result.search_results)]),
+    // What the answer cites: its sources and the links in its text. The pages ChatGPT only LOOKED AT (`search_results`) are kept apart: reading a page is not citing it.
+    sources: sourcesOf([arr(result.sources), ...items.map((it) => arr(it.sources)), linksIn(text)]),
+    searchResults: sourcesOf([arr(result.search_results)]),
     fanOut: queries(result.fan_out_queries),
     ...(str(result.check_url) ? { checkUrl: str(result.check_url) } : {}),
     ...(platform === "chatgpt" && str(result.model) ? { model: str(result.model) } : {}),
@@ -81,7 +90,7 @@ function aiOverview(result: R): ParsedAnswer {
     text += `${str(it.markdown) || parts.map((p) => str(p.markdown) || str(p.text)).filter(Boolean).join("\n\n")}\n\n`;
     refs.push(arr(it.references), ...parts.map((p) => arr(p.references)));
   }
-  return { text: text.trim(), entities: [], sources: sourcesOf(refs), fanOut: [], ...(str(result.check_url) ? { checkUrl: str(result.check_url) } : {}) };
+  return { text: text.trim(), entities: [], sources: sourcesOf([...refs, linksIn(text)]), fanOut: [], ...(str(result.check_url) ? { checkUrl: str(result.check_url) } : {}) };
 }
 
 /** LLM Responses (Claude, Perplexity): message sections' text and their annotations. */
@@ -91,7 +100,7 @@ function llmResponse(result: R): ParsedAnswer {
   return {
     text,
     entities: [],
-    sources: sourcesOf(sections.map((s) => arr(s.annotations))),
+    sources: sourcesOf([...sections.map((s) => arr(s.annotations)), linksIn(text)]),
     fanOut: queries(result.fan_out_queries),
     ...(str(result.model_name) ? { model: str(result.model_name) } : {}),
   };

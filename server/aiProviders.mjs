@@ -16,6 +16,7 @@
 // client is switched on (docs/LOCAL-AND-AI-PLAN.md, principle 8).
 // ---------------------------------------------------------------------------
 
+import { mapsCoordinate, organicCoordinate } from "../src/lib/serp/point.ts";
 import { platformOf } from "../src/lib/ai/platforms.ts";
 
 const DEFAULT_BASE = "https://api.dataforseo.com";
@@ -53,15 +54,15 @@ export function taskFor(platform, run, ctx) {
       return { body: { keyword: text.slice(0, 2000), location_name: "United States", language_code: lang, force_web_search: true, tag: run.id }, locationMode: "country", askedLocation: "United States" };
     case "gemini":
       return pt
-        ? { body: { keyword: text.slice(0, 2000), location_coordinate: `${pt.lat},${pt.lng},200`, language_code: lang, tag: run.id }, locationMode: "coordinate", askedLocation: `${pt.lat},${pt.lng}` }
+        ? { body: { keyword: text.slice(0, 2000), location_coordinate: organicCoordinate(pt), language_code: lang, tag: run.id }, locationMode: "coordinate", askedLocation: `${pt.lat},${pt.lng}` }
         : { body: { keyword: text.slice(0, 2000), location_name: "United States", language_code: lang, tag: run.id }, locationMode: "country", askedLocation: "United States" };
     case "ai_mode":
       return pt
-        ? { body: { keyword: text.slice(0, 700), location_coordinate: `${pt.lat},${pt.lng},14z`, language_code: lang, device: "desktop", tag: run.id }, locationMode: "coordinate", askedLocation: `${pt.lat},${pt.lng}` }
+        ? { body: { keyword: text.slice(0, 700), location_coordinate: mapsCoordinate(pt), language_code: lang, device: "desktop", tag: run.id }, locationMode: "coordinate", askedLocation: `${pt.lat},${pt.lng}` }
         : { body: { keyword: text.slice(0, 700), location_name: ctx.locationName || "United States", language_code: lang, device: "desktop", tag: run.id }, locationMode: ctx.locationName ? "city" : "country", askedLocation: ctx.locationName || "United States" };
     case "ai_overview":
       return pt
-        ? { body: { keyword: text.slice(0, 700), location_coordinate: `${pt.lat},${pt.lng},200`, language_code: lang, device: "desktop", depth: 10, load_async_ai_overview: true, tag: run.id }, locationMode: "coordinate", askedLocation: `${pt.lat},${pt.lng}` }
+        ? { body: { keyword: text.slice(0, 700), location_coordinate: organicCoordinate(pt), language_code: lang, device: "desktop", depth: 10, load_async_ai_overview: true, tag: run.id }, locationMode: "coordinate", askedLocation: `${pt.lat},${pt.lng}` }
         : { body: { keyword: text.slice(0, 700), location_name: ctx.locationName || "United States", language_code: lang, device: "desktop", depth: 10, load_async_ai_overview: true, tag: run.id }, locationMode: ctx.locationName ? "city" : "country", askedLocation: ctx.locationName || "United States" };
     case "copilot":
       return { body: { keyword: text.slice(0, 700), location_name: "United States", language_code: lang, device: "desktop", depth: 10, tag: run.id }, locationMode: "country", askedLocation: "United States" };
