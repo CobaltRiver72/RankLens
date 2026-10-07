@@ -252,7 +252,11 @@ The sections above left these open. Both sides build to them. Change them here.
   written address (www, trailing slash, case) folds to the same page.
 - `links?page=` takes a canonical key (`host/path`) or a URL. Items: `{sourceUrl (null when only the domain is known),
   sourceDomain, targetPage (canonical key), anchor, rel: dofollow|nofollow|ugc|sponsored, dr, firstSeen, lastSeen, linkLive,
-  tools: [gsc|ahrefs|semrush|mangools|dataforseo], spam: {quarantined, reason?}}`; `includeSpam=1` shows quarantined ones, marked.
+  tools: [gsc|ahrefs|semrush|mangools|dataforseo], spam: {quarantined, reason?}, sourceKind: "web2" | null}`; `includeSpam=1` shows quarantined ones, marked.
+  `sourceKind` (v1.7, 2026-10-08) is `"web2"` when the linking page's host is a **user subdomain of a blog-hosting platform** (`acme.blogspot.com`, `x.wordpress.com`, `x.weebly.com`,
+  `x.wixsite.com`, `x.tumblr.com`, `x.thezenweb.com`, `x.blogzet.com`, `x.ezblogz.com`, `x.blogminds.com`, and the other hosts RankLens lists in `src/lib/backlinks/web2Hosts.ts`), else `null`.
+  The host is the linking page's own address when RankLens knows it (a domain-only row from Search Console is judged on its domain alone). **It is not a spam flag**: nothing is quarantined
+  because of it, `spam` is unchanged and link counts do not change; LinkMap decides what a Web 2.0 link is worth. The platform's own site (`blogspot.com`, `www.wordpress.com`) is `null`.
 - `clients` items: `{id, name, domain, gscProperty?, schedules: {rank, maps, competitorPulls, sendToLinkmap}}`.
 - `serp?keyword=` lists every check of that keyword with set-aside (suspect) ones flagged (`suspect: true, suspectReason`);
   without a keyword, good checks only.
