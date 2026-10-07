@@ -527,3 +527,63 @@ page, anchor, new target). The work item is about changing links, not only addin
 **MCP:**
 - `linkmap_site_plan(project)` reads the plan and its states.
 - Approve and reject go through `apply_linkmap_decision` (dryRun first; the owner's yes).
+
+## 11. Observations: what LinkMap's crawl saw for approved work (v1.6, 2026-10-07; agreed by both PMs)
+
+**Purpose:** approved work (Decisions, site plan) is marked done in RankLens by evidence from LinkMap's crawl, so
+client reports fill themselves (`docs/REPORTS-PLAN.md`). **Redirects are not part of this.** They stay with
+RankLens's own "Verify redirects" check (§10.4): one source of truth.
+
+### 11.1 Watch list (RankLens → LinkMap)
+
+`GET /api/v1/clients/:id/watch` (scope `read`)
+- **Returns** the approved, not-yet-verified work items, each with the exact checks LinkMap can test against a crawl:
+  - `{"check": "link_present", "from": url, "to": url, "anchor"?: text}`
+  - `{"check": "link_absent", "from": url, "to": url}`. For `inlinksToFix`, an item carries both: the old link
+    absent and the new link present.
+  - `{"check": "field", "url": url, "field": "title" | "h1" | "meta_description" | "heading", "expect": "equals" |
+    "contains", "value": text}`
+- Each item is `{workItemId, kind, checks: [...], approvedAt, lastState?}`.
+- **Items with no checks are not listed.** LinkMap can't call them done.
+- On-page sections and entities come later, once LinkMap step 2 defines the change format; they'll be added here
+  then.
+
+### 11.2 Observations (LinkMap → RankLens): one batch per crawl
+
+`POST /api/v1/clients/:id/observations` (scope `results`)
+```json
+{
+  "crawl": {"snapshotId": "…", "crawledAt": "2026-10-08T14:02:00Z", "engine": "quick | full"},
+  "items": [
+    {"workItemId": "…", "state": "live | partial | not_yet | reverted | cannot_check",
+     "checks": [{"check": "link_present", "result": "pass | fail | cannot_check", "observed": "ceramic coating in Estero"}]}
+  ]
+}
+```
+- **Idempotent per (`workItemId`, `crawl.snapshotId`):** a re-post replays and never duplicates.
+- `observed` holds only the checked field or anchor, capped at 300 characters, **never the page body**.
+- Unknown `workItemId`s, or items not on the watch list, are ignored and listed in the reply.
+
+### 11.3 A bad scan never undoes work
+
+**LinkMap's side**
+- It posts only from a **usable crawl**: never a held or blocked scan (`pendingScan`), and never a 1-page crawl.
+- A page missing from the crawl, or one that didn't answer 200, gives `cannot_check`, never `reverted`.
+- `reverted` means the item was `live` in an earlier observation and now fails on a usable crawl where the page
+  answered 200.
+
+**RankLens's side**
+- `live` marks the work item **done** (with `crawledAt` as the done date).
+- `reverted` shows a **warning** for the owner. **RankLens never reopens an item on its own.**
+- `partial`, `not_yet` and `cannot_check` are kept and shown, with no state change.
+
+### 11.4 Evidence and data boundary
+- **Evidence stored in RankLens:** `{pageUrl, crawl.snapshotId, crawledAt}` plus the capped `observed` values.
+- **Screenshots and page text stay on LinkMap's machine.** This is a small, deliberate change to LinkMap's data
+  boundary; both projects' docs say so.
+
+### 11.5 Who posts, and when
+- LinkMap posts through its worker (the same token and scopes), only while the client's **"Send to LinkMap" is on**,
+  and never during or blocking a crawl.
+- A failed post is retried by the worker.
+- RankLens answers 409 for a client that is off.
