@@ -39,7 +39,7 @@ export function registerVolumeTools(server) {
         ...(posted ? { posted: { tasks: posted.posted ?? 0, costUsd: posted.costUsd ?? 0, note: "The answers come in 1-3 hours; read them with keyword_volumes then." } } : {}),
         ...(r.volumes.length ? {} : { note: r.on ? "The switch is on but nothing has been answered yet (a task takes 1-3 hours)." : "Keyword volumes is off for this client (set_keyword_volumes shows its cost). Nothing is stored." }),
         estimateNote: "worthPerMonthAtRank1 = searches × 28% × CPC: an estimate for ordering keywords, not a forecast.",
-        keywords: rows.map((v) => ({ keyword: v.keyword, searchesPerMonth: v.volume, cpc: v.cpc, area: v.area, areaLevel: v.level, worthPerMonthAtRank1: v.worth, fetchedAt: iso(v.fetchedAt) })),
+        keywords: rows.map((v) => ({ keyword: v.keyword, place: v.place || null, searchesPerMonth: v.volume, cpc: v.cpc, area: v.area, areaLevel: v.level, worthPerMonthAtRank1: v.worth, fetchedAt: iso(v.fetchedAt) })),
         keywordsWithNoPlace: r.noPlace,
       });
     }),

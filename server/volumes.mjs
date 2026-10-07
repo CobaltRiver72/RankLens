@@ -23,6 +23,29 @@ const FIRST_LOOK_MS = 5 * 60_000;
 const GIVE_UP_MS = 24 * HOUR;
 const LIST_TTL = 7 * DAY;
 const MAX_FAILS_IN_A_ROW = 2;
+/** Tasks posted within this long of each other are one pass (a pass posts one task per place, one after the other, in seconds). */
+const PASS_GAP_MS = 30 * 60_000;
+
+/**
+ * Group a client's tasks (newest first) into passes and say how many of the newest passes in a row failed. A pass failed when it posted tasks and none of
+ * them was accepted: a client with several places has several failed rows from ONE outage, which is one failure, not several.
+ */
+export function failedPasses(tasks) {
+  const passes = [];
+  for (const t of tasks) {
+    const last = passes[passes.length - 1];
+    if (last && last.oldest - t.postedAt <= PASS_GAP_MS) {
+      last.tasks.push(t);
+      last.oldest = t.postedAt;
+    } else passes.push({ newest: t.postedAt, oldest: t.postedAt, tasks: [t] });
+  }
+  let streak = 0;
+  for (const p of passes) {
+    if (!p.tasks.every((t) => t.status === "failed")) break;
+    streak++;
+  }
+  return { streak, lastAt: passes[0]?.newest ?? null };
+}
 
 /**
  * @param {{
@@ -45,7 +68,8 @@ export function createVolumeTracker({ store, spend, provider, now = Date.now }) 
     const mine = tracked.filter((k) => k.projectId === project.id && k.status === "active");
     const g = groupByPlace(mine);
     const cost = monthlyVolumesCost(mine);
-    const last = store.volumesOf(project.id).reduce((m, v) => Math.max(m, v.fetchedAt), 0) || null;
+    // The last real pull: an answered task, or a number that came from one. Rows written for keywords too long to ask (volume null, fetchedAt now) are not a pull.
+    const last = Math.max(0, ...store.volumeTasks(project.id, 60).filter((t) => t.status === "done").map((t) => t.collectedAt ?? 0), ...store.volumesOf(project.id).filter((v) => v.volume != null).map((v) => v.fetchedAt)) || null;
     return { cfg, places: g.groups, noPlace: g.noPlace, cost, lastAt: last, pending: store.pendingVolumeTasks(project.id).length, due: last == null || now() - last >= EVERY_DAYS * DAY - HOUR };
   }
 
@@ -171,14 +195,12 @@ export function createVolumeTracker({ store, spend, provider, now = Date.now }) 
       out.fallbacks = c.fallbacks;
       out.costUsd = c.costUsd;
       for (const p of (tables.project || []).filter((x) => x && !x.trashedAt && !x.deletedAt && x.keywordVolumes?.on && (!projectId || x.id === projectId))) {
-        const recent = store.volumeTasks(p.id, MAX_FAILS_IN_A_ROW + 1);
-        const fails = recent.findIndex((t) => t.status !== "failed");
-        const streak = fails === -1 ? recent.length : fails;
+        const { streak, lastAt } = failedPasses(store.volumeTasks(p.id, 60));
         if (streak >= MAX_FAILS_IN_A_ROW) {
           (out.gaveUp ??= []).push(p.id);
           continue;
         }
-        if (streak === 1 && recent[0] && now() - recent[0].postedAt < DAY) continue;
+        if (streak === 1 && lastAt != null && now() - lastAt < DAY) continue;
         const pl = await plan(p, tables.trackedKeyword || []);
         if (!pl.due || pl.pending) continue;
         const r = await post(p, tables.trackedKeyword || []);

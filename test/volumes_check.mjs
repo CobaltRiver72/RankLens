@@ -248,6 +248,47 @@ const kw = (query, location = "Naples, FL") => ({ id: `p|${query}`, projectId: "
     assert.equal(reserved.length, 2, "only the two attempts were reserved");
   }
 
+  // final review #4: a client with several places has several failed rows from ONE outage: that is one failure, not two. Stop after two PASSES.
+  {
+    const store = (await openMarketStore(path.join(dir, "f4a.sqlite"))).store;
+    let attempts = 0;
+    let down = true;
+    const tr = createVolumeTracker({ store, spend, provider: mk({ post: async () => { attempts++; if (down) throw new Error("503"); return `T${attempts}`; } }), now: () => clock });
+    const on = { id: "p", name: "SFSC", keywordVolumes: { on: true } };
+    const tables = { project: [on], trackedKeyword: [kw("auto detailing naples"), kw("tint estero", "Estero, FL"), kw("ppf everglades", "Everglades City, FL")] };
+    await tr.run(tables, {}, {});
+    assert.equal(attempts, 3, "one task per place, all failed in the one pass");
+    assert.equal(store.volumeTasks("p").filter((t) => t.status === "failed").length, 3);
+    clock += 25 * HOUR;
+    const r = {};
+    await tr.run(tables, r, {});
+    assert.equal(attempts, 6, "after the day's wait it tries again: the three failed rows were ONE failure, not a streak of 3 that stops for good");
+    assert.equal(r.volumes?.gaveUp, undefined);
+    clock += 25 * HOUR;
+    const r3 = {};
+    await tr.run(tables, r3, {});
+    assert.deepEqual(r3.volumes?.gaveUp, ["p"], "two PASSES failed in a row: now it stops");
+    assert.equal(attempts, 6, "and buys nothing more");
+  }
+
+  // final review #4 (also): keywords too long to ask, written as "no data" with today's date, must not make the next pull look done for 30 days
+  {
+    const store = (await openMarketStore(path.join(dir, "f4b.sqlite"))).store;
+    let attempts = 0;
+    let down = true;
+    const tr = createVolumeTracker({ store, spend, provider: mk({ post: async () => { attempts++; if (down) throw new Error("503"); return `T${attempts}`; } }), now: () => clock });
+    const on = { id: "p", name: "SFSC", keywordVolumes: { on: true } };
+    const tables = { project: [on], trackedKeyword: [kw("fine keyword"), kw("a".repeat(81))] };
+    await tr.run(tables, {}, {});
+    assert.equal(attempts, 1);
+    assert.equal(store.volumesOf("p").length, 1, "the too-long keyword has its 'no data' row");
+    clock += 25 * HOUR;
+    down = false;
+    await tr.run(tables, {}, {});
+    assert.equal(attempts, 2, "the failed rest of the post is retried the next day, not 30 days later");
+    assert.equal(store.pendingVolumeTasks("p").length, 1);
+  }
+
   // #3: the county / state fall-back is a paid ask: not for a client whose switch went off, or who was trashed.
   for (const [label, change, expectFallback] of [["switch off", (p) => ({ ...p, keywordVolumes: { on: false } }), false], ["trashed", (p) => ({ ...p, trashedAt: 1 }), false], ["still on", (p) => p, true]]) {
     const store = (await openMarketStore(path.join(dir, `f3-${label.replace(/\W/g, "")}.sqlite`))).store;

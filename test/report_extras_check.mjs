@@ -230,7 +230,9 @@ function fakeVault(tables) {
   // #9: a Local Services box nobody could read is a placeholder, not "1 competitor runs ads"
   const blank = lsaAdvertisers({ type: "local_services", rank_absolute: 3 });
   assert.deepEqual(blank, [{ type: "local_services", rankGroup: 1, rankAbsolute: 3, placeholder: true }]);
-  assert.equal(lsaAdvertisers({ type: "local_services", title: "One Shop" })[0].placeholder, undefined, "a box that names an advertiser is one");
+  assert.equal(lsaAdvertisers({ type: "local_services", title: "Local Services" })[0].placeholder, true, "a box with only a heading names nobody: not listed (never one advertiser called by its heading)");
+  assert.deepEqual(lsaAdvertisers({ type: "local_services", title: "Local Services", items: [] }).map((r) => r.placeholder), [true]);
+  assert.equal(lsaAdvertisers({ type: "local_services", domain: "oneshop.example" })[0].placeholder, undefined, "a box that names an advertiser is one");
   assert.equal(lsaAdvertisers({ type: "local_services", items: [{ title: "A" }] })[0].title, "A");
   const f = lsaOf(blank);
   assert.equal(f.shown, true);
@@ -440,6 +442,19 @@ const fakeFiles = (configured = true) => ({
   await tracker.run(tables, { costUsd: 0 }, {});
   assert.equal(bought.length, 0, "a set is taken every 28 days");
   ok("screenshots: refused before any spend (no store row, no task id, too old, another client, no file store); one picture reserved first, copied to the file store, never bought twice; the ceiling and a failure stop it; the monthly set takes the next keywords only for clients whose switch is on");
+
+  // final review #5: the picture's worth is the number for the place the keyword is checked in, not the first city's for every city
+  {
+    const st3 = (await openMarketStore(path.join(dir, "m5.sqlite"))).store;
+    st3.addCheck({ id: "w1", projectId: "on", keyword: "auto detailing", locationName: NAPLES, device: "desktop", depth: 10, checkedAt: clock - 3600_000, items: [], itemTypes: [], taskId: "TW" }, "schedule");
+    st3.putVolumes("on", [{ keyword: "auto detailing", volume: 100, cpc: 1 }], { locationName: "Naples,Florida,United States", level: "city", at: clock, place: "Naples,Florida,United States" });
+    st3.putVolumes("on", [{ keyword: "auto detailing", volume: 900, cpc: 2 }], { locationName: "Estero,Florida,United States", level: "city", at: clock, place: "Estero,Florida,United States" });
+    const t3 = createShotTracker({ store: st3, spend: { async reserve() { return { ok: true }; } }, files: fakeFiles(), provider: { available: () => true, async shoot() { throw new Error("not called"); } }, now: () => clock });
+    const k = (location) => ({ id: `on|${location}`, projectId: "on", query: "auto detailing", status: "active", location });
+    const worths = (loc) => t3.candidates({ id: "on" }, { trackedKeyword: [k(loc)] })[0].worth;
+    assert.equal(worths("Naples, FL"), 28, "100 × 28% × $1");
+    assert.equal(worths("Estero, FL"), 504, "900 × 28% × $2: the number for Estero");
+  }
 
   // a failing set waits a day
   const st2 = (await openMarketStore(path.join(dir, "m4.sqlite"))).store;

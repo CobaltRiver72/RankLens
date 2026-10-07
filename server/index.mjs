@@ -901,7 +901,12 @@ async function startMarket() {
     // A scan left "running" by the last process is RESUMED, not failed: its open DataForSEO tasks (paid, retrievable for 30 days) are polled again.
     // The vault may not be readable yet at start-up, so it tries again a few times.
     if (gridScanner) {
-      const readProjects = async () => (await M0.createInProcessVault(vault.handle, "grid-resume").read(["project"]))?.tables.project ?? [];
+      const readProjects = async () => {
+        const snap = await M0.createInProcessVault(vault.handle, "grid-resume").read(["project"]);
+        // An unreadable vault (nothing there yet) is not "no clients": it throws, so the retry tries again instead of failing every resumed scan.
+        if (!snap) throw new Error("the vault could not be read yet");
+        return snap.tables.project ?? [];
+      };
       void (async () => {
         for (let attempt = 0; attempt < 8; attempt++) {
           try {

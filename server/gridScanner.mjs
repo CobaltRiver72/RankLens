@@ -31,6 +31,8 @@ const FAIL_WAIT_MS = DAY;
 const MAX_FAILS_IN_A_ROW = 2;
 /** DataForSEO answers a standard-queue task within 45 minutes (usually 1-5); after that a point is given up on (its answer stays retrievable there for 30 days). */
 const DEADLINE_MS = 45 * 60_000;
+/** DataForSEO keeps a paid answer for 30 days: a scan whose open tasks are older than that can never be read. */
+const RETRIEVABLE_MS = 30 * DAY;
 /** After an unexpected error while polling: how long before polling again. */
 const POLL_RETRY_MS = 15_000;
 
@@ -208,47 +210,75 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
    * After a restart: every scan still "running" polls its open tasks again (nothing is bought twice). Only tasks that fail, or are still open at their
    * 45-minute deadline, are marked failed. `readProjects()` gives the clients (the vault may not be ready at once: the caller retries).
    */
-  async function resume(readProjects) {
+  let resuming = null;
+  /** One resume at a time: the start-up try and the scheduler's pass may meet, and a scan must be polled by one of them. */
+  function resume(readProjects) {
+    if (!resuming) resuming = resumeNow(readProjects).finally(() => (resuming = null));
+    return resuming;
+  }
+  async function resumeNow(readProjects) {
     const out = { resumed: 0, finished: 0, failed: 0 };
-    for (const scan of store.runningScans()) {
-      if (inflight.has(scan.id)) continue;
-      const tasks = store.gridTasksOf(scan.id, "pending");
-      // Without a DataForSEO key the open tasks can't be read: the scan stays as it is until a key is there (nothing is failed for that).
-      if (tasks.length && maps.available?.() === false) continue;
-      if (!tasks.length) {
-        // Nothing waiting. Points saved: close it from them. Nothing at all: it stopped before its checks were posted.
-        if (store.scanProgress(scan).answered > 0) (closeScan(scan), out.finished++);
-        else (store.finishScan(scan.id, { status: "failed", finishedAt: now(), error: "The server restarted before this scan's checks were posted." }), out.failed++);
-        continue;
+    const scans = store.runningScans().filter((s) => !inflight.has(s.id));
+    // Every running scan's keyword is held at once, before anything waits: a person pressing "Scan now" while the vault is still being read must not
+    // buy the same keyword again. A scan that is handed to the poller keeps its hold until it ends; the others are released below.
+    const held = new Map(scans.map((s) => [s.id, `${s.client}|${rosterKey(s.keyword)}`]));
+    for (const k of held.values()) busy.add(k);
+    const release = (scan) => busy.delete(held.get(scan.id));
+    let projects = null;
+    for (const scan of scans) {
+      let handedOff = false;
+      try {
+        const tasks = store.gridTasksOf(scan.id, "pending");
+        // Open tasks older than DataForSEO keeps them: nothing can be read any more. What was saved stays; the rest are marked failed, so the scan ends
+        // (a scan that waits for a key or a vault for ever would also block its keyword's weekly scan for ever).
+        if (tasks.length && now() - Math.min(...tasks.map((t) => t.postedAt)) > RETRIEVABLE_MS) {
+          const project = (projects ??= await readProjects()).find((x) => x && x.id === scan.client) ?? {};
+          const cfg = normalizeGrid({ size: scan.size, spacingMiles: scan.spacingMiles, zoom: scan.zoom });
+          const { ptOf } = requestsOf(project, scan, cfg, scan.keyword, scan.device);
+          for (const t of tasks) savePoint({ project, scan, ptOf }, { id: `${t.row}:${t.col}`, error: "Not read within 30 days: DataForSEO no longer holds this answer." });
+          closeScan(scan);
+          out.failed++;
+          continue;
+        }
+        // Without a DataForSEO key the open tasks can't be read: the scan stays as it is until a key is there (nothing is failed for that; the scheduler tries again).
+        if (tasks.length && maps.available?.() === false) continue;
+        if (!tasks.length) {
+          // Nothing waiting. Points saved: close it from them. Nothing at all: it stopped before its checks were posted.
+          if (store.scanProgress(scan).answered > 0) (closeScan(scan), out.finished++);
+          else (store.finishScan(scan.id, { status: "failed", finishedAt: now(), error: "The server restarted before this scan's checks were posted." }), out.failed++);
+          continue;
+        }
+        // An unreadable vault throws (the caller tries again): it is never taken for "no clients", which would fail the scan and throw its paid answers away.
+        const project = (projects ??= await readProjects()).find((x) => x && x.id === scan.client && !x.trashedAt && !x.deletedAt);
+        if (!project) {
+          store.finishScan(scan.id, { status: "failed", finishedAt: now(), error: "The client is gone, so the answers can't be read into a scan." });
+          out.failed++;
+          continue;
+        }
+        const cfg = normalizeGrid({ size: scan.size, spacingMiles: scan.spacingMiles, zoom: scan.zoom });
+        const { byId, ptOf } = requestsOf(project, scan, cfg, scan.keyword, scan.device);
+        const ctx = { project, scan, ptOf };
+        const deadline = Math.min(...tasks.map((t) => t.postedAt)) + DEADLINE_MS;
+        const p = pollOpen(ctx, byId, tasks, deadline, { first: false })
+          .then(() => closeScan(scan))
+          .catch((e) => {
+            log.warn?.(`[grid] resumed scan ${scan.id}: ${e?.message || e}`);
+            try {
+              closeScan(scan);
+            } catch {
+              /* the store is closed */
+            }
+          })
+          .finally(() => {
+            release(scan);
+            inflight.delete(scan.id);
+          });
+        inflight.set(scan.id, p);
+        handedOff = true;
+        out.resumed++;
+      } finally {
+        if (!handedOff) release(scan);
       }
-      const project = (await readProjects()).find((x) => x && x.id === scan.client && !x.trashedAt && !x.deletedAt);
-      if (!project) {
-        store.finishScan(scan.id, { status: "failed", finishedAt: now(), error: "The client is gone, so the answers can't be read into a scan." });
-        out.failed++;
-        continue;
-      }
-      const cfg = normalizeGrid({ size: scan.size, spacingMiles: scan.spacingMiles, zoom: scan.zoom });
-      const { byId, ptOf } = requestsOf(project, scan, cfg, scan.keyword, scan.device);
-      const key = `${scan.client}|${rosterKey(scan.keyword)}`;
-      busy.add(key);
-      const ctx = { project, scan, ptOf };
-      const deadline = Math.min(...tasks.map((t) => t.postedAt)) + DEADLINE_MS;
-      const p = pollOpen(ctx, byId, tasks, deadline, { first: false })
-        .then(() => closeScan(scan))
-        .catch((e) => {
-          log.warn?.(`[grid] resumed scan ${scan.id}: ${e?.message || e}`);
-          try {
-            closeScan(scan);
-          } catch {
-            /* the store is closed */
-          }
-        })
-        .finally(() => {
-          busy.delete(key);
-          inflight.delete(scan.id);
-        });
-      inflight.set(scan.id, p);
-      out.resumed++;
     }
     return out;
   }
@@ -265,7 +295,8 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
     let spent = 0;
     for (const keyword of pl.keywords) {
       const key = `${project.id}|${rosterKey(keyword)}`;
-      if (busy.has(key)) continue; // already scanning it
+      // Already scanning it: here, or a scan a restart left running that has not been picked up yet.
+      if (busy.has(key) || store.recentScans(project.id, keyword).some((x) => x.status === "running")) continue;
       busy.add(key); // before the reserve: two starts at once must not both pass
       const verdict = await spend.reserve({ dataforseoUsd: pl.cost.perKeywordUsd });
       if (!verdict.ok) {
@@ -314,6 +345,14 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
      * scan for each keyword last scanned a week or more ago. At most a few a pass. Adds `run.grid`.
      */
     async run(tables, run, { projectId = null } = {}) {
+      // A scan left running (no key then, a vault that could not be read, every start-up try failed) is picked up again on every pass; one whose tasks are
+      // beyond DataForSEO's 30 days is closed. Never throws into the pass.
+      try {
+        const r = await resume(async () => tables.project || []);
+        if (r.resumed || r.finished || r.failed) run.gridResumed = r;
+      } catch (e) {
+        log.warn?.(`[grid] resume: ${e?.message || e}`);
+      }
       const projects = (tables.project || []).filter((p) => p && !p.trashedAt && !p.deletedAt && p.mapGrid?.weekly?.length && (!projectId || p.id === projectId));
       if (!projects.length) return;
       const out = { scans: 0, costUsd: 0 };

@@ -73,7 +73,7 @@ export function SitePlan({ projectId, on }: { projectId: string; on: boolean }) 
       return { ...c, ...cardState({ action: c.action, target: c.target }, row, w, c.verification), workItemId: w?.id };
     });
     // The chain checks again with the answers held here, so an approval just made counts at once (the server's view can lag a few seconds).
-    const warned = chainWarnings(local);
+    const warned = chainWarnings(local, work);
     return local.map((c) => ({ ...c, warnings: warned.get(c.urlKey) ?? [] }));
   }, [view, rows, work]);
   const approved = cards.filter((c) => NEEDS_TARGET.has(c.action) && c.target && !c.warnings.length && ["approved", "done", "verified"].includes(c.state));

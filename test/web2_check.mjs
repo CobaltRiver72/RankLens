@@ -8,6 +8,25 @@ import { startThrowawayServer } from "./lib/throwawayServer.mjs";
 
 const ok = (m) => console.log(`  ✓ ${m}`);
 
+// --- the host list: the 118 hosts of the 2026-10-08 scan, exactly as listed, and none of the ones it said not to add --------------------------------
+{
+  const added = (await import("node:fs")).readFileSync(new URL("./web2_hosts_2026-10-08.txt", import.meta.url), "utf8").split(/\s+/).filter(Boolean);
+  assert.equal(added.length, 118);
+  assert.equal(new Set(added).size, 118);
+  for (const h of added) {
+    assert.ok(WEB2_HOSTS.includes(h), `${h} is on the list`);
+    assert.equal(web2Kind(`some-user.${h}`), "web2", h);
+    assert.equal(web2Kind(h), null, `${h} itself is the platform, not a user's blog`);
+  }
+  assert.equal(WEB2_HOSTS.length, 9 + 118, "the nine named hosts and the 118 (no sibling host was added beyond the review's list)");
+  assert.equal(new Set(WEB2_HOSTS).size, WEB2_HOSTS.length, "no host twice");
+  for (const h of ["marketminute.com", "newsnetmedia.com", "mybluehost.me", "gravatar.com", "dreamstime.com", "selfgrowth.com", "bizlistusa.com", "businesslistus.com", "us.com", "itxoft.com", "simplywebshop.shop", "review-link-system-link-baron.store", "seoexpress-keyword-network.store"]) {
+    assert.equal(WEB2_HOSTS.includes(h), false, `${h} is NOT a Web 2.0 host`);
+    assert.equal(web2Kind(`some-user.${h}`), null, h);
+  }
+  ok("the 118 hosts from the 2026-10-08 scan are listed exactly (and a user's subdomain of each is 'web2', the bare host is not); the press-release, profile, directory and spam hosts it said not to add are not");
+}
+
 // --- the rule ---------------------------------------------------------------------------------------------------------------------
 {
   for (const h of WEB2_HOSTS) assert.equal(web2Kind(`acme.${h}`), "web2", h);
@@ -29,7 +48,7 @@ const ok = (m) => console.log(`  ✓ ${m}`);
   assert.equal(web2Kind(null), null);
   assert.equal(web2Kind("mailto:a@b.blogspot.com"), null, "not a web address");
   assert.equal(hostOfLink("https://User:pw@Acme.Blogspot.com:8080/x"), "acme.blogspot.com");
-  ok("the rule: the nine hosts and Blogger's country addresses, a user subdomain only (never the platform itself, a look-alike, or a longer host)");
+  ok("the rule: every listed host and Blogger's country addresses, a user subdomain only (never the platform itself, a look-alike, or a longer host)");
 }
 
 // --- the read API: a label, nothing else changes -----------------------------------------------------------------------------------

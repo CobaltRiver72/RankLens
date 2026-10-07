@@ -10,7 +10,7 @@
 // days; a set that produced nothing waits a day. Nothing here runs for a client whose switch is off; nothing here deletes.
 // ---------------------------------------------------------------------------
 
-import { worthPerMonth } from "../src/lib/volumes/volumes.ts";
+import { volumeFor, worthPerMonth } from "../src/lib/volumes/volumes.ts";
 import { SET_EVERY_DAYS, cannotShoot, normalizeReportShots, pickForSet, shotsCost } from "../src/lib/shots/shots.ts";
 import { SCREENSHOT } from "../src/lib/dataforseo/prices.ts";
 import { rosterKey } from "../src/lib/rank/types.ts";
@@ -71,7 +71,8 @@ export function createShotTracker({ store, spend, files, provider, now = Date.no
 
   /** The checks the next monthly set would photograph for one client (no spending). */
   function candidates(project, tables) {
-    const worth = new Map(store.volumesOf(project.id).map((v) => [v.keyword, worthPerMonth(v.volume, v.cpc)]));
+    // A keyword's number is the one for the place it is checked in (the same keyword in two cities has two numbers).
+    const volumes = store.volumesOf(project.id);
     const rows = store.latest(project.id, { items: 0, kind: "organic" });
     const kws = (tables.trackedKeyword || []).filter((k) => k.projectId === project.id && k.status === "active");
     const out = [];
@@ -80,7 +81,8 @@ export function createShotTracker({ store, spend, files, provider, now = Date.no
       const c = rows.filter((r) => r.keyword === key).sort((a, b) => b.checkedAt - a.checkedAt)[0];
       if (!c) continue;
       if (cannotShoot({ ...c }, now())) continue;
-      out.push({ keyword: k.query, checkId: c.id, checkedAt: c.checkedAt, tier: k.tier, worth: worth.get(key) ?? null, hasShot: !!store.shotOf(c.id) });
+      const v = volumeFor(volumes, k, rosterKey);
+      out.push({ keyword: k.query, checkId: c.id, checkedAt: c.checkedAt, tier: k.tier, worth: v ? worthPerMonth(v.volume, v.cpc) : null, hasShot: !!store.shotOf(c.id) });
     }
     return out;
   }

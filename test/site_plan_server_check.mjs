@@ -402,5 +402,6 @@ main()
     console.error("--- server log ---\n" + srv.log().slice(-3000));
     await srv.stop();
     site.close();
+    process.exitCode = 1; // a failed check must fail the run even when the timer below is cut short
     setTimeout(() => process.exit(1), 200).unref();
   });

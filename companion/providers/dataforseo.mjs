@@ -423,7 +423,8 @@ function serpTaskPayload(item, language) {
 export function lsaAdvertisers(box) {
   const inner = Array.isArray(box?.items) ? box.items.filter((x) => x && typeof x === "object") : [];
   // A box with no readable list and nothing that names an advertiser is a PLACEHOLDER: ads were shown, who runs them is unknown (never "one competitor").
-  const named = (x) => !!(x?.title ?? x?.name ?? x?.business_name ?? x?.domain ?? x?.url ?? x?.cid);
+  // (A box's own `title` is its heading, e.g. "Local Services": it names nobody.)
+  const named = (x) => !!(x?.business_name ?? x?.domain ?? x?.url ?? x?.cid);
   if (!inner.length && !named(box)) return [{ type: "local_services", rankGroup: 1, rankAbsolute: box?.rank_absolute, placeholder: true }];
   const list = inner.length ? inner : [box];
   const out = [];
@@ -685,8 +686,8 @@ async function postDurable(family, items, payloadFn, auth, signal) {
     batch.forEach((it, n) => {
       const t = tasks[n];
       if (failed) out.push({ id: it.id, error: failed });
-      else if (t?.id && (t.status_code === undefined || t.status_code === 20100)) out.push({ id: it.id, taskId: String(t.id) });
-      else out.push({ id: it.id, error: t?.status_message || "DataForSEO returned no task id" });
+      else if (t?.id && t.status_code === 20100) out.push({ id: it.id, taskId: String(t.id) });
+      else out.push({ id: it.id, error: t?.id ? `DataForSEO did not accept the task (${t.status_code ?? "no status"}${t.status_message ? `: ${t.status_message}` : ""})` : t?.status_message || "DataForSEO returned no task id" });
     });
   }
   return out;

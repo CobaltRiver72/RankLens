@@ -205,6 +205,49 @@ const facts = (over = {}) => new Map(Object.entries({ "www.example.com/area-we-s
   assert.equal(approveBlock(by(linkCards, "/old/"), true).code, "chain", "blocked from approval");
   assert.equal(by(cardsOf([result(plan([link]), "site_plan|c1|one", T0)]), "/old/").warnings.length, 0, "no other plan: fine");
 
+  // final review #1: A → B was approved and done; a newer plan re-sends A with another target, or as keep / improve. B → D still must not go through.
+  {
+    const wi = (from, to, status = "done") => ({ id: `wi|lmd|c1|${cardKey(foldKey(u(from)))}`, projectId: "c1", kind: "redirect", status, subjectValue: u(from), evidenceUrls: [u(to)], dedupeKey: cardKey(foldKey(u(from))) });
+    const bd = result(plan([mk("/b/", "/d/")]), "site_plan|c1|two", T0 + 2000);
+    for (const [what, aCard] of [["a changed target", mk("/a/", "/e/")], ["keep", { url: u("/a/"), action: "keep", reason: "stays" }], ["improve", { url: u("/a/"), action: "improve", reason: "better" }]]) {
+      const newer = result(plan([aCard]), "site_plan|c1|one", T0 + 1000);
+      const cards = cardsOf([bd, newer], { rows: [], work: [wi("/a/", "/b/")] });
+      assert.match(by(cards, "/b/").warnings.join(" "), /approved 301 from http.*\/a\/ points at this page/, `B → D is blocked while A → B stands (${what})`);
+      assert.equal(approveBlock(by(cards, "/b/"), true).code, "chain");
+      assert.deepEqual(redirectLines(cards).filter((l) => l.includes("/b/ →")), [], "and is not on the copy list");
+      // without the work item's memory (the old behaviour) it slipped through
+      assert.equal(by(cardsOf([bd, newer], { rows: [] }), "/b/").warnings.length, 0);
+    }
+    // a work item that was dropped is no longer a redirect that will exist; neither is another client's, nor a copy item
+    const newer = result(plan([mk("/a/", "/e/")]), "site_plan|c1|one", T0 + 1000);
+    assert.equal(by(cardsOf([bd, newer], { rows: [], work: [wi("/a/", "/b/", "dropped")] }), "/b/").warnings.length, 0, "dropped: no chain");
+    assert.equal(by(cardsOf([bd, newer], { rows: [], work: [{ ...wi("/a/", "/b/"), projectId: "c2" }] }), "/b/").warnings.length, 0, "another client's item");
+    assert.equal(by(cardsOf([bd, newer], { rows: [], work: [{ ...wi("/a/", "/b/"), kind: "copy" }] }), "/b/").warnings.length, 0, "not a redirect item");
+    // a link must not be re-pointed at a page a held 301 already redirects
+    const toA = mk("/old/", "/new/", { inlinksToFix: [{ from: u("/home/"), anchor: "x", newTarget: u("/a/") }] });
+    const lc = cardsOf([result(plan([toA]), "site_plan|c1|three", T0)], { rows: [], work: [wi("/a/", "/b/")] });
+    assert.match(by(lc, "/old/").warnings.join(" "), /link to change on .*\/home\/ is to be pointed at .*\/a\//);
+    // the app's local re-check takes the same work items
+    const cs = cardsOf([bd, newer], { rows: [] });
+    assert.ok(chainWarnings(cs, [wi("/a/", "/b/")]).get(foldKey(u("/b/")))?.length);
+  }
+
+  // final review #1 (also): a REJECTED removal is not a redirect that will exist, so it doesn't block A → B for ever; and a newTarget is checked on keep / improve cards too
+  {
+    const p = result(plan([mk("/a/", "/b/")]), "site_plan|c1|one", T0);
+    const rej = result(plan([mk("/b/", "/c/")]), "site_plan|c1|two", T0 + 1);
+    const blocked = cardsOf([p, rej], { rows: [] });
+    assert.ok(by(blocked, "/a/").warnings.length, "B → C still pending: A → B waits");
+    const rejected = cardsOf([p, rej], { rows: [rowFor("/b/", "/c/", "rejected")] });
+    assert.equal(by(rejected, "/a/").warnings.length, 0, "B → C rejected: A → B is free");
+    assert.equal(by(rejected, "/b/").state, "rejected");
+    const improve = { url: u("/p/"), action: "improve", reason: "better", inlinksToFix: [{ from: u("/home/"), anchor: "x", newTarget: u("/b/") }] };
+    const ic = cardsOf([result(plan([improve]), "site_plan|c1|one", T0), rej], { rows: [] });
+    assert.match(by(ic, "/p/").warnings.join(" "), /pointed at .*\/b\/, which another plan merges or deletes/, "an improve card's link target is checked too");
+    const ic2 = cardsOf([result(plan([improve]), "site_plan|c1|one", T0), rej], { rows: [rowFor("/b/", "/c/", "rejected")] });
+    assert.equal(by(ic2, "/p/").warnings.length, 0);
+  }
+
   // #3: a "verified" from an earlier target (or from before the answer) is not evidence now
   const proposal = result(plan([mk("/old/", "/target-2/")]));
   const sigNow = planSig("delete_301", u("/target-2/"));

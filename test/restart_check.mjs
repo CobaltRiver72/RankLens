@@ -220,6 +220,100 @@ let scanId;
   ok("resume edge cases: stopped before posting → failed with the reason; saved points but no tasks → closed from them; tasks past the 45 minutes → answers found at the first look kept, the rest flagged; a deleted client fails; a poll error never fails a scan (it polls again)");
 }
 
+// --- final review #2 and #3: a scan never stays running for ever, an unreadable vault never fails one, a task without a status is no task ----------------
+{
+  // a task DataForSEO returns with an id but no status_code is not accepted work
+  globalThis.fetch = async (url) => (String(url).endsWith("/task_post") ? Response.json({ status_code: 20000, tasks: [{ id: "NOSTATUS" }, { id: "OK1", status_code: 20100 }] }) : Response.json({}, { status: 404 }));
+  try {
+    const posted = await mapsPost([{ id: "a", keyword: "k", locationCoordinate: "26.1,-81.7,14z", device: "desktop" }, { id: "b", keyword: "k", locationCoordinate: "26.1,-81.7,14z", device: "desktop" }], { login: "l", password: "p" });
+    assert.equal(posted[0].taskId, undefined, "an id without 20100 is not a task");
+    assert.ok(posted[0].error);
+    assert.equal(posted[1].taskId, "OK1");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+
+  const store = await open("g5.sqlite");
+  let clock = Date.parse("2026-10-08T10:00:00Z");
+  const spend = { async reserve() { return { ok: true }; } };
+  const mk = (id, kw, over = {}) => store.createScan({ id, client: "p1", keyword: kw, center: { lat: 26.14, lng: -81.79 }, size: 5, spacing: 1, zoom: 14, device: "desktop", startedAt: clock - 20 * MIN, cost: 0.015, ...over });
+  const all = (scanId, at) => store.addGridTasks(scanId, Array.from({ length: 25 }, (_, i) => ({ row: Math.floor(i / 5), col: i % 5, taskId: `${scanId}-${i}` })), at);
+  let key = false;
+  const polls = [];
+  const maps = Object.assign(async () => assert.fail("one-call"), {
+    available: () => key,
+    post: async () => assert.fail("must not buy"),
+    poll: async (tasks, opts, onResult) => {
+      polls.push(tasks.length);
+      for (const t of tasks) await onResult({ ...answerFor(t.item), taskId: t.taskId });
+    },
+  });
+  const grid = createGridScanner({ store, spend, maps, now: () => clock, log: { warn() {} } });
+
+  // (2) no key at start-up: the scan stays running and blocks its keyword; the scheduler's pass picks it up once a key is there
+  mk("s_nokey", "no key");
+  all("s_nokey", clock - 20 * MIN);
+  const tablesOf = (projects) => ({ project: projects, trackedKeyword: [] });
+  const run1 = {};
+  await grid.run(tablesOf([P]), run1);
+  assert.equal(store.scanById("p1", "s_nokey").status, "running", "no key: nothing failed, nothing polled");
+  assert.deepEqual(polls, []);
+  key = true;
+  const run2 = {};
+  await grid.run(tablesOf([P]), run2);
+  await grid.idle();
+  assert.deepEqual(run2.gridResumed, { resumed: 1, finished: 0, failed: 0 }, "the pass says so");
+  assert.equal(store.scanById("p1", "s_nokey").status, "done", "the scheduler's pass resumed it with the key back, and it finished");
+  assert.deepEqual(polls, [25]);
+
+  // (2) open tasks older than DataForSEO's 30 days (and no key to ask with): answers saved stay, the rest are flagged, the scan ends
+  key = false;
+  mk("s_stale", "stale", { startedAt: clock - 31 * 86_400_000 });
+  all("s_stale", clock - 31 * 86_400_000);
+  store.addGridPoints("s_stale", [{ row: 0, col: 0, lat: 26.2, lng: -81.8, rank: 2, top: ["9", "42"] }], [{ key: "42", title: "x", domain: null }]);
+  store.finishGridTask("s_stale", 0, 0);
+  const out = await grid.resume(async () => [P]);
+  assert.equal(out.failed, 1);
+  const stale = store.scanById("p1", "s_stale");
+  assert.equal(stale.status, "partial", "the answer already saved is kept");
+  assert.equal(store.scanPoints("s_stale").points.length, 25);
+  assert.equal(store.scanPoints("s_stale").points.filter((p) => p.suspect).length, 24);
+  assert.match(store.scanPoints("s_stale").points.find((p) => p.suspect).suspect, /30 days/);
+  assert.equal(store.gridTasksOf("s_stale", "pending").length, 0);
+  // even when the client is gone from the vault, the old scan ends
+  mk("s_stale2", "stale two", { startedAt: clock - 40 * 86_400_000 });
+  all("s_stale2", clock - 40 * 86_400_000);
+  await grid.resume(async () => []);
+  assert.equal(store.scanById("p1", "s_stale2").status, "failed", "none of its points could be read");
+
+  // (3) an unreadable vault throws: the scan is NOT failed as "client is gone", its keyword stays held, and the next try reads it
+  key = true;
+  polls.length = 0;
+  mk("s_vault", "vault");
+  all("s_vault", clock - 5 * MIN);
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const first = grid.resume(async () => (await gate, (() => { throw new Error("the vault could not be read yet"); })()));
+  assert.equal((await grid.start({ ...P, id: "p1" }, ["vault"], {}, {})).started.length, 0, "while the vault is being read, a manual start can't buy the same keyword");
+  release();
+  await assert.rejects(first, /vault could not be read/);
+  assert.equal(store.scanById("p1", "s_vault").status, "running", "an empty/unreadable vault did not fail the scan or throw its paid answers away");
+  assert.equal((await grid.start(P, ["vault"], {}, {})).started.length, 0, "and the running scan still holds its keyword after the failed try");
+  const ok2 = await grid.resume(async () => [P]);
+  await grid.idle();
+  assert.equal(ok2.resumed, 1);
+  assert.equal(store.scanById("p1", "s_vault").status, "done");
+  // two resumes at the same moment (start-up try and the scheduler pass) poll the tasks once
+  mk("s_twice", "twice");
+  all("s_twice", clock - 5 * MIN);
+  polls.length = 0;
+  const [r1, r2] = await Promise.all([grid.resume(async () => [P]), grid.resume(async () => [P])]);
+  await grid.idle();
+  assert.deepEqual(polls, [25], "polled once");
+  assert.equal(r1, r2);
+  ok("final review #2/#3: a scan with no key at start-up is resumed by the scheduler's pass; tasks older than 30 days close it (saved answers kept); an unreadable vault throws instead of failing the scan, the keyword stays held, a task id without 20100 is no task, two resumes poll once");
+}
+
 // --- scheduled map and Local Finder checks: the same ledger ----------------------------------------------------------------------------------------
 for (const kind of ["finder", "maps"]) {
   const file = `l-${kind}.sqlite`;

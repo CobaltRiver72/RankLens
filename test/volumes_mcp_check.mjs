@@ -16,7 +16,7 @@ const srv = await startThrowawayServer({
   async beforeStart(stateDir) {
     const store = (await openMarketStore(path.join(stateDir, "market", "market.sqlite"))).store;
     store.putVolumes(P.id, [{ keyword: "auto detailing near me", volume: 1300, cpc: 4.8 }, { keyword: "ceramic coating naples", volume: 480, cpc: 12.4 }], { locationName: "Naples,Florida,United States", level: "city", at: now });
-    store.putVolumes(P.id, [{ keyword: "tint estero", volume: 5400, cpc: 6.1 }, { keyword: "wrap estero", volume: null, cpc: null }], { locationName: "Florida,United States", level: "state", at: now });
+    store.putVolumes(P.id, [{ keyword: "tint estero", volume: 5400, cpc: 6.1 }, { keyword: "wrap estero", volume: null, cpc: null }], { locationName: "Florida,United States", level: "state", at: now, place: "Estero,Florida,United States" });
     store.close();
   },
 });
@@ -55,6 +55,7 @@ async function main() {
   assert.deepEqual(v.keywords.map((k) => k.keyword), ["tint estero", "auto detailing near me", "ceramic coating naples", "wrap estero"], "sorted by what #1 is worth; no number last");
   const tint = v.keywords[0];
   assert.deepEqual([tint.searchesPerMonth, tint.area, tint.areaLevel, tint.worthPerMonthAtRank1], [5400, "Florida", "state", 9223], "the state's number is labelled as the state's");
+  assert.equal(tint.place, "Estero,Florida,United States", "the output says which place a number is for");
   assert.equal(v.keywords[1].worthPerMonthAtRank1, 1747, "1,300 × 28% × $4.8");
   assert.equal(v.keywords[3].searchesPerMonth, null, "no number stays null, never zero");
   assert.match(v.estimateNote, /an estimate/);
@@ -99,5 +100,6 @@ main()
     console.error(e);
     console.error("--- server log ---\n" + srv.log().slice(-3000));
     await srv.stop();
+    process.exitCode = 1; // a failed check must fail the run even when the timer below is cut short
     setTimeout(() => process.exit(1), 200).unref();
   });

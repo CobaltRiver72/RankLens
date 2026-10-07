@@ -239,6 +239,11 @@ export interface PlanWork {
   projectId: string;
   dedupeKey?: string;
   status?: string;
+  kind?: string;
+  /** The page the work is about (a redirect item: the page being redirected). */
+  subjectValue?: string;
+  /** A redirect item's first address is its target. */
+  evidenceUrls?: string[];
 }
 
 /** Where a card stands, from the owner's stored answer, its Work Plan item and the latest live check. Shared by the server, the app (live from the local database) and the MCP. */
@@ -269,22 +274,35 @@ export function cardState(
  * The app calls this again with the answers it holds locally, so an approval just made is counted at once. Cards with a warning can't be approved and are
  * kept off the redirect list, the verification and the copy list.
  */
-export function chainWarnings(cards: readonly Pick<SitePlanCard, "urlKey" | "url" | "action" | "target" | "state" | "inlinksToFix">[]): Map<string, string[]> {
+export function chainWarnings(
+  cards: readonly Pick<SitePlanCard, "urlKey" | "url" | "action" | "target" | "state" | "inlinksToFix">[],
+  work: readonly Pick<PlanWork, "kind" | "status" | "subjectValue" | "evidenceUrls">[] = [],
+): Map<string, string[]> {
   const removes = (c: { action: string }) => NEEDS_TARGET.has(c.action);
-  const removedKeys = new Set(cards.filter(removes).map((c) => c.urlKey));
+  // Redirects the client's Work Plan already holds (not dropped) count whether or not their card is still current: a newer plan may have changed that card's
+  // target, or turned it into keep / improve, while the 301 it was approved for is done or still to be done.
+  const held = work.filter((w) => w.kind === "redirect" && w.status !== "dropped" && w.subjectValue && w.evidenceUrls?.[0]);
+  // Only removals that can still happen: a rejected one is not a redirect that will exist.
+  const removedKeys = new Set([...cards.filter((c) => removes(c) && c.state !== "rejected").map((c) => c.urlKey), ...held.map((w) => foldKey(w.subjectValue!))]);
   const incoming = new Map<string, string[]>();
-  for (const c of cards) {
-    const tk = c.target ? foldKey(c.target) : null;
-    if (removes(c) && tk && ["approved", "done", "verified"].includes(c.state)) incoming.set(tk, [...(incoming.get(tk) ?? []), c.url]);
-  }
+  const addIncoming = (to: string, from: string) => {
+    const tk = foldKey(to);
+    if (!tk) return;
+    const list = incoming.get(tk) ?? [];
+    if (!list.some((u) => foldKey(u) === foldKey(from))) incoming.set(tk, [...list, from]);
+  };
+  for (const c of cards) if (removes(c) && c.target && ["approved", "done", "verified"].includes(c.state)) addIncoming(c.target, c.url);
+  for (const w of held) addIncoming(w.evidenceUrls![0], w.subjectValue!);
   const out = new Map<string, string[]>();
   for (const c of cards) {
-    if (!removes(c)) continue;
     const w: string[] = [];
-    const tk = c.target ? foldKey(c.target) : null;
-    if (tk && removedKeys.has(tk)) w.push("The target page is itself planned to be merged or deleted in another plan: that would make a redirect chain.");
-    const from = (incoming.get(c.urlKey) ?? []).filter((u) => foldKey(u) !== c.urlKey);
-    if (from.length) w.push(`${from.length === 1 ? "An approved 301 from" : `${from.length} approved 301s, such as from`} ${from[0]} points at this page, so redirecting this page too would make a redirect chain.`);
+    if (removes(c)) {
+      const tk = c.target ? foldKey(c.target) : null;
+      if (tk && removedKeys.has(tk)) w.push("The target page is itself planned to be merged or deleted in another plan: that would make a redirect chain.");
+      const from = (incoming.get(c.urlKey) ?? []).filter((u) => foldKey(u) !== c.urlKey);
+      if (from.length) w.push(`${from.length === 1 ? "An approved 301 from" : `${from.length} approved 301s, such as from`} ${from[0]} points at this page, so redirecting this page too would make a redirect chain.`);
+    }
+    // A link to change is to be pointed at a page that is going away: on any card, not only the ones that remove their own page.
     for (const l of c.inlinksToFix ?? []) {
       const nk = isRec(l) && typeof l.newTarget === "string" ? foldKey(l.newTarget) : null;
       if (nk && nk !== c.urlKey && removedKeys.has(nk)) {
@@ -355,7 +373,7 @@ export function planCards(
     });
   }
   // The chain checks need every card and its state at once.
-  const warned = chainWarnings([...seen.values()]);
+  const warned = chainWarnings([...seen.values()], (o.work ?? []).filter((w) => w.projectId === projectId));
   for (const c of seen.values()) c.warnings = warned.get(c.urlKey) ?? [];
   const rank = { delete_301: 0, merge: 1, improve: 2, keep: 3 } as const;
   return [...seen.values()].sort((a, b) => rank[a.action] - rank[b.action] || Number(b.risk.red) - Number(a.risk.red) || a.urlKey.localeCompare(b.urlKey));
