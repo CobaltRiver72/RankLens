@@ -55,7 +55,8 @@ export function VolumesControl({ project, data, onChanged }: { project: Project;
     try {
       const r = await volumesPullNow(project.id);
       const miss = r.unknown?.length ? ` Google Ads' list has no place called ${r.unknown.map((u) => u.split(",")[0]).join(", ")}: its keywords were not asked (check their location).` : "";
-      setMsg((r.posted ? `Asked Google Ads for ${r.posted} place${r.posted === 1 ? "" : "s"} (${money(r.costUsd)}). The answers come in 1–3 hours.` : "Nothing new to ask: the last tasks are still waiting for their answers.") + miss);
+      const long = r.tooLong?.length ? ` ${r.tooLong.length} keyword${r.tooLong.length === 1 ? " is" : "s are"} too long for Google Ads (80 characters, 10 words) and show no number.` : "";
+      setMsg((r.posted ? `Asked Google Ads for ${r.posted} place${r.posted === 1 ? "" : "s"} (${money(r.costUsd)}). The answers come in 1–3 hours.` : "Nothing new to ask: the last tasks are still waiting for their answers.") + miss + long);
       setConfirm(null);
       onChanged();
     } catch (e) {

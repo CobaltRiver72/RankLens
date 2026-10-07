@@ -12,6 +12,7 @@ import { monthlyShotsCost, normalizeReportShots } from "../../src/lib/shots/shot
 import { rosterKey } from "../../src/lib/rank/types.ts";
 import { finderPositionOf } from "../../src/lib/market/competitorsView.ts";
 import { projectDomain } from "../../src/lib/projectDomain.ts";
+import { confirmedHome } from "../../src/lib/serp/point.ts";
 import { clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { market } from "./competitors.mjs";
@@ -39,14 +40,15 @@ export function registerReportExtraTools(server) {
       const r = await market(`latest?client=${q(p)}&items=30&kind=finder`);
       const own = projectDomain(p);
       const names = [p.business?.gmbName, p.name].filter(Boolean);
+      const cid = confirmedHome(p)?.cid ?? null;
       const rows = (r.checks || []).filter((c) => !keyword || c.keyword === rosterKey(keyword));
       return json({
         project: projectRef(p),
         switchOn: !!p.finderSchedule?.on,
         ...(rows.length ? {} : { note: p.finderSchedule?.on ? "The switch is on but no Local Finder check is stored yet (the next scheduled run makes one)." : "Local Finder checks are off for this client (set_local_finder shows the cost). Nothing is stored." }),
         keywords: rows.map((c) => {
-          const now = own || names.length ? finderPositionOf(c.items, own ?? "", names) : null;
-          const before = c.previous ? finderPositionOf(c.previous.items, own ?? "", names) : null;
+          const now = own || names.length || cid ? finderPositionOf(c.items, own ?? "", names, cid) : null;
+          const before = c.previous ? finderPositionOf(c.previous.items, own ?? "", names, cid) : null;
           return {
             keyword: c.keyword,
             location: c.location,

@@ -541,7 +541,7 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
       ...envelope(p),
       tracking: { on: !!p.keywordVolumes?.on },
       lastAt: iso(rows.reduce((m, v) => Math.max(m, v.fetchedAt), 0) || null),
-      items: rows.map((v) => ({ keyword: v.keyword, searchesPerMonth: v.volume, cpc: v.cpc, area: areaLabel(v.locationName), areaLevel: v.level, worthPerMonthAtRank1: worthPerMonth(v.volume, v.cpc), fetchedAt: iso(v.fetchedAt) })),
+      items: rows.map((v) => ({ keyword: v.keyword, place: v.place || null, searchesPerMonth: v.volume, cpc: v.cpc, area: areaLabel(v.locationName), areaLevel: v.level, worthPerMonthAtRank1: worthPerMonth(v.volume, v.cpc), fetchedAt: iso(v.fetchedAt) })),
     });
   });
 

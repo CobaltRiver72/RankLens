@@ -363,7 +363,7 @@ categories[], rating, reviews, claimed, domain, address, km (from the shop), map
 within 60 days), watched (on the client's competitor list), firstSeen, lastSeen}`. Empty until the client's "All shops nearby" switch has been on for one monthly pull.
 
 **Search volume per city (Local phase D, 2026-10-07; `docs/LOCAL-AND-AI-PLAN.md`).** Read-only, scope `read`, spends nothing.
-`GET /api/v1/clients/:id/volumes` returns `{schemaVersion, client, asOf, tracking: {on}, lastAt, items: [{keyword, searchesPerMonth, cpc, area, areaLevel: "city" | "county" | "state", worthPerMonthAtRank1, fetchedAt}]}`.
+`GET /api/v1/clients/:id/volumes` returns `{schemaVersion, client, asOf, tracking: {on}, lastAt, items: [{keyword, place (the keyword's own city, "Naples,Florida,United States": the same keyword in two cities is two items; null on numbers read before 2026-10-08), searchesPerMonth, cpc, area, areaLevel: "city" | "county" | "state", worthPerMonthAtRank1, fetchedAt}]}`.
 `area` is the place the number is for ("Naples"): when a small city has no number, the county and then the state are used and `areaLevel` says so; a keyword with no number at all has
 `searchesPerMonth: null`. `worthPerMonthAtRank1` is an ESTIMATE in dollars: searches × 28% (the typical share of clicks at #1) × the Google Ads CPC; it orders keywords by value and is not a
 revenue forecast. Empty until the client's "Keyword volumes" switch has been on and its first task has been answered (1-3 hours).

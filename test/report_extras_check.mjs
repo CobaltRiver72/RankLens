@@ -215,6 +215,81 @@ function fakeVault(tables) {
   ok("the scheduler: Local Finder checks only where switched on (and Google checks on), through the spend guard first, stored as their own kind, a thin one set aside, a failing call reported, the ceiling stops it");
 }
 
+// --- the review's fixes (docs/REVIEW-2026-10-08-ai-volumes-extras.md, #7 #9 #12) ---------------------------------------------------------------
+{
+  const { finderPositionOf } = await import("../src/lib/market/competitorsView.ts");
+  // #7: the shop's own Google listing id first: a listing with no website and another name is still the shop
+  const items = [{ type: "finder", rankGroup: 1, title: "Rival", cid: "9" }, { type: "finder", rankGroup: 2, title: "SFSC Detail Studio (new name)", cid: "42" }];
+  assert.equal(finderPositionOf(items, "sfsc.example", ["So Fresh Test Detailers"]), null, "by website or name alone it isn't found");
+  assert.equal(finderPositionOf(items, "sfsc.example", ["So Fresh Test Detailers"], "42"), 2, "by its cid it is");
+  assert.equal(finderPositionOf(items, "", [], "42"), 2, "even with no website at all");
+  assert.equal(finderPositionOf(items, "", [], "7"), null);
+  assert.equal(finderPositionOf([{ type: "finder", rankGroup: 1, title: "Rival", cid: "9" }, { type: "finder", rankGroup: 3, title: "x", cid: "42" }, { type: "finder", rankGroup: 2, title: "So Fresh Test Detailers", domain: "sfsc.example" }], "sfsc.example", [], "42"), 2, "the best of the cid and the website matches");
+
+  // #9: a Local Services box nobody could read is a placeholder, not "1 competitor runs ads"
+  const blank = lsaAdvertisers({ type: "local_services", rank_absolute: 3 });
+  assert.deepEqual(blank, [{ type: "local_services", rankGroup: 1, rankAbsolute: 3, placeholder: true }]);
+  assert.equal(lsaAdvertisers({ type: "local_services", title: "One Shop" })[0].placeholder, undefined, "a box that names an advertiser is one");
+  assert.equal(lsaAdvertisers({ type: "local_services", items: [{ title: "A" }] })[0].title, "A");
+  const f = lsaOf(blank);
+  assert.equal(f.shown, true);
+  assert.equal(f.competitors, 0, "no competitor is invented");
+  assert.deepEqual(f.advertisers, []);
+  assert.match(f.text, /advertisers were not listed/);
+  const st9 = (await openMarketStore(path.join(dir, "ph.sqlite"))).store;
+  st9.addCheck({ id: "ph1", projectId: "p", keyword: "k", locationName: NAPLES, device: "desktop", depth: 10, checkedAt: Date.now(), items: [{ type: "organic", rankGroup: 1, domain: "o.example", url: "https://o.example/" }, ...blank], itemTypes: ["organic", "local_services"] }, "schedule");
+  const back = st9.latest("p")[0].items.filter((i) => i.type === "local_services");
+  assert.equal(back.length, 1);
+  assert.equal(back[0].placeholder, true, "kept as a placeholder through the store");
+  assert.equal(lsaOf(st9.latest("p")[0].items, "client.example").competitors, 0);
+
+  // #12: the Local Finder zoom has a 4z minimum (Maps 3z); an errored check isn't re-posted every pass
+  let clock = Date.parse("2026-10-08T06:00:00Z");
+  const st = (await openMarketStore(path.join(dir, "zm.sqlite"))).store;
+  const P = { id: "z", name: "Z Co", client: "https://z.example/", rankSchedule: { cadence: "daily", depth: 20 }, finderSchedule: { on: true }, mapsSchedule: { on: true, zoom: 2 }, homePoint: { lat: 26.14, lng: -81.79, source: "manual", confirmedAt: 1 } };
+  const vault = fakeVault({ project: [P], trackedKeyword: [{ id: "z|a", projectId: "z", query: "auto detailing naples", status: "active", location: "Naples, FL", checkFrom: { kind: "home" } }], serpCheck: [] });
+  const serp = async (items) => items.map((it) => ({ id: it.id, keyword: it.keyword, checkedAt: clock, items: [{ type: "organic", rankGroup: 1, domain: "o.example", url: "https://o.example/" }], itemTypes: ["organic"] }));
+  const reqs = { finder: [], maps: [] };
+  let mode = "throw";
+  const fin = async (items) => (reqs.finder.push(...items), mode === "throw" ? Promise.reject(new Error("task timed out")) : items.map((it) => ({ id: it.id, keyword: it.keyword, checkedAt: clock, items: Array.from({ length: 20 }, (_, i) => ({ type: "finder", rankGroup: i + 1, title: `B${i}`, cid: `c${i}` })), itemTypes: ["finder"] })));
+  fin.available = () => true;
+  const mp = async (items) => (reqs.maps.push(...items), items.map((it) => ({ id: it.id, keyword: it.keyword, checkedAt: clock, items: Array.from({ length: 10 }, (_, i) => ({ type: "maps", rankGroup: i + 1, title: `B${i}`, cid: `c${i}` })), itemTypes: ["maps"] })));
+  mp.available = () => true;
+  const reserved = [];
+  const sched = createRankScheduler({ vault, store: st, spend: { async reserve({ dataforseoUsd }) { reserved.push(dataforseoUsd); return { ok: true }; } }, serp, maps: mp, finder: fin, stateFile: path.join(dir, "zm.json"), now: () => clock });
+  await sched.run();
+  assert.match(reqs.finder[0].locationCoordinate, /,4z$/, "the Local Finder minimum is 4z");
+  assert.match(reqs.maps[0].locationCoordinate, /,3z$/, "Maps' is 3z");
+  assert.equal(reqs.finder.length, 1);
+  assert.equal(st.latest("z", { kind: "finder" }).length, 0, "no good Finder check yet");
+  // the whole call failed: every keyword is written down as an errored check, and is not posted again for a day
+  const failedRows = st.failedChecks("z", "finder");
+  assert.equal([...failedRows.values()][0].n, 1);
+  for (let i = 0; i < 8; i++) {
+    clock += 15 * 60_000;
+    await sched.run();
+  }
+  assert.equal(reqs.finder.length, 1, "8 passes in the next 2 hours posted nothing more");
+  clock += 24 * 3_600_000;
+  await sched.run();
+  assert.equal(reqs.finder.length, 2, "a day later: one more try");
+  clock += 24 * 3_600_000;
+  await sched.run();
+  assert.equal(reqs.finder.length, 3);
+  clock += 24 * 3_600_000;
+  await sched.run();
+  assert.equal(reqs.finder.length, 3, "three failures in a row: a week, not a day");
+  clock += 7 * 24 * 3_600_000;
+  mode = "ok";
+  await sched.run();
+  assert.equal(reqs.finder.length, 4);
+  assert.equal(st.latest("z", { kind: "finder" }).length, 1, "a check that works is stored and clears the failures");
+  clock += 24 * 3_600_000;
+  await sched.run();
+  assert.equal(reqs.finder.length, 5, "and the schedule is back to normal");
+  ok("review #7: the shop's cid finds its Local Finder rank; #9: an unreadable Local Services box is a placeholder (no competitor invented); #12: Local Finder zoom 4z minimum, and a failed check waits a day (a week after three) instead of being bought every pass");
+}
+
 // --- screenshots ----------------------------------------------------------------------------------------------------------------
 {
   assert.equal(shotsCost(1), 0.004);

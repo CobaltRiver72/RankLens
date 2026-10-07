@@ -97,14 +97,20 @@ export function brandMatch(name: string, domain: string): boolean {
  * A site's position in a map check (Google Maps' businesses), or null when it isn't listed: matched by the listing's
  * website, or (no website) by a confident name match to the domain's brand or to one of `names`.
  */
-export function mapsPositionOf(items: readonly RankedItem[], domain: string, names: readonly string[] = [], type: "maps" | "finder" = "maps"): number | null {
+export function mapsPositionOf(items: readonly RankedItem[], domain: string, names: readonly string[] = [], type: "maps" | "finder" = "maps", ownCid?: string | null): number | null {
   const want = normalizeDomain(domain);
-  if (!want) return null;
+  if (!want && !ownCid) return null;
   let best: number | null = null;
   for (const it of items) {
     if (it.type !== type || it.rankGroup == null) continue;
     const d = domainOf(it);
     const title = it.title ?? "";
+    // The shop's own Google listing id first (as the profile comparison does): a listing with no website, or a different name, is still the shop.
+    if (ownCid && it.cid && String(it.cid) === String(ownCid)) {
+      if (best === null || it.rankGroup < best) best = it.rankGroup;
+      continue;
+    }
+    if (!want) continue;
     const hit = d ? d === want || d.endsWith(`.${want}`) : !!title && (brandMatch(title, want) || names.some((n) => letters(n).length >= 6 && letters(n) === letters(title)));
     if (hit && (best === null || it.rankGroup < best)) best = it.rankGroup;
   }
@@ -112,7 +118,7 @@ export function mapsPositionOf(items: readonly RankedItem[], domain: string, nam
 }
 
 /** A site's position in a Local Finder check ("More places"): the same matching as the map list, on `finder` items. */
-export const finderPositionOf = (items: readonly RankedItem[], domain: string, names: readonly string[] = []): number | null => mapsPositionOf(items, domain, names, "finder");
+export const finderPositionOf = (items: readonly RankedItem[], domain: string, names: readonly string[] = [], ownCid?: string | null): number | null => mapsPositionOf(items, domain, names, "finder", ownCid);
 
 interface Entity {
   key: string;

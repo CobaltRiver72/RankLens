@@ -17,7 +17,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { useLiveQuery } from "dexie-react-hooks";
 import { ArrowDown, ArrowUp, TriangleAlert } from "lucide-react";
 import { db, type Project, type TrackedKeyword } from "@/lib/db";
-import { resolveCheckPoint } from "@/lib/serp/point";
+import { confirmedHome, resolveCheckPoint } from "@/lib/serp/point";
 import { addDays, keywordHistory, useLiveGsc } from "@/lib/gsc/live";
 import { summarizeTracked, type TrackedSummary } from "@/lib/rank/trackedPositions";
 import { rosterKey } from "@/lib/rank/types";
@@ -33,8 +33,11 @@ import { ScheduleControl } from "@/views/rank/ScheduleControl";
 import { VolumesControl } from "@/views/rank/VolumesControl";
 import { ShotsControl } from "@/views/rank/ShotsControl";
 import { keywordVolumes, type VolumeRow, type VolumesResponse } from "@/lib/volumes/client";
+import { volumeFor as volumeForKeyword } from "@/lib/volumes/volumes";
 import { CompetitorsSheet } from "@/views/rank/CompetitorsSheet";
 import { cn, fmtInt, fmtPos } from "@/lib/utils";
+
+const volumeFor = (list: readonly VolumeRow[] | undefined, k: { query: string; location?: string }) => volumeForKeyword(list, k, rosterKey);
 
 const pathOf = (url: string | null | undefined) => (url ? url.replace(/^https?:\/\/[^/]+/i, "") || "/" : "—");
 
@@ -143,13 +146,14 @@ function makeColumns(onCompetitors: (k: TrackedKeyword) => void): ColumnDef<Row,
     id: "finder",
     header: "Local Finder",
     size: 110,
-    accessorFn: (r) => (r.f && r.own ? finderPositionOf(r.f.items, r.own, r.project?.business?.gmbName ? [r.project.business.gmbName] : [r.project?.name ?? ""]) ?? 999 : 1000),
+    accessorFn: (r) => (r.f && (r.own || r.project) ? finderPositionOf(r.f.items, r.own ?? "", r.project?.business?.gmbName ? [r.project.business.gmbName] : [r.project?.name ?? ""], r.project ? confirmedHome(r.project)?.cid : null) ?? 999 : 1000),
     cell: ({ row }) => {
       const { f, own, project } = row.original;
       if (!f) return <span className="text-[11px] text-muted-foreground" title="Local Finder checks are off, or have not run yet">—</span>;
       const names = [project?.business?.gmbName, project?.name].filter((n): n is string => !!n);
-      const now = own ? finderPositionOf(f.items, own, names) : null;
-      const before = f.previous && own ? finderPositionOf(f.previous.items, own, names) : undefined;
+      const cid = project ? confirmedHome(project)?.cid : null;
+      const now = own || cid ? finderPositionOf(f.items, own ?? "", names, cid) : null;
+      const before = f.previous && (own || cid) ? finderPositionOf(f.previous.items, own ?? "", names, cid) : undefined;
       return (
         <div className="text-xs" title={`Google's "More places" list behind the 3-pack · ${f.location} · ${new Date(f.checkedAt).toLocaleString()}`}>
           <Moved now={now} before={before} depth={f.depth} />
@@ -411,7 +415,7 @@ export function TrackedPanel({ projectId }: { projectId: string }) {
     () =>
       (tracked ?? [])
         .filter((k) => matchesBy(k, by))
-        .map((k) => ({ k, ...(summaries.get(k.id) ?? { s: null, source: "none" as const }), g: checks ? checkFor(checks, k, project?.rankSchedule?.device) : null, own: project ? projectDomain(project) : undefined, project, f: finder.length ? checkFor(finder, k, project?.rankSchedule?.device) : null, vol: volumes?.volumes.find((v) => v.keyword === rosterKey(k.query)) }))
+        .map((k) => ({ k, ...(summaries.get(k.id) ?? { s: null, source: "none" as const }), g: checks ? checkFor(checks, k, project?.rankSchedule?.device) : null, own: project ? projectDomain(project) : undefined, project, f: finder.length ? checkFor(finder, k, project?.rankSchedule?.device) : null, vol: volumeFor(volumes?.volumes, k) }))
         .sort((a, b) => (a.k.tier === "money" ? 0 : 1) - (b.k.tier === "money" ? 0 : 1) || a.k.query.localeCompare(b.k.query)),
     [tracked, summaries, by, checks, project, volumes, finder],
   );
@@ -460,7 +464,7 @@ export function TrackedPanel({ projectId }: { projectId: string }) {
           keyword={tracked.find((k) => k.id === sheetFor) ?? null}
           volume={(() => {
             const k = tracked.find((x) => x.id === sheetFor);
-            return k ? volumes?.volumes.find((v) => v.keyword === rosterKey(k.query)) ?? null : null;
+            return k ? volumeFor(volumes?.volumes, k) ?? null : null;
           })()}
           check={(() => {
             const k = tracked.find((x) => x.id === sheetFor);

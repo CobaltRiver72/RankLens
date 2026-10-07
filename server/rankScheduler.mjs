@@ -57,6 +57,8 @@ const SUSPECT_BACKFILL_VERSION = 1;
 /** Bump to read the whole history into the change log again. */
 const EVENTS_VERSION = 2; // 2: the target page is TrackedKeyword.pageUrl (v1 looked for a field that does not exist, so no mismatch notes)
 const DAY_MS = 86_400_000;
+/** After this many failed checks in a row a map or Local Finder keyword waits a week, not a day. */
+const LIST_FAILS_BEFORE_WEEK = 3;
 /** Scheduled checks closer together than this belong to one run. */
 const RUN_GAP_MS = 30 * 60_000;
 
@@ -110,7 +112,8 @@ function originOf(project, tracked, loc) {
 /** The request items one chunk sends: a point asks by coordinate, otherwise by the city's location code (or name). `maps` is false (organic), true (Google Maps) or "finder" (Local Finder: zoom 4z-18z). */
 function requestItems(chunk, g, maps) {
   return chunk.map((c, n) => {
-    const zoom = Math.min(maps === "finder" ? 18 : 21, c.project.mapsSchedule?.zoom ?? DEFAULT_MAPS_ZOOM);
+    // Local Finder takes 4z-18z, Maps 3z-21z.
+    const zoom = Math.max(maps === "finder" ? 4 : 3, Math.min(maps === "finder" ? 18 : 21, c.project.mapsSchedule?.zoom ?? DEFAULT_MAPS_ZOOM));
     const where = c.pt
       ? { locationCoordinate: maps ? mapsCoordinate(c.pt, zoom) : organicCoordinate(c.pt) }
       : g.loc.locationCode != null
@@ -230,12 +233,17 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
     for (const p of (tables.project || []).filter((x) => x && !x.trashedAt && !x.deletedAt && (!projectId || x.id === projectId))) {
       if (!switchOf(p) || !p.rankSchedule || p.rankSchedule.cadence === "off") continue;
       const last = store.lastChecked(p.id, kind);
+      const failed = store.failedChecks(p.id, kind);
       for (const k of (tables.trackedKeyword || []).filter((x) => x.projectId === p.id && x.status === "active")) {
         const e = scheduleOf(p, k);
         if (!e || unschedulable(k)) continue;
         const loc = toSerpLocation(k.location);
         const prev = last.get(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}|${e.device}`);
         if (!force && prev && !isDue(prev.at, e.everyDays, at)) continue;
+        // A check that ERRORED (a refusal, a timed-out standard task that was already paid for) is kept but isn't a check: without this it was posted
+        // again every pass. Wait a day after a failure, a week after three in a row (until a check works, or the owner presses "check now").
+        const bad = failed.get(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}|${e.device}`);
+        if (!force && bad && (!prev || bad.at > prev.at) && at - bad.at < (bad.n >= LIST_FAILS_BEFORE_WEEK ? 7 * DAY_MS : DAY_MS)) continue;
         if (!force && prev?.suspectAt && prev.suspectAt > prev.at) {
           if (at - prev.suspectAt < RETRY_AFTER_MS) continue;
           if (prev.suspectCount >= ACCEPT_AFTER_SUSPECTS && !isDue(prev.suspectAt, e.everyDays, at)) continue;
@@ -289,9 +297,9 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
         try {
           results = await provider(req);
         } catch (e) {
-          run[`${prefix}Failed`] += chunk.length;
+          // The whole call failed: every keyword of it is written down as an errored check, so the backoff above applies (not posted again next pass).
           run.error = String(e?.message || e);
-          continue;
+          results = req.map((q) => ({ id: q.id, keyword: q.keyword, items: [], itemTypes: [], error: run.error }));
         }
         for (const r of results || []) {
           const c = chunk[Number(r.id)];

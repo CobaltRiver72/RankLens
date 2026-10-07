@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { adsLocations, parseVolumeItem, volumesGet, volumesPost } from "../companion/providers/dataforseo.mjs";
-import { CTR_AT_1, areaLabel, chainFor, groupByPlace, indexLocations, monthlyVolumesCost, normalizeVolumes, volumesCost, worthPerMonth } from "../src/lib/volumes/volumes.ts";
+import { CTR_AT_1, askable, areaLabel, chainFor, groupByPlace, indexLocations, monthlyVolumesCost, normalizeVolumes, volumesCost, worthPerMonth } from "../src/lib/volumes/volumes.ts";
 import { openMarketStore } from "../server/marketStore.mjs";
 import { createVolumeTracker } from "../server/volumes.mjs";
 import { createMarketApi } from "../server/marketApi.mjs";
@@ -207,6 +207,125 @@ const kw = (query, location = "Naples, FL") => ({ id: `p|${query}`, projectId: "
   const c = await t3.collect();
   assert.equal(c.failed, 1);
   assert.match(store3.volumeTasks("p")[0].error, /no answer in 24 hours/);
+}
+
+// --- the review's fixes (docs/REVIEW-2026-10-08-ai-volumes-extras.md, #2 #3 #5 #6) -----------------------------------------------------
+{
+  const { askable, placeOfLocation, volumeFor } = await import("../src/lib/volumes/volumes.ts");
+  let clock = Date.parse("2026-10-07T12:00:00Z");
+  const reserved = [];
+  const spend = { async reserve({ dataforseoUsd }) { reserved.push(dataforseoUsd); return { ok: true }; } };
+  const mk = (over = {}) => ({ available: () => true, locations: async () => LOC, post: async () => "T1", get: async () => ({ status: "pending" }), ...over });
+
+  // #2: a post that THROWS is written down as a failed task: a day's wait, and two in a row stop it. (It was re-bought every pass.)
+  {
+    const store = (await openMarketStore(path.join(dir, "f1.sqlite"))).store;
+    let attempts = 0;
+    const tr = createVolumeTracker({ store, spend, provider: mk({ post: async () => { attempts++; throw new Error("402 payment required"); } }), now: () => clock });
+    const on = { id: "p", name: "SFSC", keywordVolumes: { on: true } };
+    const tables = { project: [on], trackedKeyword: [kw("auto detailing naples")] };
+    const r1 = {};
+    await tr.run(tables, r1, {});
+    assert.equal(attempts, 1);
+    assert.equal(store.volumeTasks("p")[0].status, "failed", "written down, though nothing was posted");
+    assert.match(store.volumeTasks("p")[0].error, /402/);
+    assert.equal(store.pendingVolumeTasks("p").length, 0);
+    for (let i = 0; i < 10; i++) {
+      clock += 15 * 60_000;
+      await tr.run(tables, {}, {});
+    }
+    assert.equal(attempts, 1, "10 passes in the next 2.5 hours asked nothing more");
+    clock += 24 * HOUR;
+    await tr.run(tables, {}, {});
+    assert.equal(attempts, 2, "a day later it tries once more");
+    for (let i = 0; i < 20; i++) {
+      clock += 6 * HOUR;
+      const r = {};
+      await tr.run(tables, r, {});
+      if (i === 0) assert.deepEqual(r.volumes.gaveUp, ["p"], "two failures in a row: it stops and says so");
+    }
+    assert.equal(attempts, 2, "five more days: never re-bought");
+    assert.equal(reserved.length, 2, "only the two attempts were reserved");
+  }
+
+  // #3: the county / state fall-back is a paid ask: not for a client whose switch went off, or who was trashed.
+  for (const [label, change, expectFallback] of [["switch off", (p) => ({ ...p, keywordVolumes: { on: false } }), false], ["trashed", (p) => ({ ...p, trashedAt: 1 }), false], ["still on", (p) => p, true]]) {
+    const store = (await openMarketStore(path.join(dir, `f3-${label.replace(/\W/g, "")}.sqlite`))).store;
+    const posts = [];
+    const answers = new Map();
+    const tr = createVolumeTracker({ store, spend, provider: mk({ post: async (o) => (posts.push(o), `T${posts.length}`), get: async (id) => answers.get(id) ?? { status: "pending" } }), now: () => clock });
+    const on = { id: "p", name: "SFSC", keywordVolumes: { on: true } };
+    const tracked = [kw("tint estero", "Estero, FL")];
+    await tr.run({ project: [on], trackedKeyword: tracked }, {}, {});
+    assert.equal(posts.length, 1);
+    clock += 2 * HOUR;
+    answers.set("T1", { status: "ready", items: [{ keyword: "tint estero", volume: null, cpc: null }] });
+    const before = reserved.length;
+    const run = {};
+    await tr.run({ project: [change(on)], trackedKeyword: tracked }, run, {});
+    assert.equal(posts.length, expectFallback ? 2 : 1, label);
+    assert.equal(reserved.length - before, expectFallback ? 1 : 0, `${label}: nothing reserved for a fall-back that isn't wanted`);
+    if (!expectFallback) {
+      const v = store.volumesOf("p").find((x) => x.keyword === "tint estero");
+      assert.deepEqual([v?.volume, v?.level], [null, "city"], `${label}: stored as no data, at the level it was asked`);
+    }
+    clock += 40 * DAY;
+  }
+
+  // #5: a keyword over 80 characters or 10 words is left out and listed; a rejected task is an error.
+  {
+    const long80 = "a".repeat(81);
+    const long10 = "one two three four five six seven eight nine ten eleven";
+    assert.deepEqual(askable(["ok kw", long80, long10, "exactly ten words one two three four five six"]), { ok: ["ok kw", "exactly ten words one two three four five six"], tooLong: [long80, long10] });
+    assert.equal(askable(["a".repeat(80)]).ok.length, 1, "80 characters is allowed");
+    const store = (await openMarketStore(path.join(dir, "f5.sqlite"))).store;
+    const sent = [];
+    const tr = createVolumeTracker({ store, spend, provider: mk({ post: async (o) => (sent.push(o.keywords), "T1") }), now: () => clock });
+    const on = { id: "p", name: "SFSC", keywordVolumes: { on: true } };
+    const r = await tr.post(on, [kw("fine keyword"), kw(long80), kw(long10)]);
+    assert.deepEqual(sent, [["fine keyword"]], "only what Google Ads accepts is sent");
+    assert.deepEqual(r.tooLong, [long80, long10]);
+    const vols = store.volumesOf("p");
+    assert.equal(vols.filter((v) => v.volume === null).length, 2, "the long ones show 'no data', and are not re-asked at the county and state");
+    // the provider itself: nothing cut short, a rejected task is an error
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+      calls.push(init?.body ? JSON.parse(init.body) : null);
+      return Response.json({ status_code: 20000, tasks: [{ id: "REJ", status_code: calls.length === 1 ? 20100 : 40501, status_message: "Invalid Field: 'keywords'." }] });
+    };
+    try {
+      assert.equal(await volumesPost({ login: "l", password: "p", keywords: ["ok", long80, long10], locationCode: 1 }), "REJ");
+      assert.deepEqual(calls[0][0].keywords, ["ok"], "a long keyword is left out, never cut to 80 characters");
+      await assert.rejects(() => volumesPost({ login: "l", password: "p", keywords: ["ok"], locationCode: 1 }), /Invalid Field/, "a task with an id but a rejected status is not a task to wait for");
+      await assert.rejects(() => volumesPost({ login: "l", password: "p", keywords: [long80], locationCode: 1 }), /longer than Google Ads allows/);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  }
+
+  // #6: the same keyword in two cities keeps both numbers, and each tracked keyword reads its own city's.
+  {
+    const store = (await openMarketStore(path.join(dir, "f6.sqlite"))).store;
+    const answers = new Map();
+    let n = 0;
+    const tr = createVolumeTracker({ store, spend, provider: mk({ post: async () => `T${++n}`, get: async (id) => answers.get(id) ?? { status: "pending" } }), now: () => clock });
+    const on = { id: "p", name: "SFSC", keywordVolumes: { on: true } };
+    const tracked = [kw("ppf", "Naples, FL"), kw("ppf", "Estero, FL")];
+    await tr.run({ project: [on], trackedKeyword: tracked }, {}, {});
+    clock += 2 * HOUR;
+    answers.set("T1", { status: "ready", items: [{ keyword: "ppf", volume: 500, cpc: 9 }] });
+    answers.set("T2", { status: "ready", items: [{ keyword: "ppf", volume: 80, cpc: 7 }] });
+    await tr.run({ project: [on], trackedKeyword: tracked }, {}, {});
+    const rows = store.volumesOf("p").filter((v) => v.keyword === "ppf");
+    assert.deepEqual(rows.map((r) => [r.place, r.volume]).sort(), [["Estero,Florida,United States", 80], ["Naples,Florida,United States", 500]], "two rows, one per city");
+    const rk = (q) => q.trim().toLowerCase();
+    assert.equal(volumeFor(rows, tracked[0], rk).volume, 500);
+    assert.equal(volumeFor(rows, tracked[1], rk).volume, 80);
+    assert.equal(placeOfLocation("Naples, FL"), "Naples,Florida,United States");
+    assert.equal(volumeFor([{ keyword: "ppf", place: "", volume: 7 }], tracked[0], rk).volume, 7, "a number read before the place was kept matches any city until replaced");
+    assert.equal(volumeFor(rows, { query: "ppf", location: "Tampa, FL" }, rk), undefined, "another city: no number, never a neighbour's");
+  }
+  ok("review #2: a failed post is written down: a day's wait, two in a row stop it, nothing re-bought; #3: no fall-back is bought after the switch is off or the client is trashed; #5: long keywords are left out and listed, a rejected task is an error; #6: one keyword in two cities keeps both numbers");
 }
 
 // --- the routes -----------------------------------------------------------------------------------------------------------

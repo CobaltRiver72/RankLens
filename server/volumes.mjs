@@ -13,7 +13,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { rosterKey } from "../src/lib/rank/types.ts";
-import { EVERY_DAYS, KEYWORDS_PER_TASK, chainFor, groupByPlace, indexLocations, monthlyVolumesCost, normalizeVolumes, volumesCost } from "../src/lib/volumes/volumes.ts";
+import { EVERY_DAYS, KEYWORDS_PER_TASK, askable, chainFor, groupByPlace, indexLocations, monthlyVolumesCost, normalizeVolumes, volumesCost } from "../src/lib/volumes/volumes.ts";
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -60,8 +60,14 @@ export function createVolumeTracker({ store, spend, provider, now = Date.now }) 
         out.unknown.push(g.place);
         continue;
       }
-      for (let i = 0; i < g.keywords.length; i += KEYWORDS_PER_TASK) {
-        const kws = g.keywords.slice(i, i + KEYWORDS_PER_TASK);
+      // Google Ads refuses a keyword over 80 characters or 10 words (and may fail the whole task): those are left out, listed, and shown as "no data".
+      const split = askable(g.keywords);
+      if (split.tooLong.length) {
+        (out.tooLong ??= []).push(...split.tooLong);
+        store.putVolumes(project.id, split.tooLong.map((k) => ({ keyword: k, volume: null, cpc: null })), { locationName: step.loc.name, level: step.level, at: now(), place: g.place });
+      }
+      for (let i = 0; i < split.ok.length; i += KEYWORDS_PER_TASK) {
+        const kws = split.ok.slice(i, i + KEYWORDS_PER_TASK);
         const cost = volumesCost(1);
         const verdict = await spend.reserve({ dataforseoUsd: cost });
         if (!verdict.ok) {
@@ -76,6 +82,8 @@ export function createVolumeTracker({ store, spend, provider, now = Date.now }) 
         } catch (e) {
           out.error = String(e?.message || e);
           out.failed++;
+          // Written down as a FAILED task, so the next pass sees it: wait a day, and stop after two in a row (nothing is bought in a loop).
+          store.addVolumeTask({ id: `failed|${project.id}|${g.place}|${now()}|${i}`, client: project.id, place: g.place, level: step.level, locationCode: step.loc.code, locationName: step.loc.name, keywords: kws, postedAt: now(), cost: 0, status: "failed", error: out.error });
         }
       }
     }
@@ -84,7 +92,7 @@ export function createVolumeTracker({ store, spend, provider, now = Date.now }) 
   /** Post this client's month: one task per place. Returns what it did. */
   async function post(project, tracked) {
     const pl = await plan(project, tracked);
-    const out = { posted: 0, failed: 0, costUsd: 0, unknown: [] };
+    const out = { posted: 0, failed: 0, costUsd: 0, unknown: [], tooLong: [] };
     if (!pl.cfg.on) return { ok: false, code: "off", reason: "Keyword volumes is off for this client." };
     if (provider.available?.() === false) return { ok: false, code: "no-key", reason: "No DataForSEO key on this server." };
     if (!pl.places.length) return { ok: false, code: "no-places", reason: "None of the tracked keywords has a place to look up (add a location to them)." };
@@ -93,8 +101,11 @@ export function createVolumeTracker({ store, spend, provider, now = Date.now }) 
     return { ok: !out.stopped && !out.error, ...out, ...(out.stopped ? { code: "spend-ceiling", reason: out.stopped } : {}), ...(out.error ? { code: "failed", reason: out.error } : {}) };
   }
 
-  /** Read the answers of the tasks that are ready (free). A keyword with no number goes up to the county, then the state. */
-  async function collect() {
+  /**
+   * Read the answers of the tasks that are ready (free). A keyword with no number goes up to the county, then the state: a PAID ask, so only
+   * for a client whose switch is still on and who isn't in the trash (`canFallback(clientId)`); otherwise "no data" is stored.
+   */
+  async function collect({ canFallback = () => false } = {}) {
     const out = { collected: 0, pending: 0, failed: 0, fallbacks: 0, costUsd: 0, unknown: [] };
     const at = now();
     for (const t of store.pendingVolumeTasks()) {
@@ -122,7 +133,7 @@ export function createVolumeTracker({ store, spend, provider, now = Date.now }) 
       }
       const wanted = new Set(t.keywords.map(rosterKey));
       const answered = (r.items ?? []).filter((i) => i.volume != null && wanted.has(rosterKey(i.keyword)));
-      store.putVolumes(t.client, answered, { locationName: t.locationName, level: t.level, at });
+      store.putVolumes(t.client, answered, { locationName: t.locationName, level: t.level, at, place: t.place });
       const got = new Set(answered.map((i) => rosterKey(i.keyword)));
       const missing = t.keywords.filter((k) => !got.has(rosterKey(k)));
       store.finishVolumeTask(t.id, "done", at);
@@ -133,14 +144,14 @@ export function createVolumeTracker({ store, spend, provider, now = Date.now }) 
       const chain = chainFor(idx, t.place);
       const here = chain.findIndex((c) => c.loc.code === t.locationCode);
       const next = chain[here + 1];
-      if (next) {
+      if (next && canFallback(t.client)) {
         const sub = { posted: 0, failed: 0, costUsd: 0, unknown: [] };
         await postGroups({ id: t.client }, [{ place: t.place, keywords: missing }], next, sub);
         out.fallbacks += sub.posted;
         out.costUsd = +(out.costUsd + sub.costUsd).toFixed(6);
         if (sub.posted) continue;
       }
-      store.putVolumes(t.client, missing.map((k) => ({ keyword: k, volume: null, cpc: null })), { locationName: t.locationName, level: t.level, at });
+      store.putVolumes(t.client, missing.map((k) => ({ keyword: k, volume: null, cpc: null })), { locationName: t.locationName, level: t.level, at, place: t.place });
     }
     return out;
   }
@@ -152,7 +163,8 @@ export function createVolumeTracker({ store, spend, provider, now = Date.now }) 
     /** The scheduler's pass: collect what is ready, and post a month for clients whose switch is on and whose last pull is old. Adds `run.volumes`. */
     async run(tables, run, { projectId = null } = {}) {
       const out = { posted: 0, collected: 0, pending: 0, failed: 0, fallbacks: 0, costUsd: 0 };
-      const c = await collect();
+      const live = new Set((tables.project || []).filter((x) => x && !x.trashedAt && !x.deletedAt && x.keywordVolumes?.on).map((x) => x.id));
+      const c = await collect({ canFallback: (id) => live.has(id) });
       out.collected = c.collected;
       out.pending = c.pending;
       out.failed = c.failed;

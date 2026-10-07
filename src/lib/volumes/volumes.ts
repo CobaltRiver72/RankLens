@@ -88,6 +88,26 @@ export interface TrackedLike {
   status?: string;
 }
 
+/** Google Ads' limits on a keyword: at most 80 characters and 10 words. A longer one fails (or fails the whole task), so it is left out and listed. */
+export const MAX_KEYWORD_CHARS = 80;
+export const MAX_KEYWORD_WORDS = 10;
+export function askable(keywords: readonly string[]): { ok: string[]; tooLong: string[] } {
+  const ok: string[] = [];
+  const tooLong: string[] = [];
+  for (const k of keywords) (String(k).length > MAX_KEYWORD_CHARS || String(k).trim().split(/\s+/).length > MAX_KEYWORD_WORDS ? tooLong : ok).push(k);
+  return { ok, tooLong };
+}
+
+/** The place a tracked keyword's location names ("Naples,Florida,United States"), or null when it has none readable: how a volume is matched to its keyword. */
+export const placeOfLocation = (location: string | undefined | null): string | null => toSerpLocation(location ?? undefined)?.locationName ?? null;
+
+/** A keyword's number: the one for ITS city (the same keyword in two cities has two), or a number read before the place was kept. */
+export function volumeFor<V extends { keyword: string; place?: string }>(list: readonly V[] | undefined, k: { query: string; location?: string }, keyOf: (q: string) => string): V | undefined {
+  const mine = (list ?? []).filter((v) => v.keyword === keyOf(k.query));
+  const place = placeOfLocation(k.location);
+  return mine.find((v) => !!v.place && v.place === place) ?? mine.find((v) => !v.place);
+}
+
 /** The tracked keywords grouped by the DataForSEO location name they are checked in ("Naples,Florida,United States"). Keywords with no readable place are listed apart. */
 export function groupByPlace(tracked: readonly TrackedLike[]): { groups: { place: string; keywords: string[] }[]; noPlace: string[] } {
   const by = new Map<string, string[]>();

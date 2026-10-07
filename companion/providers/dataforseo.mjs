@@ -422,6 +422,9 @@ function serpTaskPayload(item, language) {
  */
 export function lsaAdvertisers(box) {
   const inner = Array.isArray(box?.items) ? box.items.filter((x) => x && typeof x === "object") : [];
+  // A box with no readable list and nothing that names an advertiser is a PLACEHOLDER: ads were shown, who runs them is unknown (never "one competitor").
+  const named = (x) => !!(x?.title ?? x?.name ?? x?.business_name ?? x?.domain ?? x?.url ?? x?.cid);
+  if (!inner.length && !named(box)) return [{ type: "local_services", rankGroup: 1, rankAbsolute: box?.rank_absolute, placeholder: true }];
   const list = inner.length ? inner : [box];
   const out = [];
   for (const a of list.slice(0, 12)) {
@@ -1026,10 +1029,14 @@ export async function volumesPost({ login, password, keywords, locationCode, sig
   if (!login || !password) throw new Error("DataForSEO requires login and password.");
   if (!Array.isArray(keywords) || !keywords.length) throw new Error("keywords are required");
   if (typeof locationCode !== "number") throw new Error("a location code is required");
-  const body = [{ keywords: keywords.slice(0, 1000).map((k) => String(k).slice(0, 80)), location_code: locationCode, language_code: "en" }];
+  // Google Ads' limits: a keyword over 80 characters or 10 words is left out (never cut short: it would not match the tracked one, and a long phrase can fail the whole task).
+  const fit = keywords.filter((k) => String(k).length <= 80 && String(k).trim().split(/\s+/).length <= 10).slice(0, 1000);
+  if (!fit.length) throw new Error("every keyword is longer than Google Ads allows (80 characters, 10 words)");
+  const body = [{ keywords: fit.map(String), location_code: locationCode, language_code: "en" }];
   const json = await dfsRequest("/v3/keywords_data/google_ads/search_volume/task_post", "POST", authHeader(login, password), body, signal);
   const t = json?.tasks?.[0];
-  if (!t?.id) throw new Error(t?.status_message || "DataForSEO returned no task id");
+  // A task that was created is 20100. Anything else carries an id sometimes (a rejected task), and is not a task to wait for.
+  if (!t?.id || t.status_code !== 20100) throw new Error(t?.status_message || `DataForSEO did not create the task (status ${t?.status_code ?? "none"})`);
   return String(t.id);
 }
 

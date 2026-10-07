@@ -211,6 +211,20 @@ CREATE TABLE IF NOT EXISTS kw_task (
   error TEXT
 );
 CREATE INDEX IF NOT EXISTS kw_task_client ON kw_task (client, status, posted_at);
+-- kw_volume2 replaces kw_volume: the key includes the PLACE the keyword is checked in, so "ppf" in Naples and in Fort Myers keep their own numbers.
+CREATE TABLE IF NOT EXISTS kw_volume2 (
+  client TEXT NOT NULL,
+  keyword TEXT NOT NULL,
+  place TEXT NOT NULL,
+  location_name TEXT NOT NULL,
+  level TEXT NOT NULL,
+  volume INTEGER,
+  cpc REAL,
+  competition TEXT,
+  monthly TEXT,
+  fetched_at INTEGER NOT NULL,
+  PRIMARY KEY (client, keyword, place)
+);
 CREATE TABLE IF NOT EXISTS kw_volume (
   client TEXT NOT NULL,
   keyword TEXT NOT NULL,
@@ -325,6 +339,12 @@ export async function openMarketStore(file) {
         /* already there */
       }
     }
+    // Volumes read before the table was keyed by place: kept (with no place: they match any place of that keyword until a new answer replaces them).
+    try {
+      db.exec("INSERT OR IGNORE INTO kw_volume2 (client, keyword, place, location_name, level, volume, cpc, competition, monthly, fetched_at) SELECT client, keyword, '', location_name, level, volume, cpc, competition, monthly, fetched_at FROM kw_volume");
+    } catch {
+      /* nothing to carry over */
+    }
     // A check is "organic" (the Google results page, with its 3-result local pack) or "maps" (Google Maps' businesses,
     // the map pack's top 10 and beyond). A maps item carries the business's details; a business with no website is
     // identified by its cid / place id.
@@ -413,6 +433,7 @@ function createMarketStore(db, file) {
         if (it.ratingDistribution && typeof it.ratingDistribution === "object") x.rd = it.ratingDistribution;
         if (it.workHours && typeof it.workHours === "object") x.wh = it.workHours;
         if (it.priceLevel) x.pl = String(it.priceLevel).slice(0, 12);
+        if (it.placeholder) x.ph1 = 1;
         return Object.keys(x).length ? JSON.stringify(x).slice(0, 2000) : null;
       };
       for (const it of c.items ?? []) {
@@ -428,7 +449,7 @@ function createMarketStore(db, file) {
         } else if (it?.type === "local_services") {
           // A Local Services Ads advertiser (free, from the organic answer): who pays for the "Google guaranteed" box here.
           lsa++;
-          insMaps.run(String(c.id), "local_services", lsa, host(it.domain || it.url), t(it.url, 2000), t(it.title, 300), t(it.cid, 40), null, num(it.ratingValue), num(it.ratingVotes), null, null, t(it.phone, 40), null, null, null);
+          insMaps.run(String(c.id), "local_services", lsa, host(it.domain || it.url), t(it.url, 2000), t(it.title, 300), t(it.cid, 40), null, num(it.ratingValue), num(it.ratingVotes), null, null, t(it.phone, 40), null, null, it.placeholder ? JSON.stringify({ ph1: 1 }) : null);
         }
       }
       db.exec("COMMIT");
@@ -453,6 +474,7 @@ function createMarketStore(db, file) {
         ...(x.rd ? { ratingDistribution: x.rd } : {}),
         ...(x.wh ? { workHours: x.wh } : {}),
         ...(x.pl ? { priceLevel: x.pl } : {}),
+        ...(x.ph1 ? { placeholder: true } : {}),
       };
     } catch {
       return {};
@@ -580,6 +602,20 @@ function createMarketStore(db, file) {
   }
 
   /** When each keyword (at a location + device) was last checked, for the scheduler. Key: `${keyword}|${location}|${device}`. */
+  /**
+   * Checks that ERRORED since the last good one, per keyword + location + device: { at: the newest failure, n: how many in a row }. The scheduler waits before
+   * posting again (a failed standard-queue task was often already paid for).
+   */
+  function failedChecks(project, kind = "organic") {
+    const out = new Map();
+    for (const r of prep("SELECT keyword, location, device, MAX(checked_at) AS at FROM serp_check WHERE project = ? AND kind = ? AND error IS NOT NULL GROUP BY keyword, location, device").all(String(project), kind)) {
+      const good = prep("SELECT MAX(checked_at) AS at FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND error IS NULL").get(String(project), kind, r.keyword, r.location, r.device)?.at ?? 0;
+      const n = prep("SELECT COUNT(*) AS n FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND error IS NOT NULL AND checked_at > ?").get(String(project), kind, r.keyword, r.location, r.device, good).n;
+      if (n) out.set(`${r.keyword}|${String(r.location).toLowerCase()}|${r.device}`, { at: r.at, n });
+    }
+    return out;
+  }
+
   function lastChecked(project, kind = "organic") {
     const out = new Map();
     for (const r of prep("SELECT keyword, location, device, MAX(checked_at) AS at, MAX(depth) AS depth FROM serp_check WHERE project = ? AND kind = ? AND error IS NULL AND suspect IS NULL GROUP BY keyword, location, device").all(String(project), kind)) {
@@ -899,8 +935,9 @@ function createMarketStore(db, file) {
 
   // --- search volume per city (phase D) ----------------------------------------------------------------------------
 
+  /** Write a task down: `pending` when posted (waiting for its answer), `failed` (with why) when the post itself was refused or errored: the wait-a-day and stop-after-two rules then apply. */
   function addVolumeTask(t) {
-    prep("INSERT INTO kw_task (id, client, place, level, location_code, location_name, keywords, posted_at, status, cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)").run(String(t.id), String(t.client), String(t.place), t.level, t.locationCode, String(t.locationName), JSON.stringify(t.keywords), Math.floor(t.postedAt), Number(t.cost) || 0);
+    prep("INSERT INTO kw_task (id, client, place, level, location_code, location_name, keywords, posted_at, status, cost, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(String(t.id), String(t.client), String(t.place), t.level, t.locationCode, String(t.locationName), JSON.stringify(t.keywords), Math.floor(t.postedAt), t.status === "failed" ? "failed" : "pending", Number(t.cost) || 0, t.error ? String(t.error).slice(0, 300) : null);
   }
   const taskOut = (r) => ({ id: r.id, client: r.client, place: r.place, level: r.level, locationCode: r.location_code, locationName: r.location_name, keywords: JSON.parse(r.keywords), postedAt: r.posted_at, status: r.status, costUsd: r.cost, collectedAt: r.collected_at, error: r.error });
   /** Tasks waiting for their answer (optionally one client's), oldest first. */
@@ -910,18 +947,18 @@ function createMarketStore(db, file) {
     prep("UPDATE kw_task SET status = ?, collected_at = ?, error = ? WHERE id = ?").run(status, Math.floor(at), error ? String(error).slice(0, 300) : null, String(id));
   }
   /** Store the answers of a task (a keyword answered again is replaced). */
-  function putVolumes(client, rows, { locationName, level, at }) {
-    const up = prep("INSERT OR REPLACE INTO kw_volume (client, keyword, location_name, level, volume, cpc, competition, monthly, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  function putVolumes(client, rows, { locationName, level, at, place = "" }) {
+    const up = prep("INSERT OR REPLACE INTO kw_volume2 (client, keyword, place, location_name, level, volume, cpc, competition, monthly, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     db.exec("BEGIN");
     try {
-      for (const r of rows) up.run(String(client), kwKey(r.keyword), String(locationName), level, r.volume ?? null, r.cpc ?? null, r.competition ?? null, r.monthly?.length ? JSON.stringify(r.monthly) : null, Math.floor(at));
+      for (const r of rows) up.run(String(client), kwKey(r.keyword), String(place), String(locationName), level, r.volume ?? null, r.cpc ?? null, r.competition ?? null, r.monthly?.length ? JSON.stringify(r.monthly) : null, Math.floor(at));
       db.exec("COMMIT");
     } catch (e) {
       db.exec("ROLLBACK");
       throw e;
     }
   }
-  const volumesOf = (client) => prep("SELECT keyword, location_name, level, volume, cpc, competition, monthly, fetched_at FROM kw_volume WHERE client = ?").all(String(client)).map((r) => ({ keyword: r.keyword, locationName: r.location_name, level: r.level, volume: r.volume, cpc: r.cpc, competition: r.competition, monthly: r.monthly ? JSON.parse(r.monthly) : [], fetchedAt: r.fetched_at }));
+  const volumesOf = (client) => prep("SELECT keyword, place, location_name, level, volume, cpc, competition, monthly, fetched_at FROM kw_volume2 WHERE client = ?").all(String(client)).map((r) => ({ keyword: r.keyword, place: r.place, locationName: r.location_name, level: r.level, volume: r.volume, cpc: r.cpc, competition: r.competition, monthly: r.monthly ? JSON.parse(r.monthly) : [], fetchedAt: r.fetched_at }));
 
   // --- screenshots (phase R) ---------------------------------------------------------------------
 
@@ -1192,5 +1229,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, history, positions, lastChecked, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, finishScan, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
+  return { file, db, addCheck, has, latest, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, finishScan, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
 }

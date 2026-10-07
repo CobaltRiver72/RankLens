@@ -12,6 +12,8 @@ export interface LsaItem {
   phone?: string;
   ratingValue?: number;
   ratingVotes?: number;
+  /** A box was shown but the answer didn't say who: not an advertiser. */
+  placeholder?: boolean;
 }
 /** How the client's own listing is recognised besides its website: its phone, or its exact Business Profile name. */
 export interface LsaIdentity {
@@ -62,8 +64,10 @@ const NONE: LsaFlag = { shown: false, advertisers: [], competitors: 0, mineRuns:
 
 /** What a check says about Local Services Ads. `types` is the check's item types: a box with no readable advertisers still counts. */
 export function lsaOf(items: readonly LsaItem[] | undefined, projectDomain?: string, identity?: LsaIdentity, types?: readonly string[]): LsaFlag {
-  const ads = (items ?? []).filter((i) => i.type === "local_services").sort((a, b) => (a.rankGroup ?? 0) - (b.rankGroup ?? 0));
-  if (!ads.length) return types?.includes("local_services") ? { ...NONE, shown: true, text: "Local Services Ads are shown for this keyword (the advertisers were not listed)." } : NONE;
+  const boxes = (items ?? []).filter((i) => i.type === "local_services");
+  // A placeholder says "a Local Services box was shown", never "an advertiser"; real advertisers (if any came with it) count as usual.
+  const ads = boxes.filter((i) => !i.placeholder).sort((a, b) => (a.rankGroup ?? 0) - (b.rankGroup ?? 0));
+  if (!ads.length) return boxes.length || types?.includes("local_services") ? { ...NONE, shown: true, text: "Local Services Ads are shown for this keyword (the advertisers were not listed)." } : NONE;
   const advertisers: LsaAdvertiser[] = ads.map((a) => ({
     name: a.title || a.domain || "An advertiser",
     ...(a.domain ? { domain: a.domain } : {}),

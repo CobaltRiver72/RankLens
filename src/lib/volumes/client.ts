@@ -4,6 +4,8 @@ import type { MonthlyCost } from "./types";
 
 export interface VolumeRow {
   keyword: string;
+  /** The keyword's own city ("Naples,Florida,United States"): the same keyword in two cities has two rows. Empty on numbers read before the place was kept. */
+  place?: string;
   volume: number | null;
   cpc: number | null;
   /** The area the number is for: "Naples", or "Florida" when the city had none. */
@@ -39,4 +41,4 @@ export const keywordVolumes = (projectId: string) => call<{ ok: true } & Volumes
 /** What a refresh would cost; nothing is posted. */
 export const volumesEstimate = (projectId: string) => call<{ ok: true; dryRun: true; places: { place: string; keywords: number }[]; cost: MonthlyCost; pending: number }>("POST", `/pull?client=${c(projectId)}`);
 /** Post a month's tasks now. SPENDS ($0.06 a place, up to two more if a small city falls back): only after the second click. */
-export const volumesPullNow = (projectId: string) => call<{ ok: true; posted: number; costUsd: number; unknown?: string[] }>("POST", `/pull?client=${c(projectId)}&confirm=1`);
+export const volumesPullNow = (projectId: string) => call<{ ok: true; posted: number; costUsd: number; unknown?: string[]; tooLong?: string[] }>("POST", `/pull?client=${c(projectId)}&confirm=1`);
