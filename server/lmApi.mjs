@@ -13,6 +13,10 @@
 //   POST /api/linkmap/jobs?client=                     { kind, subject } a job for one record, now (only while the client's switch is on)
 //   POST /api/linkmap/jobs/:id/cancel?client=   /retry?client=
 //   POST /api/linkmap/scan[?client=]                   read the records and queue what changed (the timer does this every 5 minutes)
+//   GET  /api/linkmap/site-plan?client=                the site plan's cards (one per page), RankLens's red check, the redirect list (§10)
+//   POST /api/linkmap/site-plan/verify?client=         trace every approved 301 now (free) and keep what each says
+// For LinkMap (read scope):
+//   GET  /api/v1/clients/:id/site-plan                 the newest plan(s) with each page's state back (§10.4)
 //
 // Nothing is queued for a client whose "Send to LinkMap" switch is off, and a job already queued for a client that is switched
 // off is not handed to a worker. The switch is `project.linkmapSync = { on, since }` (a vault field the browser sets).
@@ -23,6 +27,8 @@ import { KINDS, subjectKeyOf } from "./lmQueue.mjs";
 import { currentHashes, manualJob, plannedJobs } from "./lmEnqueue.mjs";
 import { readJsonBody } from "./v1Api.mjs";
 import { guardJob, guardResult } from "./lmGuard.mjs";
+import { PlanError, checkSitePlanPayload } from "../src/lib/siteplan/plan.ts";
+import { projectDomain } from "../src/lib/projectDomain.ts";
 
 const MAX_NEW_PER_SCAN = 50;
 const bad = (status, code, message) => Object.assign(new Error(message), { status, code });
@@ -35,7 +41,7 @@ const bad = (status, code, message) => Object.assign(new Error(message), { statu
  *   now?: () => number,
  * }} o
  */
-export function createLmApi({ queue, vault, sendJson, now = Date.now }) {
+export function createLmApi({ queue, vault, sendJson, sitePlan = null, observations = null, now = Date.now }) {
   const SCAN_TABLES = ["project", "linkPlanItem", "placementKit", "placementVersion", "trackedKeyword"];
   const live = (p) => p && !p.trashedAt && !p.deletedAt;
   const switchedOn = (p) => live(p) && !!p.linkmapSync?.on;
@@ -105,6 +111,16 @@ export function createLmApi({ queue, vault, sendJson, now = Date.now }) {
       handler: async ({ req, res, token, params }) => {
         if (!token.scopes.includes("results")) return sendJson(res, 403, { ok: false, code: "missing-scope", scope: "results" });
         const b = await readJsonBody(req);
+        // A site plan is checked against the client's own site before it is stored (§10.3): 422 with the reason, the job stays leased.
+        const held = queue.job(params[0]);
+        if (held?.kind === "site_plan" && held.status === "claimed") {
+          try {
+            checkSitePlanPayload(b.result, { domain: projectDomain(await projectOf(held.client)) });
+          } catch (e) {
+            if (e instanceof PlanError) return sendJson(res, 422, { ok: false, code: "invalid-plan", message: e.message });
+            throw e;
+          }
+        }
         const out = queue.complete(params[0], auth(token, b), { result: b.result, costUsd: b.costUsd, linkmapVersion: b.linkmapVersion, contentHash: b.contentHash });
         sendJson(res, 200, { ok: true, ...out });
       },
@@ -120,6 +136,55 @@ export function createLmApi({ queue, vault, sendJson, now = Date.now }) {
       },
     },
   ];
+
+  // The watch list and the crawl's observations (contract §11).
+  v1Routes.push(
+    {
+      method: "GET",
+      path: /^\/api\/v1\/clients\/([^/]+)\/watch$/,
+      scope: "read",
+      handler: async ({ res, params }) => {
+        if (!observations) throw bad(503, "watch-off", "The watch list isn't set up on this server.");
+        const pr = await projectOf(params[0]);
+        const items = switchedOn(pr) ? await observations.watch(pr) : [];
+        sendJson(res, 200, { ok: true, schemaVersion: 1, client: { id: pr.id, name: pr.name, domain: projectDomain(pr) ?? null }, asOf: new Date(now()).toISOString(), sendToLinkmap: switchedOn(pr), items: items.map((i) => ({ ...i, approvedAt: new Date(i.approvedAt).toISOString() })) });
+      },
+    },
+    {
+      method: "POST",
+      path: /^\/api\/v1\/clients\/([^/]+)\/observations$/,
+      scope: "results",
+      handler: async ({ req, res, params }) => {
+        if (!observations) throw bad(503, "watch-off", "Observations aren't set up on this server.");
+        const pr = await projectOf(params[0]);
+        if (!switchedOn(pr)) throw bad(409, "switch-off", "Send to LinkMap is off for this client: observations aren't taken.");
+        const b = await readJsonBody(req, 1_000_000);
+        sendJson(res, 200, { ok: true, schemaVersion: 1, ...(await observations.post(pr, b)) });
+      },
+    },
+  );
+
+  // The newest plan(s) with each page's state, for LinkMap to show (it never asks for approval itself).
+  v1Routes.push({
+    method: "GET",
+    path: /^\/api\/v1\/clients\/([^/]+)\/site-plan$/,
+    scope: "read",
+    handler: async ({ res, params }) => {
+      if (!sitePlan) throw bad(503, "site-plan-off", "The site plan isn't set up on this server.");
+      const pr = await projectOf(params[0]);
+      const v = await sitePlan.view(pr);
+      const newest = [...v.plans].sort((a, b) => b.scoredAt - a.scoredAt)[0] ?? null;
+      sendJson(res, 200, {
+        ok: true,
+        schemaVersion: 1,
+        client: { id: pr.id, name: pr.name, domain: projectDomain(pr) ?? null },
+        asOf: new Date(now()).toISOString(),
+        plan: newest && { scoredAt: new Date(newest.scoredAt).toISOString(), estimate: newest.estimate },
+        plans: v.plans.map((x) => ({ scoredAt: new Date(x.scoredAt).toISOString(), pages: x.pages, estimate: x.estimate })),
+        pages: v.cards.map((c) => ({ url: c.url, urlKey: c.urlKey, action: c.action, ...(c.target ? { target: c.target } : {}), state: c.state, ...(c.workItemId ? { workItemId: c.workItemId } : {}), ...(c.verification ? { verification: { verdict: c.verification.verdict, checkedAt: new Date(c.verification.checkedAt).toISOString() } } : {}) })),
+      });
+    },
+  });
 
   // --- for the app ----------------------------------------------------------------------------------------
   async function handleApp(req, res, url) {
@@ -168,6 +233,16 @@ export function createLmApi({ queue, vault, sendJson, now = Date.now }) {
       if (req.method === "POST" && m) {
         const pr = await need();
         return sendJson(res, 200, { ok: true, job: guardJob(m[2] === "cancel" ? queue.cancel(m[1], pr.id) : queue.retry(m[1], pr.id)) }), true;
+      }
+      if (req.method === "GET" && p === "/api/linkmap/site-plan") {
+        const pr = await need();
+        if (!sitePlan) throw bad(503, "site-plan-off", "The site plan isn't set up on this server.");
+        return sendJson(res, 200, { ok: true, on: switchedOn(pr), ...(await sitePlan.view(pr)) }), true;
+      }
+      if (req.method === "POST" && p === "/api/linkmap/site-plan/verify") {
+        const pr = await need();
+        if (!sitePlan) throw bad(503, "site-plan-off", "The site plan isn't set up on this server.");
+        return sendJson(res, 200, { ok: true, ...(await sitePlan.verify(pr)) }), true;
       }
       if (req.method === "POST" && p === "/api/linkmap/scan") {
         const pr = client ? await projectOf(client) : null;

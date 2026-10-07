@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 141 tools: 122 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 142 tools: 123 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -1211,14 +1211,26 @@ Read-only. The screenshots kept for a client (newest first): the keyword, where 
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 
-### `request_linkmap_score`
+### `linkmap_site_plan`
 
-Queue ONE job for LinkMap (it runs on the user's Mac, pulls the job from RankLens and posts the result back): `score_placement` for a Link Plan item (stage 'draft' = the planned link as its kit is written, 'live' = the published link), `score_page` for a page (the changes it needs against the top competitor pages; pass the keyword), or `compare_options` for 2–3 vendor / article options for one planned link. Only for a client whose 'Send to LinkMap' switch is ON (the user's switch, in the app; refused otherwise). Queuing spends nothing: whatever LinkMap pays for it prices and caps itself. Jobs wait while the Mac is off. Read the answer later with linkmap_results. dryRun says whether it would queue.
+Read-only. The newest plan(s) LinkMap posted for the client, one card per page: the action (keep | improve | merge | delete_301), the target page, the reason, LinkMap's evidence (an estimate), the internal links to change (`inlinksToFix`), RankLens's OWN red check (`red`: the page has at least one non-spam referring domain, or 10+ clicks in the stored Search Console history, or RankLens can't tell), and where it stands: pending, approved, rejected, done (its Work Plan item is done) or verified (a live check found one 301 to the target answering 200). `redirectList` is one line per approved 301 (`from → to`) for whoever makes the redirects. Approve (action 'add') or reject (action 'dismiss') a page with apply_linkmap_decision, dryRun first and only on the owner's yes; a red page also needs acknowledgeRisk: true after the owner has seen why. Nothing here changes a site.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
-| `kind` | `score_placement` \| `score_page` \| `compare_options` | yes |  |
+| `include` | `actionable` \| `all` |  | actionable (default): not 'keep'; all: every page. |
+
+### `request_linkmap_score`
+
+Queue ONE job for LinkMap (it runs on the user's Mac, pulls the job from RankLens and posts the result back): `score_placement` for a Link Plan item (stage 'draft' = the planned link as its kit is written, 'live' = the published link), `score_page` for a page (the changes it needs against the top competitor pages; pass the keyword), or `compare_options` for 2–3 vendor / article options for one planned link, or `site_plan` for a set of pages (`pages`) or a path pattern (`pattern`, e.g. /area-we-serve/*/*/) that LinkMap plans to keep, improve, merge or delete with a 301 (read it with linkmap_site_plan). Only for a client whose 'Send to LinkMap' switch is ON (the user's switch, in the app; refused otherwise). Queuing spends nothing: whatever LinkMap pays for it prices and caps itself. Jobs wait while the Mac is off. Read the answer later with linkmap_results. dryRun says whether it would queue.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `kind` | `score_placement` \| `score_page` \| `compare_options` \| `site_plan` | yes |  |
+| `pages` | string[] |  | site_plan: the pages to plan (addresses on the client's own site). |
+| `pattern` | string |  | site_plan: or a path pattern like "/area-we-serve/*/*/" (* is one path segment). |
+| `reason` | string |  | site_plan: why the owner wants these pages planned. |
 | `itemId` | string |  | The Link Plan item id (score_placement, compare_options). |
 | `stage` | `draft` \| `live` |  | score_placement only; default draft. |
 | `pageUrl` | string |  | score_page: the page's address. |
@@ -1255,8 +1267,9 @@ Write (dryRun: true first, show the user, then run it only on their yes). One de
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
-| `id` | string | yes | The decision id from linkmap_decisions. |
+| `id` | string | yes | The decision id from linkmap_decisions, or a site plan page's id from linkmap_site_plan (starts with siteplan\|): 'add' approves it (one Work Plan item), 'dismiss' rejects it. |
 | `action` | `add` \| `apply` \| `dismiss` | yes |  |
+| `acknowledgeRisk` | boolean |  | Site plan pages only: true, after the owner has seen why it is red (clicks or backlinks to lose), to approve a red page. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `ai_prompts`

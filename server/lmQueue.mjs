@@ -24,11 +24,12 @@
 
 import crypto from "node:crypto";
 import { canonicalUrlKey } from "../src/lib/backlinks/urlKey.ts";
+import { foldKey } from "../src/lib/gsc/pageWindows.ts";
 
 export const LEASE_MS = 10 * 60_000;
 export const MAX_ATTEMPTS = 3;
 export const BACKOFF_MS = 5 * 60_000;
-export const KINDS = ["score_placement", "score_page", "compare_options"];
+export const KINDS = ["score_placement", "score_page", "compare_options", "site_plan"];
 const MAX_PAYLOAD_BYTES = 256 * 1024;
 
 const SCHEMA = `
@@ -105,7 +106,15 @@ export function subjectKeyOf(kind, client, subject) {
   // A page is its canonical key (www, trailing slash, case, fragment folded), so address variants are one subject.
   if (kind === "score_page") return `${kind}|${client}|${canonicalUrlKey(String(s.pageUrl ?? "")) ?? s.pageUrl}|${String(s.keyword ?? "").trim().toLowerCase()}`;
   if (kind === "compare_options") return `${kind}|${client}|${s.itemId}`;
+  // A site plan's subject is the SET of pages (and/or the pattern): the same set, in any order or spelling, is the same subject.
+  if (kind === "site_plan") return `${kind}|${client}|${siteSetHash(s)}`;
   throw E(400, "bad-request", `unknown job kind "${kind}"`);
+}
+
+/** A short hash of a site plan's page set: the sorted folded page keys and the pattern. */
+export function siteSetHash(s) {
+  const keys = (Array.isArray(s?.pages) ? s.pages : []).map((u) => foldKey(String(u)) ?? String(u)).sort();
+  return crypto.createHash("sha256").update(JSON.stringify([keys, String(s?.pattern ?? "")])).digest("hex").slice(0, 16);
 }
 
 /** The subject a kind needs, checked. Throws a plain 400. */
@@ -118,6 +127,13 @@ export function checkSubject(kind, subject) {
     if (s.stage !== "draft" && s.stage !== "live") throw E(400, "bad-request", 'score_placement needs subject.stage "draft" or "live"');
   } else if (kind === "score_page") {
     if (!str(s.pageUrl, 2000)) throw E(400, "bad-request", "score_page needs subject.pageUrl");
+  } else if (kind === "site_plan") {
+    const pages = s.pages;
+    const pattern = s.pattern;
+    if (pages !== undefined && !(Array.isArray(pages) && pages.length >= 1 && pages.length <= 200 && pages.every((u) => str(u, 2000) && foldKey(u)))) throw E(400, "bad-request", "site_plan subject.pages must be 1–200 page addresses");
+    if (pattern !== undefined && !(str(pattern, 200) && pattern.startsWith("/") && !/[\s\u0000-\u001f]/.test(pattern))) throw E(400, "bad-request", 'site_plan subject.pattern must be a path starting with "/" (e.g. /area-we-serve/*/*/), at most 200 characters, with no spaces');
+    if (pages === undefined && pattern === undefined) throw E(400, "bad-request", "site_plan needs subject.pages (a list of page addresses) or subject.pattern");
+    if (s.reason !== undefined && !(typeof s.reason === "string" && s.reason.length <= 500)) throw E(400, "bad-request", "site_plan subject.reason must be text of at most 500 characters");
   } else if (kind === "compare_options") {
     if (!str(s.itemId, 200)) throw E(400, "bad-request", "compare_options needs subject.itemId");
     if (!Array.isArray(s.options) || s.options.length < 2 || s.options.length > 3) throw E(400, "bad-request", "compare_options needs 2–3 options");
@@ -191,6 +207,9 @@ export function checkPayload(kind, payload) {
   } else if (kind === "compare_options") {
     if (!Array.isArray(payload.options) || !Array.isArray(payload.ranking)) throw E(400, "bad-request", "compare_options result needs options and ranking");
     strs(payload.ranking, "ranking");
+  } else if (kind === "site_plan") {
+    // The rules that need the client's own domain run in server/lmApi.mjs before this (422); here only the shape, so a direct caller can't store a non-plan.
+    if (!Array.isArray(payload.pages)) throw E(422, "invalid-plan", "A site plan needs a list of pages.");
   }
   return payload;
 }

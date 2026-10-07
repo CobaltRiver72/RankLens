@@ -13,6 +13,7 @@ import { Loader2, Send } from "lucide-react";
 import { db } from "@/lib/db";
 import { JOB_LABEL, STATUS_LABEL, lmCancel, lmQueue, lmRetry, lmScanNow, type LmJob } from "@/lib/linkmap/client";
 import { Button } from "@/components/ui/button";
+import { SitePlan } from "@/components/SitePlan";
 import { cn } from "@/lib/utils";
 
 const ago = (ms: number) => {
@@ -165,5 +166,16 @@ export function LinkmapPanel({ projectId }: { projectId: string }) {
         </ul>
       )}
     </section>
+  );
+}
+
+/** The panel and, beneath it, the site plan's cards. */
+export function LinkmapWithSitePlan({ projectId }: { projectId: string }) {
+  const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
+  return (
+    <div className="space-y-3">
+      <LinkmapPanel projectId={projectId} />
+      <SitePlan projectId={projectId} on={!!project?.linkmapSync?.on} />
+    </div>
   );
 }

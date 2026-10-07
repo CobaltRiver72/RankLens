@@ -36,10 +36,13 @@ export function registerLinkmapTools(server) {
     {
       title: "Ask LinkMap to score one record",
       description:
-        "Queue ONE job for LinkMap (it runs on the user's Mac, pulls the job from RankLens and posts the result back): `score_placement` for a Link Plan item (stage 'draft' = the planned link as its kit is written, 'live' = the published link), `score_page` for a page (the changes it needs against the top competitor pages; pass the keyword), or `compare_options` for 2–3 vendor / article options for one planned link. Only for a client whose 'Send to LinkMap' switch is ON (the user's switch, in the app; refused otherwise). Queuing spends nothing: whatever LinkMap pays for it prices and caps itself. Jobs wait while the Mac is off. Read the answer later with linkmap_results. dryRun says whether it would queue.",
+        "Queue ONE job for LinkMap (it runs on the user's Mac, pulls the job from RankLens and posts the result back): `score_placement` for a Link Plan item (stage 'draft' = the planned link as its kit is written, 'live' = the published link), `score_page` for a page (the changes it needs against the top competitor pages; pass the keyword), or `compare_options` for 2–3 vendor / article options for one planned link, or `site_plan` for a set of pages (`pages`) or a path pattern (`pattern`, e.g. /area-we-serve/*/*/) that LinkMap plans to keep, improve, merge or delete with a 301 (read it with linkmap_site_plan). Only for a client whose 'Send to LinkMap' switch is ON (the user's switch, in the app; refused otherwise). Queuing spends nothing: whatever LinkMap pays for it prices and caps itself. Jobs wait while the Mac is off. Read the answer later with linkmap_results. dryRun says whether it would queue.",
       inputSchema: {
         project: PROJECT,
-        kind: z.enum(["score_placement", "score_page", "compare_options"]),
+        kind: z.enum(["score_placement", "score_page", "compare_options", "site_plan"]),
+        pages: z.array(z.string()).min(1).max(200).optional().describe("site_plan: the pages to plan (addresses on the client's own site)."),
+        pattern: z.string().optional().describe('site_plan: or a path pattern like "/area-we-serve/*/*/" (* is one path segment).'),
+        reason: z.string().max(500).optional().describe("site_plan: why the owner wants these pages planned."),
         itemId: z.string().optional().describe("The Link Plan item id (score_placement, compare_options)."),
         stage: z.enum(["draft", "live"]).optional().describe("score_placement only; default draft."),
         pageUrl: z.string().optional().describe("score_page: the page's address."),
@@ -53,10 +56,10 @@ export function registerLinkmapTools(server) {
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, kind, itemId, stage, pageUrl, keyword, options, dryRun }) => {
+    guarded(async ({ project, kind, itemId, stage, pageUrl, keyword, options, pages, pattern, reason, dryRun }) => {
       const p = await resolveProject(project);
       const subject =
-        kind === "score_page" ? { pageUrl, ...(keyword ? { keyword } : {}) } : kind === "compare_options" ? { itemId, options } : { itemId, stage: stage ?? "draft" };
+        kind === "site_plan" ? { ...(pages ? { pages } : {}), ...(pattern ? { pattern } : {}), ...(reason ? { reason } : {}) } : kind === "score_page" ? { pageUrl, ...(keyword ? { keyword } : {}) } : kind === "compare_options" ? { itemId, options } : { itemId, stage: stage ?? "draft" };
       const status = await lm("GET", `queue?client=${q(p.id)}`);
       if (dryRun || !status.on) {
         return json({
