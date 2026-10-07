@@ -5,7 +5,8 @@
 //                            target page on the planned link and its kit, after the kit's checks), or dismiss it for good.
 // The rules are src/lib/linkmap/decisions.ts, the same file the app uses.
 import { z } from "zod";
-import { applyPlan, decisionRowId, decisionsFromResults, pendingDecisions, stateOf, workInputOf, workItemIdOf } from "../../src/lib/linkmap/decisions.ts";
+import { applyPlan, decisionRowId, decisionsFromResults, pendingDecisions, stateOf, valueProblem, workInputOf, workItemIdOf } from "../../src/lib/linkmap/decisions.ts";
+import { projectDomain } from "../../src/lib/projectDomain.ts";
 import { buildWorkItem } from "../../src/lib/work/model.ts";
 import { patchKit, withChecks } from "../../src/lib/placement/kit.ts";
 import { storageBlocks } from "../../src/lib/placement/checks.ts";
@@ -19,7 +20,7 @@ const BOUGHT = new Set(["ordered", "live", "verified", "wrong-target", "lost"]);
 
 async function loadDecisions(p) {
   const [a, b] = await Promise.all([lm("GET", `results?client=${q(p.id)}&kind=score_placement`), lm("GET", `results?client=${q(p.id)}&kind=score_page`)]);
-  const all = decisionsFromResults(p.id, [...a.results, ...b.results]);
+  const all = decisionsFromResults(p.id, [...a.results, ...b.results], { domain: projectDomain(p) ?? undefined });
   return { all, on: a.on };
 }
 
@@ -31,9 +32,11 @@ const show = (d, state, plan) => ({
   ...(d.kind === "page-change" ? { page: d.pageUrl, keyword: d.keyword ?? null, changeType: d.changeType ?? null, evidence: d.evidence } : { itemId: d.itemId, stage: d.stage }),
   scored: new Date(d.scoredAt).toISOString(),
   outOfDate: d.stale,
+  // Unknown whether the record changed since it was scored (no hash was stored): can be added, never applied.
+  currentUnknown: !d.stale && !d.current,
   state: state.state,
   ...(state.workItemId ? { workItemId: state.workItemId } : {}),
-  canApply: d.kind === "suggestion" && !d.stale && plan.length > 0,
+  canApply: state.state === "pending" && d.kind === "suggestion" && d.current && plan.length > 0,
   wouldChange: plan.map((x) => ({ field: x.field, from: x.from || null, to: x.to })),
 });
 
@@ -82,6 +85,12 @@ export function registerLinkmapDecisionTools(server) {
         return json({ project: projectRef(p), ...writeReport(out.changes[0]?.status === "exists" ? "Already decided." : dryRun ? "Would dismiss it." : "Dismissed: it stays hidden.", out) });
       }
 
+      // Already decided: say so first (an applied suggestion's result goes out of date by its own change).
+      {
+        const pre = decided((await readTables(["workItem", "lmDecision"])).tables).state;
+        if (pre === "dismissed" || pre === "applied") throw new Error(`This was already ${pre}${pre === "dismissed" ? "; it stays hidden" : ""}. Nothing was written.`);
+      }
+
       if (d.stale) throw new Error("This result is out of date: the record changed since LinkMap scored it. Ask for a fresh score (request_linkmap_score) first.");
 
       if (action === "add") {
@@ -90,6 +99,7 @@ export function registerLinkmapDecisionTools(server) {
           (t) => {
             const st = decided(t);
             if (st.state === "dismissed") throw new Error("This was dismissed; it stays hidden. Nothing was written.");
+            if (st.state === "applied") throw new Error("This was already applied to the planned link. Nothing was written.");
             if (st.state === "added") return { ops: [] , result: { workItemId: st.workItemId } };
             const item = (t.linkPlanItem || []).find((i) => i.id === d.itemId);
             const input = workInputOf(d, { pageUrl: item?.targetPage });
@@ -111,6 +121,11 @@ export function registerLinkmapDecisionTools(server) {
       if (BOUGHT.has(item0.status)) throw new Error(`This link is already ${item0.status}: what was ordered is a record, so a suggestion isn't applied to it. Add it to the Work Plan instead.`);
       const kit0 = (t0.placementKit || []).find((k) => k.linkPlanItemId === item0.id);
       if (kit0?.status === "sent") throw new Error("This link's kit has already been sent to the vendor. What was sent is a record: add the suggestion to the Work Plan instead.");
+      if (!d.current) throw new Error("Can't tell whether the link changed since LinkMap scored it (no record of what was scored). Ask for a fresh score (request_linkmap_score) first; it can still be added to the Work Plan.");
+      for (const c of d.apply) {
+        const bad = valueProblem(c.field, c.value, projectDomain(p) ?? undefined);
+        if (bad) throw new Error(`${bad} Nothing was written.`);
+      }
       const plan = applyPlan(d, item0);
       if (!plan.length) throw new Error("It already says that: nothing would change.");
       const projects = (await readTables(["project"])).tables.project || [];
@@ -121,7 +136,8 @@ export function registerLinkmapDecisionTools(server) {
       const out = await writeTables(
         names,
         (t) => {
-          if (decided(t).state === "dismissed") throw new Error("This was dismissed; it stays hidden. Nothing was written.");
+          const st = decided(t).state;
+          if (st === "dismissed" || st === "applied") throw new Error(`This was already ${st}${st === "dismissed" ? "; it stays hidden" : ""}. Nothing was written.`);
           const item = (t.linkPlanItem || []).find((i) => i.id === item0.id);
           if (!item || BOUGHT.has(item.status)) throw new Error("The planned link changed while this was prepared. Nothing was written; look again.");
           const nextItem = { ...item, ...itemPatch, updatedBy: CLAUDE, updatedAt: c.now };

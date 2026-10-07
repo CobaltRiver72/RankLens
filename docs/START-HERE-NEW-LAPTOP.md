@@ -352,3 +352,9 @@ Hostinger's CDN (hcdn) replaces the app's CSP header with its own `upgrade-insec
 not the app's). The policy now also goes out as a `<meta http-equiv>` tag in the sign-in page and the SPA shell (`server/csp.mjs`), which the edge leaves alone;
 the browser enforces both. `frame-ancestors` stays header-only (meta ignores it); X-Frame-Options DENY covers framing. `curl -I` will still show only the
 edge's header: check the page body (`curl -s …/login | grep http-equiv`) instead.
+
+### 2026-10-06 (night): the review of Decisions, 5 defects and a nit fixed
+The 5-minute scan no longer cancels a manual "Score again" (a dedupe hit cancels only queued jobs for other content). The CSP now allows the file store's R2 host in
+`img-src` (exact origin from the R2 env, no wildcard), so kit images and author headshots load behind the meta tag. Apply never writes a withheld notice, the agency
+name or disavow, only takes a target page on the client's own site, and needs a known-current score. The MCP refuses apply/add on an applied decision like the app.
+A 429 from the vault passes its own Retry-After. Tests: `test/lm_decisions_review_check.ts`.

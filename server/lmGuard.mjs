@@ -9,30 +9,12 @@
 // says what was withheld.
 // ---------------------------------------------------------------------------
 
-import { AGENCY_RE, DISAVOW_RE, readable } from "../src/lib/placement/guards.ts";
+import { ruleBrokenBy } from "../src/lib/placement/guards.ts";
 
 export const WITHHELD = "[withheld: this text breaks a RankLens rule and is not shown]";
 
-const folded = (s) => readable(s).normalize("NFKC");
-
-/** The code of the rule a text breaks, or null. */
-export function ruleBroken(text) {
-  const t = String(text ?? "");
-  if (!t) return null;
-  const variants = [t, folded(t), folded(t).replace(/[​-‏⁠﻿]/g, "")];
-  let decoded = null;
-  try {
-    decoded = decodeURIComponent(t);
-  } catch {
-    /* not percent-encoded */
-  }
-  if (decoded && decoded !== t) variants.push(decoded, folded(decoded));
-  for (const v of variants) {
-    if (AGENCY_RE.test(v)) return "agency-name";
-    if (DISAVOW_RE.test(v)) return "disavow";
-  }
-  return null;
-}
+/** The code of the rule a text breaks, or null (the rule is shared with Decisions: src/lib/placement/guards.ts). */
+export const ruleBroken = ruleBrokenBy;
 
 /**
  * A copy of the payload with every offending text replaced, and the list of what was withheld ({ path, code }).

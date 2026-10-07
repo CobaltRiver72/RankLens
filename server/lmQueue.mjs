@@ -295,10 +295,11 @@ export function createLmQueue({ db, now = Date.now }) {
         if (dedupeKey) {
           const hit = prep("SELECT * FROM lm_job WHERE dedupe_key = ?").get(String(dedupeKey));
           if (hit) {
-            // The same content again (an edit reverted: A, then B, then A): the latest content wins, so the subject's OTHER queued
-            // jobs are cancelled. A job that was only replaced (not cancelled by the user) is queued again.
+            // The same content again (an edit reverted: A, then B, then A): the latest content wins, so the subject's queued jobs
+            // for OTHER content are cancelled. A queued job for this same content (a manual "Score again" while the 5-minute scan
+            // re-finds an unchanged record) stays: it is not stale. (With no hash to compare, every other queued job goes, as before.) A job that was only replaced (not cancelled by the user) is queued again.
             const t = now();
-            const cancelled = Number(prep("UPDATE lm_job SET status = 'cancelled', finished_at = ?, error = ? WHERE client = ? AND subject_key = ? AND status = 'queued' AND id <> ?").run(t, REPLACED, client, key, hit.id).changes);
+            const cancelled = Number(prep("UPDATE lm_job SET status = 'cancelled', finished_at = ?, error = ? WHERE client = ? AND subject_key = ? AND status = 'queued' AND id <> ? AND (? IS NULL OR content_hash IS NOT ?)").run(t, REPLACED, client, key, hit.id, hit.content_hash ?? null, hit.content_hash ?? null).changes);
             const requeue = hit.status === "cancelled" && hit.error === REPLACED;
             if (requeue) prep("UPDATE lm_job SET status = 'queued', attempts = 0, not_before = 0, error = NULL, finished_at = NULL, worker = NULL, worker_name = NULL WHERE id = ?").run(hit.id);
             return { job: rowOut(prep("SELECT * FROM lm_job WHERE id = ?").get(hit.id)), created: requeue, cancelled };

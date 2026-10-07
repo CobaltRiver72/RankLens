@@ -9,6 +9,7 @@
 // Pure, no runtime imports except types: the MCP loads this file directly through Node's type stripping.
 // ---------------------------------------------------------------------------
 
+import { ruleBrokenBy } from "../placement/guards.ts";
 import type { WorkItem } from "../work/types.ts";
 
 export const PLAN_ANCHOR_TYPE_LIST = ["branded", "partial", "exact", "naked", "generic"] as const;
@@ -40,8 +41,10 @@ export interface Decision {
   /** The kit / Link Plan fields it maps to, when it maps to any. Empty: "Add to Work Plan" only. */
   apply: ApplyChange[];
   scoredAt: number;
-  /** The record changed since this was scored: shown, never applied. */
+  /** The record changed since this was scored: shown, never applied or added. */
   stale: boolean;
+  /** Known to be of the record as it is now (the result's `stale` is false). Unknown (null) is NOT current: it is never applied. */
+  current: boolean;
 }
 
 /** A stored decision: what the operator did with it. "added" is derived from the Work Plan, not stored. */
@@ -70,6 +73,36 @@ const str = (v: unknown, max = 600): string => (typeof v === "string" ? v.trim()
 const withheld = (s: string) => s.startsWith("[withheld");
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
+/** The host of an address, lowercased, no "www." (null when it isn't one). */
+export function hostOf(url: string): string | null {
+  try {
+    return new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A target page as a full address on the client's own domain, or null: "/services/" becomes https://<domain>/services/; another
+ * site (a rival's, or one with look-alike text) is refused; with no domain known nothing is accepted.
+ */
+export function ownPage(value: string, domain: string | undefined): string | null {
+  const host = (domain ?? "").toLowerCase().replace(/^www\./, "");
+  const v = value.trim();
+  if (!host || !v) return null;
+  if (/^\/(?!\/)\S*$/.test(v)) return `https://${host}${v}`;
+  if (!/^https?:\/\/\S+$/.test(v)) return null;
+  const h = hostOf(v);
+  return h === host ? v : null;
+}
+
+/** Why a value can't be written to the plan or kit, or null: the hard rules and, for a target page, the client's domain. */
+export function valueProblem(field: ApplyField, value: string, domain: string | undefined): string | null {
+  if (value.startsWith("[withheld") || ruleBrokenBy(value)) return "That text breaks a RankLens rule, so it is not applied.";
+  if (field === "targetPage" && !ownPage(value, domain)) return "A target page must be on this client's own site.";
+  return null;
+}
+
 /** FNV-1a 32-bit over the normalised text: a short, stable id for "the same sentence". */
 export function textHash(s: string): string {
   const t = s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -90,14 +123,15 @@ const TYPE_ALT = PLAN_ANCHOR_TYPE_LIST.join("|");
  * forms are read: "anchor → partial: 'ceramic coating in Naples'", "anchor → 'text'", "anchor type → exact",
  * "target page → https://…". Anything else maps to nothing and is only ever added to the Work Plan.
  */
-export function applyOf(s: Record<string, unknown>): ApplyChange[] {
+export function applyOf(s: Record<string, unknown>, domain?: string): ApplyChange[] {
   const out: ApplyChange[] = [];
   const set = (field: ApplyField, value: string) => {
-    const v = value.trim();
+    let v = value.trim();
     if (!v || out.some((c) => c.field === field)) return;
+    if (valueProblem(field, v, domain)) return;
+    if (field === "targetPage") v = ownPage(v, domain)!;
     if (field === "anchorType" && !(PLAN_ANCHOR_TYPE_LIST as readonly string[]).includes(v.toLowerCase())) return;
     if (field === "anchorText" && v.length > 300) return;
-    if (field === "targetPage" && !/^https?:\/\/\S+$|^\/\S*$/.test(v)) return;
     out.push({ field, value: field === "anchorType" ? v.toLowerCase() : v });
   };
   for (const a of arr(s.apply)) {
@@ -138,7 +172,7 @@ export function workKindOfChange(type: string | undefined): string {
 }
 
 /** The decisions in a client's latest results, newest first. Only the newest result of each record counts. */
-export function decisionsFromResults(projectId: string, results: readonly ResultLike[]): Decision[] {
+export function decisionsFromResults(projectId: string, results: readonly ResultLike[], opts: { domain?: string } = {}): Decision[] {
   const latest = new Map<string, ResultLike>();
   for (const r of results) {
     const cur = latest.get(r.subjectKey);
@@ -148,6 +182,7 @@ export function decisionsFromResults(projectId: string, results: readonly Result
   for (const r of latest.values()) {
     if (!isRec(r.payload)) continue;
     const stale = r.stale === true;
+    const current = r.stale === false;
     const parts = r.subjectKey.split("|");
     if (r.kind === "score_placement") {
       const itemId = parts[2];
@@ -157,7 +192,7 @@ export function decisionsFromResults(projectId: string, results: readonly Result
         if (!isRec(s0)) continue;
         const what = str(s0.what);
         if (!what || withheld(what) || withheld(str(s0.why))) continue;
-        out.push({ key: `lmd:s:${itemId}:${textHash(what)}`, kind: "suggestion", projectId, what, why: str(s0.why), itemId, stage, evidence: [], apply: applyOf(s0), scoredAt: r.scoredAt, stale });
+        out.push({ key: `lmd:s:${itemId}:${textHash(what)}`, kind: "suggestion", projectId, what, why: str(s0.why), itemId, stage, evidence: [], apply: applyOf(s0, opts.domain), scoredAt: r.scoredAt, stale, current });
       }
     } else if (r.kind === "score_page") {
       const pageKey = parts[2];
@@ -170,7 +205,7 @@ export function decisionsFromResults(projectId: string, results: readonly Result
         if (!what || withheld(what) || withheld(str(c0.why))) continue;
         const type = str(c0.type, 40).toLowerCase() || undefined;
         const evidence = arr(c0.evidence).map((e) => str(e, 2000)).filter(Boolean).slice(0, 10);
-        out.push({ key: `lmd:p:${pageKey}:${keyword}:${textHash(`${type ?? ""} ${what}`)}`, kind: "page-change", projectId, what, why: str(c0.why), changeType: type, pageUrl, keyword: keyword || undefined, evidence, apply: [], scoredAt: r.scoredAt, stale });
+        out.push({ key: `lmd:p:${pageKey}:${keyword}:${textHash(`${type ?? ""} ${what}`)}`, kind: "page-change", projectId, what, why: str(c0.why), changeType: type, pageUrl, keyword: keyword || undefined, evidence, apply: [], scoredAt: r.scoredAt, stale, current });
       }
     }
   }

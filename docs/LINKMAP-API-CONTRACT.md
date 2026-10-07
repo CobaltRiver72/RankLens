@@ -364,3 +364,9 @@ ignored. Without `apply`, RankLens reads these exact forms of `what`: `anchor â†
 - Applying changes the Link Plan item's `anchorText` / `anchorType` / `targetPage` and the same fields on its kit (`targetUrl`), and runs the
   kit's checks first: a hard block refuses the whole apply, and a link whose kit is already **sent** (or whose status is ordered or later) is not applied at all: what was sent is a record. "Add to Work Plan" still works.
 - Text has already passed the hard-rule guard (`server/lmGuard.mjs`) before anything shows or is added.
+
+**Tightened (2026-10-06, after the review `docs/REVIEW-2026-10-06-decisions.md`)**
+- Apply needs the result to be KNOWN current (`stale: false`). Unknown (`null`: no stored hash, a draft with no kit, a page scored for an untracked keyword) can be added to the Work Plan, never applied.
+- A value is applied only if it passes the hard rules (never a "[withheldâ€¦]" notice, the agency's name or "disavow"), and a `targetPage` only if it is on the client's own site (a bare `/path` is resolved to it).
+- Once applied or dismissed, neither the app nor the MCP applies or adds it again.
+- The scan re-finding an unchanged record never cancels a manual "Score again": a dedupe hit cancels only queued jobs for OTHER content.

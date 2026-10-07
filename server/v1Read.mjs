@@ -129,7 +129,7 @@ export function createV1Read({ vault, store, sendJson, now = Date.now }) {
     try {
       return await fn();
     } catch (e) {
-      if (/HTTP 429/.test(String(e?.message))) throw Object.assign(fail(429, "rate-limited", "The server is busy: try again shortly."), { retryAfter: 30 });
+      if (/HTTP 429/.test(String(e?.message))) throw Object.assign(fail(429, "rate-limited", "The server is busy: try again shortly."), { retryAfter: Math.min(120, Math.max(1, Math.ceil(Number(e?.detail?.retryAfterS ?? e?.retryAfterS) || 30))) });
       throw e;
     }
   };

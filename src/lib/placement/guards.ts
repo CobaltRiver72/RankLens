@@ -23,6 +23,31 @@ import { PR_LOCKED_FIELDS, PR_LOCKED_STATUSES } from "./types.ts";
 export const AGENCY_RE = /shop[^\p{L}\p{N}]{0,3}positioner/iu;
 export const DISAVOW_RE = /disavow/i;
 
+const folded = (s: string) => readable(s).normalize("NFKC");
+
+/**
+ * The code of the hard rule a text breaks ("agency-name" | "disavow"), or null. Reads the text the way a browser would (tags
+ * dropped, hidden characters and look-alikes folded, percent-escapes decoded), so "Shop<b></b>Positioner" does not slip through.
+ * Used by the LinkMap guard (server/lmGuard.mjs) and by Decisions before anything LinkMap said is written.
+ */
+export function ruleBrokenBy(text: unknown): "agency-name" | "disavow" | null {
+  const t = String(text ?? "");
+  if (!t) return null;
+  const variants = [t, folded(t), folded(t).replace(/[\u200B-\u200F\u2060\uFEFF]/g, "")];
+  let decoded: string | null = null;
+  try {
+    decoded = decodeURIComponent(t);
+  } catch {
+    /* not percent-encoded */
+  }
+  if (decoded && decoded !== t) variants.push(decoded, folded(decoded));
+  for (const v of variants) {
+    if (AGENCY_RE.test(v)) return "agency-name";
+    if (DISAVOW_RE.test(v)) return "disavow";
+  }
+  return null;
+}
+
 export interface GuardViolation {
   table: "placementKit" | "prRelease" | "authorProfile" | "linkPlanItem";
   id: string;

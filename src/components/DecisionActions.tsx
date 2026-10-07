@@ -8,6 +8,7 @@ import { db } from "@/lib/db";
 import { applyPlan, stateOf, workInputOf, type Decision } from "@/lib/linkmap/decisions";
 import { addDecisionToWorkPlan, applyBlock, applyDecision, dismissDecision } from "@/lib/linkmap/decisionsApp";
 import { kindLabel } from "@/lib/work/types";
+import { projectDomain } from "@/lib/projectDomain";
 import { Button } from "@/components/ui/button";
 
 const SAY = { added: "Added to the Work Plan", applied: "Applied to the link and its kit", dismissed: "Dismissed" } as const;
@@ -15,13 +16,14 @@ const SAY = { added: "Added to the Work Plan", applied: "Applied to the link and
 export function DecisionActions({ d }: { d: Decision }) {
   const rows = useLiveQuery(() => db.lmDecision.where("projectId").equals(d.projectId).toArray(), [d.projectId]) ?? [];
   const work = useLiveQuery(() => db.workItem.where("projectId").equals(d.projectId).toArray(), [d.projectId]) ?? [];
+  const project = useLiveQuery(() => db.project.get(d.projectId), [d.projectId]);
   const item = useLiveQuery(() => (d.itemId ? db.linkPlanItem.get(d.itemId) : undefined), [d.itemId]);
   const kit = useLiveQuery(() => (d.itemId ? db.placementKit.where("linkPlanItemId").equals(d.itemId).first() : undefined), [d.itemId]);
   const [ask, setAsk] = React.useState<"apply" | "add" | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const st = stateOf(d, rows, work).state;
-  const block = applyBlock(d, item, kit?.status === "sent");
+  const block = applyBlock(d, item, kit?.status === "sent", project ? (projectDomain(project) ?? undefined) : undefined);
   const plan = applyPlan(d, item);
   const w = workInputOf(d, { pageUrl: item?.targetPage });
 
@@ -43,6 +45,7 @@ export function DecisionActions({ d }: { d: Decision }) {
   return (
     <div className="mt-1.5 space-y-1.5">
       {d.stale && <p className="text-[11px] text-amber-700">Out of date: the record changed since this was scored. Score again before acting on it.</p>}
+      {!d.stale && !d.current && d.apply.length > 0 && <p className="text-[11px] text-muted-foreground">Can't tell if it is still current, so it can be added but not applied: score again to apply it.</p>}
       <div className="flex flex-wrap gap-1.5">
         {d.apply.length > 0 && (
           <Button size="sm" variant="outline" disabled={busy || !!block} title={block ?? ""} onClick={() => setAsk(ask === "apply" ? null : "apply")}>
