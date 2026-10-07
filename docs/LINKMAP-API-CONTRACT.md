@@ -480,7 +480,7 @@ Envelope as everywhere (`schemaVersion`, `client`, `asOf`), then:
         "similarityTo": {"url": "https://www.example.com/ceramic-coating/", "score": 0.91}
       },
       "inlinksToFix": [
-        {"from": "https://www.example.com/area-we-serve/estero-fl/", "anchor": "ceramic coating in Estero", "newTarget": "https://www.example.com/area-we-serve/estero-fl/"}
+        {"from": "https://www.example.com/ceramic-coating/", "anchor": "ceramic coating in Estero", "newTarget": "https://www.example.com/area-we-serve/estero-fl/"}
       ],
       "targetStatus": 200
     }
@@ -495,7 +495,7 @@ Envelope as everywhere (`schemaVersion`, `client`, `asOf`), then:
 3. **No redirect chains:** a `target` must be a page whose action in the same payload is `keep` or `improve` (or one
    not in the payload at all), never one being merged or deleted. `targetStatus` must be `200` (LinkMap checks it
    before sending).
-4. `inlinksToFix` is required (may be empty) for `merge` / `delete_301`. Each entry's `newTarget` passes rule 3 too.
+4. `inlinksToFix` is required (may be empty) for `merge` / `delete_301`. Each entry's `newTarget` passes rule 3 too. Each entry's `newTarget` is never its own `from` page (no page links to itself).
 5. All text passes the hard-rule guard (agency name, disavow), like every LinkMap text.
 
 ### 10.4 Decisions for a site plan (§8 rules apply)
