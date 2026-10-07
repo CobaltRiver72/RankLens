@@ -92,7 +92,7 @@ The line is checked by the hard-rule guard (no agency name in copy, no disavow).
 | R2 | **BUILT 2026-10-07.** New report sections (Rankings, GBP, grouped work with before → after, Did it work?, AI if on, market changes) | RankLens session |
 | R3 | **BUILT 2026-10-07.** Monthly auto-build, stored drafts, Ready-for-review list, Approve and lock, share link | RankLens session |
 | R4 | Observations endpoint (contract) + LinkMap posts observations after each crawl | both (contract first) |
-| R5 | The Shop Positioner style | RankLens session |
+| R5 | **BUILT 2026-10-07.** One style for every client (see R5 as built) | RankLens session |
 
 ## R1 as built (2026-10-07)
 - `src/lib/report/evidence.ts` (pure) + `server/evidence.mjs` (every 6 hours, and "Test now" / `POST /api/evidence/run?client=`). Free; it writes only Work Log rows.
@@ -125,3 +125,11 @@ The line is checked by the hard-rule guard (no agency name in copy, no disavow).
 - **Private link:** `/r/<192-bit token>`, no sign-in, `no-store`, `noindex`, rate-limited; "New link" replaces it, "Turn the link off" revokes it. Only an approved report has one. RankLens never emails or sends anything.
 - **Reports screen:** month, "Prepared by", client list with Draft / Approved / None chips, Rebuild draft, Print / PDF, Approve, private link, and an editor for the headline (1–5 lines) and the work lines (saved on the work item as its `clientLine`, then the draft is rebuilt). Lines are checked against the hard rule (agency name, disavow) as you type.
 - **MCP:** `client_report` reads the stored report; `client_reports` lists them (and writes stored files); `build_client_report` builds a DRAFT (dry run available, refused when approved). It never returns the private link.
+
+## R5 as built (2026-10-07)
+- The `seo-report-deck` skill is **not on this laptop**, so R5 applies the plan's own rules rather than the skill's template. If the skill's look should replace this, the CSS is one constant (`REPORT_CSS` in `src/lib/report/monthly.ts`) and the section order is `renderReportHtml`.
+- **One style for every client:** the same stylesheet, nothing per client (a test compares two clients). Self-contained: no scripts, no outside files.
+- **Plain language, shop-owner order:** "This month in short" first; then traffic, rankings, Google Business Profile, work, Did it work?, links, press, AI, market changes, next month.
+- **On-page vs off-page:** "Work completed" splits into "On your website" (pages cleaned up, page improvements, internal links) and "Away from your website" (links and articles, press, Google Business Profile), each side only when it has work.
+- **The honest part** (replaces "Notes on these numbers"): "Needs attention" (lost links, keywords that slipped off page 1, work whose reading was flat or down, open high-priority issues) and "About these numbers" (the data caveats). Notes written for the person running RankLens are made client-safe (`plainNote`).
+- **Phone and paper:** a 560 px layout (two-column figures, 16 px text), `@page` margins, colours kept in print, tables and list items not split across pages. Place names read "Naples, Florida", not "Naples,Florida,United States".

@@ -123,7 +123,7 @@ const ID = { domain: "shop.example", cids: ["c-you"], names: ["The Shop"] };
   assert.match(html, /#14 → <strong>#3<\/strong> <span class="good">up 11<\/span>/);
   assert.match(html, /#9 → <strong>#12<\/strong> <span class="bad">down 3<\/span>/);
   assert.match(html, /#5 → <strong>#2<\/strong>/, "Google and the map pack side by side");
-  assert.match(html, /<h3>Pages cleaned up<\/h3>/);
+  assert.match(html, /<h4>Pages cleaned up<\/h4>/);
   assert.match(html, /seen by RankLens/);
   assert.match(html, /<h2>Changes in Google's results<\/h2>/);
   assert.doesNotMatch(html, /internal 2|internal 3|Positioner/, "no internal title and no agency name reaches the client");

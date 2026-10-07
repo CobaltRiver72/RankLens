@@ -23,17 +23,25 @@ export interface GroupWork {
   proof?: { source: string; at: string; before?: string; after?: string };
 }
 
-export const WORK_GROUPS: { key: string; label: string; kinds: string[] }[] = [
-  { key: "pages", label: "Pages cleaned up", kinds: ["redirect", "canonical", "indexing", "sitemap"] },
-  { key: "improvements", label: "Page improvements", kinds: ["copy", "headings", "title-meta", "schema", "schema-sameas", "images", "faq", "new-page", "service-page", "location-page", "blog", "entity", "homepage-fixes", "nap", "socials", "speed"] },
-  { key: "internal", label: "Internal links", kinds: ["internal-links"] },
-  { key: "links", label: "Links and articles", kinds: ["outreach", "citation", "guest-post", "link-purchase", "force-index", "citations-campaign"] },
-  { key: "press", label: "Press", kinds: ["pr"] },
-  { key: "gbp", label: "Google Business Profile", kinds: ["gmb-categories", "gmb-services", "gmb-post", "gmb-photos", "gmb-reviews", "gmb-hours"] },
-];
-const OTHER = { key: "other", label: "Other" };
+/** Where the work was done: on the client's own website, or away from it (other sites, Google's listing). The report splits "Work completed" this way. */
+export type WorkSide = "site" | "off";
+export const SIDE_LABEL: Record<WorkSide | "other", { title: string; sub: string }> = {
+  site: { title: "On your website", sub: "Changes made to your own pages." },
+  off: { title: "Away from your website", sub: "Links, articles and listings on other sites." },
+  other: { title: "Other", sub: "" },
+};
 
-export const groupOf = (kind: string): { key: string; label: string } => WORK_GROUPS.find((g) => g.kinds.includes(kind)) ?? OTHER;
+export const WORK_GROUPS: { key: string; label: string; side: WorkSide; kinds: string[] }[] = [
+  { key: "pages", side: "site", label: "Pages cleaned up", kinds: ["redirect", "canonical", "indexing", "sitemap"] },
+  { key: "improvements", side: "site", label: "Page improvements", kinds: ["copy", "headings", "title-meta", "schema", "schema-sameas", "images", "faq", "new-page", "service-page", "location-page", "blog", "entity", "homepage-fixes", "nap", "socials", "speed"] },
+  { key: "internal", side: "site", label: "Internal links", kinds: ["internal-links"] },
+  { key: "links", side: "off", label: "Links and articles", kinds: ["outreach", "citation", "guest-post", "link-purchase", "force-index", "citations-campaign"] },
+  { key: "press", side: "off", label: "Press", kinds: ["pr"] },
+  { key: "gbp", side: "off", label: "Google Business Profile", kinds: ["gmb-categories", "gmb-services", "gmb-post", "gmb-photos", "gmb-reviews", "gmb-hours"] },
+];
+const OTHER: { key: string; label: string; side: WorkSide | "other" } = { key: "other", label: "Other", side: "other" };
+
+export const groupOf = (kind: string): { key: string; label: string; side: WorkSide | "other" } => WORK_GROUPS.find((g) => g.kinds.includes(kind)) ?? OTHER;
 
 export interface WorkLine {
   /** The work item's id, so the owner can edit the line it came from. */
@@ -48,6 +56,7 @@ export interface WorkLine {
 export interface WorkGroup {
   key: string;
   label: string;
+  side: WorkSide | "other";
   items: WorkLine[];
 }
 
@@ -58,7 +67,7 @@ export function defaultLine(w: GroupWork): string {
 }
 
 export function buildWorkGroups(done: readonly GroupWork[]): WorkGroup[] {
-  const order = [...WORK_GROUPS.map((g) => ({ key: g.key, label: g.label })), OTHER];
+  const order = [...WORK_GROUPS.map((g) => ({ key: g.key, label: g.label, side: g.side as WorkSide | "other" })), OTHER];
   return order
     .map((g) => ({
       ...g,

@@ -24,7 +24,7 @@ import type { WorkVerdict } from "../work/results.ts";
 import { LOCAL_CSS, buildLocalSections, localHeadline, renderLocalHtml, type LocalSections, type ReportLocalInput } from "./local.ts";
 import type { AiReportPart } from "../ai/report.ts";
 import type { RankingsPart } from "./rankings.ts";
-import { buildDidItWork, buildWorkGroups, type DidItWork, type WorkGroup } from "./workGroups.ts";
+import { SIDE_LABEL, buildDidItWork, buildWorkGroups, type DidItWork, type WorkGroup } from "./workGroups.ts";
 import { safeLine } from "./evidence.ts";
 
 export interface Totals {
@@ -296,7 +296,7 @@ export function buildReport(i: ReportInput): ClientReport {
     if (!g.prevTotals || (!g.prevTotals.clicks && !g.prevTotals.impressions)) notes.push(`No Search Console data is stored for ${monthLabel(prevMonth(i.month))}, so there is no month-on-month comparison.`);
     if (search.wins.reachedPageOne.length && !i.rankings?.summary.reachedPage1.length) head(80, `${search.wins.reachedPageOne.length} keyword${search.wins.reachedPageOne.length === 1 ? "" : "s"} reached page 1.`);
   } else {
-    notes.push(i.gscNote ?? "This client isn't connected to Search Console, so the report has no traffic numbers.");
+    notes.push(plainNote(i.gscNote) ?? "This site isn't connected to Search Console yet, so the report has no traffic numbers.");
   }
 
   // --- work done in the month ---
@@ -381,7 +381,6 @@ export function buildReport(i: ReportInput): ClientReport {
     if (r.mapReachedTop3.length) head(88, `${r.mapReachedTop3.length} keyword${r.mapReachedTop3.length === 1 ? "" : "s"} reached the top 3 in the Google Maps pack: ${list(r.mapReachedTop3)}.`);
     if (r.reachedPage1.length) head(85, `${r.reachedPage1.length} keyword${r.reachedPage1.length === 1 ? "" : "s"} reached page 1 of Google: ${list(r.reachedPage1)}.`);
     if (r.googlePage1Now) head(r.reachedPage1.length ? 45 : 60, `${r.googlePage1Now} of ${r.tracked} tracked keywords are on page 1 of Google${r.comparable ? ` (${r.googlePage1Start} of ${r.comparable} at the start of the month)` : ""}.`);
-    if (r.leftPage1.length) notes.push(`${r.leftPage1.length} keyword${r.leftPage1.length === 1 ? " slipped" : "s slipped"} off page 1 this month: ${list(r.leftPage1)}.`);
     notes.push("Rankings come from the checks RankLens stored in the month: the first near the start and the last near the end. 'Not found' means not in the results read, not necessarily nowhere.");
   }
   const market = (i.market ?? []).map((m) => ({ keyword: m.keyword, day: m.day, text: safeLine(m.text, `Google's results for "${m.keyword}" changed.`) }));
@@ -423,12 +422,57 @@ function placesText(delta: number): string {
 const sgn = (n: number | null, suffix = "%") => (n === null ? "—" : `${n > 0 ? "+" : ""}${n}${suffix}`);
 const tone = (n: number | null, invert = false) => (n === null || n === 0 ? "" : (n > 0) !== invert ? "good" : "bad");
 
+/** A note written for the person running RankLens, made fit for the client who reads the report: no instructions about this app. */
+export function plainNote(n: string | undefined): string | undefined {
+  if (!n) return n;
+  return n.replace(/\s*\((?:the user )?connects? it on Imports\)/i, "").replace(/\bThis client isn't\b/, "This site isn't").replace(/\s+,/g, ",").replace(/\.\s*,/, ",");
+}
+
+/** "Naples,Florida,United States" → "Naples, Florida": how a person writes a place, not how a rank check stores it. */
+export function prettyLocation(raw: string): string {
+  const parts = raw.split(",").map((x) => x.trim()).filter(Boolean);
+  while (parts.length > 1 && /^(united states( of america)?|usa|us)$/i.test(parts[parts.length - 1])) parts.pop();
+  return parts.join(", ");
+}
+
+/** "The honest part": what has not moved, what did not work yet, and what the numbers cannot say. Built only from data the report already holds. */
+export function honestPart(r: ClientReport): { attention: string[]; notes: string[] } {
+  const attention: string[] = [];
+  if (r.links?.lostOrWrong) attention.push(`${r.links.lostOrWrong} link${r.links.lostOrWrong === 1 ? " is" : "s are"} lost or ${r.links.lostOrWrong === 1 ? "points" : "point"} to the wrong page, and ${r.links.lostOrWrong === 1 ? "is" : "are"} being chased.`);
+  for (const d of r.didItWork) {
+    if (d.verdict === "improved") continue;
+    attention.push(`${d.line} (done ${d.doneOn}): ${d.verdictText.toLowerCase()} after ${d.after} days. ${d.note}`.replace(/\s+/g, " ").trim());
+  }
+  const slipped = r.rankings?.summary.leftPage1 ?? [];
+  if (slipped.length) attention.push(`${slipped.length} keyword${slipped.length === 1 ? " slipped" : "s slipped"} off page 1 this month: ${slipped.slice(0, 5).join(", ")}${slipped.length > 5 ? " and more" : ""}.`);
+  if (r.issues.openHighOrCritical) attention.push(`${r.issues.openHighOrCritical} high-priority site issue${r.issues.openHighOrCritical === 1 ? " is" : "s are"} still open.`);
+  return { attention, notes: r.notes };
+}
+
+/** The one report style, the same for every client: plain, calm, readable on a phone, and clean on paper. */
+const REPORT_CSS = `:root{color-scheme:light;--ink:#1b1f2a;--mute:#566070;--line:#e3e6ec;--accent:#4338ca;--soft:#f4f5fb;--good:#047857;--bad:#be123c;--bg:#fff}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+main{max-width:820px;margin:0 auto;padding:28px 18px 56px}header{border-bottom:3px solid var(--accent);padding-bottom:14px;margin-bottom:20px}
+h1{margin:0 0 2px;font-size:28px;line-height:1.2;overflow-wrap:anywhere}h2{font-size:19px;margin:0 0 4px;line-height:1.3}h3{font-size:15px;margin:18px 0 4px}h4{font-size:13.5px;margin:12px 0 2px;color:var(--mute);font-weight:600}
+section{margin:30px 0;padding-top:18px;border-top:1px solid var(--line)}.sub{color:var(--mute);font-size:13px;margin:2px 0 8px}
+.short{background:var(--soft);border-radius:10px;padding:14px 18px 8px;margin:0 0 8px}.eyebrow{margin:0 0 4px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--accent)}
+.headline{margin:0 0 8px;padding-left:20px;font-size:16.5px}.headline li{margin:5px 0}.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:10px 0}
+.kpi{border:1px solid var(--line);border-radius:10px;padding:10px 12px}.kl{color:var(--mute);font-size:12.5px}.kv{font-size:24px;font-weight:650;line-height:1.25}.kc{font-size:12.5px;color:var(--mute)}
+.good{color:var(--good)}.bad{color:var(--bad)}table{width:100%;border-collapse:collapse;font-size:13.5px;margin:6px 0}th,td{text-align:left;padding:7px 8px;border-top:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:600;font-size:12.5px;border-top:0}.n{text-align:right;font-variant-numeric:tabular-nums}.tag{background:#eef0f6;color:var(--mute);border-radius:4px;padding:0 5px;font-size:11.5px;white-space:nowrap}
+ul.work{margin:4px 0;padding-left:20px}ul.work li{margin:5px 0}.d{color:var(--mute);font-variant-numeric:tabular-nums}.early{font-style:italic}.side{margin-top:6px}
+.notes{background:var(--soft);border-radius:10px;padding:16px 18px 10px;border-top:0}.notes h3:first-of-type{margin-top:8px}.notes ul{margin:4px 0;padding-left:20px}.notes li{margin:5px 0}.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+footer{margin-top:36px;padding-top:12px;border-top:1px solid var(--line);color:var(--mute);font-size:12.5px}
+@media(max-width:560px){body{font-size:16px}main{padding:18px 14px 40px}h1{font-size:23px}.headline{font-size:16.5px}.kpis{grid-template-columns:1fr 1fr}.kv{font-size:21px}table{font-size:13px}th,td{padding:6px}}
+@page{margin:14mm}
+@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{font-size:12px}main{max-width:none;padding:0}section{break-inside:auto;margin:18px 0}h2,h3,h4{break-after:avoid}tr,.kpi,.short,li{break-inside:avoid}.table-wrap{overflow:visible}.kpis{grid-template-columns:repeat(4,1fr)}a{color:inherit;text-decoration:none}}`;
+
 /** One self-contained page: inline CSS, print-friendly, no scripts, no external files. */
 export function renderReportHtml(r: ClientReport): string {
   const kpi = (label: string, value: string, change?: string, cls = "") => `<div class="kpi"><div class="kl">${esc(label)}</div><div class="kv">${esc(value)}</div>${change ? `<div class="kc ${cls}">${esc(change)}</div>` : ""}</div>`;
   const s = r.search;
   const sections: string[] = [];
-  sections.push(`<ul class="headline">${r.headline.map((h) => `<li>${esc(h)}</li>`).join("")}</ul>`);
+  sections.push(`<div class="short"><p class="eyebrow">This month in short</p><ul class="headline">${r.headline.map((h) => `<li>${esc(h)}</li>`).join("")}</ul></div>`);
   if (s) {
     const v = s.vsPrevious;
     const y = s.vsLastYear;
@@ -447,17 +491,22 @@ ${s.watch.pages.length ? `<h3>Watching</h3><p class="sub">Pages that lost clicks
     const moveCls = (a: number | null, b: number | null) => (a == null || b == null || a === b ? "" : a > b ? "good" : "bad");
     sections.push(`<section><h2>Rankings</h2><p class="sub">Where the keywords RankLens tracks stood near the start of ${esc(r.monthLabel)} and near the end. #1 is the top. ${k.summary.comparable < k.summary.tracked ? `${k.summary.tracked - k.summary.comparable} keyword${k.summary.tracked - k.summary.comparable === 1 ? " was" : "s were"} only checked once this month, so ${k.summary.tracked - k.summary.comparable === 1 ? "it has" : "they have"} no start to compare.` : ""}</p>
 <div class="kpis">${kpi("On page 1 of Google", `${k.summary.googlePage1Now} of ${k.summary.tracked}`, k.summary.comparable ? `${k.summary.googlePage1Start} of ${k.summary.comparable} at the start` : "")}${kpi("In Google's top 3", String(k.summary.googleTop3Now), k.summary.reachedTop3.length ? `${k.summary.reachedTop3.length} newly` : "", k.summary.reachedTop3.length ? "good" : "")}${kpi("In the map pack's top 3", String(k.summary.mapTop3Now), k.summary.mapReachedTop3.length ? `${k.summary.mapReachedTop3.length} newly` : "", k.summary.mapReachedTop3.length ? "good" : "")}</div>
-<div class="table-wrap"><table><thead><tr><th>Keyword</th><th>Google, start → end</th><th>Map pack, start → end</th></tr></thead><tbody>${k.keywords.map((w) => `<tr><td>${esc(w.keyword)}${w.location ? ` <span class="sub">${esc(w.location)}</span>` : ""}</td><td>${w.comparable ? `${esc(pos(w.google.start))} → ` : ""}<strong>${esc(pos(w.google.end))}</strong> ${move(w.google.start, w.google.end) ? `<span class="${moveCls(w.google.start, w.google.end)}">${esc(move(w.google.start, w.google.end))}</span>` : ""}</td><td>${w.comparable ? `${esc(pos(w.map.start))} → ` : ""}<strong>${esc(pos(w.map.end))}</strong> ${move(w.map.start, w.map.end) ? `<span class="${moveCls(w.map.start, w.map.end)}">${esc(move(w.map.start, w.map.end))}</span>` : ""}</td></tr>`).join("")}</tbody></table></div></section>`);
+<div class="table-wrap"><table><thead><tr><th>Keyword</th><th>Google, start → end</th><th>Map pack, start → end</th></tr></thead><tbody>${k.keywords.map((w) => `<tr><td>${esc(w.keyword)}${w.location ? ` <span class="sub">${esc(prettyLocation(w.location))}</span>` : ""}</td><td>${w.comparable ? `${esc(pos(w.google.start))} → ` : ""}<strong>${esc(pos(w.google.end))}</strong> ${move(w.google.start, w.google.end) ? `<span class="${moveCls(w.google.start, w.google.end)}">${esc(move(w.google.start, w.google.end))}</span>` : ""}</td><td>${w.comparable ? `${esc(pos(w.map.start))} → ` : ""}<strong>${esc(pos(w.map.end))}</strong> ${move(w.map.start, w.map.end) ? `<span class="${moveCls(w.map.start, w.map.end)}">${esc(move(w.map.start, w.map.end))}</span>` : ""}</td></tr>`).join("")}</tbody></table></div></section>`);
   }
   if (r.local) sections.push(renderLocalHtml(r.local));
   if (r.workGroups.length) {
-    sections.push(`<section><h2>Work completed</h2><p class="sub">${r.work.total} item${r.work.total === 1 ? "" : "s"} finished in ${esc(r.monthLabel)}. "Seen by RankLens" means RankLens saw it done (a verified link, a live page, a change on Google), not just that it was ticked off.</p>${r.workGroups.map((g) => `<h3>${esc(g.label)}</h3><ul class="work">${g.items.map((w) => `<li><span class="d">${esc(w.doneOn)}</span> <strong>${esc(w.line)}</strong>${w.proven ? ` <span class="tag">seen by RankLens</span>` : ""}${w.beforeAfter ? `<div class="sub">${esc(w.beforeAfter)}</div>` : ""}</li>`).join("")}</ul>`).join("")}</section>`);
+    const side = (k: WorkGroup["side"]) => {
+      const gs = r.workGroups.filter((g) => g.side === k);
+      if (!gs.length) return "";
+      return `<div class="side"><h3>${esc(SIDE_LABEL[k].title)}</h3>${SIDE_LABEL[k].sub ? `<p class="sub">${esc(SIDE_LABEL[k].sub)}</p>` : ""}${gs.map((g) => `<h4>${esc(g.label)}</h4><ul class="work">${g.items.map((w) => `<li><span class="d">${esc(w.doneOn)}</span> <strong>${esc(w.line)}</strong>${w.proven ? ` <span class="tag">seen by RankLens</span>` : ""}${w.beforeAfter ? `<div class="sub">${esc(w.beforeAfter)}</div>` : ""}</li>`).join("")}</ul>`).join("")}</div>`;
+    };
+    sections.push(`<section><h2>Work completed</h2><p class="sub">${r.work.total} item${r.work.total === 1 ? "" : "s"} finished in ${esc(r.monthLabel)}. "Seen by RankLens" means RankLens saw it done (a verified link, a live page, a change on Google), not just that it was ticked off.</p>${side("site")}${side("off")}${side("other")}</section>`);
   }
   if (r.didItWork.length) {
     sections.push(`<section><h2>Did it work?</h2><p class="sub">Work finished about 4, 8 and 13 weeks ago, read against Search Console. Indicative: a few weeks of data is a hint, not a promise.</p><div class="table-wrap"><table><thead><tr><th>Work</th><th>Done</th><th class="n">Read after</th><th>What the numbers say</th></tr></thead><tbody>${r.didItWork.map((d) => `<tr><td>${esc(d.line)}</td><td class="d">${esc(d.doneOn)}</td><td class="n">${d.after} days</td><td><strong>${esc(d.verdictText)}</strong><div class="sub">${esc(d.note)}</div></td></tr>`).join("")}</tbody></table></div></section>`);
   }
   if (r.links) {
-    sections.push(`<section><h2>Links</h2><div class="kpis">${kpi("Planned", String(r.links.planned))}${kpi("Live", String(r.links.live))}${kpi("Verified", String(r.links.verified))}${kpi("Spend", r.links.committed, r.links.costPerVerified !== "—" ? `${r.links.costPerVerified} per verified link` : "")}</div>${r.links.lostOrWrong ? `<p class="sub bad">${r.links.lostOrWrong} link${r.links.lostOrWrong === 1 ? " is" : "s are"} lost or point to the wrong page and ${r.links.lostOrWrong === 1 ? "is" : "are"} being chased.</p>` : ""}${r.links.items.length ? `<div class="table-wrap"><table><thead><tr><th>Site</th><th>Page linked</th><th>Anchor</th><th>Status</th><th class="n">Cost</th></tr></thead><tbody>${r.links.items.map((l) => `<tr><td>${esc(l.vendor)}</td><td>${esc(l.target)}</td><td>${esc(l.anchor)}</td><td>${esc(l.status)}</td><td class="n">${esc(l.cost)}</td></tr>`).join("")}</tbody></table></div>` : ""}</section>`);
+    sections.push(`<section><h2>Links</h2><div class="kpis">${kpi("Planned", String(r.links.planned))}${kpi("Live", String(r.links.live))}${kpi("Verified", String(r.links.verified))}${kpi("Spend", r.links.committed, r.links.costPerVerified !== "—" ? `${r.links.costPerVerified} per verified link` : "")}</div>${r.links.lostOrWrong ? `<p class="sub bad">${r.links.lostOrWrong} link${r.links.lostOrWrong === 1 ? " is" : "s are"} lost or ${r.links.lostOrWrong === 1 ? "points" : "point"} to the wrong page and ${r.links.lostOrWrong === 1 ? "is" : "are"} being chased.</p>` : ""}${r.links.items.length ? `<div class="table-wrap"><table><thead><tr><th>Site</th><th>Page linked</th><th>Anchor</th><th>Status</th><th class="n">Cost</th></tr></thead><tbody>${r.links.items.map((l) => `<tr><td>${esc(l.vendor)}</td><td>${esc(l.target)}</td><td>${esc(l.anchor)}</td><td>${esc(l.status)}</td><td class="n">${esc(l.cost)}</td></tr>`).join("")}</tbody></table></div>` : ""}</section>`);
   }
   if (r.pr) {
     sections.push(`<section><h2>Press release</h2><p class="sub">${esc(r.pr.summary)}${r.pr.spend !== "—" ? ` · distribution ${esc(r.pr.spend)}` : ""}</p><div class="table-wrap"><table><thead><tr><th>Release</th><th>Status</th><th class="n">Placements</th><th class="n">Live</th><th class="n">Independent sources</th></tr></thead><tbody>${r.pr.releases.map((p) => `<tr><td>${esc(p.headline)}</td><td>${esc(p.status)}</td><td class="n">${p.placements}</td><td class="n">${p.live}</td><td class="n">${p.independentSources}</td></tr>`).join("")}</tbody></table></div></section>`);
@@ -478,17 +527,11 @@ ${s.watch.pages.length ? `<h3>Watching</h3><p class="sub">Pages that lost clicks
   if (r.next.items.length) {
     sections.push(`<section><h2>Next month — ${esc(r.next.monthLabel)}</h2><ul class="work">${r.next.items.map((n) => `<li><strong>${esc(n.title)}</strong>${n.why ? `<div class="sub">${esc(n.why)}</div>` : ""}</li>`).join("")}</ul>${r.next.more ? `<p class="sub">…and ${r.next.more} more.</p>` : ""}</section>`);
   }
-  if (r.notes.length) sections.push(`<section class="notes"><h2>Notes on these numbers</h2><ul>${r.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></section>`);
+  const honest = honestPart(r);
+  if (honest.attention.length || honest.notes.length) {
+    sections.push(`<section class="notes"><h2>The honest part</h2><p class="sub">What has not moved yet, and what these numbers can and cannot tell you.</p>${honest.attention.length ? `<h3>Needs attention</h3><ul class="work">${honest.attention.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}${honest.notes.length ? `<h3>About these numbers</h3><ul>${honest.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}</section>`);
+  }
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(r.client.name)} — ${esc(r.monthLabel)}</title><style>
-:root{color-scheme:light;--ink:#1b1f2a;--mute:#5b6372;--line:#e3e6ec;--accent:#4338ca;--good:#047857;--bad:#be123c;--bg:#fff}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-main{max-width:860px;margin:0 auto;padding:24px 16px 48px}header{border-bottom:2px solid var(--accent);padding-bottom:12px;margin-bottom:16px}
-h1{margin:0;font-size:24px}h2{font-size:17px;margin:24px 0 4px}h3{font-size:14px;margin:16px 0 4px}.sub{color:var(--mute);font-size:12.5px;margin:2px 0 8px}
-.headline{margin:0 0 8px;padding-left:18px;font-size:15px}.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:8px 0}
-.kpi{border:1px solid var(--line);border-radius:8px;padding:10px 12px}.kl{color:var(--mute);font-size:12px}.kv{font-size:22px;font-weight:650}.kc{font-size:12px;color:var(--mute)}
-.good{color:var(--good)}.bad{color:var(--bad)}table{width:100%;border-collapse:collapse;font-size:13px;margin:6px 0}th,td{text-align:left;padding:6px 8px;border-top:1px solid var(--line);vertical-align:top}
-th{color:var(--mute);font-weight:600;font-size:12px;border-top:0}.n{text-align:right;font-variant-numeric:tabular-nums}.tag{background:#eef0f6;color:var(--mute);border-radius:4px;padding:0 4px;font-size:11px}
-ul.work{margin:4px 0;padding-left:18px}ul.work li{margin:4px 0}.d{color:var(--mute);font-variant-numeric:tabular-nums}.early{font-style:italic}.notes{background:#f7f7fa;border-radius:8px;padding:4px 14px 10px;margin-top:24px}
-.table-wrap{overflow-x:auto}${LOCAL_CSS}@media print{main{padding:0}section{break-inside:avoid-page}.kpi{break-inside:avoid}}
-</style></head><body><main><header><h1>${esc(r.client.name)}</h1><div class="sub">Monthly SEO report — ${esc(r.monthLabel)}${r.client.domain ? ` · ${esc(r.client.domain)}` : ""}${r.preparedBy ? ` · prepared by ${esc(r.preparedBy)}` : ""}</div></header>${sections.join("")}</main></body></html>`;
+${REPORT_CSS}${LOCAL_CSS}
+</style></head><body><main><header><h1>${esc(r.client.name)}</h1><div class="sub">Monthly SEO report — ${esc(r.monthLabel)}${r.client.domain ? ` · ${esc(r.client.domain)}` : ""}${r.preparedBy ? ` · prepared by ${esc(r.preparedBy)}` : ""}</div></header>${sections.join("")}<footer>${esc(r.client.name)} · ${esc(r.monthLabel)}. Figures come from Google Search Console, the ranking checks and the work records, where this site has them. Where a number is not available, the report says so.</footer></main></body></html>`;
 }

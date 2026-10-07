@@ -173,7 +173,7 @@ function pageKeyOf(u) { return new URL(u).pathname; }
   assert.match(html, /Work completed/);
   assert.match(html, /<h2>Did it work\?<\/h2>/);
   assert.match(html, /Up after the work/);
-  assert.match(html, /<h3>Page improvements<\/h3>/, "work is grouped the way a shop owner thinks of it");
+  assert.match(html, /<h4>Page improvements<\/h4>/, "work is grouped the way a shop owner thinks of it");
   assert.doesNotMatch(html, /Rewrite the ceramic title/, "the internal title is never what a client reads");
   assert.match(html, /@media print/);
   const evil = renderReportHtml(buildReport({ ...base, client: { id: "p1", name: '<img src=x onerror=alert(1)> & "Co"' } }));
