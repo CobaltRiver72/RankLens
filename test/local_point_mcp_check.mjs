@@ -110,6 +110,8 @@ const DATA = (project) => ({
     { id: "mm1", projectId: P.id, keyword: "auto detailing near me", kind: "maps", locationScope: "local", locationName: "Naples,Florida,United States", device: "desktop", checkedAt: Date.now() - DAY, depth: 100, itemTypes: ["maps"], items: [{ type: "maps", rankGroup: 1, title: "Rival Detailing", domain: "rival.invalid", cid: "9", lat: 26.2, lng: -81.8 }, { type: "maps", rankGroup: 2, title: "So Fresh Test Detailers", domain: "sofresh.invalid", cid: "42", placeId: "ChIJtest", lat: 26.1421, lng: -81.7948, address: "1 Main St, Naples, FL" }] },
     // A Google check that says how it was run.
     { id: "oc1", projectId: P.id, keyword: "auto detailing near me", locationScope: "local", locationName: "Naples,Florida,United States", device: "desktop", checkedAt: Date.now() - DAY + 5000, depth: 20, itemTypes: ["organic"], items: [{ type: "organic", rankGroup: 1, domain: "sofresh.invalid", url: "https://sofresh.invalid/", title: "So Fresh" }], checkUrl: "https://www.google.com/search?q=auto+detailing+near+me", checkedFrom: { kind: "city-center", label: "Naples (city center)" }, resultsCount: 123000 },
+    // A check that was set aside (a bad run): serp_snapshot must flag it the way /api/v1/clients/:id/serp does.
+    { id: "oc2", projectId: P.id, keyword: "ceramic coating estero", locationScope: "local", locationName: "Estero,Florida,United States", device: "desktop", checkedAt: Date.now() - DAY + 9000, depth: 20, itemTypes: ["organic"], items: [{ type: "organic", rankGroup: 1, domain: "forum.invalid", url: "https://forum.invalid/t/1", title: "Forum" }], suspect: "only 1 organic result came back, 20 were asked for" },
   ],
   workItem: [], annotation: [], issue: [], "~tombstones": [],
 });
@@ -202,6 +204,11 @@ async function main() {
   assert.equal(snap.checkUrl, "https://www.google.com/search?q=auto+detailing+near+me");
   assert.equal(snap.googleReportedResults, 123000);
   log("  ok: serp_snapshot shows checkedFrom, checkUrl and Google's result count");
+  assert.equal(snap.suspect, undefined, "a good check carries no suspect field");
+  const aside = await call("serp_snapshot", { project: P.id, keyword: "ceramic coating estero" });
+  assert.equal(aside.suspect, true);
+  assert.equal(aside.suspectReason, "only 1 organic result came back, 20 were asked for");
+  log("  ok: serp_snapshot flags a set-aside check (suspect: true + suspectReason), like /api/v1 serp");
 }
 
 main()

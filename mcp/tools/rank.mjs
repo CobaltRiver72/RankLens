@@ -328,7 +328,8 @@ export function registerRankTools(server) {
         checkedFrom: check.checkedFrom ?? { kind: "city-center", label: checkedFromLabel(null, check.locationName) },
         ...(check.checkUrl ? { checkUrl: check.checkUrl } : {}),
         ...(check.resultsCount != null ? { googleReportedResults: check.resultsCount } : {}),
-        ...(check.suspect ? { suspect: check.suspect } : {}),
+        // Same shape as /api/v1/clients/:id/serp: a set-aside check is flagged, never shown as a good one.
+        ...(check.suspect ? { suspect: true, suspectReason: String(check.suspect) } : {}),
         ...(aside ? { newerCheckSetAside: { checkedAt: iso(aside.checkedAt), why: aside.suspect } } : {}),
         device: check.device,
         source: "dataforseo",
