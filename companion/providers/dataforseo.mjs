@@ -535,6 +535,30 @@ function mapsTaskPayload(item, language) {
   return payload;
 }
 
+/** Opening hours, compact: per weekday [[open, close]] in minutes from midnight (close 1440 = midnight). Null when none. */
+export function compactHours(wh) {
+  const tt = wh?.timetable;
+  if (!tt || typeof tt !== "object") return null;
+  const days = { monday: "mon", tuesday: "tue", wednesday: "wed", thursday: "thu", friday: "fri", saturday: "sat", sunday: "sun" };
+  const out = {};
+  let any = false;
+  for (const [long, short] of Object.entries(days)) {
+    const list = Array.isArray(tt[long]) ? tt[long] : [];
+    const spans = [];
+    for (const s of list) {
+      const o = s?.open, c = s?.close;
+      if (typeof o?.hour !== "number" || typeof c?.hour !== "number") continue;
+      const open = o.hour * 60 + (o.minute || 0);
+      let close = c.hour * 60 + (c.minute || 0);
+      if (close <= open) close += 1440; // past midnight
+      spans.push([open, Math.min(close, 1440)]);
+    }
+    out[short] = spans;
+    any = true;
+  }
+  return any ? out : null;
+}
+
 /** Keep the businesses (`maps_search`) in rank order, as the market store holds them. Paid placements are left out. */
 function trimMapsItems(rawItems) {
   const out = [];
@@ -558,6 +582,17 @@ function trimMapsItems(rawItems) {
       if (it.rating.value != null) row.ratingValue = it.rating.value;
       if (it.rating.votes_count != null) row.ratingVotes = it.rating.votes_count;
     }
+    // The rest of the profile the Maps result already carries (phase L1, free): extra categories, photos, claimed, the
+    // rating spread, opening hours, price level.
+    const ac = Array.isArray(it.additional_categories) ? it.additional_categories.filter((c) => typeof c === "string" && c).slice(0, 12) : [];
+    if (ac.length) row.additionalCategories = ac;
+    if (typeof it.total_photos === "number") row.totalPhotos = it.total_photos;
+    if (typeof it.is_claimed === "boolean") row.isClaimed = it.is_claimed;
+    const dist = it.rating_distribution ?? it.rating?.rating_distribution;
+    if (dist && typeof dist === "object") row.ratingDistribution = Object.fromEntries(Object.entries(dist).filter(([, v]) => typeof v === "number"));
+    const wh = compactHours(it.work_hours);
+    if (wh) row.workHours = wh;
+    if (typeof it.price_level === "string" && it.price_level) row.priceLevel = it.price_level;
     out.push(row);
   }
   return out;
@@ -605,3 +640,159 @@ export async function fetchLocationRows({ login, password, signal } = {}) {
 export function makeLocationBook({ login, password, cacheFile }) {
   return createLocationBook({ cacheFile, fetchRows: () => fetchLocationRows({ login, password }) });
 }
+
+// --- Business Data API: Google Business Profile (phase L1, PAID, per client switch "GBP tracking") -----------------
+//
+// Three task families, each `task_post` then `task_get/<id>` (no "/advanced"): my_business_info (a profile snapshot),
+// reviews (newest first, with the owner's reply) and my_business_updates (posts). A business is addressed by its Google
+// cid ("cid:<id>"), which the Maps checks give us. Prices: src/lib/dataforseo/prices.ts (BUSINESS_DATA).
+
+/** "2026-10-01 12:00:00 +00:00" → ms, or null. */
+export function parseDfsTime(v) {
+  if (typeof v !== "string" || !v) return null;
+  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\s*([+-]\d{2}):?(\d{2}))?/.exec(v.trim());
+  if (!m) return null;
+  const ms = Date.parse(`${m[1]}T${m[2]}${m[3] ? `${m[3]}:${m[4] ?? "00"}` : "Z"}`);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** A `google_business_info` item reduced to the profile fields RankLens compares and diffs. */
+export function parseBusinessInfo(it) {
+  if (!it || typeof it !== "object") return null;
+  const dist = it.rating_distribution ?? it.rating?.rating_distribution;
+  const topics = it.place_topics && typeof it.place_topics === "object" ? Object.entries(it.place_topics).filter(([, n]) => typeof n === "number" && n > 0).map(([topic, count]) => ({ topic, count })).sort((a, b) => b.count - a.count).slice(0, 30) : [];
+  const flat = (o) => (o && typeof o === "object" ? Object.values(o).flat().filter((x) => typeof x === "string") : []);
+  const out = { cid: it.cid != null ? String(it.cid) : undefined };
+  if (typeof it.title === "string") out.title = it.title;
+  if (typeof it.description === "string" && it.description) out.description = it.description.slice(0, 1500);
+  if (typeof it.category === "string") out.category = it.category;
+  if (Array.isArray(it.additional_categories)) out.additionalCategories = it.additional_categories.filter((c) => typeof c === "string").slice(0, 12);
+  if (typeof it.rating?.value === "number") out.rating = it.rating.value;
+  if (typeof it.rating?.votes_count === "number") out.reviews = it.rating.votes_count;
+  if (dist && typeof dist === "object") out.ratingDistribution = Object.fromEntries(Object.entries(dist).filter(([, v]) => typeof v === "number"));
+  if (typeof it.total_photos === "number") out.totalPhotos = it.total_photos;
+  if (typeof it.is_claimed === "boolean") out.isClaimed = it.is_claimed;
+  const wh = compactHours(it.work_time?.work_hours ?? it.work_hours);
+  if (wh) out.workHours = wh;
+  if (typeof it.phone === "string") out.phone = it.phone;
+  if (typeof it.url === "string") out.website = it.url;
+  if (typeof it.address === "string") out.address = it.address;
+  if (topics.length) out.topics = topics;
+  const av = flat(it.attributes?.available_attributes), un = flat(it.attributes?.unavailable_attributes);
+  if (av.length || un.length) out.attributes = { available: av.slice(0, 60), unavailable: un.slice(0, 60) };
+  return out;
+}
+
+/** `google_reviews_search` items → [{ reviewId, rating, text, at, reviewer, ownerAnswer, ownerAt, highlights }]. */
+export function parseReviews(items) {
+  const out = [];
+  for (const it of Array.isArray(items) ? items : []) {
+    const id = it?.review_id ?? it?.reviews_id;
+    if (!id) continue;
+    const hl = Array.isArray(it.review_highlights) ? it.review_highlights.map((h) => (typeof h === "string" ? h : h?.highlight ?? h?.text)).filter((h) => typeof h === "string").slice(0, 8) : [];
+    out.push({
+      reviewId: String(id),
+      rating: typeof it.rating?.value === "number" ? it.rating.value : null,
+      text: typeof (it.review_text ?? it.original_review_text) === "string" ? String(it.review_text ?? it.original_review_text).slice(0, 4000) : null,
+      at: parseDfsTime(it.timestamp),
+      reviewer: typeof it.profile_name === "string" ? it.profile_name.slice(0, 120) : null,
+      ownerAnswer: typeof it.owner_answer === "string" && it.owner_answer ? it.owner_answer.slice(0, 4000) : null,
+      ownerAt: parseDfsTime(it.owner_timestamp),
+      ...(hl.length ? { highlights: hl } : {}),
+    });
+  }
+  return out;
+}
+
+/** `google_business_update` items → [{ postId, text, at, url }]. */
+export function parsePosts(items) {
+  const out = [];
+  for (const it of Array.isArray(items) ? items : []) {
+    if (!it || typeof it !== "object") continue;
+    const text = [it.post_title, it.post_text ?? it.snippet ?? it.description].filter((x) => typeof x === "string" && x).join(" — ");
+    const at = parseDfsTime(it.timestamp ?? it.post_date);
+    const id = it.post_id ?? it.url ?? (text || at ? `${at ?? ""}|${text.slice(0, 60)}` : null);
+    if (!id) continue;
+    out.push({ postId: String(id).slice(0, 300), text: text ? text.slice(0, 3000) : null, at, url: typeof it.url === "string" ? it.url : null });
+  }
+  return out;
+}
+
+const BIZ_PARSE = { my_business_info: (items) => parseBusinessInfo(items?.[0]), reviews: parseReviews, my_business_updates: parsePosts };
+
+async function pollBusinessTask(family, id, auth, deadline, { initialDelay, signal }) {
+  if (initialDelay) await sleep(POLL_DELAY_MS);
+  let notFoundSince = 0;
+  while (Date.now() < deadline) {
+    if (signal?.aborted) throw new Error("Cancelled");
+    const json = await dfsRequest(`/v3/business_data/google/${family}/task_get/${id}`, "GET", auth, undefined, signal);
+    const task = Array.isArray(json.tasks) ? json.tasks[0] : null;
+    const code = task?.status_code;
+    if (code === 20000) return { items: Array.isArray(task?.result?.[0]?.items) ? task.result[0].items : [], proof: taskProof(task) };
+    if (code === 40102) return { items: [], proof: taskProof(task) }; // nothing found: an answer, not an error
+    const pending = code === 20100 || code === 40601 || code === 40602;
+    if (!pending && /not found/i.test(task?.status_message || "")) {
+      notFoundSince ||= Date.now();
+      if (Date.now() - notFoundSince > NOT_FOUND_GRACE_MS) throw new Error(`${task.status_message} (persisted past the grace window)`);
+    } else if (!pending && code) {
+      throw new Error(task?.status_message || `task_get status ${code}`);
+    }
+    await sleep(POLL_DELAY_MS);
+  }
+  throw new Error(`Timed out waiting for DataForSEO task ${id}: it stays retrievable (free) for 30 days`);
+}
+
+/**
+ * One Business Data family for many businesses, 100 tasks to a POST, the standard queue.
+ * @param {"my_business_info"|"reviews"|"my_business_updates"} family
+ * @param {{id:string,cid:string,depth?:number,locationCode?:number}[]} items
+ * @returns {Promise<{id:string,cid:string,ok:boolean,error?:string,data?:any,taskId?:string,proof?:object}[]>}
+ */
+async function businessCheck(family, items, opts = {}) {
+  const { login, password, language = DEFAULT_LANGUAGE, signal } = opts;
+  if (!login || !password) throw new Error("DataForSEO requires login and password.");
+  const auth = authHeader(login, password);
+  const parse = BIZ_PARSE[family];
+  const results = [];
+  for (let i = 0; i < items.length; i += 100) {
+    if (signal?.aborted) break;
+    const batch = items.slice(i, i + 100);
+    const body = batch.map((it) => ({
+      keyword: `cid:${it.cid}`,
+      location_code: it.locationCode ?? 2840,
+      language_code: language,
+      ...(family === "reviews" ? { depth: Math.min(4490, Math.max(10, Math.ceil((it.depth ?? 20) / 10) * 10)), sort_by: "newest" } : {}),
+      ...(family === "my_business_updates" ? { depth: Math.min(200, Math.max(10, Math.ceil((it.depth ?? 10) / 10) * 10)) } : {}),
+    }));
+    let tasks;
+    try {
+      const json = await dfsRequest(`/v3/business_data/google/${family}/task_post`, "POST", auth, body, signal);
+      tasks = Array.isArray(json.tasks) ? json.tasks : [];
+    } catch (e) {
+      for (const it of batch) results.push({ id: it.id, cid: it.cid, ok: false, error: String(e?.message || e) });
+      continue;
+    }
+    const deadline = Date.now() + BATCH_DEADLINE_MS;
+    let waited = false;
+    for (let k = 0; k < batch.length; k++) {
+      const it = batch[k];
+      const tid = tasks[k]?.id;
+      if (!tid) {
+        results.push({ id: it.id, cid: it.cid, ok: false, error: tasks[k]?.status_message || "DataForSEO returned no task id" });
+        continue;
+      }
+      try {
+        const got = await pollBusinessTask(family, tid, auth, deadline, { initialDelay: !waited, signal });
+        results.push({ id: it.id, cid: it.cid, ok: true, data: parse(got.items), taskId: tid, proof: got.proof });
+      } catch (e) {
+        results.push({ id: it.id, cid: it.cid, ok: false, error: String(e?.message || e), taskId: tid });
+      }
+      waited = true;
+    }
+  }
+  return results;
+}
+
+export const businessInfo = (items, opts) => businessCheck("my_business_info", items, opts);
+export const businessReviews = (items, opts) => businessCheck("reviews", items, opts);
+export const businessUpdates = (items, opts) => businessCheck("my_business_updates", items, opts);

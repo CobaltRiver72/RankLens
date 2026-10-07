@@ -49,6 +49,8 @@ export interface CompetitorRow {
   directory: boolean;
   /** How the business was matched to the domain, when a map listing had no website. */
   matchedBy?: "website" | "name";
+  /** Its Google listing id, when it is in the map pack (what the business profile reads are keyed on). */
+  cid?: string;
   rating?: number;
   votes?: number;
   category?: string;
@@ -231,6 +233,7 @@ export function buildCompetitorView(o: {
       mapsKeywords: e.maps.size,
       directory: !!e.domain && isDirectory(e.domain),
       ...(e.matchedBy ? { matchedBy: e.matchedBy } : {}),
+      ...(e.cid ? { cid: e.cid } : {}),
       ...(e.rating != null ? { rating: e.rating } : {}),
       ...(e.votes != null ? { votes: e.votes } : {}),
       ...(e.category ? { category: e.category } : {}),

@@ -352,3 +352,10 @@ Hostinger's CDN (hcdn) replaces the app's CSP header with its own `upgrade-insec
 not the app's). The policy now also goes out as a `<meta http-equiv>` tag in the sign-in page and the SPA shell (`server/csp.mjs`), which the edge leaves alone;
 the browser enforces both. `frame-ancestors` stays header-only (meta ignores it); X-Frame-Options DENY covers framing. `curl -I` will still show only the
 edge's header: check the page body (`curl -s …/login | grep http-equiv`) instead.
+
+### 2026-10-07: Local phase L1 built, Google Business Profile intelligence (paid reads OFF)
+Competitors has a 4th tab, **Business profiles**: you vs your main competitors on categories, rating, reviews, photos, claimed and hours (free, from the stored map checks), a "What to fix"
+list with evidence, and a business drawer. The per-client **GBP tracking** switch (OFF for every client; cost shown, second click) reads daily profile snapshots, weekly reviews and posts
+(about $0.37 a month for six businesses). New MCP: `gbp_compare`, `gbp_reviews`, `gbp_changes`, `set_gbp_tracking`; LinkMap read route `/api/v1/clients/:id/gbp`. Tested on a fake DataForSEO only; the
+Business Data request formats still want one real read (a few hundredths of a cent, the user's yes first). Portfolio column and Today's Focus alerts for GBP are not built. See docs/LOCAL-AND-AI-PLAN.md.
+

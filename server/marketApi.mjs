@@ -17,6 +17,12 @@
 // GET  /api/market/listings?client=&domain=&name=[&name=]   the client's own Google listing in the stored map checks, with its pin
 // POST /api/market/find-listing?client=&query=&location=&domain=&name=[&confirm=1]
 //      look for the client's listing with one Google Maps check (live queue, $0.002). Without confirm=1 only the cost. SPENDS.
+// Google Business Profile (phase L1; the paid reads only for clients whose "GBP tracking" switch is on):
+// GET  /api/market/gbp/compare?client=       the Business profiles table, "what to fix", the switch's state and cost
+// GET  /api/market/gbp/plan?client=[&reviews=0&posts=0&backfill=1]   who would be read and the monthly cost of that choice. Spends nothing.
+// GET  /api/market/gbp/reviews?client=&cid=[&unansweredOnly=1&limit=]   a business's stored reviews and their numbers
+// GET  /api/market/gbp/history?client=&cid=  a business's profile snapshots, oldest first
+// POST /api/market/gbp/run?client=[&confirm=1]   read what is due NOW (the switch must be on). Without confirm=1 only the cost. SPENDS.
 // GET  /api/market/geocode?q=                               a place name → a point (OpenStreetMap), for "check from another city"
 //
 // Competitors' backlinks (Phase 2), never mixed with the client's own:
@@ -38,6 +44,8 @@ import { estimatePull, fetchBacklinks, pullCompetitorBacklinks, pullSources } fr
 import { groupByDay } from "../src/lib/serp/changes.ts";
 import { mapsCheckCost } from "../src/lib/serp/depth.ts";
 import { createGeocoder } from "./geocode.mjs";
+import { gbpCompare } from "./gbpTracker.mjs";
+import { reviewStats } from "../src/lib/gbp/tracking.ts";
 
 const DAY = 86_400_000;
 const MAX_BODY = 12 * 1024 * 1024;
@@ -57,7 +65,7 @@ async function readBody(req) {
   }
 }
 
-export function createMarketApi({ store, scheduler, sendJson, spend = null, now = Date.now, mapsLive = null, geocoder = createGeocoder() }) {
+export function createMarketApi({ store, scheduler, sendJson, spend = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, readProject = null }) {
   const days = (url, dflt) => {
     const n = Number(url.searchParams.get("days"));
     return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 3650) : dflt;
@@ -126,6 +134,41 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
         const names = url.searchParams.getAll("name").slice(0, 6);
         const domains = url.searchParams.getAll("domain").slice(0, 4);
         return sendJson(res, 200, { ok: true, listings: store.mapsListings(client, { domains, names }) }), true;
+      }
+      if (p.startsWith("/api/market/gbp/")) {
+        if (!needClient()) return true;
+        const q = (k) => url.searchParams.get(k);
+        const project = readProject ? await readProject(client) : null;
+        if (!project) return sendJson(res, 404, { ok: false, code: "no-such-client", message: "That client isn't in the vault (yet)." }), true;
+        if (req.method === "GET" && p === "/api/market/gbp/compare") return sendJson(res, 200, { ok: true, ...gbpCompare(store, project, now()) }), true;
+        if (req.method === "GET" && p === "/api/market/gbp/plan") {
+          if (!gbp) return sendJson(res, 503, { ok: false, code: "gbp-off", message: "Business profile reads aren't set up on this server." }), true;
+          const proposed = { on: true, reviews: q("reviews") !== "0", posts: q("posts") !== "0", backfill: q("backfill") === "1" };
+          const pv = gbp.preview(project, proposed);
+          return sendJson(res, 200, { ok: true, ...pv, proposed }), true;
+        }
+        if (req.method === "GET" && p === "/api/market/gbp/reviews") {
+          const cid = q("cid");
+          if (!cid) return sendJson(res, 400, { ok: false, code: "cid-required" }), true;
+          const all = store.reviewsOf(client, cid, { limit: 1000 });
+          const list = q("unansweredOnly") === "1" ? all.filter((r) => !r.ownerAnswer) : all;
+          return sendJson(res, 200, { ok: true, cid, stats: reviewStats(all, now()), reviews: list.slice(0, Math.min(Number(q("limit")) || 50, 500)) }), true;
+        }
+        if (req.method === "GET" && p === "/api/market/gbp/history") {
+          const cid = q("cid");
+          if (!cid) return sendJson(res, 400, { ok: false, code: "cid-required" }), true;
+          return sendJson(res, 200, { ok: true, cid, snapshots: store.profileHistory(client, cid) }), true;
+        }
+        if (req.method === "POST" && p === "/api/market/gbp/run") {
+          if (!gbp) return sendJson(res, 503, { ok: false, code: "gbp-off", message: "Business profile reads aren't set up on this server." }), true;
+          if (!project.gbpTracking?.on) return sendJson(res, 409, { ok: false, code: "tracking-off", message: "GBP tracking is off for this client: switch it on first (it shows its cost)." }), true;
+          const pl = gbp.plan(project, { force: true });
+          if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, costUsd: pl.runUsd, businesses: pl.businesses.length, due: { profile: pl.due.profile.length, reviews: pl.due.reviews.length, posts: pl.due.posts.length } }), true;
+          const run = {};
+          await gbp.run({ project: [project] }, run, { projectId: client, force: true });
+          return sendJson(res, run.gbp?.stopped ? 429 : 200, { ok: !run.gbp?.stopped, run: run.gbp ?? null, message: run.gbp?.stopped }), true;
+        }
+        return sendJson(res, 404, { ok: false, code: "not-found" }), true;
       }
       if (req.method === "GET" && p === "/api/market/geocode") {
         try {

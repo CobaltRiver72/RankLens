@@ -696,6 +696,11 @@ async function startMarket() {
     await optionalStart("LinkMap read API", () => mountV1Read(opened.store));
     await optionalStart("LinkMap job queue", () => mountLinkmapQueue(opened.store));
     let scheduler = null;
+    // Google Business Profile reads (phase L1, paid): only for clients whose "GBP tracking" switch is on. Made here so the
+    // switch's own run-now route works even when the timer is off.
+    const M0 = await import("./placementMonitor.mjs");
+    const G = await import("./gbpTracker.mjs");
+    const gbpTracker = G.createGbpTracker({ store: opened.store, spend: companion.spend, provider: G.dataforseoGbp() });
     if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_RANK_SCHEDULER ?? "").trim())) {
       console.log(`[ranklens] market     store on; rank schedule off (RANKLENS_RANK_SCHEDULER=${process.env.RANKLENS_RANK_SCHEDULER})`);
     } else {
@@ -707,6 +712,7 @@ async function startMarket() {
         spend: companion.spend,
         serp: R.dataforseoSerp(),
         maps: R.dataforseoMaps(),
+        gbp: gbpTracker,
         // Monthly competitor backlink pulls (lib/market/pullSchedule.ts): off per client until switched on.
         pullCompetitor: async (o) => (await import("./backlinkPull.mjs")).pullCompetitorBacklinks({ store: opened.store, spend: companion.spend }, o),
         stateFile: path.join(STATE_DIR, "market", "schedule.json"),
@@ -714,7 +720,7 @@ async function startMarket() {
       scheduler.start();
       console.log("[ranklens] market     store on; rank schedule on (only clients whose schedule is switched on)");
     }
-    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, spend: companion.spend, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
+    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, spend: companion.spend, gbp: gbpTracker, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
   } catch (e) {
     console.error("[ranklens] market store failed to start:", e);
   }

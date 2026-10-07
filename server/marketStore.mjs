@@ -80,6 +80,51 @@ CREATE TABLE IF NOT EXISTS serp_event_note (
   updated_by TEXT
 );
 CREATE INDEX IF NOT EXISTS serp_event_note_project ON serp_event_note (project);
+-- Google Business Profile tracking (phase L1, paid, per client switch). Snapshots are one row per business per day;
+-- reviews and posts are kept once each (their ids), so reading the newest again adds only what is new.
+CREATE TABLE IF NOT EXISTS gbp_profile (
+  client TEXT NOT NULL,
+  cid TEXT NOT NULL,
+  day TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  json TEXT NOT NULL,
+  PRIMARY KEY (client, cid, day)
+);
+CREATE TABLE IF NOT EXISTS gbp_review (
+  client TEXT NOT NULL,
+  cid TEXT NOT NULL,
+  review_id TEXT NOT NULL,
+  rating REAL,
+  text TEXT,
+  at INTEGER,
+  reviewer TEXT,
+  owner_answer TEXT,
+  owner_at INTEGER,
+  highlights TEXT,
+  seen_at INTEGER NOT NULL,
+  PRIMARY KEY (client, cid, review_id)
+);
+CREATE INDEX IF NOT EXISTS gbp_review_at ON gbp_review (client, cid, at);
+CREATE TABLE IF NOT EXISTS gbp_post (
+  client TEXT NOT NULL,
+  cid TEXT NOT NULL,
+  post_id TEXT NOT NULL,
+  at INTEGER,
+  text TEXT,
+  url TEXT,
+  seen_at INTEGER NOT NULL,
+  PRIMARY KEY (client, cid, post_id)
+);
+-- When each read last SUCCEEDED (kind: profile | reviews | posts), and when one last failed (a failed read waits a day).
+CREATE TABLE IF NOT EXISTS gbp_run (
+  client TEXT NOT NULL,
+  cid TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  ok_at INTEGER,
+  fail_at INTEGER,
+  fail_reason TEXT,
+  PRIMARY KEY (client, cid, kind)
+);
 -- Competitors' backlinks (Phase 2): one import = one export file (Ahrefs, Semrush, Mangools) or one API pull,
 -- for ONE competitor of ONE client. Only complete imports count; the latest per tool + report is current.
 CREATE TABLE IF NOT EXISTS bl_import (
@@ -167,7 +212,7 @@ export async function openMarketStore(file) {
     // A check is "organic" (the Google results page, with its 3-result local pack) or "maps" (Google Maps' businesses,
     // the map pack's top 10 and beyond). A maps item carries the business's details; a business with no website is
     // identified by its cid / place id.
-    for (const col of ["cid TEXT", "place_id TEXT", "rating REAL", "votes INTEGER", "category TEXT", "address TEXT", "phone TEXT", "lat REAL", "lng REAL"]) {
+    for (const col of ["cid TEXT", "place_id TEXT", "rating REAL", "votes INTEGER", "category TEXT", "address TEXT", "phone TEXT", "lat REAL", "lng REAL", "extra TEXT"]) {
       try {
         db.exec(`ALTER TABLE serp_item ADD COLUMN ${col}`);
       } catch {
@@ -233,12 +278,23 @@ function createMarketStore(db, file) {
       );
       const ins = prep("INSERT INTO serp_item (check_id, type, pos, domain, url, title) VALUES (?, ?, ?, ?, ?, ?)");
       let pack = 0;
-      const insMaps = prep("INSERT INTO serp_item (check_id, type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng) VALUES (?, 'maps', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+      const insMaps = prep("INSERT INTO serp_item (check_id, type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng, extra) VALUES (?, 'maps', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
       const t = (v, n) => (v == null || v === "" ? null : String(v).slice(0, n));
       const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+      // The listing's other profile facts (phase L1): extra categories, photos, claimed, rating spread, hours, price level.
+      const extraOf = (it) => {
+        const x = {};
+        if (Array.isArray(it.additionalCategories) && it.additionalCategories.length) x.ac = it.additionalCategories.slice(0, 12).map((c) => String(c).slice(0, 80));
+        if (num(it.totalPhotos) != null) x.ph = it.totalPhotos;
+        if (typeof it.isClaimed === "boolean") x.cl = it.isClaimed ? 1 : 0;
+        if (it.ratingDistribution && typeof it.ratingDistribution === "object") x.rd = it.ratingDistribution;
+        if (it.workHours && typeof it.workHours === "object") x.wh = it.workHours;
+        if (it.priceLevel) x.pl = String(it.priceLevel).slice(0, 12);
+        return Object.keys(x).length ? JSON.stringify(x).slice(0, 2000) : null;
+      };
       for (const it of c.items ?? []) {
         if (c.kind === "maps") {
-          if (it?.type === "maps" && it.rankGroup != null) insMaps.run(String(c.id), Math.floor(it.rankGroup), host(it.domain || it.url), t(it.url, 2000), t(it.title, 300), t(it.cid, 40), t(it.placeId, 80), num(it.ratingValue), num(it.ratingVotes), t(it.category, 120), t(it.address, 300), t(it.phone, 40), num(it.lat), num(it.lng));
+          if (it?.type === "maps" && it.rankGroup != null) insMaps.run(String(c.id), Math.floor(it.rankGroup), host(it.domain || it.url), t(it.url, 2000), t(it.title, 300), t(it.cid, 40), t(it.placeId, 80), num(it.ratingValue), num(it.ratingVotes), t(it.category, 120), t(it.address, 300), t(it.phone, 40), num(it.lat), num(it.lng), extraOf(it));
           continue;
         }
         if (it?.type === "organic" && it.rankGroup != null) {
@@ -258,8 +314,26 @@ function createMarketStore(db, file) {
 
   const has = (id) => !!prep("SELECT 1 FROM serp_check WHERE id = ?").get(String(id));
 
+  /** The stored extra profile facts back into item fields. */
+  const extraIn = (text) => {
+    if (!text) return {};
+    try {
+      const x = JSON.parse(text);
+      return {
+        ...(x.ac ? { additionalCategories: x.ac } : {}),
+        ...(x.ph != null ? { totalPhotos: x.ph } : {}),
+        ...(x.cl != null ? { isClaimed: !!x.cl } : {}),
+        ...(x.rd ? { ratingDistribution: x.rd } : {}),
+        ...(x.wh ? { workHours: x.wh } : {}),
+        ...(x.pl ? { priceLevel: x.pl } : {}),
+      };
+    } catch {
+      return {};
+    }
+  };
+
   const itemsOf = (checkId, limit = 100) =>
-    prep("SELECT type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng FROM serp_item WHERE check_id = ? ORDER BY type, pos LIMIT ?")
+    prep("SELECT type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng, extra FROM serp_item WHERE check_id = ? ORDER BY type, pos LIMIT ?")
       .all(String(checkId), limit)
       .map((r) => ({
         type: r.type,
@@ -275,6 +349,7 @@ function createMarketStore(db, file) {
         ...(r.address ? { address: r.address } : {}),
         ...(r.phone ? { phone: r.phone } : {}),
         ...(r.lat != null && r.lng != null ? { lat: r.lat, lng: r.lng } : {}),
+        ...extraIn(r.extra),
       }));
 
   const json = (t) => {
@@ -497,6 +572,102 @@ function createMarketStore(db, file) {
     )
       .all(String(project), kind, from, to, keyword ? kwKey(keyword) : null, keyword ? kwKey(keyword) : null, limit)
       .map((r) => ({ ...rowOut(r, items), itemTypes: r.item_types ? String(r.item_types).split(",") : [] }));
+  }
+
+
+  // --- Google Business Profile tracking (phase L1, paid) ------------------------------------------------------
+
+  const dayOfMs = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+  /** Keep a profile snapshot for a day (the newest of the day wins). Returns the snapshot BEFORE it (any earlier day), or null. */
+  function putProfile(client, cid, at, profile) {
+    const day = dayOfMs(at);
+    const prev = prep("SELECT json, day FROM gbp_profile WHERE client = ? AND cid = ? AND day < ? ORDER BY day DESC LIMIT 1").get(String(client), String(cid), day);
+    prep("INSERT OR REPLACE INTO gbp_profile (client, cid, day, at, json) VALUES (?, ?, ?, ?, ?)").run(String(client), String(cid), day, Math.floor(at), JSON.stringify(profile).slice(0, 60000));
+    return prev ? { day: prev.day, profile: JSON.parse(prev.json) } : null;
+  }
+
+  /** The newest profile snapshot per business of a client: { cid → { day, at, profile } }. */
+  function latestProfiles(client) {
+    const out = {};
+    for (const r of prep("SELECT cid, day, at, json FROM gbp_profile p WHERE client = ? AND day = (SELECT MAX(day) FROM gbp_profile x WHERE x.client = p.client AND x.cid = p.cid)").all(String(client))) {
+      out[r.cid] = { day: r.day, at: r.at, profile: JSON.parse(r.json) };
+    }
+    return out;
+  }
+
+  /** A business's snapshots, oldest first (for its history). */
+  function profileHistory(client, cid, { limit = 120 } = {}) {
+    return prep("SELECT day, at, json FROM gbp_profile WHERE client = ? AND cid = ? ORDER BY day DESC LIMIT ?").all(String(client), String(cid), limit).reverse().map((r) => ({ day: r.day, at: r.at, profile: JSON.parse(r.json) }));
+  }
+
+  /** Store reviews; one already stored keeps its row but takes a new owner reply. Returns { added, replied } counts. */
+  function addReviews(client, cid, reviews, at) {
+    const sel = prep("SELECT owner_answer FROM gbp_review WHERE client = ? AND cid = ? AND review_id = ?");
+    const ins = prep("INSERT INTO gbp_review (client, cid, review_id, rating, text, at, reviewer, owner_answer, owner_at, highlights, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    const upd = prep("UPDATE gbp_review SET owner_answer = ?, owner_at = ? WHERE client = ? AND cid = ? AND review_id = ?");
+    let added = 0;
+    let replied = 0;
+    const fresh = [];
+    db.exec("BEGIN");
+    try {
+      for (const r of reviews) {
+        if (!r?.reviewId) continue;
+        const cur = sel.get(String(client), String(cid), String(r.reviewId));
+        if (!cur) {
+          ins.run(String(client), String(cid), String(r.reviewId), r.rating ?? null, r.text ?? null, r.at ?? null, r.reviewer ?? null, r.ownerAnswer ?? null, r.ownerAt ?? null, r.highlights?.length ? JSON.stringify(r.highlights) : null, Math.floor(at));
+          added++;
+          fresh.push(r);
+        } else if (!cur.owner_answer && r.ownerAnswer) {
+          upd.run(r.ownerAnswer, r.ownerAt ?? null, String(client), String(cid), String(r.reviewId));
+          replied++;
+        }
+      }
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+    return { added, replied, fresh };
+  }
+
+  const reviewOut = (r) => ({ reviewId: r.review_id, rating: r.rating, text: r.text, at: r.at, reviewer: r.reviewer, ownerAnswer: r.owner_answer, ownerAt: r.owner_at, ...(r.highlights ? { highlights: JSON.parse(r.highlights) } : {}) });
+
+  /** A business's stored reviews, newest first. */
+  function reviewsOf(client, cid, { limit = 200, unansweredOnly = false } = {}) {
+    return prep(`SELECT * FROM gbp_review WHERE client = ? AND cid = ? ${unansweredOnly ? "AND owner_answer IS NULL" : ""} ORDER BY COALESCE(at, seen_at) DESC LIMIT ?`).all(String(client), String(cid), limit).map(reviewOut);
+  }
+  /** How many reviews are stored per business of a client. */
+  const reviewCounts = (client) => Object.fromEntries(prep("SELECT cid, COUNT(*) AS n FROM gbp_review WHERE client = ? GROUP BY cid").all(String(client)).map((r) => [r.cid, r.n]));
+
+  function addPosts(client, cid, posts, at) {
+    const ins = prep("INSERT OR IGNORE INTO gbp_post (client, cid, post_id, at, text, url, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    const fresh = [];
+    db.exec("BEGIN");
+    try {
+      for (const p of posts) {
+        if (!p?.postId) continue;
+        if (Number(ins.run(String(client), String(cid), String(p.postId), p.at ?? null, p.text ?? null, p.url ?? null, Math.floor(at)).changes)) fresh.push(p);
+      }
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+    return { added: fresh.length, fresh };
+  }
+  const postsOf = (client, cid, { limit = 50 } = {}) => prep("SELECT post_id, at, text, url FROM gbp_post WHERE client = ? AND cid = ? ORDER BY COALESCE(at, seen_at) DESC LIMIT ?").all(String(client), String(cid), limit).map((r) => ({ postId: r.post_id, at: r.at, text: r.text, url: r.url }));
+  const postCids = (client) => prep("SELECT DISTINCT cid FROM gbp_post WHERE client = ?").all(String(client)).map((r) => r.cid);
+
+  /** When each read of a business last succeeded / failed: { `${cid}|${kind}` → { okAt, failAt, failReason } }. */
+  function gbpRuns(client) {
+    const out = {};
+    for (const r of prep("SELECT cid, kind, ok_at, fail_at, fail_reason FROM gbp_run WHERE client = ?").all(String(client))) out[`${r.cid}|${r.kind}`] = { okAt: r.ok_at, failAt: r.fail_at, failReason: r.fail_reason };
+    return out;
+  }
+  function markGbpRun(client, cid, kind, ok, at, reason = null) {
+    if (ok) prep("INSERT INTO gbp_run (client, cid, kind, ok_at) VALUES (?, ?, ?, ?) ON CONFLICT(client, cid, kind) DO UPDATE SET ok_at = excluded.ok_at, fail_at = NULL, fail_reason = NULL").run(String(client), String(cid), kind, Math.floor(at));
+    else prep("INSERT INTO gbp_run (client, cid, kind, fail_at, fail_reason) VALUES (?, ?, ?, ?, ?) ON CONFLICT(client, cid, kind) DO UPDATE SET fail_at = excluded.fail_at, fail_reason = excluded.fail_reason").run(String(client), String(cid), kind, Math.floor(at), String(reason ?? "").slice(0, 300));
   }
 
   // --- the change log ----------------------------------------------------------------------------
@@ -744,5 +915,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, history, positions, lastChecked, lastGood, mapsListings, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
+  return { file, db, addCheck, has, latest, history, positions, lastChecked, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
 }

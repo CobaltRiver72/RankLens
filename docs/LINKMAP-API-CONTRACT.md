@@ -333,6 +333,18 @@ data from before 2026-10-06):
   carry `lat` and `lng` per business.
 - A change of where a keyword is checked from is one change-log event of kind `origin-change`; no moves are read across it.
 
+**Business profiles (Local phase L1, 2026-10-06; `docs/LOCAL-AND-AI-PLAN.md`).** Read-only, scope `read`, spends nothing.
+`GET /api/v1/clients/:id/gbp` returns `{schemaVersion, client, asOf, tracking: {on, reviews, posts, backfill}, checkedAt, hasPaid, rows, fixes}`:
+- `rows`: the client (`isYou: true`) and its main competitors (the businesses in BOTH the organic and map top 10, then the map pack's top
+  few), at most 10. Each: `{cid, name, domain, address, primaryCategory, categories[], rating, reviews, photos, claimed, hoursPerWeek,
+  openDays, mapKeywords, bestMaps, source: "maps" | "profile", asOf?}` from the stored map checks (free); with GBP tracking on and read,
+  also `reviews30, reviews90, replyRate, medianReplyHours, unanswered, posts30, lastPostAt, topics: [{topic, count}]`. A number the data
+  doesn't have is absent, never zero.
+- `fixes`: plain, ordered "what to fix" items `{id, severity: "high" | "normal", text, evidence[], source: "maps check" | "tracking"}`.
+- Review topics (`topics`, Google's own `place_topics`) and each competitor's categories are content ideas for LinkMap.
+- Changes (a category added, hours, rating drop, new post, a review burst) are change-log events of kind `gbp_*` under `/serp`-adjacent
+  `GET /api/v1/clients/:id/gbp/changes?from=&to=` → `{items: [{id, at, day, kind, severity, who, summary}], nextCursor}`.
+
 **GSC-derived reads (Keyword Map snapshot).** Not in v1. A passthrough that runs the MCP tools inside the server would load the
 whole vault into the production server's memory (the reason the vault was shrunk), so it is not built. Real endpoints for those
 reads, from the server's own stores, are a follow-up (v1.2). Until then LinkMap keeps its MCP-child pull for them.

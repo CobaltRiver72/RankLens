@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 115 tools: 96 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 119 tools: 100 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -481,6 +481,20 @@ Set where a tracked keyword's Google checks are run from: `home` (the confirmed 
 | `lat` | number |  |  |
 | `lng` | number |  |  |
 | `label` | string |  | What the app shows: "Estero center". |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_gbp_tracking`
+
+The per-client "GBP tracking" switch (OFF for every client until the user turns it on). On: every day the server reads a profile snapshot of the client and its main competitors (DataForSEO Business Data, about $0.0015 each), weekly their newest reviews with the owner's replies (about $0.0015) and posts (about $0.002), inside the daily spend ceiling; changes become dated events. Switching on SPENDS: without confirm: true it returns only who would be read and the monthly cost (about $0.40 for six businesses). `backfill` also reads the last 200 reviews of each business once (about $0.09 for six). Off needs no confirm. Agree it with the user first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `on` | boolean | yes |  |
+| `reviews` | boolean |  | Read reviews weekly (default true). |
+| `posts` | boolean |  | Read posts weekly (default true). |
+| `backfill` | boolean |  | Also read each business's last 200 reviews once (default false). |
+| `confirm` | boolean |  | Must be true to switch on. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `set_project_domain`
@@ -1023,6 +1037,35 @@ Write the user's review of one change (an id from serp_changes) or a whole day (
 | `reviewed` | boolean |  |  |
 | `action` | string |  |  |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `gbp_compare`
+
+Read-only. The client's Google Business Profile next to its main competitors' (the businesses in BOTH the organic and the map top 10, then the map pack's top few; at most 10): primary and extra categories, rating, reviews, photos, claimed, weekly opening hours, and where the client trails most competitors. Then "what to fix": plain items, each with its evidence ("4 of 5 competitors list 'Paint protection film service' as a category; you don't"). The numbers come from the stored map checks (free, dated). With GBP tracking on (set_gbp_tracking), daily profile snapshots, review pace and reply rate, unanswered reviews and posting pace are added; without it the paid items are simply absent, never guessed. Needs the client's map pack checks (set_maps_schedule).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
+### `gbp_reviews`
+
+Read-only. The stored reviews of one business (default: the client's own), newest first, each with its rating, text, date and the owner's reply if any, plus the numbers: reviews in the last 30 and 90 days, reply rate, median hours to reply, unanswered count. `unansweredOnly: true` lists the reviews to reply to. Reviews exist only once GBP tracking (set_gbp_tracking) has read them: the first read is the newest 20 (or 200 with the one-off backfill), then weekly, so older reviews are not in the numbers (the result says how far back they go).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `cid` | string |  | The business's Google cid (gbp_compare lists them). Default: the client's own listing. |
+| `unansweredOnly` | boolean |  |  |
+| `limit` | integer |  |  |
+
+### `gbp_changes`
+
+Read-only. Dated changes found by GBP tracking in the client's and its competitors' profiles: a category added or removed, a changed name or hours, a photo jump, a rating drop, a burst of reviews, a new post. The same events appear in the Competitors → What changed log (serp_changes) beside the rank moves. Empty until tracking has read the same business on two different days.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `from` | string |  | yyyy-mm-dd; default 90 days ago. |
+| `to` | string |  | yyyy-mm-dd; default now. |
 
 ### `request_linkmap_score`
 

@@ -7,6 +7,7 @@
 //   GET /api/v1/clients/:id/placements[?status=&since=&itemId=]
 //   GET /api/v1/clients/:id/prs                   GET /api/v1/clients/:id/serp[?keyword=&kind=&from=&to=]
 //   GET /api/v1/clients/:id/competitors           GET /api/v1/clients/:id/what-it-takes?keyword=
+//   GET /api/v1/clients/:id/gbp                   GET /api/v1/clients/:id/gbp/changes[?from=&to=]
 //
 // NOTHING HERE SPENDS and nothing writes. Rows come from the vault's tables in-process (a few tables, byte-sliced, never the
 // whole vault) and from the market store. The two reads that need the app's own reconciliation and spam rules (links and
@@ -28,6 +29,7 @@ import { canonicalUrlKey, lenientUrlKey } from "../src/lib/backlinks/urlKey.ts";
 import { linksWithQuarantine, anchorClassifier } from "../mcp/anchors.mjs";
 import { computeWhatItTakes } from "../mcp/tools/competitorBacklinks.mjs";
 import { __splitByProject } from "../mcp/vaultSource.mjs";
+import { gbpCompare } from "./gbpTracker.mjs";
 import { clearTableCache, readTables } from "../mcp/vaultWrite.mjs";
 
 const SCHEMA_VERSION = 1;
@@ -405,6 +407,34 @@ export function createV1Read({ vault, store, sendJson, now = Date.now }) {
     }));
     const pg = pageOf(rows, url);
     sendJson(res, 200, { ...envelope(p), kind, items: pg.items, nextCursor: pg.nextCursor, ...(keyword ? {} : { note: "Without a keyword only good checks are listed; pass a keyword to see set-aside (suspect) checks flagged." }) });
+  });
+
+  // --- /gbp (phase L1): the Business profiles comparison and its changes -------------------------------------
+  route(/^\/api\/v1\/clients\/([^/]+)\/gbp$/, async ({ res, params }) => {
+    const p = await projectOf(params[0]);
+    if (!store) throw fail(503, "market-store-unavailable", "The market store isn't available on this server.");
+    const g = gbpCompare(store, p, now());
+    const row = (r) => ({
+      cid: r.cid, name: r.name, domain: r.domain, ...(r.address ? { address: r.address } : {}), isYou: r.isYou,
+      ...(r.primaryCategory ? { primaryCategory: r.primaryCategory } : {}), categories: r.categories,
+      ...(r.rating != null ? { rating: r.rating } : {}), ...(r.reviews != null ? { reviews: r.reviews } : {}), ...(r.photos != null ? { photos: r.photos } : {}),
+      ...(r.claimed != null ? { claimed: r.claimed } : {}), ...(r.hoursPerWeek != null ? { hoursPerWeek: r.hoursPerWeek, openDays: r.openDays } : {}),
+      mapKeywords: r.mapKeywords, bestMaps: r.bestMaps, source: r.source, ...(r.asOf ? { asOf: r.asOf } : {}),
+      ...(r.reviews30 != null ? { reviews30: r.reviews30, reviews90: r.reviews90, replyRate: r.replyRate, medianReplyHours: r.medianReplyHours, unanswered: r.unanswered } : {}),
+      ...(r.posts30 != null ? { posts30: r.posts30, lastPostAt: iso(r.lastPostAt) } : {}),
+      ...(r.topics?.length ? { topics: r.topics } : {}),
+    });
+    sendJson(res, 200, { ...envelope(p), tracking: g.tracking, checkedAt: iso(g.table.checkedAt), hasPaid: g.table.hasPaid, rows: g.table.rows.map(row), fixes: g.fixes });
+  });
+  route(/^\/api\/v1\/clients\/([^/]+)\/gbp\/changes$/, async ({ res, url, params }) => {
+    const p = await projectOf(params[0]);
+    if (!store) throw fail(503, "market-store-unavailable", "The market store isn't available on this server.");
+    const from = url.searchParams.get("from") ? Date.parse(url.searchParams.get("from")) : now() - 90 * 86_400_000;
+    const to = url.searchParams.get("to") ? Date.parse(`${url.searchParams.get("to")}T23:59:59Z`) : now();
+    if (!Number.isFinite(from) || !Number.isFinite(to)) throw fail(400, "bad-request", "from and to must be dates (yyyy-mm-dd)");
+    const rows = store.events(p.id, { from, to }).filter((e) => String(e.kind).startsWith("gbp_")).map((e) => ({ id: e.id, at: iso(e.at), day: e.day, kind: e.kind, severity: e.severity, who: e.who ?? null, summary: e.summary }));
+    const pg = pageOf(rows, url);
+    sendJson(res, 200, { ...envelope(p), items: pg.items, nextCursor: pg.nextCursor });
   });
 
   // --- /competitors ------------------------------------------------------------------------------

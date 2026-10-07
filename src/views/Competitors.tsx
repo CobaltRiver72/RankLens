@@ -22,12 +22,14 @@ import { tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
 import { CompetitorList } from "@/views/competitors/CompetitorList";
 import { ChangeLog } from "@/views/competitors/ChangeLog";
 import { WhoMoved } from "@/views/competitors/WhoMoved";
+import { BusinessProfiles } from "@/views/competitors/BusinessProfiles";
 
-type Tab = "competitors" | "changes" | "moved";
+type Tab = "competitors" | "changes" | "moved" | "profiles";
 const TABS: { key: Tab; label: string }[] = [
   { key: "competitors", label: "Competitors" },
   { key: "changes", label: "What changed" },
   { key: "moved", label: "Who moved when" },
+  { key: "profiles", label: "Business profiles" },
 ];
 
 export function Competitors() {
@@ -36,7 +38,7 @@ export function Competitors() {
   const [tab, setTab] = React.useState<Tab>("competitors");
   return (
     <FillView>
-      <PageHeader title="Competitors" subtitle="Who ranks on Google and in the map pack, what changed on the results and when, and who moved on which date." />
+      <PageHeader title="Competitors" subtitle="Who ranks on Google and in the map pack, what changed on the results and when, who moved on which date, and how your Google Business Profile compares." />
       {!projectId || !project ? (
         <EmptyState icon={Swords} title="Pick a client" description="Competitors are read from the client's stored Google checks." />
       ) : (
@@ -56,6 +58,9 @@ export function Competitors() {
           </Tabs.Content>
           <Tabs.Content value="moved" className="min-h-0 flex-1 outline-none">
             <WhoMoved key={project.id} project={project} />
+          </Tabs.Content>
+          <Tabs.Content value="profiles" className="min-h-0 flex-1 overflow-auto outline-none">
+            <BusinessProfiles key={project.id} project={project} />
           </Tabs.Content>
         </Tabs.Root>
       )}

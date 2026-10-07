@@ -136,7 +136,7 @@ function requestItems(chunk, g, maps) {
  *   maxPerRun?: number,
  * }} o
  */
-export function createRankScheduler({ vault, store, spend, serp, maps = null, pullCompetitor = null, stateFile, now = Date.now, log = console, maxPerRun = 2000 }) {
+export function createRankScheduler({ vault, store, spend, serp, maps = null, gbp = null, pullCompetitor = null, stateFile, now = Date.now, log = console, maxPerRun = 2000 }) {
   let state = { version: 1, runs: [] };
   let loaded = false;
   let running = null;
@@ -313,6 +313,20 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, pu
       if (v.accepted) store.noteCheck(row.id, v.accepted);
     }
     if (aside) run.mapsSuspect = aside;
+  }
+
+  /**
+   * Google Business Profile reads (server/gbpTracker.mjs) for clients whose "GBP tracking" switch is on. Never forced by a
+   * "check now": the switch's own run-now route asks for a second click first. A failure here never stops the rest.
+   */
+  async function runGbpPass(tables, run, projectId) {
+    if (!gbp || run.stopped) return;
+    try {
+      await gbp.run(tables, run, { projectId, force: false });
+    } catch (e) {
+      run.gbpError = String(e?.message || e);
+      log.warn?.(`[rank] gbp: ${run.gbpError}`);
+    }
   }
 
   /** Pull the competitors whose monthly refresh is due, a few per pass, each through the spend ceiling. */
@@ -542,6 +556,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, pu
       state.skipped = skipped.slice(0, 200);
       if (!due) {
         await runMapsPass(snap.tables, run, { projectId, force });
+        await runGbpPass(snap.tables, run, projectId);
         return run;
       }
       if (!serp || serp.available?.() === false) {
@@ -618,6 +633,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, pu
       const w = await writeLatest(latestRows);
       if (w.failed) run.vault = `the latest checks were stored, but not put in the vault: ${w.failed}`;
       await runMapsPass(snap.tables, run, { projectId, force });
+      await runGbpPass(snap.tables, run, projectId);
       return run;
     } catch (e) {
       run.error = String(e?.message || e);

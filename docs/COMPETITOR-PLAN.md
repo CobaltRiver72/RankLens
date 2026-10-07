@@ -271,6 +271,11 @@ Exact-point checks from the shop's confirmed pin (Client → Location), the save
 check set aside as suspect, maps depth 100, the sandbox switch, one price catalog. Details and the changes made while building:
 docs/LOCAL-AND-AI-PLAN.md, Phase L0. L1, L2, L3, D and R are deferred until the user says go.
 
+## Business profiles (Local phase L1) — BUILT 2026-10-06, the paid reads OFF for every client
+Competitors → **Business profiles**: the client's Google Business Profile next to its main competitors' (categories, rating, reviews, photos, claimed, hours) and a
+"What to fix" list with evidence, free from the stored map checks; with the per-client "GBP tracking" switch on (about $0.37 a month for six businesses, cost shown, second click):
+daily profile snapshots (changes become dated events in What changed), weekly reviews with the owner's replies, weekly posts. Details: docs/LOCAL-AND-AI-PLAN.md, Phase L1.
+
 ## Phase 4 — what the top pages have (with LinkMap)
 
 For each money keyword, LinkMap reads the top 3–4 competitor pages (only those pages, not whole sites)

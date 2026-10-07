@@ -43,7 +43,17 @@ export type ChangeKind =
   | "feature-appear"
   | "feature-gone"
   | "page-type-change"
-  | "page-type-mismatch";
+  | "page-type-mismatch"
+  // Business profile changes (lib/gbp/tracking.ts): read by the paid GBP tracking, shown beside the rank moves.
+  | "gbp_category"
+  | "gbp_hours"
+  | "gbp_name"
+  | "gbp_photos"
+  | "gbp_rating"
+  | "gbp_claimed"
+  | "gbp_reviews"
+  | "gbp_post"
+  | "gbp_description";
 
 export type Severity = "high" | "normal" | "info";
 
@@ -305,7 +315,7 @@ export function groupByDay(events: readonly ChangeEvent[], checkedByDay: Readonl
   return [...by.entries()]
     .map(([day, list]) => {
       const changed = new Set(list.filter((e) => MARKET_KINDS.has(e.kind)).map((e) => e.keyword)).size;
-      const checked = Math.max(checkedByDay.get(day) ?? 0, new Set(list.map((e) => e.keyword)).size);
+      const checked = Math.max(checkedByDay.get(day) ?? 0, new Set(list.filter((e) => !e.kind.startsWith("gbp_")).map((e) => e.keyword)).size);
       const sev = (s: Severity) => (s === "high" ? 0 : s === "normal" ? 1 : 2);
       return {
         id: `day|${list[0].project}|${day}`,
