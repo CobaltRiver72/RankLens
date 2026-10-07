@@ -136,7 +136,7 @@ function requestItems(chunk, g, maps) {
  *   maxPerRun?: number,
  * }} o
  */
-export function createRankScheduler({ vault, store, spend, serp, maps = null, gbp = null, grid = null, pullCompetitor = null, stateFile, now = Date.now, log = console, maxPerRun = 2000 }) {
+export function createRankScheduler({ vault, store, spend, serp, maps = null, gbp = null, grid = null, area = null, pullCompetitor = null, stateFile, now = Date.now, log = console, maxPerRun = 2000 }) {
   let state = { version: 1, runs: [] };
   let loaded = false;
   let running = null;
@@ -327,6 +327,15 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, gb
       } catch (e) {
         run.gbpError = String(e?.message || e);
         log.warn?.(`[rank] gbp: ${run.gbpError}`);
+      }
+    }
+    // Every shop in the area (server/areaShops.mjs): a monthly pull, only for clients whose "All shops nearby" switch is on.
+    if (area) {
+      try {
+        await area.run(tables, run, { projectId });
+      } catch (e) {
+        run.areaError = String(e?.message || e);
+        log.warn?.(`[rank] area: ${run.areaError}`);
       }
     }
     // The weekly map grid scans (server/gridScanner.mjs): only for keywords the user put on the weekly switch.

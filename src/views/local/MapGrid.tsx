@@ -400,7 +400,7 @@ export function MapGrid() {
             <section className="rounded-xl border bg-card p-4 shadow-soft" aria-labelledby="grid-owns">
               <h3 id="grid-owns" className="font-semibold leading-tight">Who owns the map</h3>
               <p className="mt-0.5 text-xs text-muted-foreground">Businesses by their share of the top 3 over the {detail.metrics.points} points of this scan. Tap one to see where they rank.</p>
-              <div className="mt-2 max-w-full overflow-x-auto rounded-md border">
+              <div className="relative mt-2 max-w-full overflow-x-auto rounded-md border">
                 <table className="w-full min-w-[26rem] text-sm">
                   <thead className="bg-muted text-left text-[11px] uppercase tracking-wide text-muted-foreground">
                     <tr><th className="px-2 py-1.5 font-medium">Business</th><th className="px-2 py-1.5 text-right font-medium">Top 3</th><th className="px-2 py-1.5 text-right font-medium">Found at</th><th className="px-2 py-1.5 text-right font-medium">Avg total rank</th></tr>

@@ -23,13 +23,15 @@ import { CompetitorList } from "@/views/competitors/CompetitorList";
 import { ChangeLog } from "@/views/competitors/ChangeLog";
 import { WhoMoved } from "@/views/competitors/WhoMoved";
 import { BusinessProfiles } from "@/views/competitors/BusinessProfiles";
+import { AreaShops } from "@/views/competitors/AreaShops";
 
-type Tab = "competitors" | "changes" | "moved" | "profiles";
+type Tab = "competitors" | "changes" | "moved" | "profiles" | "area";
 const TABS: { key: Tab; label: string }[] = [
   { key: "competitors", label: "Competitors" },
   { key: "changes", label: "What changed" },
   { key: "moved", label: "Who moved when" },
   { key: "profiles", label: "Business profiles" },
+  { key: "area", label: "All shops nearby" },
 ];
 
 export function Competitors() {
@@ -61,6 +63,9 @@ export function Competitors() {
           </Tabs.Content>
           <Tabs.Content value="profiles" className="min-h-0 flex-1 overflow-auto outline-none">
             <BusinessProfiles key={project.id} project={project} />
+          </Tabs.Content>
+          <Tabs.Content value="area" className="min-h-0 flex-1 overflow-auto outline-none">
+            <AreaShops key={project.id} project={project} />
           </Tabs.Content>
         </Tabs.Root>
       )}

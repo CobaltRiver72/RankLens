@@ -73,7 +73,7 @@ function Table({ g, onOpen }: { g: GbpCompareResponse; onOpen: (r: GbpRow) => vo
   const { table } = g;
   const paid = table.hasPaid;
   return (
-    <div className="max-w-full overflow-x-auto rounded-md border">
+    <div className="relative max-w-full overflow-x-auto rounded-md border">
       <table className="w-full min-w-[44rem] text-sm">
         <caption className="sr-only">Business profiles: you and your main competitors</caption>
         <thead className="bg-muted text-left text-[11px] uppercase tracking-wide text-muted-foreground">

@@ -380,3 +380,9 @@ before anything is switched on. Claude and Perplexity stay locked until a 10-cal
 SQLite file `STATE_DIR/ai/ai.sqlite`, AI category in the spend guard (`MAX_AI_USD_PER_DAY`, default $5). MCP: `ai_prompts`, `suggest_ai_prompts`, `set_ai_prompts` (dryRun first, never
 switches tracking on), `ai_visibility`, `ai_answer`. Not yet run against the real provider: the first real check confirms the AI Mode and Gemini request formats. AI-2 (Claude and
 Perplexity, Sources and Competitors tabs, alerts, LinkMap endpoint) and AI-3 are next.
+
+### 2026-10-07 (later): Local phase L3 built, every shop in the area (OFF for every client)
+Competitors has a 5th tab, **All shops nearby**: a per-client switch (OFF; at most $0.066 a pull, about $0.07 a month, second click) for a monthly search of every shop in the client's categories
+within 25 km of the shop, with a map, a list (rating, reviews, claimed, distance, which rank in the map pack), a **new** badge for shops that appear after the first pull, and **Watch**. Needs the
+shop's pin confirmed. New MCP: `area_businesses`, `set_area_shops`; LinkMap route `/api/v1/clients/:id/area`. `/healthz` now reports `market: "on"`. Tested on a fake DataForSEO only.
+

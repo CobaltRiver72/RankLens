@@ -8,7 +8,7 @@
 //   GET /api/v1/clients/:id/prs                   GET /api/v1/clients/:id/serp[?keyword=&kind=&from=&to=]
 //   GET /api/v1/clients/:id/competitors           GET /api/v1/clients/:id/what-it-takes?keyword=
 //   GET /api/v1/clients/:id/gbp                   GET /api/v1/clients/:id/gbp/changes[?from=&to=]
-//   GET /api/v1/clients/:id/grid[?keyword=]
+//   GET /api/v1/clients/:id/grid[?keyword=]       GET /api/v1/clients/:id/area[?newOnly=1]
 //
 // NOTHING HERE SPENDS and nothing writes. Rows come from the vault's tables in-process (a few tables, byte-sliced, never the
 // whole vault) and from the market store. The two reads that need the app's own reconciliation and spam rules (links and
@@ -32,6 +32,7 @@ import { computeWhatItTakes } from "../mcp/tools/competitorBacklinks.mjs";
 import { __splitByProject } from "../mcp/vaultSource.mjs";
 import { gbpCompare } from "./gbpTracker.mjs";
 import { scanSummary } from "./gridScanner.mjs";
+import { areaView } from "./areaShops.mjs";
 import { clientMetrics, deltaOf } from "../src/lib/grid/metrics.ts";
 import { normalizeGrid } from "../src/lib/grid/geometry.ts";
 import { confirmedHome } from "../src/lib/serp/point.ts";
@@ -467,6 +468,19 @@ export function createV1Read({ vault, store, sendJson, now = Date.now }) {
     const home = confirmedHome(p);
     const pg = pageOf(rows, url);
     sendJson(res, 200, { ...envelope(p), home: p.homePoint ? { lat: p.homePoint.lat, lng: p.homePoint.lng, confirmed: !!home } : null, config: { ...normalizeGrid(p.mapGrid), weekly: p.mapGrid?.weekly ?? [] }, items: pg.items, nextCursor: pg.nextCursor });
+  });
+
+  // --- /area (phase L3): every shop around the client -------------------------------------------------------------
+  route(/^\/api\/v1\/clients\/([^/]+)\/area$/, async ({ res, url, params }) => {
+    const p = await projectOf(params[0]);
+    if (!store) throw fail(503, "market-store-unavailable", "The market store isn't available on this server.");
+    const v = areaView(store, p, now());
+    const rows = (url.searchParams.get("newOnly") === "1" ? v.rows.filter((r) => r.isNew) : v.rows).map((r) => ({
+      cid: r.cid, title: r.title, ...(r.category ? { category: r.category } : {}), categories: r.categories, ...(r.rating != null ? { rating: r.rating } : {}), ...(r.reviews != null ? { reviews: r.reviews } : {}),
+      ...(r.claimed != null ? { claimed: r.claimed } : {}), domain: r.domain, ...(r.address ? { address: r.address } : {}), km: r.km, mapKeywords: r.mapKeywords, bestMaps: r.bestMaps, isNew: r.isNew, watched: r.watched, firstSeen: iso(r.firstSeen), lastSeen: iso(r.lastSeen),
+    }));
+    const pg = pageOf(rows, url);
+    sendJson(res, 200, { ...envelope(p), tracking: { on: !!p.areaShops?.on, radiusKm: p.areaShops?.radiusKm ?? 25 }, lastPullAt: iso(v.pulls[0]?.at), firstPullAt: iso(v.firstPullAt), items: pg.items, nextCursor: pg.nextCursor });
   });
 
   // --- /competitors ------------------------------------------------------------------------------

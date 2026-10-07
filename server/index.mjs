@@ -176,6 +176,8 @@ const filesApi = createFilesApi({ files, sendJson: json });
 let placementApi = null;
 // The market store and the rank schedule (marketStore.mjs, rankScheduler.mjs): set up after listen().
 let marketApi = null;
+/** "starting" until the market store and its API are up; "on" once they are; "unavailable" if they failed (the host's start-up broke it once, 2026-10-06). Shown on /healthz. */
+let marketState = "starting";
 // The LinkMap job queue's app routes (lmApi.mjs), set up with the market store.
 let lmApi = null;
 // The AI visibility tracker's app routes (aiApi.mjs), set up after the market store.
@@ -336,7 +338,7 @@ const server = http.createServer(async (req, res) => {
     // monitor the process is up and when it last restarted, which is how an
     // unexplained platform recycle gets noticed.
     if (pathname === "/healthz") {
-      return json(res, 200, { app: "ranklens", startedAt: STARTED_AT, uptimeS: Math.round((Date.now() - STARTED_AT) / 1000) });
+      return json(res, 200, { app: "ranklens", startedAt: STARTED_AT, uptimeS: Math.round((Date.now() - STARTED_AT) / 1000), market: marketState });
     }
 
     if (pathname === "/auth/me") {
@@ -738,6 +740,7 @@ async function startMarket() {
     const opened = await openMarketStore(path.join(STATE_DIR, "market", "market.sqlite"));
     if (!opened.ok) {
       console.warn(`[ranklens] market     store unavailable: ${opened.reason}`);
+      marketState = "unavailable";
       marketApi = createMarketApi({ store: null, scheduler: null, sendJson: json });
       await optionalStart("LinkMap read API", () => mountV1Read(null));
       void startAi(null);
@@ -757,6 +760,8 @@ async function startMarket() {
     // The local map grid (phase L2, paid per scan): started by a person, or weekly for keywords on the weekly switch.
     const RS = await import("./rankScheduler.mjs");
     const gridScanner = (await import("./gridScanner.mjs")).createGridScanner({ store: opened.store, spend: companion.spend, maps: RS.dataforseoMaps() });
+    const AS = await import("./areaShops.mjs");
+    const areaTracker = AS.createAreaTracker({ store: opened.store, spend: companion.spend, provider: AS.dataforseoArea() });
     gridScanner.sweepStale(0); // a scan left "running" by the last process can never finish
     if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_RANK_SCHEDULER ?? "").trim())) {
       console.log(`[ranklens] market     store on; rank schedule off (RANKLENS_RANK_SCHEDULER=${process.env.RANKLENS_RANK_SCHEDULER})`);
@@ -771,6 +776,7 @@ async function startMarket() {
         maps: R.dataforseoMaps(),
         gbp: gbpTracker,
         grid: gridScanner,
+        area: areaTracker,
         // Monthly competitor backlink pulls (lib/market/pullSchedule.ts): off per client until switched on.
         pullCompetitor: async (o) => (await import("./backlinkPull.mjs")).pullCompetitorBacklinks({ store: opened.store, spend: companion.spend }, o),
         stateFile: path.join(STATE_DIR, "market", "schedule.json"),
@@ -778,8 +784,10 @@ async function startMarket() {
       scheduler.start();
       console.log("[ranklens] market     store on; rank schedule on (only clients whose schedule is switched on)");
     }
-    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
+    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, area: areaTracker, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
+    marketState = "on";
   } catch (e) {
+    marketState = "unavailable";
     console.error("[ranklens] market store failed to start:", e);
   }
 }

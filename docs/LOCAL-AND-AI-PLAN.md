@@ -237,6 +237,20 @@ Portfolio gets a "Share of top 3 (map grid)" column. A drop of 20+ points betwee
 
 ---
 
+## Phase L3: every shop in the area (inside Competitors) — BUILT 2026-10-07 (OFF for every client)
+
+**Built as planned, with these notes (decided while building):**
+- **Competitors has a 5th tab, All shops nearby:** a switch (OFF; the most a pull can cost shown, a second click), the radius (10/25/50 km), Pull now (cost shown, second click), a map (your shop red; new shops green; shops in the map pack amber with their keyword count; the rest grey), and a list: rating, reviews, claimed, distance, "ranks for: 3 keywords in the map pack / none", a **new** badge, and **Watch** (adds the shop's website to the client's competitor list).
+- **How it runs:** once a month (every 28 days) for clients whose switch is ON and whose shop pin the user has CONFIRMED: one live Business Listings search for the client's categories (found by name in DataForSEO's free category list: car detailing, window tinting, paint protection film, auto restyling; cached a week) within the radius of the pin, the busiest 150 by review count. **Cost: $0.012 + $0.00036 a business, at most $0.066 a pull (about $0.07 a month); the most it can cost is reserved through the spend guard BEFORE the call**, and the real cost (the call plus what came back, about $0.05 for 100 shops) is recorded.
+- **New shops:** the first pull is the baseline. A shop that is absent from it, first seen in a later pull, within 60 days, is **new**: flagged, and one dated change-log event ("New window tinting listed 4.0 km away: Acme Tint.") in What changed. A shop keeps the date RankLens first saw it.
+- **Code:** `src/lib/area/{area,client}.ts`, `server/areaShops.mjs`, `listingsCategories` / `listingsSearch` in `companion/providers/dataforseo.mjs`, `mcp/tools/area.mjs`, `src/views/competitors/AreaShops.tsx`; tables `market_business` and `area_pull`. Tests: `area_check.mjs`, `area_mcp_check.mjs`.
+- **MCP:** `area_businesses`, `set_area_shops` (cost first, `confirm: true` to switch on). **LinkMap:** `GET /api/v1/clients/:id/area[?newOnly=1]` (contract updated first).
+- **`/healthz` now also says `market: "on"` once the market store and its API are up** (`"starting"` before, `"unavailable"` if they failed), so a deploy can be checked without signing in.
+- **The request format is the one thing not confirmed on a real account** (the coordinate with the radius in km, the category ids): one real pull (under 7 cents) confirms it before any client is switched on; needs the user's yes.
+- **Not built:** the Today's Focus alert feed (the new-shop event shows in What changed).
+
+**Original spec:**
+
 ## Phase L3: every shop in the area (inside Competitors)
 
 - **Business Listings `search`:**
