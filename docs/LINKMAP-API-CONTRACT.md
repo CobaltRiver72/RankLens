@@ -429,3 +429,101 @@ Envelope as everywhere (`schemaVersion`, `client`, `asOf`), then:
 - `fanOut`: the searches the AIs ran to build their answers (ChatGPT's `fan_out_queries`), most frequent first, at most 100: content gaps for LinkMap.
 - `competitors`: tracked competitors in the newest cycle, by mentions; `share` is of all tracked-brand mentions (the client included).
 - Texts have passed the hard-rule guard (`server/lmGuard.mjs`) like every LinkMap-visible text; one that breaks a rule is replaced by the withheld notice.
+
+## 10. Site plan: prune, merge, 301 (v1.5, 2026-10-07; agreed by both PMs)
+
+**Purpose**
+- LinkMap decides, for a set of pages (e.g. every `/area-we-serve/<city>/<service>/` page), whether each page stays,
+  is improved, is merged, or is deleted with a 301.
+- **The owner approves each page once, in RankLens Decisions, never again in LinkMap.** LinkMap reads the approved
+  state back.
+
+### 10.1 Read: Search Console per page (scope `read`)
+
+`GET /api/v1/clients/:id/gsc/pages`
+- Every page with Search Console data: `{url, urlKey, windows: {d28, d90, m12, lifetime}}`.
+- Each window is `{clicks, impressions, ctr, position}`.
+- Variants are folded (case, query string, `/index.html`).
+- **Only synced, settled history** (the `src/lib/gsc/coverage.ts` rules). The response carries
+  `coverage: {from, through, complete}`, and a window that history doesn't fully cover says so (`partial: true`).
+
+`GET /api/v1/clients/:id/gsc/page?url=`
+- That page's windows, as above.
+- `queries`: the top 50 per window, each `{query, clicks, impressions, position}`.
+- `backlinks: {referringDomains, dofollowDomains, bestDr, links}` (spam left out), plus `redirectsIn` (URLs known to
+  redirect to it).
+- `inSitemap`, and `kind` (the page kind from site pages).
+
+### 10.2 Job kind `site_plan`
+
+- **Subject:** `{pages: [url, …]}` or `{pattern: "/area-we-serve/*/*/"}` (the glob is matched against client page
+  keys), plus `reason?`.
+- **Queued by:** the owner in RankLens ("Plan these pages"), or Claude via MCP `request_linkmap_score` with
+  `kind: "site_plan"`, only while the client's "Send to LinkMap" is on.
+- **Dedupe:** one queued `site_plan` per client and subject at a time.
+
+### 10.3 Result payload (`complete`, scope `results`)
+
+```json
+{
+  "schemaVersion": 1,
+  "pages": [
+    {
+      "url": "https://www.example.com/area-we-serve/estero-fl/ceramic-coatings/",
+      "action": "keep | improve | merge | delete_301",
+      "target": "https://www.example.com/area-we-serve/estero-fl/",
+      "reason": "plain words",
+      "evidence": {
+        "clicks": {"d90": 0, "lifetime": 3}, "impressions": {"d90": 10, "lifetime": 210},
+        "bestPosition": 24.3, "topQueries": ["estero ceramic coating"],
+        "backlinks": {"referringDomains": 0}, "cannibalisesWith": ["https://www.example.com/area-we-serve/estero-fl/"],
+        "similarityTo": {"url": "https://www.example.com/ceramic-coating/", "score": 0.91}
+      },
+      "inlinksToFix": [
+        {"from": "https://www.example.com/area-we-serve/estero-fl/", "anchor": "ceramic coating in Estero", "newTarget": "https://www.example.com/area-we-serve/estero-fl/"}
+      ],
+      "targetStatus": 200
+    }
+  ],
+  "estimate": true
+}
+```
+
+**Validation (RankLens refuses a payload that breaks any of these, `422` with the reason):**
+1. Every `url` and `target` is on the client's own domain.
+2. `target` is required for `merge` and `delete_301`.
+3. **No redirect chains:** a `target` must be a page whose action in the same payload is `keep` or `improve` (or one
+   not in the payload at all), never one being merged or deleted. `targetStatus` must be `200` (LinkMap checks it
+   before sending).
+4. `inlinksToFix` is required (may be empty) for `merge` / `delete_301`. Each entry's `newTarget` passes rule 3 too.
+5. All text passes the hard-rule guard (agency name, disavow), like every LinkMap text.
+
+### 10.4 Decisions for a site plan (§8 rules apply)
+
+**Visual cards, not tables:** one card per page.
+- It shows the action, the target, the reason and the key evidence: impressions and clicks (90 days and lifetime),
+  best position, referring domains, and the inlinks to fix.
+- **Green = approve, red = reject; click to flip.** Nothing is applied until the owner clicks.
+- A page with **real clicks (≥ 10 lifetime) or any backlinks**, marked `delete_301`, shows a red warning band and
+  needs a second click.
+
+**Approved `merge` / `delete_301` becomes one Work Plan item per page** (stable dedupe key `siteplan|<urlKey>`, from
+LinkMap). It says "301 `<url>` → `<target>`, and change these links:", then lists each `inlinksToFix` entry (from
+page, anchor, new target). The work item is about changing links, not only adding a 301.
+
+**After approval**
+- "Copy redirect list" gives one line per approved 301 (`from → to`). It's offered as a copy button for the person
+  doing the redirects. The owner never has to work from a table.
+- "Verify redirects" checks each approved 301 once it's live: the source answers 301 to the target, the target answers
+  200, and there's no chain. It reuses the existing redirect check. A failure shows on the card.
+
+**`improve` decisions** become Work Plan items linking to the page's `score_page` changes when they exist.
+
+**State back to LinkMap:**
+- `GET /api/v1/clients/:id/site-plan` returns the newest plan with each page's state (`pending | approved | rejected
+  | done | verified`) and its work item id.
+- LinkMap shows that state and never asks for approval itself.
+
+**MCP:**
+- `linkmap_site_plan(project)` reads the plan and its states.
+- Approve and reject go through `apply_linkmap_decision` (dryRun first; the owner's yes).
