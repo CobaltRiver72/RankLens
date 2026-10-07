@@ -8,7 +8,9 @@
 // that may differ from the app. Nothing here spends: the switch is the user's, in the app.
 import { z } from "zod";
 import { promptId, promptProblem } from "../../src/lib/ai/prompts.ts";
-import { MAX_PROMPTS, MAX_STARRED } from "../../src/lib/ai/types.ts";
+import { MAX_PROMPTS, MAX_STARRED, DEFAULT_TRACKING } from "../../src/lib/ai/types.ts";
+import { aiCost, trackingForTier } from "../../src/lib/ai/cost.ts";
+import { isPlatformId, platformOf } from "../../src/lib/ai/platforms.ts";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { authedFetch } from "../vaultSource.mjs";
@@ -149,6 +151,112 @@ export function registerAiTools(server) {
       const hit = (await savedPrompts(p.id)).find((x) => x.id === prompt || x.text.trim().toLowerCase() === String(prompt).trim().toLowerCase());
       const out = await ai("GET", `cell?client=${q(p.id)}&prompt=${q(hit?.id ?? prompt)}&platform=${q(platform)}`);
       return json({ project: projectRef(p), platform: out.platform, prompt: out.prompt, runs: out.runs.map((r) => ({ ...r, cycleAt: iso(r.cycleAt), doneAt: iso(r.doneAt) })) });
+    }),
+  );
+
+  server.registerTool(
+    "ai_sources",
+    {
+      title: "The sites the AIs cite for a client",
+      description:
+        "Read-only. The domains the AI answers cite most for the client's topics (last four months), each with how many times and for how many prompts, and whether the client's own site was among the cited pages there; the client's own pages the AIs cited; and the searches the AIs ran to build their answers (fan-out: content ideas). 'Listed' on other sites (a directory, a site that links to the client) is the app's to say: a source with clientCited false that the client is not on is a citation or link target. Claude never adds to the Link Plan from here: show the user, then use the Link Plan tools.",
+      inputSchema: { project: PROJECT },
+    },
+    guarded(async ({ project }) => {
+      const p = await resolveProject(project);
+      const s = await ai("GET", `sources?client=${q(p.id)}`);
+      return json({ project: projectRef(p), clientDomain: s.clientDomain, answers: s.runs, sources: s.leaderboard, yourPagesCited: s.citedPages, searchesTheAIsRan: s.fanOut });
+    }),
+  );
+
+  server.registerTool(
+    "run_ai_check",
+    {
+      title: "Run a client's AI prompts now",
+      description:
+        "Costs money (DataForSEO, a few cents per client at Core): a dry run until confirm: true, so always call it first without confirm, show the user the number of runs and the cost, and run it only on their yes. Needs AI tracking switched ON for the client (the user's switch, in the app) and a DataForSEO key on the server. Runs every prompt on every enabled platform (a new cycle), or just the promptIds / platforms given (manual runs). Answers arrive within minutes to an hour; read them with ai_visibility. The server's daily AI spend limit still applies.",
+      inputSchema: {
+        project: PROJECT,
+        promptIds: z.array(z.string()).optional().describe("Only these prompts (ids from ai_prompts). Default: all."),
+        platforms: z.array(z.string()).optional().describe("Only these platforms (chatgpt, gemini, ai_overview, ai_mode, copilot, claude, perplexity). Default: all enabled."),
+        confirm: z.boolean().optional().describe("true: send the runs. Omit: only say what it would cost."),
+      },
+    },
+    guarded(async ({ project, promptIds, platforms, confirm }) => {
+      const p = await resolveProject(project);
+      const bad = (platforms ?? []).filter((x) => !isPlatformId(x));
+      if (bad.length) throw new Error(`Unknown platform ${bad.join(", ")}.`);
+      const out = await ai("POST", `run?client=${q(p.id)}`, { promptIds, platforms, confirm: confirm === true });
+      if (out.dryRun) {
+        return json({ project: projectRef(p), dryRun: true, wouldSend: out.runs, costUsd: out.costUsd, estimate: out.estimate, needsPilot: out.needsPilot, summary: `Would send ${out.runs} runs for about $${out.costUsd}${out.estimate ? " (an estimate)" : ""}. Nothing was sent: pass confirm: true after the user's yes.` });
+      }
+      return json({ project: projectRef(p), sent: out.run.posted, queued: out.run.queued, costUsd: out.run.costUsd, stopped: out.run.stopped ?? null, error: out.run.error ?? null, note: "The answers arrive within minutes to an hour. Read them with ai_visibility." });
+    }),
+  );
+
+  server.registerTool(
+    "run_ai_pilot",
+    {
+      title: "Price Claude and Perplexity with ten real calls",
+      description:
+        "Costs money (about $0.20): a dry run until confirm: true. Claude and Perplexity answers are priced by tokens, so their price is measured, not guessed: ten real calls (five each, on the client's own prompts); the real cost of each then replaces the estimate and the two platforms can be switched on in Settings. Always call it first without confirm, show the user the number of calls and the estimate, and run it only on their explicit yes. Needs at least one saved prompt (not the tracking switch). Their answers are labelled 'API answer'.",
+      inputSchema: { project: PROJECT, confirm: z.boolean().optional() },
+    },
+    guarded(async ({ project, confirm }) => {
+      const p = await resolveProject(project);
+      const out = await ai("POST", `pilot?client=${q(p.id)}`, { confirm: confirm === true });
+      if (out.done) return json({ project: projectRef(p), done: true, summary: "Both prices are already measured." });
+      if (out.blocked) return json({ project: projectRef(p), blocked: out.blocked });
+      if (out.dryRun) return json({ project: projectRef(p), dryRun: true, platforms: out.platforms, calls: out.calls, estimateUsd: out.estimateUsd, summary: `Would send ${out.calls} real calls (${out.platforms.join(" and ")}), about $${out.estimateUsd} by the estimate. Nothing was sent: pass confirm: true after the user's yes.` });
+      return json({ project: projectRef(p), sent: out.run?.posted ?? 0, calls: out.calls, stopped: out.run?.stopped ?? null, note: "The answers arrive within minutes to a few hours; then ai_prompts shows the measured prices." });
+    }),
+  );
+
+  server.registerTool(
+    "set_ai_tracking",
+    {
+      title: "Switch a client's AI tracking on or off, or change its tier",
+      description:
+        "Switching ON spends money from then on (weekly or monthly runs), so it is a dry run until confirm: true: call it first without confirm, show the user the cost per cycle and a month, and apply only on their yes. Switching OFF or changing nothing that raises the cost needs no confirm. Fields: on, tier (core | standard | full | custom; core is the recommended start), platforms (with tier custom), cadence (weekly | monthly), starredDaily, apiPromptLimit. Claude and Perplexity can't be added until their price has been measured (run_ai_pilot). It never changes the prompts.",
+      inputSchema: {
+        project: PROJECT,
+        on: z.boolean().optional(),
+        tier: z.enum(["core", "standard", "full", "custom"]).optional(),
+        platforms: z.array(z.string()).optional(),
+        cadence: z.enum(["weekly", "monthly"]).optional(),
+        starredDaily: z.boolean().optional(),
+        apiPromptLimit: z.number().int().min(1).max(100).optional(),
+        confirm: z.boolean().optional(),
+      },
+    },
+    guarded(async ({ project, on, tier, platforms, cadence, starredDaily, apiPromptLimit, confirm }) => {
+      const p = await resolveProject(project);
+      const settings = await ai("GET", `settings?client=${q(p.id)}`);
+      const prompts = await savedPrompts(p.id);
+      const cur = { ...DEFAULT_TRACKING, ...(settings.tracking ?? {}) };
+      let next = tier ? trackingForTier(tier, { ...cur, ...(platforms ? { platforms } : {}) }) : { ...cur, ...(platforms ? { platforms, tier: "custom" } : {}) };
+      next = { ...next, ...(on !== undefined ? { on } : {}), ...(cadence ? { cadence } : {}), ...(starredDaily !== undefined ? { starredDaily } : {}), ...(apiPromptLimit ? { apiPromptLimit } : {}) };
+      const bad = next.platforms.filter((x) => !isPlatformId(x));
+      if (bad.length) throw new Error(`Unknown platform ${bad.join(", ")}.`);
+      const unpriced = next.platforms.filter((x) => platformOf(x)?.needsPilot && !settings.measured?.[x]);
+      if (unpriced.length) throw new Error(`${unpriced.join(" and ")} can't be switched on until their price has been measured: run_ai_pilot (the user's yes first).`);
+      const measured = Object.fromEntries(Object.entries(settings.measured ?? {}).map(([k, v]) => [k, v.usd]));
+      const cost = aiCost(next, prompts, measured);
+      const before = aiCost(cur, prompts, measured);
+      const spendsMore = next.on && (!cur.on || cost.monthlyUsd > before.monthlyUsd + 0.004);
+      const summary = `${next.on ? "ON" : "OFF"}: ${cost.cycleRuns} runs per ${next.cadence === "weekly" ? "week" : "month"}${next.starredDaily ? " plus the starred prompts daily" : ""}, about $${cost.monthlyUsd.toFixed(2)} a month${cost.estimate ? " (an estimate)" : ""}.`;
+      if (spendsMore && confirm !== true) return json({ project: projectRef(p), dryRun: true, wouldBe: next, costAsSet: cost, summary: `Would switch tracking ${summary} Nothing was changed: pass confirm: true after the user's yes.` });
+      const c = clock();
+      const out = await writeTables(
+        ["project"],
+        (t) => {
+          const row = (t.project || []).find((x) => x.id === p.id);
+          if (!row) throw new Error("The client is gone.");
+          return { ops: [{ op: "put", table: "project", row: { ...row, aiTracking: { ...next, ...(next.on && !cur.on ? { since: c.now } : {}) }, updatedBy: CLAUDE, updatedAt: c.now } }] };
+        },
+        {},
+      );
+      return json({ project: projectRef(p), ...writeReport(`AI tracking is now ${summary}`, out), costAsSet: cost });
     }),
   );
 }

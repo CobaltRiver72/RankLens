@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 128 tools: 109 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 132 tools: 113 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -1207,6 +1207,49 @@ Read-only. One prompt on one platform: every run for the newest cycles with the 
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `prompt` | string | yes | The prompt's id (from ai_prompts) or its exact text. |
 | `platform` | string | yes |  |
+
+### `ai_sources`
+
+Read-only. The domains the AI answers cite most for the client's topics (last four months), each with how many times and for how many prompts, and whether the client's own site was among the cited pages there; the client's own pages the AIs cited; and the searches the AIs ran to build their answers (fan-out: content ideas). 'Listed' on other sites (a directory, a site that links to the client) is the app's to say: a source with clientCited false that the client is not on is a citation or link target. Claude never adds to the Link Plan from here: show the user, then use the Link Plan tools.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
+### `run_ai_check`
+
+Costs money (DataForSEO, a few cents per client at Core): a dry run until confirm: true, so always call it first without confirm, show the user the number of runs and the cost, and run it only on their yes. Needs AI tracking switched ON for the client (the user's switch, in the app) and a DataForSEO key on the server. Runs every prompt on every enabled platform (a new cycle), or just the promptIds / platforms given (manual runs). Answers arrive within minutes to an hour; read them with ai_visibility. The server's daily AI spend limit still applies.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `promptIds` | string[] |  | Only these prompts (ids from ai_prompts). Default: all. |
+| `platforms` | string[] |  | Only these platforms (chatgpt, gemini, ai_overview, ai_mode, copilot, claude, perplexity). Default: all enabled. |
+| `confirm` | boolean |  | true: send the runs. Omit: only say what it would cost. |
+
+### `run_ai_pilot`
+
+Costs money (about $0.20): a dry run until confirm: true. Claude and Perplexity answers are priced by tokens, so their price is measured, not guessed: ten real calls (five each, on the client's own prompts); the real cost of each then replaces the estimate and the two platforms can be switched on in Settings. Always call it first without confirm, show the user the number of calls and the estimate, and run it only on their explicit yes. Needs at least one saved prompt (not the tracking switch). Their answers are labelled 'API answer'.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `confirm` | boolean |  |  |
+
+### `set_ai_tracking`
+
+Switching ON spends money from then on (weekly or monthly runs), so it is a dry run until confirm: true: call it first without confirm, show the user the cost per cycle and a month, and apply only on their yes. Switching OFF or changing nothing that raises the cost needs no confirm. Fields: on, tier (core | standard | full | custom; core is the recommended start), platforms (with tier custom), cadence (weekly | monthly), starredDaily, apiPromptLimit. Claude and Perplexity can't be added until their price has been measured (run_ai_pilot). It never changes the prompts.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `on` | boolean |  |  |
+| `tier` | `core` \| `standard` \| `full` \| `custom` |  |  |
+| `platforms` | string[] |  |  |
+| `cadence` | `weekly` \| `monthly` |  |  |
+| `starredDaily` | boolean |  |  |
+| `apiPromptLimit` | integer |  |  |
+| `confirm` | boolean |  |  |
 
 ### `what_it_takes`
 

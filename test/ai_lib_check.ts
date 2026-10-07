@@ -8,7 +8,8 @@ import { analyzeAnswer, clientIdentity, competitorIdentity, nameVariants, norm }
 import { moneySpent, parseAiResult } from "../src/lib/ai/parse";
 import { generatePrompts, promptId, promptProblem, serviceOf } from "../src/lib/ai/prompts";
 import { planRuns, startOfDay, type Existing } from "../src/lib/ai/schedule";
-import { changes, cellStats, platformScores, shareOfVoice, sourceLeaderboard, visibilityTrend, type RunRow } from "../src/lib/ai/metrics";
+import { changes, cellStats, citedPages, competitorBoard, fanOutBoard, platformScores, portfolioLine, shareOfVoice, sourceLeaderboard, visibilityTrend, type RunRow } from "../src/lib/ai/metrics";
+import { ideaItemId, ideaKey, ideaWorkInput } from "../src/lib/ai/ideas";
 import type { AiPrompt } from "../src/lib/ai/types";
 
 const ok = (m: string) => console.log(`  ✓ ${m}`);
@@ -243,6 +244,55 @@ const mkPrompts = (n: number, o: Partial<AiPrompt> = {}): AiPrompt[] =>
   assert.equal(lb[0].clientCited, false);
   assert.equal(sourceLeaderboard([{ ...rows[0], sources: [{ domain: "www.client.com", rank: 1 }, { domain: "blog.client.com", rank: 2 }] }], "client.com").every((s) => s.clientCited), true);
   ok("metrics: named in n of m, this cycle against the last, majority flips (lost / gained), share of voice, a 4-cycle trend, the sources leaderboard");
+}
+
+// --- AI-2: competitors, cited pages, fan-out, the portfolio line, content ideas ---------------------------------
+{
+  const T0 = Date.UTC(2026, 9, 5);
+  const run = (id: string, promptId: string, platform: RunRow["platform"], cycleAt: number, o: Partial<RunRow> = {}): RunRow => ({ id, promptId, platform, sample: 1, at: cycleAt + 1000, cycleAt, kind: "cycle", mentioned: false, rank: null, cited: false, citedUrls: [], competitors: [{ key: "rival.com", name: "Rival One", mentioned: true, rank: 1, cited: false }], sources: [], fanOut: [], named: [{ name: "Rival One", who: "rival.com" }, { name: "Garage Guy", who: null }], ...o });
+  const rows: RunRow[] = [
+    // the cycle before: named in both prompts on ChatGPT
+    run("a1", "p1", "chatgpt", T0 - 7 * DAY, { mentioned: true }),
+    run("a2", "p2", "chatgpt", T0 - 7 * DAY, { mentioned: true }),
+    // this cycle: p1 lost (0 of 3), p2 still named (2 of 3)
+    run("b1", "p1", "chatgpt", T0, { sample: 1 }),
+    run("b2", "p1", "chatgpt", T0, { sample: 2 }),
+    run("b3", "p1", "chatgpt", T0, { sample: 3, fanOut: ["ceramic coating cost naples"] }),
+    run("b4", "p2", "chatgpt", T0, { mentioned: true, cited: true, citedUrls: ["https://client.com/ppf/"], fanOut: ["ceramic coating cost naples", "ppf vs coating"] }),
+    run("b5", "p2", "chatgpt", T0, { mentioned: true, citedUrls: ["https://client.com/ppf/", "https://client.com/"], competitors: [{ key: "rival.com", name: "Rival One", mentioned: false, rank: null, cited: false }] }),
+    run("b6", "p2", "chatgpt", T0, { competitors: [{ key: "rival.com", name: "Rival One", mentioned: false, rank: null, cited: false }] }),
+    run("b7", "p1", "gemini", T0, { competitors: [] }),
+  ];
+  const board = competitorBoard(rows);
+  assert.equal(board.runs, 7, "only the newest cycle counts");
+  const rival = board.competitors.find((c) => c.key === "rival.com")!;
+  assert.deepEqual(rival.byPlatform.chatgpt, { hits: 4, of: 6 }, "named in 4 of ChatGPT's 6 runs");
+  assert.deepEqual(rival.byPlatform.gemini, { hits: 0, of: 1 });
+  assert.equal(rival.ahead.length, 1, "named where the client is not: p1 on ChatGPT only");
+  assert.deepEqual([rival.ahead[0].promptId, rival.ahead[0].platform], ["p1", "chatgpt"]);
+  assert.deepEqual([rival.ahead[0].theirs, rival.ahead[0].ours], [{ hits: 3, of: 3 }, { hits: 0, of: 3 }]);
+  assert.deepEqual(board.alsoNamed.map((n) => n.name), ["Garage Guy"], "named by the answers but tracked by nobody");
+  assert.equal(board.alsoNamed[0].count, 7);
+  assert.deepEqual(citedPages(rows), [{ url: "https://client.com/ppf/", citations: 2, prompts: 1 }, { url: "https://client.com/", citations: 1, prompts: 1 }], "the client's pages the AIs cited, most cited first");
+  assert.deepEqual(fanOutBoard(rows), [{ query: "ceramic coating cost naples", count: 2, prompts: 2 }, { query: "ppf vs coating", count: 1, prompts: 1 }]);
+  const line = portfolioLine(rows);
+  assert.deepEqual(line.named, { hits: 2, of: 7 });
+  assert.equal(line.change, Math.round((2 / 7 - 1) * 100), "against the cycle before (2 of 2)");
+  assert.equal(line.lost, 1, "one prompt lost since the cycle before");
+  // A prompt id with a "|" in it (real ids are "ai|<hash>"; the key joins prompt and platform with one): the change names the right prompt and platform.
+  const piped = [run("x1", "ai|best", "chatgpt", T0 - 7 * DAY, { mentioned: true }), run("x2", "ai|best", "chatgpt", T0)];
+  assert.deepEqual(changes(piped).map((c) => [c.promptId, c.platform, c.kind]), [["ai|best", "chatgpt", "lost"]], "a prompt id may contain |");
+  assert.deepEqual(portfolioLine([]), { cycleAt: null, named: { hits: 0, of: 0 }, change: null, lost: 0 });
+  assert.deepEqual(competitorBoard([]), { competitors: [], alsoNamed: [], runs: 0 });
+  // content ideas: a stable key, so adding twice adds nothing
+  const idea = ideaWorkInput({ query: "Ceramic coating cost Naples?", count: 3, prompts: 2 }, "client.com");
+  assert.equal(idea.dedupeKey, ideaKey("ceramic coating cost naples"), "case and punctuation don't make a new idea");
+  assert.equal(ideaItemId("c1", "Ceramic coating cost Naples?"), ideaItemId("c1", "ceramic coating cost naples"));
+  assert.equal(idea.kind, "blog");
+  assert.equal(idea.source, "ai");
+  assert.match(idea.notes, /ran this search 3 times while answering 2 of the client's prompts/);
+  assert.match(idea.title, /^Content idea: /);
+  ok("AI-2 metrics: the competitor board (named where you are not), also-named, cited pages, fan-out, the portfolio line, a prompt id with | in it; content ideas have a stable key");
 }
 
 console.log("ai_lib_check: all passed");

@@ -184,7 +184,7 @@ function create(db, file) {
     /** Finished runs of a client, as the metrics read them (oldest first). */
     rows(client, { from = 0, to = Date.now() + 1, platform = null, promptId = null } = {}) {
       return prep(
-        `SELECT r.*, a.mentioned, a.rank, a.cited, a.cited_urls, a.competitors, a.sources FROM ai_run r JOIN ai_answer a ON a.run_id = r.id
+        `SELECT r.*, a.mentioned, a.rank, a.cited, a.cited_urls, a.competitors, a.sources, a.fan_out, a.named FROM ai_run r JOIN ai_answer a ON a.run_id = r.id
          WHERE r.client = ? AND r.status = 'done' AND r.done_at BETWEEN ? AND ? AND (? IS NULL OR r.platform = ?) AND (? IS NULL OR r.prompt_id = ?) ORDER BY r.done_at, r.id`,
       )
         .all(String(client), from, to, platform, platform, promptId, promptId)
@@ -202,6 +202,8 @@ function create(db, file) {
           citedUrls: p(r.cited_urls, []),
           competitors: p(r.competitors, []),
           sources: p(r.sources, []),
+          fanOut: p(r.fan_out, []),
+          named: p(r.named, []),
         }));
     },
 

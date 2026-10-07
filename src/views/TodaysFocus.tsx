@@ -25,6 +25,7 @@ import { Card } from "@/components/ui/card";
 import { ScrollView } from "@/components/ViewContainer";
 import { SiteIntegrityCard } from "@/components/SiteIntegrityCard";
 import { PlacementAlertsCard } from "@/components/PlacementAlertsCard";
+import { AiAlertsCard } from "@/components/AiAlertsCard";
 import { fmtInt, fmtPos, fmtPct } from "@/lib/utils";
 
 export function TodaysFocus() {
@@ -112,6 +113,8 @@ export function TodaysFocus() {
           subtitle="The shortlist of what to work on — prioritized, not a wall of rows."
           actions={<SyncGscButton />}
         />
+        {/* A client with no Search Console data yet can still have AI answers that changed. */}
+        {projectId && <AiAlertsCard projectId={projectId} />}
         <EmptyState
           icon={LayoutDashboard}
           title="No data yet"
@@ -148,6 +151,9 @@ export function TodaysFocus() {
 
       {/* Paid links and PR placements the weekly re-check says need a look. Nothing when there is nothing. */}
       {projectId && <PlacementAlertsCard projectId={projectId} />}
+
+      {/* AI answers that stopped naming the client (or started), from the AI tracker. Nothing when tracking is off or nothing changed. */}
+      {projectId && <AiAlertsCard projectId={projectId} />}
 
       {/* KPI cards */}
       {/* CTR is a KPI like the other three, with its own trend and change —

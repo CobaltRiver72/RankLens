@@ -380,3 +380,11 @@ before anything is switched on. Claude and Perplexity stay locked until a 10-cal
 SQLite file `STATE_DIR/ai/ai.sqlite`, AI category in the spend guard (`MAX_AI_USD_PER_DAY`, default $5). MCP: `ai_prompts`, `suggest_ai_prompts`, `set_ai_prompts` (dryRun first, never
 switches tracking on), `ai_visibility`, `ai_answer`. Not yet run against the real provider: the first real check confirms the AI Mode and Gemini request formats. AI-2 (Claude and
 Perplexity, Sources and Competitors tabs, alerts, LinkMap endpoint) and AI-3 are next.
+
+### 2026-10-07: AI visibility, stage AI-2 (still OFF for every client)
+AI Visibility now has Sources (the sites the AIs cite, "you're listed / link planned / not listed", **Add to Link Plan** after a confirming click; your pages they cited; the searches
+the AIs ran, each an **Add to Work Plan** content idea) and Competitors (who the AIs name instead of you, per platform, and the prompts where they are named and you aren't).
+Today's Focus shows "No longer named by ChatGPT for '…' (was 2/3, now 0/3)"; Portfolio has an **AI visibility** column ("21 of 27 ▼15 · 2 lost"). **Claude and Perplexity** stay locked until the
+price check (Settings → "Check the price…": 10 real calls, about $0.19, second click; their real `money_spent` then replaces the estimate; labelled "API answer"): **built, not run: it waits for the user's yes.**
+MCP: `ai_sources`, `run_ai_check`, `run_ai_pilot`, `set_ai_tracking` (all dry runs until `confirm: true`). LinkMap: `GET /api/v1/clients/:id/ai` (contract §9). `/healthz` now has `up: {market, linkmapRead, linkmapQueue, ai}`.
+Fixed on the way: "What changed" and the Today's Focus alert named the wrong prompt and platform (a prompt id contains "|", and the change key was split on it).

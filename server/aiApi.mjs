@@ -8,6 +8,11 @@
 //   POST /api/ai/suggest?client=           suggested prompts from the tracked keywords (writes nothing)
 //   POST /api/ai/tick?client=              the normal pass now: read finished answers, queue what is due, post it (never more than the switch and schedule allow)
 //   POST /api/ai/run?client=               body { promptIds?, platforms?, confirm? }: without confirm the cost only; with it, the runs
+//   GET  /api/ai/competitors?client=       who the AIs recommend: each tracked competitor per platform, where they are named and you aren't
+//   GET  /api/ai/sources?client=           the domains the AIs cite (listed or not is the app's to say), the client's cited pages, the fan-out searches
+//   GET  /api/ai/portfolio                 one line per client for the Portfolio column
+//   POST /api/ai/pilot?client=             body { confirm? }: the 10-call price check for Claude and Perplexity; without confirm, what it would do and its ceiling
+// And, for LinkMap: GET /api/v1/clients/:id/ai (docs/LINKMAP-API-CONTRACT.md §9).
 //
 // The switch, the prompts and the aliases are small vault fields the browser writes. Nothing here changes them.
 // ---------------------------------------------------------------------------
@@ -15,7 +20,8 @@
 import { aiCost } from "../src/lib/ai/cost.ts";
 import { generatePrompts } from "../src/lib/ai/prompts.ts";
 import { PLATFORMS, platformOf } from "../src/lib/ai/platforms.ts";
-import { changes, cellStats, latestCycle, platformScores, shareOfVoice, sourceLeaderboard, visibilityTrend } from "../src/lib/ai/metrics.ts";
+import { changes, cellStats, citedPages, competitorBoard, fanOutBoard, latestCycle, platformScores, portfolioLine, shareOfVoice, sourceLeaderboard, visibilityTrend } from "../src/lib/ai/metrics.ts";
+import { guardPayload } from "./lmGuard.mjs";
 import { DEFAULT_TRACKING } from "../src/lib/ai/types.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { isSandbox } from "./aiProviders.mjs";
@@ -37,6 +43,46 @@ export function createAiApi({ store, scheduler, vault, sendJson, env = process.e
   }
   const trackingOf = (p) => ({ ...DEFAULT_TRACKING, ...(p.aiTracking ?? {}) });
   const measured = () => Object.fromEntries(Object.entries(store.measuredPrices()).map(([k, v]) => [k, v.usd]));
+  const SOURCE_WINDOW = 120 * DAY;
+  const rowsOf = (p) => store.rows(p.id, { from: now() - SOURCE_WINDOW });
+
+  /** The AI endpoint for LinkMap: counts, cited pages, sources, fan-out, competitors. Every text passes the hard-rule guard. */
+  function v1Payload(p) {
+    const t = trackingOf(p);
+    const rows = rowsOf(p);
+    const cyc = latestCycle(rows);
+    const prompts = p.aiPrompts ?? [];
+    const plats = [...new Set(cyc.rows.map((r) => r.platform))];
+    const domain = projectDomain(p) ?? null;
+    const rate = (x) => ({ hits: x.hits, of: x.of });
+    const out = {
+      tracking: { on: !!t.on, cadence: t.cadence, platforms: t.platforms },
+      cycleAt: cyc.cycleAt ? new Date(cyc.cycleAt).toISOString() : null,
+      runs: cyc.rows.length,
+      platforms: plats.map((id) => {
+        const st = cellStats(cyc.rows.filter((r) => r.platform === id));
+        return { platform: id, label: platformOf(id)?.label ?? id, apiAnswer: platformOf(id)?.source === "api", named: rate(st.mentioned), cited: rate(st.cited), avgRank: st.avgRank };
+      }),
+      prompts: prompts
+        .map((pr) => {
+          const cells = {};
+          for (const id of plats) {
+            const mine = cyc.rows.filter((r) => r.promptId === pr.id && r.platform === id);
+            if (mine.length) {
+              const st = cellStats(mine);
+              cells[id] = { named: rate(st.mentioned), cited: rate(st.cited), avgRank: st.avgRank };
+            }
+          }
+          return { id: pr.id, text: pr.text, kind: pr.kind, cells };
+        })
+        .filter((x) => Object.keys(x.cells).length),
+      citedPages: citedPages(rows).slice(0, 50),
+      sources: sourceLeaderboard(rows, domain).slice(0, 50).map((x) => ({ domain: x.domain, citations: x.citations, promptsCiting: x.promptsCiting, clientCited: x.clientCited, ...(x.example ? { example: x.example } : {}) })),
+      fanOut: fanOutBoard(rows).slice(0, 100),
+      competitors: competitorBoard(rows).competitors.map((c) => ({ name: c.name, mentions: c.mentions, share: c.share })),
+    };
+    return guardPayload(out).payload;
+  }
   const enabled = (p) => trackingOf(p).platforms.map(platformOf).filter(Boolean);
 
   async function handle(req, res, url) {
@@ -101,6 +147,32 @@ export function createAiApi({ store, scheduler, vault, sendJson, env = process.e
         const pl = platformOf(platform);
         return sendJson(res, 200, { ok: true, platform: { id: pl.id, label: pl.label, caveat: pl.caveat ?? null, source: pl.source }, prompt: (p.aiPrompts ?? []).find((x) => x.id === prompt) ?? null, runs, clientDomain: projectDomain(p) ?? null }), true;
       }
+      if (req.method === "GET" && path === "/api/ai/competitors") {
+        const { p } = await load(client);
+        return sendJson(res, 200, { ok: true, ...competitorBoard(rowsOf(p)), prompts: (p.aiPrompts ?? []).map((x) => ({ id: x.id, text: x.text })) }), true;
+      }
+      if (req.method === "GET" && path === "/api/ai/sources") {
+        const { p } = await load(client);
+        const rows = rowsOf(p);
+        const domain = projectDomain(p) ?? null;
+        return sendJson(res, 200, { ok: true, clientDomain: domain, leaderboard: sourceLeaderboard(rows, domain).slice(0, 60), citedPages: citedPages(rows).slice(0, 30), fanOut: fanOutBoard(rows).slice(0, 60), runs: rows.length }), true;
+      }
+      if (req.method === "GET" && path === "/api/ai/portfolio") {
+        const snap = await vault.read(["project"]);
+        const clients = {};
+        for (const p of snap?.tables.project ?? []) {
+          if (!p || p.trashedAt || p.deletedAt) continue;
+          const line = portfolioLine(rowsOf(p));
+          clients[p.id] = { on: !!p.aiTracking?.on, ...line };
+        }
+        return sendJson(res, 200, { ok: true, clients }), true;
+      }
+      if (req.method === "POST" && path === "/api/ai/pilot") {
+        const { p } = await load(client);
+        const b = await readJsonBody(req, 10_000);
+        const out = await scheduler.pilot({ clientId: p.id, confirm: b.confirm === true });
+        return sendJson(res, 200, { ok: true, ...out }), true;
+      }
       if (req.method === "POST" && path === "/api/ai/suggest") {
         const { p, tables } = await load(client);
         const kws = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active");
@@ -135,5 +207,19 @@ export function createAiApi({ store, scheduler, vault, sendJson, env = process.e
       return true;
     }
   }
-  return { handle };
+  /** For LinkMap: GET /api/v1/clients/:id/ai (scope read). Answers for every client; empty lists when tracking is off or nothing has run. */
+  const v1Routes = [
+    {
+      method: "GET",
+      path: /^\/api\/v1\/clients\/([^/]+)\/ai$/,
+      scope: "read",
+      handler: async ({ res, params }) => {
+        const snap = await vault.read(["project"]);
+        const p = snap?.tables.project?.find((x) => x && (x.id === params[0] || x.apiClientId === params[0]) && !x.trashedAt && !x.deletedAt);
+        if (!p) throw bad(404, "not-found", "No such client.");
+        sendJson(res, 200, { ok: true, schemaVersion: 1, client: { id: p.id, name: p.name, domain: projectDomain(p) ?? null }, asOf: new Date(now()).toISOString(), ...v1Payload(p) });
+      },
+    },
+  ];
+  return { handle, v1Routes };
 }
