@@ -22,7 +22,8 @@ import { usableRange } from "@/lib/gsc/coverage";
 import { liveStatus } from "@/lib/gsc/live";
 import { measurable } from "@/lib/work/results";
 import { readWorkResult } from "@/views/work/DidItWork";
-import { buildReport, isReportableWork, monthLabel, prevMonth, renderReportHtml, type ClientReport, type ReportInput } from "@/lib/report/monthly";
+import { pickForResults } from "@/lib/report/workGroups";
+import { buildReport, isReportableWork, monthLabel, monthRange, prevMonth, renderReportHtml, type ClientReport, type ReportInput } from "@/lib/report/monthly";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { FillView } from "@/components/ViewContainer";
@@ -92,9 +93,14 @@ export function Reports() {
       // An early "did it work?" read for the month's first finished items, as the MCP's report gives.
       // What the AIs said in the month, from the server's AI tracker; nothing when it has no answers (or isn't on this server): then no section.
       const ai = await aiReport(project.id, month).then((r) => r.part, () => null);
+      // Rankings (start of the month against the end) and notable changes in Google's results, from the market store.
+      const reportData = await fetch(`/api/market/report-data?client=${encodeURIComponent(project.id)}&month=${encodeURIComponent(month)}`).then((r) => (r.ok ? r.json() : null), () => null);
+      const rankings = (reportData?.rankings ?? null) as ReportInput["rankings"];
+      const marketChanges = (reportData?.market ?? []) as NonNullable<ReportInput["market"]>;
       let workNotes: ReportInput["workNotes"];
       if (range.ok) {
-        const picked = workItem.filter((w) => w.status === "done" && w.doneOn?.startsWith(month) && measurable(w).ok && isReportableWork(w)).slice(0, 10);
+        const monthEnd = monthRange(month).end;
+        const picked = pickForResults(workItem, monthEnd, month, 10, (w) => measurable(w).ok && isReportableWork(w));
         if (picked.length) {
           const [annotations, updateRows] = await Promise.all([db.annotation.where("projectId").equals(project.id).toArray(), db.googleUpdate.toArray()]);
           workNotes = {};
@@ -116,11 +122,11 @@ export function Reports() {
       });
       let input;
       try {
-        input = await gatherReport({ client, month, today, preparedBy: preparedBy.trim() || undefined, readers: readersFor(project), tables, workNotes, range, ai, local });
+        input = await gatherReport({ client, month, today, preparedBy: preparedBy.trim() || undefined, readers: readersFor(project), tables, workNotes, range, ai, local, rankings, market: marketChanges });
       } catch (e) {
         // The store is down: the rest of the report is still real.
         const gscNote = e instanceof Error && e.message === "not-connected" ? "This client isn't connected to Search Console (connect it on Imports), so the report has no traffic numbers." : `Search Console couldn't be read (${e instanceof Error ? e.message : String(e)}), so the report has no traffic numbers.`;
-        input = await gatherReport({ client, month, today, preparedBy: preparedBy.trim() || undefined, readers: null, gscNote, tables, workNotes, ai, local });
+        input = await gatherReport({ client, month, today, preparedBy: preparedBy.trim() || undefined, readers: null, gscNote, tables, workNotes, ai, local, rankings, market: marketChanges });
       }
       const report = buildReport(input);
       if (mine === request.current) setOpen({ project, report, html: renderReportHtml(report) });

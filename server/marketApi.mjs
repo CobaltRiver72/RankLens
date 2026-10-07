@@ -63,6 +63,7 @@ import { groupByDay } from "../src/lib/serp/changes.ts";
 import { mapsCheckCost } from "../src/lib/serp/depth.ts";
 import { createGeocoder } from "./geocode.mjs";
 import { gbpCompare } from "./gbpTracker.mjs";
+import { reportData } from "./reportData.mjs";
 import { reviewStats } from "../src/lib/gbp/tracking.ts";
 import { scanSummary } from "./gridScanner.mjs";
 import { areaView } from "./areaShops.mjs";
@@ -158,6 +159,15 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
         const names = url.searchParams.getAll("name").slice(0, 6);
         const domains = url.searchParams.getAll("domain").slice(0, 4);
         return sendJson(res, 200, { ok: true, listings: store.mapsListings(client, { domains, names }) }), true;
+      }
+      // The Rankings and market-change parts of a monthly client report (server/reportData.mjs).
+      if (req.method === "GET" && p === "/api/market/report-data") {
+        if (!needClient()) return true;
+        const month = url.searchParams.get("month") || "";
+        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return sendJson(res, 400, { ok: false, code: "bad-request", message: "month=yyyy-mm is required" }), true;
+        const project = readProject ? await readProject(client) : null;
+        if (!project) return sendJson(res, 404, { ok: false, code: "no-such-client", message: "That client isn't in the vault (yet)." }), true;
+        return sendJson(res, 200, { ok: true, ...reportData(store, project, month) }), true;
       }
       if (p.startsWith("/api/market/gbp/")) {
         if (!needClient()) return true;

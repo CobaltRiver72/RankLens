@@ -38,6 +38,9 @@ export async function gatherReport(o: {
   workNotes?: ReportInput["workNotes"];
   /** The AI visibility part for the month (src/lib/ai/report.ts), from the server's AI store. Absent: no section. */
   ai?: ReportInput["ai"];
+  /** Rankings (start of the month against the end) and notable changes in Google's results, from the market store (server/reportData.mjs). */
+  rankings?: ReportInput["rankings"];
+  market?: ReportInput["market"];
   /** The days the stored, synced history covers (lib/gsc/coverage.ts). Without it, no traffic numbers. */
   range?: UsableRange;
   /** The map grid, Business Profile, AI answers and Google pictures (lib/report/local.ts readLocalInput). Left out: no local sections. */
@@ -104,6 +107,8 @@ export async function gatherReport(o: {
     work: mine(tables.workItem),
     ...(o.workNotes ? { workNotes: o.workNotes } : {}),
     ...(o.ai ? { ai: o.ai } : {}),
+    ...(o.rankings ? { rankings: o.rankings } : {}),
+    ...(o.market?.length ? { market: o.market } : {}),
     links: mine(tables.linkPlanItem),
     prReleases: mine(tables.prRelease),
     syndication: mine(tables.syndication),

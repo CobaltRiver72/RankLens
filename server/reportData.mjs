@@ -1,0 +1,34 @@
+// What the monthly client report reads from the market store for one client and one month (docs/REPORTS-PLAN.md §2): where the tracked keywords
+// stood on Google and in the map pack at the start of the month against the end (src/lib/report/rankings.ts), and the changes in Google's results
+// that were notable (the page types it shows, a new AI answer box). Read-only; nothing here spends or writes.
+
+import { projectDomain } from "../src/lib/projectDomain.ts";
+import { buildRankings } from "../src/lib/report/rankings.ts";
+import { safeLine } from "../src/lib/report/evidence.ts";
+
+const DAY = 86_400_000;
+const MARKET_KINDS = new Set(["page-type-change", "feature-appear"]);
+
+export function reportData(store, project, month) {
+  const [y, m] = month.split("-").map(Number);
+  const start = Date.UTC(y, m - 1, 1);
+  const end = Date.UTC(y, m, 1) - 1;
+  const read = (kind) => store.checksBetween(project.id, { from: start - 12 * DAY, to: end, kind, items: 100, limit: 8000 });
+  const organic = read("organic");
+  const maps = read("maps");
+  const domain = projectDomain(project) ?? null;
+  let cids = [];
+  try {
+    cids = store.mapsListings(project.id, { domains: domain ? [domain] : [], names: [project.name], limit: 5 }).map((l) => l.cid).filter(Boolean);
+  } catch {
+    /* no map data */
+  }
+  const rankings = buildRankings(organic, maps, { domain, cids, names: [project.name] }, month);
+  // Notable changes in Google's results for this client's keywords, in words a client reads (RankLens's own wording of what changed; guarded).
+  const market = store
+    .events(project.id, { from: start, to: end, limit: 500 })
+    .filter((e) => MARKET_KINDS.has(e.kind) && e.severity !== "info")
+    .slice(0, 4)
+    .map((e) => ({ keyword: e.keyword, day: e.day, text: safeLine(e.summary, `Google's results for "${e.keyword}" changed.`) }));
+  return { rankings, market };
+}

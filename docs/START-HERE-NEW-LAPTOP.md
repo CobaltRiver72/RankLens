@@ -437,3 +437,9 @@ the owner logged (seen by the change log on the client's own profile), the owner
 address; RankLens tests it by itself every few hours or on "Test now"). A person's tick stays the owner's word. Every item has a **plain client line** (editable in the Log, refused if it names the agency or says
 disavow); MCP `create_work_item` / `update_work_item` take `clientLine` and a `redirect` test. `/healthz` `up.evidence`. Plan: docs/REPORTS-PLAN.md. R2 (new report sections), R3 (monthly drafts and Approve), R5 (the style) next; R4
 (LinkMap observations, contract §11) waits for the LinkMap side.
+
+### 2026-10-07: automatic client reports, R2 (the new sections)
+The monthly report now opens on a headline of the 3–5 biggest changes and has: **Rankings** (each tracked keyword near the start of the month against the end, Google and the map pack side by side, what reached the top 3 or
+page 1, what slipped), **Work completed** grouped the way a shop owner thinks of it (pages cleaned up, page improvements, internal links, links and articles, press, Google Business Profile, other) as the plain client lines with
+"seen by RankLens" on what was proved and before → after where kept, **Did it work?** at 28 / 56 / 90 days (indicative), and **Changes in Google's results** when something notable moved. Never an internal title or the
+agency's name. The Rankings and market parts come from `GET /api/market/report-data?client=&month=`. Next: R3 (built on the 4th, stored drafts, Approve), then R5 (the style).

@@ -23,6 +23,9 @@ import { AREA_LABEL, AREA_ORDER, kindLabel, type WorkArea } from "../work/types.
 import type { WorkVerdict } from "../work/results.ts";
 import { LOCAL_CSS, buildLocalSections, localHeadline, renderLocalHtml, type LocalSections, type ReportLocalInput } from "./local.ts";
 import type { AiReportPart } from "../ai/report.ts";
+import type { RankingsPart } from "./rankings.ts";
+import { buildDidItWork, buildWorkGroups, type DidItWork, type WorkGroup } from "./workGroups.ts";
+import { safeLine } from "./evidence.ts";
 
 export interface Totals {
   clicks: number;
@@ -70,6 +73,10 @@ export interface ReportWork {
   notes?: string;
   /** Drafted items ("plan:…") keep their reason in notes; any other item's notes are internal and never printed. */
   dedupeKey?: string;
+  /** The plain line a client reads (src/lib/report/evidence.ts), and how the item came to be done. */
+  clientLine?: string;
+  doneBy?: string;
+  proof?: { source: string; at: string; before?: string; after?: string };
 }
 export interface ReportIssue {
   status: string;
@@ -97,6 +104,10 @@ export interface ReportInput {
   local?: ReportLocalInput;
   /** What the AIs said about the client in the month (src/lib/ai/report.ts), when AI tracking has answers for it. Absent: no section. */
   ai?: AiReportPart | null;
+  /** Tracked keywords at the start of the month against the end, Google and the map pack (src/lib/report/rankings.ts, built by the server). */
+  rankings?: RankingsPart | null;
+  /** Notable changes in Google's results for the client's keywords this month. */
+  market?: readonly { keyword: string; day: string; text: string }[];
 }
 
 const pct = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 1000) / 10 : null);
@@ -210,6 +221,11 @@ export interface ClientReport {
   /** Where the shop shows on the map, its Business Profile against the businesses it is compared with, AI answers, pictures of Google's results. */
   local?: LocalSections;
   ai: AiReportPart | null;
+  rankings: RankingsPart | null;
+  /** The month's finished work in a shop owner's groups, as the plain lines a client reads. */
+  workGroups: WorkGroup[];
+  didItWork: DidItWork[];
+  market: { keyword: string; day: string; text: string }[];
   next: { month: string; monthLabel: string; items: { title: string; why?: string }[]; more: number };
   notes: string[];
 }
@@ -227,7 +243,9 @@ const LIVEISH = new Set(["live", "verified"]);
 
 export function buildReport(i: ReportInput): ClientReport {
   const notes: string[] = [];
-  const headline: string[] = [];
+  // Candidate headline lines with a weight; the report opens on the 3–5 biggest changes and wins.
+  const cand: { s: number; t: string }[] = [];
+  const head = (s: number, t: string) => void cand.push({ s, t });
   const next = nextMonthOf(i.month);
 
   const work = i.work.filter(isReportableWork);
@@ -274,9 +292,9 @@ export function buildReport(i: ReportInput): ClientReport {
     if (g.prevTotals && daysOf(g.prevPeriod) !== daysOf(g.period)) notes.push(`${monthLabel(i.month)} has ${daysOf(g.period)} days counted and ${monthLabel(prevMonth(i.month))} ${daysOf(g.prevPeriod)}, so the month-on-month changes are per day.`);
     if (periods.partial) notes.push(`Search Console numbers run to ${g.period.end}: the last days of ${monthLabel(i.month)} aren't settled yet (Google reports with a delay of about 3 days).`);
     const c = search.vsPrevious;
-    headline.push(`${fmt(g.totals.clicks)} clicks and ${fmt(g.totals.impressions)} impressions from Google in ${monthLabel(i.month)}${c?.clicks != null ? ` — clicks${g.prevTotals && daysOf(g.prevPeriod) !== daysOf(g.period) ? " per day" : ""} ${c.clicks >= 0 ? "up" : "down"} ${Math.abs(c.clicks)}% on ${monthLabel(prevMonth(i.month))}` : ""}.`);
+    head(95, `${fmt(g.totals.clicks)} clicks and ${fmt(g.totals.impressions)} impressions from Google in ${monthLabel(i.month)}${c?.clicks != null ? ` — clicks${g.prevTotals && daysOf(g.prevPeriod) !== daysOf(g.period) ? " per day" : ""} ${c.clicks >= 0 ? "up" : "down"} ${Math.abs(c.clicks)}% on ${monthLabel(prevMonth(i.month))}` : ""}.`);
     if (!g.prevTotals || (!g.prevTotals.clicks && !g.prevTotals.impressions)) notes.push(`No Search Console data is stored for ${monthLabel(prevMonth(i.month))}, so there is no month-on-month comparison.`);
-    if (search.wins.reachedPageOne.length) headline.push(`${search.wins.reachedPageOne.length} keyword${search.wins.reachedPageOne.length === 1 ? "" : "s"} reached page 1.`);
+    if (search.wins.reachedPageOne.length && !i.rankings?.summary.reachedPage1.length) head(80, `${search.wins.reachedPageOne.length} keyword${search.wins.reachedPageOne.length === 1 ? "" : "s"} reached page 1.`);
   } else {
     notes.push(i.gscNote ?? "This client isn't connected to Search Console, so the report has no traffic numbers.");
   }
@@ -302,7 +320,11 @@ export function buildReport(i: ReportInput): ClientReport {
         };
       }),
   })).filter((a) => a.items.length);
-  if (done.length) headline.push(`${done.length} piece${done.length === 1 ? "" : "s"} of work finished.`);
+  const workGroups = buildWorkGroups(done);
+  const monthEnd = monthRange(i.month).end;
+  const recentDone = work.filter((w) => w.status === "done" && w.doneOn && w.doneOn <= monthEnd && w.doneOn >= addDays(monthEnd, -100));
+  const didItWork = buildDidItWork(recentDone, i.workNotes, monthEnd);
+  if (done.length) head(40, `${done.length} piece${done.length === 1 ? "" : "s"} of work finished${workGroups.length > 1 ? `: ${workGroups.slice(0, 3).map((g) => `${g.label.toLowerCase()} (${g.items.length})`).join(", ")}` : ""}.`);
 
   // --- links ---
   const monthLinks = i.links.filter((l) => l.month === i.month && l.status !== "cancelled");
@@ -321,7 +343,7 @@ export function buildReport(i: ReportInput): ClientReport {
         .filter((l) => LIVEISH.has(l.status))
         .map((l) => ({ vendor: l.vendorDomain ?? "—", status: l.status, target: pathOf(l.targetPage), anchor: l.anchorText ?? "", ...(l.liveUrl ? { liveUrl: l.liveUrl } : {}), cost: formatMoney({ [(l.currency || "USD").toUpperCase()]: (l.price ?? 0) + (l.fees ?? 0) }), ...(l.liveAt ? { liveAt: l.liveAt } : {}) })),
     };
-    if (s.verifiedLinks) headline.push(`${s.verifiedLinks} link${s.verifiedLinks === 1 ? "" : "s"} verified live.`);
+    if (s.verifiedLinks) head(60, `${s.verifiedLinks} link${s.verifiedLinks === 1 ? "" : "s"} verified live.`);
   }
 
   // --- press releases ---
@@ -338,7 +360,7 @@ export function buildReport(i: ReportInput): ClientReport {
       summary: `${rep.summary.totalPlacements} placements, ${rep.summary.live} live, from ${rep.summary.independentSources} independent source${rep.summary.independentSources === 1 ? "" : "s"}`,
     };
     for (const w of rep.summary.warnings) notes.push(w);
-    if (rep.summary.totalPlacements) headline.push(`Press release: ${pr.summary}.`);
+    if (rep.summary.totalPlacements) head(55, `Press release: ${pr.summary}.`);
   }
 
   // --- AI visibility ---
@@ -346,9 +368,23 @@ export function buildReport(i: ReportInput): ClientReport {
   if (ai) {
     const hits = ai.platforms.reduce((n, p) => n + p.named.hits, 0);
     const of = ai.platforms.reduce((n, p) => n + p.named.of, 0);
-    headline.push(`AI answers named ${i.client.name} in ${hits} of ${of} answers read this month.`);
+    head(50, `AI answers named ${i.client.name} in ${hits} of ${of} answers read this month.`);
     for (const n of ai.notes) notes.push(n);
   }
+
+  // --- rankings: the tracked keywords, start of the month against the end ---
+  const rankings = i.rankings && i.rankings.keywords.length ? i.rankings : null;
+  if (rankings) {
+    const r = rankings.summary;
+    const list = (xs: string[]) => `${xs.slice(0, 3).join(", ")}${xs.length > 3 ? ` and ${xs.length - 3} more` : ""}`;
+    if (r.reachedTop3.length) head(90, `${r.reachedTop3.length} keyword${r.reachedTop3.length === 1 ? "" : "s"} reached the top 3 on Google: ${list(r.reachedTop3)}.`);
+    if (r.mapReachedTop3.length) head(88, `${r.mapReachedTop3.length} keyword${r.mapReachedTop3.length === 1 ? "" : "s"} reached the top 3 in the Google Maps pack: ${list(r.mapReachedTop3)}.`);
+    if (r.reachedPage1.length) head(85, `${r.reachedPage1.length} keyword${r.reachedPage1.length === 1 ? "" : "s"} reached page 1 of Google: ${list(r.reachedPage1)}.`);
+    if (r.googlePage1Now) head(r.reachedPage1.length ? 45 : 60, `${r.googlePage1Now} of ${r.tracked} tracked keywords are on page 1 of Google${r.comparable ? ` (${r.googlePage1Start} of ${r.comparable} at the start of the month)` : ""}.`);
+    if (r.leftPage1.length) notes.push(`${r.leftPage1.length} keyword${r.leftPage1.length === 1 ? " slipped" : "s slipped"} off page 1 this month: ${list(r.leftPage1)}.`);
+    notes.push("Rankings come from the checks RankLens stored in the month: the first near the start and the last near the end. 'Not found' means not in the results read, not necessarily nowhere.");
+  }
+  const market = (i.market ?? []).map((m) => ({ keyword: m.keyword, day: m.day, text: safeLine(m.text, `Google's results for "${m.keyword}" changed.`) }));
 
   // --- issues ---
   const open = i.issues.filter((x) => (OPEN_ISSUE_STATUSES as readonly string[]).includes(x.status));
@@ -360,7 +396,7 @@ export function buildReport(i: ReportInput): ClientReport {
     const l = buildLocalSections(i.local, i.month);
     if (l.grid || l.gbp || l.shots.length) {
       local = l;
-      headline.push(...localHeadline(l));
+      for (const t of localHeadline(l)) head(75, t);
     }
   }
 
@@ -368,8 +404,10 @@ export function buildReport(i: ReportInput): ClientReport {
   const planned = plannedNext;
   const nextPlan = { month: next, monthLabel: monthLabel(next), items: planned.slice(0, 8).map((w) => ({ title: w.title, ...(w.dedupeKey?.startsWith("plan:") && w.notes && w.notes.length < 220 ? { why: w.notes } : {}) })), more: Math.max(0, planned.length - 8) };
 
+  // The biggest first (ties keep the order they were found in), at most five.
+  const headline = cand.map((c, n) => ({ ...c, n })).sort((a, b) => b.s - a.s || a.n - b.n).slice(0, 5).map((c) => c.t);
   if (!headline.length) headline.push(`No traffic numbers, finished work or placements are on record for ${monthLabel(i.month)}.`);
-  return { client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), headline, search, work: { total: done.length, byArea }, links, pr, issues, ai, ...(local ? { local } : {}), next: nextPlan, notes };
+  return { client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), headline, search, work: { total: done.length, byArea }, links, pr, issues, ai, rankings, workGroups, didItWork, market, ...(local ? { local } : {}), next: nextPlan, notes };
 }
 
 // --- HTML ----------------------------------------------------------------------------------
@@ -402,9 +440,21 @@ ${s.wins.reachedPageOne.length ? `<h3>Keywords that reached page 1</h3><div clas
 ${s.topQueries.length ? `<h3>Top searches</h3><div class="table-wrap"><table><thead><tr><th>Search</th><th class="n">Clicks</th><th class="n">Impressions</th><th class="n">Position</th></tr></thead><tbody>${s.topQueries.map((q) => `<tr><td>${esc(q.query)}${q.branded ? ' <span class="tag">brand</span>' : ""}</td><td class="n">${fmt(q.clicks)}</td><td class="n">${fmt(q.impressions)}</td><td class="n">${q.position}</td></tr>`).join("")}</tbody></table></div>` : ""}
 ${s.watch.pages.length ? `<h3>Watching</h3><p class="sub">Pages that lost clicks this month.</p><div class="table-wrap"><table><thead><tr><th>Page</th><th class="n">Clicks</th><th class="n">Last month</th><th class="n">Change</th></tr></thead><tbody>${s.watch.pages.map((p) => `<tr><td>${esc(pathOf(p.page))}${p.onNextPlan ? ` <span class="sub">(on next month's plan)</span>` : ""}</td><td class="n">${fmt(p.clicks)}</td><td class="n">${fmt(p.before)}</td><td class="n bad">${esc(sgn(p.changePct))}</td></tr>`).join("")}</tbody></table></div>` : ""}</section>`);
   }
+  if (r.rankings) {
+    const k = r.rankings;
+    const pos = (n: number | null) => (n == null ? "not found" : `#${n}`);
+    const move = (a: number | null, b: number | null) => (a == null || b == null ? "" : a === b ? "no change" : `${a > b ? "up" : "down"} ${Math.abs(a - b)}`);
+    const moveCls = (a: number | null, b: number | null) => (a == null || b == null || a === b ? "" : a > b ? "good" : "bad");
+    sections.push(`<section><h2>Rankings</h2><p class="sub">Where the keywords RankLens tracks stood near the start of ${esc(r.monthLabel)} and near the end. #1 is the top. ${k.summary.comparable < k.summary.tracked ? `${k.summary.tracked - k.summary.comparable} keyword${k.summary.tracked - k.summary.comparable === 1 ? " was" : "s were"} only checked once this month, so ${k.summary.tracked - k.summary.comparable === 1 ? "it has" : "they have"} no start to compare.` : ""}</p>
+<div class="kpis">${kpi("On page 1 of Google", `${k.summary.googlePage1Now} of ${k.summary.tracked}`, k.summary.comparable ? `${k.summary.googlePage1Start} of ${k.summary.comparable} at the start` : "")}${kpi("In Google's top 3", String(k.summary.googleTop3Now), k.summary.reachedTop3.length ? `${k.summary.reachedTop3.length} newly` : "", k.summary.reachedTop3.length ? "good" : "")}${kpi("In the map pack's top 3", String(k.summary.mapTop3Now), k.summary.mapReachedTop3.length ? `${k.summary.mapReachedTop3.length} newly` : "", k.summary.mapReachedTop3.length ? "good" : "")}</div>
+<div class="table-wrap"><table><thead><tr><th>Keyword</th><th>Google, start → end</th><th>Map pack, start → end</th></tr></thead><tbody>${k.keywords.map((w) => `<tr><td>${esc(w.keyword)}${w.location ? ` <span class="sub">${esc(w.location)}</span>` : ""}</td><td>${w.comparable ? `${esc(pos(w.google.start))} → ` : ""}<strong>${esc(pos(w.google.end))}</strong> ${move(w.google.start, w.google.end) ? `<span class="${moveCls(w.google.start, w.google.end)}">${esc(move(w.google.start, w.google.end))}</span>` : ""}</td><td>${w.comparable ? `${esc(pos(w.map.start))} → ` : ""}<strong>${esc(pos(w.map.end))}</strong> ${move(w.map.start, w.map.end) ? `<span class="${moveCls(w.map.start, w.map.end)}">${esc(move(w.map.start, w.map.end))}</span>` : ""}</td></tr>`).join("")}</tbody></table></div></section>`);
+  }
   if (r.local) sections.push(renderLocalHtml(r.local));
-  if (r.work.total) {
-    sections.push(`<section><h2>Work completed</h2><p class="sub">${r.work.total} item${r.work.total === 1 ? "" : "s"} finished in ${esc(r.monthLabel)}.</p>${r.work.byArea.map((a) => `<h3>${esc(a.label)}</h3><ul class="work">${a.items.map((w) => `<li><span class="d">${esc(w.doneOn)}</span> <strong>${esc(w.title)}</strong>${w.subject ? ` <span class="sub">${esc(w.subject)}</span>` : ""}${w.observed ? `<div class="sub">${esc(w.observed)}</div>` : ""}${w.earlyRead ? `<div class="sub early">Early read: ${esc(w.earlyRead)}</div>` : ""}</li>`).join("")}</ul>`).join("")}</section>`);
+  if (r.workGroups.length) {
+    sections.push(`<section><h2>Work completed</h2><p class="sub">${r.work.total} item${r.work.total === 1 ? "" : "s"} finished in ${esc(r.monthLabel)}. "Seen by RankLens" means RankLens saw it done (a verified link, a live page, a change on Google), not just that it was ticked off.</p>${r.workGroups.map((g) => `<h3>${esc(g.label)}</h3><ul class="work">${g.items.map((w) => `<li><span class="d">${esc(w.doneOn)}</span> <strong>${esc(w.line)}</strong>${w.proven ? ` <span class="tag">seen by RankLens</span>` : ""}${w.beforeAfter ? `<div class="sub">${esc(w.beforeAfter)}</div>` : ""}</li>`).join("")}</ul>`).join("")}</section>`);
+  }
+  if (r.didItWork.length) {
+    sections.push(`<section><h2>Did it work?</h2><p class="sub">Work finished about 4, 8 and 13 weeks ago, read against Search Console. Indicative: a few weeks of data is a hint, not a promise.</p><div class="table-wrap"><table><thead><tr><th>Work</th><th>Done</th><th class="n">Read after</th><th>What the numbers say</th></tr></thead><tbody>${r.didItWork.map((d) => `<tr><td>${esc(d.line)}</td><td class="d">${esc(d.doneOn)}</td><td class="n">${d.after} days</td><td><strong>${esc(d.verdictText)}</strong><div class="sub">${esc(d.note)}</div></td></tr>`).join("")}</tbody></table></div></section>`);
   }
   if (r.links) {
     sections.push(`<section><h2>Links</h2><div class="kpis">${kpi("Planned", String(r.links.planned))}${kpi("Live", String(r.links.live))}${kpi("Verified", String(r.links.verified))}${kpi("Spend", r.links.committed, r.links.costPerVerified !== "—" ? `${r.links.costPerVerified} per verified link` : "")}</div>${r.links.lostOrWrong ? `<p class="sub bad">${r.links.lostOrWrong} link${r.links.lostOrWrong === 1 ? " is" : "s are"} lost or point to the wrong page and ${r.links.lostOrWrong === 1 ? "is" : "are"} being chased.</p>` : ""}${r.links.items.length ? `<div class="table-wrap"><table><thead><tr><th>Site</th><th>Page linked</th><th>Anchor</th><th>Status</th><th class="n">Cost</th></tr></thead><tbody>${r.links.items.map((l) => `<tr><td>${esc(l.vendor)}</td><td>${esc(l.target)}</td><td>${esc(l.anchor)}</td><td>${esc(l.status)}</td><td class="n">${esc(l.cost)}</td></tr>`).join("")}</tbody></table></div>` : ""}</section>`);
@@ -418,6 +468,9 @@ ${s.watch.pages.length ? `<h3>Watching</h3><p class="sub">Pages that lost clicks
     const chg = (n: number | null) => (n === null ? "first month read" : n === 0 ? "no change" : `${n > 0 ? "up" : "down"} ${Math.abs(n)} points`);
     const mood = a.sentiment ? Object.entries(a.sentiment).map(([pl, t]) => `${esc(a.platforms.find((p) => p.platform === pl)?.label ?? pl)}: ${t.positive} positive, ${t.neutral} neutral, ${t.negative} negative`).join(" · ") : "";
     sections.push(`<section><h2>AI visibility</h2><p class="sub">When people ask ChatGPT, Gemini and Google's AI the questions customers ask, this is how often ${esc(r.client.name)} is named (${a.runs} answers read in ${esc(r.monthLabel)}).</p><div class="table-wrap"><table><thead><tr><th>Where</th><th class="n">Named in</th><th class="n">Site cited in</th><th class="n">Average position</th><th>Change</th></tr></thead><tbody>${a.platforms.map((p) => `<tr><td>${esc(p.label)}${p.apiAnswer ? ` <span class="sub">(API answer)</span>` : ""}</td><td class="n">${esc(named(p.named))}</td><td class="n">${esc(named(p.cited))}</td><td class="n">${p.avgRank === null ? "—" : `#${p.avgRank}`}</td><td>${esc(chg(p.changePoints))}</td></tr>`).join("")}</tbody></table></div>${a.lost.length ? `<h3>No longer named</h3><ul class="work">${a.lost.map((c) => `<li>${esc(c.platform)}: “${esc(c.prompt)}” <span class="sub">(was ${esc(named(c.before))}, now ${esc(named(c.now))})</span></li>`).join("")}</ul>` : ""}${a.gained.length ? `<h3>Newly named</h3><ul class="work">${a.gained.map((c) => `<li>${esc(c.platform)}: “${esc(c.prompt)}” <span class="sub">(was ${esc(named(c.before))}, now ${esc(named(c.now))})</span></li>`).join("")}</ul>` : ""}${a.topSources.length ? `<h3>Sites the AIs lean on where ${esc(r.client.name)} isn't yet</h3><p class="sub">${a.topSources.map((s) => `${esc(s.domain)} (${s.citations})`).join(" · ")}</p>` : ""}${mood ? `<h3>How the sentences about ${esc(r.client.name)} read</h3><p class="sub">${mood}</p>` : ""}</section>`);
+  }
+  if (r.market.length) {
+    sections.push(`<section><h2>Changes in Google's results</h2><p class="sub">Google changed what it shows for some of the searches that matter to this business. Worth knowing; we are watching these.</p><ul class="work">${r.market.map((m) => `<li><span class="d">${esc(m.day)}</span> ${esc(m.text)}</li>`).join("")}</ul></section>`);
   }
   if (r.issues.open) {
     sections.push(`<section><h2>Site issues</h2><p class="sub">${r.issues.open} open${r.issues.openHighOrCritical ? ` (${r.issues.openHighOrCritical} high priority)` : ""}.</p></section>`);

@@ -119,6 +119,9 @@ function pageKeyOf(u) { return new URL(u).pathname; }
   assert.equal(w.observed, "Looked better in the SERP");
   assert.match(w.earlyRead, /Indicative, not proof/);
   assert.equal(r.work.byArea[1].items[0].earlyRead, undefined, "a 'too soon' reading is not shown");
+  assert.deepEqual(r.workGroups.map((g) => g.label), ["Page improvements"], "title-meta and blog are both page improvements");
+  assert.equal(r.workGroups[0].items.length, 2);
+  assert.equal(r.workGroups[0].items[0].line, "Title & meta description on your ceramic page.", "no client line: what kind of work, and where; never the internal title");
   ok("work done in the month by area, the operator's own words, and an early read only when there is one");
 }
 {
@@ -168,7 +171,10 @@ function pageKeyOf(u) { return new URL(u).pathname; }
   assert.match(html, /Pages that gained/);
   assert.match(html, /Keywords that reached page 1/);
   assert.match(html, /Work completed/);
-  assert.match(html, /Early read: Up after the work/);
+  assert.match(html, /<h2>Did it work\?<\/h2>/);
+  assert.match(html, /Up after the work/);
+  assert.match(html, /<h3>Page improvements<\/h3>/, "work is grouped the way a shop owner thinks of it");
+  assert.doesNotMatch(html, /Rewrite the ceramic title/, "the internal title is never what a client reads");
   assert.match(html, /@media print/);
   const evil = renderReportHtml(buildReport({ ...base, client: { id: "p1", name: '<img src=x onerror=alert(1)> & "Co"' } }));
   assert.doesNotMatch(evil, /<img src=x/, "client names are escaped");

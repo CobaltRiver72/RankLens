@@ -89,7 +89,7 @@ The line is checked by the hard-rule guard (no agency name in copy, no disavow).
 | Step | What | Who |
 |---|---|---|
 | R1 | **BUILT 2026-10-07.** Auto-done from evidence for what RankLens already sees (redirect verify, placement monitor, PR, GBP change log, review replies) + plain client lines | RankLens session |
-| R2 | New report sections (Rankings, GBP, grouped work with before → after, Did it work?, AI if on, market changes) | RankLens session |
+| R2 | **BUILT 2026-10-07.** New report sections (Rankings, GBP, grouped work with before → after, Did it work?, AI if on, market changes) | RankLens session |
 | R3 | Monthly auto-build, stored drafts, Ready-for-review list, Approve and lock, share link | RankLens session |
 | R4 | Observations endpoint (contract) + LinkMap posts observations after each crawl | both (contract first) |
 | R5 | The Shop Positioner style | RankLens session |
@@ -103,3 +103,16 @@ The line is checked by the hard-rule guard (no agency name in copy, no disavow).
 - `clientLine`: the plain sentence a client reads, written when the item is created (evidence, Decisions' page changes, fan-out ideas), editable in the Work Log, MCP `create_work_item` /
   `update_work_item`; a line that breaks a hard rule (agency name, disavow) is replaced when generated, refused when typed (client, MCP and the vault's 409).
 - Not part of R1: the site plan's approvals and LinkMap's crawl observations (contract §10 / §11, R4).
+
+## R2 as built (2026-10-07)
+- **Headline:** candidate lines with a weight; the report opens on the 5 biggest (traffic, reached the top 3 on Google or in the map pack, reached page 1, map grid, links, press, AI, work).
+- **Rankings** (`src/lib/report/rankings.ts`, fed by `GET /api/market/report-data?client=&month=`, `server/reportData.mjs`): each tracked keyword's position on Google and in the map pack near the start of the month
+  (the last stored check up to two days in, if made within ten days before the 1st; else the first in the month) against the last check of the month; desktop checks; a keyword checked once has no "before";
+  reached top 3, reached page 1, slipped off page 1; "not found" means not in the results read.
+- **Google Business Profile:** the Local session's comparison section (reviews gained, rating, reply rate, posts) stays as it was; the profile changes WE made are the "Google Business Profile" group under Work completed.
+- **Work completed** grouped as Pages cleaned up / Page improvements / Internal links / Links and articles / Press / Google Business Profile / Other (`src/lib/report/workGroups.ts`): the item's plain client line (or "what kind of work, where":
+  never the internal title), the date, "seen by RankLens" for items done by evidence, before → after where kept.
+- **Did it work?** finished work about 28, 56 and 90 days old (within ten days) that has a real verdict from the Work Log's reading (improved / declined / flat / mixed), labelled indicative; the readings are picked
+  window first (`pickForResults`) in the app and the MCP.
+- **AI visibility** (AI-3, only when answers were read that month) and **Changes in Google's results** (notable page-type and AI-box changes from the change log; only when there are some).
+- Old `work.byArea` stays in the data for the MCP; the page shows the groups.

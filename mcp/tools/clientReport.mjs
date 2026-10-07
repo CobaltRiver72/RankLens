@@ -13,6 +13,7 @@ import { authedFetch } from "../vaultSource.mjs";
 import { isoDay } from "../../src/lib/placement/results.ts";
 import { measurable } from "../../src/lib/work/results.ts";
 import { gatherReport } from "../../src/lib/report/gather.ts";
+import { pickForResults } from "../../src/lib/report/workGroups.ts";
 import { readLocalInput } from "../../src/lib/report/local.ts";
 import { fileLink } from "../filesSource.mjs";
 import { market } from "./competitors.mjs";
@@ -102,13 +103,24 @@ async function reportFor(p, { month, today, preparedBy, tables, withResults }) {
   let workNotes;
   if (gscClient && withResults && range.ok) {
     const all = (tables.workItem || []).filter((w) => w.projectId === p.id);
-    const picked = all.filter((w) => w.status === "done" && w.doneOn && w.doneOn.startsWith(month) && measurable(w).ok && isReportableWork(w)).slice(0, RESULTS_CAP);
+    const monthEnd = `${month}-${String(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate()).padStart(2, "0")}`;
+    const picked = pickForResults(all, monthEnd, month, RESULTS_CAP, (w) => measurable(w).ok && isReportableWork(w));
     if (picked.length) {
       const { raw } = await computeWorkResults({ client: gscClient, picked, tables, all, today });
       workNotes = Object.fromEntries(raw.map((r) => [r.itemId, { verdict: r.verdict, note: r.note }]));
     }
   }
   const local = await localFor(p);
+  // The tracked keywords at the start of the month against the end, and notable changes in Google's results (the market store; nothing when it isn't there).
+  let rankings = null;
+  let marketChanges = [];
+  try {
+    const d = await market(`report-data?client=${encodeURIComponent(p.id)}&month=${encodeURIComponent(month)}`);
+    rankings = d?.rankings ?? null;
+    marketChanges = d?.market ?? [];
+  } catch {
+    /* no market store: no rankings section */
+  }
   // What the AIs said in the month, from the server's AI tracker (nothing when it has no answers for the month: then no section).
   let ai = null;
   try {
