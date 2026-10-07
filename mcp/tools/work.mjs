@@ -1,6 +1,7 @@
 // Work Plan / Work Log, Game Plan, Playbooks and Campaigns — read and write.
 import { z } from "zod";
 import { WORK_KINDS, WORK_KIND_BY_KEY, kindLabel } from "../../src/lib/work/types.ts";
+import { lineProblem } from "../../src/lib/report/evidence.ts";
 import { buildWorkItem, isOverdue, patchWorkItem, playbookCandidates, activeSteps, withStepAdded, withStepRemoved } from "../../src/lib/work/model.ts";
 import { CLAUDE, clock, randomId, readTables, writeTables } from "../vaultWrite.mjs";
 import {
@@ -52,6 +53,10 @@ export function showWork(i, month = clock().month) {
     createdBy: i.createdBy ?? "operator",
     ...(i.updatedBy ? { updatedBy: i.updatedBy } : {}),
     ...(i.dedupeKey ? { dedupeKey: i.dedupeKey } : {}),
+    ...(i.clientLine ? { clientLine: i.clientLine } : {}),
+    ...(i.doneBy ? { doneBy: i.doneBy } : {}),
+    ...(i.proof ? { proof: i.proof } : {}),
+    ...(i.check ? { redirectTest: { from: i.check.from, to: i.check.to, last: i.check.lastResult ?? null } } : {}),
   };
 }
 
@@ -66,6 +71,8 @@ const WORK_FIELDS = {
   doneOn: DAY.optional().describe("With status done: when it was done. Default today."),
   observed: z.string().max(4000).optional().describe("What changed afterwards (self-reported)."),
   notes: z.string().max(4000).optional(),
+  clientLine: z.string().max(240).optional().describe("The plain sentence the client reads about this in their report (one sentence a shop owner understands; never the agency's name or the word disavow). Optional: a standard line is used when the item is done by evidence."),
+  redirect: z.object({ from: z.string().url(), to: z.string().url() }).optional().describe("For kind 'redirect': the old and the new address. RankLens tests it by itself and marks the item done on the day the old one answers 301 to a page that answers 200."),
   evidence: EVIDENCE,
   dedupeKey: DEDUPE,
 };
@@ -77,7 +84,12 @@ function createOps(projectId, inputs, existing) {
   for (const input of inputs) {
     if (input.kind === "disavow") throw new Error("Disavow work cannot be created through RankLens MCP (agency rule: we never disavow).");
     const prior = input.dedupeKey && existing.find((w) => w.projectId === projectId && w.dedupeKey === input.dedupeKey);
-    const row = prior ?? buildWorkItem({ ...input, projectId, createdBy: CLAUDE }, workItemId(projectId, input.dedupeKey), c);
+    if (input.clientLine) {
+      const bad = lineProblem(input.clientLine);
+      if (bad) throw new Error(`clientLine: ${bad}`);
+    }
+    const { redirect, ...rest } = input;
+    const row = prior ?? buildWorkItem({ ...rest, ...(redirect ? { check: { kind: "redirect", from: redirect.from, to: redirect.to }, subjectKind: "page", subjectValue: redirect.from } : {}), projectId, createdBy: CLAUDE }, workItemId(projectId, input.dedupeKey), c);
     if (!prior && input.subjectKind) row.subjectKind = input.subjectKind;
     ops.push({ op: "insert", table: "workItem", row });
   }
@@ -152,12 +164,17 @@ export function registerWorkTools(server) {
     notes: z.string().max(4000).optional(),
     doneOn: DAY.optional(),
     observed: z.string().max(4000).optional(),
+    clientLine: z.string().max(240).optional().describe("The plain sentence the client reads about this in their report. Never the agency's name or the word disavow."),
     evidence: EVIDENCE,
     dryRun: DRY_RUN,
   };
 
   async function updateWorkItem({ id, dryRun, ...patch }, summary) {
     const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+    if (clean.clientLine !== undefined) {
+      const bad = lineProblem(clean.clientLine);
+      if (bad) throw new Error(`clientLine: ${bad}`);
+    }
     let found = null;
     const out = await writeTables(
       ["workItem"],

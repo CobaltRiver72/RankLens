@@ -70,6 +70,17 @@ export interface WorkItem extends Provenance {
   playbookId?: string;
   /** Which step of that playbook, so a step maps to a grid column. */
   stepKey?: string;
+  /**
+   * The plain line a client reads in their report ("Combined the Estero page into the Estero one and redirected it …"), written when the
+   * item is created and editable by the owner. It passes the hard-rule guard (no agency name, no disavow) before it is stored.
+   */
+  clientLine?: string;
+  /** How the item came to be done: "evidence" (something RankLens or LinkMap saw: see `proof`) or "owner" (a person ticked it). Absent: old items, treated as the owner's. */
+  doneBy?: "evidence" | "owner";
+  /** What was seen, when the item was marked done by evidence (the date is the day it was seen). */
+  proof?: WorkProof;
+  /** A check RankLens can run to prove the item done by itself (today: that a redirect works). `lastResult` is the latest try. */
+  check?: WorkCheck;
   /** "linkmap" when the item came from a LinkMap suggestion or page change the operator approved (lib/linkmap/decisions.ts). */
   source?: string;
   /** The keyword a LinkMap page change was for. */
@@ -80,6 +91,23 @@ export interface WorkItem extends Provenance {
   evidenceUrls?: string[];
   createdAt: number;
   updatedAt: number;
+}
+
+export type ProofSource = "placement" | "press" | "gbp-change" | "gbp-replies" | "redirect" | "crawl";
+export interface WorkProof {
+  source: ProofSource;
+  /** yyyy-mm-dd: the day it was seen. */
+  at: string;
+  url?: string;
+  before?: string;
+  after?: string;
+  note?: string;
+}
+export interface WorkCheck {
+  kind: "redirect";
+  from: string;
+  to: string;
+  lastResult?: { at: number; ok: boolean; detail: string };
 }
 
 export interface WorkKind {

@@ -182,6 +182,8 @@ let marketState = "starting";
 let lmApi = null;
 // The AI visibility tracker's app routes (aiApi.mjs), set up after the market store.
 let aiApi = null;
+// Work marked done by evidence (evidence.mjs): its timer and the "check now" route.
+let evidence = null;
 
 // The daily off-server copy to RankLens's own Cloudflare R2 bucket
 // (offsiteBackup.mjs). Off until the RANKLENS_R2_* variables are set; capped
@@ -550,6 +552,20 @@ const server = http.createServer(async (req, res) => {
       if (await aiApi.handle(req, res, url)) return;
     }
 
+    // Work done, proved by evidence: run the check for one client now (free; it only writes what the evidence says).
+    if (pathname === "/api/evidence/run" && req.method === "POST") {
+      if (!evidence) return json(res, 503, { ok: false, code: "evidence-starting" });
+      const retryS = overLimit(`${ip}:evidence`, 20, 60 * 1000);
+      if (retryS) return rateLimited(res, retryS);
+      const client = url.searchParams.get("client");
+      if (!client) return json(res, 400, { ok: false, code: "client-required", message: "?client=<project id> is required" });
+      try {
+        return json(res, 200, { ok: true, run: await evidence.run({ clientId: client }) });
+      } catch (e) {
+        return json(res, 500, { ok: false, code: "evidence", message: String(e?.message || e) });
+      }
+    }
+
     // The LinkMap queue for the app: its panel, results, manual jobs, cancel / retry, scan now.
     if (pathname.startsWith("/api/linkmap/")) {
       if (!lmApi) return json(res, 503, { ok: false, code: "linkmap-starting" });
@@ -698,7 +714,7 @@ async function optionalStart(name, fn) {
   }
 }
 /** What came up, for /healthz. */
-const marketUp = { linkmapRead: false, linkmapQueue: false, ai: false };
+const marketUp = { linkmapRead: false, linkmapQueue: false, ai: false, evidence: false };
 
 /**
  * The AI visibility tracker (aiStore.mjs, aiScheduler.mjs, aiApi.mjs): its own SQLite file, a scheduler that posts and reads runs for
@@ -758,6 +774,13 @@ async function startMarket() {
     // /api/market must still run.
     marketUp.linkmapRead = await optionalStart("LinkMap read API", () => mountV1Read(opened.store));
     marketUp.linkmapQueue = await optionalStart("LinkMap job queue", () => mountLinkmapQueue(opened.store));
+    // Work marked done by evidence (a Work Log item is done when RankLens saw it happen). Free; RANKLENS_EVIDENCE=0 turns the timer off.
+    marketUp.evidence = await optionalStart("evidence", async () => {
+      const { createEvidence } = await import("./evidence.mjs");
+      const M1 = await import("./placementMonitor.mjs");
+      evidence = createEvidence({ vault: M1.createInProcessVault(vault.handle, "evidence"), store: opened.store });
+      if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_EVIDENCE ?? "").trim())) evidence.start();
+    });
     void startAi(opened.store);
     let scheduler = null;
     // Google Business Profile reads (phase L1, paid): only for clients whose "GBP tracking" switch is on. Made here so the

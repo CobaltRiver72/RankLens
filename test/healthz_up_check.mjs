@@ -8,13 +8,13 @@ try {
   let h;
   for (let i = 0; i < 80; i++) {
     h = await (await fetch(`${srv.base}/healthz`)).json();
-    if (h.market === "on" && h.up?.linkmapRead && h.up.linkmapQueue && h.up.ai) break;
+    if (h.market === "on" && h.up?.linkmapRead && h.up.linkmapQueue && h.up.ai && h.up.evidence) break;
     await new Promise((r) => setTimeout(r, 100));
   }
   assert.equal(h.app, "ranklens");
   assert.ok(Number.isFinite(h.startedAt));
   assert.equal(h.market, "on", "the market store");
-  assert.deepEqual(h.up, { linkmapRead: true, linkmapQueue: true, ai: true });
+  assert.deepEqual(h.up, { linkmapRead: true, linkmapQueue: true, ai: true, evidence: true });
   assert.ok(Object.values(h.up).every((v) => typeof v === "boolean"), "booleans only: no detail leaks");
   console.log("  ✓ /healthz reports the market store, the LinkMap read routes and queue, and the AI tracker as up");
 } finally {

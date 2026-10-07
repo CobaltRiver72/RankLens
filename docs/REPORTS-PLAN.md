@@ -88,8 +88,18 @@ The line is checked by the hard-rule guard (no agency name in copy, no disavow).
 
 | Step | What | Who |
 |---|---|---|
-| R1 | Auto-done from evidence for what RankLens already sees (redirect verify, placement monitor, PR, GBP change log, review replies) + plain client lines | RankLens session |
+| R1 | **BUILT 2026-10-07.** Auto-done from evidence for what RankLens already sees (redirect verify, placement monitor, PR, GBP change log, review replies) + plain client lines | RankLens session |
 | R2 | New report sections (Rankings, GBP, grouped work with before → after, Did it work?, AI if on, market changes) | RankLens session |
 | R3 | Monthly auto-build, stored drafts, Ready-for-review list, Approve and lock, share link | RankLens session |
 | R4 | Observations endpoint (contract) + LinkMap posts observations after each crawl | both (contract first) |
 | R5 | The Shop Positioner style | RankLens session |
+
+## R1 as built (2026-10-07)
+- `src/lib/report/evidence.ts` (pure) + `server/evidence.mjs` (every 6 hours, and "Test now" / `POST /api/evidence/run?client=`). Free; it writes only Work Log rows.
+- A Work Log item is **done by evidence** (`doneBy: "evidence"`, `proof {source, at, url?, before?, after?}`, `doneOn` = the day it was seen) for: a Link Plan item the placement monitor
+  **verified** (a vendor's "live" is not proof); a press release with live copies; a logged GBP change (category, photos, post, hours) that the GBP change log saw on the client's OWN profile after the
+  item was made (services aren't in the change log, so they stay the owner's to tick); the owner's replies to reviews (one item a month, the last three months); a redirect item whose test passes
+  (`check {kind: "redirect", from, to}`: the old address answers 301 to the new one, which answers 200, no chain; the check is SSRF-guarded). A person's tick is `doneBy: "owner"`; reopening clears the proof.
+- `clientLine`: the plain sentence a client reads, written when the item is created (evidence, Decisions' page changes, fan-out ideas), editable in the Work Log, MCP `create_work_item` /
+  `update_work_item`; a line that breaks a hard rule (agency name, disavow) is replaced when generated, refused when typed (client, MCP and the vault's 409).
+- Not part of R1: the site plan's approvals and LinkMap's crawl observations (contract §10 / §11, R4).

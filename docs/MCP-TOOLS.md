@@ -25,6 +25,8 @@ Add one item to a client's Work Plan (or, with status done, to the Work Log). Id
 | `doneOn` | string |  | With status done: when it was done. Default today. |
 | `observed` | string |  | What changed afterwards (self-reported). |
 | `notes` | string |  |  |
+| `clientLine` | string |  | The plain sentence the client reads about this in their report (one sentence a shop owner understands; never the agency's name or the word disavow). Optional: a standard line is used when the item is done by evidence. |
+| `redirect` | { from: string, to: string } |  | For kind 'redirect': the old and the new address. RankLens tests it by itself and marks the item done on the day the old one answers 301 to a page that answers 200. |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dedupeKey` | string |  | Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
@@ -36,7 +38,7 @@ Add up to 500 work items in one write (one read and one precondition round trip)
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string |  | Default project for items that do not name one. |
-| `items` | { project?: string, kind: `entity` \| `internal-links` \| `schema` \| `headings` \| `title-meta` \| `copy` \| `images` \| `nap` \| `socials` \| `schema-sameas` \| `homepage-fixes` \| `new-page` \| `service-page` \| `location-page` \| `blog` \| `faq` \| `indexing` \| `redirect` \| `speed` \| `sitemap` \| `canonical` \| `outreach` \| `citation` \| `guest-post` \| `link-purchase` \| `force-index` \| `pr` \| `citations-campaign` \| `gmb-categories` \| `gmb-services` \| `gmb-post` \| `gmb-photos` \| `gmb-reviews` \| `gmb-hours` \| `monthly-report` \| `client-call` \| `audit`, title?: string, subjectKind?: `site` \| `page` \| `keyword` \| `domain`, subjectValue?: string, priority?: `low` \| `medium` \| `high`, plannedFor?: string, status?: `planned` \| `doing` \| `done` \| `dropped`, doneOn?: string, observed?: string, notes?: string, evidence?: string, dedupeKey?: string }[] | yes |  |
+| `items` | { project?: string, kind: `entity` \| `internal-links` \| `schema` \| `headings` \| `title-meta` \| `copy` \| `images` \| `nap` \| `socials` \| `schema-sameas` \| `homepage-fixes` \| `new-page` \| `service-page` \| `location-page` \| `blog` \| `faq` \| `indexing` \| `redirect` \| `speed` \| `sitemap` \| `canonical` \| `outreach` \| `citation` \| `guest-post` \| `link-purchase` \| `force-index` \| `pr` \| `citations-campaign` \| `gmb-categories` \| `gmb-services` \| `gmb-post` \| `gmb-photos` \| `gmb-reviews` \| `gmb-hours` \| `monthly-report` \| `client-call` \| `audit`, title?: string, subjectKind?: `site` \| `page` \| `keyword` \| `domain`, subjectValue?: string, priority?: `low` \| `medium` \| `high`, plannedFor?: string, status?: `planned` \| `doing` \| `done` \| `dropped`, doneOn?: string, observed?: string, notes?: string, clientLine?: string, redirect?: { from: string, to: string }, evidence?: string, dedupeKey?: string }[] | yes |  |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `update_work_item`
@@ -55,6 +57,7 @@ Change a work item's status, priority, month, subject, notes. Moving to done sta
 | `notes` | string |  |  |
 | `doneOn` | string |  | yyyy-mm-dd |
 | `observed` | string |  |  |
+| `clientLine` | string |  | The plain sentence the client reads about this in their report. Never the agency's name or the word disavow. |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 

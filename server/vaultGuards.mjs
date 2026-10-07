@@ -17,7 +17,7 @@ import fs from "node:fs/promises";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { tableSpans } from "./vaultPatch.mjs";
 
-export const GUARD_TABLES = ["placementKit", "prRelease", "authorProfile", "linkPlanItem"];
+export const GUARD_TABLES = ["placementKit", "prRelease", "authorProfile", "linkPlanItem", "workItem"];
 
 let rules = null;
 let loadError = null;

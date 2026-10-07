@@ -36,6 +36,9 @@ export interface NewWorkInput extends Provenance {
   keyword?: string;
   reason?: string;
   evidenceUrls?: string[];
+  /** The plain line a client reads in their report (src/lib/report/evidence.ts checks it). */
+  clientLine?: string;
+  check?: import("./types.ts").WorkCheck;
 }
 
 export interface Clock {
@@ -72,6 +75,8 @@ export function buildWorkItem(input: NewWorkInput, id: string, clock: Clock): Wo
     ...(input.keyword ? { keyword: input.keyword } : {}),
     ...(input.reason ? { reason: input.reason } : {}),
     ...(input.evidenceUrls?.length ? { evidenceUrls: input.evidenceUrls } : {}),
+    ...(input.clientLine ? { clientLine: input.clientLine } : {}),
+    ...(input.check ? { check: input.check } : {}),
     createdBy: input.createdBy,
     updatedBy: input.createdBy,
     evidence: input.evidence?.trim() || undefined,
@@ -92,8 +97,16 @@ export function buildWorkItem(input: NewWorkInput, id: string, clock: Clock): Wo
 export function patchWorkItem(cur: WorkItem, patch: Partial<WorkItem>, clock: Clock): WorkItem {
   const next: WorkItem = { ...cur, ...patch, updatedAt: clock.now };
   if (patch.status && patch.status !== cur.status) {
-    if (patch.status === "done") next.doneOn = patch.doneOn || cur.doneOn || clock.today;
-    else next.doneOn = undefined;
+    if (patch.status === "done") {
+      next.doneOn = patch.doneOn || cur.doneOn || clock.today;
+      // A person's tick is the owner's word, never evidence (evidence is written by the reconciler, with its proof).
+      if (!patch.doneBy) next.doneBy = "owner";
+    } else {
+      next.doneOn = undefined;
+      // Reopened by a person: no longer done by anything.
+      next.doneBy = undefined;
+      next.proof = undefined;
+    }
   } else if (next.status === "done" && !next.doneOn) {
     // An emptied date on an item that stays done keeps the date it had.
     next.doneOn = cur.doneOn || clock.today;

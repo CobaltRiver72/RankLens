@@ -49,7 +49,7 @@ export function ruleBrokenBy(text: unknown): "agency-name" | "disavow" | null {
 }
 
 export interface GuardViolation {
-  table: "placementKit" | "prRelease" | "authorProfile" | "linkPlanItem";
+  table: "placementKit" | "prRelease" | "authorProfile" | "linkPlanItem" | "workItem";
   id: string;
   code: "agency-name" | "disavow" | "author-not-saved" | "author-required" | "byline-mismatch" | "pr-locked";
   message: string;
@@ -258,6 +258,7 @@ export interface GuardTables {
   prRelease?: Row[];
   authorProfile?: Row[];
   linkPlanItem?: Row[];
+  workItem?: Row[];
 }
 
 /**
@@ -281,6 +282,12 @@ export function guardViolations(prev: GuardTables, next: GuardTables): GuardViol
     const lock = prLockViolation(before as Partial<PrRelease> | null, row as Partial<PrRelease>);
     if (lock) out.push(lock);
   }
+  // The plain line a client reads in their report: never the agency's name, never "disavow".
+  for (const { row } of changed("workItem")) {
+    const line = str(row.clientLine);
+    const code = line ? ruleBrokenBy(line) : null;
+    if (code) out.push({ table: "workItem", id: str(row.id), code, field: "clientLine", message: code === "agency-name" ? "The agency's name can never appear in a client's report line (found in clientLine). Remove it." : "\"Disavow\" is not used anywhere (found in clientLine)." });
+  }
   // Ordering a link that has a kit: the kit must pass the hard rules and name a saved author.
   for (const { row, before } of changed("linkPlanItem")) {
     if (!ORDERED.has(str(row.status)) || ORDERED.has(str(before?.status))) continue;
@@ -295,4 +302,4 @@ export function guardViolations(prev: GuardTables, next: GuardTables): GuardViol
   return out;
 }
 
-export const GUARDED_TABLES = ["placementKit", "prRelease", "authorProfile", "linkPlanItem"] as const;
+export const GUARDED_TABLES = ["placementKit", "prRelease", "authorProfile", "linkPlanItem", "workItem"] as const;

@@ -10,6 +10,7 @@
 // ---------------------------------------------------------------------------
 
 import { ruleBrokenBy } from "../placement/guards.ts";
+import { pageLabel, safeLine } from "../report/evidence.ts";
 import type { WorkItem } from "../work/types.ts";
 
 export const PLAN_ANCHOR_TYPE_LIST = ["branded", "partial", "exact", "naked", "generic"] as const;
@@ -239,6 +240,7 @@ export function workInputOf(d: Decision, target?: { pageUrl?: string }): {
   keyword?: string;
   reason: string;
   evidenceUrls: string[];
+  clientLine: string;
 } {
   const page = d.kind === "page-change" ? d.pageUrl : target?.pageUrl;
   const kind = d.kind === "page-change" ? workKindOfChange(d.changeType) : "link-purchase";
@@ -256,7 +258,16 @@ export function workInputOf(d: Decision, target?: { pageUrl?: string }): {
     keyword: d.keyword,
     reason: d.why,
     evidenceUrls: d.evidence,
+    clientLine: clientLineOf(d, page),
   };
+}
+
+/** The plain line a client reads once this is done ("Improved the ceramic coating page: …"). Checked by the hard-rule guard; the owner can edit it. */
+export function clientLineOf(d: Decision, page?: string): string {
+  const where = page ? (pageLabel(page) === "home" ? "your home page" : `your ${pageLabel(page)} page`) : "your site";
+  const what = d.what.replace(/[.\s]+$/, "");
+  const fallback = d.kind === "page-change" ? `Improved ${where}.` : `Improved how ${where} is linked to.`;
+  return safeLine(d.kind === "page-change" ? `Improved ${where}: ${what.charAt(0).toLowerCase()}${what.slice(1)}.` : fallback, fallback);
 }
 
 /** The deterministic id of the work item a decision becomes, so two tabs or two machines make one row. */

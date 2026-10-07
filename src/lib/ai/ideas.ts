@@ -2,6 +2,7 @@
 // One work item per query, with a stable key so adding twice adds nothing. Pure: the app and the MCP both use it.
 
 import { textHash } from "../linkmap/decisions.ts";
+import { safeLine } from "../report/evidence.ts";
 
 export interface FanOut {
   query: string;
@@ -27,6 +28,7 @@ export function ideaWorkInput(f: FanOut, clientDomain?: string | null) {
     ].join("\n"),
     evidence: `AI fan-out search, ${f.count} run${f.count === 1 ? "" : "s"}`,
     dedupeKey: ideaKey(q),
+    clientLine: safeLine(`Wrote a page answering a question customers ask: "${q}".`, "Wrote a page answering a question customers ask."),
     source: "ai" as const,
     keyword: q,
     reason: `The AIs search for this when answering ${f.prompts} of the client's prompts.`,

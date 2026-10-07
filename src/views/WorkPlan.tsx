@@ -24,6 +24,7 @@ import { useCitationActions, useSourceGap, useSourceLibrary } from "@/lib/useSou
 import { buildSourcePlan } from "@/lib/backlinks/planItems";
 import { SourcePlanSection } from "@/views/work/SourcePlanSection";
 import { FromLinkmap } from "@/views/work/FromLinkmap";
+import { lineProblem, proofText } from "@/lib/report/evidence";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -87,14 +88,79 @@ interface RowContext {
 const RowCtx = React.createContext<RowContext>({ origin: () => null, isFocus: () => false, focusRef: () => undefined });
 
 /** Badge, evidence and origin under a row's title. */
-function RowMeta({ item }: { item: WorkItem }) {
+/** A redirect the owner asked RankLens to prove: what the last test said, and a button to test now. */
+function RedirectCheck({ item }: { item: WorkItem }) {
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState<string | null>(null);
+  const last = item.check?.lastResult;
+  async function now() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await fetch(`/api/evidence/run?client=${encodeURIComponent(item.projectId)}`, { method: "POST" });
+      if (!r.ok) setErr((await r.json().catch(() => null))?.message ?? `HTTP ${r.status}`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <span className="min-w-0 basis-full text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
+      <span className="font-medium text-foreground">Redirect test:</span> {item.check!.from} → {item.check!.to}.{" "}
+      {last ? <span className={last.ok ? "text-emerald-700" : "text-amber-700"}>{last.ok ? "Works" : "Not yet"}: {last.detail}.</span> : "Not tested yet."}{" "}
+      <button type="button" className="underline-offset-2 hover:underline disabled:opacity-50" disabled={busy} onClick={() => void now()}>
+        {busy ? "Testing…" : "Test now"}
+      </button>
+      {err && <span className="ml-1 text-rose-600">{err}</span>}
+    </span>
+  );
+}
+
+/** The plain line a client reads in their report: editable, and refused if it breaks a hard rule. */
+function ClientLineEditor({ item, onUpdate }: { item: WorkItem; onUpdate: (id: string, patch: Partial<WorkItem>) => Promise<void> }) {
+  const [text, setText] = React.useState(item.clientLine ?? "");
+  React.useEffect(() => setText(item.clientLine ?? ""), [item.clientLine]);
+  const problem = text !== (item.clientLine ?? "") ? lineProblem(text) : null;
+  const dirty = text !== (item.clientLine ?? "");
+  return (
+    <div className="mt-2 flex flex-col gap-1">
+      <label htmlFor={`cl-${item.id}`} className="text-[11px] font-medium text-muted-foreground">
+        What the client reads about this (their report)
+      </label>
+      <div className="flex items-start gap-2">
+        <input id={`cl-${item.id}`} value={text} onChange={(e) => setText(e.target.value)} placeholder="One plain sentence a shop owner understands" className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm" />
+        {dirty && (
+          <Button size="sm" disabled={!!problem} onClick={() => void onUpdate(item.id, { clientLine: text.trim() })}>
+            Save
+          </Button>
+        )}
+      </div>
+      {problem && <p className="text-[11px] text-rose-600">{problem}</p>}
+    </div>
+  );
+}
+
+function RowMeta({ item, hideLine = false }: { item: WorkItem; hideLine?: boolean }) {
   const { origin } = React.useContext(RowCtx);
   const o = origin(item);
   // An item drafted from the data keeps its reason (and the numbers) in its notes.
   const why = item.dedupeKey?.startsWith("plan:") && item.notes ? item.notes : null;
-  if (!o && !item.evidence && !why) return null;
+  if (!o && !item.evidence && !why && !(item.clientLine && !hideLine) && !item.proof && !item.check) return null;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
+      {item.proof && (
+        <span className="min-w-0 basis-full text-[11px] text-emerald-700 dark:text-emerald-300">
+          <span className="font-medium">Done by evidence:</span> {proofText(item.proof)}
+          {item.proof.before || item.proof.after ? ` (${item.proof.before ? `${item.proof.before} → ` : ""}${item.proof.after ?? ""})` : ""}
+        </span>
+      )}
+      {item.check?.kind === "redirect" && item.status !== "done" && <RedirectCheck item={item} />}
+      {item.clientLine && !hideLine && (
+        <span className="min-w-0 basis-full text-[11px] text-muted-foreground">
+          <span className="font-medium text-foreground">Client report line:</span> {item.clientLine}
+        </span>
+      )}
       {why && (
         <span className="min-w-0 basis-full text-[11px] text-muted-foreground">
           <span className="font-medium text-foreground">Why:</span> {why}
@@ -118,6 +184,8 @@ export function WorkPlan() {
   const [newKind, setNewKind] = React.useState(WORK_KINDS[0].key);
   const [newTitle, setNewTitle] = React.useState("");
   const [newSubject, setNewSubject] = React.useState("");
+  const [redirFrom, setRedirFrom] = React.useState("");
+  const [redirTo, setRedirTo] = React.useState("");
   const [newMonth, setNewMonth] = React.useState(monthKey(new Date()));
   // Logging work already finished is the only route from an empty table to a
   // usable record without waiting a quarter — and the date has to be the day it
@@ -190,17 +258,22 @@ export function WorkPlan() {
 
   const submit = async () => {
     if (!projectId) return;
+    // A redirect carries its own test (the old and the new address): RankLens proves it done itself, once it answers 301 to a page that answers 200.
+    const redirect = newKind === "redirect" && /^https?:\/\//i.test(redirFrom.trim()) && /^https?:\/\//i.test(redirTo.trim());
     await addWork({
       projectId,
       kind: newKind,
       title: newTitle,
-      subjectValue: newSubject,
+      subjectValue: redirect ? redirFrom.trim() : newSubject,
+      ...(redirect ? { check: { kind: "redirect" as const, from: redirFrom.trim(), to: redirTo.trim() } } : {}),
       plannedFor: alreadyDone ? doneDate.slice(0, 7) : newMonth,
       status: alreadyDone ? "done" : "planned",
       doneOn: alreadyDone ? doneDate : undefined,
     });
     setNewTitle("");
     setNewSubject("");
+    setRedirFrom("");
+    setRedirTo("");
     setAdding(false);
   };
 
@@ -264,7 +337,24 @@ export function WorkPlan() {
               ))}
             </select>
           </div>
-          {kindDef && kindDef.subject !== "site" && (
+          {newKind === "redirect" && (
+            <>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="wp-rfrom" className="text-xs font-medium text-muted-foreground">
+                  Old address (full web address)
+                </label>
+                <input id="wp-rfrom" value={redirFrom} onChange={(e) => setRedirFrom(e.target.value)} placeholder="https://client.com/old-page/" className="h-9 w-64 rounded-md border bg-background px-2 text-sm" />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="wp-rto" className="text-xs font-medium text-muted-foreground">
+                  New address
+                </label>
+                <input id="wp-rto" value={redirTo} onChange={(e) => setRedirTo(e.target.value)} placeholder="https://client.com/new-page/" className="h-9 w-64 rounded-md border bg-background px-2 text-sm" />
+              </div>
+              <p className="basis-full text-[11px] text-muted-foreground">RankLens tests it by itself (every few hours, or "Test now" on the item) and marks it done on the day it answers 301 to a page that answers 200.</p>
+            </>
+          )}
+          {kindDef && kindDef.subject !== "site" && newKind !== "redirect" && (
             <div className="flex flex-col gap-1">
               <label htmlFor="wp-subject" className="text-xs font-medium text-muted-foreground">
                 {kindDef.subject === "page" ? "Which page" : kindDef.subject === "keyword" ? "Which keyword" : "Which domain"}
@@ -466,9 +556,9 @@ export function WorkPlan() {
         ) : (
           <div className="flex flex-col gap-3 pt-4">
             <p className="text-xs text-muted-foreground">
-              Dates and observations here are entered by you. They are a record of your own work, not independent
-              proof — useful for spotting what actually moves these shops, and far better than memory, but pair them
-              with Search Console data before showing a client.
+              An item marked "Done by evidence" was seen by RankLens (a verified link, a live press copy, a change on the
+              Google Business Profile, a tested redirect) on the day shown. The other dates and the observations are
+              entered by you: your word, not independent proof. Pair them with Search Console data before showing a client.
             </p>
             {log.map((i) => (
               <LogRow key={i.id} item={i} onUpdate={updateWork} />
@@ -676,7 +766,8 @@ function LogRow({
         {item.subjectValue && <span className="truncate text-xs text-muted-foreground">{item.subjectValue}</span>}
         <ClaudeBadge row={item} />
       </div>
-      <RowMeta item={item} />
+      <RowMeta item={item} hideLine />
+      <ClientLineEditor item={item} onUpdate={onUpdate} />
       <div className="mt-2 flex items-end gap-2">
         <div className="flex flex-1 flex-col gap-1">
           <label htmlFor={`obs-${item.id}`} className="text-[11px] font-medium text-muted-foreground">

@@ -413,3 +413,10 @@ model call per sentence that names the client (about $0.001), "positive / neutra
 searches are content ideas (Add to Work Plan). The monthly client report gets an **AI visibility** section ("named in 7 of 9 answers", API answers labelled, what was lost, the sites the AIs lean on) when answers were
 read that month. MCP: `ai_discovery`, `run_ai_discovery` (dry run until confirm), `set_ai_tracking` takes `mentions` and `sentiment`; `client_report` carries the section. LinkMap: `sentiment` per platform and `discovery`
 on `/api/v1/clients/:id/ai` (contract §9, only while the switches are on). A client whose name has a city in it ("Demo Detailing Naples") is matched by its full name only: add an alias in Settings for how the AIs say it.
+
+### 2026-10-07: automatic client reports, R1 (done by evidence + plain client lines)
+The Work Log fills itself from what RankLens sees, each item marked done **by evidence** on the day it was seen with the proof kept: a verified paid link, a press release with live copies, a Google Business Profile change
+the owner logged (seen by the change log on the client's own profile), the owner's review replies (one item a month), and a redirect item whose test passes (add one in Work Plan → Add work → Redirect: old and new
+address; RankLens tests it by itself every few hours or on "Test now"). A person's tick stays the owner's word. Every item has a **plain client line** (editable in the Log, refused if it names the agency or says
+disavow); MCP `create_work_item` / `update_work_item` take `clientLine` and a `redirect` test. `/healthz` `up.evidence`. Plan: docs/REPORTS-PLAN.md. R2 (new report sections), R3 (monthly drafts and Approve), R5 (the style) next; R4
+(LinkMap observations, contract §11) waits for the LinkMap side.
