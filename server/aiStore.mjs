@@ -1,0 +1,275 @@
+// ---------------------------------------------------------------------------
+// The AI visibility store: every run asked of an AI platform and what the answer said. Server SQLite (STATE_DIR/ai/ai.sqlite), never
+// the vault (docs/LOCAL-AND-AI-PLAN.md, Phase AI "Data").
+//
+//   ai_run     one row per run (a prompt × a platform × a sample): queued → posted (a DataForSEO task) → done | error
+//   ai_answer  what the answer said: named?, in what rank, cited?, whose pages, the competitors, the sources, the fan-out queries
+//
+// The full answer text (`markdown`) is kept for the newest 4 cycles of each client; older runs keep the extracted fields and the
+// sentence around the mention, so 40 clients do not fill the disk. Nothing here deletes a run.
+// ---------------------------------------------------------------------------
+
+import fs from "node:fs";
+import path from "node:path";
+
+const SCHEMA = `
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+CREATE TABLE IF NOT EXISTS ai_run (
+  id TEXT PRIMARY KEY,
+  client TEXT NOT NULL,
+  prompt_id TEXT NOT NULL,
+  prompt_text TEXT NOT NULL,
+  prompt_kind TEXT,
+  platform TEXT NOT NULL,
+  sample INTEGER NOT NULL DEFAULT 1,
+  kind TEXT NOT NULL,                 -- cycle | daily | manual
+  cycle_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  posted_at INTEGER,
+  done_at INTEGER,
+  endpoint TEXT,
+  model TEXT,
+  location_mode TEXT,                 -- what was sent: "coordinate", "city", "country"
+  asked_location TEXT,
+  cost_usd REAL,
+  cost_measured INTEGER NOT NULL DEFAULT 0,  -- 1: the provider's own money_spent, 0: the estimate
+  status TEXT NOT NULL,               -- queued | posted | done | error
+  task_id TEXT,
+  check_url TEXT,
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS ai_run_client ON ai_run (client, cycle_at);
+CREATE INDEX IF NOT EXISTS ai_run_status ON ai_run (status, posted_at);
+CREATE INDEX IF NOT EXISTS ai_run_cell ON ai_run (client, prompt_id, platform, cycle_at);
+CREATE TABLE IF NOT EXISTS ai_answer (
+  run_id TEXT PRIMARY KEY,
+  mentioned INTEGER NOT NULL,
+  rank INTEGER,
+  cited INTEGER NOT NULL,
+  cited_urls TEXT,
+  competitors TEXT,
+  sources TEXT,
+  fan_out TEXT,
+  named TEXT,
+  snippet TEXT,
+  markdown TEXT
+);
+`;
+
+const j = (v) => JSON.stringify(v ?? null);
+const p = (s, d) => {
+  try {
+    return s == null ? d : JSON.parse(s);
+  } catch {
+    return d;
+  }
+};
+
+/** @returns {Promise<{ ok: true, store: ReturnType<typeof create> } | { ok: false, reason: string }>} */
+export async function openAiStore(file) {
+  try {
+    const { DatabaseSync } = await import("node:sqlite");
+    if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
+    const db = new DatabaseSync(file);
+    db.exec("PRAGMA busy_timeout = 5000");
+    db.exec(SCHEMA);
+    return { ok: true, store: create(db, file) };
+  } catch (e) {
+    return { ok: false, reason: String(e?.message || e) };
+  }
+}
+
+function create(db, file) {
+  const prepared = new Map();
+  const prep = (sql) => {
+    let s = prepared.get(sql);
+    if (!s) prepared.set(sql, (s = db.prepare(sql)));
+    return s;
+  };
+  const tx = (fn) => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const out = fn();
+      db.exec("COMMIT");
+      return out;
+    } catch (e) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        /* already rolled back */
+      }
+      throw e;
+    }
+  };
+
+  const runOut = (r) => ({
+    id: r.id,
+    client: r.client,
+    promptId: r.prompt_id,
+    promptText: r.prompt_text,
+    promptKind: r.prompt_kind,
+    platform: r.platform,
+    sample: r.sample,
+    kind: r.kind,
+    cycleAt: r.cycle_at,
+    createdAt: r.created_at,
+    postedAt: r.posted_at,
+    doneAt: r.done_at,
+    endpoint: r.endpoint,
+    model: r.model,
+    locationMode: r.location_mode,
+    askedLocation: r.asked_location,
+    costUsd: r.cost_usd,
+    costMeasured: !!r.cost_measured,
+    status: r.status,
+    taskId: r.task_id,
+    checkUrl: r.check_url,
+    error: r.error,
+  });
+
+  return {
+    file,
+    db,
+
+    /** Insert planned runs as `queued`. Each is { id, client, promptId, promptText, promptKind, platform, sample, kind, cycleAt }. */
+    addRuns(runs, now = Date.now()) {
+      const ins = prep("INSERT OR IGNORE INTO ai_run (id, client, prompt_id, prompt_text, prompt_kind, platform, sample, kind, cycle_at, created_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')");
+      return tx(() => runs.reduce((n, r) => n + Number(ins.run(r.id, r.client, r.promptId, r.promptText, r.promptKind ?? null, r.platform, r.sample, r.kind, r.cycleAt, now).changes), 0));
+    },
+
+    queued(limit = 500) {
+      return prep("SELECT * FROM ai_run WHERE status = 'queued' ORDER BY created_at, id LIMIT ?").all(limit).map(runOut);
+    },
+    posted(limit = 500) {
+      return prep("SELECT * FROM ai_run WHERE status = 'posted' ORDER BY posted_at, id LIMIT ?").all(limit).map(runOut);
+    },
+
+    markPosted(id, { taskId, endpoint, locationMode, askedLocation, costUsd, model = null }, now = Date.now()) {
+      prep("UPDATE ai_run SET status = 'posted', posted_at = ?, task_id = ?, endpoint = ?, location_mode = ?, asked_location = ?, cost_usd = ?, model = COALESCE(?, model), error = NULL WHERE id = ?").run(now, taskId, endpoint, locationMode ?? null, askedLocation ?? null, costUsd ?? null, model, id);
+    },
+
+    /** A run that could not be posted or read: kept, with why. */
+    markError(id, message, now = Date.now()) {
+      prep("UPDATE ai_run SET status = 'error', done_at = ?, error = ? WHERE id = ?").run(now, String(message).slice(0, 500), id);
+    },
+
+    /** Store an answer and finish its run: one transaction. */
+    complete(id, { analysis, parsed, costUsd = null, costMeasured = false, checkUrl = null, model = null }, now = Date.now()) {
+      tx(() => {
+        const r = prep("SELECT status FROM ai_run WHERE id = ?").get(id);
+        if (!r) throw new Error("no such run");
+        prep("INSERT OR REPLACE INTO ai_answer (run_id, mentioned, rank, cited, cited_urls, competitors, sources, fan_out, named, snippet, markdown) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+          id,
+          analysis.mentioned ? 1 : 0,
+          analysis.rank ?? null,
+          analysis.cited ? 1 : 0,
+          j(analysis.citedUrls),
+          j(analysis.competitors),
+          j(parsed.sources),
+          j(parsed.fanOut),
+          j(analysis.named),
+          analysis.snippet ?? null,
+          parsed.text ?? "",
+        );
+        prep("UPDATE ai_run SET status = 'done', done_at = ?, error = NULL, check_url = COALESCE(?, check_url), model = COALESCE(?, model), cost_usd = COALESCE(?, cost_usd), cost_measured = ? WHERE id = ?").run(now, checkUrl, model, costUsd, costMeasured ? 1 : 0, id);
+      });
+    },
+
+    /** Runs already stored for a client since a time (any status): what the planner needs to see what is missing. */
+    existing(client, since) {
+      return prep("SELECT prompt_id, platform, sample, kind, cycle_at, status FROM ai_run WHERE client = ? AND (cycle_at >= ? OR created_at >= ?)").all(String(client), since, since).map((r) => ({ promptId: r.prompt_id, platform: r.platform, sample: r.sample, kind: r.kind, cycleAt: r.cycle_at, status: r.status }));
+    },
+
+    /** Finished runs of a client, as the metrics read them (oldest first). */
+    rows(client, { from = 0, to = Date.now() + 1, platform = null, promptId = null } = {}) {
+      return prep(
+        `SELECT r.*, a.mentioned, a.rank, a.cited, a.cited_urls, a.competitors, a.sources FROM ai_run r JOIN ai_answer a ON a.run_id = r.id
+         WHERE r.client = ? AND r.status = 'done' AND r.done_at BETWEEN ? AND ? AND (? IS NULL OR r.platform = ?) AND (? IS NULL OR r.prompt_id = ?) ORDER BY r.done_at, r.id`,
+      )
+        .all(String(client), from, to, platform, platform, promptId, promptId)
+        .map((r) => ({
+          id: r.id,
+          promptId: r.prompt_id,
+          platform: r.platform,
+          sample: r.sample,
+          at: r.done_at,
+          cycleAt: r.cycle_at,
+          kind: r.kind,
+          mentioned: !!r.mentioned,
+          rank: r.rank,
+          cited: !!r.cited,
+          citedUrls: p(r.cited_urls, []),
+          competitors: p(r.competitors, []),
+          sources: p(r.sources, []),
+        }));
+    },
+
+    /** One run with its whole answer (the answer drawer). */
+    answer(id) {
+      const r = prep("SELECT r.*, a.* FROM ai_run r LEFT JOIN ai_answer a ON a.run_id = r.id WHERE r.id = ?").get(String(id));
+      if (!r) return null;
+      return {
+        ...runOut(r),
+        answer: r.run_id
+          ? { mentioned: !!r.mentioned, rank: r.rank, cited: !!r.cited, citedUrls: p(r.cited_urls, []), competitors: p(r.competitors, []), sources: p(r.sources, []), fanOut: p(r.fan_out, []), named: p(r.named, []), snippet: r.snippet, markdown: r.markdown || null }
+          : null,
+      };
+    },
+
+    /** The runs of one prompt on one platform (newest first), with their answers: the samples side by side, and the history. */
+    cell(client, promptId, platform, { limit = 60 } = {}) {
+      return prep("SELECT id FROM ai_run WHERE client = ? AND prompt_id = ? AND platform = ? ORDER BY COALESCE(done_at, created_at) DESC, id DESC LIMIT ?")
+        .all(String(client), promptId, platform, limit)
+        .map((r) => this.answer(r.id));
+    },
+
+    /** Runs of a client that are not finished, and the last error, for the status line. */
+    status(client) {
+      const c = { queued: 0, posted: 0, done: 0, error: 0 };
+      for (const r of prep("SELECT status, COUNT(*) AS n FROM ai_run WHERE client = ? GROUP BY status").all(String(client))) c[r.status] = r.n;
+      const last = prep("SELECT error, done_at FROM ai_run WHERE client = ? AND status = 'error' ORDER BY done_at DESC LIMIT 1").get(String(client));
+      const newest = prep("SELECT MAX(done_at) AS at FROM ai_run WHERE client = ? AND status = 'done'").get(String(client));
+      return { counts: c, lastError: last ? { error: last.error, at: last.done_at } : null, lastDoneAt: newest?.at ?? null };
+    },
+
+    /** Dollars spent (the providers' reported cost) by a client from a time on. */
+    spent(client, since) {
+      return prep("SELECT COALESCE(SUM(cost_usd), 0) AS usd, COUNT(*) AS n FROM ai_run WHERE client = ? AND posted_at >= ? AND status IN ('posted','done')").get(String(client), since);
+    },
+
+    /** The average real cost of a run by platform, from runs whose cost the provider reported (the cost pilot and after). */
+    measuredPrices() {
+      const out = {};
+      for (const r of prep("SELECT platform, AVG(cost_usd) AS usd, COUNT(*) AS n FROM ai_run WHERE cost_measured = 1 AND status = 'done' GROUP BY platform").all()) out[r.platform] = { usd: r.usd, runs: r.n };
+      return out;
+    },
+
+    /** Keep the full answer text for the newest `keep` cycles of each client; older answers keep their extracted fields and snippet. */
+    trimMarkdown(keep = 4) {
+      let freed = 0;
+      for (const { client } of prep("SELECT DISTINCT client FROM ai_run").all()) {
+        const cycles = prep("SELECT DISTINCT cycle_at FROM ai_run WHERE client = ? AND kind = 'cycle' ORDER BY cycle_at DESC").all(client).map((r) => r.cycle_at);
+        const cutoff = cycles[keep - 1];
+        if (cutoff == null) continue;
+        freed += Number(
+          prep("UPDATE ai_answer SET markdown = '' WHERE markdown <> '' AND run_id IN (SELECT id FROM ai_run WHERE client = ? AND cycle_at < ? AND kind = 'cycle')").run(client, cutoff).changes,
+        );
+      }
+      return freed;
+    },
+
+    stats() {
+      const r = prep("SELECT COUNT(*) AS n FROM ai_run").get();
+      let bytes = null;
+      try {
+        bytes = fs.statSync(file).size;
+      } catch {
+        /* in memory */
+      }
+      return { runs: r.n, bytes };
+    },
+
+    close: () => db.close(),
+  };
+}

@@ -1,0 +1,247 @@
+// ---------------------------------------------------------------------------
+// The AI visibility runs, on the server (docs/LOCAL-AND-AI-PLAN.md, Phase AI). Every tick (5 minutes):
+//   1. READ the tasks already posted (free GET task_get): a finished one is parsed, matched against the client's identity and its
+//      competitors', and stored with its answer.
+//   2. PLAN: for each client whose "AI tracking" switch is ON, what is due (src/lib/ai/schedule.ts: a weekly or monthly cycle of every
+//      prompt × platform × sample, plus the daily runs of starred prompts), queued as runs.
+//   3. POST the queued runs, per platform in batches of 100, each batch reserved through the spend guard FIRST (the DataForSEO total
+//      and the AI ceiling). Over a ceiling: it stops, says so, and the rest waits.
+//
+// Nothing spends for a client that is off; nothing is posted without a DataForSEO key; Claude and Perplexity are not planned at all
+// until a cost pilot has measured their price. A restart loses nothing: runs and task ids are stored.
+// RANKLENS_AI=0 turns the timer off.
+// ---------------------------------------------------------------------------
+
+import crypto from "node:crypto";
+import { projectDomain } from "../src/lib/projectDomain.ts";
+import { toSerpLocation } from "../src/lib/serp/location.ts";
+import { analyzeAnswer, clientIdentity, competitorIdentity } from "../src/lib/ai/identity.ts";
+import { moneySpent, parseAiResult } from "../src/lib/ai/parse.ts";
+import { PLATFORMS, platformOf } from "../src/lib/ai/platforms.ts";
+import { aiCost } from "../src/lib/ai/cost.ts";
+import { planRuns } from "../src/lib/ai/schedule.ts";
+import { DEFAULT_TRACKING } from "../src/lib/ai/types.ts";
+import { postTasks, readTask } from "./aiProviders.mjs";
+
+const MINUTE = 60_000;
+const DAY = 86_400_000;
+const BATCH = 100;
+/** A posted task not ready after this long failed (DataForSEO's standard queue answers within 45 minutes, up to 72 hours for LLM Responses). */
+const GIVE_UP_MS = 6 * 3_600_000;
+const GIVE_UP_LLM_MS = 74 * 3_600_000;
+const POLL_PER_TICK = 300;
+
+const runId = () => `air_${Date.now().toString(36)}_${crypto.randomBytes(5).toString("hex")}`;
+
+/**
+ * @param {{
+ *   vault: { read(names: string[]): Promise<{ mtimeMs: number, tables: Record<string, any[]> } | null> },
+ *   store: ReturnType<import("./aiStore.mjs").openAiStore> extends Promise<infer R> ? any : any,
+ *   spend: { reserve(c: { dataforseoUsd?: number, aiUsd?: number }): Promise<{ ok: boolean, reason?: string }> },
+ *   competitorNames?: (projectId: string) => Map<string, string>,
+ *   env?: NodeJS.ProcessEnv, fetchImpl?: typeof fetch, now?: () => number, log?: Console,
+ * }} o
+ */
+export function createAiScheduler({ vault, store, spend, competitorNames = () => new Map(), env = process.env, fetchImpl = globalThis.fetch, now = Date.now, log = console }) {
+  let running = null;
+  let timer = null;
+  const state = { lastTickAt: null, lastTick: null, lastError: null };
+
+  /** The platforms a client may actually use: switched on, and (for Claude / Perplexity) priced by a pilot. */
+  function usable(tracking) {
+    const measured = store.measuredPrices();
+    return { ...tracking, platforms: tracking.platforms.filter((id) => !platformOf(id)?.needsPilot || measured[id]) };
+  }
+  const measuredUsd = () => Object.fromEntries(Object.entries(store.measuredPrices()).map(([k, v]) => [k, v.usd]));
+
+  /** What a client's answers are read against and where its prompts are asked from. */
+  function contextFor(project, tables) {
+    const kws = (tables.trackedKeyword || []).filter((k) => k.projectId === project.id && k.status === "active");
+    const names = competitorNames(project.id);
+    const domains = new Set([...(project.competitorDomains ?? []), ...kws.flatMap((k) => (k.competitors ?? []).map((c) => c.domain))]);
+    const aliases = project.aiAliases ?? {};
+    const withLoc = kws.find((k) => k.location);
+    const loc = withLoc ? toSerpLocation(withLoc.location) : null;
+    const hp = project.homePoint;
+    return {
+      client: clientIdentity({ name: project.name, domain: projectDomain(project), aliases: aliases.client }),
+      competitors: [...domains].map((d) => competitorIdentity({ domain: d, names: names.get(d) ? [names.get(d)] : [], aliases: aliases.competitors?.[d] })),
+      request: { languageCode: "en", locationName: loc?.locationName ?? null, city: withLoc?.location ?? null, point: hp && Number.isFinite(hp.lat) && Number.isFinite(hp.lng) ? { lat: hp.lat, lng: hp.lng } : null },
+    };
+  }
+
+  async function readPosted(contexts, run) {
+    const posted = store.posted(POLL_PER_TICK);
+    for (const r of posted) {
+      const t = now();
+      const limit = platformOf(r.platform)?.source === "api" ? GIVE_UP_LLM_MS : GIVE_UP_MS;
+      let out;
+      try {
+        out = await readTask(r.platform, r.taskId, { env, fetchImpl });
+      } catch (e) {
+        if (e?.code === "no-key") return;
+        if (t - (r.postedAt ?? t) > limit) store.markError(r.id, `no answer after ${Math.round(limit / 3_600_000)} h: ${String(e?.message || e)}`);
+        continue;
+      }
+      if (out.state === "pending") {
+        if (t - (r.postedAt ?? t) > limit) {
+          store.markError(r.id, `no answer after ${Math.round(limit / 3_600_000)} h`);
+          run.errors++;
+        }
+        continue;
+      }
+      if (out.state === "error") {
+        store.markError(r.id, out.message);
+        run.errors++;
+        continue;
+      }
+      const ctx = contexts.get(r.client) ?? (await context(r.client));
+      if (!ctx) {
+        store.markError(r.id, "the client is no longer tracked");
+        continue;
+      }
+      const parsed = parseAiResult(r.platform, out.result);
+      const analysis = analyzeAnswer(parsed, ctx.client, ctx.competitors);
+      const spent = moneySpent(out.result);
+      store.complete(r.id, { analysis, parsed, costUsd: spent ?? out.costUsd ?? r.costUsd, costMeasured: spent != null, checkUrl: parsed.checkUrl ?? null, model: parsed.model ?? null }, now());
+      run.ingested++;
+    }
+  }
+
+  let ctxCache = new Map();
+  async function context(clientId) {
+    if (ctxCache.has(clientId)) return ctxCache.get(clientId);
+    const snap = await vault.read(["project", "trackedKeyword"]);
+    const p = snap?.tables.project?.find((x) => x?.id === clientId && !x.trashedAt && !x.deletedAt);
+    const c = p ? contextFor(p, snap.tables) : null;
+    ctxCache.set(clientId, c);
+    return c;
+  }
+
+  /** Queue what is due for each client switched on (or for one client, `force`d). */
+  async function plan(snap, run, { clientId = null, force = false, promptIds = null, platforms = null } = {}) {
+    const at = now();
+    for (const p of (snap.tables.project || []).filter((x) => x && !x.trashedAt && !x.deletedAt && (!clientId || x.id === clientId))) {
+      const t0 = p.aiTracking;
+      if (!t0?.on) continue;
+      const tracking = usable({ ...DEFAULT_TRACKING, ...t0 });
+      const prompts = (p.aiPrompts ?? []).filter((x) => !promptIds || promptIds.includes(x.id));
+      const existing = store.existing(p.id, at - 45 * DAY);
+      const pl = planRuns({ tracking, prompts, existing, now: at, force });
+      const subset = !!(promptIds || platforms);
+      const specs = pl.specs.filter((s) => !platforms || platforms.includes(s.platform));
+      const byId = new Map(prompts.map((x) => [x.id, x]));
+      const runs = specs.map((s) => ({ id: runId(), client: p.id, promptId: s.promptId, promptText: byId.get(s.promptId).text, promptKind: byId.get(s.promptId).kind, platform: s.platform, sample: s.sample, kind: subset && s.kind === "cycle" ? "manual" : s.kind, cycleAt: s.cycleAt }));
+      run.queued += store.addRuns(runs, at);
+    }
+  }
+
+  /** POST queued runs: per platform, batches of 100, each reserved through the spend guard first. */
+  async function post(run) {
+    const queued = store.queued(1000);
+    if (!queued.length) return;
+    const prices = measuredUsd();
+    for (const pl of PLATFORMS) {
+      const mine = queued.filter((r) => r.platform === pl.id);
+      for (let i = 0; i < mine.length; i += BATCH) {
+        const batch = mine.slice(i, i + BATCH);
+        const usd = +(batch.length * (prices[pl.id] ?? pl.usd)).toFixed(6);
+        const verdict = await spend.reserve({ dataforseoUsd: usd, aiUsd: usd });
+        if (!verdict.ok) {
+          run.stopped = verdict.reason;
+          return;
+        }
+        run.costUsd = +(run.costUsd + usd).toFixed(6);
+        const contexts = new Map();
+        for (const r of batch) if (!contexts.has(r.client)) contexts.set(r.client, await context(r.client));
+        let res;
+        try {
+          res = await postTasks(pl.id, batch, (r) => contexts.get(r.client)?.request ?? { languageCode: "en" }, { env, fetchImpl });
+        } catch (e) {
+          if (e?.code === "no-key") {
+            run.stopped = "no DataForSEO key on this server";
+            return;
+          }
+          run.error = String(e?.message || e);
+          for (const r of batch) store.markError(r.id, run.error);
+          continue;
+        }
+        res.forEach((x, n) => {
+          const r = batch[n];
+          if (x.error) {
+            store.markError(r.id, x.error);
+            run.errors++;
+          } else {
+            store.markPosted(r.id, x, now());
+            run.posted++;
+          }
+        });
+      }
+    }
+  }
+
+  async function tick(opts = {}) {
+    if (running) {
+      if (!Object.keys(opts).length) return running;
+      await running.catch(() => {}); // a "run now" waits for the tick in progress, then runs
+    }
+    running = (async () => {
+      ctxCache = new Map();
+      const run = { at: now(), ingested: 0, queued: 0, posted: 0, errors: 0, costUsd: 0 };
+      try {
+        const snap = await vault.read(["project", "trackedKeyword"]);
+        if (snap) {
+          const contexts = new Map();
+          for (const p of snap.tables.project || []) if (p && !p.trashedAt && !p.deletedAt) contexts.set(p.id, contextFor(p, snap.tables));
+          ctxCache = contexts;
+          await readPosted(contexts, run);
+          await plan(snap, run, opts);
+          await post(run);
+          store.trimMarkdown(4);
+        } else run.note = "no vault yet";
+      } catch (e) {
+        run.error = String(e?.message || e);
+        log.warn?.(`[ai] ${run.error}`);
+      }
+      state.lastTickAt = run.at;
+      state.lastTick = run;
+      state.lastError = run.error || run.stopped ? { at: run.at, message: run.error || run.stopped } : null;
+      return run;
+    })().finally(() => {
+      running = null;
+    });
+    return running;
+  }
+
+  return {
+    tick,
+    /** What a client's tracking costs as set, per cycle and a month, and what the next tick would queue (spends nothing). */
+    async preview(clientId) {
+      const snap = await vault.read(["project"]);
+      const p = snap?.tables.project?.find((x) => x?.id === clientId);
+      if (!p) return null;
+      const t = { ...DEFAULT_TRACKING, ...(p.aiTracking ?? {}) };
+      const prompts = p.aiPrompts ?? [];
+      const cost = aiCost(usable(t), prompts, measuredUsd());
+      const due = planRuns({ tracking: usable({ ...t, on: true }), prompts, existing: store.existing(p.id, now() - 45 * DAY), now: now() });
+      return { cost, due: due.specs.length, newCycle: due.newCycle, spentThisMonth: store.spent(p.id, now() - 30 * DAY) };
+    },
+    /** Run a client's prompts now: all of them (a new cycle) or a subset (manual runs). The caller shows the cost and asks first. */
+    async runNow({ clientId, promptIds = null, platforms = null }) {
+      return tick({ clientId, force: !promptIds && !platforms, promptIds, platforms });
+    },
+    status() {
+      return { on: !!timer, ...state };
+    },
+    start({ firstAfterMs = 2 * MINUTE, everyMs = 5 * MINUTE } = {}) {
+      const go = () => void tick().catch((e) => log.warn?.(`[ai] ${e?.message || e}`));
+      setTimeout(go, firstAfterMs).unref?.();
+      timer = setInterval(go, everyMs);
+      timer.unref?.();
+    },
+    stop() {
+      if (timer) clearInterval(timer);
+      timer = null;
+    },
+  };
+}

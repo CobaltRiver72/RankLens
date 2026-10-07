@@ -372,3 +372,11 @@ numbered dots (green 1–3 … grey not found), with four numbers (average rank,
 weekly switch per keyword (OFF; about $0.13 a month each). Needs the shop's pin confirmed (Client → Location). New MCP: `grid_scan`, `grid_results`, `grid_competitors`, `set_grid_schedule`;
 LinkMap route `/api/v1/clients/:id/grid`. Tested on a fake DataForSEO only. Not built: side-by-side scans, the Portfolio column and the 20-point-drop alert. See docs/LOCAL-AND-AI-PLAN.md.
 
+
+### 2026-10-06 (night): AI visibility, stage AI-1 (switched OFF for every client)
+New screen **AI Visibility** (Overview, Prompts matrix with the answer drawer, Settings). Prompts are generated from the tracked keywords and you review and save them; nothing is
+sent unseen. Core tier (ChatGPT, Gemini x3, Google AI Overviews, AI Mode, Bing Copilot, weekly) is about $1.30 a client a month; Settings shows the cost live and asks a second click
+before anything is switched on. Claude and Perplexity stay locked until a 10-call cost pilot (your yes first). Grok, Meta AI, DeepSeek and Copilot chat are shown as not offered. Own
+SQLite file `STATE_DIR/ai/ai.sqlite`, AI category in the spend guard (`MAX_AI_USD_PER_DAY`, default $5). MCP: `ai_prompts`, `suggest_ai_prompts`, `set_ai_prompts` (dryRun first, never
+switches tracking on), `ai_visibility`, `ai_answer`. Not yet run against the real provider: the first real check confirms the AI Mode and Gemini request formats. AI-2 (Claude and
+Perplexity, Sources and Competitors tabs, alerts, LinkMap endpoint) and AI-3 are next.

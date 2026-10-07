@@ -29,6 +29,7 @@ const LinkMarketplace = React.lazy(() => import("@/views/LinkMarketplace").then(
 const SerpTracker = React.lazy(() => import("@/views/SerpTracker").then((m) => ({ default: m.SerpTracker })));
 const RankTracker = React.lazy(() => import("@/views/RankTracker").then((m) => ({ default: m.RankTracker })));
 const Competitors = React.lazy(() => import("@/views/Competitors").then((m) => ({ default: m.Competitors })));
+const AiVisibility = React.lazy(() => import("@/views/AiVisibility").then((m) => ({ default: m.AiVisibility })));
 const WorkPlan = React.lazy(() => import("@/views/WorkPlan").then((m) => ({ default: m.WorkPlan })));
 const Campaigns = React.lazy(() => import("@/views/Campaigns").then((m) => ({ default: m.Campaigns })));
 const Cannibalisation = React.lazy(() => import("@/views/Cannibalisation").then((m) => ({ default: m.Cannibalisation })));
@@ -62,6 +63,7 @@ const VIEW_MODULES = [
   () => import("@/views/SerpTracker"),
   () => import("@/views/RankTracker"),
   () => import("@/views/Competitors"),
+  () => import("@/views/AiVisibility"),
   () => import("@/views/WorkPlan"),
   () => import("@/views/Campaigns"),
   () => import("@/views/Issues"),
@@ -263,6 +265,7 @@ export default function App() {
               {view === "serp" && <SerpTracker />}
               {view === "ranktracker" && <RankTracker />}
               {view === "competitors" && <Competitors />}
+              {view === "ai" && <AiVisibility />}
               {view === "workplan" && <WorkPlan />}
               {view === "campaigns" && <Campaigns />}
               {view === "issues" && <Issues />}

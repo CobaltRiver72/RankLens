@@ -1,0 +1,166 @@
+// AI Visibility → Overview: a score card per platform (named, average rank, cited, and the change since the last cycle), the trend,
+// share of voice against the competitors, and what changed. Every number says how many runs it is made of.
+
+import * as React from "react";
+import { Loader2 } from "lucide-react";
+import type { Project } from "@/lib/db";
+import { aiOverview, type AiOverview } from "@/lib/ai/client";
+import { rateText, share } from "@/lib/ai/metrics";
+import { NOT_OFFERED, NOT_OFFERED_TEXT, platformOf } from "@/lib/ai/platforms";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+const pct = (x: number | null) => (x == null ? "—" : `${Math.round(x * 100)}%`);
+
+function Change({ points }: { points: number | null }) {
+  if (points == null) return <span className="text-[11px] text-muted-foreground">first cycle: nothing to compare</span>;
+  if (points === 0) return <span className="text-[11px] text-muted-foreground">no change since last cycle</span>;
+  return (
+    <span className={cn("text-[11px] font-medium", points > 0 ? "text-emerald-700 dark:text-emerald-300" : "text-rose-700 dark:text-rose-300")}>
+      {points > 0 ? "▲" : "▼"} {Math.abs(points)} points since last cycle
+    </span>
+  );
+}
+
+function Trend({ points }: { points: AiOverview["trend"] }) {
+  const pts = points.filter((p) => p.share != null);
+  if (pts.length < 2) return <p className="text-xs text-muted-foreground">The trend appears after the second cycle.</p>;
+  const W = 320;
+  const H = 70;
+  const xy = (i: number, v: number) => [8 + (i * (W - 16)) / (pts.length - 1), H - 8 - v * (H - 16)] as const;
+  const line = (key: "share" | "rolling") =>
+    pts
+      .map((p, i) => (p[key] == null ? null : xy(i, p[key] as number)))
+      .filter(Boolean)
+      .map((c) => `${c![0].toFixed(1)},${c![1].toFixed(1)}`)
+      .join(" ");
+  return (
+    <div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="h-20 w-full max-w-md" role="img" aria-label="Share of runs naming the client, by cycle">
+        <polyline fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="1.5" points={line("share")} />
+        <polyline fill="none" stroke="hsl(var(--primary))" strokeWidth="2" points={line("rolling")} />
+      </svg>
+      <p className="text-[11px] text-muted-foreground">
+        Share of runs that name the client, per cycle ({day(pts[0].cycleAt)} to {day(pts[pts.length - 1].cycleAt)}); the dark line is the 4-cycle rolling average.
+      </p>
+    </div>
+  );
+}
+
+export function Overview({ project, goSettings }: { project: Project; goSettings: () => void }) {
+  const [data, setData] = React.useState<AiOverview | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    let live = true;
+    setData(null);
+    aiOverview(project.id).then(
+      (d) => live && setData(d),
+      (e) => live && setError(e instanceof Error ? e.message : String(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [project.id, project.aiTracking?.on]);
+
+  if (error) return <p className="text-sm text-rose-600">{error}</p>;
+  if (!data) return <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Reading the stored answers…</p>;
+  const on = !!project.aiTracking?.on;
+  if (!data.runs) {
+    return (
+      <div className="space-y-3 rounded-xl border bg-card p-5 shadow-soft">
+        <h3 className="text-sm font-semibold">No answers yet</h3>
+        <p className="max-w-xl text-sm text-muted-foreground">
+          {on
+            ? `AI tracking is on. The first cycle is queued or running: DataForSEO answers within minutes to an hour, and the results appear here. ${data.status.counts.queued + data.status.counts.posted} runs are waiting.`
+            : "AI tracking is off for this client, so nothing has been sent to ChatGPT, Gemini or Google. Review the prompts and switch it on in Settings: it shows the monthly cost first and asks a second click."}
+        </p>
+        <Button size="sm" variant="outline" onClick={goSettings}>
+          Open Settings
+        </Button>
+        {data.status.lastError && <p className="text-xs text-rose-600">Last problem: {data.status.lastError.error}</p>}
+      </div>
+    );
+  }
+  return (
+    <div className="h-full space-y-4 overflow-auto pb-6 scrollbar-thin">
+      <p className="text-xs text-muted-foreground">
+        From the cycle of {data.cycleAt ? day(data.cycleAt) : "—"}; {data.runs} answers stored. Source: each platform's own answer, read through DataForSEO. A number says how many runs it is made of.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {data.platforms.map((s) => {
+          const pl = platformOf(s.platform)!;
+          return (
+            <section key={s.platform} className="space-y-1 rounded-xl border bg-card p-4 shadow-soft" aria-label={pl.label}>
+              <h3 className="text-sm font-semibold">{pl.label}</h3>
+              {s.now.runs === 0 ? (
+                <p className="text-xs text-muted-foreground">No runs in the latest cycle.</p>
+              ) : (
+                <>
+                  <p className="text-2xl font-semibold tabular-nums">{pct(share(s.now.mentioned))}</p>
+                  <p className="text-xs text-muted-foreground">named in {rateText(s.now.mentioned)} runs</p>
+                  <Change points={s.visibilityChange} />
+                  <dl className="mt-1 grid grid-cols-2 gap-x-3 text-xs">
+                    <dt className="text-muted-foreground">Average position</dt>
+                    <dd className="tabular-nums">{s.now.avgRank != null ? `#${s.now.avgRank}` : "not named"}</dd>
+                    <dt className="text-muted-foreground">Site cited</dt>
+                    <dd className="tabular-nums">{rateText(s.now.cited)}</dd>
+                  </dl>
+                </>
+              )}
+              {pl.caveat && <p className="text-[11px] text-amber-700">{pl.caveat}</p>}
+            </section>
+          );
+        })}
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">
+          <h3 className="text-sm font-semibold">Trend</h3>
+          <Trend points={data.trend} />
+        </section>
+        <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">
+          <h3 className="text-sm font-semibold">Share of voice</h3>
+          <p className="text-xs text-muted-foreground">Of all the mentions of the client and the tracked competitors in the latest cycle.</p>
+          <ul className="space-y-1.5">
+            {data.shareOfVoice.map((s) => (
+              <li key={s.key} className="text-xs">
+                <div className="flex justify-between gap-2">
+                  <span className={cn("min-w-0 truncate", s.key === "client" && "font-semibold")}>{s.key === "client" ? "You" : s.name}</span>
+                  <span className="shrink-0 tabular-nums text-muted-foreground">
+                    {pct(s.share)} · {s.mentions} mentions
+                  </span>
+                </div>
+                <div className="mt-0.5 h-1.5 rounded bg-muted">
+                  <div className={cn("h-1.5 rounded", s.key === "client" ? "bg-primary" : "bg-muted-foreground/50")} style={{ width: `${Math.round((s.share ?? 0) * 100)}%` }} />
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+      <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">
+        <h3 className="text-sm font-semibold">What changed since the last cycle</h3>
+        {data.changes.length === 0 ? (
+          <p className="text-xs text-muted-foreground">Nothing gained or lost: where the client was named by most runs, it still is, and the reverse.</p>
+        ) : (
+          <ul className="space-y-1 text-xs">
+            {data.changes.map((c) => (
+              <li key={`${c.promptId}|${c.platform}`} className="flex flex-wrap gap-x-2">
+                <span className={cn("font-medium", c.kind === "lost" ? "text-rose-700 dark:text-rose-300" : "text-emerald-700 dark:text-emerald-300")}>
+                  {c.kind === "lost" ? "No longer named" : "Now named"} by {platformOf(c.platform)?.label}
+                </span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">"{c.prompt}"</span>
+                <span className="text-muted-foreground">
+                  (was {c.before.hits}/{c.before.of}, now {c.now.hits}/{c.now.of})
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <p className="text-[11px] text-muted-foreground">
+        Not offered by our data provider (never faked): {NOT_OFFERED.map((n) => n.label).join(", ")}: {NOT_OFFERED_TEXT}.
+      </p>
+    </div>
+  );
+}
