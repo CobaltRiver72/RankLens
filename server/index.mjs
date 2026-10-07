@@ -336,7 +336,9 @@ const server = http.createServer(async (req, res) => {
     // monitor the process is up and when it last restarted, which is how an
     // unexplained platform recycle gets noticed.
     if (pathname === "/healthz") {
-      return json(res, 200, { app: "ranklens", startedAt: STARTED_AT, uptimeS: Math.round((Date.now() - STARTED_AT) / 1000) });
+      // `up`: which optional parts of the market came up (booleans only, no detail), so a deploy can be checked from outside: a part that
+      // failed to start (a missing package, a store that wouldn't open) used to leave only a log line.
+      return json(res, 200, { app: "ranklens", startedAt: STARTED_AT, uptimeS: Math.round((Date.now() - STARTED_AT) / 1000), up: { ...marketUp } });
     }
 
     if (pathname === "/auth/me") {
@@ -683,14 +685,18 @@ async function mountLinkmapQueue(store) {
   }
 }
 
-/** One optional part of the market's start-up: a failure is logged and skipped, never taking the rest down with it. */
+/** One optional part of the market's start-up: a failure is logged and skipped, never taking the rest down with it. Returns whether it started. */
 async function optionalStart(name, fn) {
   try {
     await fn();
+    return true;
   } catch (e) {
     console.error(`[ranklens] ${name} failed to start (the rest of the market runs without it):`, e);
+    return false;
   }
 }
+/** What came up, for /healthz. */
+const marketUp = { market: false, linkmapRead: false, linkmapQueue: false, ai: false };
 
 /**
  * The AI visibility tracker (aiStore.mjs, aiScheduler.mjs, aiApi.mjs): its own SQLite file, a scheduler that posts and reads runs for
@@ -721,6 +727,7 @@ async function startAi(marketStore) {
     };
     const scheduler = createAiScheduler({ vault: vaultReader, store: opened.store, spend: companion.spend, competitorNames: names });
     aiApi = createAiApi({ store: opened.store, scheduler, vault: vaultReader, sendJson: json });
+    marketUp.ai = true;
     if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_AI ?? "").trim())) console.log("[ranklens] ai         store on; runs off (RANKLENS_AI=0)");
     else {
       scheduler.start();
@@ -739,14 +746,15 @@ async function startMarket() {
     if (!opened.ok) {
       console.warn(`[ranklens] market     store unavailable: ${opened.reason}`);
       marketApi = createMarketApi({ store: null, scheduler: null, sendJson: json });
-      await optionalStart("LinkMap read API", () => mountV1Read(null));
+      marketUp.linkmapRead = await optionalStart("LinkMap read API", () => mountV1Read(null));
       void startAi(null);
       return;
     }
     // The LinkMap API is optional: if it can't load (2026-10-06: a package missing on the host), the rank schedule and
     // /api/market must still run.
-    await optionalStart("LinkMap read API", () => mountV1Read(opened.store));
-    await optionalStart("LinkMap job queue", () => mountLinkmapQueue(opened.store));
+    marketUp.market = true;
+    marketUp.linkmapRead = await optionalStart("LinkMap read API", () => mountV1Read(opened.store));
+    marketUp.linkmapQueue = await optionalStart("LinkMap job queue", () => mountLinkmapQueue(opened.store));
     void startAi(opened.store);
     let scheduler = null;
     // Google Business Profile reads (phase L1, paid): only for clients whose "GBP tracking" switch is on. Made here so the
