@@ -131,3 +131,14 @@ export function aiCost(t: AiTracking, prompts: readonly AiPrompt[], measured?: M
     sentimentUsd: +sentimentUsd.toFixed(4),
   };
 }
+
+/** What a client's switches would spend in a month as set: with tracking off only the monthly discovery can still spend (its switch is its own). */
+export const monthlySpend = (t: AiTracking, c: Cost): number => (t.on ? c.monthlyUsd : c.mentionsUsd);
+
+/**
+ * Whether saving `t` over `saved` spends more than before, so the screen must ask a second time. Tracking turned on, a higher monthly cost, or the
+ * monthly discovery turned on or made dearer: that last one spends ($0.62 a month) even while AI tracking itself is off.
+ */
+export function spendsMoreThanSaved(t: AiTracking, saved: AiTracking, c: Cost, savedC: Cost): boolean {
+  return (t.on && !saved.on) || monthlySpend(t, c) > monthlySpend(saved, savedC) + 0.004;
+}

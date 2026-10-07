@@ -494,3 +494,12 @@ Each is switched on per client by the user.
    the map grid inside Local, so no other new top-level pages.
 2. **Grid default:** 7×7, 1 mile, weekly when switched on.
 3. **Which clients first:** SFSC as the pilot for every phase.
+
+## Review fixes, AI session (2026-10-08, docs/REVIEW-2026-10-08-ai-volumes-extras.md "For the AI session")
+- **#1** A failed LLM Mentions pull is recorded (`ai_attempt`): the automatic pass waits a day after a failure and stops after two in a row; a person's "run now" always goes ahead and a good pull clears the count. A tick with no key sends nothing and counts nothing.
+- **#4** A failed sentiment call rests the whole pass for an hour, waits a day for that answer, and after two failures stores "unclear" (never retried).
+- **#8** The report's source list is titled "Sites the AIs cite most" (the app only knows the client's own domain, not the sites it is listed on).
+- **#10** `latestCycle` uses the newest cycle with nothing still queued or waiting (`cyclePending` on the rows); the first-ever cycle is used while half read.
+- **#11** Turning the monthly discovery on asks a second time even while AI tracking is off (`spendsMoreThanSaved`, `monthlySpend`).
+- **#12** A subset "run now" sends what its dry run priced (manual extras where the cycle's slot is already filled; a slot still on its way is not bought twice); one price check at a time; sentiment needs exactly one of the three words; `DATAFORSEO_BASE_URL` is accepted for a local address only.
+- Test: `test/ai_review_volumes_check.mjs`.

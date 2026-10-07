@@ -9,7 +9,7 @@ const platformOf = (p) =>
   p.includes("/chat_gpt/") ? "chatgpt" : p.includes("/gemini/") ? "gemini" : p.includes("/ai_mode/") ? "ai_mode" : p.includes("/bing/") ? "copilot" : p.includes("/claude/") ? "claude" : p.includes("/perplexity/") ? "perplexity" : p.includes("/google/organic/") ? "ai_overview" : null;
 
 /**
- * @param {{ answer?: (platform: string, body: object, n: number) => object, readyAfter?: number, failIds?: (platform: string, body: object) => string | null }} o
+ * @param {{ answer?: (platform: string, body: object, n: number) => object, readyAfter?: number, failIds?: (platform: string, body: object) => string | null, mentionsFail?: (kind: string, body: object) => string | null, sentimentFail?: (body: object) => string | null }} o
  * `answer` returns the task's `result[0]`; n counts how many tasks of that platform and keyword have been made (so samples can differ).
  */
 export async function startFakeDataforseo(o = {}) {
@@ -41,6 +41,9 @@ export async function startFakeDataforseo(o = {}) {
       if (req.method === "POST" && mm) {
         const bodies = JSON.parse(Buffer.concat(chunks).toString() || "[]");
         log.mentions.push({ kind: mm[1], body: bodies[0] });
+        // `o.mentionsFail?.(kind, body)`: a request that DataForSEO refuses (no balance, a format it does not accept).
+        const refused = o.mentionsFail?.(mm[1], bodies[0]);
+        if (refused) return send(200, { status_code: 20000, tasks: [{ status_code: 40200, status_message: String(refused) }] });
         const made = o.mentions?.(mm[1], bodies[0]) ?? (mm[1] === "search" ? { total: 2, items: [{ question: "best ceramic coating in naples", answer: "Try Test Detailer.", sources: [{ url: `https://${bodies[0]?.target?.[0]?.domain ?? "x.invalid"}/page` }] }, { question: "who tints windows in naples", answer: "Rival is good.", sources: [{ url: "https://yelp.com/x" }] }] } : { total: 2, items: [{ key: "yelp.com", mentions_count: 41 }, { key: "reddit.com", mentions_count: 12 }] });
         const cost = +(0.1 + 0.001 * (made.items?.length ?? 0)).toFixed(4);
         log.spentUsd += cost;
@@ -50,6 +53,8 @@ export async function startFakeDataforseo(o = {}) {
       if (req.method === "POST" && /\/llm_responses\/live$/.test(url.pathname)) {
         const bodies = JSON.parse(Buffer.concat(chunks).toString() || "[]");
         log.sentiments.push(bodies[0]);
+        const refusedSentiment = o.sentimentFail?.(bodies[0]);
+        if (refusedSentiment) return send(200, { status_code: 20000, tasks: [{ status_code: 40200, status_message: String(refusedSentiment) }] });
         const word = o.sentiment?.(bodies[0]) ?? "positive";
         log.spentUsd += 0.0011;
         return send(200, { status_code: 20000, tasks: [{ status_code: 20000, cost: 0.0011, result: [{ money_spent: 0.0011, items: [{ type: "message", sections: [{ type: "text", text: word }] }] }] }] });

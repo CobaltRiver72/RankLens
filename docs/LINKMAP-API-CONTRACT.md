@@ -410,6 +410,8 @@ ignored. Without `apply`, RankLens reads these exact forms of `what`: `anchor â†
 
 What the AIs say about the client, from RankLens's AI visibility tracker (`docs/LOCAL-AND-AI-PLAN.md`, Phase AI). Reading it spends nothing. It
 answers 200 for every client; a client whose AI tracking is off, or that has no answers yet, gets `tracking.on: false` or empty lists, never 404.
+`cycleAt`, `runs` and the numbers come from the newest cycle that is **fully read** (nothing still queued or waiting); while a newer cycle is half read the previous settled one is shown, so numbers never jump mid-cycle. (Only the very first cycle is shown half read.)
+
 Envelope as everywhere (`schemaVersion`, `client`, `asOf`), then:
 
 ```json
