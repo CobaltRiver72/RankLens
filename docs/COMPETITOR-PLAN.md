@@ -280,6 +280,10 @@ daily profile snapshots (changes become dated events in What changed), weekly re
 Local → **Map grid**: the shop's Google Maps rank at 49 points around it (7×7, a mile apart), drawn as numbered dots, with four numbers, who owns the map, a ± change against an earlier scan,
 a weekly switch per keyword (OFF). Needs the user's confirmed shop pin. About $0.029 a scan. Details: docs/LOCAL-AND-AI-PLAN.md, Phase L2.
 
+## Every shop in the area (Local phase L3) — BUILT 2026-10-07, OFF for every client
+Competitors → **All shops nearby**: a monthly Business Listings search of the client's categories within 25 km of the shop (at most $0.066 a pull; cost shown, second click), kept with
+the date first seen, so shops that appear after the first pull are flagged new (and logged in What changed). Details: docs/LOCAL-AND-AI-PLAN.md, Phase L3.
+
 ## Phase 4 — what the top pages have (with LinkMap)
 
 For each money keyword, LinkMap reads the top 3–4 competitor pages (only those pages, not whole sites)

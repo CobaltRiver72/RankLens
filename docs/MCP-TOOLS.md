@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 128 tools: 109 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 130 tools: 111 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -523,6 +523,18 @@ Set a client's map grid (size 5/7/9, miles between points, zoom) and which keywo
 | `spacing` | number |  |  |
 | `zoom` | integer |  |  |
 | `confirm` | boolean |  | Must be true to switch weekly scans on. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_area_shops`
+
+The per-client "All shops nearby" switch (OFF for every client until the user turns it on): once a month the server searches DataForSEO's Business Listings database for the client's categories within `radiusKm` of the shop (needs the shop's pin CONFIRMED by the user) and keeps every shop it finds, flagging new ones. One live call: $0.012 plus $0.00036 a business, at most 150 businesses, so at most about $0.07 a pull. Switching on SPENDS: without confirm: true it returns only the cost. Off needs no confirm. Agree it with the user first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `on` | boolean | yes |  |
+| `radiusKm` | integer |  | Search radius around the shop (default 25). |
+| `confirm` | boolean |  | Must be true to switch on. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `set_project_domain`
@@ -1113,6 +1125,16 @@ Read-only. For a keyword's newest map grid scan: every competitor's four numbers
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `keyword` | string | yes |  |
+| `limit` | integer |  |  |
+
+### `area_businesses`
+
+Read-only. The businesses in the client's categories (car detailing, window tinting, paint protection film, auto restyling) within the search radius (25 km by default) of the shop, from the newest monthly Business Listings pull: how far each is, its rating, reviews and whether it is claimed, how many keywords it is in the map pack's top 10 for ("ranks for: 3 keywords" or none), whether it is NEW (not in the first pull, first seen in the last 60 days) and whether it is already on the client's competitor list. Empty until the client's switch (set_area_shops) has run one pull. To track one, choose its domain with set_keyword_competitors.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `newOnly` | boolean |  | Only the shops that are new since the first pull. |
 | `limit` | integer |  |  |
 
 ### `request_linkmap_score`

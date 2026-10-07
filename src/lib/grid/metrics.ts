@@ -21,7 +21,7 @@ export interface ScanPoint {
   lng: number;
   /** The client's rank here (1-based), null when not found in the results read. */
   rank: number | null;
-  /** Business keys (cid, else place id) in rank order, up to 20. */
+  /** Business keys at their Google rank: top[rank - 1] is the business at that rank ("" for a rank with no business). */
   top: string[];
   /** The check failed or looked wrong: no number counts it. */
   suspect?: boolean;
@@ -71,7 +71,7 @@ export interface BusinessMetrics extends GridMetrics {
 /** Every business that appears anywhere in the scan, with its four numbers, the best share of the top 3 first. */
 export function allMetrics(points: readonly ScanPoint[]): BusinessMetrics[] {
   const keys = new Set<string>();
-  for (const p of points) if (!p.suspect) for (const k of p.top) keys.add(k);
+  for (const p of points) if (!p.suspect) for (const k of p.top) if (k) keys.add(k);
   return [...keys]
     .map((key) => ({ key, ...metricsOver(points, (p) => rankIn(p.top, key)) }))
     .sort((a, b) => (b.shareTop3 ?? 0) - (a.shareTop3 ?? 0) || (a.avgTotalRank ?? 99) - (b.avgTotalRank ?? 99) || a.key.localeCompare(b.key));

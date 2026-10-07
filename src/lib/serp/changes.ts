@@ -53,7 +53,9 @@ export type ChangeKind =
   | "gbp_claimed"
   | "gbp_reviews"
   | "gbp_post"
-  | "gbp_description";
+  | "gbp_description"
+  // A new shop listed near the client (phase L3, lib/area/area.ts).
+  | "area_new";
 
 export type Severity = "high" | "normal" | "info";
 

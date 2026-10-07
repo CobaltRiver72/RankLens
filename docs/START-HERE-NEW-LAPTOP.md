@@ -386,4 +386,10 @@ Queued AI runs are re-checked just before they are posted (client not trashed, s
 Mentions: a domain matches on its boundaries (notsfsc.com, sfsc.com.au no longer count), a client name inside a longer competitor name is the competitor's (longest name first), name variants never shrink to a
 trade, a place or a national brand ("Ceramic Pro Naples" stays whole). ChatGPT's `search_results` are kept apart and never count as citations (links written in the answer do). `set_ai_prompts` keeps a prompt's
 platforms, keyword and id, shows the monthly cost before and after, and needs `confirm` to raise it while tracking is on. Daily and manual answers are trimmed like the cycles'; runs are asked from a confirmed,
-rounded pin only; "Run now" for a subset fills that cycle's slots instead of leaving the cycle to buy them again. `/healthz` now has `up: {market, linkmapRead, linkmapQueue, ai}`. Tests: `test/ai_review_fixes_check.ts`.
+rounded pin only; "Run now" for a subset fills that cycle's slots instead of leaving the cycle to buy them again. `/healthz` also has `up: {linkmapRead, linkmapQueue, ai}` next to `market`. Tests: `test/ai_review_fixes_check.ts`.
+
+### 2026-10-07 (later): Local phase L3 built, every shop in the area (OFF for every client)
+Competitors has a 5th tab, **All shops nearby**: a per-client switch (OFF; at most $0.066 a pull, about $0.07 a month, second click) for a monthly search of every shop in the client's categories
+within 25 km of the shop, with a map, a list (rating, reviews, claimed, distance, which rank in the map pack), a **new** badge for shops that appear after the first pull, and **Watch**. Needs the
+shop's pin confirmed. New MCP: `area_businesses`, `set_area_shops`; LinkMap route `/api/v1/clients/:id/area`. `/healthz` now reports `market: "on"`. Tested on a fake DataForSEO only.
+
