@@ -31,7 +31,8 @@ Every change becomes a Work Log item, **marked done by the evidence**, not by me
 | Review replies | — | GBP tracking sees new owner replies (count per month) |
 | Anything else done by hand | owner adds it in the Work Plan | the owner ticks it done |
 
-**LinkMap → RankLens (contract addition, to agree with the LinkMap PM):**
+**LinkMap → RankLens: AGREED, contract §11** (watch list, observations per crawl, bad scans never undo work,
+redirects stay with RankLens). The original proposal below is superseded by §11:
 - After each crawl, LinkMap posts **observations** for approved items: `POST /api/v1/clients/:id/observations`
   (scope `results`), `{workItemId | decisionId, observed: "live" | "not-yet" | "reverted", at, before?, after?,
   evidence url}`.
