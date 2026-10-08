@@ -97,8 +97,10 @@ try {
   const src = await get(`/api/ai/sources?client=${P0.id}`);
   const yelp = src.leaderboard.find((s) => s.domain === "yelp.com");
   assert.ok(yelp.citations >= 6 && yelp.clientCited === false, "Yelp is cited a lot and the client is not on it");
-  assert.equal(src.leaderboard.find((s) => s.domain === "test-detailer.invalid").clientCited, true);
-  assert.equal(src.citedPages[0].url, "https://test-detailer.invalid/ceramic-coating/");
+  // The client's site is cited only when the AI is asked about it by name (the brand check): that is not counted.
+  assert.equal(src.leaderboard.find((s) => s.domain === "test-detailer.invalid"), undefined, "a citation from a brand check is not a source the AIs trust");
+  assert.deepEqual(src.citedPages, [], "nor a page of the client's the AIs cite");
+  assert.ok(!src.fanOut.some((f) => f.query === "test detailer reviews"), "nor the brand check's searches");
   assert.ok(src.fanOut.some((f) => f.query === "ceramic coating cost naples" && f.count === 3 && f.prompts === 1));
   ok("sources: the cited domains with counts and whether the client's own pages were cited; the client's cited page; the fan-out searches");
 
@@ -123,11 +125,15 @@ try {
   assert.equal(b.tracking.on, true);
   assert.ok(b.cycleAt && b.asOf);
   const chat = b.platforms.find((x) => x.platform === "chatgpt");
-  assert.deepEqual([chat.named.of, chat.apiAnswer], [6, false]);
+  assert.deepEqual([chat.named.of, chat.apiAnswer], [3, false], "the brand check's runs are not counted");
   assert.equal(b.platforms.find((x) => x.platform === "claude").apiAnswer, true, "Claude's answers are labelled API answers");
   const best = b.prompts.find((x) => x.id === "ai|best");
   assert.deepEqual(best.cells.chatgpt.named, { hits: 0, of: 3 });
-  assert.ok(b.citedPages.some((x) => x.url === "https://test-detailer.invalid/ceramic-coating/"));
+  assert.deepEqual(b.citedPages, [], "cited only in the brand check: not counted");
+  assert.equal(best.countsInVisibility, true);
+  const brandP = b.prompts.find((x) => x.id === "ai|brand");
+  assert.equal(brandP.countsInVisibility, false, "the brand check is marked");
+  assert.deepEqual(brandP.cells.chatgpt.named, { hits: 3, of: 3 }, "its answers are still there, for how the AIs describe the client");
   assert.ok(b.sources.some((x) => x.domain === "yelp.com"));
   assert.ok(b.fanOut.some((x) => x.query === "ceramic coating cost naples"));
   assert.ok(b.competitors.some((x) => x.name === "rival.invalid" && x.mentions > 0), "the competitor, by mentions");

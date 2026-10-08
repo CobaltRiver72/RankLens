@@ -1,5 +1,6 @@
 // AI Visibility → Overview: a score card per platform (named, average rank, cited, and the change since the last cycle), the trend,
-// share of voice against the competitors, and what changed. Every number says how many runs it is made of.
+// share of voice against the competitors, and what changed. Every number says how many runs it is made of. Prompts that name the client
+// (brand checks) are never counted: the AIs name a business when asked about it by name. Their answers are listed on their own.
 
 import * as React from "react";
 import { Loader2 } from "lucide-react";
@@ -86,6 +87,7 @@ export function Overview({ project, goSettings }: { project: Project; goSettings
     <div className="h-full space-y-4 overflow-auto pb-6 scrollbar-thin">
       <p className="text-xs text-muted-foreground">
         From the cycle of {data.cycleAt ? day(data.cycleAt) : "—"}; {data.runs} answers stored. Source: each platform's own answer, read through DataForSEO. A number says how many runs it is made of.
+        {data.brand.prompts.length > 0 && ` Counted: only prompts that don't name the client (${data.brand.prompts.length} brand ${data.brand.prompts.length === 1 ? "check is" : "checks are"} left out and shown below).`}
       </p>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {data.platforms.map((s) => {
@@ -113,6 +115,30 @@ export function Overview({ project, goSettings }: { project: Project; goSettings
           );
         })}
       </div>
+      {data.brand.prompts.length > 0 && (
+        <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">
+          <h3 className="text-sm font-semibold">Brand checks (not counted)</h3>
+          <p className="text-xs text-muted-foreground">
+            Prompts that name the client. The AIs name a business when asked about it by name, so these say how the AIs describe it, not whether people find it. Open them on the Prompts tab.
+          </p>
+          <ul className="space-y-0.5 text-xs">
+            {data.brand.prompts.map((x) => (
+              <li key={x.id} className="[overflow-wrap:anywhere]">"{x.text}"</li>
+            ))}
+          </ul>
+          {data.brand.platforms.some((s) => s.now.runs > 0) && (
+            <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+              {data.brand.platforms
+                .filter((s) => s.now.runs > 0)
+                .map((s) => (
+                  <li key={s.platform}>
+                    <span className="font-medium">{platformOf(s.platform)?.label}</span> <span className="text-muted-foreground">named in {rateText(s.now.mentioned)}, site cited in {rateText(s.now.cited)}</span>
+                  </li>
+                ))}
+            </ul>
+          )}
+        </section>
+      )}
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">
           <h3 className="text-sm font-semibold">Trend</h3>

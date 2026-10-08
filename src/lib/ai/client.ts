@@ -29,7 +29,12 @@ export interface AiOverview {
   shareOfVoice: { key: string; name: string; mentions: number; citations: number; share: number | null; citationShare: number | null }[];
   changes: { promptId: string; platform: PlatformId; kind: "lost" | "gained"; before: { hits: number; of: number }; now: { hits: number; of: number }; prompt: string }[];
   cycleAt: number | null;
+  /** Every stored answer, brand checks included. */
   runs: number;
+  /** The answers the numbers are made of (brand checks left out). */
+  counted: number;
+  /** Prompts naming the client: their answers per platform, never counted in the numbers above. */
+  brand: { prompts: { id: string; text: string }[]; platforms: PlatformScore[] };
   status: AiStatus;
   /** Sentiment of the sentences that name the client, by platform (only when the switch is on and some were read). */
   sentiment?: Partial<Record<PlatformId, SentimentTally>> | null;
@@ -40,6 +45,8 @@ export interface AiMatrix {
   platforms: PlatformId[];
   cells: Record<string, Record<string, (CellStats & { runIds: string[] }) | null>>;
   cycleAt: number | null;
+  /** Prompts naming the client (brand checks): shown, never counted in the visibility numbers. */
+  brandPromptIds: string[];
 }
 
 export interface AiAnswerRun {

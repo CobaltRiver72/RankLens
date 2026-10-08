@@ -116,7 +116,13 @@ try {
   assert.deepEqual(matrix.cells["ai|brand"].chatgpt.mentioned, { hits: 3, of: 3 });
   const overview = await get(`/api/ai/overview?client=${P0.id}`);
   const chat = overview.platforms.find((x) => x.platform === "chatgpt");
-  assert.deepEqual([chat.now.mentioned.hits, chat.now.mentioned.of], [5, 6]);
+  assert.deepEqual([chat.now.mentioned.hits, chat.now.mentioned.of], [2, 3], "only the 'best' prompt counts: the brand prompt names the client, so it's a brand check");
+  assert.deepEqual(matrix.brandPromptIds, ["ai|brand"]);
+  assert.deepEqual(overview.brand.prompts.map((x) => x.id), ["ai|brand"]);
+  const brandChat = overview.brand.platforms.find((x) => x.platform === "chatgpt");
+  assert.deepEqual([brandChat.now.mentioned.hits, brandChat.now.mentioned.of], [3, 3], "the brand check's answers, shown on their own");
+  assert.equal(overview.runs, 18);
+  assert.equal(overview.counted, 9);
   assert.equal(chat.before, null, "the first cycle: nothing to compare yet");
   assert.equal(overview.trend.length, 1);
   assert.equal(overview.shareOfVoice[0].key, "client");

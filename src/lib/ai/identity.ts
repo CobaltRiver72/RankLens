@@ -141,6 +141,17 @@ const loose = (s: string) => s.replace(/\band\b/g, " ").replace(/\s+/g, " ").tri
 export const domainRe = (d: string, flags = "i") => new RegExp(`(?<![a-z0-9.-])(?:www\\.)?${esc(d.toLowerCase())}(?![a-z0-9-]|\\.[a-z])`, flags);
 
 /**
+ * A brand check: a prompt about the business ("brand"), or one whose text names the client (its name, an alias or its website). Of course
+ * the AIs name and cite the client there, so it says nothing about being found: its answers are shown on their own and never counted in
+ * the visibility numbers, share of voice, sources or reports (2026-10-07: SFSC's 29–38% came almost all from two prompts naming it).
+ */
+export function isBrandPrompt(pr: { text: string; kind?: string }, client: Identity): boolean {
+  if (pr.kind === "brand") return true;
+  const t = norm(pr.text);
+  return client.names.some((n) => wordRe(n).test(t)) || client.domains.some((d) => domainRe(d).test(pr.text));
+}
+
+/**
  * Where each identity is first named in an answer's text (index; the ordering only needs a rank), by name and by domain. Names are
  * matched LONGEST FIRST and what a longer name matched is blanked out before the shorter ones are looked for, so the client "Detail Pros"
  * is not credited with a mention of the competitor "Naples Detail Pros".

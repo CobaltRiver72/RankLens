@@ -441,6 +441,11 @@ Envelope as everywhere (`schemaVersion`, `client`, `asOf`), then:
 - `discovery`: `{"pulledAt": "2026-10-01T…Z", "domain": {"google": {"total": 12}, "chatgpt": {"total": 3}}, "questions": [{"platform": "google", "question": "…", "cited": true}], "topSources": [{"domain": "yelp.com", "mentions": 41}]}`, present only when the client's monthly discovery switch is ON and a pull has run. It comes from DataForSEO's LLM Mentions database (Google AI Overviews and ChatGPT, US/English, every question, not RankLens's own prompts): which answers already name or cite the client's domain, and which domains the AIs cite most for its topics. `questions` has at most 30 rows, `topSources` at most 30.
 - `fanOut` (already in §9) is the list of content ideas LinkMap may use as gaps.
 
+**Brand checks (v1.8, 2026-10-07; additive)**
+- A prompt that names the client (its name, an alias or its website), or of kind `brand`, is a brand check: the AIs name a business when
+  asked about it by name. Its answers are **never counted**: `platforms`, `citedPages`, `sources`, `fanOut` and `competitors` leave them out.
+- `prompts[].countsInVisibility`: `false` for a brand check (its `cells` are still there, for how the AIs describe the client), `true` otherwise.
+
 ## 10. Site plan: prune, merge, 301 (v1.5, 2026-10-07; agreed by both PMs)
 
 **Purpose**

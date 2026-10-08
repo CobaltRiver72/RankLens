@@ -136,7 +136,7 @@ export function registerAiTools(server) {
     {
       title: "How visible a client is in AI answers",
       description:
-        "Read-only. For the newest cycle: per platform, in how many answers the client was named ('named in 2 of 3 runs', with the date and the sample count, never a bare percentage), the share of voice against competitors, the trend over the last cycles, what was lost or gained since the cycle before, and the prompts × platforms matrix. Empty until the user switches AI tracking on and the first answers arrive. Claude and Perplexity cells (when on) are API answers that may differ from the app.",
+        "Read-only. For the newest cycle: per platform, in how many answers the client was named ('named in 2 of 3 runs', with the date and the sample count, never a bare percentage), the share of voice against competitors, the trend over the last cycles, what was lost or gained since the cycle before, and the prompts × platforms matrix. Brand checks (prompts that name the client) are never counted: the AIs name a business when asked about it by name. They are listed under brandChecks and marked brandCheck: true in the matrix. Empty until the user switches AI tracking on and the first answers arrive. Claude and Perplexity cells (when on) are API answers that may differ from the app.",
       inputSchema: { project: PROJECT, matrix: z.boolean().optional().describe("Include the prompts × platforms matrix (default true).") },
     },
     guarded(async ({ project, matrix }) => {
@@ -150,9 +150,10 @@ export function registerAiTools(server) {
         shareOfVoice: o.shareOfVoice,
         trend: o.trend.map((t) => ({ ...t, cycleAt: iso(t.cycleAt) })),
         changes: o.changes,
+        ...(o.brand?.prompts?.length ? { brandChecks: { note: "Prompts naming the client: not counted in the numbers above.", prompts: o.brand.prompts, platforms: o.brand.platforms } } : {}),
         ...(o.sentiment ? { sentiment: o.sentiment } : {}),
         status: o.status,
-        ...(m ? { matrix: { platforms: m.platforms, prompts: m.prompts.map((x) => ({ id: x.id, text: x.text })), cells: m.cells } } : {}),
+        ...(m ? { matrix: { platforms: m.platforms, prompts: m.prompts.map((x) => ({ id: x.id, text: x.text, ...((m.brandPromptIds ?? []).includes(x.id) ? { brandCheck: true } : {}) })), cells: m.cells } } : {}),
       });
     }),
   );

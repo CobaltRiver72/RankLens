@@ -2,7 +2,7 @@
 // as "So Fresh & So Clean" (#5 in its table) while RankLens counted it as not named: "&" becomes "and", which the name variants
 // didn't have. The matcher now allows an "and" between a name's words, and the server re-reads stored answers once with the new rules.
 import assert from "node:assert/strict";
-import { ANALYSIS_VERSION, analyzeAnswer, clientIdentity, competitorIdentity } from "../src/lib/ai/identity.ts";
+import { ANALYSIS_VERSION, analyzeAnswer, clientIdentity, competitorIdentity, isBrandPrompt } from "../src/lib/ai/identity.ts";
 import { openAiStore } from "../server/aiStore.mjs";
 import { createAiScheduler } from "../server/aiScheduler.mjs";
 
@@ -54,5 +54,18 @@ assert.equal(ANALYSIS_VERSION, 3);
   const t2: any = await sched.tick({ noPlan: true });
   assert.equal(t2.reread, undefined, "only once per rules version");
   ok("stored answers are re-read once with the new rules (free: no provider is asked), and the client's mention is counted");
+}
+// Brand checks (2026-10-07): a prompt naming the client is never counted (the AIs name a business when asked about it by name).
+{
+  const b = (text: string, kind = "commercial") => isBrandPrompt({ text, kind }, client);
+  assert.equal(b("Is So Fresh So Clean Detailers good for ceramic coating in Naples?", "brand"), true);
+  assert.equal(b("So Fresh So Clean Detailers vs Naples Ceramic Coatings: which is better?", "compare"), true, "a compare naming the client");
+  assert.equal(b("So Fresh & So Clean or Detailers of Naples?", "compare"), true, "written with '&'");
+  assert.equal(b("Reviews of sofreshsocleandetailers.com", "question"), true, "its website");
+  assert.equal(b("Tell me about this shop", "brand"), true, "kind brand, even without the name");
+  assert.equal(b("Who is the best for ceramic coating in Naples, FL?"), false);
+  assert.equal(b("Detailers of Naples vs Ceramic Pro Naples", "compare"), false, "a compare of two competitors is not about the client");
+  assert.equal(b("How fresh and clean does a ceramic coating keep a car?", "question"), false, "no false hit");
+  ok("a brand check: kind 'brand', or a prompt naming the client (name, '&' form, website); a prompt without its name is counted");
 }
 console.log("ai matching v2 checks passed");

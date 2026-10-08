@@ -57,6 +57,7 @@ export function Prompts({ project, goSettings }: { project: Project; goSettings:
   const plats = data.platforms;
   const mp = mobilePlatform && plats.includes(mobilePlatform) ? mobilePlatform : plats[0];
   const shown = prompts.filter((p) => kind === "all" || p.kind === kind);
+  const brand = new Set(data.brandPromptIds ?? []);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
@@ -106,7 +107,10 @@ export function Prompts({ project, goSettings }: { project: Project; goSettings:
                     </button>
                     <span className="min-w-0 [overflow-wrap:anywhere]">
                       {pr.text}
-                      <span className="block text-[10px] text-muted-foreground">{PROMPT_KIND_LABEL[pr.kind]}</span>
+                      <span className="block text-[10px] text-muted-foreground">
+                        {PROMPT_KIND_LABEL[pr.kind]}
+                        {brand.has(pr.id) && <span title="It names the client, so the AIs name it of course: shown, never counted in the visibility numbers."> · brand check, not counted</span>}
+                      </span>
                     </span>
                   </div>
                 </td>

@@ -17,6 +17,9 @@
 //   POST /api/ai/pilot?client=             body { confirm? }: the 10-call price check for Claude and Perplexity; without confirm, what it would do and its ceiling
 // And, for LinkMap: GET /api/v1/clients/:id/ai (docs/LINKMAP-API-CONTRACT.md §9).
 //
+// Brand checks (a prompt naming the client, or of kind "brand") are never counted: the AIs name the client when asked about it by name.
+// Every number, share of voice, source, competitor count, report and LinkMap count leaves them out; the overview lists them on their own.
+//
 // The switch, the prompts and the aliases are small vault fields the browser writes. Nothing here changes them.
 // ---------------------------------------------------------------------------
 
@@ -25,6 +28,7 @@ import { generatePrompts } from "../src/lib/ai/prompts.ts";
 import { PLATFORMS, platformOf } from "../src/lib/ai/platforms.ts";
 import { changes, cellStats, citedPages, competitorBoard, fanOutBoard, latestCycle, platformScores, portfolioLine, sentimentBoard, shareOfVoice, sourceLeaderboard, visibilityTrend } from "../src/lib/ai/metrics.ts";
 import { aiReportPart } from "../src/lib/ai/report.ts";
+import { clientIdentity, isBrandPrompt } from "../src/lib/ai/identity.ts";
 import { guardPayload } from "./lmGuard.mjs";
 import { DEFAULT_TRACKING } from "../src/lib/ai/types.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
@@ -48,7 +52,17 @@ export function createAiApi({ store, scheduler, vault, sendJson, env = process.e
   const trackingOf = (p) => ({ ...DEFAULT_TRACKING, ...(p.aiTracking ?? {}) });
   const measured = () => Object.fromEntries(Object.entries(store.measuredPrices()).map(([k, v]) => [k, v.usd]));
   const SOURCE_WINDOW = 120 * DAY;
-  const rowsOf = (p) => store.rows(p.id, { from: now() - SOURCE_WINDOW });
+  /** The client's brand checks (prompts naming it): their answers are shown on their own and never counted (src/lib/ai/identity.ts isBrandPrompt). */
+  const brandIds = (p) => {
+    const c = clientIdentity({ name: p.name, domain: projectDomain(p), aliases: p.aiAliases?.client });
+    return new Set((p.aiPrompts ?? []).filter((x) => isBrandPrompt(x, c)).map((x) => x.id));
+  };
+  const counted = (p, rows) => {
+    const b = brandIds(p);
+    return rows.filter((r) => !b.has(r.promptId));
+  };
+  /** The rows every number is made of: the last four months, brand checks left out. */
+  const rowsOf = (p) => counted(p, store.rows(p.id, { from: now() - SOURCE_WINDOW }));
 
   /** The newest discovery pull as the screens and LinkMap read it: counts per platform, the questions, the topic domains. */
   function discoveryOut(d) {
@@ -70,6 +84,9 @@ export function createAiApi({ store, scheduler, vault, sendJson, env = process.e
     const t = trackingOf(p);
     const rows = rowsOf(p);
     const cyc = latestCycle(rows);
+    const allRows = store.rows(p.id, { from: now() - SOURCE_WINDOW });
+    const allCyc = latestCycle(allRows);
+    const brand = brandIds(p);
     const prompts = p.aiPrompts ?? [];
     const plats = [...new Set(cyc.rows.map((r) => r.platform))];
     const domain = projectDomain(p) ?? null;
@@ -85,14 +102,14 @@ export function createAiApi({ store, scheduler, vault, sendJson, env = process.e
       prompts: prompts
         .map((pr) => {
           const cells = {};
-          for (const id of plats) {
-            const mine = cyc.rows.filter((r) => r.promptId === pr.id && r.platform === id);
+          for (const id of new Set(allCyc.rows.map((r) => r.platform))) {
+            const mine = allCyc.rows.filter((r) => r.promptId === pr.id && r.platform === id);
             if (mine.length) {
               const st = cellStats(mine);
               cells[id] = { named: rate(st.mentioned), cited: rate(st.cited), avgRank: st.avgRank };
             }
           }
-          return { id: pr.id, text: pr.text, kind: pr.kind, cells };
+          return { id: pr.id, text: pr.text, kind: pr.kind, countsInVisibility: !brand.has(pr.id), cells };
         })
         .filter((x) => Object.keys(x.cells).length),
       citedPages: citedPages(rows).slice(0, 50),
@@ -101,7 +118,8 @@ export function createAiApi({ store, scheduler, vault, sendJson, env = process.e
       competitors: competitorBoard(rows).competitors.map((c) => ({ name: c.name, mentions: c.mentions, share: c.share })),
     };
     // AI-3 (contract §9): sentiment per platform when its switch is on; the monthly discovery when its switch is on and a pull has run.
-    const mood = t.sentiment ? sentimentBoard(rows) : null;
+    // Sentiment is about how the sentences naming the client read: brand checks included, as on the overview.
+    const mood = t.sentiment ? sentimentBoard(allRows) : null;
     if (mood) for (const pl of out.platforms) if (mood[pl.platform]) pl.sentiment = mood[pl.platform];
     const disc = t.mentions ? store.mentions(p.id) : null;
     if (disc?.pulledAt) out.discovery = discoveryOut(disc);
@@ -132,18 +150,25 @@ export function createAiApi({ store, scheduler, vault, sendJson, env = process.e
       }
       if (req.method === "GET" && path === "/api/ai/overview") {
         const { p } = await load(client);
-        const rows = store.rows(p.id);
+        const all = store.rows(p.id);
+        const b = brandIds(p);
+        const rows = all.filter((r) => !b.has(r.promptId));
         const plats = enabled(p).map((x) => x.id);
         const cyc = latestCycle(rows);
+        const brandRows = all.filter((r) => b.has(r.promptId));
         return sendJson(res, 200, {
           ok: true,
           platforms: platformScores(rows, plats),
           trend: visibilityTrend(rows),
           shareOfVoice: shareOfVoice(cyc.rows).slice(0, 8),
-          sentiment: sentimentBoard(rows),
+          // How the sentences naming the client read: brand checks included (they are about the client).
+          sentiment: sentimentBoard(all),
           changes: changes(rows).map((c) => ({ ...c, prompt: (p.aiPrompts ?? []).find((x) => x.id === c.promptId)?.text ?? c.promptId })),
           cycleAt: cyc.cycleAt,
-          runs: rows.length,
+          runs: all.length,
+          counted: rows.length,
+          // The brand checks, shown on their own: never in the numbers above.
+          brand: { prompts: (p.aiPrompts ?? []).filter((x) => b.has(x.id)).map((x) => ({ id: x.id, text: x.text })), platforms: brandRows.length ? platformScores(brandRows, plats) : [] },
           status: store.status(p.id),
         }), true;
       }
@@ -161,7 +186,7 @@ export function createAiApi({ store, scheduler, vault, sendJson, env = process.e
             cells[pr.id][pl] = mine.length ? { ...cellStats(mine), runIds: mine.map((r) => r.id) } : null;
           }
         }
-        return sendJson(res, 200, { ok: true, prompts: p.aiPrompts ?? [], platforms: plats, cells, cycleAt: cyc.cycleAt }), true;
+        return sendJson(res, 200, { ok: true, prompts: p.aiPrompts ?? [], platforms: plats, cells, cycleAt: cyc.cycleAt, brandPromptIds: [...brandIds(p)] }), true;
       }
       if (req.method === "GET" && path === "/api/ai/cell") {
         const { p } = await load(client);
