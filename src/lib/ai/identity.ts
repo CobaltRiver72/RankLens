@@ -125,8 +125,9 @@ export function competitorIdentity(o: { domain: string; names?: readonly string[
  * The version of the rules below. Bump it whenever matching changes: the server re-reads the answers it has stored with the new rules
  * (server/aiScheduler.mjs), so old numbers don't keep an old mistake.
  *   2 (2026-10-08): "So Fresh & So Clean" is "So Fresh So Clean" (an "and" between the words of a name is optional).
+ *   3 (2026-10-08): the re-read keeps whose website each listed business was (v2's re-read dropped it and undercounted competitors).
  */
-export const ANALYSIS_VERSION = 2;
+export const ANALYSIS_VERSION = 3;
 
 const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /**

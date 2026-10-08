@@ -127,7 +127,10 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
     for (const a of store.answersToReread()) {
       const ctx = contexts.get(a.client);
       if (!ctx) continue;
-      const parsed = { text: a.markdown, entities: (a.named || []).map((x) => ({ name: x.name, kind: "local" })), sources: a.sources, searchResults: a.searchResults, fanOut: a.fanOut };
+      // Each listed business keeps whose it was (by its website) when first read, so re-reading never loses a match it had.
+      const ownDomain = ctx.client.domains[0];
+      const entities = (a.named || []).map((x) => ({ name: x.name, kind: "local", ...(x.who === "client" ? (ownDomain ? { domain: ownDomain } : {}) : x.who ? { domain: x.who } : {}) }));
+      const parsed = { text: a.markdown, entities, sources: a.sources, searchResults: a.searchResults, fanOut: a.fanOut };
       store.updateAnalysis(a.id, analyzeAnswer(parsed, ctx.client, ctx.competitors));
       n++;
     }

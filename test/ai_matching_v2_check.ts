@@ -11,7 +11,7 @@ const client = clientIdentity({ name: "So Fresh So Clean Detailers", domain: "so
 const rival = competitorIdentity({ domain: "detailersofnaples.com", names: ["Detailers of Naples, LLC"] });
 const read = (text: string, entities: any[] = []) => analyzeAnswer({ text, entities, sources: [], fanOut: [] }, client, [rival]);
 
-assert.equal(ANALYSIS_VERSION, 2);
+assert.equal(ANALYSIS_VERSION, 3);
 {
   const a = read("| 1 | **Detailers of Naples** | Best overall |\n| 5 | **So Fresh & So Clean** | Excellent detailing |");
   assert.equal(a.mentioned, true, "'So Fresh & So Clean' names the client");
@@ -30,11 +30,11 @@ assert.equal(ANALYSIS_VERSION, 2);
   const opened = await openAiStore(":memory:");
   const store = (opened as any).store;
   const at = Date.UTC(2026, 9, 7);
-  const md = "| 1 | **Detailers of Naples** | x |\n| 5 | **So Fresh & So Clean** | y |";
+  const md = "| 1 | **DON Ceramic Studio** | x |\n| 5 | **So Fresh & So Clean** | y |";
   store.addRuns([{ id: "r1", client: "c", promptId: "p", promptText: "best ceramic coating in Naples", platform: "chatgpt", sample: 1, kind: "cycle", cycleAt: at }], at);
   store.markPosted("r1", { taskId: "t1", endpoint: "e" }, at);
   // What v1 stored: the client not named.
-  store.complete("r1", { analysis: { mentioned: false, rank: null, cited: false, citedUrls: [], competitors: [], named: [{ name: "Detailers of Naples, LLC", who: "detailersofnaples.com" }], snippet: null }, parsed: { text: md, entities: [], sources: [], fanOut: [], searchResults: [] } }, at + 1000);
+  store.complete("r1", { analysis: { mentioned: false, rank: null, cited: false, citedUrls: [], competitors: [], named: [{ name: "DON Ceramic Studio", who: "detailersofnaples.com" }], snippet: null }, parsed: { text: md, entities: [], sources: [], fanOut: [], searchResults: [] } }, at + 1000);
   const before = store.rows("c")[0];
   assert.equal(before.mentioned, false);
 
@@ -48,7 +48,9 @@ assert.equal(ANALYSIS_VERSION, 2);
   const after = store.rows("c")[0];
   assert.equal(after.mentioned, true, "now counted as named");
   assert.equal(after.rank, 2);
-  assert.equal(store.meta("analysisVersion"), "2");
+  assert.equal(store.meta("analysisVersion"), "3");
+  // A competitor matched by its WEBSITE when first read (its listed name alone doesn't match) keeps the match after the re-read.
+  assert.equal(after.competitors.find((c: any) => c.key === "detailersofnaples.com")?.mentioned, true, "the competitor's match by website survives the re-read");
   const t2: any = await sched.tick({ noPlan: true });
   assert.equal(t2.reread, undefined, "only once per rules version");
   ok("stored answers are re-read once with the new rules (free: no provider is asked), and the client's mention is counted");
