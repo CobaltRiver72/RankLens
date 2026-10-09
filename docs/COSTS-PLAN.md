@@ -92,21 +92,53 @@ Nothing holds subscriptions, hosting, the CloudPush platforms or the comparison 
 - No paid calls. Nothing deleted. Currency kept per line (USD by default), never converted silently. A total with mixed
   currencies shows each currency.
 
+## 9. The CloudPush platforms: fixed list, a different amount per client each month (added 2026-10-09)
+Kalraj's setup: CloudPush publishes every client on the same cloud platforms. The **platforms are fixed**; the **amount differs per
+client and per month**. At the end of each month he pulls each platform's official billing report, then enters the amounts himself or
+gives the reports to Claude to enter. Typing 14 platforms × 40 clients as single ledger lines every month is not workable.
+
+- **The platform list** (a cost setting, editable: add, rename, retire; never deleted). Seeded with the 14 from Kalraj:
+  AWS, Azure, DigitalOcean, Vultr, Wasabi, Linode, Oracle, Backblaze, Bunny, IBM, OVHcloud, UpCloud, Scaleway, Netlify.
+  - Category: publishing platforms ("Publishing platforms (CloudPush)").
+  - No amounts are seeded.
+  - The ledger and the comparison stay as they are: the ledger is empty, and the 5 comparison prices are the money-saved basis,
+    not costs.
+- **The month grid** (Costs → Platforms):
+  - Pick a month. One row per active client, one column per platform, plus a "Shared" row for a bill that isn't per client.
+  - Each cell is that client's amount on that platform for that month: type it, Tab to the next, saved as you go.
+  - An empty cell reads "not entered" (never $0: $0 must be typed).
+  - Row totals (per client), column totals (per platform) and the month's total.
+  - "N of 560 entered" so it's clear what's missing.
+  - A second view, "one platform", lists every client for one platform. It matches how a platform's billing report reads.
+  - A cell is stored as a ledger line: once, vendor = the platform, client, month, category publishing,
+    `dedupeKey: platform|<platform>|<client>|<month>`. Changing a cell corrects that line (the correction history stays), and
+    clearing it voids it with the reason "cleared in the grid".
+  - Nothing new in the report: these lines flow into by category, by vendor and per client like any other cost.
+- **MCP** (Claude fills the grid from the reports):
+  - `list_platforms`, `set_platforms`: add / rename / retire, with dryRun.
+  - `platform_costs` (read): the month's grid, the totals and what's missing.
+  - `set_platform_costs` (bulk, one month):
+    - takes `[{platform, client (name, domain or id), amount, currency?}]`, up to 1,000 rows;
+    - dryRun shows every cell before → after, and a client or platform it can't match is listed, never guessed;
+    - idempotent by the dedupeKey (sending the same report twice changes nothing);
+    - `evidence` names the report file.
+
 ---
 
 ## Build brief (for a laptop session)
 Paste this into a new Claude Code session opened in the RankLens folder:
 
-> You are the Costs builder. Build everything in `docs/COSTS-PLAN.md`.
+> You are the Costs builder. Build everything in `docs/COSTS-PLAN.md` (round 2: §9, the platform list and the month grid; §1–§8 are
+> live).
 > - Read first: `docs/PROMPT-NEW-LAPTOP-2026-10-06.md`, `docs/memory/*.md`, then the plan.
 > - Your files:
 >   - new `server/costStore.mjs` and `server/costApi.mjs`, with their wiring in `server/index.mjs`;
 >   - the daily spend log hook where the spend guard rolls its day (`createSpendGuard` in `server/companionMount.mjs`);
->   - `src/views/Costs.tsx` and `src/views/costs/*`;
+>   - `src/views/Costs.tsx` and `src/views/costs/*` (§9 adds `src/views/costs/Platforms.tsx`);
 >   - the sidebar entry ("All clients" group, `src/components/layout/Sidebar.tsx`);
 >   - the Costs section in `src/lib/report/portfolio.ts` and its screen;
 >   - the backup set line in `server/offsiteBackup.mjs`;
->   - new `mcp/tools/costs.mjs`.
+>   - `mcp/tools/costs.mjs`.
 >   - Keep shared-file changes small.
 > - **This laptop is overloaded:**
 >   - do NOT run the test suite, tsc, a dev server or a browser;
