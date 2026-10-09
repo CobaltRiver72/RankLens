@@ -744,3 +744,76 @@ RankLens's own "Verify redirects" check (§10.4): one source of truth.
 - **Done marks are written once.** A replay of a `live` post marks the item done only if the first write never landed; an owner who reopened the item is not overruled. An item done by a crawl carries `doneBy: "evidence"` and `proof: {source: "crawl", at, url, note}`.
 - **Chains across plans** (§10.5): a removed page that is the target of an approved 301, a target another plan removes, and a link re-pointed at a removed page each block approval, and such a card is left off the copy list and the verification. A live check counts only for the card's **current target** and only if made **after** the owner's answer.
 - `gsc/page` says `variantsMayBeIncomplete: true` when more addresses matched than the 5,000 rows read.
+
+## 12. Findings: LinkMap's crawl issues into RankLens Issues (v1.9, 2026-10-09; proposed by the RankLens PM, for the LinkMap PM to agree)
+
+**Purpose:**
+- LinkMap's issue engine (`compute_issues` in `app.py`: about 42 rules, the same list as LinkMap's Issues tab) already finds what is
+  wrong on a client's site at every crawl.
+- RankLens's Issues register is where the owner keeps problems for a year and more, puts them in the monthly report and checks
+  what Google did after a fix (`docs/ISSUES-HISTORY-PLAN.md`).
+- With this section, the findings flow over by themselves, and a finding that a later good crawl no longer sees is marked fixed
+  with the crawl's date.
+
+### 12.1 Post (LinkMap → RankLens), one batch per usable crawl
+
+`POST /api/v1/clients/:id/findings` (scope `results`)
+```json
+{
+  "crawl": {"snapshotId": "…", "crawledAt": "2026-10-09T14:02:00Z", "engine": "quick | full", "pages": 412, "complete": true},
+  "groups": [
+    {"rule": "missing-meta", "category": "on-page", "severity": "medium", "label": "Missing meta description",
+     "fix": "Write a meta description of 70–160 characters.", "count": 27,
+     "items": [{"url": "https://client.com/services/", "detail": "missing", "target": null}]}
+  ]
+}
+```
+- **One group per rule**, exactly as `compute_issues` returns it:
+  - `rule` = its `id`;
+  - `category` = `technical` | `indexability` | `links` | `on-page`;
+  - `severity` = `critical` | `high` | `medium` | `low` | `notice`;
+  - `items` = at most 200 per group, with `count` = all of them.
+- **Every rule is sent, including the ones with no findings** (`count: 0`, `items: []`). That is how RankLens tells "fixed" from
+  "not checked".
+- `detail` and `label` are capped at 300 characters. **Never page text.** A finding's `text` (anchor or snippet) is left out.
+- **Items the owner dismissed in LinkMap** (`ack` dismissed) are left out of `items` and counted in `dismissed`. Items marked filed
+  are sent.
+- **Idempotent per `crawl.snapshotId`:** a re-post replays and never duplicates.
+- **Only a usable crawl** posts (the §11.3 rules):
+  - never a held or blocked scan, and never a 1-page crawl;
+  - `complete: false` (a crawl capped or cut short) may post, but then RankLens adds and updates only, and never marks anything
+    fixed.
+- **Only while the client's "Send to LinkMap" is on:** RankLens answers 409 for a client that is off. Posted by the worker after
+  the crawl, never during it; a failed post is retried.
+
+### 12.2 What RankLens does with it
+- **One RankLens issue per rule per client:**
+  - id `lm|<client>|<rule>`;
+  - source LinkMap;
+  - recorded by "linkmap";
+  - title = the label with the count ("Missing meta description: 27 pages");
+  - the affected pages, the fix and the crawl as evidence.
+
+  One issue per rule, not per page, so a site with 300 short titles is one issue that shrinks as pages are fixed. Every change of
+  count is a dated event in the issue's history.
+- **Severity:** `notice` → low. **Category:** `on-page` → on-page, `links` → links, `technical` and `indexability` → technical.
+  An existing issue's severity the owner changed in RankLens is kept.
+- **A rule with findings:**
+  - creates the issue, or updates its count, pages and "last seen";
+  - an issue that was fixed and is found again is **reopened**, with a "found again" event, never silently;
+  - an issue the owner set to "won't fix" stays won't fix, and only its count and "last seen" update.
+- **A rule with `count: 0` on a complete crawl, for an open issue:** marked **fixed by evidence**:
+  - `fixedOn` = the crawl day;
+  - proof = the crawl's `snapshotId`.
+
+  RankLens never marks fixed from an incomplete crawl, or from a crawl with under half the pages of the previous complete one
+  (the same "a bad scan never undoes work" rule as §11.3).
+- **Notices:** they are low and come in folded: the Issues list shows them under "Low" and they are left out of the client
+  report.
+- **Reply:** `{ok, created, updated, fixed, reopened, ignored: [{rule, reason}]}`.
+
+### 12.3 Read back (RankLens → LinkMap)
+`GET /api/v1/clients/:id/findings` (scope `read`): each LinkMap-sourced issue's `rule`, RankLens status, `fixedOn`, and whether the
+owner set it to won't fix.
+- LinkMap may show "set aside in RankLens" beside a finding.
+- It never changes LinkMap's own acks.
