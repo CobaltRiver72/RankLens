@@ -120,6 +120,8 @@ fits in the free part. Decision 1 in §8 is whether RankLens may grow past it la
 
 ## 4. Record: one timeline of everything done
 
+**BUILT 2026-10-09 (Phase 3, data session 1).** *Page watch:* `server/pageWatch.mjs`, `pageFacts.mjs`, `pageWatchStore.mjs` (`STATE_DIR/watch/watch.sqlite`, in the nightly set, the restore test, the size check and the client archive). A free weekly read of each client's target pages (the page a tracked keyword is meant to win) and top pages (Search Console clicks, last settled 4 weeks), at most 40 a client, 30 a tick; robots.txt obeyed, a browser User-Agent ending in `RankLens-PageWatch/1.0`, a gap between requests to one site, a failed read retried after a day (twice), every read kept. A change (title, meta description, H1, canonical, noindex, schema types, +20%/50 words of content, +10%/3 internal links, a page gone, a new redirect) is a row with before → after. A change is seen within a week of being made, not on the day. `RANKLENS_PAGE_WATCH=0` turns the timer off. API `/api/watch/*`; MCP `page_changes`. *Log a change:* `src/components/LogChange.tsx` (top bar and the keyword/page drawer; the kind remembered, today's date, only the kind needed) writes the existing `annotation` table, with the new optional fields `keywords`, `note`, `source` and the kinds `meta`, `internal-links`, `technical`, `other`; the MCP `add_annotation` takes them too. *Timeline:* §5.6.
+
 Every change becomes a dated event on the client's timeline, tied to a page and/or keywords where it has one. Most of it is
 recorded already; this phase fills the gaps and puts it all in one place.
 
@@ -203,6 +205,8 @@ This is the "what changes rankings and what doesn't" answer, and it grows with e
 proof.
 
 ### 5.6 The timeline chart (the screen to show people)
+
+**BUILT 2026-10-09 (Phase 3).** Timeline, under Plan & deliver (`src/views/timeline/Timeline.tsx`): Position (the daily rank checks, or Search Console's average position where a scope has none), Clicks, Map coverage (share of grid points in the top 3 per scan) or AI named-in, for the whole client, one page or one keyword, over 6/12/24 months, with a dot per day that has events (colour by source) and a dashed line at `project.startedOn`. Click a dot for the day's events with before → after, and "Did it work?". Events and series come from `server/learnData.mjs` (`GET /api/learn/events`, `/series`), events built by `src/lib/timeline/events.ts`; MCP `client_timeline`. A dot on the line is never claimed as the cause.
 
 Per client, page or keyword:
 - one chart: position (or clicks, or map coverage, or AI named-in);

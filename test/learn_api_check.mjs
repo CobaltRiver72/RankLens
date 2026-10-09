@@ -1,0 +1,62 @@
+// /api/learn (events, series) and the MCP client_timeline through a real server on throwaway state. Run: node test/learn_api_check.mjs
+import assert from "node:assert/strict";
+import { startThrowawayServer } from "./lib/throwawayServer.mjs";
+
+const PASSWORD = "throwaway check";
+const srv = await startThrowawayServer({ password: PASSWORD, env: { RANKLENS_PAGE_WATCH: "0" } });
+try {
+  const P = { id: "p-learn", name: "Learn Test Detailing", client: "learn-test.invalid", startedOn: "2026-09-01", createdAt: 1, updatedAt: 1 };
+  const ann = { id: "a1", projectId: P.id, date: "2026-09-10", kind: "title", label: "Title changed on /x/: new", url: "https://learn-test.invalid/x/", keywords: ["x keyword"], note: "n", source: "log-a-change", createdAt: 1, updatedAt: 1 };
+  assert.equal((await srv.putVault({ project: [P], trackedKeyword: [], linkPlanItem: [], placementKit: [], placementVersion: [], authorProfile: [], workItem: [], annotation: [ann], issue: [], googleUpdate: [], "~tombstones": [] })).status, 200);
+  assert.equal((await fetch(`${srv.base}/api/learn/events?client=p-learn`)).status, 401, "signed out: 401");
+  assert.equal((await srv.app("GET", "/api/learn/events")).status, 400);
+  assert.equal((await srv.app("GET", "/api/learn/events?client=nope")).status, 404);
+  const ev = await srv.app("GET", "/api/learn/events?client=p-learn");
+  assert.equal(ev.status, 200);
+  assert.equal(ev.body.startedOn, "2026-09-01");
+  const mine = ev.body.events.find((e) => e.id === "an|a1");
+  assert.equal(mine.source, "logged");
+  assert.deepEqual(mine.keywords, ["x keyword"]);
+  assert.ok(ev.body.events.every((e) => e.day >= "0000"), "the built-in Google updates ride along");
+  const win = await srv.app("GET", "/api/learn/events?client=p-learn&from=2026-09-05&to=2026-09-15");
+  assert.deepEqual(win.body.events.map((e) => e.id), ["an|a1"], "a window");
+  assert.equal((await srv.app("GET", "/api/learn/series?client=p-learn&metric=bogus")).status, 400);
+  assert.equal((await srv.app("GET", "/api/learn/series?client=p-learn&metric=rank&kind=page")).status, 400, "a page needs its address");
+  const s = await srv.app("GET", "/api/learn/series?client=p-learn&metric=rank&kind=site&from=2026-09-01&to=2026-09-30");
+  assert.equal(s.status, 200);
+  assert.deepEqual(s.body.points, []);
+  assert.equal(s.body.better, "lower");
+  const c = await srv.app("GET", "/api/learn/series?client=p-learn&metric=clicks");
+  assert.match(c.body.note, /not connected/, "without Search Console it says so");
+  console.log("  ✓ /api/learn/events and /series: signed in only, validated, a window, the client's start day, and honest when nothing is stored");
+
+  process.env.RANKLENS_URL = srv.base;
+  process.env.RANKLENS_PASSWORD = PASSWORD;
+  const { server } = await import("../mcp/server.mjs");
+  const { Client } = await import("../mcp/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js");
+  const { InMemoryTransport } = await import("../mcp/node_modules/@modelcontextprotocol/sdk/dist/esm/inMemory.js");
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await server.connect(a);
+  const client = new Client({ name: "learn-check", version: "1" });
+  await client.connect(b);
+  const call = async (args) => {
+    const r = await client.callTool({ name: "client_timeline", arguments: args });
+    assert.ok(!r.isError, r.content?.[0]?.text);
+    return JSON.parse(r.content[0].text);
+  };
+  const t = await call({ project: "p-learn", since: "2026-09-05", until: "2026-09-15", metric: "rank" });
+  assert.equal(t.startedOn, "2026-09-01");
+  assert.equal(t.total, 1);
+  assert.equal(t.events[0].title, "Title changed on /x/: new");
+  assert.equal(t.series.betterIs, "lower");
+  assert.equal((await call({ project: "p-learn", source: "page-watch" })).total, 0);
+  const add = await client.callTool({ name: "add_annotation", arguments: { project: "p-learn", date: "2026-09-12", kind: "meta", label: "Meta rewritten", url: "https://learn-test.invalid/x/", keywords: ["x keyword", "y keyword"], note: "shorter", dryRun: true } });
+  assert.ok(!add.isError, add.content?.[0]?.text);
+  const bad = await client.callTool({ name: "add_annotation", arguments: { project: "p-learn", date: "2026-09-12", kind: "other", label: "Submitted a disavow file" } });
+  assert.ok(bad.isError, "no disavow, anywhere");
+  console.log("  ✓ MCP client_timeline reads events and the series; add_annotation takes the new kinds, keywords and note, and refuses disavow");
+} finally {
+  await srv.stop();
+}
+console.log("learn_api_check: passed");
+process.exit(0);

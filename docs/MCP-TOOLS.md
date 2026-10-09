@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 187 tools: 168 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 188 tools: 169 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -1255,6 +1255,20 @@ Read-only. Changes the page watch found on a client's tracked pages (its target 
 | `until` | string |  | yyyy-mm-dd |
 | `url` | string |  | Only this page. |
 | `pages` | boolean |  | Also list the watched pages with their last good read (default false). |
+
+### `client_timeline`
+
+Read-only. Everything dated on a client, oldest first: links that went live or were lost, changes the page watch saw on its pages (before → after; seen within a week of being made), work marked done, the client's own Google Business Profile changes, Google updates, and changes logged by hand (with the page and keywords). Also the day the work started. With `metric` (rank = daily Google rank checks, gsc-position, clicks, coverage = map grid share in the top 3, ai = share of AI answers naming the client) and a scope it also returns the daily points the timeline chart draws. Correlation, not proof: an event beside a move is what to look at, not what caused it.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `since` | string |  | yyyy-mm-dd |
+| `until` | string |  | yyyy-mm-dd |
+| `source` | `logged` \| `page-watch` \| `work` \| `link` \| `gbp` \| `google-update` |  |  |
+| `metric` | `rank` \| `gsc-position` \| `clicks` \| `coverage` \| `ai` |  |  |
+| `scope` | `site` \| `page` \| `keyword` |  | What the series is for (default the whole client). |
+| `value` | string |  | The page address or the keyword, for scope page or keyword. |
 
 ### `placement_report`
 

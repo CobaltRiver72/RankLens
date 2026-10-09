@@ -193,6 +193,8 @@ let reportStore = null;
 let reportsApi = null;
 // The page watch's routes (pageWatch.mjs), set up after listen().
 let watchApi = null;
+let watchStoreRef = null;
+let learnApiHandle = null;
 // The cost ledger and the daily spend log (costStore.mjs, costApi.mjs), and the stores its measured costs are read from.
 let costStore = null;
 let costApi = null;
@@ -833,6 +835,14 @@ async function handleRequest(req, res) {
       if (await watchApi(req, res, url)) return;
     }
 
+    // What a client's timeline and its outcomes read: events, daily series, what worked (learnApi.mjs, learnData.mjs).
+    if (pathname.startsWith("/api/learn/")) {
+      const retryS = overLimit(`${ip}:learn`, 240, 60 * 1000);
+      if (retryS) return rateLimited(res, retryS);
+      learnApiHandle ??= await buildLearnApi();
+      if (await learnApiHandle(req, res, url)) return;
+    }
+
     // What today's provider spend looks like against the ceilings.
     if (pathname === "/api/spend") return json(res, 200, await companion.spend.status());
 
@@ -1028,6 +1038,7 @@ async function startPageWatch() {
           .filter((p) => p.host);
       },
     });
+    watchStoreRef = opened.store;
     watchApi = createPageWatchApi({ watch, store: opened.store, sendJson: json });
     if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_PAGE_WATCH ?? "").trim())) console.log("[ranklens] page watch store on; weekly reads off (RANKLENS_PAGE_WATCH=0)");
     else {
@@ -1057,6 +1068,29 @@ async function startCosts() {
     await companion.spend.attachLog((day, rec) => costStore.recordDay(day, rec));
     console.log(`[ranklens] costs      ledger on; daily spend log on (${earlier} earlier days brought in)`);
   });
+}
+
+/** The learn routes, built on first use from whatever is up (a store that is not up is simply not read). */
+async function buildLearnApi() {
+  const { createLearnData } = await import("./learnData.mjs");
+  const { createLearnApi } = await import("./learnApi.mjs");
+  const M = await import("./placementMonitor.mjs");
+  const reader = M.createInProcessVault(vault.handle, "learn");
+  const learn = createLearnData({
+    vault: reader,
+    // The stores may still be starting: read through getters, and look again next time rather than caching an absence.
+    get market() {
+      return marketStoreRef;
+    },
+    get ai() {
+      return aiStoreRef;
+    },
+    get watch() {
+      return watchStoreRef;
+    },
+    gsc: { read: async (fn, ...args) => (gscAccess ? gscAccess.read(fn, ...args) : []), tracked: (site) => !!gscAccess && !!gscAccess.info(site).tracked },
+  });
+  return createLearnApi({ learn, sendJson: json });
 }
 
 async function startMarket() {

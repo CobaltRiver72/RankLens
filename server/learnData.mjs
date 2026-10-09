@@ -40,7 +40,13 @@ export const METRICS = {
  *   now?: () => number,
  * }} o
  */
-export function createLearnData({ vault, market, ai = null, watch = null, gsc = null, now = Date.now }) {
+export function createLearnData(deps) {
+  const { vault, now = Date.now } = deps;
+  // The stores are read through `deps` each time: one that was still starting when this was made is there on the next read.
+  const m = () => deps.market ?? null;
+  const aiS = () => deps.ai ?? null;
+  const w = () => deps.watch ?? null;
+  const g = () => deps.gsc ?? null;
   const cache = new Map();
   /** Vault tables, kept 15 seconds (one screen asks for several things at once). */
   async function tables(names) {
@@ -75,8 +81,8 @@ export function createLearnData({ vault, market, ai = null, watch = null, gsc = 
     const t = await tables(["trackedKeyword", "annotation", "workItem", "linkPlanItem", "googleUpdate"]);
     const fromMs = from === "0000-01-01" ? 0 : startOfDay(from);
     const toMs = to === "9999-12-31" ? now() + DAY : endOfDay(to);
-    const pageChanges = watch ? watch.changes(clientId, { from: fromMs, to: toMs, limit: 2000 }) : [];
-    const gbpEvents = market ? market.events(clientId, { from: fromMs, to: toMs, limit: 5000 }).filter((e) => String(e.kind).startsWith("gbp_")) : [];
+    const pageChanges = w() ? w().changes(clientId, { from: fromMs, to: toMs, limit: 2000 }) : [];
+    const gbpEvents = m() ? m().events(clientId, { from: fromMs, to: toMs, limit: 5000 }).filter((e) => String(e.kind).startsWith("gbp_")) : [];
     const all = buildEvents({
       projectId: clientId,
       annotations: t.annotation ?? [],
@@ -117,13 +123,13 @@ export function createLearnData({ vault, market, ai = null, watch = null, gsc = 
     const map = new Map();
 
     if (metric === "clicks" || metric === "gsc-position") {
-      if (!gsc || !p.gscProperty || !gsc.tracked(p.gscProperty)) return { ...head, points: [], note: "Search Console is not connected and synced for this client." };
+      if (!g() || !p.gscProperty || !g().tracked(p.gscProperty)) return { ...head, points: [], note: "Search Console is not connected and synced for this client." };
       const filter = scope.kind === "page" ? { page: scope.value } : scope.kind === "keyword" ? { query: scope.value } : {};
-      let rows = (await gsc.read("series", p.gscProperty, from, to, filter)) ?? [];
+      let rows = (await g().read("series", p.gscProperty, from, to, filter)) ?? [];
       // A page is stored under one spelling of its address: try the common ones until one has rows.
       if (scope.kind === "page" && !rows.length) {
         for (const alt of pageSpellings(scope.value)) {
-          rows = (await gsc.read("series", p.gscProperty, from, to, { page: alt })) ?? [];
+          rows = (await g().read("series", p.gscProperty, from, to, { page: alt })) ?? [];
           if (rows.length) break;
         }
       }
@@ -136,10 +142,10 @@ export function createLearnData({ vault, market, ai = null, watch = null, gsc = 
 
     if (metric === "rank") {
       const domain = projectDomain(p);
-      if (!market || !domain) return { ...head, points: [], note: "No rank checks stored for this client." };
+      if (!m() || !domain) return { ...head, points: [], note: "No rank checks stored for this client." };
       const kws = keywordsOf(scope, await trackedOf(clientId));
       for (const k of kws) {
-        const checks = market.positions(clientId, k.query, [domain], { from: startOfDay(from), to: endOfDay(to), ...(k.location ? { location: k.location } : {}), ...(k.device ? { device: k.device } : {}) });
+        const checks = m().positions(clientId, k.query, [domain], { from: startOfDay(from), to: endOfDay(to), ...(k.location ? { location: k.location } : {}), ...(k.device ? { device: k.device } : {}) });
         // The day's last check; not in the results read = just past the depth, so a fall out of the top 20 still counts as a fall.
         const byDay = new Map();
         for (const c of checks) byDay.set(dayOf(c.checkedAt), (c.positions[domain] ?? (c.depth || 20) + 1));
@@ -149,25 +155,25 @@ export function createLearnData({ vault, market, ai = null, watch = null, gsc = 
     }
 
     if (metric === "coverage") {
-      if (!market) return { ...head, points: [], note: "No map scans stored for this client." };
+      if (!m()) return { ...head, points: [], note: "No map scans stored for this client." };
       const kws = keywordsOf(scope, await trackedOf(clientId));
       for (const k of kws) {
-        for (const sc of market.scansOf(clientId, { keyword: k.query, limit: 400 })) {
+        for (const sc of m().scansOf(clientId, { keyword: k.query, limit: 400 })) {
           if (sc.status !== "done" && sc.status !== "partial") continue;
           const day = dayOf(sc.startedAt);
           if (day < from || day > to) continue;
-          const m = clientMetrics(market.scanPoints(sc.id).points);
-          if (m.shareTop3 != null) add(map, day, m.shareTop3);
+          const cm = clientMetrics(m().scanPoints(sc.id).points);
+          if (cm.shareTop3 != null) add(map, day, cm.shareTop3);
         }
       }
       return { ...head, points: points(map), keywords: kws.length };
     }
 
     // ai: the client's, not a page's or a keyword's: AI answers are asked about the business and its services.
-    if (!ai) return { ...head, points: [], note: "AI Visibility is not on for this client." };
+    if (!aiS()) return { ...head, points: [], note: "AI Visibility is not on for this client." };
     const c = clientIdentity({ name: p.name, domain: projectDomain(p), aliases: p.aiAliases?.client });
     const brand = new Set((p.aiPrompts ?? []).filter((x) => isBrandPrompt(x, c)).map((x) => x.id));
-    const rows = ai.rows(clientId, { from: startOfDay(from), to: endOfDay(to) }).filter((r) => r.kind === "cycle" && !brand.has(r.promptId) && !r.cyclePending);
+    const rows = aiS().rows(clientId, { from: startOfDay(from), to: endOfDay(to) }).filter((r) => r.kind === "cycle" && !brand.has(r.promptId) && !r.cyclePending);
     const cycles = new Map();
     for (const r of rows) {
       const v = cycles.get(r.cycleAt) ?? { hits: 0, of: 0 };
