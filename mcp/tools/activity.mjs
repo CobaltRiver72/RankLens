@@ -19,6 +19,8 @@ const SCREEN = {
   annotation: "Today's Focus (chart annotations)",
   linkVendor: "Link Marketplace",
   project: "Client",
+  domainFlag: "Backlinks → Domains / Spam (a mark that applies to every client)",
+  linkVerdict: "Backlinks (your verdict on a link or site)",
 };
 const TYPE = {
   workItem: "work item",
@@ -32,6 +34,8 @@ const TYPE = {
   annotation: "annotation",
   linkVendor: "vendor",
   project: "client",
+  domainFlag: "spam mark",
+  linkVerdict: "link verdict",
 };
 
 export function registerActivityTools(server) {

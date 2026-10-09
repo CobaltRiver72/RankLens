@@ -472,9 +472,12 @@ export function reconcileBacklinks(data) {
     if (acc.inMangools) lostFlags.push(acc.mangoolsLost === true);
     if (acc.inDataforseo) lostFlags.push(acc.dataforseoLost === true);
     if (lostFlags.length) linkLive = lostFlags.every(Boolean) ? "lost" : "live";
+    // Which tools say the link is gone (the app's "Reported lost by": wider than linkLive, which needs every covering tool to agree).
+    const lostBy = [acc.ahrefsLost && "ahrefs", acc.semrushLost && "semrush", acc.mangoolsLost && "mangools", acc.dataforseoLost && "dataforseo"].filter(Boolean);
     const entity = {
       linkIdentity: acc.linkIdentity,
       sourceUrlKey: acc.sourceUrlKey,
+      sourceUrlLenient: acc.sourceUrlLenient,
       targetUrlKey: acc.targetUrlKey,
       sourceDomainKey: acc.sourceDomainKey,
       displayUrl: acc.displayUrl,
@@ -498,6 +501,7 @@ export function reconcileBacklinks(data) {
       pageIndexed,
       pageNoindex,
       linkLive,
+      lostBy,
       bucket,
       confidence,
       reasons,
@@ -524,6 +528,7 @@ export function reconcileBacklinks(data) {
     const inAhrefs = (m?.inAhrefsRef ?? false) || ents.some((e) => e.inAhrefs);
     const inSemrush = (m?.inSemrushRef ?? false) || ents.some((e) => e.inSemrush);
     const inDataforseo = (m?.inDataforseoRef ?? false) || ents.some((e) => e.inDataforseo);
+    const inMangools = ents.some((e) => e.inMangools);
     let followedLinkCount = 0;
     let nofollowLinkCount = 0;
     let bestDomainRating = m?.refDomainRating;
@@ -572,6 +577,7 @@ export function reconcileBacklinks(data) {
       inAhrefs,
       inSemrush,
       inDataforseo,
+      inMangools,
       gscLinkCount: m?.gscLinkCount,
       ahrefsLinkCount,
       semrushLinkCount,

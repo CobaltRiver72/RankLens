@@ -33,7 +33,7 @@ export function quarantineReason({ flag, verdict, spamLinks }) {
 export async function linksWithQuarantine(exp) {
   const reconciled = reconcileBacklinks(exp);
   const { hasData, gscTruncated } = reconciled;
-  const { tables } = await readTables(["domainFlag", "domainMetricsResult"]);
+  const { tables } = await readTables(["domainFlag", "domainMetricsResult", "linkVerdict"]);
   // DR and traffic the app has on file for a domain (a paid Ahrefs check, or a
   // Marketplace import) fill the fields the exports left empty, by the app's
   // own rules (metricsCore.ts: exact host, newest answer, import values never
@@ -62,18 +62,23 @@ export async function linksWithQuarantine(exp) {
       ...(fill.traffic ? { domainTraffic: fill.traffic.value, domainTrafficFrom: fill.traffic.liveAt ? "ahrefs check" : "metrics import" } : {}),
     }),
   );
-  const flags = new Map((tables.domainFlag || []).map((f) => [String(f.id).toLowerCase(), f.flag]));
-  const verdicts = new Map((exp.linkVerdicts || []).map((v) => [`${v.subjectKind}|${v.subjectKey}`, v.verdict]));
+  // A row the MCP's undo wrote ("none") is no mark at all.
+  const flags = new Map((tables.domainFlag || []).filter((f) => f.flag === "spam" || f.flag === "clean").map((f) => [String(f.id).toLowerCase(), f.flag]));
+  // Read fresh with the flags, not from the cached snapshot: a verdict set a moment ago must show in the next read.
+  const verdicts = new Map((tables.linkVerdict || []).filter((v) => v.projectId === exp.project.id).map((v) => [`${v.subjectKind}|${v.subjectKey}`, v.verdict]));
   const spamByDomain = new Map();
   for (const l of links) if (l.isSpam) spamByDomain.set(l.sourceDomainKey, (spamByDomain.get(l.sourceDomainKey) ?? 0) + 1);
   const reasonByDomain = new Map();
   const marked = links.map((l) => {
-    const verdict = verdicts.get(`link|${l.sourceUrlKey}`) ?? verdicts.get(`domain|${l.sourceDomainKey}`);
+    const own = verdicts.get(`link|${l.sourceUrlKey}`);
+    const verdict = own ?? verdicts.get(`domain|${l.sourceDomainKey}`);
     const reason = quarantineReason({ flag: flags.get(l.sourceDomainKey), verdict, spamLinks: spamByDomain.get(l.sourceDomainKey) });
     if (reason) reasonByDomain.set(l.sourceDomainKey, reason);
-    return { ...l, quarantined: !!reason, quarantineReason: reason };
+    // The operator's own verdict on the link, else the one on its site (inherited), as the app's All links shows them.
+    return { ...l, verdict: verdict ?? null, verdictFrom: verdict ? (own ? "link" : "domain") : null, quarantined: !!reason, quarantineReason: reason };
   });
-  return { links: marked, domains, hasData, gscTruncated, reasonByDomain, flags };
+  const domainsMarked = domains.map((d) => ({ ...d, verdict: verdicts.get(`domain|${d.domainKey}`) ?? null }));
+  return { links: marked, domains: domainsMarked, hasData, gscTruncated, reasonByDomain, flags };
 }
 
 /**

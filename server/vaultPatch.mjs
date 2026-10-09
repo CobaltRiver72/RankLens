@@ -60,11 +60,18 @@ export const PRIMARY_KEY = new Map([
   ["googleUpdate", "id"],
   // LinkMap decisions: what the operator did with a suggestion (src/lib/linkmap/decisions.ts)
   ["lmDecision", "id"],
+  // MCP session B (backlink triage): the operator's global spam/clean marks on a domain (id = the domain key) and a client's own
+  // link/domain verdicts (id = projectId|kind|key). The MCP never deletes either: its undo writes the previous mark back.
+  ["domainFlag", "id"],
+  ["linkVerdict", "id"],
+  // MCP session B (citations and the Action Queue): follow-up work on a link or site (src/lib/backlinks/actions.ts). Never deleted
+  // here: a citation taken off the plan is status "dismissed", which the app's lists leave out.
+  ["linkAction", "id"],
 ]);
 export const PATCHABLE_TABLES = new Set(PRIMARY_KEY.keys());
 
 /** Tables whose rows belong to a client through `projectId`, so a deleted client's tombstone covers them. */
-const PROJECT_SCOPED = new Set(["workItem", "gamePlanItem", "annotation", "trackedKeyword", "issue", "linkPlanItem", "linkBudget", "serpCheck", "placementKit", "placementVersion", "authorProfile", "prRelease", "syndication", "lmDecision"]);
+const PROJECT_SCOPED = new Set(["workItem", "gamePlanItem", "annotation", "trackedKeyword", "issue", "linkPlanItem", "linkBudget", "serpCheck", "placementKit", "placementVersion", "authorProfile", "prRelease", "syndication", "lmDecision", "linkVerdict", "linkAction"]);
 
 const NAME_RE = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 export const isTableName = (s) => typeof s === "string" && NAME_RE.test(s);

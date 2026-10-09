@@ -4,6 +4,7 @@ import { z } from "zod";
 import { liveAtPatch, linkLiveAnnotation, isoDay } from "../../src/lib/placement/results.ts";
 import { LINK_PLAN_STATUSES, PLAN_ANCHOR_TYPES, linkBudgetId, linkPlanItemId, linkPlanTotals } from "../../src/lib/linkplan/model.ts";
 import { normalizeDomain, projectDomain } from "../../src/lib/projectDomain.ts";
+import { vendorIsUntagged, vendorNeedsData } from "../../src/lib/marketplace/types.ts";
 import { loadFromVault } from "../vaultSource.mjs";
 import { anchorClassifier, linksWithQuarantine } from "../anchors.mjs";
 import { CLAUDE, clock, randomId, readTables, writeTables } from "../vaultWrite.mjs";
@@ -21,7 +22,7 @@ const COUNTING = ["planned", "ordered", "live", "verified"];
 // --- vendors -------------------------------------------------------------------
 
 /** A vendor's numbers, preferring a live Ahrefs check over an import, with how old each is. */
-function vendorView(v, flags, now = Date.now()) {
+export function vendorView(v, flags, now = Date.now()) {
   const dr = v.liveDomainRating ?? v.importDomainRating ?? null;
   const drAt = v.liveDomainRating != null ? v.liveDrCheckedAt : v.importMetricsAt;
   const traffic = v.liveTraffic ?? v.importTraffic ?? null;
@@ -46,6 +47,8 @@ function vendorView(v, flags, now = Date.now()) {
     topCountry: v.topTrafficCountry ?? null,
     googleNews: !!v.googleNews,
     tags: v.tags ?? [],
+    needsData: vendorNeedsData(v),
+    untagged: vendorIsUntagged(v),
     metricsAgeDays: newest ? Math.floor((now - newest) / DAY_MS) : null,
     metricsCheckedAt: { dr: drAt ? new Date(drAt).toISOString() : null, traffic: trafficAt ? new Date(trafficAt).toISOString() : null, price: priceAt ? new Date(priceAt).toISOString() : null },
     warnings,
@@ -53,13 +56,13 @@ function vendorView(v, flags, now = Date.now()) {
   };
 }
 
-async function vendorTables() {
+export async function vendorTables() {
   const { tables } = await readTables(["linkVendor", "domainFlag"]);
   const flags = new Map((tables.domainFlag || []).map((f) => [String(f.id).toLowerCase(), f.flag]));
   return { vendors: tables.linkVendor || [], flags };
 }
 
-function findVendor(vendors, q) {
+export function findVendor(vendors, q) {
   const dom = normalizeDomain(q);
   const v = vendors.find((x) => x.id === q) ?? (dom ? vendors.find((x) => normalizeDomain(x.domain) === dom) : null);
   if (!v) throw new Error(`No vendor "${q}" in the Link Marketplace.`);
@@ -93,7 +96,11 @@ export const showPlanItem = (i) => ({
   vendor: i.vendorDomain ?? null,
   vendorId: i.vendorId ?? null,
   price: i.price ?? null,
+  fees: i.fees ?? null,
   currency: i.currency ?? null,
+  paidAt: i.paidAt ?? null,
+  invoiceRef: i.invoiceRef ?? null,
+  hasInvoiceFile: !!i.invoice,
   liveUrl: i.liveUrl ?? null,
   verifiedAt: i.verifiedAt ? new Date(i.verifiedAt).toISOString() : null,
   lastCheck: i.lastCheck ?? null,
@@ -117,7 +124,7 @@ export function registerMarketplaceTools(server) {
     {
       title: "List link vendors",
       description:
-        "Search the Link Marketplace directory. Filters: tag (topical category), DR / traffic / price ranges, status, metrics freshness, country, domain contains. Rejected vendors are hidden unless status asks for them. Each vendor carries price, DR, traffic, tags, how old its metrics are, and warnings (DNS error, domain marked spam). Paged.",
+        "Search the Link Marketplace directory. Filters: tag (topical category), untagged, needsData (no price on file), DR / traffic / price ranges, status, metrics freshness, country, domain contains. Rejected vendors are hidden unless status asks for them. Each vendor carries price, DR, traffic, tags, how old its metrics are, and warnings (DNS error, domain marked spam). Paged.",
       inputSchema: {
         tag: z.union([z.string(), z.array(z.string())]).optional().describe("Matches ANY of the tags (case-insensitive)."),
         status: z.union([VENDOR_STATUS, z.array(VENDOR_STATUS)]).optional(),
@@ -128,6 +135,8 @@ export function registerMarketplaceTools(server) {
         minPrice: z.number().optional(),
         maxPrice: z.number().optional(),
         pricedOnly: z.boolean().optional().describe("Only vendors with a price on file."),
+        needsData: z.boolean().optional().describe("true: no price on file (min or avg), as the Marketplace's Needs data badge; false: has a price."),
+        untagged: z.boolean().optional().describe("true: no tags; false: has at least one."),
         maxMetricsAgeDays: z.number().int().optional().describe("Only vendors whose newest metric is at most this old."),
         country: z.string().optional().describe("Top traffic country, e.g. US."),
         domainContains: z.string().optional(),
@@ -151,6 +160,8 @@ export function registerMarketplaceTools(server) {
         .filter((v) => a.minPrice === undefined || (v.price ?? -1) >= a.minPrice)
         .filter((v) => a.maxPrice === undefined || (v.price != null && v.price <= a.maxPrice))
         .filter((v) => !a.pricedOnly || v.price != null)
+        .filter((v) => a.needsData === undefined || v.needsData === a.needsData)
+        .filter((v) => a.untagged === undefined || v.untagged === a.untagged)
         .filter((v) => a.maxMetricsAgeDays === undefined || (v.metricsAgeDays != null && v.metricsAgeDays <= a.maxMetricsAgeDays))
         .filter((v) => !a.country || (v.topCountry || "").toLowerCase() === a.country.toLowerCase())
         .filter((v) => !a.domainContains || v.domain.includes(a.domainContains.toLowerCase()));
@@ -344,12 +355,13 @@ export function registerMarketplaceTools(server) {
     "link_plan",
     {
       title: "Link plan",
-      description: "A client's planned and bought links for a month (or every month), with the month's budget, what is committed (ordered or later) and what is left.",
+      description: "A client's planned and bought links for a month (or every month), with the month's budget, what is committed (ordered or later) and what is left. Each link carries its price, fees, paid date, invoice reference and its placement kit's status (get_placement_kit reads the kit).",
       inputSchema: { project: PROJECT, month: MONTH.optional(), includeCancelled: z.boolean().optional() },
     },
     guarded(async ({ project, month, includeCancelled }) => {
       const p = await resolveProject(project);
-      const { tables } = await readTables(["linkPlanItem", "linkBudget"]);
+      const { tables } = await readTables(["linkPlanItem", "linkBudget", "placementKit"]);
+      const kits = new Map((tables.placementKit || []).filter((k) => k.projectId === p.id).map((k) => [k.linkPlanItemId, k]));
       const items = (tables.linkPlanItem || []).filter((i) => i.projectId === p.id && (!month || i.month === month));
       const months = month ? [month] : [...new Set(items.map((i) => i.month))].sort();
       const perMonth = months.map((m) => {
@@ -364,7 +376,7 @@ export function registerMarketplaceTools(server) {
           remaining: budget ? +(budget.amount - totals.committed).toFixed(2) : null,
           overBudget: budget ? totals.planned > budget.amount : false,
           byStatus: totals.byStatus,
-          items: mi.filter((i) => includeCancelled || i.status !== "cancelled").map(showPlanItem),
+          items: mi.filter((i) => includeCancelled || i.status !== "cancelled").map((i) => ({ ...showPlanItem(i), kit: kits.has(i.id) ? { id: kits.get(i.id).id, status: kits.get(i.id).status, checkedAt: kits.get(i.id).checkedAt ? new Date(kits.get(i.id).checkedAt).toISOString() : null } : null })),
         };
       });
       return json({ project: projectRef(p), months: perMonth });

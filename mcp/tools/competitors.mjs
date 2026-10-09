@@ -20,6 +20,7 @@ import { authedFetch } from "../vaultSource.mjs";
 import { DRY_RUN, EVIDENCE, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 
 const CADENCE = z.enum(["off", "daily", "weekly", "monthly", "custom"]);
+const CADENCE_OR_SAME = z.enum(["off", "daily", "weekly", "monthly", "custom", "inherit"]);
 
 export async function market(pathAndQuery, init) {
   const res = await authedFetch(`/api/market/${pathAndQuery}`, init);
@@ -204,10 +205,10 @@ export function registerCompetitorTools(server) {
     {
       title: "Set a client's rank-check schedule",
       description:
-        'Switch a client\'s scheduled Google checks on or off and set the cadence (daily / weekly / monthly / custom every N days) and depth (results read, 10–100; default 20). Or, with `keyword`, set one keyword\'s own cadence over the client\'s. The server then checks due keywords on its own, inside the daily DataForSEO spend ceiling. Switching on or checking more often SPENDS money: without confirm: true it returns only the plan and the cost over 30 days. Switching off needs no confirm. Keywords without a location are listed and not checked.',
+        'Switch a client\'s scheduled Google checks on or off and set the cadence (daily / weekly / monthly / custom every N days) and depth (results read, 10–100; default 20). Or, with `keyword`, set one keyword\'s own cadence over the client\'s, or cadence: "inherit" to reset it to "same as client" (the keyword\'s own cadence is removed). The server then checks due keywords on its own, inside the daily DataForSEO spend ceiling. Switching on or checking more often SPENDS money: without confirm: true it returns only the plan and the cost over 30 days. Switching off needs no confirm. Keywords without a location are listed and not checked.',
       inputSchema: {
         project: PROJECT,
-        cadence: CADENCE,
+        cadence: CADENCE_OR_SAME.describe('"inherit" (with keyword only): reset the keyword to the client\'s own cadence.'),
         everyDays: z.number().int().min(1).max(90).optional().describe('For "custom".'),
         depth: z.number().int().min(10).max(100).optional().describe("Results read per check (client schedule only). Default 20."),
         device: z.enum(["desktop", "mobile"]).optional().describe("For keywords with no device of their own (client schedule only)."),
@@ -218,7 +219,9 @@ export function registerCompetitorTools(server) {
     },
     guarded(async ({ project, cadence, everyDays, depth, device, keyword, confirm, dryRun }) => {
       const { p: p0, tables } = await freshProject(project);
-      const sched = normalizeSchedule({ cadence, everyDays, depth, device });
+      if (cadence === "inherit" && !keyword) throw new Error('cadence "inherit" resets one keyword to the client\'s schedule: pass keyword.');
+      const inherit = cadence === "inherit";
+      const sched = normalizeSchedule({ cadence: inherit ? "off" : cadence, everyDays, depth, device });
       const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p0.id && k.status === "active");
       const beforeCost = monthlyCost(p0, roster);
       let after;
@@ -226,7 +229,7 @@ export function registerCompetitorTools(server) {
         const k = roster.find((x) => rosterKey(x.query) === rosterKey(keyword));
         if (!k) throw new Error(`"${keyword}" is not an active tracked keyword for ${p0.name}.`);
         const own = { cadence: sched.cadence, ...(sched.everyDays ? { everyDays: sched.everyDays } : {}) };
-        after = monthlyCost(p0, roster.map((x) => (x === k ? { ...x, schedule: own } : x)));
+        after = monthlyCost(p0, roster.map((x) => (x === k ? (inherit ? (({ schedule: _drop, ...rest }) => rest)(x) : { ...x, schedule: own }) : x)));
       } else {
         after = monthlyCost({ ...p0, rankSchedule: sched }, roster);
       }
@@ -237,7 +240,7 @@ export function registerCompetitorTools(server) {
           project: projectRef(p0),
           dryRun: true,
           wrote: false,
-          summary: `${keyword ? `"${keyword}"` : p0.name}: ${CADENCE_LABEL[sched.cadence]}${sched.cadence === "custom" ? ` (every ${sched.everyDays} days)` : ""}. About $${after.usd} over 30 days (now $${beforeCost.usd}).${spendsMore ? " This spends money: pass confirm: true to save it." : ""}`,
+          summary: `${keyword ? `"${keyword}"` : p0.name}: ${inherit ? "same as the client" : CADENCE_LABEL[sched.cadence]}${!inherit && sched.cadence === "custom" ? ` (every ${sched.everyDays} days)` : ""}. About $${after.usd} over 30 days (now $${beforeCost.usd}).${spendsMore ? " This spends money: pass confirm: true to save it." : ""}`,
           plan,
         });
       }
@@ -248,6 +251,10 @@ export function registerCompetitorTools(server) {
           if (keyword) {
             const cur = (t.trackedKeyword || []).find((k) => k.projectId === p0.id && rosterKey(k.query) === rosterKey(keyword));
             if (!cur) throw new Error(`"${keyword}" is not tracked for ${p0.name}.`);
+            if (inherit) {
+              const { schedule: _own, ...rest } = cur;
+              return { ops: [{ op: "put", table: "trackedKeyword", row: { ...rest, updatedAt: now, updatedBy: CLAUDE } }] };
+            }
             return { ops: [{ op: "put", table: "trackedKeyword", row: { ...cur, schedule: { cadence: sched.cadence, ...(sched.everyDays ? { everyDays: sched.everyDays } : {}) }, updatedAt: now, updatedBy: CLAUDE } }] };
           }
           const cur = (t.project || []).find((x) => x.id === p0.id);
@@ -256,7 +263,7 @@ export function registerCompetitorTools(server) {
         },
         {},
       );
-      return json({ project: projectRef(p0), ...writeReport(keyword ? "The keyword's cadence is set." : `Schedule is ${sched.cadence === "off" ? "off" : "on"}.`, out), plan });
+      return json({ project: projectRef(p0), ...writeReport(keyword ? (inherit ? "The keyword follows the client's schedule." : "The keyword's cadence is set.") : `Schedule is ${sched.cadence === "off" ? "off" : "on"}.`, out), plan });
     }),
   );
 

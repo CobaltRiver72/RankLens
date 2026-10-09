@@ -49,6 +49,9 @@ export const KEY_PATH = {
   syndication: "id",
   googleUpdate: "id",
   lmDecision: "id",
+  domainFlag: "id",
+  linkVerdict: "id",
+  linkAction: "id",
 };
 
 export const CLAUDE = "claude";
