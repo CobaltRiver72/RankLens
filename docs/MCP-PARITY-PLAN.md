@@ -44,6 +44,12 @@ Claude can't onboard or correct a client without the browser.
 - LinkMap: `linkmap_job` cancel/retry, `linkmap_scan_now`, `linkmap_verify_redirects` (`server/lmApi.mjs:232,242,247`).
 
 ## 6. Backlink triage (high)
+
+**BUILT 2026-10-09 (MCP session B), `mcp/tools/backlinkTriage.mjs`.**
+- `set_domain_flag` (spam / clean; one domain or up to 200) and `undo_domain_flag`: previewed first, `confirm: true` to apply, `evidence` required, the answer lists every client the domain is in, warns when it is a Marketplace vendor you bought from, and refuses a client's own site. `list_domain_flags` reads them. Nothing is deleted: the vault's patch route cannot delete, so the undo puts the previous mark back, and a first mark's undo writes flag `none`, which every reader treats as no mark. Server change: `domainFlag`, `linkVerdict` are patchable tables (`server/vaultPatch.mjs`).
+- `set_link_verdict` (alive / unclaimed / removed / 404 / dead / toxic, per client, on a site or one link) and `list_link_verdicts`. A verdict re-set shows `was` and the call that restores it. Clearing a verdict stays the app's button (it is a delete).
+- `list_backlinks` / `refdomain_summary` filters: DR / UR / traffic ranges, anchor contains, referring domain, live / lost, reported lost by a tool, lost by a date, first / last seen ranges, verdict (incl. not-reviewed), indexation, Ahrefs spam flag, links count, sorts; `mangools` added to `tool`. Each link now carries your verdict.
+- `backlink_overview` (buckets, tool overlap and every combination, rel, link status, indexation, reviewed, quarantined and why, the imports, changes since the previous import) and `injected_domains` (with the ready `set_domain_flag` call).
 - `set_domain_flag` spam / clean / undo, with evidence. Applies to every client, so require `confirm` and show which clients it touches. (Kalraj decides if Claude may do this; today it is app-only by design.) Never anything disavow.
 - `set_link_verdict` alive / unclaimed / removed / 404 / dead / toxic (`src/components/VerdictButton.tsx:112,130`).
 - `list_backlinks` / `refdomain_summary` filters: DR/UR/traffic ranges, anchor contains, lost/live, lost-by date, first/last seen, verdict, indexation, referring domain, sort; add `mangools` to `tool`.
@@ -51,18 +57,33 @@ Claude can't onboard or correct a client without the browser.
 - `injected_domains` read (links to made-up pages, Compare tab).
 
 ## 7. Link Marketplace and Link Plan (high/medium)
+
+**BUILT 2026-10-09 (MCP session B), `mcp/tools/vendors.mjs`, `mcp/tools/linkSpend.mjs`.**
+- `upsert_vendor` (add by domain, or edit: prices with null to clear, tags replace / add / remove, contacts replace / add / remove, notes replace or append, status). DR and traffic stay import / live-check only.
+- `list_vendors` `needsData` and `untagged`; `link_plan` rows carry fees, paid date, invoice reference and the kit's status; `get_placement_kit` reads one kit in full with its checks run now.
+- `link_spend`: fleet rollup by client and by vendor, month / 3m / 12m / all, per currency, with the app's cost per verified link.
 - `upsert_vendor`: add vendor, edit price (min/avg/median/sellers), tags, contacts, notes (replace, not only append).
 - `list_vendors`: filters for "needs data" and "untagged".
 - `get_placement_kit` read (today only reachable through an update dry run). `link_plan` rows: add kit status, fees, paidAt, invoiceRef.
 - `link_spend`: fleet rollup by client and by vendor, range month/3m/12m/all (`src/views/LinkSpend.tsx:46-47`).
 
 ## 8. Rank tracking (high/medium)
+
+**BUILT 2026-10-09 (MCP session B), `mcp/tools/rankTable.mjs`.**
+- `list_tracked_keywords` returns the whole rank table in one call (`positions: false` for the roster alone): 7-day position and change, 28-day average, clicks, ranking URL now and over 28 days, wrong-page and URL-swap flags, latest Google check position and move, Local Finder when on, the chosen competitors' positions, where it is checked from, schedule. It reads stored data and never runs a check.
+- `rank_movers`: `table: true` (every keyword before / after, paged), `mixAdjusted`, `googleAnomaly`.
+- `set_rank_schedule` `cadence: "inherit"` (with `keyword`) resets a keyword to the client's cadence.
+- `choose_competitor`: one competitor on every keyword it ranks for (the Competitors tab's Choose). `set_keyword_competitors` was already the one-keyword replace.
 - `list_tracked_keywords` with positions: 7-day position and change, 28-day average, clicks, ranking URL, wrong-page/URL-swap flags, latest Google and Local Finder rank, competitors, checkFrom, per-keyword schedule. One call per client instead of one per keyword (`src/views/rank/TrackedPanel.tsx:385-421`).
 - `rank_movers`: full before/after table option, mix-adjusted position, Google-anomaly flag (`src/views/RankTracker.tsx:154-160,444-481`).
 - `set_rank_schedule`: allow resetting a keyword to "same as client".
 - `choose_competitor` across every keyword it ranks for (Competitors "Choose", `competitors/CompetitorList.tsx:133-140`); `set_keyword_competitors` replaces one keyword's list.
 
 ## 9. Citations / Sources and Action Queue (medium)
+
+**BUILT 2026-10-09 (MCP session B), `mcp/tools/citations.mjs`, `mcp/tools/actionQueue.mjs`.**
+- `source_gap`, `citation_plan`, `queue_citation`, `set_citation_status` (to do / submitted / live), `unqueue_citation`. Citations are `linkAction` rows exactly as the app writes them; `linkAction` is now a patchable table. `unqueue_citation` sets status `dismissed` (nothing is deleted) and the app's lists now leave a dismissed citation out (`src/lib/useSources.ts`, `computeGap`, and `queueCitation` puts one back).
+- `action_queue`, `queue_link_action`, `update_queue_item` (status, kind force-index / outreach / ignore, notes; `dismissed` hides). Items of the queue's other kind are not listed, created or changed.
 - Sources gap per client + `queue_citation` / `set_citation_status` / `unqueue_citation` (`backlinks/SourceGapRow.tsx:236-264`, Game Plan and Work Plan link-building sections).
 - Action Queue read + status/kind/notes (`backlinks/ActionQueue.tsx`), excluding disavow kinds.
 
