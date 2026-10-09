@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 153 tools: 134 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 180 tools: 161 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -589,6 +589,210 @@ The per-client "Report screenshots" switch (OFF for every client until the user 
 | `confirm` | boolean |  | Must be true to switch on. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
+### `set_domain_flag`
+
+Mark one or more linking sites as SPAM (quarantined: hidden from the clean link lists, anchor mixes and counts, as on the app's Spam tab) or CLEAN (not spam: overrules Ahrefs' flag and a toxic verdict). THE MARK IS GLOBAL: it applies to every client the site links to, and to the competitor spam filters. So it is previewed first: without confirm: true nothing is written and the answer lists, per domain, every client it is in, what is marked now, and warnings (a vendor you bought from; a client's own site is refused). evidence is required. A mark the app set can be changed here too; undo_domain_flag puts the previous state back. Up to 200 domains in one call (use injected_domains for the sites that link to made-up pages). Nothing is deleted or disavowed: this only moves a site between the Domains and Spam tabs.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `domain` | string |  | One domain, any spelling (example.com, https://www.example.com/page). |
+| `domains` | string[] |  | Several domains. |
+| `flag` | `spam` \| `clean` | yes |  |
+| `evidence` | string | yes | Why: what you saw on the site, or the tool/URL that shows it. Required. |
+| `confirm` | boolean |  | true to apply. Without it (or with dryRun) nothing is written. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `undo_domain_flag`
+
+Put a domain back the way it was before set_domain_flag marked it: the previous mark if there was one (including one the app set), otherwise no mark (Ahrefs' flag and your verdicts decide again). Only a mark Claude set and has not been changed since can be undone here; one set in the app is changed in the app (or with set_domain_flag). Global, like the mark: previewed first, confirm: true to apply, the answer lists every client the domain is in. Nothing is deleted.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `domain` | string |  |  |
+| `domains` | string[] |  |  |
+| `confirm` | boolean |  | true to apply. Without it (or with dryRun) nothing is written. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_link_verdict`
+
+Record what you found when you opened a client's link (url) or linking site (domain): alive, unclaimed (a listing still to claim), removed (page loads, link gone), 404 (that URL is gone), dead (whole site gone) or toxic (live but unwanted). Per client, dated, kept beside the crawlers' own flags. A toxic verdict quarantines the site for THIS client only (a global spam mark is set_domain_flag). Re-marking replaces the verdict: the answer shows what it was (`was`), and setting that again restores it. The link or site must be in the client's backlink data. dryRun shows the exact before/after. (Clearing a verdict is the app's 'Clear verdict'.)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `domain` | string |  | The linking site (a verdict on the whole site). |
+| `url` | string |  | The linking page's URL (a verdict on that one link). |
+| `verdict` | `alive` \| `unclaimed` \| `removed` \| `404` \| `dead` \| `toxic` \| `link-removed` \| `page-gone` \| `site-dead` | yes |  |
+| `note` | string |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `upsert_vendor`
+
+Add a site to the Link Marketplace directory, or edit one already there (found by domain or id): what a link costs (minPrice, avgPrice, medianPrice, sellersCount; null clears one), tags (replace with tags, or addTags / removeTags), contacts (replace with contacts, or addContacts / removeContacts by id or email) and notes (notes replaces them; appendNote adds a dated line), and its status. The same fields the app's pricing editor writes, so a vendor with a price leaves the Needs data queue. Domain authority and traffic are NOT writable here: they come from an import or a live Ahrefs check. Nothing is deleted (reject a vendor with status: rejected). dryRun shows the exact before/after.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `vendor` | string | yes | The vendor's domain (any spelling) or id. An unknown domain is added. |
+| `minPrice` | number \| null |  | What you'd actually pay. null clears it. |
+| `avgPrice` | number \| null |  |  |
+| `medianPrice` | number \| null |  |  |
+| `sellersCount` | integer \| null |  |  |
+| `tags` | string[] |  | Replaces the vendor's tags. |
+| `addTags` | string[] |  |  |
+| `removeTags` | string[] |  |  |
+| `contacts` | { id?: string, label?: string, email?: string, url?: string }[] |  | Replaces the contact list. An entry with an id (or the same email) keeps that contact's other fields. |
+| `addContacts` | string[] |  |  |
+| `removeContacts` | string[] |  | Contact ids or emails to remove. |
+| `notes` | string |  | Replaces the notes. An empty string clears them. |
+| `appendNote` | string |  | Adds a dated line to the notes. |
+| `status` | `available` \| `shortlisted` \| `contacted` \| `purchased` \| `rejected` |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `choose_competitor`
+
+The Competitors tab's 'Choose': make one competitor a chosen competitor on EVERY tracked keyword it ranks for in the latest stored checks (Google's organic top 10 and, when tracked, the map pack's top 10), and add it to the client's competitor list. A keyword that already has it, or already has 10, is left alone. Or pass keywords to choose it on exactly those. set_keyword_competitors replaces ONE keyword's whole list instead. The client's own site is refused. A business that is only in the map pack and has no website can't be chosen (a competitor is a website). dryRun first: it lists the keywords and where the competitor ranks on each.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `domain` | string | yes | The competitor's domain or URL. |
+| `keywords` | string[] |  | Only these tracked keywords. Default: every keyword it ranks for. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `import_competitor_backlinks`
+
+Upload a competitor's backlinks or referring-domains export (an Ahrefs, Semrush or Mangools CSV / XLSX / ZIP, from a file on this computer) as that competitor's links: the app's Backlinks → Import → 'Whose links are these?'. The file is read by the app's own parser, so its tool, report and columns are detected the same way; the parts of one export (same tool and report) become one import. The newest import per competitor + tool + report is the current one (the older stays on record). Free: no API is called. Kept apart from the client's own backlinks. dryRun reads the file and shows what would be stored (tool, report, rows, date, and the import it would replace) without uploading. A Search Console file is the client's own and is refused here. link_gap, competitor_backlinks and what_it_takes then use it.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `competitor` | string | yes | The competitor's domain whose links these are. |
+| `files` | string[] | yes | Paths of the export files on this computer (.csv, .tsv, .txt, .xlsx, .zip). |
+| `asOf` | string |  | The export's date (default: the newest 'Last seen' in it, else today). |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `run_site_inventory`
+
+Discover every page a client's site lists: reads robots.txt and the sitemaps it names (plain HTTP, free; the pages themselves are not fetched) and stores the URLs as the client's page inventory, each with a page kind guessed from the whole set (home, service, location, blog, blogpost …). The Schema screen and list_site_pages read it. Like the app's crawl, a page the sitemap no longer lists is left alone, a re-crawl never overwrites a kind a person confirmed, and the first-seen date is kept. dryRun does the (free) read and shows the pages that would be added or changed without storing anything.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `siteUrl` | string |  | The site's address when it isn't https://<domain> (an http-only site, another port). Its host must be the client's own domain. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `reguess_page_kinds`
+
+The Schema screen's 'Re-guess': classify the client's inventory pages again from the whole set of URLs, changing only pages whose kind a person has not confirmed. A confirmed kind is never touched. Free, no fetching. dryRun shows which pages would change.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_page_kind`
+
+The Schema screen's kind dropdown: set the kind of one or more inventory pages and mark it confirmed (a decision, not a guess). Pages are full URLs or paths on the client's site ("/ceramic-coating/"); they must already be in the inventory (run_site_inventory). Kinds: home, faq, about, serviceshub, service, location, locindex, blog, blogpost, contact, gallery, reviews, legal, forms, resource, custom, other. dryRun first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `pages` | string[] | yes |  |
+| `kind` | `home` \| `faq` \| `about` \| `serviceshub` \| `service` \| `location` \| `locindex` \| `blog` \| `blogpost` \| `contact` \| `gallery` \| `reviews` \| `legal` \| `forms` \| `resource` \| `custom` \| `other` | yes |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `confirm_page_kinds`
+
+The Schema screen's 'Confirm': accept this app's guessed kinds as they stand, so nothing downstream treats a guess as a fact only until someone agrees. Only pages that HAVE a guess and aren't confirmed yet are touched. Pass urls (full URLs or paths) for those pages, or confirm: true to accept every guess for the client, optionally narrowed with kinds. Review first (list_site_pages, or dryRun): a confirmed kind survives every later crawl. Marked as confirmed by Claude.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `urls` | string[] |  | Only these pages. |
+| `kinds` | `home` \| `faq` \| `about` \| `serviceshub` \| `service` \| `location` \| `locindex` \| `blog` \| `blogpost` \| `contact` \| `gallery` \| `reviews` \| `legal` \| `forms` \| `resource` \| `custom` \| `other`[] |  | Only pages guessed as these kinds. |
+| `confirm` | boolean |  | Required to confirm every guess when no urls are given. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `trace_redirects`
+
+Follow each URL's redirects hop by hop (plain HTTP, free; at most 4 at once, polite to each host): the chain with every status, the final URL and status, loops and errors. Saved the way the app saves a trace (one result per URL, replaced by the next trace), so links_to_page and redirect_results see it. dryRun traces and shows the result without saving. Up to 100 URLs.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `urls` | string[] | yes |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `queue_citation`
+
+'Add to plan' for one or more Source Library sources (by domain, id or exact name): each becomes a to-do citation on the client's plan, which the Game Plan and Work Plan show. Idempotent: one already on the plan is left as it is; one taken off the plan (unqueue_citation) comes back with the status it had. A source that is already present is still queued if you ask (it may need claiming or fixing) and is marked alreadyPresent. dryRun shows what would be queued.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `source` | string |  | One source: its domain (yelp.com), id or exact name. |
+| `sources` | string[] |  | Several sources. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_citation_status`
+
+Move queued citations along: todo, submitted (stamps the day the first time) or live (the app's 'indexed': listed). The source must already be on the plan (queue_citation first). One removed from the plan is put back by queue_citation, not by this.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `source` | string |  | One source: its domain (yelp.com), id or exact name. |
+| `sources` | string[] |  | Several sources. |
+| `status` | `todo` \| `submitted` \| `live` \| `indexed` | yes |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `unqueue_citation`
+
+'Remove from plan': the source leaves the client's plan, the Game Plan and Work Plan, and the Sources checklist shows it as not queued. Nothing is deleted: the item is kept as removed and queue_citation puts it back with the status it had. dryRun first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `source` | string |  | One source: its domain (yelp.com), id or exact name. |
+| `sources` | string[] |  | Several sources. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `queue_link_action`
+
+Star links into the client's Action Queue (what backlink_gaps lists as force-index candidates): each one queued once as 'to do' with kind force-index (or outreach / ignore). Give the linking page's URL as listed by list_backlinks. A link already queued is left as it is (change it with update_queue_item); one that was hidden comes back to 'to do'. The link must be in the client's imported backlinks. Up to 100 per call. dryRun first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `urls` | string[] | yes | Linking pages (sourceUrl from list_backlinks). |
+| `kind` | `force-index` \| `outreach` \| `ignore` |  | Default force-index. |
+| `notes` | string |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `update_queue_item`
+
+Change queued links: status (todo, submitted, indexed, gave-up, or dismissed to hide an item; the first move to submitted stamps the day), kind (force-index, outreach, ignore) and/or the note (notes replaces it; an empty string clears it). One id or up to 100 ids with the same change. Items of a kind this MCP doesn't manage, and citations, are refused. Nothing is deleted. dryRun first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `ids` | string[] | yes | Queue item ids (from action_queue). |
+| `status` | `todo` \| `submitted` \| `indexed` \| `gave-up` \| `dismissed` |  |  |
+| `kind` | `force-index` \| `outreach` \| `ignore` |  |  |
+| `notes` | string |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
 ### `set_project_domain`
 
 Set the canonical domain a client is resolved by (any form accepted; stored as a bare host like acme.com).
@@ -803,12 +1007,13 @@ A client's timeline events, oldest first, optionally within a date range or of o
 
 ### `list_tracked_keywords`
 
-A client's tracked-keyword roster, with target page, location, device, priority, tags and which position sources exist for each.
+A client's tracked-keyword roster in ONE call: target page, location, device, priority, tags and which position sources exist, and (positions: true, the default) each keyword's rank table as the Rank Tracker shows it: 7-day position and its change, 28-day average, clicks, the URL ranking now and over 28 days, wrong-page and URL-swap flags (targetNotRanking when the target page doesn't rank at all), the latest Google check's position and move, the Local Finder position when that is on, the chosen competitors' positions in that check, where it is checked from, and its schedule. Read-only: it never runs a check (run_serp_check does). positions: false returns only the roster.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `status` | `active` \| `retired` \| `all` |  | Default active. |
+| `positions` | boolean |  | Include the rank table fields (default true). false: the roster alone, no Search Console reads. |
 
 ### `rank_history`
 
@@ -826,7 +1031,7 @@ Day-by-day position for one keyword (or one page) over a range, every point with
 
 ### `rank_movers`
 
-Biggest position gains and losses between two periods (default: the range vs the same-length period before it), plus keywords that entered or left the top 3 / 10 / 20. Search Console data. scope tracked limits it to the roster.
+Biggest position gains and losses between two periods (default: the range vs the same-length period before it), plus keywords that entered or left the top 3 / 10 / 20. Search Console data. scope tracked limits it to the roster. Also: mixAdjusted (portfolio position with both halves weighted by the earlier period's impressions, so a shift in traffic mix can't explain the change) and googleAnomaly (true when a period overlaps Google's 2025-05-13 → 2026-04-27 logging error, which skewed average position: lead with clicks then). table: true adds the full before/after table of every keyword in either period (paged), the Rank Tracker's comparison.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -838,6 +1043,9 @@ Biggest position gains and losses between two periods (default: the range vs the
 | `scope` | `all` \| `tracked` |  | Default all. |
 | `minImpressions` | integer |  | Ignore keywords with fewer impressions in either period (default 10). |
 | `limit` | integer |  | Rows per list (default 25). |
+| `table` | boolean |  | Add the full before/after table of every keyword in either period (status both / new / lost), paged with cursor and pageSize. |
+| `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
+| `pageSize` | integer |  | Rows per page (default 100, max 500). |
 
 ### `serp_snapshot`
 
@@ -883,7 +1091,7 @@ Every place×service cell for a client: demand (impressions/clicks, current vs p
 
 ### `list_vendors`
 
-Search the Link Marketplace directory. Filters: tag (topical category), DR / traffic / price ranges, status, metrics freshness, country, domain contains. Rejected vendors are hidden unless status asks for them. Each vendor carries price, DR, traffic, tags, how old its metrics are, and warnings (DNS error, domain marked spam). Paged.
+Search the Link Marketplace directory. Filters: tag (topical category), untagged, needsData (no price on file), DR / traffic / price ranges, status, metrics freshness, country, domain contains. Rejected vendors are hidden unless status asks for them. Each vendor carries price, DR, traffic, tags, how old its metrics are, and warnings (DNS error, domain marked spam). Paged.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -896,6 +1104,8 @@ Search the Link Marketplace directory. Filters: tag (topical category), DR / tra
 | `minPrice` | number |  |  |
 | `maxPrice` | number |  |  |
 | `pricedOnly` | boolean |  | Only vendors with a price on file. |
+| `needsData` | boolean |  | true: no price on file (min or avg), as the Marketplace's Needs data badge; false: has a price. |
+| `untagged` | boolean |  | true: no tags; false: has at least one. |
 | `maxMetricsAgeDays` | integer |  | Only vendors whose newest metric is at most this old. |
 | `country` | string |  | Top traffic country, e.g. US. |
 | `domainContains` | string |  |  |
@@ -913,7 +1123,7 @@ One Link Marketplace vendor (by id or domain): metrics with dates, sellers/conta
 
 ### `link_plan`
 
-A client's planned and bought links for a month (or every month), with the month's budget, what is committed (ordered or later) and what is left.
+A client's planned and bought links for a month (or every month), with the month's budget, what is committed (ordered or later) and what is left. Each link carries its price, fees, paid date, invoice reference and its placement kit's status (get_placement_kit reads the kit).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -961,6 +1171,12 @@ Google's ranking updates (core, spam, Discover…) with their rollout start and 
 |---|---|---|---|
 | `start` | string |  | yyyy-mm-dd |
 | `end` | string |  | yyyy-mm-dd |
+
+### `backup_status`
+
+Read-only. How RankLens's off-server backup stands: the last set made (when, size, which stores were in it, whether it was read back and matched), the sets kept in R2 (7 daily, 5 weekly, 13 monthly, plus every January 1st and each client's start day for good, with why), the last monthly restore test (a set brought back into a scratch folder, every database opened and its row counts matched), the space used against the cap, the monthly size check, archives made before a client was deleted, and any ALERT (a failed backup, a failed restore test, a size warning). Use it before saying data is safe, and when the user asks. It changes nothing.
+
+_No input._
 
 ### `placement_report`
 
@@ -1133,12 +1349,12 @@ Read-only: a client's schedule (off until switched on), the cost over 30 days, e
 
 ### `set_rank_schedule`
 
-Switch a client's scheduled Google checks on or off and set the cadence (daily / weekly / monthly / custom every N days) and depth (results read, 10–100; default 20). Or, with `keyword`, set one keyword's own cadence over the client's. The server then checks due keywords on its own, inside the daily DataForSEO spend ceiling. Switching on or checking more often SPENDS money: without confirm: true it returns only the plan and the cost over 30 days. Switching off needs no confirm. Keywords without a location are listed and not checked.
+Switch a client's scheduled Google checks on or off and set the cadence (daily / weekly / monthly / custom every N days) and depth (results read, 10–100; default 20). Or, with `keyword`, set one keyword's own cadence over the client's, or cadence: "inherit" to reset it to "same as client" (the keyword's own cadence is removed). The server then checks due keywords on its own, inside the daily DataForSEO spend ceiling. Switching on or checking more often SPENDS money: without confirm: true it returns only the plan and the cost over 30 days. Switching off needs no confirm. Keywords without a location are listed and not checked.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
-| `cadence` | `off` \| `daily` \| `weekly` \| `monthly` \| `custom` | yes |  |
+| `cadence` | `off` \| `daily` \| `weekly` \| `monthly` \| `custom` \| `inherit` | yes | "inherit" (with keyword only): reset the keyword to the client's own cadence. |
 | `everyDays` | integer |  | For "custom". |
 | `depth` | integer |  | Results read per check (client schedule only). Default 20. |
 | `device` | `desktop` \| `mobile` |  | For keywords with no device of their own (client schedule only). |
@@ -1545,6 +1761,109 @@ Read-only. What people search for across EVERY client with Search Console connec
 | `perCategory` | integer |  | Top keywords per service category (default 25). |
 | `outDir` | string |  |  |
 
+### `list_domain_flags`
+
+The global marks on referring domains (the Spam tab's overrides): which domain, spam or clean, when, who set it (claude or the operator), the note/evidence, and whether undo_domain_flag can undo it. Paged.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `flag` | `spam` \| `clean` |  |  |
+| `setBy` | `claude` \| `operator` |  |  |
+| `domainContains` | string |  |  |
+| `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
+| `pageSize` | integer |  | Rows per page (default 100, max 500). |
+
+### `list_link_verdicts`
+
+A client's recorded verdicts (alive / unclaimed / removed / 404 / dead / toxic) on whole sites and single links, newest first, with the note and who set it. For what is NOT reviewed yet, filter list_backlinks or refdomain_summary with verdict: not-reviewed. Paged.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `verdict` | `not-reviewed` \| `reviewed` \| `alive` \| `unclaimed` \| `removed` \| `404` \| `dead` \| `toxic` \| `link-removed` \| `page-gone` \| `site-dead` |  |  |
+| `kind` | `domain` \| `link` |  |  |
+| `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
+| `pageSize` | integer |  | Rows per page (default 100, max 500). |
+
+### `backlink_overview`
+
+The Backlinks overview for one client in one call: totals, classification buckets, which tools found the links and sites (and every combination), dofollow / nofollow / UGC / sponsored, link status (live / lost / unknown) and which tool reports losses, verified indexation, how many links and sites you have reviewed (your verdicts), what is quarantined as spam and why, the imports behind it (tool, report, date, rows), and 'changes since the previous import' (the app's latestImportDiff: new links and sites, and the ones no longer in the newer export, which are NOT counted as lost). Quarantined (spam) domains are left out of the counts unless excludeQuarantined is false.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `excludeQuarantined` | boolean |  | Default true: count only links from domains that are not quarantined (spam). |
+
+### `injected_domains`
+
+Linking sites whose links mostly go to pages the client's site doesn't have (spam injected at the client: negative SEO, or the leftovers of an old hack), as the Backlinks → Compare tab finds them. A site is flagged when 70%+ of its links go to pages the site doesn't have (Search Console has never shown them, they are not service or crawled pages) and it sends them to 5+ different such pages, or half its anchors look random. Needs the client's Search Console pages stored. It only suggests: the answer carries the ready set_domain_flag call to mark them all spam (global, previewed first).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `limit` | integer |  | Domains to return (default 100). |
+
+### `get_placement_kit`
+
+One planned link's placement kit, read in full: the article (HTML and text), the anchor and target, extra links, the author (the saved profile's name and bio) and byline, images with alt text, the pre-order checks run again now (blocks, warnings, what passed, what could not be checked), whether it is ready to send, the Sent version if one was frozen (what went to the vendor), and the planned link it belongs to. Pass the kit id or the planned link's id. A planned link with no kit returns the plan row and says so.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | The kit id (kit\|<linkPlanItemId>) or the planned link's id (from link_plan). |
+
+### `check_domain_dr`
+
+Ahrefs' free Domain Rating for up to 50 sites, one request each, using the server's Ahrefs key (counts no API units). READS ONLY: nothing is saved to the app's DR cache or the Marketplace (the app's own 'Check DR' stores and shares it). For a quick look at a vendor or a linking site. Errors per site are shown, not hidden.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `domains` | string[] | yes |  |
+
+### `source_gap`
+
+The Backlinks → Sources checklist for one client: the curated Source Library (citations, data aggregators, social, directories, reviews, industry sources) against the client's referring domains. For each source: present (a tool sees a link from it; the listing URL and which tools) or missing, whether it is queued on the client's plan and its status, and where to go (the client's listing, else the submit page, else the site). Missing must-have and core sources come first. The client's industry tags (project.industry) decide which niche sources apply. PR syndication sites are not checklist items. Read-only: queue_citation adds the ones to do. Paged.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `status` | `all` \| `missing` \| `present` \| `queued` |  | Default all. queued = on the plan, whatever its state. |
+| `category` | string |  | citation, data-aggregator, social, bio, guest-post, news, directory, review, industry, maps, other, or a custom one. |
+| `priority` | `must-have` \| `core` \| `recommended` \| `optional` |  |  |
+| `free` | boolean |  | Only sources obtainable without paying (true) or the paid ones (false). |
+| `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
+| `pageSize` | integer |  | Rows per page (default 100, max 500). |
+
+### `citation_plan`
+
+What is queued for the client from the Source Library (what Game Plan and Work Plan show under link building): each source with its status (to do / submitted / live), whether a tool already sees a link from it, where to go, its priority, and when it was queued. Outstanding work first. Removed items are left out unless includeRemoved.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `includeRemoved` | boolean |  |  |
+
+### `action_queue`
+
+The Backlinks → Action Queue: links queued for force-indexing or outreach, newest first, each with its status (to do / submitted / indexed / gave up), kind, note, the link and the page it points at, what it was when queued and what it is now in the imported data, 'nowConfirmed' when a queued link has since been confirmed live, and 'suggestIndexed' when it is confirmed but not yet marked indexed (a suggestion only). Hidden (dismissed) items are left out unless status asks for them. Paged.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `status` | `todo` \| `submitted` \| `indexed` \| `gave-up` \| `dismissed` \| `open` |  | open = to do + submitted. Default: everything but dismissed. |
+| `kind` | `force-index` \| `outreach` \| `ignore` |  |  |
+| `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
+| `pageSize` | integer |  | Rows per page (default 100, max 500). |
+
+### `link_spend`
+
+What links cost and what is working now, for every client at once (the app's Link spend screen): per client and per vendor, for this month, the last 3 or 12 months, or all time (by the month a link is planned for). For each: links bought, committed (ordered or later, price plus fees), paid (a paid date is recorded), unpaid, links verified now (last check found them live, dofollow, on the planned page), lost or wrong-target, and cost per verified link two ways (all-in: every committed dollar ÷ verified links; verified-only). Money is per currency, never added across currencies. Cancelled and not-yet-ordered links are not spend. Read-only; record_cost and update_link_plan_item change the numbers.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `range` | `month` \| `3m` \| `12m` \| `all` |  | Default 3m. |
+| `by` | `client` \| `vendor` \| `both` |  | Default both. |
+| `project` | string |  | Only this client (its vendors, its months). Omit for the fleet. |
+
 ### `list_site_pages`
 
 A client's pages: the sitemap inventory (with page kind: home, service, location, blog, blogpost …, and whether the kind was confirmed) and the Services mapping (service → page URL, target keywords). Filter by kind.
@@ -1632,7 +1951,7 @@ Every record Claude created or changed through this MCP: when, the record, what 
 |---|---|---|---|
 | `project` | string \| `all` |  | A client, or "all" (default). |
 | `since` | string |  | YYYY-MM-DD or an ISO date-time: only activity at or after it. |
-| `type` | `workItem` \| `issue` \| `gamePlanItem` \| `trackedKeyword` \| `serpCheck` \| `linkPlanItem` \| `linkBudget` \| `playbook` \| `annotation` \| `linkVendor` \| `project` |  | Only one kind of record. |
+| `type` | `workItem` \| `issue` \| `gamePlanItem` \| `trackedKeyword` \| `serpCheck` \| `linkPlanItem` \| `linkBudget` \| `playbook` \| `annotation` \| `linkVendor` \| `project` \| `competitorImport` \| `domainFlag` \| `linkVerdict` |  | Only one kind of record. |
 | `limit` | integer |  | Default 100. |
 
 ### `list_pr_releases`
@@ -1737,15 +2056,35 @@ KPI totals (clicks, impressions, CTR, average position) for a date range — by 
 
 ### `list_backlinks`
 
-Reconciled backlinks for a project (GSC × Ahrefs × Semrush × Mangools × DataForSEO), spam-quarantined domains hidden by default, paged with cursor. Optional filters: bucket (confirmed | gsc-only | crawler-unverified | crawler-indexed | crawler-not-indexed), tool (gsc | ahrefs | semrush | dataforseo = present in that tool), rel (dofollow | nofollow | ugc | sponsored), target (page URL substring).
+Reconciled backlinks for a project (GSC × Ahrefs × Semrush × Mangools × DataForSEO), spam-quarantined domains hidden by default, paged with cursor. Optional filters (all combine): bucket (confirmed | gsc-only | crawler-unverified | crawler-indexed | crawler-not-indexed), tool (gsc | ahrefs | semrush | mangools | dataforseo = present in that tool), rel (dofollow | nofollow | ugc | sponsored), target (page URL substring); minDr/maxDr, minUr/maxUr, minTraffic/maxTraffic (the linking site's), anchorContains, referringDomain, live (live | lost | unknown), reportedLostBy (a tool), lostBefore (reported lost and last seen by this day), firstSeenFrom/To, lastSeenFrom/To, verdict (not-reviewed | reviewed | alive | unclaimed | removed | 404 | dead | toxic), indexation, spamFlag (Ahrefs' flag). sort: confidence (default) | dr | ur | traffic | first_seen | last_seen | domain, with order. Each link carries your verdict when there is one. To judge links: set_link_verdict; to move a whole site: set_domain_flag.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string |  |  |
 | `bucket` | `confirmed` \| `gsc-only` \| `crawler-unverified` \| `crawler-indexed` \| `crawler-not-indexed` |  |  |
-| `tool` | `gsc` \| `ahrefs` \| `semrush` \| `dataforseo` |  |  |
+| `tool` | `gsc` \| `ahrefs` \| `semrush` \| `mangools` \| `dataforseo` |  |  |
 | `rel` | `dofollow` \| `nofollow` \| `ugc` \| `sponsored` |  |  |
 | `target` | string |  |  |
+| `minDr` | number |  |  |
+| `maxDr` | number |  |  |
+| `minUr` | number |  |  |
+| `maxUr` | number |  |  |
+| `minTraffic` | number |  |  |
+| `maxTraffic` | number |  |  |
+| `anchorContains` | string |  | The anchor text contains this (case-insensitive). |
+| `referringDomain` | string |  | The linking site's domain contains this (case-insensitive), e.g. 'blogspot'. |
+| `live` | `live` \| `lost` \| `unknown` |  | Link status: lost = every covering tool reports it gone; unknown = no crawler has it. |
+| `reportedLostBy` | `gsc` \| `ahrefs` \| `semrush` \| `mangools` \| `dataforseo` |  | At least this tool reports the link gone (a wider set than live=lost). gsc never reports losses. |
+| `lostBefore` | string |  | Reported lost by some tool AND last seen on or before this day (links lost by then). |
+| `firstSeenFrom` | string |  |  |
+| `firstSeenTo` | string |  |  |
+| `lastSeenFrom` | string |  |  |
+| `lastSeenTo` | string |  |  |
+| `verdict` | `not-reviewed` \| `reviewed` \| `alive` \| `unclaimed` \| `removed` \| `404` \| `dead` \| `toxic` \| `link-removed` \| `page-gone` \| `site-dead` |  | Your verdict on the link (or on its site, inherited). not-reviewed = nothing yet; reviewed = any. |
+| `indexation` | `indexed` \| `not-indexed` \| `noindex` \| `unverified` |  | Verified indexation of the REFERRING page. unverified = never checked (not evidence about Google). |
+| `spamFlag` | `flagged` \| `not-flagged` \| `not-assessed` |  | Ahrefs' own 'Is spam' flag on the link (their opinion, not yours). |
+| `sort` | `confidence` \| `dr` \| `ur` \| `traffic` \| `first_seen` \| `last_seen` \| `domain` |  | Default confidence (most-confirmed first, then DR). |
+| `order` | `asc` \| `desc` |  | Default desc (asc for domain). |
 | `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
 | `pageSize` | integer |  | Rows per page (default 100, max 500). |
 | `limit` | integer |  | Same as pageSize (kept for older callers). |
@@ -1777,12 +2116,27 @@ What the backlinks pointing at a client say. Returns the anchor profile (share o
 
 ### `refdomain_summary`
 
-Per referring-domain rollup recomputed from the export: presence per tool (GSC / Ahrefs / Semrush), link counts, best Domain Rating / Authority Score, and the domain's best (most-confirmed) bucket.
+Per referring-domain rollup recomputed from the export: presence per tool (GSC / Ahrefs / Semrush / Mangools / DataForSEO), link counts, best Domain Rating / Authority Score, traffic, your verdict on the site, and the domain's best (most-confirmed) bucket. Optional filters (all combine): bucket, tool, minDr/maxDr, minTraffic/maxTraffic, minLinks/maxLinks, referringDomain, verdict (not-reviewed | reviewed | alive | unclaimed | removed | 404 | dead | toxic), firstSeenFrom/To, lastSeenFrom/To; sort dr (default) | traffic | links | first_seen | last_seen | domain, with order. Spam-quarantined sites hidden by default (set_domain_flag moves a site).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string |  |  |
 | `bucket` | `confirmed` \| `gsc-only` \| `crawler-unverified` \| `crawler-indexed` \| `crawler-not-indexed` |  |  |
+| `minDr` | number |  |  |
+| `maxDr` | number |  |  |
+| `minTraffic` | number |  |  |
+| `maxTraffic` | number |  |  |
+| `minLinks` | number |  |  |
+| `maxLinks` | number |  |  |
+| `tool` | `gsc` \| `ahrefs` \| `semrush` \| `mangools` \| `dataforseo` |  | Present in that tool. |
+| `referringDomain` | string |  | The domain contains this (case-insensitive). |
+| `verdict` | `not-reviewed` \| `reviewed` \| `alive` \| `unclaimed` \| `removed` \| `404` \| `dead` \| `toxic` \| `link-removed` \| `page-gone` \| `site-dead` |  | Your verdict on the site. not-reviewed = nothing yet; reviewed = any. |
+| `firstSeenFrom` | string |  |  |
+| `firstSeenTo` | string |  |  |
+| `lastSeenFrom` | string |  |  |
+| `lastSeenTo` | string |  |  |
+| `sort` | `dr` \| `traffic` \| `links` \| `first_seen` \| `last_seen` \| `domain` |  | Default dr. |
+| `order` | `asc` \| `desc` |  | Default desc (asc for domain). |
 | `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
 | `pageSize` | integer |  | Rows per page (default 100, max 500). |
 | `limit` | integer |  | Same as pageSize (kept for older callers). |

@@ -29,6 +29,7 @@ import { registerSiteTools } from "./tools/site.mjs";
 import { registerActivityTools } from "./tools/activity.mjs";
 import { registerPrTools } from "./tools/pr.mjs";
 import { registerGoogleUpdateTools } from "./tools/googleUpdates.mjs";
+import { registerBackupTools } from "./tools/backups.mjs";
 import { registerPlacementReportTools } from "./tools/placementReport.mjs";
 import { registerWorkResultsTools } from "./tools/workResults.mjs";
 import { registerWorkPlanDraftTools } from "./tools/workPlanDraft.mjs";
@@ -48,6 +49,13 @@ import { registerLinkmapDecisionTools } from "./tools/linkmapDecisions.mjs";
 import { registerAiTools } from "./tools/ai.mjs";
 import { registerCompetitorBacklinkTools } from "./tools/competitorBacklinks.mjs";
 import { registerFleetKeywordTools } from "./tools/fleetKeywords.mjs";
+import { registerRankTableTools } from "./tools/rankTable.mjs";
+import { registerImportTools } from "./tools/imports.mjs";
+import { registerCitationTools } from "./tools/citations.mjs";
+import { registerActionQueueTools } from "./tools/actionQueue.mjs";
+import { registerVendorTools } from "./tools/vendors.mjs";
+import { registerLinkSpendTools } from "./tools/linkSpend.mjs";
+import { DOMAIN_FILTER_SHAPE, LINK_FILTER_SHAPE, filterDomains, filterLinks, indexationOf, registerBacklinkTriageTools, sortDomains, sortLinks, usedFilters } from "./tools/backlinkTriage.mjs";
 
 const DATA_DIR = process.argv[2] || process.env.RANKLENS_DATA_DIR;
 if (!DATA_DIR && !vaultConfigured()) {
@@ -520,7 +528,11 @@ function fmtLink(e) {
     ...(e.domainRatingFrom ? { domainRatingFrom: e.domainRatingFrom } : {}),
     urlRating: e.urlRating ?? null,
     pageAscore: e.pageAscore ?? null,
+    ...(e.domainTraffic != null ? { domainTraffic: e.domainTraffic } : {}),
     linkLive: e.linkLive,
+    ...(e.lostBy?.length ? { reportedLostBy: e.lostBy } : {}),
+    indexation: indexationOf(e),
+    ...(e.verdict ? { verdict: e.verdict, verdictFrom: e.verdictFrom } : {}),
     firstSeen: e.firstSeen ?? null,
     lastSeen: e.lastSeen ?? null,
     reasons: e.reasons,
@@ -554,17 +566,18 @@ server.registerTool(
   {
     title: "List backlinks",
     description:
-      "Reconciled backlinks for a project (GSC × Ahrefs × Semrush × Mangools × DataForSEO), spam-quarantined domains hidden by default, paged with cursor. Optional filters: bucket (confirmed | gsc-only | crawler-unverified | crawler-indexed | crawler-not-indexed), tool (gsc | ahrefs | semrush | dataforseo = present in that tool), rel (dofollow | nofollow | ugc | sponsored), target (page URL substring).",
+      "Reconciled backlinks for a project (GSC × Ahrefs × Semrush × Mangools × DataForSEO), spam-quarantined domains hidden by default, paged with cursor. Optional filters (all combine): bucket (confirmed | gsc-only | crawler-unverified | crawler-indexed | crawler-not-indexed), tool (gsc | ahrefs | semrush | mangools | dataforseo = present in that tool), rel (dofollow | nofollow | ugc | sponsored), target (page URL substring); minDr/maxDr, minUr/maxUr, minTraffic/maxTraffic (the linking site's), anchorContains, referringDomain, live (live | lost | unknown), reportedLostBy (a tool), lostBefore (reported lost and last seen by this day), firstSeenFrom/To, lastSeenFrom/To, verdict (not-reviewed | reviewed | alive | unclaimed | removed | 404 | dead | toxic), indexation, spamFlag (Ahrefs' flag). sort: confidence (default) | dr | ur | traffic | first_seen | last_seen | domain, with order. Each link carries your verdict when there is one. To judge links: set_link_verdict; to move a whole site: set_domain_flag.",
     inputSchema: {
       project: z.string().optional(),
       bucket: z.enum(["confirmed", "gsc-only", "crawler-unverified", "crawler-indexed", "crawler-not-indexed"]).optional(),
-      tool: z.enum(["gsc", "ahrefs", "semrush", "dataforseo"]).optional(),
+      tool: z.enum(["gsc", "ahrefs", "semrush", "mangools", "dataforseo"]).optional(),
       rel: z.enum(["dofollow", "nofollow", "ugc", "sponsored"]).optional(),
       target: z.string().optional(),
+      ...LINK_FILTER_SHAPE,
       ...BACKLINK_PAGE,
     },
   },
-  async ({ project, bucket, tool, rel, target, cursor, pageSize, limit, excludeQuarantined = true }) => {
+  async ({ project, bucket, tool, rel, target, cursor, pageSize, limit, excludeQuarantined = true, ...more }) => {
     const p = await resolveProject(project);
     const { links, hasData, gscTruncated } = await quarantinedLinks(p);
     let out = excludeQuarantined ? links.filter((e) => !e.quarantined) : links;
@@ -572,15 +585,16 @@ server.registerTool(
     if (tool === "gsc") out = out.filter((e) => e.gsc !== "none");
     else if (tool === "ahrefs") out = out.filter((e) => e.inAhrefs);
     else if (tool === "semrush") out = out.filter((e) => e.inSemrush);
+    else if (tool === "mangools") out = out.filter((e) => e.inMangools);
     else if (tool === "dataforseo") out = out.filter((e) => e.inDataforseo);
     if (rel === "dofollow") out = out.filter((e) => !e.nofollow);
     else if (rel === "nofollow") out = out.filter((e) => e.nofollow);
     else if (rel === "ugc") out = out.filter((e) => e.ugc);
     else if (rel === "sponsored") out = out.filter((e) => e.sponsored);
     if (target) out = out.filter((e) => (e.targetUrlKey ?? "").toLowerCase().includes(target.toLowerCase()));
-    // Most-confirmed first (confirmed → gsc-only → …), then higher DR.
-    const rank = { confirmed: 0, "gsc-only": 1, "crawler-indexed": 2, "crawler-unverified": 3, "crawler-not-indexed": 4 };
-    out = [...out].sort((a, b) => rank[a.bucket] - rank[b.bucket] || (b.domainRating ?? -1) - (a.domainRating ?? -1));
+    out = filterLinks(out, more);
+    // Default: most-confirmed first (confirmed → gsc-only → …), then higher DR.
+    out = sortLinks(out, more);
     const page = paginate(out, cursor, pageSize ?? limit ?? 100);
     return json({
       project: p.project.name,
@@ -588,7 +602,7 @@ server.registerTool(
       gscTruncated,
       totalLinks: links.length,
       quarantinedHidden: excludeQuarantined ? links.filter((e) => e.quarantined).length : 0,
-      filters: { bucket: bucket ?? null, tool: tool ?? null, rel: rel ?? null, target: target ?? null },
+      filters: { bucket: bucket ?? null, tool: tool ?? null, rel: rel ?? null, target: target ?? null, ...usedFilters(more, LINK_FILTER_SHAPE) },
       matched: page.total,
       returned: page.returned,
       nextCursor: page.nextCursor,
@@ -781,24 +795,26 @@ server.registerTool(
   {
     title: "Referring-domain summary",
     description:
-      "Per referring-domain rollup recomputed from the export: presence per tool (GSC / Ahrefs / Semrush), link counts, best Domain Rating / Authority Score, and the domain's best (most-confirmed) bucket.",
+      "Per referring-domain rollup recomputed from the export: presence per tool (GSC / Ahrefs / Semrush / Mangools / DataForSEO), link counts, best Domain Rating / Authority Score, traffic, your verdict on the site, and the domain's best (most-confirmed) bucket. Optional filters (all combine): bucket, tool, minDr/maxDr, minTraffic/maxTraffic, minLinks/maxLinks, referringDomain, verdict (not-reviewed | reviewed | alive | unclaimed | removed | 404 | dead | toxic), firstSeenFrom/To, lastSeenFrom/To; sort dr (default) | traffic | links | first_seen | last_seen | domain, with order. Spam-quarantined sites hidden by default (set_domain_flag moves a site).",
     inputSchema: {
       project: z.string().optional(),
       bucket: z.enum(["confirmed", "gsc-only", "crawler-unverified", "crawler-indexed", "crawler-not-indexed"]).optional(),
+      ...DOMAIN_FILTER_SHAPE,
       ...BACKLINK_PAGE,
     },
   },
-  async ({ project, bucket, cursor, pageSize, limit, excludeQuarantined = true }) => {
+  async ({ project, bucket, cursor, pageSize, limit, excludeQuarantined = true, ...more }) => {
     const p = await resolveProject(project);
     const { domains, hasData, gscTruncated, reasonByDomain } = await quarantinedLinks(p);
     let out = bucket ? domains.filter((d) => d.bucket === bucket) : domains;
     if (excludeQuarantined && reasonByDomain) out = out.filter((d) => !reasonByDomain.has(d.domainKey));
-    out = [...out].sort((a, b) => (b.bestDomainRating ?? -1) - (a.bestDomainRating ?? -1) || b.linkCount - a.linkCount);
+    out = sortDomains(filterDomains(out, more), more);
     const page = paginate(out, cursor, pageSize ?? limit ?? 100);
     return json({
       project: p.project.name,
       hasBacklinkData: hasData,
       gscTruncated,
+      filters: usedFilters(more, DOMAIN_FILTER_SHAPE),
       total: domains.length,
       matched: page.total,
       returned: page.returned,
@@ -813,6 +829,7 @@ server.registerTool(
         inAhrefs: d.inAhrefs,
         inSemrush: d.inSemrush,
         inDataforseo: !!d.inDataforseo,
+        inMangools: !!d.inMangools,
         counts: {
           links: d.linkCount,
           followed: d.followedLinkCount,
@@ -825,8 +842,10 @@ server.registerTool(
         bestDomainRating: d.bestDomainRating ?? null,
         ...(d.domainRatingFrom ? { domainRatingFrom: d.domainRatingFrom } : {}),
         bestAscore: d.bestAscore ?? null,
+        ...(d.domainTraffic != null ? { domainTraffic: d.domainTraffic } : {}),
         firstSeen: d.firstSeen ?? null,
         lastSeen: d.lastSeen ?? null,
+        ...(d.verdict ? { verdict: d.verdict } : {}),
         ...(reasonByDomain?.has(d.domainKey) ? { quarantined: true, quarantineReason: reasonByDomain.get(d.domainKey) } : {}),
       })),
       note: GSC_SAMPLING_NOTE,
@@ -1038,6 +1057,7 @@ registerMarketplaceTools(server);
 registerPlacementTools(server);
 registerPlacementVerifyTools(server);
 registerGoogleUpdateTools(server);
+registerBackupTools(server);
 registerPlacementReportTools(server);
 registerWorkResultsTools(server);
 registerWorkPlanDraftTools(server);
@@ -1057,6 +1077,13 @@ registerLinkmapDecisionTools(server);
 registerAiTools(server);
 registerCompetitorBacklinkTools(server, { resolveExp: resolveProject, quarantinedLinks, anchorClassifier });
 registerFleetKeywordTools(server);
+registerBacklinkTriageTools(server, { resolveExp: resolveProject, quarantinedLinks });
+registerVendorTools(server);
+registerRankTableTools(server);
+registerImportTools(server);
+registerCitationTools(server, { resolveExp: resolveProject, quarantinedLinks });
+registerActionQueueTools(server, { resolveExp: resolveProject, quarantinedLinks });
+registerLinkSpendTools(server);
 registerSiteTools(server);
 registerActivityTools(server);
 registerPrTools(server);

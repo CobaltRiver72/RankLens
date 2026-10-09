@@ -267,7 +267,7 @@ export async function computeGap(projectId: string): Promise<SourceGapRow[]> {
 
   const queuedKeys = new Set(
     citationActions
-      .filter((a) => a.kind === "citation" && a.subjectKind === "domain")
+      .filter((a) => a.kind === "citation" && a.subjectKind === "domain" && a.status !== "dismissed")
       .map((a) => a.subjectKey),
   );
 
@@ -400,7 +400,11 @@ export async function queueCitation(projectId: string, entry: SourceLibraryEntry
     .equals([projectId, "domain", entry.domainKey])
     .filter((a) => a.kind === "citation")
     .first();
-  if (existing) return;
+  if (existing) {
+    // Taken off the plan through the MCP (status "dismissed"): queueing it again puts it back.
+    if (existing.status === "dismissed") await db.linkAction.update(existing.id, { status: "todo", updatedAt: Date.now() });
+    return;
+  }
 
   const now = Date.now();
   const action: LinkAction = {

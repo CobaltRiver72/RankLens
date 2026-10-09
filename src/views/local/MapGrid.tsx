@@ -327,7 +327,7 @@ export function MapGrid() {
               Scan
               <select value={sel} onChange={(e) => setSel(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm text-foreground">
                 {finished.map((s) => (
-                  <option key={s.id} value={s.id}>{when(s.startedAt)} · {s.metrics?.shareTop3 ?? "–"}% in the top 3</option>
+                  <option key={s.id} value={s.id}>{when(s.startedAt)}{s.baseline ? " (baseline)" : ""} · {s.metrics?.shareTop3 ?? "–"}% in the top 3</option>
                 ))}
               </select>
             </label>
@@ -338,7 +338,7 @@ export function MapGrid() {
               <select value={cmp} onChange={(e) => setCmp(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm text-foreground">
                 <option value="">Nothing</option>
                 {finished.filter((s) => s.id !== sel).map((s) => (
-                  <option key={s.id} value={s.id}>{when(s.startedAt)}</option>
+                  <option key={s.id} value={s.id}>{when(s.startedAt)}{s.baseline ? " (baseline)" : ""}</option>
                 ))}
               </select>
             </label>

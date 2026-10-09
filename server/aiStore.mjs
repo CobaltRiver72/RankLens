@@ -5,8 +5,9 @@
 //   ai_run     one row per run (a prompt × a platform × a sample): queued → posted (a DataForSEO task) → done | error
 //   ai_answer  what the answer said: named?, in what rank, cited?, whose pages, the competitors, the sources, the fan-out queries
 //
-// The full answer text (`markdown`) is kept for the newest 4 cycles of each client; older runs keep the extracted fields and the
-// sentence around the mention, so 40 clients do not fill the disk. Nothing here deletes a run.
+// The full answer text (`markdown`) is kept for 13 months, and a client's FIRST round (the baseline) keeps its text for good
+// (docs/DATA-PLAN.md §2.2); older runs keep the extracted fields and the sentence around the mention. About 5 KB an answer, a few MB
+// a client a year. Nothing here deletes a run.
 // ---------------------------------------------------------------------------
 
 import fs from "node:fs";
@@ -374,21 +375,23 @@ function create(db, file) {
       );
     },
 
-    /** Keep the full answer text for the newest `keep` cycles of each client; older answers keep their extracted fields and snippet. */
-    trimMarkdown(keep = 4, now = Date.now()) {
+    /**
+     * Keep the full answer text for `keepMonths` months (13); older answers keep their extracted fields and snippet. A client's FIRST round
+     * (its earliest cycle: the baseline) keeps its text for good, so "where we started" can always be shown word for word.
+     */
+    trimMarkdown(keepMonths = 13, now = Date.now()) {
+      const cutoff = (() => {
+        const d = new Date(now);
+        d.setUTCMonth(d.getUTCMonth() - keepMonths);
+        return d.getTime();
+      })();
       let freed = 0;
       for (const { client } of prep("SELECT DISTINCT client FROM ai_run").all()) {
-        const cycles = prep("SELECT DISTINCT cycle_at FROM ai_run WHERE client = ? AND kind = 'cycle' ORDER BY cycle_at DESC").all(client).map((r) => r.cycle_at);
-        const cutoff = cycles[keep - 1];
-        if (cutoff != null) {
-          freed += Number(
-            prep("UPDATE ai_answer SET markdown = '' WHERE markdown <> '' AND run_id IN (SELECT id FROM ai_run WHERE client = ? AND cycle_at < ? AND kind = 'cycle')").run(client, cutoff).changes,
-          );
-        }
-        // Daily and manual runs have no cycle of their own: they go as old as the newest cycle kept (or, with fewer cycles than that, after 60 days).
-        const before = cutoff ?? now - 60 * 86_400_000;
+        const first = prep("SELECT MIN(cycle_at) AS at FROM ai_run WHERE client = ? AND kind = 'cycle'").get(client)?.at ?? null;
         freed += Number(
-          prep("UPDATE ai_answer SET markdown = '' WHERE markdown <> '' AND run_id IN (SELECT id FROM ai_run WHERE client = ? AND kind IN ('daily', 'manual', 'pilot') AND COALESCE(done_at, created_at) < ?)").run(client, before).changes,
+          prep(
+            "UPDATE ai_answer SET markdown = '' WHERE markdown <> '' AND run_id IN (SELECT id FROM ai_run WHERE client = ? AND COALESCE(done_at, created_at) < ? AND NOT (kind = 'cycle' AND cycle_at = ?))",
+          ).run(client, cutoff, first ?? -1).changes,
         );
       }
       return freed;

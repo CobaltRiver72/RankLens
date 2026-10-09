@@ -24,7 +24,7 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 /**
  * @param {string} file  the live store
  * @param {string} dest  the backup's final name
- * @param {{ targetMBps?: number, pagesPerStep?: number, timeoutMs?: number }} [o]
+ * @param {{ targetMBps?: number, pagesPerStep?: number, timeoutMs?: number, check?: "quick"|"integrity" }} [o]
  * @returns {Promise<{ method: "backup"|"vacuum-into", bytes: number, ms: number, steps: number }>}
  */
 export function backupPaced(file, dest, o = {}) {
@@ -49,11 +49,11 @@ export async function assertRoomFor(file, dest, { margin = 64 * 1024 * 1024 } = 
   }
 }
 
-async function backupOne(file, dest, { targetMBps = 5, pagesPerStep = 256, timeoutMs = 30 * 60_000 } = {}) {
+async function backupOne(file, dest, { targetMBps = 5, pagesPerStep = 256, timeoutMs = 30 * 60_000, check = "quick" } = {}) {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   await assertRoomFor(file, dest);
   return new Promise((resolve, reject) => {
-    const w = new Worker(new URL(import.meta.url), { workerData: { file, dest, targetMBps, pagesPerStep } });
+    const w = new Worker(new URL(import.meta.url), { workerData: { file, dest, targetMBps, pagesPerStep, check } });
     const timer = setTimeout(() => {
       // terminate() skips the worker's own clean-up: remove its half-written copy here.
       void w.terminate().finally(() => removeTmp(`${dest}.partial`));
@@ -79,7 +79,7 @@ const removeTmp = (tmp) => {
   for (const f of [tmp, `${tmp}-journal`, `${tmp}-wal`, `${tmp}-shm`]) fs.rmSync(f, { force: true });
 };
 
-async function run({ file, dest, targetMBps, pagesPerStep }) {
+async function run({ file, dest, targetMBps, pagesPerStep, check: checkKind = "quick" }) {
   const sqlite = await import("node:sqlite");
   const { DatabaseSync } = sqlite;
   fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -124,7 +124,9 @@ async function run({ file, dest, targetMBps, pagesPerStep }) {
     for (const f of [`${tmp}-wal`, `${tmp}-shm`]) fs.rmSync(f, { force: true });
     const check = new DatabaseSync(tmp, { readOnly: true });
     try {
-      const ok = check.prepare("PRAGMA quick_check").get();
+      // `integrity` is the full check: every page and every index against its table. The daily copies of the small stores use it;
+      // the quick one stays the default for the big GSC store's local copy.
+      const ok = check.prepare(checkKind === "integrity" ? "PRAGMA integrity_check" : "PRAGMA quick_check").get();
       const tables = check.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'").get();
       if (Object.values(ok ?? {})[0] !== "ok" || !tables?.n) throw new Error("the copy did not verify");
     } finally {
@@ -139,8 +141,70 @@ async function run({ file, dest, targetMBps, pagesPerStep }) {
   return { method, bytes: fs.statSync(dest).size, ms: Date.now() - t0, steps };
 }
 
-if (!isMainThread && workerData?.dest && parentPort) {
+/**
+ * Open a database file read-only on a worker thread, run `PRAGMA integrity_check` (unless `integrity: false`), and count the rows of
+ * every table. Used on a copy before it is uploaded (the counts go into the set's manifest) and on a restored copy (they are compared
+ * with the manifest's). `sizes: true` adds the bytes each table and index takes (SQLite's dbstat; left out where the build has none).
+ * @returns {Promise<{ integrity: string|null, tables: Record<string, number>, sizes?: Record<string, number> }>}
+ */
+export function inspectSqlite(file, { timeoutMs = 30 * 60_000, integrity = true, sizes = false } = {}) {
+  return new Promise((resolve, reject) => {
+    const w = new Worker(new URL(import.meta.url), { workerData: { inspect: file, integrity, sizes } });
+    const timer = setTimeout(() => {
+      void w.terminate();
+      reject(new Error(`checking ${path.basename(file)} did not finish in ${Math.round(timeoutMs / 60_000)} min`));
+    }, timeoutMs);
+    w.once("message", (m) => {
+      clearTimeout(timer);
+      if (m.ok) resolve(m.result);
+      else reject(new Error(m.error));
+    });
+    w.once("error", (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+    w.once("exit", (code) => {
+      clearTimeout(timer);
+      if (code !== 0) reject(new Error(`check worker exited with code ${code}`));
+    });
+  });
+}
+
+async function inspect(file, { integrity: wantIntegrity = true, sizes: wantSizes = false } = {}) {
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    let integrity = null;
+    if (wantIntegrity) {
+      const first = db.prepare("PRAGMA integrity_check").all();
+      // One row "ok" when sound; otherwise a row per problem (the first few are enough to read).
+      integrity = first.length === 1 && Object.values(first[0])[0] === "ok" ? "ok" : first.slice(0, 5).map((r) => Object.values(r)[0]).join("; ");
+    }
+    const tables = {};
+    for (const t of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()) {
+      tables[t.name] = Number(db.prepare(`SELECT COUNT(*) AS n FROM "${String(t.name).replaceAll('"', '""')}"`).get().n);
+    }
+    const out = { integrity, tables };
+    if (wantSizes) {
+      try {
+        out.sizes = Object.fromEntries(db.prepare("SELECT name, SUM(pgsize) AS bytes FROM dbstat GROUP BY name").all().map((r) => [r.name, Number(r.bytes)]));
+      } catch {
+        /* this SQLite has no dbstat: the row counts stand in */
+      }
+    }
+    return out;
+  } finally {
+    db.close();
+  }
+}
+
+if (!isMainThread && parentPort && workerData?.dest) {
   run(workerData).then(
+    (result) => parentPort.postMessage({ ok: true, result }),
+    (e) => parentPort.postMessage({ ok: false, error: String(e?.message || e) }),
+  );
+} else if (!isMainThread && parentPort && workerData?.inspect) {
+  inspect(workerData.inspect, workerData).then(
     (result) => parentPort.postMessage({ ok: true, result }),
     (e) => parentPort.postMessage({ ok: false, error: String(e?.message || e) }),
   );

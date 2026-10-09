@@ -5,23 +5,34 @@
 //
 // One "set" per day, under sets/<YYYY-MM-DD>/:
 //   gsc.sqlite.gz      the day's verified local backup of the GSC store
+//   reports.sqlite.gz  the stored client reports
+//   market.sqlite.gz   rank checks, map grids, GBP, competitor links (docs/DATA-PLAN.md §3.1)
+//   ai.sqlite.gz       AI Visibility runs and answers
+//   places.sqlite.gz   the shops-in-the-area database
 //   vault.json.gz      the vault (every project's records)
 //   activity.jsonl.gz  Claude's activity log
 //   clients.json.gz    the client registry
+//   files-keys.json.gz the key list of the ranklens-files bucket (the files themselves are already in R2)
 //   manifest.json      written LAST: a set without one is unfinished, and is removed
+//                      (it carries each database's integrity check and row counts: the monthly restore test compares them)
+// A database is copied with SQLite's online backup, paced, and `PRAGMA integrity_check` must say "ok" before it is uploaded: a copy
+// that fails is left out of the set and raises an alert, never uploaded as if it were good.
 // Secrets stay on the server: the Google token and the companion's token are
 // never part of a set.
 //
 // STAYING FREE. R2's free tier is 10 GB-month of storage, 1M writes and 10M
 // reads a month. This keeps under it by construction, not by hope:
-//   - the bucket never holds more than `capBytes` (8 GB unless set lower):
-//     before a set is uploaded, the oldest sets are removed until the new one
+//   - the bucket never holds more than `capBytes` (5 GB; a setting the owner can change, never raised by the code):
+//     before a set is uploaded, sets past retention and then the oldest unprotected sets are removed until the new one
 //     fits, and an upload that would pass the cap anyway is stopped part-way
 //     and its parts discarded;
-//   - retention keeps 7 daily, 4 weekly and 6 monthly sets, and never fewer
-//     than the newest one;
+//   - retention keeps 7 daily, 5 weekly and 13 monthly sets, never fewer than the newest one, and FOR GOOD every January 1st set
+//     and the set of each client's start day (`startedOn`). The cap guard never removes those: it stops and warns;
 //   - a day costs a few dozen writes (16 MiB parts), a month about 2,000.
 // Downloads from R2 cost nothing.
+//
+// Also here: the archive a client's data is written to before it is deleted for good (archive/<client>/<date>.tar.gz, kept 13
+// months), the monthly restore test's result and the alerts (a failed set, a failed restore test, a size warning).
 //
 // The bucket must be RankLens's alone (a name starting "ranklens"), so this can
 // never be pointed at — and prune — another project's bucket.
@@ -38,6 +49,7 @@ import zlib from "node:zlib";
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { createR2Client } from "./r2Client.mjs";
+import { inspectSqlite } from "./gscBackup.mjs";
 
 // R2's free 10 GB is for the whole account, every bucket together. Backups get
 // 5 GB and the files bucket (filesStore.mjs) 4 GB: 9 GB in all, and neither
@@ -45,6 +57,12 @@ import { createR2Client } from "./r2Client.mjs";
 export const DEFAULT_CAP_BYTES = 5e9;
 /** Never above this, whatever the environment says: with the files bucket's 4 GB, under the free 10 GB. */
 export const MAX_CAP_BYTES = 5.5e9;
+/** The most the owner can set the cap to in the app (docs/DATA-PLAN.md §8, decision 1). Past 10 GB across both buckets R2 charges. */
+export const MAX_SETTABLE_CAP_BYTES = 20e9;
+export const MIN_SETTABLE_CAP_BYTES = 1e9;
+export const RETENTION = { daily: 7, weekly: 5, monthly: 13 };
+/** An archive of a deleted client is kept this long. */
+export const ARCHIVE_KEEP_MONTHS = 13;
 export const PART_BYTES = 16 * 1024 * 1024;
 export const BUCKET_RE = /^ranklens[a-z0-9-]{0,55}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -87,28 +105,54 @@ function weekOf(date) {
 }
 
 /**
- * Which set dates to keep: the newest `daily`, the newest of each of the
- * newest `weekly` weeks, and of each of the newest `monthly` months.
+ * Which set dates to keep for a while: the newest `daily`, the newest of each of the newest `weekly` weeks, and the FIRST of each of
+ * the newest `monthly` months (the 1st, or the nearest set after it). What is kept for good is planProtected's.
  */
-export function planRetention(dates, { daily = 7, weekly = 4, monthly = 6 } = {}) {
+export function planRetention(dates, { daily = RETENTION.daily, weekly = RETENTION.weekly, monthly = RETENTION.monthly } = {}) {
   const sorted = [...new Set(dates)].filter((d) => DATE_RE.test(d)).sort().reverse();
   const keep = new Set(sorted.slice(0, daily));
-  const newestPer = (keyOf, n) => {
-    const seen = new Set();
-    for (const d of sorted) {
-      const k = keyOf(d);
-      if (seen.has(k)) continue;
-      if (seen.size >= n) break;
-      seen.add(k);
-      keep.add(d);
-    }
-  };
-  newestPer(weekOf, weekly);
-  newestPer((d) => d.slice(0, 7), monthly);
+  const seenWeeks = new Set();
+  for (const d of sorted) {
+    const k = weekOf(d);
+    if (seenWeeks.has(k)) continue;
+    if (seenWeeks.size >= weekly) break;
+    seenWeeks.add(k);
+    keep.add(d);
+  }
+  const firstOfMonth = new Map();
+  for (const d of [...sorted].reverse()) if (!firstOfMonth.has(d.slice(0, 7))) firstOfMonth.set(d.slice(0, 7), d);
+  for (const m of [...firstOfMonth.keys()].sort().reverse().slice(0, monthly)) keep.add(firstOfMonth.get(m));
   return keep;
 }
 
-/** The bucket's objects grouped into sets: { date, bytes, keys, complete }. */
+/**
+ * The sets kept FOR GOOD, with why: each year's January 1st set (the 1st, or the nearest set after it within January) and, for every
+ * client with a start day (`startedOn`, set on the project), the set of that day or the nearest one after it. A start day that has
+ * no set yet (it is today or later) protects nothing until its set exists.
+ * @param {string[]} dates
+ * @param {{ startedOn?: Array<{ name?: string, startedOn?: string }> }} [o]
+ * @returns {Map<string, string[]>} date → reasons
+ */
+export function planProtected(dates, { startedOn = [] } = {}) {
+  const sorted = [...new Set(dates)].filter((d) => DATE_RE.test(d)).sort();
+  const out = new Map();
+  const add = (d, why) => out.set(d, [...(out.get(d) ?? []), why]);
+  const seenYears = new Set();
+  for (const d of sorted) {
+    if (d.slice(5, 7) !== "01" || seenYears.has(d.slice(0, 4))) continue;
+    seenYears.add(d.slice(0, 4));
+    add(d, `January 1st ${d.slice(0, 4)}`);
+  }
+  for (const c of startedOn) {
+    const day = String(c?.startedOn ?? "");
+    if (!DATE_RE.test(day)) continue;
+    const d = sorted.find((x) => x >= day);
+    if (d) add(d, `start of ${c.name || "a client"} (${day})`);
+  }
+  return out;
+}
+
+/** The bucket's objects grouped into sets: { date, bytes, keys, complete }. Anything else (archives) counts as `otherBytes`. */
 export function groupSets(objects) {
   const sets = new Map();
   let otherBytes = 0;
@@ -126,6 +170,23 @@ export function groupSets(objects) {
     sets.set(m[1], s);
   }
   return { sets: [...sets.values()].sort((a, b) => a.date.localeCompare(b.date)), otherBytes };
+}
+
+/** The archives of deleted clients in a listing: { key, client, date, bytes }. */
+export function groupArchives(objects) {
+  const out = [];
+  for (const o of objects) {
+    const m = /^archive\/([^/]+)\/(\d{4}-\d{2}-\d{2})\.tar\.gz$/.exec(o.key);
+    if (m) out.push({ key: o.key, client: m[1], date: m[2], bytes: o.size });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date) || a.client.localeCompare(b.client));
+}
+
+/** The date `months` calendar months before `now`, as YYYY-MM-DD. */
+export function monthsAgo(now, months) {
+  const d = new Date(now);
+  d.setUTCMonth(d.getUTCMonth() - months);
+  return d.toISOString().slice(0, 10);
 }
 
 // --- streaming upload ---------------------------------------------------------
@@ -150,10 +211,12 @@ class OverCap extends Error {}
  * Gzip `file` into `key`, in 16 MiB parts (one PUT when it is smaller).
  * `room` is the bytes it may use before the bucket would pass the cap.
  */
-async function uploadFileGz(r2, key, file, { mbps, room, meta = {} }) {
+async function uploadFileGz(r2, key, file, { mbps, room, meta = {}, gzip = true }) {
   const hash = createHash("sha256");
   const counter = { raw: 0 };
-  const gz = Readable.from(pacedRead(file, mbps, hash, counter)).pipe(zlib.createGzip({ level: 6 }));
+  // `gzip: false` is for a file that already is a .gz (an archive): sent as it is.
+  const source = Readable.from(pacedRead(file, mbps, hash, counter));
+  const gz = gzip ? source.pipe(zlib.createGzip({ level: 6 })) : source;
   let pending = [];
   let pendingBytes = 0;
   let sent = 0;
@@ -192,11 +255,12 @@ async function uploadFileGz(r2, key, file, { mbps, room, meta = {} }) {
   return { key, rawBytes: counter.raw, gzBytes: sent, sha256: hash.digest("hex") };
 }
 
-/** Read an object back, gunzip it, and hash it. */
-async function readBackGz(r2, key) {
+/** Read an object back, gunzip it (unless it is kept as it is), and hash it. */
+async function readBackGz(r2, key, { gunzip = true } = {}) {
   const hash = createHash("sha256");
   let bytes = 0;
-  const body = Readable.fromWeb(await r2.get(key)).pipe(zlib.createGunzip());
+  const raw = Readable.fromWeb(await r2.get(key));
+  const body = gunzip ? raw.pipe(zlib.createGunzip()) : raw;
   for await (const chunk of body) {
     hash.update(chunk);
     bytes += chunk.length;
@@ -206,27 +270,33 @@ async function readBackGz(r2, key) {
 
 // --- the job ------------------------------------------------------------------
 
+const ALERT_KINDS = new Set(["backup-failed", "backup-incomplete", "restore-test-failed", "size-warning", "cap-blocked", "archive-failed"]);
+
 /**
  * @param {{
  *   config: ReturnType<typeof r2ConfigFromEnv>,
  *   stateFile: string,
- *   sources: () => Promise<{ files: { name: string, path: string }[], waiting?: string }>,
+ *   sources: () => Promise<{ files: { name: string, path: string, sqlite?: boolean }[], waiting?: string, problems?: string[] }>,
+ *   startDays?: () => Promise<Array<{ name?: string, startedOn?: string }>>,   // each client's start day (project.startedOn), read from the vault
+ *   inspect?: (file: string) => Promise<{ integrity: string, tables: Record<string, number> }>,
  *   readMBps?: number,
  *   client?: ReturnType<typeof createR2Client>,
  *   now?: () => Date,
  *   log?: Pick<Console, "log" | "warn">,
  * }} o
  */
-export function createOffsiteBackup({ config, stateFile, sources, readMBps = 5, client, now = () => new Date(), log = console }) {
+export function createOffsiteBackup({ config, stateFile, sources, startDays = async () => [], inspect = inspectSqlite, readMBps = 5, client, now = () => new Date(), log = console }) {
   const r2 = config.ok ? (client ?? createR2Client(config)) : null;
+  const settingsFile = path.join(path.dirname(stateFile), "settings.json");
   let running = null;
   let state = loadState();
+  let settings = loadSettings();
 
   function loadState() {
     try {
-      return JSON.parse(fs.readFileSync(stateFile, "utf8"));
+      return { alerts: [], protected: {}, ...JSON.parse(fs.readFileSync(stateFile, "utf8")) };
     } catch {
-      return { lastSetDate: null, last: null, sets: [], usedBytes: null };
+      return { lastSetDate: null, last: null, sets: [], usedBytes: null, alerts: [], protected: {} };
     }
   }
   async function saveState() {
@@ -235,6 +305,26 @@ export function createOffsiteBackup({ config, stateFile, sources, readMBps = 5, 
     await fsp.writeFile(tmp, JSON.stringify(state, null, 1));
     await fsp.rename(tmp, stateFile);
   }
+  function loadSettings() {
+    try {
+      const v = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
+      return Number.isFinite(v?.capBytes) ? { capBytes: v.capBytes } : {};
+    } catch {
+      return {};
+    }
+  }
+  /** The cap in force: the owner's setting if there is one, else the environment's (default 5 GB). */
+  const capBytes = () => (settings.capBytes != null ? Math.min(MAX_SETTABLE_CAP_BYTES, Math.max(MIN_SETTABLE_CAP_BYTES, settings.capBytes)) : config.capBytes);
+
+  // --- alerts: raised by a failure, cleared by the next success of the same kind --------------------------------------------
+  function raise(kind, message) {
+    if (!ALERT_KINDS.has(kind)) throw new Error(`unknown alert kind ${kind}`);
+    state.alerts = [...(state.alerts ?? []).filter((a) => a.kind !== kind), { kind, message: String(message).slice(0, 600), at: now().toISOString() }];
+    log.warn(`[offsite] ALERT ${kind}: ${message}`);
+  }
+  function clear(kind) {
+    if ((state.alerts ?? []).some((a) => a.kind === kind)) state.alerts = state.alerts.filter((a) => a.kind !== kind);
+  }
 
   async function removeSet(set, why) {
     for (const k of set.keys) await r2.delete(k);
@@ -242,8 +332,9 @@ export function createOffsiteBackup({ config, stateFile, sources, readMBps = 5, 
   }
 
   async function listing() {
-    const { sets, otherBytes } = groupSets(await r2.list(""));
-    return { sets, otherBytes, used: otherBytes + sets.reduce((n, s) => n + s.bytes, 0) };
+    const objects = await r2.list("");
+    const { sets, otherBytes } = groupSets(objects);
+    return { sets, otherBytes, archives: groupArchives(objects), used: otherBytes + sets.reduce((n, s) => n + s.bytes, 0) };
   }
 
   /** Parts of uploads that never finished (a restart mid-upload) count as storage: discard them. */
@@ -256,6 +347,33 @@ export function createOffsiteBackup({ config, stateFile, sources, readMBps = 5, 
     }
   }
 
+  /** What is kept for good among `dates`, remembered: a set once protected stays so (the state file is a note; the rules rebuild it). */
+  async function protectedSets(dates) {
+    let days = [];
+    try {
+      days = await startDays();
+    } catch (e) {
+      log.warn(`[offsite] could not read the clients' start days: ${e?.message || e}`);
+    }
+    const planned = planProtected(dates, { startedOn: days });
+    const have = new Set(dates);
+    const merged = {};
+    for (const [d, why] of Object.entries(state.protected ?? {})) if (have.has(d)) merged[d] = why;
+    for (const [d, why] of planned) merged[d] = [...new Set([...(merged[d] ?? []), ...why])];
+    state.protected = merged;
+    return merged;
+  }
+
+  /** Archives older than 13 months go. */
+  async function pruneArchives(archives) {
+    const cutoff = monthsAgo(now().getTime(), ARCHIVE_KEEP_MONTHS);
+    for (const a of archives) {
+      if (a.date >= cutoff) continue;
+      await r2.delete(a.key);
+      log.log(`[offsite] removed archive ${a.key}: older than ${ARCHIVE_KEEP_MONTHS} months`);
+    }
+  }
+
   async function run({ force = false } = {}) {
     const date = now().toISOString().slice(0, 10);
     const t0 = Date.now();
@@ -264,15 +382,32 @@ export function createOffsiteBackup({ config, stateFile, sources, readMBps = 5, 
     // Even a run asked for by hand waits: a set made now would lack the GSC
     // store and still count as today's.
     if (src.waiting) return { ok: true, skipped: "waiting", reason: src.waiting, date };
+    const problems = [...(src.problems ?? [])];
     const files = [];
     for (const f of src.files) {
       const st = await fsp.stat(f.path).catch(() => null);
-      if (st?.isFile()) files.push({ ...f, size: st.size });
+      if (!st?.isFile()) continue;
+      const entry = { ...f, size: st.size };
+      // A database must pass SQLite's own integrity check before it leaves this disk; its row counts go in the manifest.
+      if (f.sqlite) {
+        try {
+          const found = await inspect(f.path);
+          if (found.integrity !== "ok") {
+            problems.push(`${f.name} failed its integrity check (${found.integrity}) and was left out of today's set`);
+            continue;
+          }
+          entry.tables = found.tables;
+        } catch (e) {
+          problems.push(`${f.name} could not be checked (${e?.message || e}) and was left out of today's set`);
+          continue;
+        }
+      }
+      files.push(entry);
     }
-    if (!files.length) return { ok: false, code: "nothing-to-back-up", date };
+    if (!files.length) return fail(date, t0, "nothing-to-back-up", problems.join("; ") || "no files to back up");
 
     await abortStale();
-    let { sets, used } = await listing();
+    let { sets, used, archives } = await listing();
 
     // Unfinished sets (no manifest) from an earlier day were interrupted: not backups.
     for (const s of sets.filter((s) => !s.complete)) {
@@ -292,25 +427,43 @@ export function createOffsiteBackup({ config, stateFile, sources, readMBps = 5, 
     const raw = files.reduce((n, f) => n + f.size, 0);
     const ratio = state.last?.ok && state.last.rawBytes > 0 ? Math.min(1, (state.last.gzBytes / state.last.rawBytes) * 1.5) : 1;
     const estimate = Math.ceil(raw * ratio) + 64 * 1024;
-    // Oldest first, but the newest set is never removed to make room: if even
-    // that does not leave room, the new set is not uploaded at all.
-    while (used + estimate > config.capBytes && sets.length > 1) {
-      const oldest = sets.shift();
-      await removeSet(oldest, `making room under the ${Math.round(config.capBytes / 1e9)} GB cap`);
-      used -= oldest.bytes;
+    const cap = capBytes();
+    const capGb = `${+(cap / 1e9).toFixed(1)} GB`;
+    // Room first from what retention would drop anyway, then from the oldest sets that are not kept for good. The newest set is
+    // never removed to make room, and neither is a protected one: if that is not enough, the new set is not uploaded, and it is said.
+    const forever = await protectedSets([...sets.map((s) => s.date), date]);
+    if (used + estimate > cap) {
+      const planned = planRetention([...sets.map((s) => s.date), date]);
+      for (const s of [...sets]) {
+        if (used + estimate <= cap) break;
+        if (planned.has(s.date) || forever[s.date]) continue;
+        await removeSet(s, `past retention, making room under the ${capGb} cap`);
+        used -= s.bytes;
+        sets = sets.filter((x) => x !== s);
+      }
+      for (const s of [...sets].slice(0, -1)) {
+        if (used + estimate <= cap) break;
+        if (forever[s.date]) continue;
+        await removeSet(s, `making room under the ${capGb} cap`);
+        used -= s.bytes;
+        sets = sets.filter((x) => x !== s);
+      }
     }
-    if (used + estimate > config.capBytes) {
-      return fail(date, t0, "over-cap", `the new copy (~${Math.round(estimate / 1e6)} MB) would pass the ${Math.round(config.capBytes / 1e9)} GB cap`);
+    if (used + estimate > cap) {
+      const keptBytes = sets.filter((s) => forever[s.date]).reduce((n, s) => n + s.bytes, 0);
+      raise("cap-blocked", `Today's backup (~${Math.round(estimate / 1e6)} MB) would pass the ${capGb} cap and nothing more can be removed: ${Object.keys(forever).length} sets kept for good use ${(keptBytes / 1e9).toFixed(2)} GB. Nothing was deleted. Raise the cap in the Backups card, or say which sets can go.`);
+      return fail(date, t0, "over-cap", `the new copy (~${Math.round(estimate / 1e6)} MB) would pass the ${capGb} cap, and every set that could go is kept for good`, { alerted: true });
     }
 
     const uploaded = [];
     try {
       for (const f of files) {
         const key = `sets/${date}/${f.name}.gz`;
-        const room = config.capBytes - used - uploaded.reduce((n, u) => n + u.gzBytes, 0);
-        uploaded.push({ name: f.name, ...(await uploadFileGz(r2, key, f.path, { mbps: readMBps, room, meta: { date } })) });
+        const room = cap - used - uploaded.reduce((n, u) => n + u.gzBytes, 0);
+        const up = await uploadFileGz(r2, key, f.path, { mbps: readMBps, room, meta: { date } });
+        uploaded.push({ name: f.name, ...up, ...(f.tables ? { integrity: "ok", tables: f.tables } : {}) });
       }
-      const manifest = { app: "ranklens", date, createdAt: now().toISOString(), files: uploaded };
+      const manifest = { app: "ranklens", date, createdAt: now().toISOString(), files: uploaded, ...(problems.length ? { problems } : {}) };
       await r2.putObject(`sets/${date}/manifest.json`, Buffer.from(JSON.stringify(manifest, null, 1)), { contentType: "application/json" });
 
       // Read it back: a set only counts once R2 returns exactly what was sent.
@@ -325,30 +478,50 @@ export function createOffsiteBackup({ config, stateFile, sources, readMBps = 5, 
       return fail(date, t0, e instanceof OverCap ? "over-cap" : "upload-failed", e?.message || String(e));
     }
 
-    // Retention, now that the new set is safely there.
-    const all = [...sets, { date, complete: true }];
-    const keep = planRetention(all.map((s) => s.date));
-    for (const s of sets) if (!keep.has(s.date)) await removeSet(s, "past retention (7 daily, 4 weekly, 6 monthly)");
+    // Retention, now that the new set is safely there. What is kept for good is never in this list.
+    const all = [...sets.map((s) => s.date), date];
+    const keep = planRetention(all);
+    const kept = await protectedSets(all);
+    for (const s of sets) if (!keep.has(s.date) && !kept[s.date]) await removeSet(s, `past retention (${RETENTION.daily} daily, ${RETENTION.weekly} weekly, ${RETENTION.monthly} monthly)`);
+    await pruneArchives(archives);
 
     const after = await listing();
+    await protectedSets(after.sets.filter((s) => s.complete).map((s) => s.date));
     const rawBytes = uploaded.reduce((n, u) => n + u.rawBytes, 0);
     const gzBytes = uploaded.reduce((n, u) => n + u.gzBytes, 0);
+    clear("backup-failed");
+    clear("cap-blocked");
+    if (problems.length) raise("backup-incomplete", `Today's set is missing something: ${problems.join("; ")}`);
+    else clear("backup-incomplete");
     state = {
+      ...state,
       lastSetDate: date,
-      last: { ok: true, date, at: now().toISOString(), ms: Date.now() - t0, rawBytes, gzBytes, files: uploaded.map(({ name, rawBytes, gzBytes }) => ({ name, rawBytes, gzBytes })) },
+      last: { ok: true, date, at: now().toISOString(), ms: Date.now() - t0, rawBytes, gzBytes, files: uploaded.map(({ name, rawBytes, gzBytes }) => ({ name, rawBytes, gzBytes })), ...(problems.length ? { problems } : {}) },
       sets: after.sets.filter((s) => s.complete).map((s) => ({ date: s.date, bytes: s.bytes })),
+      archives: after.archives.map(({ client, date, bytes }) => ({ client, date, bytes })),
       usedBytes: after.used,
     };
     await saveState();
-    log.log(`[offsite] set ${date}: ${Math.round(rawBytes / 1e6)} MB → ${Math.round(gzBytes / 1e6)} MB in R2, checked; bucket ${(after.used / 1e9).toFixed(2)} of ${Math.round(config.capBytes / 1e9)} GB, ${state.sets.length} sets`);
-    return { ok: true, date, rawBytes, gzBytes, usedBytes: after.used, sets: state.sets.length };
+    log.log(`[offsite] set ${date}: ${Math.round(rawBytes / 1e6)} MB → ${Math.round(gzBytes / 1e6)} MB in R2, checked; bucket ${(after.used / 1e9).toFixed(2)} of ${capGb}, ${state.sets.length} sets`);
+    return { ok: true, date, rawBytes, gzBytes, usedBytes: after.used, sets: state.sets.length, ...(problems.length ? { problems } : {}) };
   }
 
-  async function fail(date, t0, code, message) {
+  async function fail(date, t0, code, message, { alerted = false } = {}) {
+    if (code === "over-cap") {
+      if (!alerted) raise("cap-blocked", `The ${date} backup stopped part-way: it would pass the ${+(capBytes() / 1e9).toFixed(1)} GB cap. Nothing was deleted.`);
+      clear("backup-failed");
+    } else raise("backup-failed", `The ${date} backup was not made: ${message}`);
     state = { ...state, last: { ok: false, date, at: now().toISOString(), ms: Date.now() - t0, code, message } };
     await saveState().catch(() => {});
     log.warn(`[offsite] set ${date} not made: ${message}`);
     return { ok: false, code, message, date };
+  }
+
+  /** A JSON object kept in R2 (a set's manifest). */
+  async function readJson(key) {
+    const chunks = [];
+    for await (const c of Readable.fromWeb(await r2.get(key))) chunks.push(c);
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
   }
 
   return {
@@ -372,9 +545,7 @@ export function createOffsiteBackup({ config, stateFile, sources, readMBps = 5, 
       if (!DATE_RE.test(String(date))) return { ok: false, code: "bad-date" };
       let manifest;
       try {
-        const chunks = [];
-        for await (const c of Readable.fromWeb(await r2.get(`sets/${date}/manifest.json`))) chunks.push(c);
-        manifest = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        manifest = await readJson(`sets/${date}/manifest.json`);
       } catch (e) {
         return { ok: false, code: "no-such-set", message: `no finished set for ${date}: ${e?.message || e}` };
       }
@@ -386,14 +557,83 @@ export function createOffsiteBackup({ config, stateFile, sources, readMBps = 5, 
       return { ok: files.every((f) => f.ok), date, files };
     },
 
+    // --- for the restore test (restoreDrill.mjs) and the archive of a deleted client (clientArchive.mjs) --------------------------
+
+    /** Finished sets in R2 now, oldest first: { date, bytes }. */
+    async completeSets() {
+      if (!r2) return [];
+      return (await listing()).sets.filter((s) => s.complete).map((s) => ({ date: s.date, bytes: s.bytes }));
+    },
+    /** A set's manifest. */
+    manifest: (date) => (r2 ? readJson(`sets/${date}/manifest.json`) : Promise.reject(new Error("not configured"))),
+    /** An object as a web stream. */
+    get: (key) => r2.get(key),
+
+    /** Store a finished .tar.gz as archive/<client>/<date>.tar.gz and read it back. Refuses what would pass the cap. */
+    async putArchive(client, file, { mbps = readMBps } = {}) {
+      if (!r2) throw Object.assign(new Error(config.reason), { code: "not-configured" });
+      const safe = String(client).replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 80);
+      const key = `archive/${safe}/${now().toISOString().slice(0, 10)}.tar.gz`;
+      const { used } = await listing();
+      const room = capBytes() - used;
+      try {
+        const up = await uploadFileGz(r2, key, file, { mbps, room, gzip: false });
+        const back = await readBackGz(r2, key, { gunzip: false });
+        if (back.sha256 !== up.sha256 || back.bytes !== up.rawBytes) throw new Error("the archive read back differently from what was sent");
+        clear("archive-failed");
+        state.archives = [...(state.archives ?? []).filter((a) => a.client !== safe || a.date !== key.slice(-17, -7)), { client: safe, date: key.slice(-17, -7), bytes: up.gzBytes }];
+        state.usedBytes = (state.usedBytes ?? 0) + up.gzBytes;
+        await saveState().catch(() => {});
+        log.log(`[offsite] archived ${client} → ${key} (${Math.round(up.gzBytes / 1e6)} MB)`);
+        return { ok: true, key, bytes: up.gzBytes, sha256: up.sha256 };
+      } catch (e) {
+        await r2.delete(key).catch(() => {});
+        raise("archive-failed", `The archive of ${client} was not made: ${e?.message || e}`);
+        await saveState().catch(() => {});
+        throw Object.assign(e instanceof Error ? e : new Error(String(e)), { code: e instanceof OverCap ? "over-cap" : "upload-failed" });
+      }
+    },
+
+    // --- alerts and what the other jobs record -------------------------------------------------------------------------------
+    raise,
+    clear,
+    /** Remember a job's result (the restore test, the size check) in the state file. */
+    async record(key, value) {
+      state = { ...state, [key]: value };
+      await saveState();
+    },
+    /** Raise or clear an alert and save. */
+    async setAlert(kind, message) {
+      if (message) raise(kind, message);
+      else clear(kind);
+      await saveState();
+    },
+
+    /** The owner's cap, from the app. Never called by the code itself. */
+    async setCapBytes(bytes) {
+      const n = Number(bytes);
+      if (!Number.isFinite(n) || n < MIN_SETTABLE_CAP_BYTES || n > MAX_SETTABLE_CAP_BYTES) {
+        throw Object.assign(new Error(`the cap must be between ${MIN_SETTABLE_CAP_BYTES / 1e9} and ${MAX_SETTABLE_CAP_BYTES / 1e9} GB`), { code: "bad-cap" });
+      }
+      settings = { capBytes: Math.round(n) };
+      await fsp.mkdir(path.dirname(settingsFile), { recursive: true });
+      await fsp.writeFile(settingsFile, JSON.stringify(settings));
+      return capBytes();
+    },
+    capBytes,
+
     status() {
       return {
         configured: config.ok,
         reason: config.ok ? undefined : config.reason,
         bucket: config.bucket,
-        capBytes: config.capBytes,
+        capBytes: capBytes(),
+        capLimits: { minBytes: MIN_SETTABLE_CAP_BYTES, maxBytes: MAX_SETTABLE_CAP_BYTES, defaultBytes: DEFAULT_CAP_BYTES, fromEnvironment: config.capBytes },
+        retention: RETENTION,
         running: !!running,
         ...state,
+        // The sets with why any is kept for good.
+        sets: (state.sets ?? []).map((s) => ({ ...s, ...(state.protected?.[s.date] ? { keptForGood: state.protected[s.date] } : {}) })),
       };
     },
   };

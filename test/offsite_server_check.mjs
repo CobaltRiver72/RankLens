@@ -20,7 +20,7 @@ const vaultDir = path.join(stateDir, "vault");
 const dataDir = path.join(stateDir, "companion");
 fs.mkdirSync(vaultDir, { recursive: true });
 fs.mkdirSync(dataDir, { recursive: true });
-fs.writeFileSync(path.join(vaultDir, "ranklens-vault.json"), JSON.stringify({ version: 1, tables: { project: [{ id: "p1", name: "Throwaway" }] } }));
+fs.writeFileSync(path.join(vaultDir, "ranklens-vault.json"), JSON.stringify({ project: [{ id: "p1", name: "Throwaway" }] }));
 fs.writeFileSync(path.join(dataDir, "clients.json"), JSON.stringify([{ clientId: "c1", name: "Throwaway" }]));
 fs.writeFileSync(path.join(dataDir, "gsc-token.json"), JSON.stringify({ refresh_token: "must-never-leave" }));
 
@@ -43,6 +43,7 @@ const child = spawn(process.execPath, [path.resolve("server/index.mjs")], {
     RANKLENS_R2_ACCESS_KEY_ID: creds.accessKeyId,
     RANKLENS_R2_SECRET_ACCESS_KEY: creds.secretAccessKey,
     RANKLENS_R2_BUCKET: creds.bucket,
+    RANKLENS_R2_FILES_BUCKET: creds.bucket, // the fake has one bucket: the file store's key list is read from it too
     RANKLENS_R2_ENDPOINT: fake.endpoint,
     RANKLENS_R2_READ_MBPS: "50",
   },
@@ -111,7 +112,21 @@ try {
   assert.equal(s2.last?.ok, true, JSON.stringify(s2.last));
   assert.equal(s2.lastSetDate, today);
   const keys = [...fake.objects.keys()].sort();
-  assert.deepEqual(keys, [`sets/${today}/clients.json.gz`, `sets/${today}/gsc.sqlite.gz`, `sets/${today}/manifest.json`, `sets/${today}/reports.sqlite.gz`, `sets/${today}/vault.json.gz`]);
+  // Every store is in the set (docs/DATA-PLAN.md §3.1): GSC, reports, market, AI, places, the vault, the registry and the file key list.
+  // (No activity log in this throwaway state.)
+  assert.deepEqual(
+    keys,
+    ["ai", "clients", "files-keys", "gsc", "manifest", "market", "places", "reports", "vault"].map((n) => `sets/${today}/${n}${n === "manifest" ? ".json" : n === "gsc" || n === "market" || n === "ai" || n === "places" || n === "reports" ? ".sqlite.gz" : ".json.gz"}`),
+  );
+  const manifest = JSON.parse(fake.objects.get(`sets/${today}/manifest.json`).body);
+  for (const n of ["gsc.sqlite", "market.sqlite", "places.sqlite", "reports.sqlite"]) {
+    const f = manifest.files.find((x) => x.name === n);
+    assert.equal(f.integrity, "ok", `${n} passed its integrity check`);
+    assert.ok(f.tables && Object.keys(f.tables).length, `${n}'s row counts are in the manifest`);
+  }
+  assert.ok(manifest.files.find((x) => x.name === "market.sqlite").tables.serp_check === 0, "an empty market store still has its tables");
+  assert.equal(manifest.problems, undefined, JSON.stringify(manifest.problems));
+  assert.equal(s2.alerts.length, 0, "no alert after a good set");
   for (const [k, o] of fake.objects) {
     const text = k.endsWith(".gz") ? zlib.gunzipSync(o.body).toString("latin1") : o.body.toString();
     assert.ok(!text.includes("must-never-leave"), `${k} holds no Google token`);
@@ -127,7 +142,43 @@ try {
   const rb = new DatabaseSync(reportsCopy, { readOnly: true });
   assert.ok(rb.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'client_report'").get(), "the reports copy has its table");
   rb.close();
-  console.log(`  ✓ set ${today} in R2: GSC backup, vault, registry (no token), reports; the GSC copy opens and reads`);
+  console.log(`  ✓ set ${today} in R2: every store with its integrity check and row counts, the vault, the registry (no token), the file key list; the GSC copy opens and reads`);
+
+  // The restore test over HTTP: the set comes back, every database opens, the counts match.
+  assert.equal((await fetch(`${base}/api/backup/offsite/restore-test`, { method: "POST", headers: H })).status, 400, "needs confirm");
+  assert.equal((await fetch(`${base}/api/backup/offsite/restore-test?confirm=run`, { method: "POST", headers: H })).status, 202);
+  await sleep(300);
+  let s3;
+  for (let i = 0; i < 300; i++) {
+    s3 = await (await fetch(`${base}/api/backup/offsite`, { headers: H })).json();
+    if (s3.restoreTest && !s3.restoreRunning) break;
+    await sleep(100);
+  }
+  assert.equal(s3.restoreTest?.ok, true, JSON.stringify(s3.restoreTest));
+  assert.equal(s3.restoreTest.setDate, today);
+  assert.equal(fs.existsSync(path.join(stateDir, "offsite", "scratch")) ? fs.readdirSync(path.join(stateDir, "offsite", "scratch")).length : 0, 0, "scratch folder emptied");
+  console.log("  ✓ restore test over HTTP: the set was brought back, opened and matched, and the scratch folder deleted");
+
+  // The size check, and the cap (the owner's setting).
+  const sz = await (await fetch(`${base}/api/backup/offsite/size-check?confirm=run`, { method: "POST", headers: H })).json();
+  assert.equal(sz.ok, true);
+  assert.ok(sz.serverBytes > 0);
+  assert.equal((await fetch(`${base}/api/backup/offsite/cap?gb=8`, { method: "POST", headers: H })).status, 400, "the cap needs confirm");
+  assert.equal((await fetch(`${base}/api/backup/offsite/cap?gb=99&confirm=cap`, { method: "POST", headers: H })).status, 400, "past 20 GB refused");
+  const capRes = await (await fetch(`${base}/api/backup/offsite/cap?gb=6&confirm=cap`, { method: "POST", headers: H })).json();
+  assert.equal(capRes.capBytes, 6e9);
+  assert.equal((await (await fetch(`${base}/api/backup/offsite`, { headers: H })).json()).capBytes, 6e9);
+  console.log("  ✓ size check runs; the cap is changed only with confirm, within 1–20 GB");
+
+  // The archive made before a client is deleted: refused without confirm, 404 for a project the server does not have.
+  assert.equal((await fetch(`${base}/api/backup/archive?project=p1`, { method: "POST", headers: H })).status, 400);
+  const arch = await fetch(`${base}/api/backup/archive?project=p1&confirm=p1`, { method: "POST", headers: H });
+  assert.equal(arch.status, 200, await arch.clone().text());
+  const archBody = await arch.json();
+  assert.match(archBody.key, new RegExp(`^archive/p1/${today}\\.tar\\.gz$`));
+  assert.ok(fake.objects.has(archBody.key));
+  assert.equal((await fetch(`${base}/api/backup/archive?project=nope&confirm=nope`, { method: "POST", headers: H })).status, 404);
+  console.log("  ✓ archive over HTTP: saved to archive/<client>/<date>.tar.gz before a delete; unknown project 404");
 
   const v = await (await fetch(`${base}/api/backup/offsite/verify?date=latest`, { method: "POST", headers: H })).json();
   assert.equal(v.ok, true, JSON.stringify(v));

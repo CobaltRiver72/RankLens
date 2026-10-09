@@ -61,6 +61,9 @@ import { createSelfTestRunner } from "./gscSelfTestRunner.mjs";
 import { openPlacesStore } from "./placesStore.mjs";
 import { createPlacesApi } from "./placesApi.mjs";
 import { createOffsiteBackup, r2ConfigFromEnv } from "./offsiteBackup.mjs";
+import { createRestoreDrill } from "./restoreDrill.mjs";
+import { createSizeWatch } from "./sizeWatch.mjs";
+import { createClientArchiver } from "./clientArchive.mjs";
 import { retireTrackAll } from "./gscTrackAllRetire.mjs";
 import { createAutoSync } from "./gscAutoSync.mjs";
 import { createFilesStore } from "./filesStore.mjs";
@@ -192,14 +195,29 @@ let reportsApi = null;
 // The daily off-server copy to RankLens's own Cloudflare R2 bucket
 // (offsiteBackup.mjs). Off until the RANKLENS_R2_* variables are set; capped
 // so the bucket stays inside R2's free tier.
+const OFFSITE_DIR = path.join(STATE_DIR, "offsite");
+const MARKET_FILE = path.join(STATE_DIR, "market", "market.sqlite");
+const AI_FILE = path.join(STATE_DIR, "ai", "ai.sqlite");
+const PLACES_FILE = path.join(HERE, "data", "places.sqlite");
+const REPORTS_FILE = path.join(STATE_DIR, "reports", "reports.sqlite");
+const GSC_FILE = path.join(GSC_DIR, "gsc.sqlite");
 const offsite = createOffsiteBackup({
   config: r2ConfigFromEnv(),
-  stateFile: path.join(STATE_DIR, "offsite", "state.json"),
+  stateFile: path.join(OFFSITE_DIR, "state.json"),
   readMBps: Number(process.env.RANKLENS_R2_READ_MBPS) || 5,
+  // Each client's start day (project.startedOn, set in the app): the set of that day is kept for good.
+  startDays: async () => {
+    const M = await import("./placementMonitor.mjs");
+    const snap = await M.createInProcessVault(vault.handle, "offsite").read(["project"]);
+    return (snap?.tables.project ?? []).filter((p) => p && !p.trashedAt && !p.deletedAt && /^\d{4}-\d{2}-\d{2}$/.test(String(p.startedOn ?? ""))).map((p) => ({ name: p.name, startedOn: p.startedOn }));
+  },
   sources: async () => {
     const today = new Date().toISOString().slice(0, 10);
     const gsc = path.join(GSC_DIR, "backups", `gsc-${today}.sqlite`);
     const gscReady = await fs.stat(gsc).then(() => true, () => false);
+    // The GSC store is copied from today's verified local backup, never read live; while that is still being made, wait (and copy nothing else yet).
+    if (gscStoreOpen && !gscReady) return { waiting: "today's local GSC backup is not made yet", files: [] };
+    const problems = [];
     // The stored client reports (approved ones can't be rebuilt the same): a verified copy taken from the live store, one file kept per day.
     let reports = null;
     if (reportStore) {
@@ -211,20 +229,74 @@ const offsite = createOffsiteBackup({
       } catch (e) {
         reports = null;
         console.warn(`[offsite] could not copy the reports store: ${e?.message || e}`);
+        problems.push(`reports.sqlite could not be copied (${e?.message || e})`);
       }
     }
+    // The market, AI and places databases (docs/DATA-PLAN.md §3.1): SQLite's online backup on a worker thread, paced to a quarter of the disk,
+    // and checked with a full integrity_check, into a staging folder; the set uploads from there.
+    const stage = path.join(OFFSITE_DIR, "stage");
+    await fs.mkdir(stage, { recursive: true });
+    const staged = [];
+    for (const [name, file] of [["market.sqlite", MARKET_FILE], ["ai.sqlite", AI_FILE], ["places.sqlite", PLACES_FILE]]) {
+      if (!(await fs.stat(file).then(() => true, () => false))) continue;
+      try {
+        const dest = path.join(stage, name);
+        await backupPaced(file, dest, { targetMBps: Number(process.env.RANKLENS_GSC_BACKUP_MBPS) || 5, check: "integrity" });
+        staged.push({ name, path: dest, sqlite: true });
+      } catch (e) {
+        console.warn(`[offsite] could not copy ${name}: ${e?.message || e}`);
+        problems.push(`${name} could not be copied (${e?.message || e})`);
+      }
+    }
+    // The list of what is in the files bucket: the files are already in R2, but without the list a lost vault would not say which is which.
+    let fileKeys = null;
+    try {
+      const keys = await files.keyList();
+      if (keys) {
+        fileKeys = path.join(stage, "files-keys.json");
+        await fs.writeFile(fileKeys, JSON.stringify({ at: new Date().toISOString(), bucket: files.bucket, count: keys.length, keys }));
+      }
+    } catch (e) {
+      problems.push(`the list of stored files could not be read (${e?.message || e})`);
+    }
     return {
-      // The GSC store is copied from today's verified local backup, never
-      // read live; while that is still being made, wait for it.
-      waiting: gscStoreOpen && !gscReady ? "today's local GSC backup is not made yet" : undefined,
+      problems,
       files: [
-        ...(gscReady ? [{ name: "gsc.sqlite", path: gsc }] : []),
-        ...(reports ? [{ name: "reports.sqlite", path: reports }] : []),
+        ...(gscReady ? [{ name: "gsc.sqlite", path: gsc, sqlite: true }] : []),
+        ...(reports ? [{ name: "reports.sqlite", path: reports, sqlite: true }] : []),
+        ...staged,
         { name: "vault.json", path: path.join(VAULT_DIR, "ranklens-vault.json") },
         { name: "activity.jsonl", path: path.join(VAULT_DIR, "activity.jsonl") },
         { name: "clients.json", path: path.join(process.env.RANKLENS_DATA_DIR, "clients.json") },
+        ...(fileKeys ? [{ name: "files-keys.json", path: fileKeys }] : []),
       ],
     };
+  },
+});
+// The monthly restore test (restoreDrill.mjs), the monthly size check (sizeWatch.mjs) and the archive made before a client is deleted for good (clientArchive.mjs).
+const liveStoreFiles = () => ({ "gsc.sqlite": GSC_FILE, "reports.sqlite": REPORTS_FILE, "market.sqlite": MARKET_FILE, "ai.sqlite": AI_FILE, "places.sqlite": PLACES_FILE });
+const restoreDrill = createRestoreDrill({ offsite, scratchRoot: path.join(OFFSITE_DIR, "scratch"), live: liveStoreFiles, busy: () => offsite.status().running });
+const sizeWatch = createSizeWatch({ offsite, dirs: [STATE_DIR, VAULT_DIR], stores: liveStoreFiles });
+const clientArchiver = createClientArchiver({
+  offsite,
+  scratchRoot: path.join(OFFSITE_DIR, "scratch"),
+  stores: () => ({ gsc: GSC_FILE, market: MARKET_FILE, ai: AI_FILE, reports: REPORTS_FILE }),
+  activityFiles: () => [path.join(VAULT_DIR, "activity.jsonl"), path.join(VAULT_DIR, "activity.1.jsonl")],
+  backlinksFile: (clientId) => path.join(process.env.RANKLENS_DATA_DIR, "backlinks", `${clientId}.json`),
+  // Every vault table's rows for one project (the project row itself for the table "project"), a few tables at a time.
+  vaultRows: async (projectId) => {
+    const M = await import("./placementMonitor.mjs");
+    const v = M.createInProcessVault(vault.handle, "client-archive");
+    const names = (await v.tableNames()).filter((n) => /^[A-Za-z][A-Za-z0-9_]*$/.test(n));
+    const out = {};
+    for (let i = 0; i < names.length; i += 6) {
+      const snap = await v.read(names.slice(i, i + 6));
+      for (const [table, rows] of Object.entries(snap?.tables ?? {})) {
+        const mine = (rows ?? []).filter((r) => r && (r.projectId === projectId || (table === "project" && r.id === projectId)));
+        if (mine.length) out[table] = mine;
+      }
+    }
+    return out;
   },
 });
 
@@ -652,10 +724,14 @@ async function handleRequest(req, res) {
       if (await marketApi(req, res, url)) return;
     }
 
-    // The off-server backup: its state, a run now, a read-back check.
-    if (pathname === "/api/backup/offsite" && req.method === "GET") return json(res, 200, { ok: true, ...offsite.status() });
+    // The off-server backup: its state, a run now, a read-back check, the restore test, the size check, the cap.
+    if (pathname === "/api/backup/offsite" && req.method === "GET") {
+      // The files bucket's use sits beside the backups' (R2's free 10 GB is for both).
+      const filesBucket = await files.usage().catch(() => null);
+      return json(res, 200, { ok: true, ...offsite.status(), filesBucket, restoreRunning: restoreDrill.running() });
+    }
     if (pathname.startsWith("/api/backup/offsite/") && req.method === "POST") {
-      const retryS = overLimit(`${ip}:offsite`, 5, 60 * 1000);
+      const retryS = overLimit(`${ip}:offsite`, 30, 60 * 1000);
       if (retryS) return rateLimited(res, retryS);
       if (pathname === "/api/backup/offsite/run") {
         if (url.searchParams.get("confirm") !== "run") return json(res, 400, { ok: false, code: "confirm-required" });
@@ -668,7 +744,49 @@ async function handleRequest(req, res) {
         const r = await offsite.verify(url.searchParams.get("date") || "latest");
         return json(res, r.ok ? 200 : r.code === "not-configured" ? 409 : r.code === "no-such-set" || r.code === "bad-date" ? 404 : 500, r);
       }
+      if (pathname === "/api/backup/offsite/restore-test") {
+        if (url.searchParams.get("confirm") !== "run") return json(res, 400, { ok: false, code: "confirm-required" });
+        if (!offsite.configured) return json(res, 409, { ok: false, code: "not-configured", message: offsite.status().reason });
+        const date = url.searchParams.get("date") || undefined;
+        if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return json(res, 400, { ok: false, code: "bad-date" });
+        if (restoreDrill.running()) return json(res, 409, { ok: false, code: "already-running" });
+        // Minutes, paced: started here, followed on GET (restoreTest in the state).
+        void restoreDrill.runOnce({ date });
+        return json(res, 202, { ok: true, started: true });
+      }
+      if (pathname === "/api/backup/offsite/size-check") {
+        if (url.searchParams.get("confirm") !== "run") return json(res, 400, { ok: false, code: "confirm-required" });
+        if (!offsite.configured) return json(res, 409, { ok: false, code: "not-configured", message: offsite.status().reason });
+        return json(res, 200, { ok: true, ...(await sizeWatch.runOnce()) });
+      }
+      // The cap is the owner's to change, here and nowhere else: no MCP tool and no code path raises it.
+      if (pathname === "/api/backup/offsite/cap") {
+        if (url.searchParams.get("confirm") !== "cap") return json(res, 400, { ok: false, code: "confirm-required" });
+        try {
+          const cap = await offsite.setCapBytes(Number(url.searchParams.get("gb")) * 1e9);
+          return json(res, 200, { ok: true, capBytes: cap });
+        } catch (e) {
+          return json(res, 400, { ok: false, code: e?.code || "bad-cap", message: String(e?.message || e) });
+        }
+      }
       return json(res, 404, { ok: false, code: "not-found" });
+    }
+    // Before a client is deleted for good, its data from every store is written to R2 (clientArchive.mjs) and read back.
+    // The caller deletes nothing unless this answers ok.
+    if (pathname === "/api/backup/archive" && req.method === "POST") {
+      const retryS = overLimit(`${ip}:archive`, 5, 60 * 1000);
+      if (retryS) return rateLimited(res, retryS);
+      const projectId = url.searchParams.get("project") || "";
+      if (!projectId || url.searchParams.get("confirm") !== projectId) return json(res, 400, { ok: false, code: "confirm-required" });
+      if (!offsite.configured) return json(res, 409, { ok: false, code: "not-configured", message: offsite.status().reason });
+      const M = await import("./placementMonitor.mjs");
+      const snap = await M.createInProcessVault(vault.handle, "client-archive").read(["project"]);
+      const project = (snap?.tables.project ?? []).find((p) => p && p.id === projectId);
+      if (!project) return json(res, 404, { ok: false, code: "no-such-project", message: "that project is not in the server's vault, so there is nothing to archive" });
+      // A property another client also uses is not deleted with this client, so it is not archived with it either.
+      const shared = (snap.tables.project ?? []).some((p) => p && p.id !== projectId && !p.trashedAt && !p.deletedAt && project.gscProperty && p.gscProperty === project.gscProperty);
+      const r = await clientArchiver.archive({ project, gscSite: project.gscProperty && !shared ? project.gscProperty : null });
+      return json(res, r.ok ? 200 : r.code === "not-configured" ? 409 : r.code === "over-cap" ? 507 : 500, r);
     }
 
     // What today's provider spend looks like against the ceilings.
@@ -1011,6 +1129,9 @@ async function main() {
     const tick = () => void offsite.runOnce();
     setTimeout(tick, 20 * 60 * 1000).unref();
     setInterval(tick, 60 * 60 * 1000).unref();
+    // The restore test on the 2nd of each month, and the size check once a month (both hourly-checked, like the set).
+    restoreDrill.start();
+    sizeWatch.start();
   } else {
     console.log(`[ranklens] offsite    off (${offsite.status().reason})`);
   }

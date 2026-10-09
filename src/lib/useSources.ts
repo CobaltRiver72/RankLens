@@ -110,7 +110,8 @@ export function useCitationActions(projectId: string | null): LinkAction[] {
           ? db.linkAction
               .where("projectId")
               .equals(projectId)
-              .filter((a) => a.kind === "citation")
+              // "dismissed" is how the MCP takes a citation off the plan (it never deletes): left out here like a removed one.
+              .filter((a) => a.kind === "citation" && a.status !== "dismissed")
               .toArray()
           : Promise.resolve<LinkAction[]>([]),
       [projectId],

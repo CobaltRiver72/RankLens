@@ -222,6 +222,12 @@ export function createInProcessVault(handle, actor = MONITOR_ACTOR) {
       if (r.status !== 200 || !r.body?.tables) throw new Error(`vault read failed: HTTP ${r.status}${r.body?.code ? ` (${r.body.code})` : ""}`);
       return { mtimeMs: r.body.mtimeMs, tables: r.body.tables };
     },
+    /** Every table's name in the vault (from its row counts). @returns {Promise<string[]>} */
+    async tableNames() {
+      const r = await call("GET", "/__vault/meta?counts=1");
+      if (r.status !== 200 || !r.body?.counts) throw new Error(`vault meta failed: HTTP ${r.status}`);
+      return Object.keys(r.body.counts);
+    },
     /** @returns {Promise<{ ok: boolean, status: number, body: any }>} */
     async patch(ops, baseMtime) {
       const r = await call("POST", "/__vault/patch", { "content-type": "application/json", "x-vault-base-mtime": baseMtime, "x-vault-actor": actor }, { ops });

@@ -14,6 +14,7 @@ import { GscStorageCard } from "@/components/GscStorageCard";
 import { BacklinkImports } from "@/components/BacklinkImports";
 import { ApiConnections } from "@/components/ApiConnections";
 import { IntegrationTokens } from "@/components/IntegrationTokens";
+import { BackupsCard } from "@/components/BackupsCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
@@ -357,6 +358,7 @@ export function Imports() {
       {projectId && <BacklinkImports projectId={projectId} />}
       <ApiConnections />
       <IntegrationTokens />
+      <BackupsCard />
     </ScrollView>
   );
 }

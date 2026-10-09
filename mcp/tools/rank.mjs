@@ -15,10 +15,11 @@ import { rosterKey, trackedKeywordId } from "../../src/lib/rank/types.ts";
 import { normalizeDomain, projectDomain } from "../../src/lib/projectDomain.ts";
 import { gsc, gscClientForProject } from "../gscSource.mjs";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
-import { DAY, DRY_RUN, EVIDENCE, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
+import { CURSOR, DAY, DRY_RUN, EVIDENCE, PAGE_SIZE, PROJECT, guarded, json, paginate, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { annotationsInRange } from "./annotations.mjs";
 import { toSerpLocation } from "../../src/lib/serp/location.ts";
 import { authedFetch } from "../vaultSource.mjs";
+import { moversExtras, trackedWithPositions } from "./rankTable.mjs";
 import { organicCoordinate, resolveCheckPoint, checkedFromLabel } from "../../src/lib/serp/point.ts";
 
 import { lsaOf } from "../../src/lib/serp/lsa.ts";
@@ -106,19 +107,27 @@ export function registerRankTools(server) {
     "list_tracked_keywords",
     {
       title: "List tracked keywords",
-      description: "A client's tracked-keyword roster, with target page, location, device, priority, tags and which position sources exist for each.",
-      inputSchema: { project: PROJECT, status: z.enum(["active", "retired", "all"]).optional().describe("Default active.") },
+      description:
+        "A client's tracked-keyword roster in ONE call: target page, location, device, priority, tags and which position sources exist, and (positions: true, the default) each keyword's rank table as the Rank Tracker shows it: 7-day position and its change, 28-day average, clicks, the URL ranking now and over 28 days, wrong-page and URL-swap flags (targetNotRanking when the target page doesn't rank at all), the latest Google check's position and move, the Local Finder position when that is on, the chosen competitors' positions in that check, where it is checked from, and its schedule. Read-only: it never runs a check (run_serp_check does). positions: false returns only the roster.",
+      inputSchema: {
+        project: PROJECT,
+        status: z.enum(["active", "retired", "all"]).optional().describe("Default active."),
+        positions: z.boolean().optional().describe("Include the rank table fields (default true). false: the roster alone, no Search Console reads."),
+      },
     },
-    guarded(async ({ project, status }) => {
+    guarded(async ({ project, status, positions = true }) => {
       const p = await resolveProject(project);
-      const { tables } = await readTables(["trackedKeyword", "serpCheck"]);
+      const { tables } = await readTables(["trackedKeyword", "serpCheck", "project"]);
       const serpKeys = new Set((tables.serpCheck || []).filter((c) => c.projectId === p.id).map((c) => rosterKey(c.keyword)));
       const want = status ?? "active";
       const rows = (tables.trackedKeyword || [])
         .filter((k) => k.projectId === p.id && (want === "all" || k.status === want))
         .sort((a, b) => (a.tier === "money" ? -1 : 0) - (b.tier === "money" ? -1 : 0) || a.query.localeCompare(b.query))
-        .map((k) => showTracked(k, serpKeys.has(rosterKey(k.query))));
-      return json({ project: projectRef(p), total: rows.length, keywords: rows });
+        .map((k) => ({ k, base: showTracked(k, serpKeys.has(rosterKey(k.query))) }));
+      if (!positions) return json({ project: projectRef(p), total: rows.length, keywords: rows.map((r) => r.base) });
+      const fresh = (tables.project || []).find((x) => x.id === p.id) ?? p;
+      const withPos = await trackedWithPositions(fresh, rows.map((r) => r.k), (k) => rows.find((r) => r.k === k).base);
+      return json({ project: projectRef(p), total: rows.length, rankRange: withPos.rankRange, keywords: withPos.keywords, ...(withPos.notes.length ? { notes: withPos.notes } : {}), sources: withPos.sources });
     }),
   );
 
@@ -234,7 +243,7 @@ export function registerRankTools(server) {
     {
       title: "Rank movers",
       description:
-        "Biggest position gains and losses between two periods (default: the range vs the same-length period before it), plus keywords that entered or left the top 3 / 10 / 20. Search Console data. scope tracked limits it to the roster.",
+        "Biggest position gains and losses between two periods (default: the range vs the same-length period before it), plus keywords that entered or left the top 3 / 10 / 20. Search Console data. scope tracked limits it to the roster. Also: mixAdjusted (portfolio position with both halves weighted by the earlier period's impressions, so a shift in traffic mix can't explain the change) and googleAnomaly (true when a period overlaps Google's 2025-05-13 → 2026-04-27 logging error, which skewed average position: lead with clicks then). table: true adds the full before/after table of every keyword in either period (paged), the Rank Tracker's comparison.",
       inputSchema: {
         project: PROJECT,
         start: DAY.optional().describe("Default 28 days before end."),
@@ -244,6 +253,9 @@ export function registerRankTools(server) {
         scope: z.enum(["all", "tracked"]).optional().describe("Default all."),
         minImpressions: z.number().int().min(0).optional().describe("Ignore keywords with fewer impressions in either period (default 10)."),
         limit: z.number().int().min(1).max(200).optional().describe("Rows per list (default 25)."),
+        table: z.boolean().optional().describe("Add the full before/after table of every keyword in either period (status both / new / lost), paged with cursor and pageSize."),
+        cursor: CURSOR,
+        pageSize: PAGE_SIZE,
       },
     },
     guarded(async (a) => {
@@ -279,12 +291,22 @@ export function registerRankTools(server) {
         entered: [...after].filter(([q, r]) => r.position <= n && r.impressions >= min && (!before.get(q) || before.get(q).position > n)).map(([q, r]) => ({ keyword: q, position: +r.position.toFixed(1), was: before.get(q) ? +before.get(q).position.toFixed(1) : null })).slice(0, limit),
         left: [...before].filter(([q, b]) => b.position <= n && b.impressions >= min && (!after.get(q) || after.get(q).position > n)).map(([q, b]) => ({ keyword: q, was: +b.position.toFixed(1), position: after.get(q) ? +after.get(q).position.toFixed(1) : null })).slice(0, limit),
       });
+      let trackedSet = roster;
+      if (a.table && !trackedSet) {
+        const { tables } = await readTables(["trackedKeyword"]);
+        trackedSet = new Set((tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active").map((k) => rosterKey(k.query)));
+      }
+      const extras = moversExtras({ before, after, tracked: trackedSet, ranges: { now: { start, end }, then: { start: cStart, end: cEnd } } });
+      const tablePage = a.table ? paginate(extras.table.sort((x, y) => (y.after?.impressions ?? 0) + (y.before?.impressions ?? 0) - ((x.after?.impressions ?? 0) + (x.before?.impressions ?? 0))), a.cursor, a.pageSize) : null;
       return json({
         project: projectRef(p),
         range: { start, end },
         comparedWith: { start: cStart, end: cEnd },
         scope: a.scope ?? "all",
         source: "gsc",
+        mixAdjusted: extras.mixAdjusted,
+        googleAnomaly: extras.googleAnomaly,
+        ...(tablePage ? { table: { note: "Every keyword in either period, most impressions first. change = before − after position (positive = moved up).", ...tablePage } } : {}),
         gains: moves.filter((m) => m.change > 0).sort((x, y) => y.change - x.change).slice(0, limit),
         losses: moves.filter((m) => m.change < 0).sort((x, y) => x.change - y.change).slice(0, limit),
         top3: crossed(3),

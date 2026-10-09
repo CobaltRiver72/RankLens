@@ -106,15 +106,24 @@ const DAY = 86_400_000;
   const oldDaily = add("daily", T0 + 1 * DAY);
   const oldManual = add("manual", T0 + 2 * DAY);
   const newDaily = add("daily", T0 + 29 * DAY);
-  store.trimMarkdown(4, T0 + 35 * DAY);
+  // Answer text is kept 13 months, and a client's first round for good (docs/DATA-PLAN.md §2.2). "Now" is 13 months after day 20.
+  const nowAt = (() => {
+    const d = new Date(T0 + 20 * DAY);
+    d.setUTCMonth(d.getUTCMonth() + 13);
+    return d.getTime() + 1000;
+  })();
+  store.trimMarkdown(13, nowAt);
   const md = (id: string) => store.answer(id).answer.markdown;
-  assert.equal(md(cycles[0]), null, "the oldest cycle's answer text is trimmed (as before)");
-  assert.equal(md(cycles[1]), "FULL ANSWER", "the newest four cycles keep it");
+  assert.equal(md(cycles[0]), "FULL ANSWER", "the first round keeps its text for good, however old");
+  assert.equal(md(cycles[1]), null, "a later round past 13 months is trimmed");
+  assert.equal(md(cycles[2]), null);
+  assert.equal(md(cycles[3]), "FULL ANSWER", "one inside the 13 months keeps it");
+  assert.equal(md(cycles[4]), "FULL ANSWER");
   assert.equal(md(oldDaily), null, "an old daily answer is trimmed too");
   assert.equal(md(oldManual), null, "and an old manual one");
   assert.equal(md(newDaily), "FULL ANSWER", "a recent daily one keeps its text");
   assert.equal(store.answer(oldDaily).answer.snippet, "s", "the extracted fields stay");
-  ok("#9 daily and manual answers are trimmed with the cycles' (older than the newest kept cycle), keeping their extracted fields");
+  ok("#9 answer text is kept 13 months (the first round for good); older daily and manual answers are trimmed, keeping their extracted fields");
 }
 {
   // the pin: only a confirmed one, as rounded coordinates

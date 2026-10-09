@@ -269,15 +269,16 @@ export function PurgeProjectDialog({
           </li>
         </ul>
         <p className="mt-2 text-xs text-muted-foreground">
-          A dated backup of the Search Console store is taken immediately before this runs, kept apart from the usual
-          rotation — but this app has no way to restore from it. Once this completes, {done?.name ?? project?.name} is
-          gone for good.
+          Before anything is deleted, a copy of this client's data from every store (Search Console, rankings, map scans,
+          AI answers, reports, the vault) is saved to the off-server backup and kept 13 months. If that copy cannot be
+          made, nothing is deleted. Once this completes, {done?.name ?? project?.name} is gone for good from the app.
         </p>
         {done ? (
           <div className="mt-4 space-y-1 rounded-lg border bg-muted/40 p-3 text-sm">
             <p className="font-medium">Deleted {done.name}.</p>
             {done.report && (
               <ul className="text-xs text-muted-foreground">
+                <li>Copy of everything, before deleting: {done.report.archive}</li>
                 <li>Search Console history: {done.report.gsc}</li>
                 <li>Backlink cache: {done.report.backlinks}</li>
                 <li>Claude activity: {done.report.activity}</li>

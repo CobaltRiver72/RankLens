@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Weekly pull of RankLens's newest off-server backup to this Mac (tools/backup-pull/pull.mjs).
+  Not installed by anything in the repo: README.md in this folder has the steps. __REPO__ and __HOME__ are replaced when it is installed.
+  Sundays 04:30. If the Mac is asleep then, launchd runs it when it wakes.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.ranklens.backup-pull</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/zsh</string>
+    <string>-lc</string>
+    <string>mkdir -p "$HOME/RankLens-backups"; set -a; source "$HOME/.ranklens-backup-pull.env"; set +a; cd "__REPO__" &amp;&amp; node tools/backup-pull/pull.mjs &gt;&gt; "$HOME/RankLens-backups/pull.log" 2&gt;&amp;1</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Weekday</key>
+    <integer>0</integer>
+    <key>Hour</key>
+    <integer>4</integer>
+    <key>Minute</key>
+    <integer>30</integer>
+  </dict>
+  <key>RunAtLoad</key>
+  <false/>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/RankLens-backups/launchd-error.log</string>
+</dict>
+</plist>
