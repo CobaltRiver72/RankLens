@@ -314,7 +314,7 @@ Plan a link for a client and month: target page, anchor type and text, vendor, p
 | `targetPage` | string | yes |  |
 | `anchorType` | `branded` \| `partial` \| `exact` \| `naked` \| `generic` | yes |  |
 | `anchorText` | string |  |  |
-| `vendor` | string |  | Link Marketplace vendor id or domain. |
+| `vendor` | string |  | A Link Marketplace vendor (id or domain), or any site's domain (e.g. a link_gap site): kept as the domain, with no vendor price. |
 | `price` | number |  | Default: the vendor's price on file. |
 | `currency` | string |  | Default USD. |
 | `status` | `planned` \| `ordered` \| `live` \| `verified` \| `wrong-target` \| `lost` \| `cancelled` |  | Default planned. |
@@ -328,11 +328,12 @@ Plan a link for a client and month: target page, anchor type and text, vendor, p
 
 ### `update_link_plan_item`
 
-Change a planned link's status (planned, ordered, live, verified, lost, cancelled), live URL, price, anchor, vendor or notes. Never deleted: cancel instead.
+Change a planned link's status (planned, ordered, live, verified, lost, cancelled), live URL, price, anchor, vendor (a Marketplace vendor or any site's domain) or notes. Never deleted: cancel instead.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `id` | string | yes |  |
+| `vendor` | string |  | A Marketplace vendor (id or domain), or any site's domain (kept as the domain, like the app). |
 | `status` | `planned` \| `ordered` \| `live` \| `verified` \| `wrong-target` \| `lost` \| `cancelled` |  |  |
 | `liveUrl` | string |  |  |
 | `price` | number |  |  |
@@ -1065,7 +1066,7 @@ Switch a client's scheduled Google checks on or off and set the cadence (daily /
 
 ### `set_maps_schedule`
 
-Switch a client's Google Maps checks (the map pack's top 10 businesses per keyword, DataForSEO's Google Maps SERP, $0.0006 a check on the standard queue) on or off. They follow the client's Google check schedule (cadence, device), so that must be on. Off until the user turns it on. Switching on SPENDS: without confirm: true it only returns the cost over 30 days. Off needs no confirm. Agree it with the user first.
+Switch a client's Google Maps checks (the map pack's top 10 businesses per keyword, DataForSEO's Google Maps SERP, $0.0006 a check on the standard queue) on or off. They follow the client's Google check schedule (cadence, device), so that must be on. Off until the user turns it on. Switching on SPENDS: without confirm: true it only returns the cost over 30 days. Off needs no confirm but stops the checks at once: preview it with dryRun: true. Agree either with the user first.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1073,10 +1074,11 @@ Switch a client's Google Maps checks (the map pack's top 10 businesses per keywo
 | `on` | boolean | yes |  |
 | `depth` | integer |  | Businesses read per check (default 20: one Google Maps page; one SERP is billed up to 100). |
 | `confirm` | boolean |  | Must be true to switch on. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `set_competitor_pulls`
 
-Switch a client's monthly re-pull of competitor backlinks on or off: once a month the server pulls every competitor chosen on the client's active tracked keywords from the chosen API (dataforseo / ahrefs / semrush), up to `limit` rows each, inside the daily spend limit. Switching on SPENDS: without confirm: true it only returns the competitors and the most a month can cost. Off needs no confirm. Agree it with the user first.
+Switch a client's monthly re-pull of competitor backlinks on or off: once a month the server pulls every competitor chosen on the client's active tracked keywords from the chosen API (dataforseo / ahrefs / semrush), up to `limit` rows each, inside the daily spend limit. Switching on SPENDS: without confirm: true it only returns the competitors and the most a month can cost. Off needs no confirm but stops the pulls at once: preview it with dryRun: true. Agree either with the user first.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1086,6 +1088,7 @@ Switch a client's monthly re-pull of competitor backlinks on or off: once a mont
 | `limit` | integer |  | Rows per competitor per pull (default 1000). |
 | `perDomain` | boolean |  |  |
 | `confirm` | boolean |  |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `market_competitors`
 
@@ -1311,7 +1314,7 @@ Write (dryRun: true first, show the user, run it only on their yes). Replaces th
 
 ### `ai_visibility`
 
-Read-only. For the newest cycle: per platform, in how many answers the client was named ('named in 2 of 3 runs', with the date and the sample count, never a bare percentage), the share of voice against competitors, the trend over the last cycles, what was lost or gained since the cycle before, and the prompts × platforms matrix. Empty until the user switches AI tracking on and the first answers arrive. Claude and Perplexity cells (when on) are API answers that may differ from the app.
+Read-only. For the newest cycle: per platform, in how many answers the client was named ('named in 2 of 3 runs', with the date and the sample count, never a bare percentage), the share of voice against competitors, the trend over the last cycles, what was lost or gained since the cycle before, and the prompts × platforms matrix. Brand checks (prompts that name the client) are never counted: the AIs name a business when asked about it by name. They are listed under brandChecks and marked brandCheck: true in the matrix. Empty until the user switches AI tracking on and the first answers arrive. Claude and Perplexity cells (when on) are API answers that may differ from the app.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1358,7 +1361,7 @@ Costs money (about $0.20): a dry run until confirm: true. Claude and Perplexity 
 
 ### `set_ai_tracking`
 
-Switching ON spends money from then on (weekly or monthly runs), so it is a dry run until confirm: true: call it first without confirm, show the user the cost per cycle and a month, and apply only on their yes. Switching OFF or changing nothing that raises the cost needs no confirm. Fields: on, tier (core | standard | full | custom; core is the recommended start), platforms (with tier custom), cadence (weekly | monthly), starredDaily, apiPromptLimit. Claude and Perplexity can't be added until their price has been measured (run_ai_pilot). It never changes the prompts.
+Switching ON spends money from then on (weekly or monthly runs), so it is a dry run until confirm: true: call it first without confirm, show the user the cost per cycle and a month, and apply only on their yes. Switching OFF or changing nothing that raises the cost needs no confirm but applies at once: preview it with dryRun: true. Fields: on, tier (core | standard | full | custom; core is the recommended start), platforms (with tier custom), cadence (weekly | monthly), starredDaily, apiPromptLimit. Claude and Perplexity can't be added until their price has been measured (run_ai_pilot). It never changes the prompts.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1372,6 +1375,7 @@ Switching ON spends money from then on (weekly or monthly runs), so it is a dry 
 | `mentions` | boolean |  | Monthly LLM Mentions discovery (about $0.62 a month). Switching it ON costs money: confirm. |
 | `sentiment` | boolean |  | Read the sentiment of each sentence that names the client (about $0.001 each). Switching it ON costs money: confirm. |
 | `confirm` | boolean |  |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `ai_discovery`
 
@@ -1632,7 +1636,7 @@ All keywords a page ranks for (real query×page data from a GSC API sync).
 
 ### `game_plan`
 
-The project's game-plan items. Archived (removed) items are left out unless includeArchived.
+The project's game-plan items ({project, archivedHidden, items}). Archived (removed) items are left out unless includeArchived; archivedHidden says how many.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

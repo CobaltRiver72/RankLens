@@ -66,6 +66,18 @@ function findVendor(vendors, q) {
   return v;
 }
 
+/**
+ * The site a planned link is on: a Marketplace vendor (its id and price), or, like the app, any other site by its domain alone (a
+ * link-gap site, a site found by hand). Only something that is neither a vendor nor a domain is refused.
+ */
+function planVendor(vendors, q) {
+  const dom = normalizeDomain(q);
+  const v = vendors.find((x) => x.id === q) ?? (dom ? vendors.find((x) => normalizeDomain(x.domain) === dom) : null);
+  if (v) return { vendorId: v.id, vendorDomain: v.domain, vendor: v };
+  if (dom && /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(dom)) return { vendorId: undefined, vendorDomain: dom, vendor: null };
+  throw new Error(`"${q}" is neither a vendor in the Link Marketplace nor a web address (e.g. example.com).`);
+}
+
 // --- placement check: moved to src/lib/placement/checkPlacement.ts (shared with the server's weekly re-check) ---
 export { anchorMatch, checkPlacement, decodeEntities, extractLinks };
 
@@ -199,7 +211,7 @@ export function registerMarketplaceTools(server) {
     targetPage: z.string().min(1).max(2000),
     anchorType: ANCHOR_TYPE,
     anchorText: z.string().max(300).optional(),
-    vendor: z.string().optional().describe("Link Marketplace vendor id or domain."),
+    vendor: z.string().optional().describe("A Link Marketplace vendor (id or domain), or any site's domain (e.g. a link_gap site): kept as the domain, with no vendor price."),
     price: z.number().min(0).optional().describe("Default: the vendor's price on file."),
     currency: z.string().max(8).optional().describe("Default USD."),
     status: PLAN_STATUS.optional().describe("Default planned."),
@@ -226,7 +238,8 @@ export function registerMarketplaceTools(server) {
         (t) => {
           const prior = a.dedupeKey && (t.linkPlanItem || []).find((i) => i.projectId === p.id && i.dedupeKey === a.dedupeKey);
           if (prior) return { ops: [{ op: "insert", table: "linkPlanItem", row: prior }] };
-          const v = vendor ? findVendor(t.linkVendor || [], vendor) : null;
+          const site = vendor ? planVendor(t.linkVendor || [], vendor) : null;
+          const v = site?.vendor ?? null;
           const { now } = clock();
           const id = linkPlanItemId(p.id, a.dedupeKey, randomId);
           const ops = [];
@@ -237,7 +250,7 @@ export function registerMarketplaceTools(server) {
             ops.push({
               op: "insert",
               table: "workItem",
-              row: { id: workItemId, projectId: p.id, area: "offpage", kind: "link-purchase", title: `Paid placement → ${a.targetPage}${v ? ` (${v.domain})` : ""}`, subjectKind: "domain", subjectValue: v?.domain, status: "planned", priority: "medium", plannedFor: month, createdBy: CLAUDE, updatedBy: CLAUDE, evidence: a.evidence, createdAt: now, updatedAt: now },
+              row: { id: workItemId, projectId: p.id, area: "offpage", kind: "link-purchase", title: `Paid placement → ${a.targetPage}${site ? ` (${site.vendorDomain})` : ""}`, subjectKind: "domain", subjectValue: site?.vendorDomain, status: "planned", priority: "medium", plannedFor: month, createdBy: CLAUDE, updatedBy: CLAUDE, evidence: a.evidence, createdAt: now, updatedAt: now },
             });
           }
           const row = {
@@ -247,8 +260,8 @@ export function registerMarketplaceTools(server) {
             targetPage: a.targetPage,
             anchorType: a.anchorType,
             anchorText: a.anchorText,
-            vendorId: v?.id,
-            vendorDomain: v?.domain,
+            vendorId: site?.vendorId,
+            vendorDomain: site?.vendorDomain,
             price: a.price ?? (v ? (v.minPrice ?? v.avgPrice) : undefined),
             currency: a.currency ?? "USD",
             status: a.status ?? "planned",
@@ -269,7 +282,13 @@ export function registerMarketplaceTools(server) {
         { dryRun },
       );
       const ch = out.changes.find((c) => c.table === "linkPlanItem");
-      return json({ project: projectRef(p), ...writeReport(ch.status === "exists" ? "Already planned (same dedupeKey)." : dryRun ? "Would plan the link." : "Link planned.", out), item: showPlanItem(ch.after) });
+      const offMarket = ch.status !== "exists" && ch.after.vendorDomain && !ch.after.vendorId;
+      return json({
+        project: projectRef(p),
+        ...writeReport(ch.status === "exists" ? "Already planned (same dedupeKey)." : dryRun ? "Would plan the link." : "Link planned.", out),
+        item: showPlanItem(ch.after),
+        ...(offMarket ? { notes: [`${ch.after.vendorDomain} is not in the Link Marketplace: kept as the site's domain, with no vendor price.`] } : {}),
+      });
     }),
   );
 
@@ -277,9 +296,10 @@ export function registerMarketplaceTools(server) {
     "update_link_plan_item",
     {
       title: "Update a planned link",
-      description: "Change a planned link's status (planned, ordered, live, verified, lost, cancelled), live URL, price, anchor, vendor or notes. Never deleted: cancel instead.",
+      description: "Change a planned link's status (planned, ordered, live, verified, lost, cancelled), live URL, price, anchor, vendor (a Marketplace vendor or any site's domain) or notes. Never deleted: cancel instead.",
       inputSchema: {
         id: z.string(),
+        vendor: z.string().max(300).optional().describe("A Marketplace vendor (id or domain), or any site's domain (kept as the domain, like the app)."),
         status: PLAN_STATUS.optional(),
         liveUrl: z.string().max(2000).optional(),
         price: z.number().min(0).optional(),
@@ -292,15 +312,16 @@ export function registerMarketplaceTools(server) {
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ id, dryRun, ...patch }) => {
+    guarded(async ({ id, dryRun, vendor, ...patch }) => {
       const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
       const out = await writeTables(
-        ["linkPlanItem", "annotation"],
+        ["linkPlanItem", "linkVendor", "annotation"],
         (t) => {
           const cur = (t.linkPlanItem || []).find((i) => i.id === id);
           if (!cur) throw new Error(`No planned link with id ${id}.`);
           const { now } = clock();
-          const row = { ...cur, ...clean, updatedBy: CLAUDE, updatedAt: now };
+          const site = vendor ? planVendor(t.linkVendor || [], vendor) : null;
+          const row = { ...cur, ...clean, ...(site ? { vendorId: site.vendorId, vendorDomain: site.vendorDomain } : {}), updatedBy: CLAUDE, updatedAt: now };
           // Its live date the first time it goes live (or the day given), and that date on the client's timeline.
           if (!clean.liveAt) Object.assign(row, liveAtPatch(cur, row, isoDay(now)));
           return { ops: withLiveAnnotation([{ op: "put", table: "linkPlanItem", row }], row, now, { replace: !!clean.liveAt }) };

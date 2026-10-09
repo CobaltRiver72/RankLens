@@ -265,15 +265,16 @@ export function registerCompetitorTools(server) {
     {
       title: "Switch a client's map pack top 10 checks on or off",
       description:
-        "Switch a client's Google Maps checks (the map pack's top 10 businesses per keyword, DataForSEO's Google Maps SERP, $0.0006 a check on the standard queue) on or off. They follow the client's Google check schedule (cadence, device), so that must be on. Off until the user turns it on. Switching on SPENDS: without confirm: true it only returns the cost over 30 days. Off needs no confirm. Agree it with the user first.",
+        "Switch a client's Google Maps checks (the map pack's top 10 businesses per keyword, DataForSEO's Google Maps SERP, $0.0006 a check on the standard queue) on or off. They follow the client's Google check schedule (cadence, device), so that must be on. Off until the user turns it on. Switching on SPENDS: without confirm: true it only returns the cost over 30 days. Off needs no confirm but stops the checks at once: preview it with dryRun: true. Agree either with the user first.",
       inputSchema: {
         project: PROJECT,
         on: z.boolean(),
         depth: z.number().int().min(10).max(100).optional().describe("Businesses read per check (default 20: one Google Maps page; one SERP is billed up to 100)."),
         confirm: z.boolean().optional().describe("Must be true to switch on."),
+        dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, on, depth, confirm }) => {
+    guarded(async ({ project, on, depth, confirm, dryRun }) => {
       const { p, tables } = await freshProject(project);
       const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active");
       const sched = normalizeMapsSchedule({ on, depth });
@@ -293,9 +294,9 @@ export function registerCompetitorTools(server) {
       const out = await writeTables(["project"], (t) => {
         const cur = (t.project || []).find((x) => x.id === p.id);
         if (!cur) throw new Error(`${p.name} was not found.`);
-        return { ops: [{ op: "put", table: "project", row: { ...cur, mapsSchedule: sched, updatedAt: clock().now } }] };
-      });
-      return json({ project: projectRef(p), ...writeReport(on ? `Map pack checks on (about $${cost.usd} over 30 days).` : "Map pack checks off.", out), costOver30Days: cost });
+        return { ops: [{ op: "put", table: "project", row: { ...cur, mapsSchedule: sched, updatedBy: "claude", updatedAt: clock().now } }] };
+      }, { dryRun });
+      return json({ project: projectRef(p), ...writeReport(dryRun ? `Would switch map pack checks ${on ? "on" : "off"}.` : on ? `Map pack checks on (about $${cost.usd} over 30 days).` : "Map pack checks off.", out), costOver30Days: cost });
     }),
   );
 
@@ -304,7 +305,7 @@ export function registerCompetitorTools(server) {
     {
       title: "Keep a client's competitors fresh (monthly backlink pulls)",
       description:
-        'Switch a client\'s monthly re-pull of competitor backlinks on or off: once a month the server pulls every competitor chosen on the client\'s active tracked keywords from the chosen API (dataforseo / ahrefs / semrush), up to `limit` rows each, inside the daily spend limit. Switching on SPENDS: without confirm: true it only returns the competitors and the most a month can cost. Off needs no confirm. Agree it with the user first.',
+        'Switch a client\'s monthly re-pull of competitor backlinks on or off: once a month the server pulls every competitor chosen on the client\'s active tracked keywords from the chosen API (dataforseo / ahrefs / semrush), up to `limit` rows each, inside the daily spend limit. Switching on SPENDS: without confirm: true it only returns the competitors and the most a month can cost. Off needs no confirm but stops the pulls at once: preview it with dryRun: true. Agree either with the user first.',
       inputSchema: {
         project: PROJECT,
         cadence: z.enum(["off", "monthly"]),
@@ -312,9 +313,10 @@ export function registerCompetitorTools(server) {
         limit: z.number().int().min(1).max(20000).optional().describe("Rows per competitor per pull (default 1000)."),
         perDomain: z.boolean().optional(),
         confirm: z.boolean().optional(),
+        dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, cadence, source, limit, perDomain, confirm }) => {
+    guarded(async ({ project, cadence, source, limit, perDomain, confirm, dryRun }) => {
       const { p, tables } = await freshProject(project);
       const sched = normalizePullSchedule({ cadence, source, limit, perDomain });
       const comps = competitorsToPull(p.id, tables.trackedKeyword || []);
@@ -325,9 +327,9 @@ export function registerCompetitorTools(server) {
       const out = await writeTables(["project"], (t) => {
         const cur = (t.project || []).find((x) => x.id === p.id);
         if (!cur) throw new Error(`${p.name} was not found.`);
-        return { ops: [{ op: "put", table: "project", row: { ...cur, competitorPulls: sched, updatedAt: clock().now } }] };
-      });
-      return json({ project: projectRef(p), ...writeReport(sched.cadence === "monthly" ? `Monthly competitor pulls on (${cost.label}).` : "Monthly competitor pulls off.", out), competitors: comps });
+        return { ops: [{ op: "put", table: "project", row: { ...cur, competitorPulls: sched, updatedBy: "claude", updatedAt: clock().now } }] };
+      }, { dryRun });
+      return json({ project: projectRef(p), ...writeReport(dryRun ? `Would switch monthly competitor pulls ${sched.cadence === "monthly" ? "on" : "off"}.` : sched.cadence === "monthly" ? `Monthly competitor pulls on (${cost.label}).` : "Monthly competitor pulls off.", out), competitors: comps });
     }),
   );
 }

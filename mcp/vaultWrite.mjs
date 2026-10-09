@@ -84,14 +84,36 @@ function httpError(what, res, body) {
  * @param {string[]} names
  * @returns {Promise<{ mtimeMs: number, tables: Record<string, object[]> }>}
  */
+/**
+ * The vault's version (its mtime) from /meta. Calls made at the same moment share one request (Claude fires tool calls in bursts),
+ * and a /meta the server refuses (429: over its 120 a minute, which the browser's polling on the same machine shares) or that fails
+ * just means the tables are read directly: it used to wait out the 429 for a minute and the tool call timed out (round 8,
+ * 2026-10-09). Never reused once answered: a change saved in the app a moment ago is always seen.
+ */
+let metaInflight = null;
+export function forgetVaultVersion() {
+  metaInflight = null;
+}
+function vaultVersion() {
+  if (metaInflight) return metaInflight;
+  const p = (async () => {
+    const meta = await authedFetch("/__vault/meta", {}, { waitOn429: false });
+    if (!meta.ok) return undefined;
+    const body = await readJson(meta);
+    return typeof body?.mtimeMs === "number" ? body.mtimeMs : undefined;
+  })().finally(() => {
+    if (metaInflight === p) metaInflight = null;
+  });
+  metaInflight = p;
+  return p;
+}
+
 export async function readTables(names) {
   // Rows are cached per table with the vault version they came from. A cheap
   // /meta says whether the vault has moved; when it has not, every cached
   // table is still exactly what the file holds, so it is as fresh as a new
   // read — including as the base of a write.
-  const meta = await authedFetch("/__vault/meta");
-  const metaBody = await readJson(meta);
-  const live = meta.ok ? metaBody?.mtimeMs : undefined;
+  const live = await vaultVersion().catch(() => undefined);
   // Every caller gets its own copy. Handing out the cached arrays meant a tool
   // that edited a row in place changed the cache too; if its write then
   // failed, the next read (same vault version) returned the edit as if saved.
@@ -160,6 +182,7 @@ export async function writeTables(names, compute, { dryRun = false } = {}) {
     const body = await readJson(res);
     if (res.status === 412) {
       conflicts++;
+      forgetVaultVersion(); // the version we had is old: ask again
       continue; // someone saved in between: recompute from what is there now
     }
     if (!res.ok || !body?.ok) throw httpError("Writing to RankLens", res, body);
