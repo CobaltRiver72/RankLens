@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { diffIssue, eventLine } from "../src/lib/issues/history.ts";
 import { buildIssuesMonth } from "../src/lib/issues/month.ts";
-import { crawlDayOf, findingsIssueId, findingsReadBack, parseFindings, planFindings } from "../src/lib/issues/findings.ts";
+import { KNOWN_RULES, crawlDayOf, findingsIssueId, findingsReadBack, openCount, parseFindings, planFindings } from "../src/lib/issues/findings.ts";
 import { issuesPart } from "../src/lib/report/snapshot.ts";
 import { startThrowawayServer } from "./lib/throwawayServer.mjs";
 
@@ -17,14 +17,18 @@ const body = (groups, crawl) => ({ crawl: crawlBody(crawl), groups });
 
 // --- checking the post ------------------------------------------------------------------------------------------------------------------
 {
-  const big = parseFindings(body([group({ count: 500, items: urls(300) }), group({ rule: "x", label: "L", count: 0, items: [] })]), NOW);
-  assert.equal(big.groups[0].count, 500, "count is every page, as sent");
-  assert.equal(big.groups[0].items.length, 200, "at most 200 items kept");
-  assert.equal(big.groups[1].count, 0);
+  const big = parseFindings(body([group({ count: 500, dismissed: 40, items: urls(200) }), group({ rule: "thin", label: "L", count: 0, items: [] })]), NOW);
+  assert.equal(big.groups[0].count, 500, "count is every finding, as sent");
+  assert.equal(big.groups[0].items.length, 200);
+  assert.equal(openCount(big.groups[0]), 460, "the open number is count - dismissed");
+  assert.equal(big.groups[1].dismissed, 0, "dismissed absent is 0");
   assert.deepEqual(big.crawl, { snapshotId: "snap-1", crawledAt: Date.parse("2026-10-09T14:02:00Z"), engine: "full", pages: 412, complete: true });
-  const long = parseFindings(body([group({ label: "L".repeat(500), items: [{ url: "https://c.example/a/", detail: "d".repeat(900) }] })]), NOW);
+  const long = parseFindings(body([group({ label: "L".repeat(500), fix: "f".repeat(900), items: [{ url: `https://c.example/${"u".repeat(2500)}`, detail: "d".repeat(900), target: "t".repeat(2500) }] })]), NOW);
   assert.equal(long.groups[0].label.length, 300);
+  assert.equal(long.groups[0].fix.length, 600, "fix is capped at 600");
   assert.equal(long.groups[0].items[0].detail.length, 300);
+  assert.equal(long.groups[0].items[0].url.length, 2000, "url and target at 2,000");
+  assert.equal(long.groups[0].items[0].target.length, 2000);
   for (const [name, b] of [
     ["no snapshotId", body([], { snapshotId: "" })],
     ["a bad date", body([], { crawledAt: "yesterday" })],
@@ -32,18 +36,27 @@ const body = (groups, crawl) => ({ crawl: crawlBody(crawl), groups });
     ["a bad engine", body([], { engine: "fast" })],
     ["pages not a number", body([], { pages: "412" })],
     ["complete not a boolean", body([], { complete: "yes" })],
+    ["a duplicate rule", body([group(), group()])],
+    ["a bad category", body([group({ category: "social" })])],
+    ["a bad severity", body([group({ severity: "huge" })])],
+    ["dismissed above count", body([group({ count: 3, dismissed: 4, items: [] })])],
+    ["more than 200 items", body([group({ count: 300, items: urls(201) })])],
+    ["count not a number", body([group({ count: -1 })])],
+    ["no rule id", body([group({ rule: "a b" })])],
   ]) assert.throws(() => parseFindings(b, NOW), (e) => e.status === 400, name);
   assert.throws(() => parseFindings({ crawl: crawlBody(), groups: "no" }, NOW), (e) => e.status === 400);
   assert.throws(() => parseFindings(null, NOW), (e) => e.status === 400);
-  const mixed = parseFindings(body([group({ rule: "a b" }), group({ rule: "r2", category: "social" }), group({ rule: "r3", severity: "huge" }), group({ rule: "r4", count: -1 }), group({ rule: "r5", label: "" }), group({ rule: "ok" }), group({ rule: "ok" })]), NOW);
-  assert.equal(mixed.groups.length, 1, "one good group");
-  assert.deepEqual(mixed.ignored.map((x) => x.reason.split(" ")[0]), ["rule", "category", "severity", "count", "label", "listed"], "the rest are named, not fatal");
-  const rules = parseFindings(body([group({ label: "Shop Positioner says fix this" }), group({ rule: "r2", fix: "Disavow the links", items: [{ url: "https://c.example/a/", detail: "ShopPositioner" }] })]), NOW);
-  assert.equal(rules.groups.length, 1, "a label that breaks a hard rule leaves the group out");
-  assert.match(rules.ignored[0].reason, /hard rule/);
+  // Not an error: a rule id this build does not know, an empty label, a label that breaks a hard rule. The rest of the post stands.
+  const mixed = parseFindings(body([group({ rule: "brand-new-rule" }), group({ rule: "thin", label: "" }), group({ rule: "dup-meta", label: "Shop Positioner says fix this" }), group({ rule: "title-long" })]), NOW);
+  assert.deepEqual(mixed.groups.map((g) => g.rule), ["title-long"]);
+  assert.deepEqual(mixed.ignored.map((x) => x.rule), ["brand-new-rule", "thin", "dup-meta"]);
+  assert.match(mixed.ignored[0].reason, /unknown rule/);
+  assert.match(mixed.ignored[2].reason, /hard rule/);
+  assert.equal(KNOWN_RULES.size, 46, "LinkMap's 46 rules (contract §12.4)");
+  const rules = parseFindings(body([group({ rule: "thin", fix: "Disavow the links", items: [{ url: "https://c.example/a/", detail: "ShopPositioner" }] })]), NOW);
   assert.equal(rules.groups[0].fix, null, "text that breaks a hard rule is never stored");
   assert.equal(rules.groups[0].items[0].detail, null);
-  ok("the post is checked: a malformed crawl is a 400, a malformed group is named and left out, 200 items and 300 characters at most, hard-rule text never kept");
+  ok("the post is checked as the contract says: a malformed body is a 400 (duplicate rule, bad category or severity, dismissed above count, over 200 items), an unknown rule is ignored and named, caps are 300 / 600 / 2,000, hard-rule text is never kept");
 }
 
 // --- the plan ---------------------------------------------------------------------------------------------------------------------------
@@ -52,9 +65,9 @@ const parsed = (groups, crawl) => parseFindings(body(groups, crawl), NOW);
 const GROUPS = [
   group(),
   group({ rule: "title-long", severity: "low", label: "Title too long", count: 3, items: urls(3, "/t") }),
-  group({ rule: "thin-notice", severity: "notice", label: "Thin page", count: 4, items: urls(4, "/n") }),
-  group({ rule: "noindex-live", category: "indexability", severity: "critical", label: "Noindex on a live page", count: 1, items: urls(1, "/x") }),
-  group({ rule: "broken-links", category: "links", severity: "high", label: "Broken internal links", count: 0, items: [] }),
+  group({ rule: "title-short", severity: "notice", label: "Thin page", count: 4, items: urls(4, "/n") }),
+  group({ rule: "noindex-linked", category: "indexability", severity: "critical", label: "Noindex on a live page", count: 1, items: urls(1, "/x") }),
+  group({ rule: "broken", category: "links", severity: "high", label: "Broken internal links", count: 0, items: [] }),
 ];
 const first = parsed(GROUPS);
 const p1 = plan({ crawl: first.crawl, groups: first.groups });
@@ -69,8 +82,8 @@ const p1 = plan({ crawl: first.crawl, groups: first.groups });
   assert.match(meta.evidence, /and 7 more/, "the evidence lists 20 pages, then how many more");
   assert.match(meta.evidence, /Fix: Write a meta description/);
   assert.equal(byId.get("lm|p1|title-long").title, "Title too long: 3 pages");
-  assert.equal(byId.get("lm|p1|noindex-live").category, "technical", "indexability is technical");
-  const notice = byId.get("lm|p1|thin-notice");
+  assert.equal(byId.get("lm|p1|noindex-linked").category, "technical", "indexability is technical");
+  const notice = byId.get("lm|p1|title-short");
   assert.deepEqual([notice.severity, notice.lmSeverity], ["low", "notice"], "a notice is shown as low and remembered as a notice");
   assert.equal(p1.pages.get("lm|p1|missing-meta").total, 27);
   assert.equal(p1.pages.get("lm|p1|missing-meta").items.length, 27);
@@ -177,11 +190,41 @@ const later = (o) => ({ snapshotId: "snap-2", crawledAt: "2026-10-16T14:00:00Z",
   const issues = p1.rows;
   const m = buildIssuesMonth({ issues, events: [], month: "2026-10" });
   assert.equal(m.found.total, 3, "four found, one of them a notice");
-  assert.ok(!m.found.items.some((x) => x.id === "lm|p1|thin-notice"));
+  assert.ok(!m.found.items.some((x) => x.id === "lm|p1|title-short"));
   const part = issuesPart(issues, [], { kind: "now", day: "2026-10-31" });
   assert.equal(part.totals.found, 3);
   assert.equal(findingsReadBack(issues).length, 4, "but LinkMap reads every rule back");
   ok("a notice is low, and left out of the client report and its counts");
+}
+
+{
+  // count includes the dismissed ones; only count 0 fixes; a rule left out of a post is "not checked".
+  const part = parsed([group({ count: 10, dismissed: 4, items: urls(6) })], later());
+  const a = plan({ crawl: part.crawl, groups: part.groups, existing: existing1, prevCompletePages: 412, newestCrawlAt: first.crawl.crawledAt });
+  assert.deepEqual([a.rows[0].count, a.rows[0].title], [6, "Missing meta description: 6 pages"], "the open number is count - dismissed");
+  assert.match(a.rows[0].evidence, /4 more dismissed in LinkMap/);
+  const allDismissed = parsed([group({ count: 5, dismissed: 5, items: [] })], later());
+  const kept = plan({ crawl: allDismissed.crawl, groups: allDismissed.groups, existing: existing1, prevCompletePages: 412, newestCrawlAt: first.crawl.crawledAt });
+  assert.deepEqual([kept.reply.fixed, kept.reply.updated, kept.rows[0].status, kept.rows[0].count], [0, 1, "open", 0], "all findings dismissed is still found: never fixed");
+  assert.equal(kept.rows[0].title, "Missing meta description: none open (5 dismissed in LinkMap)");
+  assert.equal(plan({ crawl: allDismissed.crawl, groups: allDismissed.groups }).rows.length, 0, "and no new issue is made for findings that were all dismissed");
+  const fixedRow = { ...existing1[0], status: "fixed", fixedOn: "2026-10-12", count: 0 };
+  const noReopen = plan({ crawl: allDismissed.crawl, groups: allDismissed.groups, existing: [fixedRow], prevCompletePages: 412, newestCrawlAt: first.crawl.crawledAt });
+  assert.deepEqual([noReopen.reply.reopened, noReopen.rows[0].status], [0, "fixed"], "dismissed findings do not reopen a fixed issue");
+  // A rule that is missing from the post was not checked: its issue stays exactly as it is, even on a complete crawl.
+  const only = parsed([group({ rule: "title-long", severity: "low", label: "Title too long", count: 3, items: urls(3) })], later());
+  const p = plan({ crawl: only.crawl, groups: only.groups, existing: existing1, prevCompletePages: 412, newestCrawlAt: first.crawl.crawledAt });
+  assert.deepEqual(p.rows.map((r) => r.id), ["lm|p1|title-long"], "only the rule that was sent is touched");
+  ok("count includes the dismissed ones (open = count - dismissed), only count 0 fixes, all-dismissed is never fixed or reopened, and a rule left out of a post is left alone");
+}
+{
+  // waf-blocked is LinkMap being refused by a firewall: kept, but never in what a client reads.
+  const w = parsed([group({ rule: "waf-blocked", category: "technical", severity: "medium", label: "Blocked by the site's security layer", count: 12, items: urls(12) })]);
+  const row = plan({ crawl: w.crawl, groups: w.groups }).rows[0];
+  assert.equal(row.rule, "waf-blocked");
+  assert.equal(buildIssuesMonth({ issues: [row], events: [], month: "2026-10" }), null, "not in the client's month");
+  assert.equal(issuesPart([row], [], { kind: "now", day: "2026-10-31" }), null);
+  ok("waf-blocked is kept in the register and left out of the client report");
 }
 
 // --- the routes -------------------------------------------------------------------------------------------------------------------------------
@@ -210,7 +253,7 @@ try {
 
   // A first crawl.
   const day1 = dayOf(T.s1);
-  const r1 = await post({ crawl: recent(), groups: [group({ count: 27, items: urls(27) }), group({ rule: "dups", category: "technical", severity: "high", label: "Duplicate titles", count: 6, items: urls(6, "/d") }), group({ rule: "thin-notice", severity: "notice", label: "Thin page", count: 2, items: urls(2, "/n") })] });
+  const r1 = await post({ crawl: recent(), groups: [group({ count: 27, items: urls(27) }), group({ rule: "dup-title", category: "technical", severity: "high", label: "Duplicate titles", count: 6, items: urls(6, "/d") }), group({ rule: "title-short", severity: "notice", label: "Thin page", count: 2, items: urls(2, "/n") })] });
   assert.equal(r1.status, 200, JSON.stringify(r1.body));
   assert.deepEqual([r1.body.created, r1.body.updated, r1.body.fixed, r1.body.reopened], [3, 0, 0, 0]);
   let issues = await issuesNow();
@@ -230,10 +273,10 @@ try {
   ok("POST findings: 409 while Send to LinkMap is off, 403 without the results scope, 400 for a bad crawl; a crawl creates one issue per rule with its history and pages; a re-post replays");
 
   // A second crawl: the count falls, one rule is fixed by evidence.
-  const r2 = await post({ crawl: recent({ snapshotId: "s2", crawledAt: T.s2 }), groups: [group({ count: 12, items: urls(12) }), group({ rule: "dups", category: "technical", severity: "high", label: "Duplicate titles", count: 0, items: [] }), group({ rule: "thin-notice", severity: "notice", label: "Thin page", count: 2, items: urls(2, "/n") })] });
+  const r2 = await post({ crawl: recent({ snapshotId: "s2", crawledAt: T.s2 }), groups: [group({ count: 12, items: urls(12) }), group({ rule: "dup-title", category: "technical", severity: "high", label: "Duplicate titles", count: 0, items: [] }), group({ rule: "title-short", severity: "notice", label: "Thin page", count: 2, items: urls(2, "/n") })] });
   assert.deepEqual([r2.body.created, r2.body.updated, r2.body.fixed, r2.body.reopened], [0, 2, 1, 0], JSON.stringify(r2.body));
   issues = await issuesNow();
-  const dups = issues.find((i) => i.id === `lm|${P.id}|dups`);
+  const dups = issues.find((i) => i.id === `lm|${P.id}|dup-title`);
   assert.deepEqual([dups.status, dups.fixedOn, dups.count], ["fixed", dayOf(T.s2), 0], "fixed by evidence, with the crawl's day");
   assert.match(dups.verifiedHow, /s2/);
   const kinds = (await eventsOf(meta.id)).map((e) => e.kind);
@@ -241,13 +284,13 @@ try {
   assert.deepEqual((await eventsOf(dups.id)).map((e) => e.kind), ["created", "status", "verified", "count"], "found, then fixed by the crawl, with the count going to 0");
 
   // Found again: reopened with its own event. Then the owner sets it aside; it stays aside.
-  const r3 = await post({ crawl: recent({ snapshotId: "s3", crawledAt: T.s3 }), groups: [group({ rule: "dups", category: "technical", severity: "high", label: "Duplicate titles", count: 3, items: urls(3, "/d") })] });
+  const r3 = await post({ crawl: recent({ snapshotId: "s3", crawledAt: T.s3 }), groups: [group({ rule: "dup-title", category: "technical", severity: "high", label: "Duplicate titles", count: 3, items: urls(3, "/d") })] });
   assert.deepEqual([r3.body.reopened, r3.body.updated], [1, 0]);
   assert.equal((await issuesNow()).find((i) => i.id === dups.id).status, "open");
   assert.ok((await eventsOf(dups.id)).some((e) => e.kind === "found-again" && e.who === "linkmap"), "a found-again event");
   const set = (await issuesNow()).map((i) => (i.id === dups.id ? { ...i, status: "wontfix", setAsideOn: day1, statusChangedOn: day1, updatedBy: "operator", updatedAt: Date.now() } : i));
   assert.equal((await srv.putVault(tables(set))).status, 200);
-  const r4 = await post({ crawl: recent({ snapshotId: "s4", crawledAt: T.s4 }), groups: [group({ rule: "dups", category: "technical", severity: "high", label: "Duplicate titles", count: 9, items: urls(9, "/d") })] });
+  const r4 = await post({ crawl: recent({ snapshotId: "s4", crawledAt: T.s4 }), groups: [group({ rule: "dup-title", category: "technical", severity: "high", label: "Duplicate titles", count: 9, items: urls(9, "/d") })] });
   assert.deepEqual([r4.body.reopened, r4.body.updated], [0, 1]);
   const kept = (await issuesNow()).find((i) => i.id === dups.id);
   assert.deepEqual([kept.status, kept.count], ["wontfix", 9], "won't fix stays; the count still moves");
@@ -262,11 +305,12 @@ try {
   const back = await srv.v1(READ, "GET", path(P.id));
   assert.equal(back.status, 200);
   assert.equal(back.body.sendToLinkmap, true);
-  const byRule = Object.fromEntries(back.body.findings.map((f) => [f.rule, f]));
-  assert.deepEqual([byRule.dups.status, byRule.dups.setAside, byRule.dups.count], ["wontfix", true, 9]);
-  assert.deepEqual([byRule["missing-meta"].status, byRule["missing-meta"].fixedOn], ["open", null]);
-  assert.equal((await srv.v1(null, "GET", path(P.id))).status, 401);
-  ok("GET findings reads each crawl-found issue back: its rule, status, fixedOn and whether it was set aside");
+  assert.deepEqual(Object.keys(back.body).filter((k) => ["ok", "schemaVersion", "items", "nextCursor"].includes(k)).sort(), ["items", "nextCursor", "ok", "schemaVersion"], "the list envelope of the other reads");
+  assert.equal(back.body.nextCursor, null);
+  const byRule = Object.fromEntries(back.body.items.map((f) => [f.rule, f]));
+  assert.deepEqual([byRule["dup-title"].status, byRule["dup-title"].wontFix, byRule["dup-title"].fixedOn], ["wontfix", true, dayOf(T.s2)]);
+  assert.deepEqual([byRule["missing-meta"].status, byRule["missing-meta"].fixedOn, byRule["missing-meta"].wontFix], ["open", null, false]);
+  ok("GET findings reads each crawl-found issue back as {rule, status, fixedOn, wontFix} in the list envelope");
   console.log("issues findings: all checks passed");
 } finally {
   await srv.stop();

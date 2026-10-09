@@ -8,7 +8,7 @@ import type { SyndicationRecord } from "../pr/syndicationRows.ts";
 import { covers, type UsableRange } from "../gsc/coverage.ts";
 import type { Issue } from "../issues/model.ts";
 import type { IssueEvent } from "../issues/history.ts";
-import { buildIssuesMonth } from "../issues/month.ts";
+import { buildIssuesMonth, isClientIssue } from "../issues/month.ts";
 import type { WorkVerdict } from "../work/results.ts";
 import type { ReportLocalInput } from "./local.ts";
 import { monthLabel, prevMonth, reportPeriods, type GscPart, type PageRow, type QueryRow, type ReportInput, type ReportIssue, type ReportWork, type Totals, yearAgo, monthRange } from "./monthly.ts";
@@ -103,8 +103,8 @@ export async function gatherReport(o: {
       }
     }
   }
-  // A crawl's "notice" (LinkMap, severity shown as low) is left out of what a client reads and counts.
-  const issueRows = mine(tables.issue).filter((i) => (i as { lmSeverity?: string }).lmSeverity !== "notice");
+  // A crawl's "notice" and the firewall-blocked rule (LinkMap) are left out of what a client reads and counts.
+  const issueRows = mine(tables.issue).filter((i) => isClientIssue(i as { lmSeverity?: string; rule?: string }));
   const issues = issueRows.map((i) => ({ status: i.status, severity: i.severity, firstSeen: i.firstSeen }));
   // The month's issues: found, fixed (by the issue's own fixed day, else its history), still open at month end, set aside, and what Google did after.
   const issuesMonth = issueRows.length ? buildIssuesMonth({ issues: issueRows as unknown as Issue[], events: (tables.issueEvents ?? []).filter((e) => e.client === client.id), month, after: o.issueAfter }) : null;

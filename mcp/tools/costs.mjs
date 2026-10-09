@@ -7,6 +7,11 @@
 //   cost_report            one month: totals, by category / vendor / client, against last month, the 12-month trend, money saved
 //   cost_comparison        the tools RankLens and CloudPush stand in for, with price, source and date checked, and the month's saving as a range
 //   set_comparison_price   edit a row's price, source or date checked, or add a row (a CloudPush platform's, say)
+// The CloudPush platforms (docs/COSTS-PLAN.md §9): a fixed list, and a different amount per client each month, in a client × platform grid.
+//   list_platforms         the platforms, and how many amounts each holds
+//   set_platforms          add, rename, retire or restore a platform
+//   platform_costs         one month's grid: what is entered, the totals and what is missing
+//   set_platform_costs     fill many cells of one month from the platforms' billing reports
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
@@ -172,7 +177,7 @@ export function registerCostTools(server) {
           const id = /^shared$/i.test(project.trim()) ? null : (await resolveProject(project)).id;
           lines = lines.filter((l) => l.client === id);
         }
-        return json({ count: lines.length, lines: lines.map(lineView), corrections: r.overrides, note: "A corrected month is in `corrections`; a voided line is kept and flagged." });
+        return json({ count: lines.length, lines: lines.map(lineView), corrections: r.overrides, ...(r.gridLines ? { platformGridCells: r.gridLines } : {}), note: `A corrected month is in \`corrections\`; a voided line is kept and flagged.${r.gridLines ? ` The ${r.gridLines} CloudPush platform amounts are not listed here: read them with platform_costs.` : ""}` });
       }
       const id = project ? (/^shared$/i.test(project.trim()) ? "shared" : (await resolveProject(project)).id) : undefined;
       const qs = new URLSearchParams(Object.entries({ from: from ?? month, to: to ?? month, category, vendor, client: id, source, groupBy }).filter(([, v]) => v !== undefined));
@@ -185,7 +190,8 @@ export function registerCostTools(server) {
         measured: r.measured,
         entered: r.entered,
         ...(r.groups ? { groups: r.groups } : {}),
-        items: r.items.map((i) => ({ month: i.month, source: i.source, vendor: i.vendor, category: i.category, what: i.label, client: i.clientName ?? i.client, amount: i.amount, currency: i.currency, ...(i.how ? { how: i.how } : {}), ...(i.lineId ? { line: i.lineId } : {}) })),
+        ...(r.items.length > 500 ? { itemsShown: 500, note: "Only the first 500 items are listed (the totals and groups cover all of them): narrow it with vendor, project or category, or read the CloudPush platforms with platform_costs." } : {}),
+        items: r.items.slice(0, 500).map((i) => ({ month: i.month, source: i.source, vendor: i.vendor, category: i.category, what: i.label, client: i.clientName ?? i.client, amount: i.amount, currency: i.currency, ...(i.how ? { how: i.how } : {}), ...(i.lineId ? { line: i.lineId } : {}) })),
         ...(r.problems?.length ? { couldNotRead: r.problems } : {}),
         note: "Measured = counted by RankLens from its own records; entered = typed from a document. Shared costs are split evenly across the active clients in the report, not here.",
       });
@@ -250,6 +256,134 @@ export function registerCostTools(server) {
       const body = { ...Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)), createdBy: "claude", dryRun: !!dryRun };
       const r = await api("POST", "/comparison", body);
       return json({ ...writeReport(`${dryRun ? "Would " : ""}${r.created ? (dryRun ? "add" : "Added") : (dryRun ? "update" : "Updated")} the comparison row for ${r.row.tool}.`, { dryRun: !!dryRun, wrote: !dryRun, changes: [{ status: r.created ? "inserted" : "updated", before: r.before, after: r.row }] }), row: r.row });
+    }),
+  );
+
+  // --- the CloudPush platforms --------------------------------------------------------------------------------------------------------------
+
+  server.registerTool(
+    "list_platforms",
+    {
+      title: "The CloudPush platforms",
+      description:
+        "The fixed list of cloud platforms CloudPush publishes every client on (seeded with AWS, Azure, DigitalOcean, Vultr, Wasabi, Linode, Oracle, Backblaze, Bunny, IBM, OVHcloud, UpCloud, Scaleway and Netlify), with how many amounts each holds. A retired platform stays on the list, with its history. The amounts differ per client and per month: see platform_costs and set_platform_costs.",
+      inputSchema: {},
+    },
+    guarded(async () => {
+      const r = await api("GET", "/platforms");
+      return json({ count: r.platforms.length, platforms: r.platforms.map((p) => ({ id: p.id, name: p.name, retired: p.retired, amountsEntered: p.cells })) });
+    }),
+  );
+
+  server.registerTool(
+    "set_platforms",
+    {
+      title: "Add, rename, retire or restore a platform",
+      description:
+        "Changes the CloudPush platform list: add a platform, rename one (its amounts take the new name), retire one that is no longer used, or restore a retired one. Nothing is ever deleted: a retired platform keeps every amount it holds, and a name that is already on the list (whatever the case or spacing) is refused, never duplicated. dryRun shows what would change.",
+      inputSchema: {
+        add: z.array(z.string().min(1).max(60)).max(20).optional().describe("Names of platforms to add."),
+        rename: z.array(z.object({ platform: z.string().describe("The platform's id or its current name."), name: z.string().min(1).max(60) })).max(20).optional(),
+        retire: z.array(z.string()).max(20).optional().describe("Platforms (id or name) no longer used."),
+        restore: z.array(z.string()).max(20).optional().describe("Retired platforms (id or name) to bring back."),
+        dryRun: DRY_RUN,
+      },
+    },
+    guarded(async ({ dryRun, ...ops }) => {
+      if (!ops.add?.length && !ops.rename?.length && !ops.retire?.length && !ops.restore?.length) throw new Error("Give at least one of add, rename, retire or restore.");
+      const r = await api("POST", "/platforms", { ...ops, createdBy: "claude", dryRun: !!dryRun });
+      const n = r.changes.length;
+      return json({
+        ...writeReport(`${dryRun ? "Would change" : "Changed"} the platform list: ${n ? r.changes.map((c) => `${c.kind} ${c.platform}`).join(", ") : "nothing to change"}.`, { dryRun: !!dryRun, wrote: !dryRun && n > 0, changes: r.changes }),
+        platforms: r.platforms.map((p) => ({ id: p.id, name: p.name, retired: p.retired })),
+      });
+    }),
+  );
+
+  server.registerTool(
+    "platform_costs",
+    {
+      title: "One month of CloudPush platform costs",
+      description:
+        "The month's client × platform grid: for each active client the amount entered on each platform (a platform with nothing entered is simply absent: 'not entered' is never $0), the shared row (a bill that is not per client), the totals per client and per platform and for the month, 'N of M entered', and what is missing, by platform. Use it to see what is left to fill before set_platform_costs. Money is per currency, never added across currencies.",
+      inputSchema: {
+        month: MONTH.describe("The month to read (yyyy-mm). Not a month that has not started."),
+        platform: z.string().optional().describe("Only this platform (id or name)."),
+        missingNames: z.number().int().min(0).max(200).optional().describe("How many client names to list per platform under `missing` (default 40)."),
+      },
+    },
+    guarded(async ({ month, platform, missingNames = 40 }) => {
+      const { grid } = await api("GET", `/platforms/grid?month=${q(month)}`);
+      const only = platform ? grid.platforms.find((p) => p.id === platform || p.name.toLowerCase() === platform.trim().toLowerCase() || p.name.toLowerCase().replace(/[^a-z0-9]/g, "") === platform.toLowerCase().replace(/[^a-z0-9]/g, "")) : null;
+      if (platform && !only) throw new Error(`No platform "${platform}" this month. The platforms: ${grid.platforms.map((p) => p.name).join(", ")}.`);
+      const cols = only ? [only] : grid.platforms;
+      const inUse = cols.filter((p) => !p.retired);
+      const clients = grid.rows
+        .filter((r) => !r.shared)
+        .map((r) => ({
+          client: r.client?.name ?? r.key,
+          id: r.key,
+          ...(r.active ? {} : { note: "not an active client this month" }),
+          total: r.total,
+          cells: Object.fromEntries(cols.filter((p) => r.cells[p.id]).map((p) => [p.name, `${r.cells[p.id].currency === "USD" ? "$" : `${r.cells[p.id].currency} `}${r.cells[p.id].amount}`])),
+        }))
+        .filter((c) => !only || Object.keys(c.cells).length || !c.note);
+      const shared = grid.rows.find((r) => r.shared);
+      const missing = inUse
+        .map((p) => {
+          const names = grid.rows.filter((r) => r.active && !r.cells[p.id]).map((r) => r.client?.name ?? r.key);
+          return { platform: p.name, count: names.length, clients: names.slice(0, missingNames), ...(names.length > missingNames ? { more: names.length - missingNames } : {}) };
+        })
+        .filter((m) => m.count);
+      return json({
+        month: grid.month,
+        entered: grid.entered,
+        expected: grid.expected,
+        summary: `${grid.entered} of ${grid.expected} entered${grid.extra ? ` (plus ${grid.extra} outside that count: the shared row, a retired platform or a client not active this month)` : ""}.`,
+        monthTotal: grid.total,
+        platformTotals: Object.fromEntries(cols.map((p) => [p.name, grid.columnTotals[p.id] ?? {}])),
+        clients,
+        shared: shared ? Object.fromEntries(cols.filter((p) => shared.cells[p.id]).map((p) => [p.name, shared.cells[p.id]])) : {},
+        missing,
+        note: "A platform with no amount for a client is 'not entered', never $0: a $0 must be sent as 0.",
+      });
+    }),
+  );
+
+  server.registerTool(
+    "set_platform_costs",
+    {
+      title: "Fill CloudPush platform costs for a month",
+      description:
+        "Sets many cells of one month's client × platform grid from the platforms' official billing reports. Each row is {platform, client, amount, currency?}: the platform by name or id, the client by name, domain or id (or 'shared' for a bill that is not per client), and the amount that client was billed on that platform that month (0 must be sent as 0; null clears a cell). Up to 1,000 rows. " +
+        "Safe to repeat: a cell is found by platform, client and month, so sending the same report twice changes nothing; a different figure corrects the cell and keeps the history. A platform or client that cannot be matched is listed in `skipped`, never guessed, and two rows for one cell with different figures are listed in `conflicts` and not applied. Name the report file in `evidence`. " +
+        "Use dryRun first: it lists every cell, before → after. Read CloudPush's own spending through the CloudPush MCP only where the owner points to it; never invent an amount.",
+      inputSchema: {
+        month: MONTH.describe("The month the report covers (yyyy-mm), not one that has not started."),
+        rows: z
+          .array(z.object({ platform: z.string().min(1).max(60), client: z.string().min(1).max(200), amount: z.number().min(0).nullable(), currency: z.string().regex(/^[A-Za-z]{3}$/).optional() }))
+          .min(1)
+          .max(1000),
+        evidence: EVIDENCE,
+        dryRun: DRY_RUN,
+      },
+    },
+    guarded(async ({ month, rows, evidence, dryRun }) => {
+      refuse(evidence);
+      const r = await api("POST", "/platforms/costs", { month, rows, evidence, createdBy: "claude", dryRun: !!dryRun });
+      const c = r.counts;
+      const said = `${dryRun ? "Would set" : "Set"} ${r.results.length} cells for ${month}: ${c.added} added, ${c.corrected} corrected, ${c.replaced} in a new currency, ${c.unchanged} unchanged, ${c.cleared} cleared${c.empty ? `, ${c.empty} already empty` : ""}.${r.skipped.length ? ` ${r.skipped.length} rows skipped (not matched).` : ""}${r.conflicts.length ? ` ${r.conflicts.length} rows in conflict.` : ""}`;
+      return json({
+        ...writeReport(said, {
+          dryRun: !!dryRun,
+          wrote: !dryRun && c.added + c.corrected + c.replaced + c.cleared > 0,
+          changes: r.results.map((x) => ({ platform: x.platform, client: x.client, status: x.status, before: x.before, after: x.after })),
+        }),
+        counts: c,
+        skipped: r.skipped,
+        conflicts: r.conflicts,
+        ...(r.skipped.length || r.conflicts.length ? { note: "Nothing was guessed. Fix the names in the skipped rows (list_platforms, list_projects) and send them again: the rows already applied will not change." } : {}),
+      });
     }),
   );
 }

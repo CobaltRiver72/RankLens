@@ -11,7 +11,12 @@
 //   - a severity the owner changed is kept (while it differs from the severity LinkMap last sent);
 //   - "notice" is shown as low and left out of the client report (src/lib/issues/month.ts isClientIssue);
 //   - a crawl older than the newest one taken changes nothing;
-//   - text that breaks a hard rule (the agency's name, "disavow") is never stored.
+//   - text that breaks a hard rule (the agency's name, "disavow") is never stored;
+//   - a rule LEFT OUT of a post means "not checked": its issue is left exactly as it is (only count 0 can fix);
+//   - `count` is every finding including the ones the owner dismissed in LinkMap: the open number is count - dismissed, and a rule whose
+//     findings are all dismissed is still found, never fixed;
+//   - a rule id RankLens does not know is ignored and named in `ignored` (the engine grows);
+//   - waf-blocked is about LinkMap's access, not the client's fault: it is kept, but left out of what a client reads (like a notice).
 //
 // Pure: no database, no network. The server (server/findings.mjs) reads and writes.
 // ---------------------------------------------------------------------------
@@ -24,16 +29,32 @@ export const FINDING_CATEGORIES = ["technical", "indexability", "links", "on-pag
 /** LinkMap's category → the register's. */
 export const CATEGORY_OF: Record<(typeof FINDING_CATEGORIES)[number], IssueCategory> = { technical: "technical", indexability: "technical", links: "links", "on-page": "on-page" };
 
+/** LinkMap's issue engine today, 46 rules (contract §12.4). An id not in this list is ignored, not an error: the list grows. */
+export const KNOWN_RULES: ReadonlySet<string> = new Set(
+  (
+    "broken-linked broken waf-blocked orphan nav-only deep noindex-linked canonical-redirect canonical-other missing-title dup-title title-long title-short " +
+    "missing-meta dup-meta meta-long missing-h1 multi-h1 thin img-alt no-viewport heading-skip h1-not-first near-dup no-schema mixed-content http-internal-link " +
+    "xrobots-noindex meta-refresh no-og-image slow heavy robots-blocked sitemap-noindex sitemap-broken missing-from-sitemap redir-loop redir-broken " +
+    "link-to-redirect redir-chain sitemap-redirect anchor-generic anchor-empty own-domain-no-slash no-robots robots-no-sitemap"
+  ).split(" "),
+);
+/** Rules about LinkMap's own access, not a fault of the client's site: kept in the register, never in what a client reads. */
+export const NOT_A_CLIENT_FAULT: ReadonlySet<string> = new Set(["waf-blocked"]);
+
 export const MAX_GROUPS = 200;
 export const MAX_ITEMS = 200;
 /** How many pages the issue's own evidence text lists; the rest (up to 200) are kept beside it, not in the vault. */
 export const INLINE_PAGES = 20;
 export const TEXT_CAP = 300;
+const FIX_CAP = 600;
+const URL_CAP = 2000;
 const EVIDENCE_CAP = 2000;
 /** The crawl may be this far ahead of the server's clock (clock skew), no more. */
 const FUTURE_MS = 24 * 3_600_000;
 
 export const findingsIssueId = (clientId: string, rule: string) => `lm|${clientId}|${rule}`;
+/** An issue from a rule that is not a fault of the client's site (waf-blocked): never in what a client reads. */
+export const isNotClientFault = (i: Pick<Issue, "rule">) => !!i.rule && NOT_A_CLIENT_FAULT.has(i.rule);
 export const isFindingIssue = (i: Pick<Issue, "id" | "rule">, clientId: string) => !!i.rule && i.id === findingsIssueId(clientId, i.rule);
 
 export interface FindingItem {
@@ -47,10 +68,15 @@ export interface FindingGroup {
   severity: (typeof FINDING_SEVERITIES)[number];
   label: string;
   fix: string | null;
+  /** Every finding of the rule on the crawl, the dismissed ones included. */
   count: number;
+  /** Examples: at most 200, and only the findings that were not dismissed. */
   items: FindingItem[];
+  /** How many of `count` the owner dismissed in LinkMap. */
   dismissed: number;
 }
+/** The number of findings still open: what the issue's count and title say. */
+export const openCount = (g: Pick<FindingGroup, "count" | "dismissed">) => Math.max(0, g.count - g.dismissed);
 export interface FindingsCrawl {
   snapshotId: string;
   /** Epoch ms. */
@@ -68,9 +94,10 @@ const nonNegInt = (v: unknown): number | null => (typeof v === "number" && Numbe
 export const crawlDayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 /**
- * Check a post. A malformed crawl is a 400; a malformed group is left out and named in `ignored` (the rest of the post stands).
- * Only the first 200 items of a group are kept, with `count` as sent; text is capped at 300 characters; text that breaks a hard rule
- * is dropped (a label that does is a reason to leave the group out).
+ * Check a post (contract §12.1). A malformed body is a 400: no snapshotId, a crawledAt that is not a time or is in the future, a duplicate
+ * rule, a bad category or severity, `dismissed` above `count`, more than 200 items in a group. An unknown rule id is not an error: it is
+ * ignored and named in `ignored`. Text is capped (label and detail 300, fix 600, url and target 2,000); text that breaks a hard rule is
+ * dropped, and a label that does leaves the group out.
  */
 export function parseFindings(body: unknown, now: number): { crawl: FindingsCrawl; groups: FindingGroup[]; ignored: { rule: string; reason: string }[] } {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw bad("The body must be an object.");
@@ -93,26 +120,22 @@ export function parseFindings(body: unknown, now: number): { crawl: FindingsCraw
   for (const raw of b.groups as unknown[]) {
     const g = (raw ?? {}) as Record<string, unknown>;
     const rule = typeof g.rule === "string" ? g.rule : "";
-    if (!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$/.test(rule)) {
-      ignored.push({ rule: cap(rule, 100) || "?", reason: "rule must be a short id (letters, digits, - _ . :)" });
-      continue;
-    }
-    if (seen.has(rule)) {
-      ignored.push({ rule, reason: "listed twice in this post" });
-      continue;
-    }
+    // A malformed group is the caller's mistake: the whole post is refused, so nothing is half-applied (contract §12.1, errors).
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$/.test(rule)) throw bad("Every group needs a rule id (letters, digits, - _ . :).");
+    if (seen.has(rule)) throw bad(`The rule ${rule} is in the post twice.`);
     seen.add(rule);
-    if (!(FINDING_CATEGORIES as readonly string[]).includes(g.category as string)) {
-      ignored.push({ rule, reason: `category must be one of ${FINDING_CATEGORIES.join(", ")}` });
-      continue;
-    }
-    if (!(FINDING_SEVERITIES as readonly string[]).includes(g.severity as string)) {
-      ignored.push({ rule, reason: `severity must be one of ${FINDING_SEVERITIES.join(", ")}` });
-      continue;
-    }
+    if (!(FINDING_CATEGORIES as readonly string[]).includes(g.category as string)) throw bad(`${rule}: category must be one of ${FINDING_CATEGORIES.join(", ")}.`);
+    if (!(FINDING_SEVERITIES as readonly string[]).includes(g.severity as string)) throw bad(`${rule}: severity must be one of ${FINDING_SEVERITIES.join(", ")}.`);
     const count = nonNegInt(g.count);
-    if (count === null) {
-      ignored.push({ rule, reason: "count must be a whole number" });
+    if (count === null) throw bad(`${rule}: count must be a whole number.`);
+    const dismissed = g.dismissed === undefined ? 0 : nonNegInt(g.dismissed);
+    if (dismissed === null) throw bad(`${rule}: dismissed must be a whole number.`);
+    if (dismissed > count) throw bad(`${rule}: dismissed (${dismissed}) is above count (${count}).`);
+    const itemsIn = g.items === undefined ? [] : g.items;
+    if (!Array.isArray(itemsIn) || itemsIn.length > MAX_ITEMS) throw bad(`${rule}: items must be a list of at most ${MAX_ITEMS}.`);
+    // Not an error: an id this build does not know (LinkMap's engine grows), and text that breaks a hard rule.
+    if (!KNOWN_RULES.has(rule)) {
+      ignored.push({ rule, reason: "an unknown rule id: ignored" });
       continue;
     }
     const label = cap(g.label, TEXT_CAP);
@@ -124,17 +147,16 @@ export function parseFindings(body: unknown, now: number): { crawl: FindingsCraw
       ignored.push({ rule, reason: "the label breaks a hard rule (the agency's name, or the word disavow)" });
       continue;
     }
-    const itemsIn = Array.isArray(g.items) ? (g.items as unknown[]) : [];
     const items: FindingItem[] = [];
-    for (const it of itemsIn.slice(0, MAX_ITEMS)) {
+    for (const it of itemsIn as unknown[]) {
       const o = (it ?? {}) as Record<string, unknown>;
-      const url = cap(o.url, 500);
+      const url = cap(o.url, URL_CAP);
       if (!url) continue;
       const detail = cap(o.detail, TEXT_CAP);
-      const target = cap(o.target, 500);
+      const target = cap(o.target, URL_CAP);
       items.push({ url, detail: detail && !ruleBrokenBy(detail) ? detail : null, target: target && !ruleBrokenBy(target) ? target : null });
     }
-    const fix = cap(g.fix, 500);
+    const fix = cap(g.fix, FIX_CAP);
     groups.push({
       rule,
       category: g.category as FindingGroup["category"],
@@ -143,7 +165,7 @@ export function parseFindings(body: unknown, now: number): { crawl: FindingsCraw
       fix: fix && !ruleBrokenBy(fix) ? fix : null,
       count,
       items,
-      dismissed: nonNegInt(g.dismissed) ?? 0,
+      dismissed,
     });
   }
   return { crawl, groups, ignored };
@@ -152,13 +174,20 @@ export function parseFindings(body: unknown, now: number): { crawl: FindingsCraw
 const severityOf = (s: FindingGroup["severity"]): IssueSeverity => (s === "notice" ? "low" : s);
 const pagesText = (n: number) => `${n} page${n === 1 ? "" : "s"}`;
 
+/** The issue's title: the label with the open count; with every finding dismissed in LinkMap it says so. */
+export function titleOf(g: FindingGroup): string {
+  const open = openCount(g);
+  return open === 0 && g.count > 0 ? `${g.label}: none open (${g.dismissed} dismissed in LinkMap)` : `${g.label}: ${pagesText(open)}`;
+}
+
 /** The evidence text of an issue: what was found, on which pages (the first few), the fix and the crawl. */
 export function evidenceText(g: FindingGroup, crawl: FindingsCrawl): string {
+  const open = openCount(g);
   const shown = g.items.slice(0, INLINE_PAGES);
   const list = shown.map((i) => `${i.url}${i.detail ? ` (${i.detail})` : ""}`).join("; ");
-  const more = g.count > shown.length ? `; and ${g.count - shown.length} more` : "";
+  const more = open > shown.length ? `; and ${open - shown.length} more` : "";
   const text = [
-    `${g.label}: ${pagesText(g.count)} in the crawl of ${crawlDayOf(crawl.crawledAt)} (snapshot ${crawl.snapshotId}, ${crawl.pages} pages${crawl.complete ? "" : ", an incomplete crawl"}).`,
+    `${titleOf(g)}${g.dismissed && open ? ` (${g.dismissed} more dismissed in LinkMap)` : ""} in the crawl of ${crawlDayOf(crawl.crawledAt)} (snapshot ${crawl.snapshotId}, ${crawl.pages} pages${crawl.complete ? "" : ", an incomplete crawl"}).`,
     shown.length ? `Pages: ${list}${more}.` : "",
     g.fix ? `Fix: ${g.fix}` : "",
   ]
@@ -208,26 +237,30 @@ export function planFindings(o: {
   for (const g of o.groups) {
     const id = findingsIssueId(o.projectId, g.rule);
     const cur = have.get(id);
-    const title = `${g.label}: ${pagesText(g.count)}`;
+    const title = titleOf(g);
+    const open = openCount(g);
     if (g.count > 0) {
       const sev = severityOf(g.severity);
-      out.pages.set(id, { total: g.count, items: g.items, fix: g.fix });
+      // Found, but every finding dismissed in LinkMap: nothing for the owner to do, so no new issue; an existing one stays as it is (never fixed).
+      if (!cur && open === 0) continue;
+      out.pages.set(id, { total: open, items: g.items, fix: g.fix });
       if (!cur) {
         const row = buildIssue(
           { projectId: o.projectId, title, category: CATEGORY_OF[g.category], severity: sev, subject: g.rule, evidence: evidenceText(g, crawl), sourceTool: "linkmap", firstSeen: day, createdBy: "linkmap", dedupeKey: `lm:${g.rule}` },
           { now: at, today: day, random: () => id },
         );
-        out.rows.push({ ...row, id, rule: g.rule, count: g.count, lastSeenOn: day, lastSnapshotId: crawl.snapshotId, lmSeverity: g.severity });
+        out.rows.push({ ...row, id, rule: g.rule, count: open, lastSeenOn: day, lastSnapshotId: crawl.snapshotId, lmSeverity: g.severity });
         out.reply.created++;
         continue;
       }
       // The owner's own severity stays: it follows LinkMap only while it is still what LinkMap last sent.
       const follows = cur.severity === severityOf((cur.lmSeverity ?? cur.severity) as FindingGroup["severity"]);
-      const reopen = cur.status === "fixed";
+      // Reopened only by findings that are still open: a fixed issue whose findings were all dismissed in LinkMap is not "found again".
+      const reopen = cur.status === "fixed" && open > 0;
       const next: Issue = {
         ...cur,
         title,
-        count: g.count,
+        count: open,
         evidence: evidenceText(g, crawl),
         lastSeenOn: day,
         lastSnapshotId: crawl.snapshotId,
@@ -240,7 +273,7 @@ export function planFindings(o: {
       out.rows.push(next);
       if (reopen) {
         out.reply.reopened++;
-        out.foundAgain.push({ issueId: id, note: `${pagesText(g.count)} in the crawl of ${day} (snapshot ${crawl.snapshotId})` });
+        out.foundAgain.push({ issueId: id, note: `${pagesText(open)} in the crawl of ${day} (snapshot ${crawl.snapshotId})` });
       } else out.reply.updated++;
       continue;
     }
@@ -269,10 +302,10 @@ export function planFindings(o: {
   return out;
 }
 
-/** What LinkMap reads back for each crawl-found issue (contract §12.3). */
-export function findingsReadBack(issues: readonly Issue[]): { rule: string; issueId: string; status: Issue["status"]; fixedOn: string | null; setAside: boolean; count: number | null; lastSeenOn: string | null }[] {
+/** What LinkMap reads back for each crawl-found issue (contract §12.3): `{rule, status, fixedOn, wontFix}`, and a few extra keys it ignores. */
+export function findingsReadBack(issues: readonly Issue[]): { rule: string; status: Issue["status"]; fixedOn: string | null; wontFix: boolean; issueId: string; count: number | null; lastSeenOn: string | null }[] {
   return issues
     .filter((i) => i.rule && i.sourceTool === "linkmap")
-    .map((i) => ({ rule: i.rule as string, issueId: i.id, status: i.status, fixedOn: i.fixedOn ?? null, setAside: i.status === "wontfix", count: i.count ?? null, lastSeenOn: i.lastSeenOn ?? null }))
+    .map((i) => ({ rule: i.rule as string, status: i.status, fixedOn: i.fixedOn ?? null, wontFix: i.status === "wontfix", issueId: i.id, count: i.count ?? null, lastSeenOn: i.lastSeenOn ?? null }))
     .sort((a, b) => a.rule.localeCompare(b.rule));
 }

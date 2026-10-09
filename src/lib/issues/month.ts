@@ -100,8 +100,8 @@ export interface IssuesMonth {
   after: IssueAfterLine[];
 }
 
-/** A crawl's "notice" is a low-key observation, not a problem to report: it is left out of what a client reads and counts. */
-export const isClientIssue = (i: Pick<Issue, "lmSeverity">) => i.lmSeverity !== "notice";
+/** A crawl's "notice" is a low-key observation, and "waf-blocked" is LinkMap being refused by a firewall, not a fault of the site: both are left out of what a client reads and counts. */
+export const isClientIssue = (i: Pick<Issue, "lmSeverity"> & Partial<Pick<Issue, "rule">>) => i.lmSeverity !== "notice" && i.rule !== "waf-blocked";
 
 const READ = new Set<WorkVerdict>(["improved", "declined", "flat", "mixed"]);
 const inMonth = (d: string | null | undefined, b: { start: string; end: string }) => !!d && d >= b.start && d <= b.end;

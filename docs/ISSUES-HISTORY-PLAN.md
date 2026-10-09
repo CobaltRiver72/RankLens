@@ -144,9 +144,10 @@ Nothing here has been run: the laptop was too loaded for the tests, tsc or a bro
 - Routes in `server/lmApi.mjs` (the observations routes live there too; `server/v1Api.mjs` is only the router): `POST` and `GET
   /api/v1/clients/:id/findings`. Rules: `src/lib/issues/findings.ts` (pure; each rule has its own test in `test/issues_findings_check.mjs`).
   Writing: `server/findings.mjs`, through the server's own patch path, so every change is an event in the issue's history (actor `linkmap`).
-  Details and the small additions to the contract are in `docs/LINKMAP-API-CONTRACT.md` §12.4.
+  Built against the agreed contract §12 (count includes dismissed, a rule left out of a post is "not checked", the 46-rule list, the
+  read-back shape); what RankLens does beyond it is in §12.6.
 - New issue fields: `rule`, `count`, `lastSeenOn`, `lastSnapshotId`, `lmSeverity`. New history kinds: `count` (every change of the
-  affected-pages count, 27 → 12 → 0) and `found-again`. Notices are left out of the client report, the frozen snapshot and their counts.
+  affected-pages count, 27 → 12 → 0) and `found-again`. Notices and `waf-blocked` are left out of the client report, the frozen snapshot and their counts.
 - The first 20 pages go in the issue's evidence; up to 200 are kept in `history.sqlite` (`finding_page`, with `finding_crawl` for the
   idempotent replay and the page counts of earlier crawls). Both are in the daily set and in a deleted client's archive.
 - Issues screen: a "Recorded by" filter (everyone / you / Claude / LinkMap), and a LinkMap issue shows its pages ("and N more"), the fix and
