@@ -15,12 +15,14 @@ import { useScreenTab } from "@/store/appState";
 import { Overview } from "@/views/costs/Overview";
 import { Ledger } from "@/views/costs/Ledger";
 import { Comparison } from "@/views/costs/Comparison";
+import { Platforms } from "@/views/costs/Platforms";
 import { monthLong, selectClass } from "@/views/costs/ui";
 
-type Tab = "overview" | "ledger" | "comparison";
+type Tab = "overview" | "ledger" | "platforms" | "comparison";
 const TABS: { v: Tab; label: string }[] = [
   { v: "overview", label: "Overview" },
   { v: "ledger", label: "Ledger" },
+  { v: "platforms", label: "Platforms" },
   { v: "comparison", label: "Comparison" },
 ];
 
@@ -85,6 +87,7 @@ export function Costs() {
       {tab === "overview" &&
         (data ? <Overview report={data.report} problems={data.problems} clients={data.clients} onChanged={refresh} /> : error ? null : <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading" />)}
       {tab === "ledger" && <Ledger clients={data?.clients ?? []} refreshKey={key} onChanged={refresh} />}
+      {tab === "platforms" && <Platforms refreshKey={key} onChanged={refresh} />}
       {tab === "comparison" && <Comparison refreshKey={key} onChanged={refresh} />}
     </FillView>
   );
