@@ -61,7 +61,8 @@ const body = (groups, crawl) => ({ crawl: crawlBody(crawl), groups });
 
 // --- the plan ---------------------------------------------------------------------------------------------------------------------------
 const plan = (o) => planFindings({ projectId: "p1", existing: [], prevCompletePages: null, newestCrawlAt: null, now: NOW, ...o });
-const parsed = (groups, crawl) => parseFindings(body(groups, crawl), NOW);
+// A later crawl (snap-2 a week on) is parsed as of its own day: "now" never falls before the crawl being posted.
+const parsed = (groups, crawl) => parseFindings(body(groups, crawl), Math.max(NOW, Date.parse(crawl?.crawledAt ?? "") + 3_600_000 || NOW));
 const GROUPS = [
   group(),
   group({ rule: "title-long", severity: "low", label: "Title too long", count: 3, items: urls(3, "/t") }),

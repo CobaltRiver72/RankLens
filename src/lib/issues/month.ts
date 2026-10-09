@@ -48,7 +48,10 @@ const CATEGORY_LINE: Record<IssueCategory, (w: string) => string> = {
 const TOOL_RE = /\b(link\s?map|ahrefs|semrush|infranodus|mangools|dataforseo|serper|screaming\s?frog|claude)\b/i;
 
 /** The standard line for an issue's category and page. */
-export const genericLine = (i: Pick<Issue, "category" | "url">) => CATEGORY_LINE[i.category](where(i.url));
+// An issue recorded before a category was renamed, or by an older app, can carry one this table doesn't know: it gets the plain
+// fallback line, never a crash (PM review 2026-10-09: an unknown category made building the monthly report fail).
+const FALLBACK_LINE = (w: string) => `A problem on the website${w} that was found and recorded for fixing.`;
+export const genericLine = (i: Pick<Issue, "category" | "url">) => (CATEGORY_LINE[i.category] ?? FALLBACK_LINE)(where(i.url));
 
 /** What a client reads about an issue: its own line when it has a clean one, else the standard line. Never the title. */
 export function clientLineOf(i: Pick<Issue, "category" | "url" | "clientLine">): string {

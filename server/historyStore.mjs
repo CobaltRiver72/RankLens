@@ -295,10 +295,15 @@ export function createHistoryBackfill({ store, current, backupsDir = null, offsi
       const day = BACKUP_DAY.exec(n)[1];
       if (seen.has(day)) continue;
       try {
+        const started = Date.now();
         const raw = await fsp.readFile(path.join(backupsDir, n));
         const buf = n.endsWith(".gz") ? await new Promise((res, rej) => zlib.gunzip(raw, { maxOutputLength: 1024 ** 3 }, (e, b) => (e ? rej(e) : res(b)))) : raw;
         copies.push({ day, issues: issueRowsOfVault(buf) });
         seen.add(day);
+        // Paced like the off-server copies: about 90 local copies of ~80 MB each, read at full speed, would hold the shared disk
+        // (20 MB/s, three websites) for minutes (PM review, 2026-10-09).
+        const due = (raw.length / (mbps * 1e6)) * 1000 - (Date.now() - started);
+        if (due > 5) await sleep(due);
       } catch (e) {
         log.warn(`[history] ${n} could not be read: ${e?.message || e}`);
       }
