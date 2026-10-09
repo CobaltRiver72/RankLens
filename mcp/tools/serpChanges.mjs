@@ -10,6 +10,7 @@ import { projectDomain } from "../../src/lib/projectDomain.ts";
 import { rosterKey } from "../../src/lib/rank/types.ts";
 import { buildCompetitorView } from "../../src/lib/market/competitorsView.ts";
 import { buildTimeline } from "../../src/lib/serp/timeline.ts";
+import { readTables } from "../vaultWrite.mjs";
 import { DAY, DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject } from "../toolkit.mjs";
 import { market } from "./competitors.mjs";
 
@@ -133,14 +134,19 @@ export function registerSerpChangeTools(server) {
         note: z.string().max(4000).optional(),
         reviewed: z.boolean().optional(),
         action: z.string().max(2000).optional(),
+        annotationId: z.string().max(200).optional().describe("Link the change to a timeline annotation (an id from list_annotations / add_annotation), e.g. the algorithm-update you logged for it."),
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, id, note, reviewed, action, dryRun }) => {
+    guarded(async ({ project, id, note, reviewed, action, annotationId, dryRun }) => {
       const p = await resolveProject(project);
-      if (note === undefined && reviewed === undefined && action === undefined) throw new Error("Give a note, reviewed, or an action.");
-      if (dryRun) return json({ project: projectRef(p), dryRun: true, wrote: false, id, would: { ...(note !== undefined ? { note } : {}), ...(reviewed !== undefined ? { reviewed } : {}), ...(action !== undefined ? { action } : {}) } });
-      const out = await market(`changes/note?client=${encodeURIComponent(p.id)}&id=${encodeURIComponent(id)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ note, reviewed, action, by: "claude" }) });
+      if (note === undefined && reviewed === undefined && action === undefined && annotationId === undefined) throw new Error("Give a note, reviewed, an action, or an annotationId.");
+      if (annotationId !== undefined) {
+        const { tables } = await readTables(["annotation"]);
+        if (!(tables.annotation || []).some((a) => a.id === annotationId && a.projectId === p.id)) throw new Error(`No annotation ${annotationId} on ${p.name}.`);
+      }
+      if (dryRun) return json({ project: projectRef(p), dryRun: true, wrote: false, id, would: { ...(note !== undefined ? { note } : {}), ...(reviewed !== undefined ? { reviewed } : {}), ...(action !== undefined ? { action } : {}), ...(annotationId !== undefined ? { annotationId } : {}) } });
+      const out = await market(`changes/note?client=${encodeURIComponent(p.id)}&id=${encodeURIComponent(id)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ note, reviewed, action, annotationId, by: "claude" }) });
       const r = out.review;
       return json({ project: projectRef(p), wrote: true, id, review: { note: r.note, reviewed: !!r.reviewedAt, action: r.action, annotationId: r.annotationId } });
     }),

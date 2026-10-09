@@ -10,7 +10,7 @@
 // GET  /api/market/changes?client=[&keyword=&from=&to=]      the SERP change log: days of dated changes (a day many keywords moved is a
 //      probable Google update) with each person's note, reviewed state and action taken
 // POST /api/market/changes/note?client=&id=   body { note?, reviewed?, action?, annotationId? }: write a note on a change or a day
-// GET  /api/market/preview[?client=]              what is due now and what it would cost (spends nothing)
+// GET  /api/market/preview[?client=&force=1]      what is due now (force: every scheduled keyword) and what it would cost (spends nothing)
 // POST /api/market/run?client=[&force=1]          run what is due for a client now (force: all its scheduled keywords). Spends.
 //
 // Where checks are run from (docs/LOCAL-AND-AI-PLAN.md, L0):
@@ -360,7 +360,7 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
       }
       if (req.method === "GET" && p === "/api/market/preview") {
         if (!scheduler) return sendJson(res, 503, { ok: false, code: "scheduler-off", message: "The rank schedule is off on this server (RANKLENS_RANK_SCHEDULER), so nothing can be previewed or run." }), true;
-        return sendJson(res, 200, { ok: true, ...(await scheduler.preview({ projectId: client })) }), true;
+        return sendJson(res, 200, { ok: true, ...(await scheduler.preview({ projectId: client, force: url.searchParams.get("force") === "1" })) }), true;
       }
       if (req.method === "POST" && p === "/api/market/run") {
         if (!needClient()) return true;

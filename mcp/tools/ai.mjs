@@ -248,17 +248,23 @@ export function registerAiTools(server) {
         apiPromptLimit: z.number().int().min(1).max(100).optional(),
         mentions: z.boolean().optional().describe("Monthly LLM Mentions discovery (about $0.62 a month). Switching it ON costs money: confirm."),
         sentiment: z.boolean().optional().describe("Read the sentiment of each sentence that names the client (about $0.001 each). Switching it ON costs money: confirm."),
+        samples: z.record(z.string(), z.number().int().min(1).max(5)).optional().describe('Answers collected per prompt each cycle, by platform, e.g. { "chatgpt": 3 } (1-5; more samples = a steadier number and a higher cost: confirm when tracking is ON). Platforms not named keep theirs.'),
         confirm: z.boolean().optional(),
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, on, tier, platforms, cadence, starredDaily, apiPromptLimit, mentions, sentiment, confirm, dryRun }) => {
+    guarded(async ({ project, on, tier, platforms, cadence, starredDaily, apiPromptLimit, mentions, sentiment, samples, confirm, dryRun }) => {
       const p = await resolveProject(project);
       const settings = await ai("GET", `settings?client=${q(p.id)}`);
       const prompts = await savedPrompts(p.id);
       const cur = { ...DEFAULT_TRACKING, ...(settings.tracking ?? {}) };
       let next = tier ? trackingForTier(tier, { ...cur, ...(platforms ? { platforms } : {}) }) : { ...cur, ...(platforms ? { platforms, tier: "custom" } : {}) };
       next = { ...next, ...(on !== undefined ? { on } : {}), ...(cadence ? { cadence } : {}), ...(starredDaily !== undefined ? { starredDaily } : {}), ...(apiPromptLimit ? { apiPromptLimit } : {}), ...(mentions !== undefined ? { mentions } : {}), ...(sentiment !== undefined ? { sentiment } : {}) };
+      if (samples) {
+        const badS = Object.keys(samples).filter((x) => !isPlatformId(x));
+        if (badS.length) throw new Error(`Unknown platform ${badS.join(", ")} in samples.`);
+        next = { ...next, samples: { ...(next.samples ?? {}), ...samples } };
+      }
       const bad = next.platforms.filter((x) => !isPlatformId(x));
       if (bad.length) throw new Error(`Unknown platform ${bad.join(", ")}.`);
       const unpriced = next.platforms.filter((x) => platformOf(x)?.needsPilot && !settings.measured?.[x]);

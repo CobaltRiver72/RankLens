@@ -48,6 +48,10 @@ export const PRIMARY_KEY = new Map([
   ["trackedKeyword", "id"],
   ["linkVendor", "id"],
   ["issue", "id"],
+  // the client record: services, the profile inventory and the intake answers (src/lib/client/*), for the MCP's client-setup tools
+  ["servicePage", "id"],
+  ["profileEntry", "id"],
+  ["intakeAnswer", "id"],
   ["linkPlanItem", "id"],
   ["linkBudget", "id"],
   ["serpCheck", "id"],
@@ -64,7 +68,7 @@ export const PRIMARY_KEY = new Map([
 export const PATCHABLE_TABLES = new Set(PRIMARY_KEY.keys());
 
 /** Tables whose rows belong to a client through `projectId`, so a deleted client's tombstone covers them. */
-const PROJECT_SCOPED = new Set(["workItem", "gamePlanItem", "annotation", "trackedKeyword", "issue", "linkPlanItem", "linkBudget", "serpCheck", "placementKit", "placementVersion", "authorProfile", "prRelease", "syndication", "lmDecision"]);
+const PROJECT_SCOPED = new Set(["workItem", "gamePlanItem", "annotation", "trackedKeyword", "issue", "servicePage", "profileEntry", "intakeAnswer", "linkPlanItem", "linkBudget", "serpCheck", "placementKit", "placementVersion", "authorProfile", "prRelease", "syndication", "lmDecision"]);
 
 const NAME_RE = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 export const isTableName = (s) => typeof s === "string" && NAME_RE.test(s);

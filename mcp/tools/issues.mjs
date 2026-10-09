@@ -199,7 +199,7 @@ export function registerIssueTools(server) {
     "list_issues",
     {
       title: "List issues",
-      description: "A client's issue register, worst first. Filters: status (default: the open ones — open, verified, in-progress), severity, category, url contains. Paged.",
+      description: "A client's issue register, worst first. Filters: status (default: the open ones — open, verified, in-progress), severity, category, url contains, who made it (createdBy), a text search. Paged.",
       inputSchema: {
         project: PROJECT,
         status: z.union([STATUS, z.array(STATUS), z.literal("all")]).optional(),
@@ -207,6 +207,8 @@ export function registerIssueTools(server) {
         category: z.union([CATEGORY, z.array(CATEGORY)]).optional(),
         url: z.string().optional().describe("Only issues whose url or subject contains this."),
         sourceTool: SOURCE.optional(),
+        createdBy: z.string().max(40).optional().describe('Only issues made by this writer: "claude" (through the MCP) or "operator" (made in the app).'),
+        text: z.string().max(200).optional().describe("Only issues whose title, notes, evidence, url or subject contains this (case-insensitive)."),
         cursor: CURSOR,
         pageSize: PAGE_SIZE,
       },
@@ -218,12 +220,15 @@ export function registerIssueTools(server) {
       const sev = a.severity ? [a.severity].flat() : null;
       const cat = a.category ? [a.category].flat() : null;
       const needle = a.url?.toLowerCase();
+      const text = a.text?.trim().toLowerCase();
       const rows = (tables.issue || [])
         .filter((i) => i.projectId === p.id)
         .filter((i) => !statuses || statuses.includes(i.status))
         .filter((i) => !sev || sev.includes(i.severity))
         .filter((i) => !cat || cat.includes(i.category))
         .filter((i) => !a.sourceTool || i.sourceTool === a.sourceTool)
+        .filter((i) => !a.createdBy || (i.createdBy ?? "operator") === a.createdBy)
+        .filter((i) => !text || [i.title, i.notes, i.evidence, i.url, i.subject].some((f) => typeof f === "string" && f.toLowerCase().includes(text)))
         .filter((i) => !needle || `${i.url ?? ""} ${i.subject ?? ""}`.toLowerCase().includes(needle))
         .sort(byWorst);
       return json({ project: projectRef(p), ...paginate(rows.map(showIssue), a.cursor, a.pageSize) });

@@ -23,6 +23,13 @@ const WRITE = new Set([
   "create_pr_release", "update_pr_release", "approve_pr_release", "add_syndication_urls",
   "set_home_point", "set_keyword_check_from", "set_gbp_tracking", "grid_scan", "set_grid_schedule", "set_area_shops", "set_keyword_volumes",
   "set_local_finder", "save_serp_screenshot", "set_report_screenshots",
+  // MCP session A (docs/MCP-PARITY-PLAN.md §1-§5, §10, §11, §13)
+  "create_project", "update_project", "set_exclusions",
+  "gsc_sync_now", "gsc_track",
+  "run_due_checks", "gbp_read_now", "area_pull_now", "take_screenshot_set", "placement_recheck", "evidence_run_now", "linkmap_job", "linkmap_scan_now", "linkmap_verify_redirects",
+  "upsert_service", "seed_profiles", "upsert_profile", "update_intake_answer", "carry_intake_answer",
+  "set_report_headline", "revert_report_headline", "build_all_reports", "ai_tick",
+  "update_annotation", "screenshot_of_check", "upload_file",
 ]);
 const EXISTING = new Set([
   "list_projects", "list_snapshots", "search_keywords", "top_opportunities", "pages_for_keyword", "keywords_for_page",
