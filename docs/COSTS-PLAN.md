@@ -170,3 +170,18 @@ Choices the plan left open:
 - **Active clients for a month:** non-trashed projects, minus "My First Project", projects whose name starts with "Sample" and the ones the owner unticks on the Overview, and minus a client whose start date (`startedOn`) is in a later month.
 - **Prices:** money is kept to a hundredth of a cent (rank checks cost fractions of a cent) and shown with up to four decimals below $1.
 - **Comparison:** the five seed rows carry the plan's prices, the source "Review-site pricing, research of 2026-10-09 (not the vendor's own page)" and the date 2026-10-09. No CloudPush row is seeded (Kalraj enters them). A row's `matches` (`feature:grid`, `vendor:Ahrefs`, `category:publishing`) say which of our costs stand against it; each cost counts once however many rows it matches. A price per keyword with no keyword count is listed and left out of the total.
+
+### Round 2 built: the CloudPush platforms and the month grid (§9)
+- **Platforms:** the `platform` table in `costs.sqlite` (id kept when renamed, `retired` flag, every edit in `platform_edit`), seeded once with Kalraj's 14, no amounts. `Costs → Platforms → "Platforms"` adds, renames, retires and restores.
+- **A cell is a ledger line** (`server/costStore.mjs` `setCells`): once, vendor = the platform's name, client, month, category publishing, `dedupeKey` `platform|<platform id>|<client id or shared>|<yyyy-mm>`.
+  - Same figure again: nothing changes. A different figure: a correction on the same line (history kept).
+  - Clearing voids the line with "cleared in the grid" and frees the cell, so it can be entered again (the voided line's key gets a `|voided|<id>` suffix).
+  - A different currency voids the old line and writes a new one: nothing is converted.
+  - A typed 0 is an entered cell; an empty one is "not entered".
+  - Renaming a platform puts the new name on its lines (each gets an "edited" event); the key uses the platform id, so cells are still found.
+- **The grid:** `src/lib/costs/platforms.ts` (`buildPlatformGrid`: a row per active client, the Shared row, "N of M entered" = active clients × platforms in use, totals per client, per platform and for the month; cells outside that count are said, not hidden). Screen: `src/views/costs/Platforms.tsx` (month grid and one-platform view; each cell saves when you leave it; a month opens on the one that just ended).
+- **Routes:** `/api/costs/platforms` (list, edit), `/platforms/grid?month=`, `/platforms/cell`, `/platforms/costs` (a whole report, up to 1,000 rows).
+- **The ledger list leaves the cells out** (`/api/costs/lines` returns `gridLines`; `?grid=1` includes them), so Ledger and `list_costs` are not flooded; the cells still count in by category, by vendor and per client.
+- **MCP:** `list_platforms`, `set_platforms`, `platform_costs`, `set_platform_costs` (dry run lists every cell before → after; clients match by id, exact name or domain, or "shared"; an unmatched platform or client is in `skipped`, two different figures for one cell are in `conflicts`; the whole entry is one step, so a failure leaves the grid as it was).
+- **Tests:** `test/costs_platforms_check.mjs`, `costs_platforms_server_check.mjs`, `costs_platforms_mcp_check.mjs`.
+- **Choices:** a month later than the current one is refused (platforms bill at month end); the sample projects and clients the owner unticks have no row unless they hold an amount; cells for a platform that is later retired stay and show as a "retired" column that month.

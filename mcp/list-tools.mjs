@@ -25,7 +25,7 @@ const WRITE = new Set([
   "create_pr_release", "update_pr_release", "approve_pr_release", "add_syndication_urls",
   "set_home_point", "set_keyword_check_from", "set_gbp_tracking", "grid_scan", "set_grid_schedule", "set_area_shops", "set_keyword_volumes",
   "set_local_finder", "save_serp_screenshot", "set_report_screenshots",
-  "add_cost", "update_cost", "set_comparison_price",
+  "add_cost", "update_cost", "set_comparison_price", "set_platforms", "set_platform_costs",
 ]);
 const EXISTING = new Set([
   "list_projects", "list_snapshots", "search_keywords", "top_opportunities", "pages_for_keyword", "keywords_for_page",

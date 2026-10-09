@@ -16,6 +16,7 @@ import path from "node:path";
 import { CATEGORY_KEYS, DAY_RE, MONTH_RE, isCategory, round2, upperCurrency } from "../src/lib/costs/model.ts";
 import { COMPARISON_PER, SEED_COMPARISON } from "../src/lib/costs/savings.ts";
 import { PAYMENT_REFUSAL, paymentDetailsIn } from "../src/lib/costs/guard.ts";
+import { CLEARED_REASON, GRID_NOTE, PLATFORM_CATEGORY, SEED_PLATFORMS, VOIDED_SUFFIX, cellDedupeKey, platformKey, platformOfKey, platformSlug } from "../src/lib/costs/platforms.ts";
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -97,6 +98,24 @@ CREATE TABLE IF NOT EXISTS comparison_edit (
   after TEXT
 );
 CREATE TABLE IF NOT EXISTS cost_setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+-- The CloudPush platforms (docs/COSTS-PLAN.md §9): a fixed list the owner can add to, rename and retire, never delete. The id stays when a platform is renamed.
+CREATE TABLE IF NOT EXISTS platform (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  retired INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS platform_edit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  platform_id TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  by TEXT NOT NULL,
+  kind TEXT NOT NULL,                -- added | renamed | retired | restored
+  before TEXT,
+  after TEXT
+);
 `;
 
 const parse = (s, d) => {
@@ -149,6 +168,7 @@ export async function openCostStore(file, { now = Date.now } = {}) {
     db.exec(SCHEMA);
     const store = create(db, now);
     store.seedComparison();
+    store.seedPlatforms();
     return { ok: true, store };
   } catch (e) {
     return { ok: false, reason: String(e?.message || e) };
@@ -163,7 +183,18 @@ function create(db, now) {
     return s;
   };
   /** One transaction. With dryRun it is run and rolled back: the caller sees exactly what would be written, and nothing is. */
+  let depth = 0;
   const tx = (fn, dryRun = false) => {
+    // Inside another transaction (a bulk grid entry calls addLine and updateLine) the outer one decides: it commits, or on a dry run rolls everything back.
+    if (depth > 0) return fn();
+    depth++;
+    try {
+      return txOuter(fn, dryRun);
+    } finally {
+      depth--;
+    }
+  };
+  const txOuter = (fn, dryRun) => {
     db.exec("BEGIN");
     try {
       const out = fn();
@@ -195,6 +226,7 @@ function create(db, now) {
           invoiceRef: r.invoice_ref ?? null,
           invoiceFile: parse(r.invoice_file, null),
           evidence: r.evidence ?? null,
+          dedupeKey: r.dedupe_key ?? null,
           createdAt: r.created_at,
           createdBy: r.created_by,
           voidedAt: r.voided_at ?? null,
@@ -226,7 +258,7 @@ function create(db, now) {
 
   const getLine = (id) => lineOut(prep("SELECT * FROM cost_line WHERE id = ?").get(String(id)));
 
-  return {
+  const api = {
     // --- the ledger -----------------------------------------------------------------------------------------------------------------------
     /**
      * Add one cost. A `dedupeKey` already used returns the existing line (deduped: true) and writes nothing.
@@ -270,9 +302,17 @@ function create(db, now) {
     },
 
     getLine,
-    /** Every line, newest month first. A voided line is kept and flagged; pass includeVoided: false to leave them out. */
-    lines({ includeVoided = true } = {}) {
-      return prep(`SELECT * FROM cost_line ${includeVoided ? "" : "WHERE voided_at IS NULL"} ORDER BY month DESC, created_at DESC`).all().map(lineOut);
+    /**
+     * Every line, newest month first. A voided line is kept and flagged; pass includeVoided: false to leave them out.
+     * The platform grid's cells are lines too (up to a few hundred a month): excludeGrid leaves them out of a list that is read by a person.
+     */
+    lines({ includeVoided = true, excludeGrid = false } = {}) {
+      const where = [includeVoided ? null : "voided_at IS NULL", excludeGrid ? "(dedupe_key IS NULL OR dedupe_key NOT LIKE 'platform|%')" : null].filter(Boolean);
+      return prep(`SELECT * FROM cost_line ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY month DESC, created_at DESC`).all().map(lineOut);
+    },
+    /** How many platform grid cells are on the ledger (live ones). */
+    gridLineCount() {
+      return prep("SELECT count(*) AS n FROM cost_line WHERE dedupe_key LIKE 'platform|%' AND voided_at IS NULL").get().n;
     },
 
     /**
@@ -486,4 +526,184 @@ function create(db, now) {
     },
     close: () => db.close(),
   };
+
+  // --- the CloudPush platforms and the month grid (docs/COSTS-PLAN.md §9) ------------------------------------------------------------------------
+  const platOut = (r) => (r ? { id: r.id, name: r.name, retired: !!r.retired, position: r.position } : null);
+  const platEdit = (id, by, kind, before, after) => prep("INSERT INTO platform_edit (platform_id, at, by, kind, before, after) VALUES (?, ?, ?, ?, ?, ?)").run(id, now(), by, kind, before ? JSON.stringify(before) : null, after ? JSON.stringify(after) : null);
+  const platformRows = () => prep("SELECT * FROM platform ORDER BY position, id").all().map(platOut);
+  /** A platform by id or by name (case and spacing do not matter: "OVH cloud" is OVHcloud). */
+  const findPlatform = (ref) => {
+    const k = platformKey(String(ref ?? ""));
+    if (!k) return null;
+    return platformRows().find((p) => p.id === String(ref) || p.id === k || platformKey(p.name) === k) ?? null;
+  };
+  const cellLine = (key) => lineOut(prep("SELECT * FROM cost_line WHERE dedupe_key = ?").get(key));
+  const effective = (line) => {
+    const o = prep("SELECT amount FROM cost_month_override WHERE line_id = ? AND month = ?").get(line.id, line.month);
+    return o ? o.amount : line.amount;
+  };
+
+  Object.assign(api, {
+    /** The seed list goes in once, ever: a platform the owner later renames or retires is never put back. */
+    seedPlatforms() {
+      if (prep("SELECT value FROM cost_setting WHERE key = 'platforms_seeded'").get()) return false;
+      tx(() => {
+        const t = now();
+        SEED_PLATFORMS.forEach((name, i) => prep("INSERT OR IGNORE INTO platform (id, name, position, retired, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)").run(platformSlug(name), name, i + 1, t, t));
+        prep("INSERT INTO cost_setting (key, value) VALUES ('platforms_seeded', ?)").run(JSON.stringify(t));
+      });
+      return true;
+    },
+    platforms({ includeRetired = true } = {}) {
+      const all = platformRows();
+      return includeRetired ? all : all.filter((p) => !p.retired);
+    },
+    findPlatform,
+    /** A platform's edits, oldest first. */
+    platformEdits(id) {
+      return prep("SELECT * FROM platform_edit WHERE platform_id = ? ORDER BY id").all(String(id)).map((r) => ({ id: r.id, at: r.at, by: r.by, kind: r.kind, before: parse(r.before, null), after: parse(r.after, null) }));
+    },
+    /**
+     * Add, rename, retire or restore platforms, in that order, in one step. A name that is already a platform (whatever the case or spacing) is refused, never
+     * duplicated. Renaming also puts the new name on the platform's cells so the by-vendor numbers read the same everywhere. Nothing is deleted.
+     * @returns {{ platforms: object[], changes: object[] }}
+     */
+    editPlatforms({ add = [], rename = [], retire = [], restore = [] } = {}, { by = "owner", dryRun = false } = {}) {
+      const who = clean(by, 40) || "owner";
+      return tx(() => {
+        const changes = [];
+        const checkName = (raw) => {
+          const name = clean(raw, 60);
+          if (!name) throw bad("A platform needs a name.");
+          if (!platformKey(name)) throw bad(`"${name}" has no letters or digits to name a platform by.`);
+          guardText(name);
+          return name;
+        };
+        const need = (ref) => {
+          const p = findPlatform(ref);
+          if (!p) throw bad(`No platform "${ref}". The list: ${platformRows().map((x) => x.name).join(", ")}.`, "unknown-platform", 404);
+          return p;
+        };
+        for (const raw of add) {
+          const name = checkName(raw);
+          const hit = findPlatform(name);
+          if (hit) throw bad(`"${name}" is already on the list${hit.retired ? " (retired: restore it instead)" : ""}.`, "platform-exists", 409);
+          const id = platformSlug(name);
+          if (prep("SELECT 1 FROM platform WHERE id = ?").get(id)) throw bad(`"${name}" clashes with an existing platform's id.`, "platform-exists", 409);
+          const position = (prep("SELECT COALESCE(MAX(position), 0) + 1 AS n FROM platform").get().n);
+          const t = now();
+          prep("INSERT INTO platform (id, name, position, retired, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)").run(id, name, position, t, t);
+          platEdit(id, who, "added", null, { name });
+          changes.push({ kind: "added", platform: id, before: null, after: { name } });
+        }
+        for (const r of rename) {
+          const p = need(r?.platform);
+          const name = checkName(r?.name);
+          if (name === p.name) continue;
+          const clash = findPlatform(name);
+          if (clash && clash.id !== p.id) throw bad(`"${name}" is already another platform on the list.`, "platform-exists", 409);
+          prep("UPDATE platform SET name = ?, updated_at = ? WHERE id = ?").run(name, now(), p.id);
+          platEdit(p.id, who, "renamed", { name: p.name }, { name });
+          // the cells keep their id in the dedupe key; their vendor takes the new name (and the change is on each line's history)
+          const cells = prep("SELECT * FROM cost_line WHERE dedupe_key LIKE ?").all(`platform|${p.id}|%`).filter((l) => platformOfKey(l.dedupe_key) === p.id);
+          for (const l of cells) {
+            prep("UPDATE cost_line SET vendor = ? WHERE id = ?").run(name, l.id);
+            event(l.id, who, "edited", { vendor: l.vendor }, { vendor: name }, `platform renamed from ${p.name}`);
+          }
+          changes.push({ kind: "renamed", platform: p.id, before: { name: p.name }, after: { name }, cells: cells.length });
+        }
+        for (const ref of retire) {
+          const p = need(ref);
+          if (p.retired) continue;
+          prep("UPDATE platform SET retired = 1, updated_at = ? WHERE id = ?").run(now(), p.id);
+          platEdit(p.id, who, "retired", { retired: false }, { retired: true });
+          changes.push({ kind: "retired", platform: p.id, before: { retired: false }, after: { retired: true } });
+        }
+        for (const ref of restore) {
+          const p = need(ref);
+          if (!p.retired) continue;
+          prep("UPDATE platform SET retired = 0, updated_at = ? WHERE id = ?").run(now(), p.id);
+          platEdit(p.id, who, "restored", { retired: true }, { retired: false });
+          changes.push({ kind: "restored", platform: p.id, before: { retired: true }, after: { retired: false } });
+        }
+        return { platforms: platformRows(), changes };
+      }, dryRun);
+    },
+
+    /** Every live cell of a month, with the amount it has now (a correction wins over the line's own amount). */
+    gridCells(month) {
+      return prep("SELECT * FROM cost_line WHERE month = ? AND dedupe_key LIKE 'platform|%' AND voided_at IS NULL")
+        .all(month)
+        .map(lineOut)
+        .map((l) => ({ platformId: platformOfKey(l.dedupeKey), client: l.client, amount: effective(l), currency: l.currency, lineId: l.id }))
+        .filter((c) => c.platformId);
+    },
+    /** How many live cells each platform has, ever (for the list). */
+    platformCellCounts() {
+      const out = {};
+      for (const r of prep("SELECT dedupe_key FROM cost_line WHERE dedupe_key LIKE 'platform|%' AND voided_at IS NULL").all()) {
+        const id = platformOfKey(r.dedupe_key);
+        if (id) out[id] = (out[id] ?? 0) + 1;
+      }
+      return out;
+    },
+
+    /**
+     * Set cells of one month, in one step. Each cell is {platform, client (a project id, or null for the shared row), amount, currency?}; an amount of null clears the
+     * cell. A cell is a ledger line found by its dedupe key, so entering the same figure again changes nothing. A different amount corrects that month on the same line
+     * (the history stays); a different currency voids the old line and writes a new one; clearing voids the line ("cleared in the grid") and frees the cell.
+     * @returns {{ results: { platform: string, client: string | null, status: string, before: object | null, after: object | null }[], counts: Record<string, number> }}
+     */
+    setCells(month, cells, { by = "owner", dryRun = false, evidence = null } = {}) {
+      if (!MONTH_RE.test(month ?? "")) throw bad("month must be yyyy-mm");
+      const who = clean(by, 40) || "owner";
+      const note = clean(evidence, 2000) || null;
+      guardText(note);
+      return tx(() => {
+        const results = [];
+        const counts = { added: 0, corrected: 0, unchanged: 0, cleared: 0, replaced: 0, empty: 0 };
+        for (const c of cells) {
+          const p = findPlatform(c.platform);
+          if (!p) throw bad(`No platform "${c.platform}".`, "unknown-platform", 404);
+          const client = c.client == null || c.client === "" || c.client === "shared" ? null : String(c.client);
+          const key = cellDedupeKey(p.id, client, month);
+          const row = cellLine(key);
+          const before = row ? { amount: effective(row), currency: row.currency } : null;
+          const done = (status, after) => {
+            counts[status]++;
+            results.push({ platform: p.id, client, status, before, after });
+          };
+          if (c.amount === null) {
+            if (!row) {
+              done("empty", null);
+              continue;
+            }
+            prep("UPDATE cost_line SET voided_at = ?, void_reason = ?, dedupe_key = ? WHERE id = ?").run(now(), CLEARED_REASON, `${key}${VOIDED_SUFFIX}${row.id}`, row.id);
+            event(row.id, who, "voided", null, null, CLEARED_REASON);
+            done("cleared", null);
+            continue;
+          }
+          const amount = money(c.amount, "amount");
+          const currency = upperCurrency(c.currency ?? row?.currency ?? "USD");
+          const fresh = () => api.addLine({ vendor: p.name, category: PLATFORM_CATEGORY, amount, currency, recurrence: "once", month, client, note: GRID_NOTE, evidence: note, dedupeKey: key }, { by: who });
+          if (!row) {
+            fresh();
+            done("added", { amount, currency });
+          } else if (row.currency !== currency) {
+            prep("UPDATE cost_line SET voided_at = ?, void_reason = ?, dedupe_key = ? WHERE id = ?").run(now(), "currency changed in the grid", `${key}${VOIDED_SUFFIX}${row.id}`, row.id);
+            event(row.id, who, "voided", null, null, "currency changed in the grid");
+            fresh();
+            done("replaced", { amount, currency });
+          } else if (Math.abs(before.amount - amount) < 1e-9) {
+            done("unchanged", { amount, currency });
+          } else {
+            api.updateLine(row.id, { correctMonth: { month, amount, ...(note ? { note: note.slice(0, 300) } : {}) } }, { by: who });
+            done("corrected", { amount, currency });
+          }
+        }
+        return { results, counts };
+      }, dryRun);
+    },
+  });
+  return api;
 }
