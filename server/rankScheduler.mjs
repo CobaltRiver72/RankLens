@@ -818,13 +818,13 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
     run,
     resumeLists,
     /** What is due now, without spending: the counts and the cost. */
-    async preview({ projectId = null } = {}) {
+    async preview({ projectId = null, force = false } = {}) {
       const snap = await vault.read(["project", "trackedKeyword"]);
       if (!snap) return { due: 0, costUsd: 0, skipped: [] };
-      const { groups, skipped, due } = dueOf(snap.tables, { projectId });
-      const m = maps ? dueMaps(snap.tables, { projectId }) : { groups: [], due: 0 };
+      const { groups, skipped, due } = dueOf(snap.tables, { projectId, force });
+      const m = maps ? dueMaps(snap.tables, { projectId, force }) : { groups: [], due: 0 };
       const mapsCostUsd = +m.groups.reduce((n, g) => n + g.items.length * mapsCheckCost(g.depth), 0).toFixed(4);
-      const f = finder ? dueFinder(snap.tables, { projectId }) : { groups: [], due: 0 };
+      const f = finder ? dueFinder(snap.tables, { projectId, force }) : { groups: [], due: 0 };
       const finderCostUsd = +f.groups.reduce((n, g) => n + g.items.length * localFinderCost(g.depth), 0).toFixed(4);
       return { due, mapsDue: m.due, ...(f.due ? { finderDue: f.due } : {}), costUsd: +(groups.reduce((n, g) => n + g.items.length * serpCheckCost(g.depth), 0) + mapsCostUsd + finderCostUsd).toFixed(4), mapsCostUsd, ...(f.due ? { finderCostUsd } : {}), skipped };
     },

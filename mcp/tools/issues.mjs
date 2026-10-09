@@ -276,7 +276,7 @@ export function registerIssueTools(server) {
     {
       title: "List issues",
       description:
-        "A client's issue register, worst first. Filters: status (default: the open ones — open, verified, in-progress), severity, category, url contains. Paged. Each issue carries fixedOn (the first day it became fixed) and statusChangedOn; fixed ones on the page also carry `after`: what Google did in the 28 days after the fix against the 28 before (Search Console, the same rules as work_results: too soon under 28 days, too few clicks to tell, judged against the rest of the site; a pattern, not proof). Turn it off with after=false (each reading asks the Search Console store).",
+        "A client's issue register, worst first. Filters: status (default: the open ones — open, verified, in-progress), severity, category, url contains, a text search (title, notes, evidence, url, subject). Paged. Each issue carries fixedOn (the first day it became fixed) and statusChangedOn; fixed ones on the page also carry `after`: what Google did in the 28 days after the fix against the 28 before (Search Console, the same rules as work_results: too soon under 28 days, too few clicks to tell, judged against the rest of the site; a pattern, not proof). Turn it off with after=false (each reading asks the Search Console store).",
       inputSchema: {
         project: PROJECT,
         status: z.union([STATUS, z.array(STATUS), z.literal("all")]).optional(),
@@ -286,6 +286,7 @@ export function registerIssueTools(server) {
         sourceTool: SOURCE.optional(),
         recordedBy: z.enum(["you", "claude", "linkmap"]).optional().describe("Who recorded it: you (in the app), Claude (through this MCP) or LinkMap's crawl."),
         after: z.boolean().optional().describe("Read what Google did after each fixed issue on the page (default true; at most 20 are read)."),
+        text: z.string().max(200).optional().describe("Only issues whose title, notes, evidence, url or subject contains this (case-insensitive)."),
         cursor: CURSOR,
         pageSize: PAGE_SIZE,
       },
@@ -298,6 +299,7 @@ export function registerIssueTools(server) {
       const sev = a.severity ? [a.severity].flat() : null;
       const cat = a.category ? [a.category].flat() : null;
       const needle = a.url?.toLowerCase();
+      const text = a.text?.trim().toLowerCase();
       const rows = (tables.issue || [])
         .filter((i) => i.projectId === p.id)
         .filter((i) => !statuses || statuses.includes(i.status))
@@ -305,6 +307,7 @@ export function registerIssueTools(server) {
         .filter((i) => !cat || cat.includes(i.category))
         .filter((i) => !a.sourceTool || i.sourceTool === a.sourceTool)
         .filter((i) => !a.recordedBy || (i.createdBy === "claude" ? "claude" : i.createdBy === "linkmap" ? "linkmap" : "you") === a.recordedBy)
+        .filter((i) => !text || [i.title, i.notes, i.evidence, i.url, i.subject].some((f) => typeof f === "string" && f.toLowerCase().includes(text)))
         .filter((i) => !needle || `${i.url ?? ""} ${i.subject ?? ""}`.toLowerCase().includes(needle))
         .sort(byWorst);
       const page = paginate(rows, a.cursor, a.pageSize);

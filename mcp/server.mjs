@@ -49,6 +49,13 @@ import { registerSitePlanTools } from "./tools/sitePlan.mjs";
 import { registerLinkmapTools } from "./tools/linkmap.mjs";
 import { registerLinkmapDecisionTools } from "./tools/linkmapDecisions.mjs";
 import { registerAiTools } from "./tools/ai.mjs";
+import { registerClientTools } from "./tools/clients.mjs";
+import { registerGscControlTools } from "./tools/gscControl.mjs";
+import { registerHealthTools } from "./tools/health.mjs";
+import { registerRunNowTools } from "./tools/runNow.mjs";
+import { registerServicesTools } from "./tools/services.mjs";
+import { registerReportAdminTools } from "./tools/reportAdmin.mjs";
+import { registerSmallGapTools } from "./tools/smallGaps.mjs";
 import { registerCompetitorBacklinkTools } from "./tools/competitorBacklinks.mjs";
 import { registerFleetKeywordTools } from "./tools/fleetKeywords.mjs";
 import { registerRankTableTools } from "./tools/rankTable.mjs";
@@ -1093,6 +1100,13 @@ registerCostTools(server);
 registerSiteTools(server);
 registerActivityTools(server);
 registerPrTools(server);
+registerClientTools(server);
+registerGscControlTools(server);
+registerHealthTools(server);
+registerRunNowTools(server);
+registerServicesTools(server);
+registerReportAdminTools(server);
+registerSmallGapTools(server);
 
 export { server };
 

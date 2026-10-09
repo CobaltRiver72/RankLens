@@ -1153,6 +1153,9 @@ async function buildLearnApi() {
     get watch() {
       return watchStoreRef;
     },
+    get history() {
+      return historyStore;
+    },
     gsc: { read: async (fn, ...args) => (gscAccess ? gscAccess.read(fn, ...args) : []), tracked: (site) => !!gscAccess && !!gscAccess.info(site).tracked },
   });
   learnDataRef = learn;

@@ -12,7 +12,7 @@
 import { pageKey } from "../rank/trackedPositions.ts";
 import { changeKindLabel } from "./changeKinds.ts";
 
-export type EventSource = "logged" | "page-watch" | "work" | "link" | "gbp" | "google-update";
+export type EventSource = "logged" | "page-watch" | "work" | "link" | "gbp" | "google-update" | "issue";
 
 export const SOURCE_LABEL: Record<EventSource, string> = {
   logged: "Logged change",
@@ -21,6 +21,7 @@ export const SOURCE_LABEL: Record<EventSource, string> = {
   link: "Link",
   gbp: "Google Business Profile",
   "google-update": "Google update",
+  issue: "Site issue",
 };
 
 export type Subject = { kind: "site" } | { kind: "page"; value: string } | { kind: "keyword"; value: string };
@@ -264,7 +265,7 @@ export interface Marker {
   source: EventSource;
 }
 
-const PRIORITY: EventSource[] = ["logged", "work", "page-watch", "link", "gbp", "google-update"];
+const PRIORITY: EventSource[] = ["logged", "work", "page-watch", "link", "issue", "gbp", "google-update"];
 export function markersByDay(events: readonly TimelineEvent[]): Marker[] {
   const days = new Map<string, TimelineEvent[]>();
   for (const e of events) days.set(e.day, [...(days.get(e.day) ?? []), e]);
