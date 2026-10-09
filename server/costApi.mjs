@@ -8,6 +8,10 @@
 //   POST /api/costs/lines/update?id=            change one: {correctMonth} | {stopAfter} | {void:{reason}} | {edit:{…}} (+ dryRun, createdBy)
 //   GET  /api/costs/comparison                  the comparison table
 //   POST /api/costs/comparison                  edit a row (id) or add one (tool …): price, source, date checked, which of our costs stand against it (+ dryRun)
+//   GET  /api/costs/platforms                   the CloudPush platforms (docs/COSTS-PLAN.md §9)    POST: {add, rename, retire, restore, dryRun}
+//   GET  /api/costs/platforms/grid?month=       one month's client × platform grid, its totals and how many cells are entered
+//   POST /api/costs/platforms/cell              set or clear one cell {month, platform, client|"shared", amount|null, currency?}
+//   POST /api/costs/platforms/costs             set many cells of one month {month, rows:[{platform, client, amount, currency?}], evidence, dryRun}
 //   GET  /api/costs/daily?from&to               the daily spend log
 //   GET  /api/costs/settings   POST /api/costs/settings   {excludedClients: [project ids]}
 //
@@ -16,6 +20,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { readJsonBody } from "./v1Api.mjs";
+import { normalizeDomain, projectDomain } from "../src/lib/projectDomain.ts";
+import { buildPlatformGrid } from "../src/lib/costs/platforms.ts";
 import { buildCostReport, costsSection, itemsForMonth } from "../src/lib/costs/report.ts";
 import { CATEGORY_KEYS, MONTH_RE, DAY_RE, addMonths, isCategory, sumItems, categoryLabel } from "../src/lib/costs/model.ts";
 
@@ -127,6 +133,92 @@ export function createCostApi({ store, measurer, vault, sendJson, now = Date.now
 
   const by = (b) => (b?.createdBy === "claude" ? "claude" : "owner");
 
+  // --- the CloudPush platforms and the month grid (docs/COSTS-PLAN.md §9) ---------------------------------------------------------------------
+  const platformList = () => {
+    const counts = store.platformCellCounts();
+    return store.platforms().map((p) => ({ ...p, cells: counts[p.id] ?? 0 }));
+  };
+
+  function checkMonth(month) {
+    if (!MONTH_RE.test(month ?? "")) throw bad(400, "bad-request", "month must be yyyy-mm");
+    if (month > ym(now())) throw bad(400, "future-month", "That month has not started yet: platforms are billed at the end of a month.");
+    return month;
+  }
+
+  /** One month's grid. */
+  async function platformGrid(month) {
+    checkMonth(month);
+    return buildPlatformGrid({ month, platforms: store.platforms(), cells: store.gridCells(month), clients: await clients() });
+  }
+
+  /**
+   * A client as a person or a billing report names it: a project id, an exact name, or a domain (any spelling). Never a guess: a name that fits two clients,
+   * or none, is refused. "shared" is the row for a bill that is not per client.
+   * @returns {{ id: string | null } | { error: string }}
+   */
+  function matchClient(list, ref) {
+    const r = String(ref ?? "").trim();
+    if (!r) return { error: 'no client given (use "shared" for a bill that is not per client)' };
+    if (/^shared$/i.test(r)) return { id: null };
+    const byId = list.find((p) => p.id === r || p.apiClientId === r);
+    if (byId) return { id: byId.id };
+    const byName = list.filter((p) => String(p.name ?? "").trim().toLowerCase() === r.toLowerCase());
+    if (byName.length === 1) return { id: byName[0].id };
+    if (byName.length > 1) return { error: `"${r}" is the name of ${byName.length} clients: give the id` };
+    const dom = normalizeDomain(r);
+    if (dom) {
+      const byDomain = list.filter((p) => projectDomain(p) === dom);
+      if (byDomain.length === 1) return { id: byDomain[0].id };
+      if (byDomain.length > 1) return { error: `"${r}" is the domain of ${byDomain.length} clients: give the id` };
+    }
+    return { error: `no client "${r}" (give its id, exact name or domain)` };
+  }
+
+  /**
+   * Set many cells of a month from a billing report. Rows that cannot be matched (a platform or client that is not on the list) are returned in `skipped`, never
+   * guessed; two rows for one cell with different figures are returned in `conflicts` and neither is applied. Sending the same report twice changes nothing.
+   */
+  async function setPlatformCosts({ month, rows, evidence, dryRun, by: who }) {
+    checkMonth(month);
+    if (!Array.isArray(rows) || !rows.length) throw bad(400, "bad-request", "rows must be a list of {platform, client, amount, currency?}");
+    if (rows.length > 1000) throw bad(400, "too-many-rows", "At most 1,000 rows in one call.");
+    const list = await projects();
+    const names = new Map(list.map((p) => [p.id, p.name || p.id]));
+    const skipped = [];
+    const conflicts = [];
+    const wanted = new Map();
+    const clash = new Set();
+    rows.forEach((r, i) => {
+      const p = store.findPlatform(r?.platform);
+      if (!p) return void skipped.push({ row: i + 1, platform: r?.platform ?? null, client: r?.client ?? null, reason: `no platform "${r?.platform ?? ""}" on the list (${store.platforms().map((x) => x.name).join(", ")})` });
+      const m = matchClient(list, r?.client);
+      if (m.error) return void skipped.push({ row: i + 1, platform: p.name, client: r?.client ?? null, reason: m.error });
+      const amount = r.amount === null ? null : typeof r.amount === "number" || (typeof r.amount === "string" && r.amount.trim() !== "") ? Number(r.amount) : NaN;
+      if (amount !== null && (!Number.isFinite(amount) || amount < 0 || amount > 10_000_000)) return void skipped.push({ row: i + 1, platform: p.name, client: r?.client ?? null, reason: "the amount must be a number, 0 or more (or null to clear the cell)" });
+      const currency = typeof r.currency === "string" && /^[A-Za-z]{3}$/.test(r.currency) ? r.currency.toUpperCase() : undefined;
+      if (r.currency !== undefined && r.currency !== null && !currency) return void skipped.push({ row: i + 1, platform: p.name, client: r?.client ?? null, reason: "the currency must be a 3-letter code" });
+      const key = `${p.id}|${m.id ?? "shared"}`;
+      const prev = wanted.get(key);
+      if (prev && (prev.amount !== amount || (currency && prev.currency && currency !== prev.currency))) {
+        clash.add(key);
+        conflicts.push({ row: i + 1, platform: p.name, client: m.id ? names.get(m.id) : "shared", reason: "this cell is given twice with different figures: neither is applied" });
+        return;
+      }
+      wanted.set(key, { platform: p.id, client: m.id, amount, currency: currency ?? prev?.currency });
+    });
+    for (const key of clash) wanted.delete(key);
+    const out = wanted.size ? store.setCells(month, [...wanted.values()], { by: who, dryRun: dryRun === true, evidence }) : { results: [], counts: { added: 0, corrected: 0, unchanged: 0, cleared: 0, replaced: 0, empty: 0 } };
+    const pname = new Map(store.platforms().map((p) => [p.id, p.name]));
+    return {
+      month,
+      dryRun: dryRun === true,
+      counts: out.counts,
+      results: out.results.map((x) => ({ ...x, platform: pname.get(x.platform) ?? x.platform, clientId: x.client, client: x.client ? (names.get(x.client) ?? x.client) : "shared" })),
+      skipped,
+      conflicts,
+    };
+  }
+
   /** Bring the spend guard's old day files into the daily log (they stay on disk, one per day), so the log starts at the first day there is a record of. */
   async function importSpendFiles(dir) {
     let n = 0;
@@ -168,7 +260,10 @@ export function createCostApi({ store, measurer, vault, sendJson, now = Date.now
           if (!line) throw bad(404, "not-found", "No such cost line.");
           return sendJson(res, 200, { ok: true, line, overrides: store.overrides().filter((o) => o.lineId === id), history: store.events(id) }), true;
         }
-        return sendJson(res, 200, { ok: true, lines: store.lines(), overrides: store.overrides() }), true;
+        // The platform grid's cells are lines too (hundreds a month): the ledger shows them only when asked (?grid=1), and says how many there are.
+        const shown = store.lines({ excludeGrid: q("grid") !== "1" });
+        const ids = new Set(shown.map((l) => l.id));
+        return sendJson(res, 200, { ok: true, lines: shown, overrides: store.overrides().filter((o) => ids.has(o.lineId)), gridLines: store.gridLineCount() }), true;
       }
       if (req.method === "POST" && p === "/api/costs/lines") {
         const b = await readJsonBody(req, 40_000);
@@ -182,6 +277,26 @@ export function createCostApi({ store, measurer, vault, sendJson, now = Date.now
         const op = { correctMonth: b.correctMonth, stopAfter: b.stopAfter, void: b.void, edit: b.edit ? { ...b.edit, ...(b.edit.client !== undefined ? { client: await knownClient(b.edit.client) } : {}) } : undefined };
         const out = store.updateLine(id, op, { by: by(b), dryRun: b.dryRun === true });
         return sendJson(res, 200, { ok: true, ...out, dryRun: b.dryRun === true }), true;
+      }
+      if (req.method === "GET" && p === "/api/costs/platforms") return sendJson(res, 200, { ok: true, platforms: platformList() }), true;
+      if (req.method === "POST" && p === "/api/costs/platforms") {
+        const b = await readJsonBody(req, 20_000);
+        const list = (v) => (Array.isArray(v) ? v : v == null ? [] : [v]);
+        const out = store.editPlatforms({ add: list(b.add), rename: list(b.rename), retire: list(b.retire), restore: list(b.restore) }, { by: by(b), dryRun: b.dryRun === true });
+        return sendJson(res, 200, { ok: true, platforms: out.platforms.map((x) => ({ ...x, cells: store.platformCellCounts()[x.id] ?? 0 })), changes: out.changes, dryRun: b.dryRun === true }), true;
+      }
+      if (req.method === "GET" && p === "/api/costs/platforms/grid") return sendJson(res, 200, { ok: true, grid: await platformGrid(q("month") ?? ym(now())) }), true;
+      if (req.method === "POST" && p === "/api/costs/platforms/cell") {
+        const b = await readJsonBody(req, 10_000);
+        checkMonth(b.month);
+        const client = b.client == null || b.client === "" || b.client === "shared" ? null : await knownClient(b.client);
+        if (b.amount !== null && (typeof b.amount !== "number" || !Number.isFinite(b.amount))) throw bad(400, "bad-request", "amount must be a number, or null to clear the cell");
+        const out = store.setCells(b.month, [{ platform: b.platform, client, amount: b.amount, currency: b.currency }], { by: by(b), dryRun: b.dryRun === true });
+        return sendJson(res, 200, { ok: true, result: out.results[0], dryRun: b.dryRun === true }), true;
+      }
+      if (req.method === "POST" && p === "/api/costs/platforms/costs") {
+        const b = await readJsonBody(req, 400_000);
+        return sendJson(res, 200, { ok: true, ...(await setPlatformCosts({ month: b.month, rows: b.rows, evidence: b.evidence, dryRun: b.dryRun, by: by(b) })) }), true;
       }
       if (req.method === "GET" && p === "/api/costs/comparison") {
         const id = q("id");
@@ -216,5 +331,5 @@ export function createCostApi({ store, measurer, vault, sendJson, now = Date.now
     }
   }
 
-  return { handle, report, portfolioSection, items, importSpendFiles };
+  return { handle, report, portfolioSection, items, importSpendFiles, platformGrid, setPlatformCosts };
 }

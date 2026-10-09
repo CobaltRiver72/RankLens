@@ -57,6 +57,8 @@ export interface CostLine {
   invoiceFile: InvoiceFile | null;
   /** What it is based on (an invoice email, a billing page). */
   evidence: string | null;
+  /** What makes a repeat call the same line (a platform grid cell's key says which cell it is). */
+  dedupeKey?: string | null;
   createdAt: number;
   createdBy: string;
   voidedAt: number | null;
