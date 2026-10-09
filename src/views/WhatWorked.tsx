@@ -120,7 +120,9 @@ function Playbook({ client }: { client: string }) {
                     <td className="px-3 py-2 text-right tabular-nums">{r.measured}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{r.tooFew ? <span className="text-muted-foreground">too few to say</span> : `${r.gains} of ${r.measured}${r.declines ? ` (${r.declines} fell)` : ""}`}</td>
                     <td className={cn("px-3 py-2 text-right", r.tooFew && "text-muted-foreground")}>{r.tooFew ? "too few to say" : r.typical ?? "—"}</td>
-                    <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">{r.unreadable}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-muted-foreground" title={r.noControl ? `${r.noControl} had a result but nothing untouched to compare with, so it would include whatever else moved: not counted` : undefined}>
+                      {r.unreadable + (r.noControl ?? 0)}
+                    </td>
                   </tr>
                 ))}
                 {data.rows.length === 0 && (
@@ -150,12 +152,15 @@ function DoseRow({ g }: { g: GroupRow }) {
       <td className="px-3 py-2 text-right tabular-nums">{g.units}</td>
       {HORIZONS.map((h) => (
         <td key={h} className="px-3 py-2 text-right tabular-nums">
-          {g.tooFew ? (
+          {g.cells[h].tooFew ? (
             <span className="text-muted-foreground">too few to say</span>
           ) : (
             <>
               {sign(g.cells[h].median)}
-              {g.beyondNone[h] !== null && g.key !== "0" && <div className="text-[11px] text-muted-foreground">{sign(g.beyondNone[h])} beyond no links</div>}
+              <div className="text-[11px] text-muted-foreground">
+                {g.cells[h].pages} pages
+                {g.beyondNone[h] !== null && g.key !== "0" ? `, ${sign(g.beyondNone[h])} beyond no links` : ""}
+              </div>
             </>
           )}
         </td>

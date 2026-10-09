@@ -256,6 +256,21 @@ function ruleMatches(path, rule) {
  * May `path` be fetched by an agent called one of `agents` (most specific group wins; `*` otherwise)? An empty or unreadable
  * robots.txt allows everything; the longest matching rule wins and Allow beats Disallow on a tie.
  */
+/**
+ * A read that is not the page: a bot challenge, a maintenance or error page, a suspended account (all answer 200 often enough), or a page
+ * that suddenly lost almost all its words. Recording it would write title, meta, content and schema "changes", then the same again the
+ * week the site is back, and take the page's keywords out of every comparison for months. Returns why, or null when it looks real.
+ */
+const NOT_THE_PAGE = /\b(just a moment|attention required|access denied|checking your browser|verify(ing)? (that )?you are (a )?human|are you a robot|captcha|ddos protection|under maintenance|down for maintenance|maintenance mode|temporarily unavailable|service unavailable|bad gateway|gateway time-?out|account (has been )?suspended|website (is )?(suspended|expired)|domain (has )?expired|403 forbidden|404 not found|page not found|internal server error|error establishing a database connection|coming soon)\b/i;
+export function notThePage(facts, prev = null) {
+  const head = `${facts?.title ?? ""} | ${facts?.h1 ?? ""}`;
+  const m = head.match(NOT_THE_PAGE);
+  // Only when the page itself was not already titled so (a real "Coming soon" page stays what it is).
+  if (m && !(prev && NOT_THE_PAGE.test(`${prev.title ?? ""} | ${prev.h1 ?? ""}`))) return `looks like a block or error page ("${m[0]}")`;
+  if (prev && prev.words >= 150 && facts.words < prev.words * 0.2) return `almost all the words went (${prev.words} → ${facts.words}): read again next time before calling it a change`;
+  return null;
+}
+
 export function robotsAllows(txt, path, agents = ["ranklens-pagewatch", "ranklens"]) {
   const groups = [];
   let cur = null;

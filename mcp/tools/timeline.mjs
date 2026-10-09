@@ -34,7 +34,7 @@ export function registerTimelineTools(server) {
       const p = await resolveProject(project);
       const range = `${since ? `&from=${since}` : ""}${until ? `&to=${until}` : ""}`;
       const ev = await learn(`events?client=${encodeURIComponent(p.id)}${range}`);
-      const events = ev.events.filter((e) => !source || e.source === source).map((e) => ({ day: e.day, source: e.source, kind: e.kind, title: e.title, before: e.before ?? undefined, after: e.after ?? undefined, page: e.url, keywords: e.keywords, detail: e.detail }));
+      const events = ev.events.filter((e) => !source || e.source === source).map((e) => ({ id: e.id, day: e.day, source: e.source, kind: e.kind, title: e.title, before: e.before ?? undefined, after: e.after ?? undefined, page: e.url, keywords: e.keywords, detail: e.detail }));
       const out = { project: projectRef(p), startedOn: ev.startedOn, total: events.length, events };
       if (metric) {
         if (scope !== "site" && !value) throw new Error("A page or keyword scope needs a value.");
@@ -51,12 +51,18 @@ export function registerTimelineTools(server) {
       title: "Did a change move the ranks, the map or AI? (one change)",
       description:
         "Read-only. For one dated change (a page, a keyword, or the whole client) the outcome 28, 56 and 90 days before vs after on: the daily Google rank checks of the page's keywords, the map grid (share of points in the top 3) and AI Visibility (share of answers naming the client). The rank result is judged against tracked keywords nobody changed near that day, so a ranking that rose with the rest did not 'work'. Each window says 'too soon' (the days have not passed) or 'too few readings to tell' rather than a number it cannot support; the other changes around the day are listed beside it, and the label says 'indicative, not proof' when there are any. Correlation, not proof.",
-      inputSchema: { project: PROJECT, day: DAY, scope: z.enum(["site", "page", "keyword"]).optional(), value: z.string().max(2000).optional().describe("The page address or the keyword.") },
+      inputSchema: {
+        project: PROJECT,
+        day: DAY,
+        scope: z.enum(["site", "page", "keyword"]).optional(),
+        value: z.string().max(2000).optional().describe("The page address or the keyword."),
+        event: z.string().max(500).optional().describe("The change's id from client_timeline: it is then not listed as 'also near this day' (which would make every result 'indicative, not proof')."),
+      },
     },
-    guarded(async ({ project, day, scope = "site", value }) => {
+    guarded(async ({ project, day, scope = "site", value, event }) => {
       if (scope !== "site" && !value) throw new Error("A page or keyword scope needs a value.");
       const p = await resolveProject(project);
-      const o = await learn(`outcome?client=${encodeURIComponent(p.id)}&kind=${scope}${scope === "site" ? "" : `&value=${encodeURIComponent(value)}`}&day=${day}`);
+      const o = await learn(`outcome?client=${encodeURIComponent(p.id)}&kind=${scope}${scope === "site" ? "" : `&value=${encodeURIComponent(value)}`}&day=${day}${event ? `&event=${encodeURIComponent(event)}` : ""}`);
       return json({ project: projectRef(p), day: o.day, scope: o.scope, readFor: o.subjectKeywords, untouchedKeywords: o.controlKeywords, results: o.results.map((r) => ({ measure: r.measure, source: r.source, verdict: r.outcome.verdict, note: r.outcome.note, basisDays: r.outcome.basis, windows: r.outcome.windows, control: r.outcome.control, label: r.outcome.label2 })), alsoNearThisDay: o.overlaps.map((e) => ({ day: e.day, source: e.source, title: e.title })) });
     }),
   );

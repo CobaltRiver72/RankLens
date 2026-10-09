@@ -17,6 +17,7 @@ import { rosterKey } from "../src/lib/rank/types.ts";
 import { clientMetrics } from "../src/lib/grid/metrics.ts";
 import { clientIdentity, isBrandPrompt } from "../src/lib/ai/identity.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
+import { toSerpLocation } from "../src/lib/serp/location.ts";
 
 const DAY = 86_400_000;
 const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -85,7 +86,7 @@ export function createLearnData(deps) {
     const fromMs = from === "0000-01-01" ? 0 : startOfDay(from);
     const toMs = to === "9999-12-31" ? now() + DAY : endOfDay(to);
     const pageChanges = w() ? w().changes(clientId, { from: fromMs, to: toMs, limit: 2000 }) : [];
-    const gbpEvents = m() ? m().events(clientId, { from: fromMs, to: toMs, limit: 5000 }).filter((e) => String(e.kind).startsWith("gbp_")) : [];
+    const gbpEvents = m() ? m().events(clientId, { from: fromMs, to: toMs, limit: 5000, kindPrefix: "gbp_" }) : [];
     const all = buildEvents({
       projectId: clientId,
       annotations: t.annotation ?? [],
@@ -104,6 +105,32 @@ export function createLearnData(deps) {
   }
 
   // --- series ---------------------------------------------------------------------------------------------------------------------
+
+  /** Positions are capped here: a check deeper than the top 20 must not make a page look better or worse than one checked at 20. */
+  const NOT_IN_TOP = 21;
+  const rankMemo = new Map();
+  /**
+   * One tracked keyword's daily position (the day's last check), its whole history, read once and kept ten minutes: the playbook and
+   * the link table read the same keywords again and again, and reading every check per event blocked the server for seconds.
+   */
+  function rankDays(clientId, domain, k) {
+    // Checks are stored under DataForSEO's spelling of the place ("Naples,Florida,United States"), not the keyword's ("Naples, FL"):
+    // asking with the keyword's own spelling found no check at all, and every rank line, outcome and dose table came out empty.
+    const loc = k.location ? (toSerpLocation(k.location)?.locationName ?? k.location) : null;
+    const key = `${clientId}|${domain}|${rosterKey(k.query)}|${loc ?? ""}|${k.device ?? ""}`;
+    const hit = rankMemo.get(key);
+    if (hit && now() - hit.at < 10 * 60_000) return hit.days;
+    const checks = m().positions(clientId, k.query, [domain], { from: 0, to: now() + DAY, ...(loc ? { location: loc } : {}), ...(k.device ? { device: k.device } : {}) });
+    // Not in the results read = just past the top 20, whatever the check's depth: a fall out of the top 20 still counts as a fall.
+    const days = new Map();
+    for (const c of checks) {
+      const p = c.positions[domain];
+      days.set(dayOf(c.checkedAt), p == null ? NOT_IN_TOP : Math.min(p, NOT_IN_TOP));
+    }
+    if (rankMemo.size > 5000) rankMemo.clear();
+    rankMemo.set(key, { at: now(), days });
+    return days;
+  }
 
   const points = (map) => [...map.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([day, v]) => ({ day, value: v.n ? round1(v.sum / v.n) : null, n: v.n }));
   const add = (map, day, value) => {
@@ -148,11 +175,7 @@ export function createLearnData(deps) {
       if (!m() || !domain) return { ...head, points: [], note: "No rank checks stored for this client." };
       const kws = keywordsOf(scope, await trackedOf(clientId));
       for (const k of kws) {
-        const checks = m().positions(clientId, k.query, [domain], { from: startOfDay(from), to: endOfDay(to), ...(k.location ? { location: k.location } : {}), ...(k.device ? { device: k.device } : {}) });
-        // The day's last check; not in the results read = just past the depth, so a fall out of the top 20 still counts as a fall.
-        const byDay = new Map();
-        for (const c of checks) byDay.set(dayOf(c.checkedAt), (c.positions[domain] ?? (c.depth || 20) + 1));
-        for (const [day, v] of byDay) add(map, day, v);
+        for (const [day, v] of rankDays(clientId, domain, k)) if (day >= from && day <= to) add(map, day, v);
       }
       return { ...head, points: points(map), keywords: kws.length };
     }
@@ -197,9 +220,10 @@ export function createLearnData(deps) {
   /**
    * The outcome of one change (an event on this client) on each measure.
    * @param {string} clientId
-   * @param {{ scope: { kind: "site" } | { kind: "page"|"keyword", value: string }, day: string, measures?: string[], exceptEventId?: string }} o
+   * @param {{ scope: { kind: "site" } | { kind: "page"|"keyword", value: string }, day: string, measures?: string[], exceptEventId?: string, exceptEventIds?: string[] }} o
+   *   exceptEventIds: the other events measured as the same change (one edit seen as several fields), left out of the overlaps too.
    */
-  async function outcome(clientId, { scope, day, measures = ["rank", "coverage", "ai"], exceptEventId, eventsOut = null } = {}) {
+  async function outcome(clientId, { scope, day, measures = ["rank", "coverage", "ai"], exceptEventId, exceptEventIds = [], eventsOut = null } = {}) {
     const p = await projectOf(clientId);
     if (!p || !DAY_RE.test(day ?? "")) return null;
     const today = dayOf(now());
@@ -209,10 +233,14 @@ export function createLearnData(deps) {
     const subject = keywordsOf(scope, tracked);
     const ev = eventsOut ?? (await events(clientId, {}));
     const ctx = scopeContext(tracked);
-    const around = eventsAround(ev.events, day, 90, exceptEventId).filter((e) => inScope(e, scope, ctx));
+    const except = [...new Set([...(exceptEventId ? [exceptEventId] : []), ...exceptEventIds])];
+    const around = eventsAround(ev.events, day, 90, except).filter((e) => inScope(e, scope, ctx));
     // The control: tracked keywords that are not the subject and had no change of their own near the day.
     const subjectKeys = new Set(subject.map((k) => rosterKey(k.query)));
-    const controls = tracked.filter((k) => !subjectKeys.has(rosterKey(k.query)) && !eventsAround(ev.events, day, 90, exceptEventId).some((e) => touches(e, k.query, ctx)));
+    // The keywords the change itself named are never "untouched", even when they are not the page's.
+    for (const e of ev.events) if (except.includes(e.id)) for (const kw of e.keywords ?? []) subjectKeys.add(rosterKey(kw));
+    // For a change on a page, a keyword with no page of its own could be ranking with that very page: it is no control.
+    const controls = tracked.filter((k) => !subjectKeys.has(rosterKey(k.query)) && (scope.kind !== "page" || !!k.pageUrl) && !eventsAround(ev.events, day, 90, except).some((e) => touches(e, k.query, ctx)));
     const results = [];
     for (const measure of measures) {
       if (!RULES[measure]) continue;
@@ -245,9 +273,15 @@ export function createLearnData(deps) {
   async function cached(key, fn) {
     const hit = memo.get(key);
     if (hit && now() - hit.at < 10 * 60_000) return hit.value;
-    const value = await fn();
+    // The promise is kept, not the answer: the What worked screen, the MCP and the reports asking at once share one run.
+    const value = fn();
     memo.set(key, { at: now(), value });
-    return value;
+    try {
+      return await value;
+    } catch (e) {
+      memo.delete(key);
+      throw e;
+    }
   }
   const yieldLoop = () => new Promise((r) => setImmediate(r));
   async function liveClients(which) {
@@ -296,23 +330,36 @@ export function createLearnData(deps) {
       for (const id of await liveClients(client)) {
         const ev = await events(id, {});
         if (!ev) continue;
-        const own = ev.events.filter((e) => ["work", "logged", "page-watch", "link"].includes(e.source) && e.kind !== "algorithm-update" && e.day >= dayOf(now() - 540 * DAY)).slice(-200);
+        // A link LOST is not a change that was made: only links going live are tallied (judged on the kind, never on the id, which holds
+        // the page's address: a page called /lost-car-keys/ lost every change).
+        const own = ev.events.filter((e) => ["work", "logged", "page-watch", "link"].includes(e.source) && e.kind !== "algorithm-update" && e.kind !== "link-lost" && e.day >= dayOf(now() - 540 * DAY)).slice(-200);
+        const scopeOf = (e) => (e.subject.kind === "page" ? { kind: "page", value: e.subject.value } : e.subject.kind === "keyword" ? { kind: "keyword", value: e.subject.value } : e.keywords?.length === 1 ? { kind: "keyword", value: e.keywords[0] } : null);
+        // One edit the page watch sees as a new title, meta, content and schema on the same day is ONE change measured once: credited
+        // to "several changes at once", not the same gain counted in four rows. Same for anything else on one subject on one day.
+        const groups = new Map();
         for (const e of own) {
-          const scope = e.subject.kind === "page" ? { kind: "page", value: e.subject.value } : e.subject.kind === "keyword" ? { kind: "keyword", value: e.subject.value } : e.keywords?.length === 1 ? { kind: "keyword", value: e.keywords[0] } : null;
+          const scope = scopeOf(e);
           if (!scope) continue;
+          const k = `${scope.kind}|${scope.kind === "page" ? pageKey(scope.value) : rosterKey(scope.value)}|${e.day}`;
+          const g = groups.get(k) ?? { scope, day: e.day, events: [] };
+          g.events.push(e);
+          groups.set(k, g);
+        }
+        for (const g of groups.values()) {
           events_++;
+          const kinds = [...new Set(g.events.map((e) => (e.kind === "links" ? "link-live" : e.kind)))];
+          const lead = g.events.find((e) => e.source !== "page-watch") ?? g.events[0];
           let o = null;
           // Changes younger than 28 days are "too soon" without reading anything.
-          if (addDays(e.day, 28) <= today) {
-            const out = await outcome(id, { scope, day: e.day, measures: ["rank"], exceptEventId: e.id, eventsOut: ev });
+          if (addDays(g.day, 28) <= today) {
+            const out = await outcome(id, { scope: g.scope, day: g.day, measures: ["rank"], exceptEventId: lead.id, exceptEventIds: g.events.map((e) => e.id), eventsOut: ev });
             o = out?.results[0]?.outcome ?? null;
           }
-          measured.push({ id: `${id}|${e.id}`, projectId: id, day: e.day, kind: e.kind === "link-live" || e.kind === "link-lost" ? "link-live" : e.kind, source: e.source, page: e.subject.kind === "page" ? e.subject.value : e.url, outcome: o ? { verdict: o.verdict, gain: o.gain, basis: o.basis } : null });
+          measured.push({ id: `${id}|${lead.id}`, projectId: id, day: g.day, kind: kinds.length === 1 ? kinds[0] : "several", source: lead.source, page: g.scope.kind === "page" ? g.scope.value : lead.url, outcome: o ? { verdict: o.verdict, gain: o.gain, basis: o.basis, controlled: o.control.kind === "untouched-keywords" } : null });
           await yieldLoop();
         }
       }
-      // A link LOST is not a change that was made: only links going live are tallied.
-      const rows = tallyPlaybook(measured.filter((m) => !/lost/.test(m.id)));
+      const rows = tallyPlaybook(measured);
       return { today, clients: client === "all" ? (await liveClients("all")).length : 1, changes: events_, rows, patterns: patternsFor(rows), note: PLAYBOOK_NOTE };
     });
   }

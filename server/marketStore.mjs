@@ -1074,9 +1074,10 @@ function createMarketStore(db, file) {
   }
 
   /** A client's changes in a time range, newest first. */
-  function events(project, { from = 0, to = Date.now(), keyword = null, limit = 5000 } = {}) {
-    return prep("SELECT * FROM serp_event WHERE project = ? AND at BETWEEN ? AND ? AND (? IS NULL OR keyword = ?) ORDER BY at DESC, id LIMIT ?")
-      .all(String(project), from, to, keyword ? kwKey(keyword) : null, keyword ? kwKey(keyword) : null, limit)
+  function events(project, { from = 0, to = Date.now(), keyword = null, limit = 5000, kindPrefix = null } = {}) {
+    // kindPrefix ("gbp_") filters in the query, before the limit: filtering after it dropped older profile changes on a busy client.
+    return prep("SELECT * FROM serp_event WHERE project = ? AND at BETWEEN ? AND ? AND (? IS NULL OR keyword = ?) AND (? IS NULL OR substr(kind, 1, length(?)) = ?) ORDER BY at DESC, id LIMIT ?")
+      .all(String(project), from, to, keyword ? kwKey(keyword) : null, keyword ? kwKey(keyword) : null, kindPrefix, kindPrefix, kindPrefix, limit)
       .map((r) => ({
         id: r.id,
         project: r.project,

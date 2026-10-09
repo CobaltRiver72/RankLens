@@ -51,16 +51,19 @@ const ok = (m) => console.log(`  ✓ ${++n}. ${m}`);
 }
 {
   const pb = await learn.playbook({ client: "all" });
-  const title = pb.rows.find((r) => r.label === "Title rewrites");
-  assert.equal(title.measured, 6);
-  assert.equal(title.gains, 6);
-  assert.equal(title.typical, "6 places up");
-  assert.equal(title.tooFew, false);
+  // Each page's title rewrite and its first link went live the same day: one gain, so one change ("several at once"), never the same
+  // 6 places credited to both rows (review 2026-10-09). The links of the next two days are their own changes.
+  assert.equal(pb.rows.find((r) => r.label === "Title rewrites"), undefined);
+  const both = pb.rows.find((r) => r.label === "Several changes at once");
+  assert.equal(both.measured, 6);
+  assert.equal(both.gains, 6);
+  assert.equal(both.typical, "6 places up");
+  assert.equal(both.tooFew, false);
   const link = pb.rows.find((r) => r.label === "Links going live");
-  assert.ok(link && link.measured >= 5, JSON.stringify(pb.rows));
-  assert.ok(pb.patterns.some((p) => p.label === "Title rewrites" && p.measured === 6 && p.gains === 6 && p.typical === "6 places up"), "the shape the reports' provider takes");
+  assert.ok(link && link.measured + link.unreadable + link.noControl >= 5, JSON.stringify(pb.rows));
+  assert.ok(pb.patterns.some((p) => p.label === "Several changes at once" && p.measured === 6 && p.gains === 6 && p.typical === "6 places up"), "the shape the reports' provider takes");
   assert.match(pb.note, /not proof/);
-  ok("the playbook table: 6 title rewrites measured against untouched keywords, all 6 gained, typically 6 places up; links going live counted too");
+  ok("the playbook table: a title rewrite and a link on the same page and day are one change measured once (6 of 6 gained, 6 places up); later links counted on their own");
 }
 {
   const sent = [];

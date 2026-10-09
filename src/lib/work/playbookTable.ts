@@ -29,6 +29,7 @@ const LABELS: Record<string, string> = {
   technical: "Technical fixes",
   redirect: "Redirects",
   "link-live": "Links going live",
+  several: "Several changes at once",
   other: "Other changes",
   links: "Links going live",
   pr: "Press releases",
@@ -44,7 +45,8 @@ export interface Measured {
   source: "logged" | "work" | "page-watch" | "link";
   /** The page it was on (any spelling), when it was on one. */
   page?: string;
-  outcome: Pick<Outcome, "verdict" | "gain" | "basis"> | null;
+  /** `controlled`: judged against untouched keywords. Without a control the number includes whatever else moved, so it is not counted. */
+  outcome: (Pick<Outcome, "verdict" | "gain" | "basis"> & { controlled?: boolean }) | null;
 }
 
 const SOURCE_RANK = { work: 0, logged: 1, link: 2, "page-watch": 3 } as const;
@@ -76,6 +78,8 @@ export interface PlaybookRow {
   flat: number;
   /** Not counted above: too soon, too few readings, nothing stored. */
   unreadable: number;
+  /** Not counted above either: a result, but with nothing untouched to compare with (it would include whatever else moved). */
+  noControl: number;
   /** The median change beyond the control in places (negative is up), over the measured ones. */
   medianGain: number | null;
   /** "6 places up", "2 places down", "no clear size". Null when too few to say. */
@@ -109,7 +113,9 @@ export function tallyPlaybook(changes: readonly Measured[]): PlaybookRow[] {
   }
   const rows: PlaybookRow[] = [];
   for (const [label, list] of groups) {
-    const read = list.filter((c) => c.outcome && (c.outcome.verdict === "improved" || c.outcome.verdict === "declined" || c.outcome.verdict === "flat"));
+    const result = list.filter((c) => c.outcome && (c.outcome.verdict === "improved" || c.outcome.verdict === "declined" || c.outcome.verdict === "flat"));
+    // Only a result judged against untouched keywords is "a gain beyond the client's own trend".
+    const read = result.filter((c) => c.outcome!.controlled !== false);
     const gains = read.filter((c) => c.outcome!.verdict === "improved").length;
     const declines = read.filter((c) => c.outcome!.verdict === "declined").length;
     const med = median(read.map((c) => c.outcome!.gain).filter((g): g is number => typeof g === "number"));
@@ -121,7 +127,8 @@ export function tallyPlaybook(changes: readonly Measured[]): PlaybookRow[] {
       gains,
       declines,
       flat: read.length - gains - declines,
-      unreadable: list.length - read.length,
+      unreadable: list.length - result.length,
+      noControl: result.length - read.length,
       medianGain: med,
       typical: tooFew ? null : typicalText(med),
       tooFew,

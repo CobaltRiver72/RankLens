@@ -16,7 +16,11 @@ import { db } from "@/lib/db";
 import { logChange } from "@/lib/annotations";
 import { CHANGE_KINDS, parseKeywords } from "@/lib/timeline/changeKinds";
 import { ruleBrokenBy } from "@/lib/placement/guards";
-import { isoDay } from "@/lib/placement/results";
+/** The user's own calendar day (a change logged at 6 pm in California is that day, not tomorrow in UTC). */
+const isoDay = (ms: number) => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
 import { useAppState } from "@/store/appState";
 import { useDetail } from "@/store/detail";
 import { Button } from "@/components/ui/button";

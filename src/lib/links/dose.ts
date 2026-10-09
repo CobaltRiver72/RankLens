@@ -136,6 +136,8 @@ export function buildUnits(o: { links: readonly LinkIn[]; pages: readonly PageSe
       // A comparison month: no links this month nor in the two before it (a link's effect is slow).
       if (n === 0 && (perMonth.get(prevMonth(m)) || perMonth.get(prevMonth(m, 2)))) continue;
       const anchor = n ? [...gained].map((l) => l.liveAt as string).sort()[0] : `${m}-15`;
+      // …nor any in the 90 days it is followed for: a "no links" month whose +30/60/90 readings fall after a link is not one.
+      if (n === 0 && mine.some((l) => (l.liveAt as string) > anchor && (l.liveAt as string) <= addDays(anchor, 90))) continue;
       const bef = sideOf(ps.series, addDays(anchor, -28), addDays(anchor, -1));
       const after: Record<number, number | null> = {};
       const change: Record<number, number | null> = {};
@@ -177,8 +179,11 @@ function median(xs: number[]): number | null {
 export interface Cell {
   /** How many page-months it is made of. */
   n: number;
-  /** The median change in position (negative is up). */
+  /** How many distinct pages those are: fewer than 5 is "too few to say" for this horizon. */
+  pages: number;
+  /** The median change in position (negative is up); null when too few pages have a reading at this horizon. */
   median: number | null;
+  tooFew: boolean;
 }
 export interface GroupRow {
   key: string;
@@ -189,22 +194,29 @@ export interface GroupRow {
   cells: Record<number, Cell>;
   /** The median change beyond the no-links group's at the same horizon (negative is up). */
   beyondNone: Record<number, number | null>;
-  /** Fewer than 5 pages: a pattern is not yet a finding, and no number is shown. */
+  /** No horizon has 5 pages with a reading: a pattern is not yet a finding, and no number is shown. */
   tooFew: boolean;
+}
+
+/** The readings at one horizon: only page-months that HAVE one count, and the pages they come from (this month's links have none yet). */
+function cellOf(units: readonly Unit[], h: number): Cell & { xs: number[] } {
+  const read = units.filter((u) => u.change[h] != null);
+  const xs = read.map((u) => u.change[h] as number);
+  const pages = new Set(read.map((u) => `${u.projectId}|${u.page}`)).size;
+  const tooFew = pages < MIN_PAGES;
+  return { n: xs.length, pages, median: tooFew ? null : median(xs), tooFew, xs };
 }
 
 function row(key: string, label: string, units: readonly Unit[], none: Record<number, number | null>): GroupRow {
   const pages = new Set(units.map((u) => `${u.projectId}|${u.page}`)).size;
-  const tooFew = pages < MIN_PAGES;
   const cells: Record<number, Cell> = {};
   const beyondNone: Record<number, number | null> = {};
   for (const h of HORIZONS) {
-    const xs = units.map((u) => u.change[h]).filter((v): v is number => v != null);
-    const med = median(xs);
-    cells[h] = { n: xs.length, median: tooFew ? null : med };
-    beyondNone[h] = tooFew || med == null || none[h] == null ? null : Math.round((med - (none[h] as number)) * 10) / 10;
+    const { xs: _xs, ...c } = cellOf(units, h);
+    cells[h] = c;
+    beyondNone[h] = c.median == null || none[h] == null ? null : Math.round((c.median - (none[h] as number)) * 10) / 10;
   }
-  return { key, label, pages, units: units.length, cells, beyondNone, tooFew };
+  return { key, label, pages, units: units.length, cells, beyondNone, tooFew: HORIZONS.every((h) => cells[h].tooFew) };
 }
 
 export interface DoseTable {
@@ -222,7 +234,8 @@ export interface DoseTable {
 export function doseTable(units: readonly Unit[], today: string): DoseTable {
   const noneUnits = units.filter((u) => u.group === "0");
   const noneMed: Record<number, number | null> = {};
-  for (const h of HORIZONS) noneMed[h] = median(noneUnits.map((u) => u.change[h]).filter((v): v is number => v != null));
+  // The comparison itself needs 5 pages with a reading, or "beyond no links" would rest on one page.
+  for (const h of HORIZONS) noneMed[h] = cellOf(noneUnits, h).median;
   const groups = GROUPS.map((g) => row(g.key, g.label, units.filter((u) => u.group === g.key), noneMed));
   const gained = units.filter((u) => u.links > 0);
   const kinds = [...new Set(gained.map((u) => u.kind))].filter((k): k is LinkKind | "mixed" => k !== "none").sort();

@@ -17,7 +17,7 @@
 // ---------------------------------------------------------------------------
 
 import { safeFetch } from "../companion/net.mjs";
-import { FIELD_KIND, diffFacts, extractPageFacts, robotsAllows } from "./pageFacts.mjs";
+import { FIELD_KIND, diffFacts, extractPageFacts, notThePage, robotsAllows } from "./pageFacts.mjs";
 
 export const WATCH_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 RankLens-PageWatch/1.0";
 export const WEEK_MS = 7 * 86_400_000;
@@ -187,6 +187,16 @@ export function createPageWatch({ store, projects, fetchPage = createFetcher(), 
     }
     const finalUrl = got.finalUrl ?? page.url;
     const facts = extractPageFacts(got.html, finalUrl);
+    // A challenge, an error or a maintenance page is a failed read, not a new version of the page (pageFacts.mjs notThePage). A page
+    // that really lost its words is seen again next week: a second read like this one, compared with it, is then the change.
+    const prevAttempt = store.recentAttempts(client, page.url, 1)[0];
+    const lastWasThin = prevAttempt && /almost all the words went/.test(prevAttempt.error ?? "");
+    const odd = notThePage(facts, prev);
+    if (odd && !(lastWasThin && /almost all the words went/.test(odd))) {
+      store.addSnapshot({ client, url: page.url, fetchedAt: at, status: got.status, finalUrl, error: odd, source: page.source });
+      t.failed++;
+      return;
+    }
     const snap = store.addSnapshot({ client, url: page.url, fetchedAt: at, status: got.status, finalUrl, facts, baseline: !prev, source: page.source });
     t.read++;
     if (!prev) return; // the first good read is the baseline: nothing changed yet

@@ -150,8 +150,11 @@ export function buildEvents(s: EventSources): TimelineEvent[] {
     if (DAY_RE.test(e.day)) out.push(e);
   };
 
+  // A link going live writes an annotation too (lib/placement/results.ts, `ann|link-live|<item>`): the Link Plan's own event below is the
+  // same link, so the annotation is left out, or every live link was on the timeline (and in the playbook) twice.
+  const linkEvents = new Set((s.linkItems ?? []).filter((l) => l.projectId === s.projectId && l.liveAt).map((l) => `ann|link-live|${l.id}`));
   for (const a of s.annotations ?? []) {
-    if (a.projectId !== s.projectId) continue;
+    if (a.projectId !== s.projectId || linkEvents.has(a.id)) continue;
     const update = a.kind === "algorithm-update";
     const subject: Subject = a.url ? { kind: "page", value: a.url } : a.keywords?.length === 1 ? { kind: "keyword", value: a.keywords[0] } : { kind: "site" };
     push({
@@ -271,8 +274,9 @@ export function markersByDay(events: readonly TimelineEvent[]): Marker[] {
 }
 
 /** The events within `days` of a day (either side), other than the event itself: what else happened around it. */
-export function eventsAround(events: readonly TimelineEvent[], day: string, days: number, exceptId?: string): TimelineEvent[] {
+export function eventsAround(events: readonly TimelineEvent[], day: string, days: number, exceptId?: string | readonly string[]): TimelineEvent[] {
   const t = Date.parse(`${day}T00:00:00Z`);
   const span = days * 86_400_000;
-  return events.filter((e) => e.id !== exceptId && Math.abs(Date.parse(`${e.day}T00:00:00Z`) - t) <= span);
+  const skip = new Set(Array.isArray(exceptId) ? exceptId : exceptId ? [exceptId] : []);
+  return events.filter((e) => !skip.has(e.id) && Math.abs(Date.parse(`${e.day}T00:00:00Z`) - t) <= span);
 }
