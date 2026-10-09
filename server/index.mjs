@@ -144,6 +144,8 @@ const vault = createVaultRoutes({
   readOnly: () => process.env.RANKLENS_VAULT_READONLY === "1",
   maxPutBytes: MAX_PUT_BYTES,
   maxInflatedBytes: MAX_INFLATED_BYTES,
+  // The issue history (historyStore.mjs): the vault hands over the issue rows a save changed. The recorder starts after listen(); until then nothing is recorded.
+  onIssueRows: (change) => issueRecorder?.onIssueRows(change),
 });
 const statics = createStatic(DIST);
 // API keys saved in the app (apiKeys.mjs) go into process.env BEFORE anything reads it.
@@ -193,6 +195,10 @@ let reportStore = null;
 let reportsApi = null;
 // The page watch's routes (pageWatch.mjs), set up after listen().
 let watchApi = null;
+// The issue history (historyStore.mjs): its store, the recorder the vault's save hook calls, and its routes.
+let historyStore = null;
+let issueRecorder = null;
+let historyApi = null;
 // The cost ledger and the daily spend log (costStore.mjs, costApi.mjs), and the stores its measured costs are read from.
 let costStore = null;
 let costApi = null;
@@ -209,6 +215,7 @@ const PLACES_FILE = path.join(HERE, "data", "places.sqlite");
 const REPORTS_FILE = path.join(STATE_DIR, "reports", "reports.sqlite");
 const WATCH_FILE = path.join(STATE_DIR, "watch", "watch.sqlite");
 const COSTS_FILE = path.join(STATE_DIR, "costs", "costs.sqlite");
+const HISTORY_FILE = path.join(STATE_DIR, "history", "history.sqlite");
 const GSC_FILE = path.join(GSC_DIR, "gsc.sqlite");
 const offsite = createOffsiteBackup({
   config: r2ConfigFromEnv(),
@@ -255,6 +262,20 @@ const offsite = createOffsiteBackup({
         problems.push(`costs.sqlite could not be copied (${e?.message || e})`);
       }
     }
+    // The issue history (historyStore.mjs): the same, a verified copy from the live store, one file kept per day. Kept for good in the set.
+    let history = null;
+    if (historyStore) {
+      try {
+        const dir = path.join(STATE_DIR, "history", "backups");
+        history = path.join(dir, `history-${today}.sqlite`);
+        historyStore.backupTo(history);
+        for (const f of await fs.readdir(dir)) if (/^history-\d{4}-\d{2}-\d{2}\.sqlite$/.test(f) && f < `history-${today}.sqlite`) await fs.rm(path.join(dir, f), { force: true });
+      } catch (e) {
+        history = null;
+        console.warn(`[offsite] could not copy the issue history: ${e?.message || e}`);
+        problems.push(`history.sqlite could not be copied (${e?.message || e})`);
+      }
+    }
     // The market, AI and places databases (docs/DATA-PLAN.md §3.1): SQLite's online backup on a worker thread, paced to a quarter of the disk,
     // and checked with a full integrity_check, into a staging folder; the set uploads from there.
     const stage = path.join(OFFSITE_DIR, "stage");
@@ -288,6 +309,7 @@ const offsite = createOffsiteBackup({
         ...(gscReady ? [{ name: "gsc.sqlite", path: gsc, sqlite: true }] : []),
         ...(reports ? [{ name: "reports.sqlite", path: reports, sqlite: true }] : []),
         ...(costs ? [{ name: "costs.sqlite", path: costs, sqlite: true }] : []),
+        ...(history ? [{ name: "history.sqlite", path: history, sqlite: true }] : []),
         ...staged,
         { name: "vault.json", path: path.join(VAULT_DIR, "ranklens-vault.json") },
         { name: "activity.jsonl", path: path.join(VAULT_DIR, "activity.jsonl") },
@@ -298,13 +320,13 @@ const offsite = createOffsiteBackup({
   },
 });
 // The monthly restore test (restoreDrill.mjs), the monthly size check (sizeWatch.mjs) and the archive made before a client is deleted for good (clientArchive.mjs).
-const liveStoreFiles = () => ({ "gsc.sqlite": GSC_FILE, "reports.sqlite": REPORTS_FILE, "costs.sqlite": COSTS_FILE, "market.sqlite": MARKET_FILE, "ai.sqlite": AI_FILE, "places.sqlite": PLACES_FILE, "watch.sqlite": WATCH_FILE });
+const liveStoreFiles = () => ({ "gsc.sqlite": GSC_FILE, "reports.sqlite": REPORTS_FILE, "costs.sqlite": COSTS_FILE, "history.sqlite": HISTORY_FILE, "market.sqlite": MARKET_FILE, "ai.sqlite": AI_FILE, "places.sqlite": PLACES_FILE, "watch.sqlite": WATCH_FILE });
 const restoreDrill = createRestoreDrill({ offsite, scratchRoot: path.join(OFFSITE_DIR, "scratch"), live: liveStoreFiles, busy: () => offsite.status().running });
 const sizeWatch = createSizeWatch({ offsite, dirs: [STATE_DIR, VAULT_DIR], stores: liveStoreFiles });
 const clientArchiver = createClientArchiver({
   offsite,
   scratchRoot: path.join(OFFSITE_DIR, "scratch"),
-  stores: () => ({ gsc: GSC_FILE, market: MARKET_FILE, ai: AI_FILE, reports: REPORTS_FILE, watch: WATCH_FILE }),
+  stores: () => ({ gsc: GSC_FILE, market: MARKET_FILE, ai: AI_FILE, reports: REPORTS_FILE, watch: WATCH_FILE, history: HISTORY_FILE }),
   activityFiles: () => [path.join(VAULT_DIR, "activity.jsonl"), path.join(VAULT_DIR, "activity.1.jsonl")],
   backlinksFile: (clientId) => path.join(process.env.RANKLENS_DATA_DIR, "backlinks", `${clientId}.json`),
   // Every vault table's rows for one project (the project row itself for the table "project"), a few tables at a time.
@@ -833,6 +855,16 @@ async function handleRequest(req, res) {
       if (await watchApi(req, res, url)) return;
     }
 
+    // The issue history: every change to an issue, dated and kept (historyStore.mjs).
+    if (pathname.startsWith("/api/history/")) {
+      if (!historyApi) return json(res, 503, { ok: false, code: "history-starting" });
+      if (req.method === "POST") {
+        const retryS = overLimit(`${ip}:history`, 10, 60 * 1000);
+        if (retryS) return rateLimited(res, retryS);
+      }
+      if (await historyApi(req, res, url)) return;
+    }
+
     // What today's provider spend looks like against the ceilings.
     if (pathname === "/api/spend") return json(res, 200, await companion.spend.status());
 
@@ -1033,6 +1065,36 @@ async function startPageWatch() {
     else {
       watch.start();
       console.log("[ranklens] page watch store on; weekly reads on (each client's target pages and top pages, free)");
+    }
+  });
+}
+
+/**
+ * The issue history (historyStore.mjs): its own SQLite file, the recorder the vault's save hook calls, /api/history, and the one-time backfill
+ * (today's issues, then the daily backups), which runs a minute and a half after start. Optional like the rest: if it cannot start the app
+ * runs without it, and nothing is recorded meanwhile.
+ */
+async function startHistory() {
+  await optionalStart("issue history", async () => {
+    const { openHistoryStore, createIssueRecorder, createHistoryApi, createHistoryBackfill } = await import("./historyStore.mjs");
+    const opened = await openHistoryStore(HISTORY_FILE);
+    if (!opened.ok) throw new Error(opened.reason);
+    historyStore = opened.store;
+    const M = await import("./placementMonitor.mjs");
+    const reader = M.createInProcessVault(vault.handle, "history");
+    const backfill = createHistoryBackfill({
+      store: historyStore,
+      current: async () => ((await reader.read(["issue"]))?.tables.issue ?? []).filter((i) => i && typeof i.id === "string"),
+      backupsDir: vault.paths.backupsDir,
+      offsite,
+      scratchDir: path.join(OFFSITE_DIR, "scratch"),
+    });
+    historyApi = createHistoryApi({ store: historyStore, vault: reader, backfill, sendJson: json });
+    issueRecorder = createIssueRecorder({ store: historyStore });
+    const st = historyStore.stats();
+    console.log(`[ranklens] history    issue history on (${st.events} events kept)`);
+    if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_HISTORY_BACKFILL ?? "").trim())) {
+      setTimeout(() => void backfill.run().catch((e) => console.warn(`[history] backfill failed: ${e?.message || e}`)), 90_000).unref();
     }
   });
 }
@@ -1263,6 +1325,7 @@ async function main() {
     void startMarket();
     void startPageWatch();
     void startCosts();
+    void startHistory();
   });
 }
 

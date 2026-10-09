@@ -45,7 +45,15 @@ export interface SinceFigures {
   referringDomains: Pair;
   planLive: Pair;
   workDone: Pair;
+  /** Site issues recorded, fixed and open as of each snapshot's day. A snapshot written before issues were kept has none: null, never zero. */
+  issuesFound?: Pair;
+  issuesFixed?: Pair;
+  issuesOpen?: Pair;
 }
+
+type IssueTotals = NonNullable<Snapshot["issues"]>["totals"];
+/** An issue figure from a snapshot: unknown (null) for one written before issues were kept, zero for one that had none. */
+const issueFigure = (s: Snapshot, f: (t: IssueTotals) => number): number | null => (s.issues === undefined ? null : s.issues ? f(s.issues.totals) : 0);
 
 const pick = <T>(base: Snapshot, now: Snapshot, f: (s: Snapshot) => T | null | undefined): [T | null, T | null] => [f(base) ?? null, f(now) ?? null];
 
@@ -84,6 +92,9 @@ export function sinceFigures(base: Snapshot, now: Snapshot): SinceFigures {
     referringDomains: pair((s) => s.links?.referringDomains),
     planLive: pair((s) => s.links?.planLive),
     workDone: pair((s) => s.work?.doneToDate),
+    issuesFound: { base: issueFigure(base, (t) => t.found), now: issueFigure(now, (t) => t.found) },
+    issuesFixed: { base: issueFigure(base, (t) => t.fixed), now: issueFigure(now, (t) => t.fixed) },
+    issuesOpen: { base: issueFigure(base, (t) => t.open), now: issueFigure(now, (t) => t.open) },
   };
 }
 
@@ -101,7 +112,12 @@ export function sinceHeadline(f: SinceFigures, name: string): string[] {
   if (f.aiNamed.baseOf && f.aiNamed.nowOf) out.push(`AI answers naming ${name}: ${f.aiNamed.baseHits} of ${f.aiNamed.baseOf} in the first round, ${f.aiNamed.nowHits} of ${f.aiNamed.nowOf} now.`);
   if (both(f.reviews)) out.push(`Google reviews: ${f.reviews.base} at the start, ${f.reviews.now} now${both(f.rating) ? `; rating ${f.rating.base} then, ${f.rating.now} now` : ""}.`);
   if (f.workDone.now != null && f.workDone.base != null && f.workDone.now > f.workDone.base) out.push(`${f.workDone.now - f.workDone.base} piece${f.workDone.now - f.workDone.base === 1 ? "" : "s"} of work finished since the start.`);
-  return out.slice(0, 6);
+  const found = f.issuesFound;
+  const fixed = f.issuesFixed;
+  if (found && fixed && found.now != null && found.base != null && fixed.now != null && fixed.base != null && found.now > 0) {
+    out.push(`Site issues: ${found.now - found.base} found and ${fixed.now - fixed.base} fixed since the start${f.issuesOpen?.now != null ? `, ${f.issuesOpen.now} still open` : ""}.`);
+  }
+  return out.slice(0, 7);
 }
 
 export interface SinceReport {
@@ -242,6 +258,19 @@ export function renderSinceHtml(r: SinceReport): string {
   if (b.links && n.links) {
     const rd = b.links.referringDomains != null && n.links.referringDomains != null ? n.links.referringDomains - b.links.referringDomains : null;
     sections.push(`<section><h2>Links built</h2><p class="src">Source: ${esc(n.links.source)}. Websites linking to the site are counted by the day each was first seen; spam is left out. Links placed through the Link Plan count from the day they went live.</p><div class="cmp">${n.links.referringDomains != null ? kpi("Websites linking to the site", fmt(n.links.referringDomains), b.links.referringDomains == null ? "" : `was ${fmt(b.links.referringDomains)}`, rd == null ? "" : `${rd > 0 ? "+" : ""}${rd} since the start`, tone(rd)) : ""}${kpi("Links placed and live", String(n.links.planLive), `was ${b.links.planLive}`)}${kpi("Links checked and verified", String(n.links.planVerified), `was ${b.links.planVerified}`)}</div>${n.links.undated ? `<p class="sub">${fmt(n.links.undated)} more linking websites have no first-seen date, so they are in neither count.</p>` : ""}</section>`);
+  }
+
+  // --- Site issues ---
+  if (n.issues && n.issues.totals.found > 0) {
+    const bi = b.issues;
+    const baseFound = bi === undefined ? null : (bi?.totals.found ?? 0);
+    const baseFixed = bi === undefined ? null : (bi?.totals.fixed ?? 0);
+    const was = new Map((bi?.byCategory ?? []).map((c) => [c.category, c]));
+    const dFound = baseFound == null ? null : n.issues.totals.found - baseFound;
+    const dFixed = baseFixed == null ? null : n.issues.totals.fixed - baseFixed;
+    sections.push(`<section><h2>Site issues</h2><p class="src">Source: ${esc(n.issues.source)}. Counted to ${esc(longDay(n.issues.day))}${baseFound == null ? "; the starting point was written before issues were kept, so the counts are to date, not since the start" : `; "since the start" is against ${esc(longDay(b.issues?.day ?? b.asOf))}`}.</p>
+<div class="cmp">${kpi("Found", String(dFound ?? n.issues.totals.found), dFound == null ? "to date" : "since the start")}${kpi("Fixed", String(dFixed ?? n.issues.totals.fixed), dFixed == null ? "to date" : "since the start")}${kpi("Still open", String(n.issues.totals.open), n.issues.totals.openHighOrCritical ? `${n.issues.totals.openHighOrCritical} high priority` : "")}</div>
+<div class="table-wrap"><table><thead><tr><th>Kind of problem</th><th class="n">Found</th><th class="n">Fixed</th></tr></thead><tbody>${n.issues.byCategory.map((c) => `<tr><td>${esc(c.label)}</td><td class="n">${baseFound == null ? c.found : c.found - (was.get(c.category)?.found ?? 0)}</td><td class="n">${baseFound == null ? c.fixed : c.fixed - (was.get(c.category)?.fixed ?? 0)}</td></tr>`).join("")}</tbody></table></div></section>`);
   }
 
   // --- Work ---

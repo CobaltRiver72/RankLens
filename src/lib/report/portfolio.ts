@@ -32,6 +32,8 @@ export interface PortfolioRow {
   mapTop3: { base: number | null; now: number | null };
   aiNamed: { base: number | null; now: number | null };
   reviews: { base: number | null; now: number | null };
+  /** Site issues as of the newest monthly summary (null: that summary was written before issues were kept). */
+  issues?: { found: number; fixed: number; open: number; high: number } | null;
   /** What is missing for this client, in plain words ("no start date yet"), empty when both sides are stored. */
   missing: string[];
   /** The one line: start against now, in words. */
@@ -60,6 +62,7 @@ export function portfolioRow(client: { id: string; name: string }, startedOn: st
     mapTop3: { base: b?.mapTop3Share ?? null, now: n?.mapTop3Share ?? null },
     aiNamed: { base: b?.aiNamedPct ?? null, now: n?.aiNamedPct ?? null },
     reviews: { base: b?.reviews ?? null, now: n?.reviews ?? null },
+    issues: newest?.issues ? { found: newest.issues.totals.found, fixed: newest.issues.totals.fixed, open: newest.issues.totals.open, high: newest.issues.totals.openHighOrCritical } : null,
     missing,
     line: bits.length ? bits.join(" · ") : missing.join(", ") || "not enough stored to compare",
   };
@@ -150,10 +153,10 @@ export function renderPortfolioHtml(r: PortfolioReport): string {
   const sections: string[] = [];
   sections.push(`<div class="short"><p class="eyebrow">Internal: not for clients</p><p style="margin:0 0 8px">${t.compared} of ${t.clients} clients have a starting point and a monthly summary to compare. The totals count only those.</p></div>`);
   sections.push(`<section><h2>Totals</h2><div class="kpis">${t.clicksPerMonthGained != null ? kpi("Clicks gained a month", sgn(t.clicksPerMonthGained), "change in clicks a day, times 30", tone(t.clicksPerMonthGained)) : ""}${t.page1 ? kpi("Keywords on page 1", `${t.page1.now}`, `was ${t.page1.base} at the starts`, tone(t.page1.now - t.page1.base)) : ""}${t.top3 ? kpi("Keywords in Google's top 3", `${t.top3.now}`, `was ${t.top3.base}`, tone(t.top3.now - t.top3.base)) : ""}${t.mapTop3 ? kpi("Map coverage", `${t.mapTop3.now}%`, `was ${t.mapTop3.base}% (average over ${t.mapTop3.clients} clients)`, tone(t.mapTop3.now - t.mapTop3.base)) : ""}${t.reviewsGained != null ? kpi("Google reviews gained", sgn(t.reviewsGained), "", tone(t.reviewsGained)) : ""}</div><p class="sub">Source: each client's locked starting point against its newest frozen monthly summary. Clicks compare the 28 days before the start with the newest month, per day.</p></section>`);
-  sections.push(`<section><h2>Every client</h2><div class="table-wrap"><table><thead><tr><th>Client</th><th>Since</th><th class="n">Clicks a day</th><th class="n">Page 1</th><th class="n">Map top 3</th><th class="n">AI named</th><th class="n">Reviews</th><th>Against</th></tr></thead><tbody>${r.rows
+  sections.push(`<section><h2>Every client</h2><div class="table-wrap"><table><thead><tr><th>Client</th><th>Since</th><th class="n">Clicks a day</th><th class="n">Page 1</th><th class="n">Map top 3</th><th class="n">AI named</th><th class="n">Reviews</th><th class="n">Site issues</th><th>Against</th></tr></thead><tbody>${r.rows
     .map((x) => {
       const cell = (p: { base: number | null; now: number | null }, suffix = "") => (p.base == null || p.now == null ? "—" : `${p.base}${suffix} → <strong>${p.now}${suffix}</strong>`);
-      return `<tr><td>${esc(x.client.name)}${x.missing.length ? `<div class="sub">${esc(x.missing.join(", "))}</div>` : ""}</td><td>${x.startedOn ? esc(longDay(x.startedOn)) : "—"}</td><td class="n">${cell(x.clicksPerDay)}</td><td class="n">${x.page1.base == null || x.page1.now == null ? "—" : `${x.page1.base} → <strong>${x.page1.now}</strong> of ${x.page1.tracked ?? "?"}`}</td><td class="n">${cell(x.mapTop3, "%")}</td><td class="n">${cell(x.aiNamed, "%")}</td><td class="n">${cell(x.reviews)}</td><td>${x.nowMonth ? esc(monthLabel(x.nowMonth)) : "—"}</td></tr>`;
+      return `<tr><td>${esc(x.client.name)}${x.missing.length ? `<div class="sub">${esc(x.missing.join(", "))}</div>` : ""}</td><td>${x.startedOn ? esc(longDay(x.startedOn)) : "—"}</td><td class="n">${cell(x.clicksPerDay)}</td><td class="n">${x.page1.base == null || x.page1.now == null ? "—" : `${x.page1.base} → <strong>${x.page1.now}</strong> of ${x.page1.tracked ?? "?"}`}</td><td class="n">${cell(x.mapTop3, "%")}</td><td class="n">${cell(x.aiNamed, "%")}</td><td class="n">${cell(x.reviews)}</td><td class="n">${x.issues ? `${x.issues.open} open${x.issues.high ? ` (${x.issues.high} high)` : ""}<div class="sub">${x.issues.fixed} of ${x.issues.found} fixed</div>` : "—"}</td><td>${x.nowMonth ? esc(monthLabel(x.nowMonth)) : "—"}</td></tr>`;
     })
     .join("")}</tbody></table></div></section>`);
   if (r.costs) sections.push(renderCostsSection(r.costs));

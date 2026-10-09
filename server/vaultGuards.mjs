@@ -18,6 +18,9 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 import { tableSpans } from "./vaultPatch.mjs";
 
 export const GUARD_TABLES = ["placementKit", "prRelease", "authorProfile", "linkPlanItem", "workItem"];
+// Tables whose bytes are sliced out along with the guarded ones, for the vault's save hooks to read (the issue history: server/historyStore.mjs).
+// The rules above never look at them: checkGuards only walks GUARD_TABLES.
+const EXTRA_SLICES = ["issue"];
 
 let rules = null;
 let loadError = null;
@@ -37,7 +40,7 @@ export function guardSlices(buf) {
   const t = tableSpans(buf);
   if (!t) return null;
   const out = {};
-  for (const name of GUARD_TABLES) {
+  for (const name of [...GUARD_TABLES, ...EXTRA_SLICES]) {
     const s = t.spans.get(name);
     out[name] = s ? Buffer.from(buf.subarray(s.start, s.end)) : null;
   }

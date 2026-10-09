@@ -6,6 +6,10 @@
 import type { LinkPlanItem, PrRelease } from "../db.ts";
 import type { SyndicationRecord } from "../pr/syndicationRows.ts";
 import { covers, type UsableRange } from "../gsc/coverage.ts";
+import type { Issue } from "../issues/model.ts";
+import type { IssueEvent } from "../issues/history.ts";
+import { buildIssuesMonth } from "../issues/month.ts";
+import type { WorkVerdict } from "../work/results.ts";
 import type { ReportLocalInput } from "./local.ts";
 import { monthLabel, prevMonth, reportPeriods, type GscPart, type PageRow, type QueryRow, type ReportInput, type ReportIssue, type ReportWork, type Totals, yearAgo, monthRange } from "./monthly.ts";
 
@@ -21,6 +25,8 @@ export interface ReportTables {
   prRelease?: readonly PrRelease[];
   syndication?: readonly SyndicationRecord[];
   issue?: readonly (ReportIssue & { projectId: string })[];
+  /** The issue register's history (server/historyStore.mjs): every status change, dated. Without it the month's list reads each issue's own dates. */
+  issueEvents?: readonly IssueEvent[];
 }
 
 const totalsOf = (s: { clicks: number; impressions: number; ctr: number; position: number | null }): Totals => ({ clicks: s.clicks, impressions: s.impressions, ctr: s.ctr, position: s.position === null || s.position === 0 ? null : Math.round(s.position * 10) / 10 });
@@ -45,6 +51,8 @@ export async function gatherReport(o: {
   range?: UsableRange;
   /** The map grid, Business Profile, AI answers and Google pictures (lib/report/local.ts readLocalInput). Left out: no local sections. */
   local?: ReportLocalInput;
+  /** "What Google did after" the month's earlier fixes, by issue id (src/lib/issues/month.ts issueAsWork, read with src/lib/work/results.ts). */
+  issueAfter?: Record<string, { verdict: WorkVerdict; note: string }>;
 }): Promise<ReportInput> {
   const { client, month, today, tables } = o;
   const mine = <T extends { projectId: string }>(rows: readonly T[] | undefined) => (rows ?? []).filter((r) => r.projectId === client.id);
@@ -95,8 +103,10 @@ export async function gatherReport(o: {
       }
     }
   }
-  // Issues carry no "fixed on" date, so the report counts what is open, never "fixed this month".
-  const issues = mine(tables.issue).map((i) => ({ status: i.status, severity: i.severity, firstSeen: i.firstSeen }));
+  const issueRows = mine(tables.issue);
+  const issues = issueRows.map((i) => ({ status: i.status, severity: i.severity, firstSeen: i.firstSeen }));
+  // The month's issues: found, fixed (by the issue's own fixed day, else its history), still open at month end, set aside, and what Google did after.
+  const issuesMonth = issueRows.length ? buildIssuesMonth({ issues: issueRows as unknown as Issue[], events: (tables.issueEvents ?? []).filter((e) => e.client === client.id), month, after: o.issueAfter }) : null;
   return {
     client,
     month,
@@ -113,6 +123,7 @@ export async function gatherReport(o: {
     prReleases: mine(tables.prRelease),
     syndication: mine(tables.syndication),
     issues,
+    ...(issuesMonth ? { issuesMonth } : {}),
     ...(o.local ? { local: o.local } : {}),
   };
 }

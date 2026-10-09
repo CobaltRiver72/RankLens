@@ -15,7 +15,7 @@ import { readJsonBody } from "./v1Api.mjs";
 import { MONTH_RE, Locked } from "./reportStore.mjs";
 
 const HOUR = 3_600_000;
-const TABLES = ["project", "workItem", "linkPlanItem", "prRelease", "syndication", "issue", "annotation", "googleUpdate"];
+const TABLES = ["project", "workItem", "linkPlanItem", "prRelease", "syndication", "issue", "annotation", "googleUpdate", "trackedKeyword"];
 const bad = (status, code, message) => Object.assign(new Error(message), { status, code });
 const ym = (ms) => new Date(ms).toISOString().slice(0, 7);
 /** The page a report is saved as. It must pass the hard rules (the agency's name, "disavow") whatever text built it; otherwise nothing is saved. */
@@ -65,7 +65,7 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
   const withEdit = (report, edit) => (Array.isArray(edit) && edit.length ? { ...report, builtHeadline: report.headline, headline: edit } : report);
 
   // --- frozen snapshots: the baseline, the monthly summaries, and "Since we started" (docs/DATA-PLAN.md §5.2, §6) ---
-  const SNAP_TABLES = ["workItem", "linkPlanItem"];
+  const SNAP_TABLES = ["workItem", "linkPlanItem", "issue"];
   const today = () => new Date(now()).toISOString().slice(0, 10);
   const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
   const validDay = (d) => typeof d === "string" && DAY_RE.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;

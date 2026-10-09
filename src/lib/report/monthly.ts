@@ -19,6 +19,7 @@ import { monthSyndicationReport, type SyndicationRecord } from "../pr/syndicatio
 import { pageKey } from "../rank/trackedPositions.ts";
 import type { LinkPlanItem, PrRelease } from "../db.ts";
 import { OPEN_ISSUE_STATUSES } from "../issues/model.ts";
+import { issuesHeadline, renderIssuesMonthHtml, type IssuesMonth } from "../issues/month.ts";
 import { AREA_LABEL, AREA_ORDER, kindLabel, type WorkArea } from "../work/types.ts";
 import type { WorkVerdict } from "../work/results.ts";
 import { LOCAL_CSS, buildLocalSections, localHeadline, renderLocalHtml, type LocalSections, type ReportLocalInput } from "./local.ts";
@@ -101,6 +102,8 @@ export interface ReportInput {
   prReleases: readonly PrRelease[];
   syndication: readonly SyndicationRecord[];
   issues: readonly ReportIssue[];
+  /** What was found, fixed, left open and set aside in the month, from the issue register and its history (src/lib/issues/month.ts). Absent: the old count of open issues. */
+  issuesMonth?: IssuesMonth | null;
   /** The map grid, Business Profile, AI answers and Google pictures the caller read (src/lib/report/local.ts). Absent: no local sections. */
   local?: ReportLocalInput;
   /** What the AIs said about the client in the month (src/lib/ai/report.ts), when AI tracking has answers for it. Absent: no section. */
@@ -219,6 +222,8 @@ export interface ClientReport {
   };
   pr: null | { releases: { headline: string; status: string; placements: number; live: number; independentSources: number; cost?: string }[]; spend: string; summary: string };
   issues: { open: number; openHighOrCritical: number };
+  /** The month's issues: found, fixed, still open, set aside, and what Google did after earlier fixes. Absent in reports stored before issues were kept. */
+  issuesMonth?: IssuesMonth | null;
   /** Where the shop shows on the map, its Business Profile against the businesses it is compared with, AI answers, pictures of Google's results. */
   local?: LocalSections;
   ai: AiReportPart | null;
@@ -389,6 +394,8 @@ export function buildReport(i: ReportInput): ClientReport {
   // --- issues ---
   const open = i.issues.filter((x) => (OPEN_ISSUE_STATUSES as readonly string[]).includes(x.status));
   const issues = { open: open.length, openHighOrCritical: open.filter((x) => x.severity === "high" || x.severity === "critical").length };
+  const issuesMonth = i.issuesMonth ?? null;
+  if (issuesMonth) for (const t of issuesHeadline(issuesMonth)) head(58, t);
 
   // --- the local sections (map grid, Business Profile, pictures) ---
   let local: LocalSections | undefined;
@@ -407,7 +414,7 @@ export function buildReport(i: ReportInput): ClientReport {
   // The biggest first (ties keep the order they were found in), at most five.
   const headline = cand.map((c, n) => ({ ...c, n })).sort((a, b) => b.s - a.s || a.n - b.n).slice(0, 5).map((c) => c.t);
   if (!headline.length) headline.push(`No traffic numbers, finished work or placements are on record for ${monthLabel(i.month)}.`);
-  return { client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), headline, search, work: { total: done.length, byArea }, links, pr, issues, ai, rankings, workGroups, didItWork, market, ...(local ? { local } : {}), next: nextPlan, notes };
+  return { client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), headline, search, work: { total: done.length, byArea }, links, pr, issues, ...(issuesMonth ? { issuesMonth } : {}), ai, rankings, workGroups, didItWork, market, ...(local ? { local } : {}), next: nextPlan, notes };
 }
 
 // --- HTML ----------------------------------------------------------------------------------
@@ -546,7 +553,9 @@ ${s.watch.pages.length ? `<h3>Watching</h3><p class="sub">Pages that lost clicks
   if (r.market.length) {
     sections.push(`<section><h2>Changes in Google's results</h2><p class="sub">Google changed what it shows for some of the searches that matter to this business. Worth knowing; we are watching these.</p><ul class="work">${r.market.map((m) => `<li><span class="d">${esc(m.day)}</span> ${esc(m.text)}</li>`).join("")}</ul></section>`);
   }
-  if (r.issues.open) {
+  if (r.issuesMonth) {
+    sections.push(renderIssuesMonthHtml(r.issuesMonth, r.monthLabel));
+  } else if (r.issues.open) {
     sections.push(`<section><h2>Site issues</h2><p class="sub">${r.issues.open} open${r.issues.openHighOrCritical ? ` (${r.issues.openHighOrCritical} high priority)` : ""}.</p></section>`);
   }
   if (r.next.items.length) {

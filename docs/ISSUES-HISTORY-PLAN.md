@@ -82,6 +82,54 @@ appear in a client report.
 
 ---
 
+## Built (2026-10-09, the laptop session): what exists, and where it differs from the plan
+
+Nothing here has been run: the laptop was too loaded for the tests, tsc or a browser. The PM runs `test/issues_history_check.mjs` and
+`test/issues_history_mcp_check.mjs`, plus `test/offsite_server_check.mjs` (its list of files in a set now includes `history.sqlite`).
+
+- **§1 History.**
+  - `server/historyStore.mjs`: `history.sqlite`, table `issue_event`. SQLite triggers refuse any edit and any delete of a row made by the
+    app or the MCP. The backfill's own rows (`source` `backfill` / `backup`) can be replaced when it is run again.
+  - The save hook is `onIssueRows` in `server/vaultCore.mjs`: the whole-vault save hands over the issue table's bytes before and after (the
+    guard slices, `server/vaultGuards.mjs`, now carry the `issue` table too, ignored by the rules); an MCP patch hands over its per-row
+    results. A failure in the hook is logged and never fails the save.
+  - New issue fields: `statusChangedOn`, `fixedOn` (first time fixed, kept when reopened), `setAsideOn`, and `clientLine` (the plain line a
+    client reads). The app (`src/lib/issues/store.ts`) and the MCP (`mcp/tools/issues.mjs`) both set them through `statusDates` in the model.
+    The server cannot set them (it only records what saved); the history says the same thing for an old issue (`fixedDay`).
+  - In the daily set: `history.sqlite.gz`, a verified copy like the costs ledger. The monthly restore test opens it like any database. A
+    deleted client's events go into its archive (`history/issue_event.jsonl`).
+  - Backfill: starts 90 s after the server does (off with `RANKLENS_HISTORY_BACKFILL=0`), or `POST /api/history/backfill?confirm=run`
+    (`&again=1` writes it again, replacing only its own rows). It reads this disk's vault backups and, when R2 is set up, up to 40 sets
+    (one at a time, 8 MB/s, unpacked to a scratch file). Until the R2 sets could be read it is tried again at the next start.
+- **§2 Reports.** `src/lib/issues/month.ts` builds the month (found by severity, fixed with its day and how it was checked, still open at
+  month end with high and critical listed, set aside as a count) in plain lines: the issue's own `clientLine`, else a standard line for its
+  category; never the title, a tool's name or a note. In the monthly report (`monthly.ts`, `gather.ts`), the frozen snapshot
+  (`snapshot.ts` `issues` part: totals, by category, and a month's own list), Since we started, the Year in review (by category) and the CEO
+  portfolio (open / fixed per client).
+- **§3 What Google did after.** `src/lib/issues/month.ts` `issueAsWork` makes a fixed issue "work done on its fixed day" (its page, a tracked
+  keyword it names, or the whole site), and the existing `computeWorkResults` / `readWorkResult` read it: nothing was copied from
+  `results.ts`. On the opened issue (the same "Did it work?" panel), as an "After" column in the Issues list (fixed rows, read one after
+  another in the background), in `list_issues`, `issues_month` and the monthly report's "What Google did after earlier fixes" (fixes about
+  28, 56 and 90 days old).
+  - **Not done:** the control of unchanged pages and the map-grid reading for local issues. They are not in `results.ts` yet (the control is
+    the rest of the site, as for work); this reuses what is there.
+- **§5 MCP.** `issue_history`, `issues_month`; `list_issues` returns `fixedOn`, `statusChangedOn` and `after`; `create_issue` /
+  `update_issue` take `clientLine`. `docs/MCP-TOOLS.md` is generated: regenerate it with `node mcp/list-tools.mjs > docs/MCP-TOOLS.md`.
+- **§6 Screen.** Add issue (button on the Issues page), the history on the opened issue (newest first), the After reading, "Fixed on" and
+  "Google after" columns, and the client name stays in place while the all-clients table scrolls sideways (`sticky: true` in a column's
+  `meta`, new in `DataTable.tsx`).
+
+### Note for data session 1 (the timeline, §4)
+The timeline has no documented hook for another source yet, and its source list (`EventSource` in `src/lib/timeline/events.ts`) is yours,
+so it was not edited. What is ready for it:
+- `GET /api/history/timeline?client=<id>` returns the client's issue markers, and `issueTimelineEvents(issues, events)` in
+  `src/lib/issues/timeline.ts` builds them (kinds `issue-found` and `issue-fixed`, `source: "issue"`, `ref.issueId`). They are shaped like
+  `TimelineEvent`; add `"issue"` to `EventSource` and `SOURCE_LABEL`, map them through `buildEvents` (or merge them after it), and have a
+  click call `useOpenRecord()({ table: "issue", key: issueId, projectId })` (`src/lib/recordNav.tsx`): the Issues screen already opens the
+  issue it is asked for.
+
+---
+
 ## Build brief (for a laptop session)
 Paste this into a new Claude Code session opened in the RankLens folder:
 

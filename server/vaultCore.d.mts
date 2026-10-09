@@ -17,6 +17,8 @@ export interface VaultRouteOptions {
   readOnly?: () => boolean;
   maxPutBytes?: number;
   maxInflatedBytes?: number;
+  /** Called after a save lands that may have changed issues (the issue history, server/historyStore.mjs). Never throws. */
+  onIssueRows?: (change: Record<string, unknown>) => void;
 }
 
 export interface VaultRoutes {

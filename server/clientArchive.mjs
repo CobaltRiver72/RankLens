@@ -9,6 +9,7 @@
 //   ai/*.jsonl                AI Visibility runs and answers
 //   reports/client_report     the stored monthly reports
 //   watch/*.jsonl             the page watch's weekly reads of its pages and the changes found
+//   history/*.jsonl           the issue history: every change to the client's issues
 //   activity.jsonl            Claude's activity entries for the project
 //   backlinks-cache.json      the companion's backlink cache for it
 //   README.txt, manifest.json what this is and how many rows of what
@@ -116,6 +117,7 @@ export const SPEC = {
     ["pw_snapshot", "SELECT * FROM pw_snapshot WHERE client IN ({ids})"],
     ["pw_change", "SELECT * FROM pw_change WHERE client IN ({ids})"],
   ],
+  history: [["issue_event", "SELECT * FROM issue_event WHERE client IN ({ids})"]],
 };
 
 /** Search Console: the text of keywords and pages is written out, not the store's internal numbers. */
@@ -254,6 +256,7 @@ export async function buildArchive({ out, workDir, project, ids, gscSite, stores
     "ai/          AI Visibility runs and answers",
     "reports/     the stored monthly reports",
     "watch/       the page watch's reads of the client's pages and the changes found",
+    "history/     the issue history: every change to the client's issues",
     "activity.jsonl, backlinks-cache.json",
     "",
     "manifest.json lists what is in here and how many rows. To bring a client back, read these files and write the rows into the same tables.",
@@ -272,7 +275,7 @@ export async function buildArchive({ out, workDir, project, ids, gscSite, stores
  *   offsite: { configured: boolean, putArchive(client: string, file: string): Promise<{ key: string, bytes: number }> },
  *   scratchRoot: string,
  *   vaultRows: (projectId: string) => Promise<Record<string, object[]>>,
- *   stores: () => { gsc?: string, market?: string, ai?: string, reports?: string, watch?: string },
+ *   stores: () => { gsc?: string, market?: string, ai?: string, reports?: string, watch?: string, history?: string },
  *   activityFiles: () => string[],
  *   backlinksFile?: (clientId: string) => string | null,
  *   log?: Pick<Console, "log" | "warn">,

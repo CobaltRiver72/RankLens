@@ -258,6 +258,9 @@ export function countsOf(data) {
  * @param {() => boolean} [opts.readOnly]   503 every write while true
  * @param {number}  [opts.maxPutBytes]      hard cap on the bytes RECEIVED; socket destroyed above it
  * @param {number}  [opts.maxInflatedBytes] hard cap on the bytes a gzipped body INFLATES to
+ * @param {(change: object) => void} [opts.onIssueRows] called after a save lands that may have changed issues: { source: "app", prev, next } (the
+ *                                          issue table's bytes before and after a whole-vault save) or { source: "mcp", results, actor } (a
+ *                                          patch's per-row results). The issue history is written from it (historyStore.mjs). Never throws.
  */
 export function createVaultRoutes(opts) {
   const dataDir = opts.dataDir;
@@ -325,6 +328,15 @@ export function createVaultRoutes(opts) {
 
   let lastBackupAt = 0;
   let lastPreShrinkAt = 0;
+
+  /** The issue history's hook (opts.onIssueRows). The save it describes has already landed: nothing here may fail it. */
+  function callOnIssueRows(change) {
+    try {
+      opts.onIssueRows?.(change);
+    } catch (e) {
+      console.warn(`[vault] the issue history hook failed: ${e?.message || e}`);
+    }
+  }
 
   async function mtime() {
     try {
@@ -1067,8 +1079,10 @@ export function createVaultRoutes(opts) {
         // (The legacy envelope's payload is a string: judged as bytes too, never skipped.)
         const payloadBuf = Buffer.isBuffer(payload) ? payload : Buffer.from(payload, "utf8");
         const nextSlices = (stagedTmp ? await guardSlicesOfFile(stagedTmp) : null) ?? guardSlices(payloadBuf);
+        // The issue table's bytes before this save, for the issue history (kept now: publish() below replaces the file).
+        const liveSlices = nextSlices ? await liveGuardSlices() : null;
         if (nextSlices) {
-          const violations = await checkGuards(await liveGuardSlices(), nextSlices);
+          const violations = await checkGuards(liveSlices, nextSlices);
           if (violations.length) {
             console.warn(`[vault] REFUSED a write breaking a placement rule: ${violations.map((v) => `${v.table}/${v.id} ${v.code}`).join(", ")}`);
             return sendJson(res, 409, refusal(violations));
@@ -1079,6 +1093,7 @@ export function createVaultRoutes(opts) {
         stagedTmp = null; // publish owns it from here: renamed into place, not unlinked
         const m = await publish(payload, nextCounts, { stagedPath: staged, prevCounts: prev });
         if (nextSlices) guardCache = { mtimeMs: m, slices: nextSlices };
+        if (liveSlices && nextSlices) callOnIssueRows({ source: "app", prev: liveSlices.issue ?? null, next: nextSlices.issue ?? null });
         // Once a real snapshot exists the vault is no longer virgin.
         await fs.unlink(virginSentinel).catch(() => {});
         return sendJson(res, 200, { ok: true, mtimeMs: m });
@@ -1207,6 +1222,7 @@ export function createVaultRoutes(opts) {
       if (nextSlices) guardCache = { mtimeMs: m, slices: nextSlices };
       const actor = actorOf(req.headers["x-vault-actor"]);
       if (actor) void activity.append(actor, out.results);
+      if (out.results.some((r) => r.table === "issue")) callOnIssueRows({ source: "mcp", results: out.results, actor });
       const changed = out.results.filter((r) => r.status === "inserted" || r.status === "updated").length;
       return sendJson(res, 200, { ok: true, mtimeMs: m, changed, results: out.results });
     });

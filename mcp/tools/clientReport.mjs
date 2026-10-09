@@ -23,6 +23,7 @@ import { usableRange } from "../../src/lib/gsc/coverage.ts";
 import { gsc, gscClientForProject, makeEnricher, excluderFor, excludedQueriesFor } from "../gscSource.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, resolveProjects } from "../toolkit.mjs";
 import { computeWorkResults } from "./workResults.mjs";
+import { issueAfterForMonth, readIssueEvents } from "./issues.mjs";
 
 const MONTH = z.string().regex(/^\d{4}-\d{2}$/, "yyyy-mm").refine((s) => Number(s.slice(5, 7)) >= 1 && Number(s.slice(5, 7)) <= 12, "a real calendar month is required");
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "client";
@@ -114,7 +115,21 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   } catch {
     /* the tracker isn't there: no AI section */
   }
-  const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, readers, gscNote, tables, workNotes, range, ai, local, rankings, market: marketChanges });
+  // The month's issues: the register's history (found, fixed, still open, set aside) and what Google did after earlier fixes (src/lib/issues/month.ts).
+  const issueRows = (tables.issue || []).filter((i) => i.projectId === p.id);
+  let issueEvents = [];
+  let issueAfter;
+  if (issueRows.length) {
+    issueEvents = (await readIssueEvents(p.id)).events;
+    if (gscClient && withResults && range.ok) {
+      try {
+        issueAfter = await issueAfterForMonth({ project: p, issues: issueRows, events: issueEvents, tables, month, today });
+      } catch {
+        /* the readings are left out; the rest of the report stands */
+      }
+    }
+  }
+  const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, readers, gscNote, tables: { ...tables, issueEvents }, workNotes, range, ai, local, rankings, market: marketChanges, issueAfter });
   return buildReport(input);
 }
 

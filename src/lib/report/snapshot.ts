@@ -16,6 +16,9 @@ import { addDays } from "../placement/results.ts";
 import { clientMetrics } from "../grid/metrics.ts";
 import { googlePosition, mapPosition, ownMapItem, type RankCheck, type RankIdentity } from "./rankings.ts";
 import { monthRange } from "./monthly.ts";
+import { CATEGORY_LABEL, ISSUE_CATEGORIES, OPEN_ISSUE_STATUSES, type Issue, type IssueCategory } from "../issues/model.ts";
+import { fixedDay, statusOn, type IssueEvent } from "../issues/history.ts";
+import { buildIssuesMonth, type IssueRef } from "../issues/month.ts";
 
 export const SNAPSHOT_VERSION = 1;
 const DAY = 86_400_000;
@@ -252,6 +255,44 @@ export interface SnapWork extends Sourced {
   doneToDate: number;
 }
 
+// --- site issues ---------------------------------------------------------------------------------------------------------------------
+
+export interface SnapIssues extends Sourced {
+  /** Counted to the day the snapshot stands for, from the issue register and its history. */
+  totals: { found: number; fixed: number; open: number; openHighOrCritical: number; setAside: number };
+  /** Found and fixed to date, by category (only categories with something). */
+  byCategory: { category: IssueCategory; label: string; found: number; fixed: number }[];
+  /** A month snapshot's own list, in the words a client reads: what was found, fixed and set aside in the month, and what high-priority was open at its end. */
+  month?: { found: IssueRef[]; fixed: IssueRef[]; setAside: number; openHighOrCritical: IssueRef[] };
+}
+
+/** The issue register as it stood on the snapshot's day. Null when the client has no issue recorded by then. */
+export function issuesPart(issues: readonly Issue[], events: readonly IssueEvent[], spec: SnapshotSpec): SnapIssues | null {
+  const asOf = specAsOf(spec);
+  const seen = issues.filter((i) => i.firstSeen <= asOf);
+  if (!seen.length) return null;
+  const open = seen.filter((i) => (OPEN_ISSUE_STATUSES as readonly string[]).includes(statusOn(i, events, asOf) ?? ""));
+  const fixedBy = (i: Issue) => {
+    const d = fixedDay(i, events);
+    return !!d && d <= asOf;
+  };
+  const byCategory = ISSUE_CATEGORIES.map((c) => ({ category: c, label: CATEGORY_LABEL[c], found: seen.filter((i) => i.category === c).length, fixed: seen.filter((i) => i.category === c && fixedBy(i)).length })).filter((x) => x.found);
+  const m = spec.kind === "month" ? buildIssuesMonth({ issues: seen, events, month: spec.month }) : null;
+  return {
+    source: "RankLens issue register and its history",
+    day: asOf,
+    totals: {
+      found: seen.length,
+      fixed: seen.filter(fixedBy).length,
+      open: open.length,
+      openHighOrCritical: open.filter((i) => i.severity === "high" || i.severity === "critical").length,
+      setAside: seen.filter((i) => statusOn(i, events, asOf) === "wontfix").length,
+    },
+    byCategory,
+    ...(spec.kind === "month" ? { month: { found: m?.found.items ?? [], fixed: m?.fixed.items ?? [], setAside: m?.setAside ?? 0, openHighOrCritical: m?.stillOpen.items ?? [] } } : {}),
+  };
+}
+
 // --- the snapshot --------------------------------------------------------------------------------------------------------------
 
 export interface Snapshot {
@@ -269,6 +310,8 @@ export interface Snapshot {
   gbp: SnapGbp | null;
   links: SnapLinks | null;
   work: SnapWork | null;
+  /** The issue register on that day (found, fixed, open, set aside; the month's list for a month). Absent in snapshots written before issues were kept. */
+  issues?: SnapIssues | null;
   /** A monthly summary written after its month, from what was stored then (the server wasn't writing summaries yet). */
   backfilled?: boolean;
   /** Plain reasons a part is missing ("Search Console isn't connected"), so a gap is explained, never silent. */
@@ -276,7 +319,7 @@ export interface Snapshot {
 }
 
 /** The pieces a snapshot is made of, as the gatherer read them; `assemble` puts the header on. */
-export function assemble(spec: SnapshotSpec, client: Snapshot["client"], parts: Partial<Pick<Snapshot, "search" | "rankings" | "mapGrid" | "ai" | "gbp" | "links" | "work">> & { gaps?: string[] }, takenAt: number): Snapshot {
+export function assemble(spec: SnapshotSpec, client: Snapshot["client"], parts: Partial<Pick<Snapshot, "search" | "rankings" | "mapGrid" | "ai" | "gbp" | "links" | "work" | "issues">> & { gaps?: string[] }, takenAt: number): Snapshot {
   return {
     version: SNAPSHOT_VERSION,
     kind: spec.kind,
@@ -291,6 +334,7 @@ export function assemble(spec: SnapshotSpec, client: Snapshot["client"], parts: 
     gbp: parts.gbp ?? null,
     links: parts.links ?? null,
     work: parts.work ?? null,
+    issues: parts.issues ?? null,
     gaps: parts.gaps ?? [],
   };
 }

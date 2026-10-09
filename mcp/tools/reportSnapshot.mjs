@@ -7,9 +7,10 @@ import { __splitByProject } from "../vaultSource.mjs";
 import { readTables } from "../vaultWrite.mjs";
 import { linksWithQuarantine } from "../anchors.mjs";
 import { usableRange, covers } from "../../src/lib/gsc/coverage.ts";
-import { assemble, gscWindow, linksPart, workPart, specAsOf } from "../../src/lib/report/snapshot.ts";
+import { assemble, gscWindow, issuesPart, linksPart, workPart, specAsOf } from "../../src/lib/report/snapshot.ts";
 import { gsc, gscClientForProject } from "../gscSource.mjs";
 import { market } from "./competitors.mjs";
+import { readIssueEvents } from "./issues.mjs";
 
 const q = encodeURIComponent;
 /** The query string a spec is sent as (server/snapshotData.mjs specFromQuery). */
@@ -108,6 +109,18 @@ export async function snapshotFor(p, spec, { tables, today, takenAt = Date.now()
     gaps.push(`The links could not be counted: ${String(e?.message || e).slice(0, 160)}`);
   }
   parts.work = workPart((tables.workItem || []).filter((w) => w.projectId === p.id), asOf);
+
+  // --- site issues: found, fixed, open and set aside as of the day, and the month's own list for a month ---
+  try {
+    const issues = (tables.issue || []).filter((i) => i.projectId === p.id);
+    if (issues.length) {
+      const { events, note } = await readIssueEvents(p.id);
+      parts.issues = issuesPart(issues, events, spec);
+      if (note) gaps.push(`The issue history could not be read, so the issue counts use each issue's own dates. ${note}`);
+    }
+  } catch (e) {
+    gaps.push(`The issues could not be counted: ${String(e?.message || e).slice(0, 160)}`);
+  }
 
   return assemble(spec, client, { ...parts, gaps }, takenAt);
 }

@@ -33,6 +33,10 @@ export interface TrendRow {
   rating: number | null;
   referringDomains: number | null;
   workDone: number | null;
+  /** Site issues found, fixed and still open as of that month (null: the snapshot was written before issues were kept). */
+  issuesFound?: number | null;
+  issuesFixed?: number | null;
+  issuesOpen?: number | null;
 }
 
 export function trendRow(s: Snapshot, key: string, label: string): TrendRow {
@@ -52,6 +56,9 @@ export function trendRow(s: Snapshot, key: string, label: string): TrendRow {
     rating: s.gbp?.rating ?? null,
     referringDomains: s.links?.referringDomains ?? null,
     workDone: s.work?.doneToDate ?? null,
+    issuesFound: s.issues === undefined ? null : (s.issues?.totals.found ?? 0),
+    issuesFixed: s.issues === undefined ? null : (s.issues?.totals.fixed ?? 0),
+    issuesOpen: s.issues === undefined ? null : (s.issues?.totals.open ?? 0),
   };
 }
 
@@ -137,6 +144,8 @@ export interface YearReport {
   headline: string[];
   notes: string[];
   preparedBy?: string;
+  /** Site issues found and fixed since the start, by category, as of the newest month (null when no issue is on record). */
+  issuesByCategory?: { category: string; label: string; found: number; fixed: number }[] | null;
 }
 
 export function buildYearReport(o: {
@@ -167,6 +176,7 @@ export function buildYearReport(o: {
     const last = series[series.length - 1];
     if (base.clicksPerDay != null && last.clicksPerDay != null) head.push(`Clicks from Google a day: ${base.clicksPerDay} before the start, ${last.clicksPerDay} in ${last.label}.`);
     if (base.page1 != null && last.page1 != null && last.tracked) head.push(`Keywords on page 1 of Google: ${base.page1} of ${base.tracked ?? last.tracked} at the start, ${last.page1} of ${last.tracked} in ${last.label}.`);
+    if (last.issuesFound && last.issuesFixed != null) head.push(`Site issues: ${last.issuesFound} found and ${last.issuesFixed} fixed by ${last.label}${last.issuesOpen != null ? `, ${last.issuesOpen} still open` : ""}.`);
     if (base.reviews != null && last.reviews != null) head.push(`Google reviews: ${base.reviews} at the start, ${last.reviews} in ${last.label}.`);
   }
   if (wins.length) head.push(`${wins.length} win${wins.length === 1 ? "" : "s"} worth naming (below).`);
@@ -183,6 +193,7 @@ export function buildYearReport(o: {
     patterns,
     headline: head.slice(0, 5),
     notes,
+    issuesByCategory: newest?.issues?.byCategory?.length ? newest.issues.byCategory.map((c) => ({ category: c.category, label: c.label, found: c.found, fixed: c.fixed })) : null,
     ...(o.preparedBy ? { preparedBy: o.preparedBy } : {}),
   };
 }
@@ -229,9 +240,10 @@ export function renderYearHtml(r: YearReport): string {
     return `<div class="trend"><div class="kl">${esc(label)}</div>${sparkline(vals, { startValue: start ? f(start) : null })}<div class="sub">${start && f(start) != null ? `Start ${esc(String(f(start)))}${esc(suffix)} · ` : ""}${last != null ? `latest ${esc(String(last))}${esc(suffix)}` : ""}</div></div>`;
   };
   if (r.series.length) {
-    sections.push(`<section><h2>Month by month</h2><p class="src" style="color:var(--mute);font-size:12px">Each point is a monthly summary written once at the end of its month. The dashed line is the starting point (${start ? esc(longDay(r.startedOn)) : "not written"}).</p><div class="trends">${chart("Clicks from Google a day", (t) => t.clicksPerDay)}${chart("Keywords on page 1", (t) => t.page1)}${chart("Keywords in Google's top 3", (t) => t.top3)}${chart("Map: share of spots in the top 3", (t) => t.mapTop3Share, "%")}${chart("AI answers naming the business", (t) => t.aiNamedPct, "%")}${chart("Google reviews", (t) => t.reviews)}${chart("Websites linking to the site", (t) => t.referringDomains)}${chart("Work finished to date", (t) => t.workDone)}</div>
+    sections.push(`<section><h2>Month by month</h2><p class="src" style="color:var(--mute);font-size:12px">Each point is a monthly summary written once at the end of its month. The dashed line is the starting point (${start ? esc(longDay(r.startedOn)) : "not written"}).</p><div class="trends">${chart("Clicks from Google a day", (t) => t.clicksPerDay)}${chart("Keywords on page 1", (t) => t.page1)}${chart("Keywords in Google's top 3", (t) => t.top3)}${chart("Map: share of spots in the top 3", (t) => t.mapTop3Share, "%")}${chart("AI answers naming the business", (t) => t.aiNamedPct, "%")}${chart("Google reviews", (t) => t.reviews)}${chart("Websites linking to the site", (t) => t.referringDomains)}${chart("Work finished to date", (t) => t.workDone)}${r.series.some((t) => t.issuesFound) ? chart("Site issues still open", (t) => t.issuesOpen ?? null) + chart("Site issues fixed to date", (t) => t.issuesFixed ?? null) : ""}</div>
 <div class="table-wrap"><table><thead><tr><th>Month</th><th class="n">Clicks a day</th><th class="n">Page 1</th><th class="n">Top 3</th><th class="n">Map top 3</th><th class="n">AI named</th><th class="n">Reviews</th><th class="n">Rating</th></tr></thead><tbody>${[...(start ? [start] : []), ...r.series].map((t) => `<tr><td>${esc(t.label)}</td><td class="n">${t.clicksPerDay ?? "—"}</td><td class="n">${t.page1 == null ? "—" : `${t.page1}${t.tracked ? ` of ${t.tracked}` : ""}`}</td><td class="n">${t.top3 ?? "—"}</td><td class="n">${t.mapTop3Share == null ? "—" : `${t.mapTop3Share}%`}</td><td class="n">${t.aiNamedPct == null ? "—" : `${t.aiNamedPct}%`}</td><td class="n">${t.reviews == null ? "—" : fmt(t.reviews)}</td><td class="n">${t.rating ?? "—"}</td></tr>`).join("")}</tbody></table></div></section>`);
   }
+  if (r.issuesByCategory?.length) sections.push(`<section><h2>Site issues, found and fixed</h2><p class="sub">Every problem found on the website since we started, by kind, as of the newest month. Source: the issue register and its history.</p><div class="table-wrap"><table><thead><tr><th>Kind of problem</th><th class="n">Found</th><th class="n">Fixed</th></tr></thead><tbody>${r.issuesByCategory.map((c) => `<tr><td>${esc(c.label)}</td><td class="n">${c.found}</td><td class="n">${c.fixed}</td></tr>`).join("")}</tbody></table></div></section>`);
   if (r.wins.length) sections.push(`<section><h2>The biggest wins</h2><ul class="work">${r.wins.map((w) => `<li><strong>${esc(w.text)}</strong><div class="sub">Source: ${esc(w.source)}</div></li>`).join("")}</ul></section>`);
   if (r.patterns?.length) {
     sections.push(`<section><h2>What has worked best</h2><p class="sub">Patterns across the businesses RankLens watches: how often each kind of change was followed by a gain beyond the site's own trend. Patterns, not proof: other things change at the same time.</p><div class="table-wrap"><table><thead><tr><th>Kind of change</th><th class="n">Measured</th><th class="n">Followed by a gain</th><th>Typical gain</th></tr></thead><tbody>${r.patterns.map((p) => `<tr><td>${esc(p.label)}</td><td class="n">${p.measured}</td><td class="n">${p.gains} of ${p.measured}</td><td>${esc(p.typical ?? "—")}</td></tr>`).join("")}</tbody></table></div></section>`);

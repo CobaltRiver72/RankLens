@@ -109,8 +109,33 @@ export interface Issue extends Provenance {
   /** Work items raised to fix it. The work item does not point back; this list is the link. */
   linkedWorkItemIds: string[];
   notes?: string;
+  /**
+   * The plain line a client reads about this issue: what was wrong and why it mattered, with no tool's name. Never the title (titles are
+   * written for the person running the audit). Without one the report uses a generic line for the category (clientLineOf in month.ts).
+   */
+  clientLine?: string;
+  /** yyyy-mm-dd — the day the status last changed. Set by the app and the MCP when they change a status (statusDates). */
+  statusChangedOn?: string;
+  /** yyyy-mm-dd — the first day it became fixed. Kept when it is reopened: the reopening is in the history. */
+  fixedOn?: string;
+  /** yyyy-mm-dd — the day it was set aside (won't fix). Cleared when it is taken out of won't fix. */
+  setAsideOn?: string;
   createdAt: number;
   updatedAt: number;
+}
+
+/**
+ * The date fields a status change sets, to spread over the issue: `{ ...issue, status, ...statusDates(issue, status, today) }`.
+ * Nothing when the status did not change. `fixedOn` is set the first time it becomes fixed and never moves; `setAsideOn` is the day it
+ * became won't fix, and goes when it leaves it. The history (server/historyStore.mjs) holds every change either way.
+ */
+export function statusDates(prev: Pick<Issue, "status" | "fixedOn" | "setAsideOn">, status: IssueStatus, today: string): Partial<Pick<Issue, "statusChangedOn" | "fixedOn" | "setAsideOn">> {
+  if (prev.status === status) return {};
+  return {
+    statusChangedOn: today,
+    ...(status === "fixed" && !prev.fixedOn ? { fixedOn: today } : {}),
+    ...(status === "wontfix" ? { setAsideOn: today } : prev.setAsideOn ? { setAsideOn: undefined } : {}),
+  };
 }
 
 /** The severity order used for sorting and rollups, worst first. */
@@ -136,6 +161,7 @@ export interface NewIssueInput extends Provenance {
   status?: IssueStatus;
   firstSeen?: string;
   notes?: string;
+  clientLine?: string;
 }
 
 export function buildIssue(input: NewIssueInput, ctx: { now: number; today: string; random: () => string }): Issue {
@@ -156,6 +182,8 @@ export function buildIssue(input: NewIssueInput, ctx: { now: number; today: stri
     firstSeen: input.firstSeen || ctx.today,
     linkedWorkItemIds: [],
     notes: input.notes?.trim() || undefined,
+    clientLine: input.clientLine?.trim() || undefined,
+    ...(input.status === "fixed" || input.status === "wontfix" ? statusDates({ status: "open" }, input.status, ctx.today) : {}),
     dedupeKey: input.dedupeKey || undefined,
     createdBy: input.createdBy,
     updatedBy: input.createdBy,

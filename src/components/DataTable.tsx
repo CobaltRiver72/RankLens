@@ -120,6 +120,8 @@ export interface ColumnMetaRL {
   filterType?: "text" | "number";
   /** Hidden by default (shown via the Columns control). */
   defaultHidden?: boolean;
+  /** Stays in place while the table scrolls sideways (a name column: without it the rows can't be read once scrolled away from it). Use on the first column. */
+  sticky?: boolean;
   /**
    * Include in the CSV even while the column is hidden.
    *
@@ -577,7 +579,7 @@ export function DataTable<T>({
                 const sorted = header.column.getIsSorted();
                 const canSort = header.column.getCanSort();
                 return (
-                  <div key={header.id} className={cn("min-w-0 px-3 py-2", meta?.align === "right" && "text-right")}>
+                  <div key={header.id} className={cn("min-w-0 px-3 py-2", meta?.align === "right" && "text-right", meta?.sticky && "sticky left-0 z-[2] border-r bg-card")}>
                     <button
                       disabled={!canSort}
                       onClick={(e) => header.column.toggleSorting(undefined, e.shiftKey)}
@@ -641,9 +643,10 @@ export function DataTable<T>({
                         className={cn(
                           "min-w-0 truncate px-3",
                           meta?.align === "right" && "text-right tabular-nums",
+                          meta?.sticky && "sticky left-0 z-[1] flex items-center self-stretch border-r bg-card",
                         )}
                       >
-                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        {meta?.sticky ? <div className="min-w-0 truncate">{flexRender(cell.column.columnDef.cell, cell.getContext())}</div> : flexRender(cell.column.columnDef.cell, cell.getContext())}
                       </div>
                     );
                   })}

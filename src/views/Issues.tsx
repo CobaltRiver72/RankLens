@@ -11,6 +11,9 @@
 // Most issues arrive from Claude through the MCP (create_issue after an audit),
 // so each row says who recorded it and on what evidence. Status can be changed
 // here; nothing is ever deleted — "won't fix" is how an issue is set aside.
+// Every change is dated and kept by the server (server/historyStore.mjs): the
+// opened issue shows its history and, once fixed, what Google did after.
+// "Add issue" records one by hand.
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
@@ -32,7 +35,8 @@ import {
   type IssueSeverity,
   type IssueStatus,
 } from "@/lib/issues/model";
-import { setIssueStatus } from "@/lib/issues/store";
+import { fetchIssueEvents, setIssueStatus } from "@/lib/issues/store";
+import { fixedDay, type IssueEvent } from "@/lib/issues/history";
 import { kindLabel } from "@/lib/work/types";
 import { safeHref } from "@/lib/safeHref";
 import { useAppState } from "@/store/appState";
@@ -46,6 +50,10 @@ import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { ByFilterSwitch, ClaudeBadge, matchesBy, type ByFilter } from "@/components/Provenance";
 import { useFocusRecord, useOpenRecord } from "@/lib/recordNav";
+import { AddIssueButton } from "@/views/issues/AddIssue";
+import { IssueHistory } from "@/views/issues/IssueHistory";
+import { AfterCell, IssueAfter, useIssueAfter } from "@/views/issues/IssueAfter";
+import type { WorkResult } from "@/lib/work/results";
 
 const SEVERITY_TONE: Record<IssueSeverity, string> = {
   critical: "bg-rose-600 text-white",
@@ -70,7 +78,7 @@ const SCOPES = [
   { value: "all", label: "All" },
 ] as const;
 
-const COLUMNS: ColumnDef<Issue, unknown>[] = [
+const BASE_COLUMNS: ColumnDef<Issue, unknown>[] = [
   {
     id: "severity",
     header: "Severity",
@@ -154,12 +162,50 @@ const COLUMNS: ColumnDef<Issue, unknown>[] = [
   },
 ];
 
+/** The base columns with the fixed day and what Google did after it, which need the issue history and the Search Console readings. */
+function columnsWith(events: readonly IssueEvent[], after: ReadonlyMap<string, WorkResult | null>): ColumnDef<Issue, unknown>[] {
+  const at = BASE_COLUMNS.findIndex((c) => c.id === "firstSeen") + 1;
+  const extra: ColumnDef<Issue, unknown>[] = [
+    {
+      id: "fixedOn",
+      header: "Fixed on",
+      size: 110,
+      accessorFn: (r) => fixedDay(r, events) ?? "",
+      cell: ({ row }) => fixedDay(row.original, events) ?? <span className="text-muted-foreground">—</span>,
+      meta: { label: "Fixed on" } satisfies ColumnMetaRL,
+    },
+    {
+      id: "after",
+      header: "Google after",
+      size: 120,
+      accessorFn: (r) => after.get(r.id)?.verdict ?? "",
+      cell: ({ row }) => <AfterCell issue={row.original} result={after.get(row.original.id) ?? null} fixed={!!fixedDay(row.original, events)} />,
+      meta: { label: "What Google did after the fix" } satisfies ColumnMetaRL,
+    },
+  ];
+  return [...BASE_COLUMNS.slice(0, at), ...extra, ...BASE_COLUMNS.slice(at)];
+}
+
 export function Issues() {
   const { projectId } = useAppState();
   const [scope, setScope] = React.useState<Scope>("open");
   const [selected, setSelected] = React.useState<Issue | null>(null);
   const [by, setBy] = React.useState<ByFilter>("all");
   const all = useLiveQuery<Issue[]>(() => (projectId ? db.issue.where("projectId").equals(projectId).toArray() : []), [projectId]);
+  // The history of the client's issues (each fixed day, read again when an issue changes), and what Google did after each fix.
+  const [events, setEvents] = React.useState<IssueEvent[]>([]);
+  const changedAt = (all ?? []).reduce((m, i) => Math.max(m, i.updatedAt || 0), 0);
+  React.useEffect(() => {
+    let live = true;
+    if (!projectId) return;
+    void fetchIssueEvents(projectId).then((e) => live && setEvents(e));
+    return () => {
+      live = false;
+    };
+  }, [projectId, changedAt]);
+  const afterIssues = React.useMemo(() => (scope === "open" ? [] : (all ?? [])), [scope, all]);
+  const after = useIssueAfter(afterIssues, events);
+  const columns = React.useMemo(() => columnsWith(events, after), [events, after]);
   const rows = React.useMemo(
     () =>
       (all ?? [])
@@ -191,6 +237,7 @@ export function Issues() {
           <>
             <ByFilterSwitch value={by} onChange={setBy} counts={{ claude: (all ?? []).filter((i) => i.createdBy === "claude").length, total: (all ?? []).length }} />
             <Segmented size="default" label="Which issues" options={SCOPES} value={scope} onChange={setScope} />
+            <AddIssueButton projectId={projectId} onAdded={() => setScope("open")} />
           </>
         }
       />
@@ -205,7 +252,7 @@ export function Issues() {
         ) : (
           <DataTable<Issue>
             data={rows}
-            columns={COLUMNS}
+            columns={columns}
             getRowId={(r) => r.id}
             searchText={(r) => `${r.title} ${r.url ?? ""} ${r.subject ?? ""} ${r.category} ${r.evidence ?? ""}`}
             onRowClick={setSelected}
@@ -216,7 +263,7 @@ export function Issues() {
           />
         )}
       </div>
-      <IssueSheet issue={current} onClose={() => setSelected(null)} />
+      <IssueSheet issue={current} events={events} onClose={() => setSelected(null)} />
     </FillView>
   );
 }
@@ -239,7 +286,7 @@ function SeverityStrip({ summary }: { summary: ReturnType<typeof summarizeIssues
   );
 }
 
-function IssueSheet({ issue, onClose }: { issue: Issue | null; onClose: () => void }) {
+function IssueSheet({ issue, events, onClose }: { issue: Issue | null; events: readonly IssueEvent[]; onClose: () => void }) {
   const openRecord = useOpenRecord();
   const work = useLiveQuery(
     async () => (issue?.linkedWorkItemIds.length ? ((await db.workItem.bulkGet(issue.linkedWorkItemIds)).filter(Boolean) as WorkItem[]) : []),
@@ -260,6 +307,8 @@ function IssueSheet({ issue, onClose }: { issue: Issue | null; onClose: () => vo
                 <span>{CATEGORY_LABEL[issue.category]}</span>
                 <span>found by {SOURCE_LABEL[issue.sourceTool]}</span>
                 <span>first seen {issue.firstSeen}</span>
+                {fixedDay(issue, events) ? <span>fixed {fixedDay(issue, events)}</span> : null}
+                {issue.statusChangedOn ? <span>status changed {issue.statusChangedOn}</span> : null}
                 <span>recorded by {issue.createdBy === "claude" ? "Claude" : "you"}</span>
               </DialogPrimitive.Description>
             </div>
@@ -324,6 +373,12 @@ function IssueSheet({ issue, onClose }: { issue: Issue | null; onClose: () => vo
                   <p className="whitespace-pre-wrap">{issue.notes}</p>
                 </section>
               )}
+              {issue.clientLine && (
+                <section className="space-y-1">
+                  <h3 className="text-sm font-semibold">Line for the client's report</h3>
+                  <p className="whitespace-pre-wrap">{issue.clientLine}</p>
+                </section>
+              )}
               <section className="space-y-2">
                 <h3 className="text-sm font-semibold">Status</h3>
                 <Segmented
@@ -333,6 +388,8 @@ function IssueSheet({ issue, onClose }: { issue: Issue | null; onClose: () => vo
                   onChange={(s: IssueStatus) => void setIssueStatus(issue.id, s)}
                 />
               </section>
+              {fixedDay(issue, events) ? <IssueAfter issue={issue} events={events} /> : null}
+              <IssueHistory issue={issue} />
             </div>
           </div>
         )}
@@ -355,7 +412,7 @@ interface FleetRow {
 }
 
 const FLEET_COLUMNS: ColumnDef<FleetRow, unknown>[] = [
-  { id: "client", header: "Client", size: 280, accessorFn: (r) => r.project.name, cell: ({ row }) => <span className="font-medium">{row.original.project.name}</span>, meta: { label: "Client", filterType: "text" } satisfies ColumnMetaRL },
+  { id: "client", header: "Client", size: 320, accessorFn: (r) => r.project.name, cell: ({ row }) => <span className="font-medium">{row.original.project.name}</span>, meta: { label: "Client", filterType: "text", sticky: true } satisfies ColumnMetaRL },
   { id: "critical", header: "Critical", accessorFn: (r) => r.critical, cell: ({ row }) => (row.original.critical ? <SeverityBadge severity="critical" /> : "—"), meta: { label: "Critical", align: "right" } satisfies ColumnMetaRL },
   { id: "high", header: "High", accessorFn: (r) => r.high, meta: { label: "High", align: "right" } satisfies ColumnMetaRL },
   { id: "medium", header: "Medium", accessorFn: (r) => r.medium, meta: { label: "Medium", align: "right" } satisfies ColumnMetaRL },

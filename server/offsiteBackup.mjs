@@ -9,6 +9,7 @@
 //   market.sqlite.gz   rank checks, map grids, GBP, competitor links (docs/DATA-PLAN.md §3.1)
 //   ai.sqlite.gz       AI Visibility runs and answers
 //   places.sqlite.gz   the shops-in-the-area database
+//   history.sqlite.gz  the issue history: every change to every issue, kept for good (docs/ISSUES-HISTORY-PLAN.md)
 //   vault.json.gz      the vault (every project's records)
 //   activity.jsonl.gz  Claude's activity log
 //   clients.json.gz    the client registry
