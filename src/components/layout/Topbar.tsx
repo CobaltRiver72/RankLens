@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { resolveCompareId } from "@/lib/useData";
 import { DateRangePicker } from "@/components/layout/DateRangePicker";
+import { TopbarLogChange } from "@/components/LogChange";
 import { isRangeId, rangeId, resolveRange, previousPeriod, sameLastYear } from "@/lib/gsc/live";
 
 function snapLabel(label: string, start?: string, end?: string) {
@@ -179,6 +180,9 @@ export function Topbar({ onOpenCommand, onOpenNav }: { onOpenCommand: () => void
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
       )}
+
+      {/* Log a change: two clicks from any screen (components/LogChange.tsx). */}
+      {projectId && <TopbarLogChange />}
 
       {/* Claude activity: what Claude wrote through the MCP, and where it landed.
           Icon only, in the header rather than the sidebar: it is something to

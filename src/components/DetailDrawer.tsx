@@ -34,6 +34,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { PositionBadge } from "@/components/PositionBadge";
 import { PageKeywordsGsc } from "@/components/PageKeywordsGsc";
+import { LogChangeButton } from "@/components/LogChange";
 import { fmtInt, fmtPct, fmtPos } from "@/lib/utils";
 import { Segmented } from "@/components/ui/segmented";
 
@@ -378,6 +379,8 @@ export function DetailDrawer() {
                   <ListChecks className="h-4 w-4" /> Add to Game Plan
                 </Button>
               )}
+              {/* Two clicks: open, save. Filled in with this page or keyword. */}
+              <LogChangeButton className="w-full" context={isKeyword ? { keywords: value ? [value] : [] } : { url: value ?? undefined }} />
             </div>
           </div>
         )}

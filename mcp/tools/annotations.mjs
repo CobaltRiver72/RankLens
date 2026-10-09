@@ -4,7 +4,10 @@ import { z } from "zod";
 import { CLAUDE, clock, randomId, readTables, writeTables } from "../vaultWrite.mjs";
 import { DAY, DEDUPE, DRY_RUN, EVIDENCE, PROJECT, guarded, json, projectRef, resolveProject, resolveProjects, writeReport } from "../toolkit.mjs";
 
-export const ANNOTATION_KINDS = ["launch", "redirect", "title", "content", "schema", "links", "gbp", "algorithm-update", "note"];
+import { ANNOTATION_KINDS as KINDS, parseKeywords } from "../../src/lib/timeline/changeKinds.ts";
+import { ruleBrokenBy } from "../../src/lib/placement/guards.ts";
+
+export const ANNOTATION_KINDS = [...KINDS];
 const KIND = z.enum(ANNOTATION_KINDS);
 
 export const showAnnotation = (a) => ({
@@ -14,6 +17,8 @@ export const showAnnotation = (a) => ({
   label: a.label,
   url: a.url ?? null,
   evidence: a.evidence ?? null,
+  ...(a.keywords?.length ? { keywords: a.keywords } : {}),
+  ...(a.note ? { note: a.note } : {}),
   createdBy: a.createdBy ?? "operator",
 });
 
@@ -32,19 +37,23 @@ export function registerAnnotationTools(server) {
     {
       title: "Add an annotation",
       description:
-        'Log a dated event on a client\'s timeline: a launch, redirect, title/content/schema change, link work, GBP change or a Google algorithm update. gsc_history and rank_history return the annotations inside their range. project "all" adds it to every client (for algorithm updates). An identical date + kind + label is not added twice.',
+        'Log a dated event on a client\'s timeline: a launch, redirect, title/meta/content/schema/internal-links/technical change, link work, GBP change or a Google algorithm update. For a change to a page, give its url and the keywords it was meant to move (the "Log a change" button in the app does the same). gsc_history and rank_history return the annotations inside their range. project "all" adds it to every client (for algorithm updates). An identical date + kind + label is not added twice.',
       inputSchema: {
         project: z.union([PROJECT, z.literal("all")]),
         date: DAY,
         label: z.string().min(1).max(300),
         kind: KIND,
         url: z.string().max(2000).optional().describe("The page it concerns, if one."),
+        keywords: z.array(z.string().min(1).max(120)).max(20).optional().describe("The keywords the change was meant to move (a change to a page, title, content, schema, internal links)."),
+        note: z.string().max(1000).optional().describe("The owner's own note on it."),
         evidence: EVIDENCE,
         dedupeKey: DEDUPE,
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, date, label, kind, url, evidence, dedupeKey, dryRun }) => {
+    guarded(async ({ project, date, label, kind, url, keywords, note, evidence, dedupeKey, dryRun }) => {
+      const broken = ruleBrokenBy([label, note ?? "", ...(keywords ?? [])].join(" "));
+      if (broken) throw new Error(broken === "disavow" ? "No disavow, anywhere: this text mentions it." : "The agency name never goes on a client's timeline.");
       const targets = project === "all" ? await resolveProjects("all") : [await resolveProject(project)];
       const out = await writeTables(
         ["annotation"],
@@ -65,6 +74,8 @@ export function registerAnnotationTools(server) {
                 label: label.trim(),
                 kind,
                 url,
+                ...(keywords?.length ? { keywords: parseKeywords(keywords) } : {}),
+                ...(note ? { note } : {}),
                 evidence,
                 dedupeKey,
                 createdBy: CLAUDE,

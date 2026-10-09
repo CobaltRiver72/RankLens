@@ -317,10 +317,15 @@ export interface Annotation extends Provenance {
   projectId: string;
   date: string; // yyyy-mm-dd
   label: string;
-  /** "launch" | "redirect" | "title" | "content" | "schema" | "links" | "gbp" | "algorithm-update" | "note" | … */
+  /** "launch" | "redirect" | "title" | "meta" | "content" | "schema" | "links" | "internal-links" | "gbp" | "technical" | "other" | "algorithm-update" | "note" | … (lib/timeline/changeKinds.ts) */
   kind: string;
   /** The page it concerns, when it is about one page. */
   url?: string;
+  /** A change logged by hand ("Log a change"): the keywords it was meant to move, and the owner's own note. */
+  keywords?: string[];
+  note?: string;
+  /** How it got here: "log-a-change" (the button) or left out (an older annotation). */
+  source?: string;
   createdAt?: number;
   updatedAt?: number;
 }

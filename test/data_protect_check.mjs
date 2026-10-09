@@ -19,6 +19,7 @@ import { openMarketStore } from "../server/marketStore.mjs";
 import { openAiStore } from "../server/aiStore.mjs";
 import { openReportStore } from "../server/reportStore.mjs";
 import { openGscStore, toDay } from "../server/gscStore.mjs";
+import { openPageWatchStore } from "../server/pageWatchStore.mjs";
 import { startFakeR2 } from "./lib/fakeR2.mjs";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "protect-"));
@@ -283,7 +284,7 @@ fs.writeFileSync(path.join(live, "activity.jsonl"), `${JSON.stringify({ at: 1, p
 {
   const A = { id: "proj-a", name: "Client A", apiClientId: "client-a", gscProperty: "https://a.example/" };
   const B = { id: "proj-b", name: "Client B", apiClientId: "client-b", gscProperty: "https://b.example/" };
-  const stores = { gsc: path.join(dir, "gsc.sqlite"), market: path.join(dir, "market.sqlite"), ai: path.join(dir, "ai.sqlite"), reports: path.join(dir, "reports.sqlite") };
+  const stores = { gsc: path.join(dir, "gsc.sqlite"), market: path.join(dir, "market.sqlite"), ai: path.join(dir, "ai.sqlite"), reports: path.join(dir, "reports.sqlite"), watch: path.join(dir, "watch.sqlite") };
   const g = await openGscStore(stores.gsc);
   for (const [site, q] of [[A.gscProperty, "ceramic coating"], [B.gscProperty, "window tint"]]) {
     g.store.replaceDays(site, toDay("2026-01-01"), toDay("2026-01-01"), { query: [{ day: toDay("2026-01-01"), keys: [q], clicks: 3, impressions: 30, position: 4 }], page: [{ day: toDay("2026-01-01"), keys: [`${site}p`], clicks: 3, impressions: 30, position: 4 }], total: [{ day: toDay("2026-01-01"), keys: [], clicks: 3, impressions: 30, position: 4 }] }, () => true);
@@ -303,6 +304,12 @@ fs.writeFileSync(path.join(live, "activity.jsonl"), `${JSON.stringify({ at: 1, p
   rep.store.db.prepare("INSERT INTO client_report (client, month, status, built_at, report, html) VALUES (?, '2026-09', 'approved', 1, '{}', '<p>r</p>')").run(A.id);
   rep.store.db.prepare("INSERT INTO client_report (client, month, status, built_at, report, html) VALUES (?, '2026-09', 'approved', 1, '{}', '<p>r</p>')").run(B.id);
   rep.store.close();
+  const pw = await openPageWatchStore(stores.watch);
+  for (const p of [A, B]) {
+    const snap = pw.store.addSnapshot({ client: p.id, url: `https://${p.id}.example/x/`, fetchedAt: 1000, status: 200, facts: { title: "t", words: 10, schema: [], internalLinks: 1 }, baseline: true });
+    pw.store.addChanges([{ id: `c-${p.id}`, client: p.id, url: `https://${p.id}.example/x/`, at: 2000, field: "title", kind: "title", before: "a", after: "b", summary: "Title changed", snapshotId: snap.id }]);
+  }
+  pw.store.close();
   const activity = path.join(dir, "activity.jsonl");
   fs.writeFileSync(activity, `${JSON.stringify({ projectId: A.id, what: "a1" })}\n${JSON.stringify({ projectId: B.id, what: "b1" })}\n`);
   const backlinks = path.join(dir, "client-a.json");
@@ -324,6 +331,9 @@ fs.writeFileSync(path.join(live, "activity.jsonl"), `${JSON.stringify({ at: 1, p
   assert.equal(built.counts["market/grid_point.jsonl"], 1);
   assert.equal(built.counts["ai/ai_run.jsonl"], 1);
   assert.equal(built.counts["reports/client_report.jsonl"], 1);
+  assert.equal(built.counts["watch/pw_snapshot.jsonl"], 1);
+  assert.equal(built.counts["watch/pw_change.jsonl"], 1);
+  assert.doesNotMatch(text("watch/pw_change.jsonl"), /proj-b/);
   assert.equal(built.counts["activity.jsonl"], 1);
   assert.doesNotMatch(text("activity.jsonl"), /b1/);
   assert.doesNotMatch(text("market/serp_check.jsonl"), /proj-b/);

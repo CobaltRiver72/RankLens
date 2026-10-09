@@ -112,11 +112,11 @@ try {
   assert.equal(s2.last?.ok, true, JSON.stringify(s2.last));
   assert.equal(s2.lastSetDate, today);
   const keys = [...fake.objects.keys()].sort();
-  // Every store is in the set (docs/DATA-PLAN.md §3.1): GSC, reports, market, AI, places, the vault, the registry and the file key list.
+  // Every store is in the set (docs/DATA-PLAN.md §3.1): GSC, reports, market, AI, places, the page watch, the vault, the registry and the file key list.
   // (No activity log in this throwaway state.)
   assert.deepEqual(
     keys,
-    ["ai", "clients", "files-keys", "gsc", "manifest", "market", "places", "reports", "vault"].map((n) => `sets/${today}/${n}${n === "manifest" ? ".json" : n === "gsc" || n === "market" || n === "ai" || n === "places" || n === "reports" ? ".sqlite.gz" : ".json.gz"}`),
+    ["ai", "clients", "files-keys", "gsc", "manifest", "market", "places", "reports", "vault", "watch"].map((n) => `sets/${today}/${n}${n === "manifest" ? ".json" : ["gsc", "market", "ai", "places", "reports", "watch"].includes(n) ? ".sqlite.gz" : ".json.gz"}`),
   );
   const manifest = JSON.parse(fake.objects.get(`sets/${today}/manifest.json`).body);
   for (const n of ["gsc.sqlite", "market.sqlite", "places.sqlite", "reports.sqlite"]) {

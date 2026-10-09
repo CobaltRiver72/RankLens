@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 179 tools: 160 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 180 tools: 161 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -218,15 +218,17 @@ Record that a work item fixes an issue. The issue lists its work items; both mus
 
 ### `add_annotation`
 
-Log a dated event on a client's timeline: a launch, redirect, title/content/schema change, link work, GBP change or a Google algorithm update. gsc_history and rank_history return the annotations inside their range. project "all" adds it to every client (for algorithm updates). An identical date + kind + label is not added twice.
+Log a dated event on a client's timeline: a launch, redirect, title/meta/content/schema/internal-links/technical change, link work, GBP change or a Google algorithm update. For a change to a page, give its url and the keywords it was meant to move (the "Log a change" button in the app does the same). gsc_history and rank_history return the annotations inside their range. project "all" adds it to every client (for algorithm updates). An identical date + kind + label is not added twice.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string \| `all` | yes |  |
 | `date` | string | yes | yyyy-mm-dd |
 | `label` | string | yes |  |
-| `kind` | `launch` \| `redirect` \| `title` \| `content` \| `schema` \| `links` \| `gbp` \| `algorithm-update` \| `note` | yes |  |
+| `kind` | `launch` \| `redirect` \| `title` \| `content` \| `schema` \| `links` \| `gbp` \| `algorithm-update` \| `note` \| `meta` \| `internal-links` \| `technical` \| `other` | yes |  |
 | `url` | string |  | The page it concerns, if one. |
+| `keywords` | string[] |  | The keywords the change was meant to move (a change to a page, title, content, schema, internal links). |
+| `note` | string |  | The owner's own note on it. |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dedupeKey` | string |  | Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
@@ -985,7 +987,7 @@ A client's timeline events, oldest first, optionally within a date range or of o
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `start` | string |  | yyyy-mm-dd |
 | `end` | string |  | yyyy-mm-dd |
-| `kind` | `launch` \| `redirect` \| `title` \| `content` \| `schema` \| `links` \| `gbp` \| `algorithm-update` \| `note` |  |  |
+| `kind` | `launch` \| `redirect` \| `title` \| `content` \| `schema` \| `links` \| `gbp` \| `algorithm-update` \| `note` \| `meta` \| `internal-links` \| `technical` \| `other` |  |  |
 
 ### `list_tracked_keywords`
 
@@ -1159,6 +1161,18 @@ Google's ranking updates (core, spam, Discover…) with their rollout start and 
 Read-only. How RankLens's off-server backup stands: the last set made (when, size, which stores were in it, whether it was read back and matched), the sets kept in R2 (7 daily, 5 weekly, 13 monthly, plus every January 1st and each client's start day for good, with why), the last monthly restore test (a set brought back into a scratch folder, every database opened and its row counts matched), the space used against the cap, the monthly size check, archives made before a client was deleted, and any ALERT (a failed backup, a failed restore test, a size warning). Use it before saying data is safe, and when the user asks. It changes nothing.
 
 _No input._
+
+### `page_changes`
+
+Read-only. Changes the page watch found on a client's tracked pages (its target pages and top pages, each read once a week, free): a title, meta description, H1, canonical or noindex difference, schema types added or removed, content growing or shrinking by 20%, internal links moving by 10%, a page gone (404 twice) or redirecting — each with before → after and the day it was seen. A change is seen within a week of being made, not on the day. The first read of a page is its baseline: no change is claimed for it. Also lists the pages watched, with the last good read of each. Never fetches anything itself.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `since` | string |  | yyyy-mm-dd |
+| `until` | string |  | yyyy-mm-dd |
+| `url` | string |  | Only this page. |
+| `pages` | boolean |  | Also list the watched pages with their last good read (default false). |
 
 ### `placement_report`
 

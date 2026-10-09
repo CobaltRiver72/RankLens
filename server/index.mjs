@@ -191,6 +191,8 @@ let evidence = null;
 // Stored client reports (reportStore.mjs, reportService.mjs): drafts, approval, private links.
 let reportStore = null;
 let reportsApi = null;
+// The page watch's routes (pageWatch.mjs), set up after listen().
+let watchApi = null;
 
 // The daily off-server copy to RankLens's own Cloudflare R2 bucket
 // (offsiteBackup.mjs). Off until the RANKLENS_R2_* variables are set; capped
@@ -200,6 +202,7 @@ const MARKET_FILE = path.join(STATE_DIR, "market", "market.sqlite");
 const AI_FILE = path.join(STATE_DIR, "ai", "ai.sqlite");
 const PLACES_FILE = path.join(HERE, "data", "places.sqlite");
 const REPORTS_FILE = path.join(STATE_DIR, "reports", "reports.sqlite");
+const WATCH_FILE = path.join(STATE_DIR, "watch", "watch.sqlite");
 const GSC_FILE = path.join(GSC_DIR, "gsc.sqlite");
 const offsite = createOffsiteBackup({
   config: r2ConfigFromEnv(),
@@ -237,7 +240,7 @@ const offsite = createOffsiteBackup({
     const stage = path.join(OFFSITE_DIR, "stage");
     await fs.mkdir(stage, { recursive: true });
     const staged = [];
-    for (const [name, file] of [["market.sqlite", MARKET_FILE], ["ai.sqlite", AI_FILE], ["places.sqlite", PLACES_FILE]]) {
+    for (const [name, file] of [["market.sqlite", MARKET_FILE], ["ai.sqlite", AI_FILE], ["places.sqlite", PLACES_FILE], ["watch.sqlite", WATCH_FILE]]) {
       if (!(await fs.stat(file).then(() => true, () => false))) continue;
       try {
         const dest = path.join(stage, name);
@@ -274,13 +277,13 @@ const offsite = createOffsiteBackup({
   },
 });
 // The monthly restore test (restoreDrill.mjs), the monthly size check (sizeWatch.mjs) and the archive made before a client is deleted for good (clientArchive.mjs).
-const liveStoreFiles = () => ({ "gsc.sqlite": GSC_FILE, "reports.sqlite": REPORTS_FILE, "market.sqlite": MARKET_FILE, "ai.sqlite": AI_FILE, "places.sqlite": PLACES_FILE });
+const liveStoreFiles = () => ({ "gsc.sqlite": GSC_FILE, "reports.sqlite": REPORTS_FILE, "market.sqlite": MARKET_FILE, "ai.sqlite": AI_FILE, "places.sqlite": PLACES_FILE, "watch.sqlite": WATCH_FILE });
 const restoreDrill = createRestoreDrill({ offsite, scratchRoot: path.join(OFFSITE_DIR, "scratch"), live: liveStoreFiles, busy: () => offsite.status().running });
 const sizeWatch = createSizeWatch({ offsite, dirs: [STATE_DIR, VAULT_DIR], stores: liveStoreFiles });
 const clientArchiver = createClientArchiver({
   offsite,
   scratchRoot: path.join(OFFSITE_DIR, "scratch"),
-  stores: () => ({ gsc: GSC_FILE, market: MARKET_FILE, ai: AI_FILE, reports: REPORTS_FILE }),
+  stores: () => ({ gsc: GSC_FILE, market: MARKET_FILE, ai: AI_FILE, reports: REPORTS_FILE, watch: WATCH_FILE }),
   activityFiles: () => [path.join(VAULT_DIR, "activity.jsonl"), path.join(VAULT_DIR, "activity.1.jsonl")],
   backlinksFile: (clientId) => path.join(process.env.RANKLENS_DATA_DIR, "backlinks", `${clientId}.json`),
   // Every vault table's rows for one project (the project row itself for the table "project"), a few tables at a time.
@@ -789,6 +792,16 @@ async function handleRequest(req, res) {
       return json(res, r.ok ? 200 : r.code === "not-configured" ? 409 : r.code === "over-cap" ? 507 : 500, r);
     }
 
+    // The page watch: weekly reads of each client's tracked pages and what changed on them (pageWatch.mjs).
+    if (pathname.startsWith("/api/watch/")) {
+      if (!watchApi) return json(res, 503, { ok: false, code: "watch-starting" });
+      if (req.method === "POST") {
+        const retryS = overLimit(`${ip}:watch`, 10, 60 * 1000);
+        if (retryS) return rateLimited(res, retryS);
+      }
+      if (await watchApi(req, res, url)) return;
+    }
+
     // What today's provider spend looks like against the ceilings.
     if (pathname === "/api/spend") return json(res, 200, await companion.spend.status());
 
@@ -944,6 +957,52 @@ async function startAi(marketStore) {
   } catch (e) {
     console.error("[ranklens] ai failed to start:", e);
   }
+}
+
+/**
+ * The page watch (pageWatch.mjs, pageWatchStore.mjs): its own SQLite file, a weekly free read of each client's target pages and top
+ * pages, and /api/watch. Optional like the rest: if it cannot start the app runs without it. RANKLENS_PAGE_WATCH=0 turns the timer off.
+ */
+async function startPageWatch() {
+  await optionalStart("page watch", async () => {
+    const { openPageWatchStore } = await import("./pageWatchStore.mjs");
+    const { createPageWatch, createPageWatchApi, hostOfProject } = await import("./pageWatch.mjs");
+    const opened = await openPageWatchStore(WATCH_FILE);
+    if (!opened.ok) throw new Error(opened.reason);
+    const M = await import("./placementMonitor.mjs");
+    const reader = M.createInProcessVault(vault.handle, "page-watch");
+    const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
+    const watch = createPageWatch({
+      store: opened.store,
+      projects: async () => {
+        const snap = await reader.read(["project", "trackedKeyword"]);
+        if (!snap) return [];
+        const kws = snap.tables.trackedKeyword ?? [];
+        return (snap.tables.project ?? [])
+          .filter((p) => p && !p.trashedAt && !p.deletedAt)
+          .map((p) => ({
+            id: p.id,
+            name: p.name,
+            host: hostOfProject(p),
+            targetPages: kws.filter((k) => k.projectId === p.id && k.status !== "retired" && k.pageUrl).map((k) => k.pageUrl),
+            // Top pages by Search Console clicks over the last settled four weeks, when the client's property is synced.
+            topPages: async () => {
+              if (!gscAccess || !p.gscProperty || !gscAccess.info(p.gscProperty).tracked) return [];
+              const end = Date.now() - 3 * 86_400_000;
+              const r = await gscAccess.read("pages", p.gscProperty, dayOf(end - 27 * 86_400_000), dayOf(end), { limit: 15, order: "clicks" });
+              return (r?.rows ?? []).map((x) => x.page);
+            },
+          }))
+          .filter((p) => p.host);
+      },
+    });
+    watchApi = createPageWatchApi({ watch, store: opened.store, sendJson: json });
+    if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_PAGE_WATCH ?? "").trim())) console.log("[ranklens] page watch store on; weekly reads off (RANKLENS_PAGE_WATCH=0)");
+    else {
+      watch.start();
+      console.log("[ranklens] page watch store on; weekly reads on (each client's target pages and top pages, free)");
+    }
+  });
 }
 
 async function startMarket() {
@@ -1147,6 +1206,7 @@ async function main() {
     companion.warm();
     void startPlacementMonitor();
     void startMarket();
+    void startPageWatch();
   });
 }
 

@@ -8,6 +8,7 @@
 //   market/*.jsonl            rank checks and their results, map grids, GBP, reviews, shops in the area, volumes, competitor links
 //   ai/*.jsonl                AI Visibility runs and answers
 //   reports/client_report     the stored monthly reports
+//   watch/*.jsonl             the page watch's weekly reads of its pages and the changes found
 //   activity.jsonl            Claude's activity entries for the project
 //   backlinks-cache.json      the companion's backlink cache for it
 //   README.txt, manifest.json what this is and how many rows of what
@@ -111,6 +112,10 @@ export const SPEC = {
     ["ai_attempt", "SELECT * FROM ai_attempt WHERE client IN ({ids})"],
   ],
   reports: [["client_report", "SELECT * FROM client_report WHERE client IN ({ids})"]],
+  watch: [
+    ["pw_snapshot", "SELECT * FROM pw_snapshot WHERE client IN ({ids})"],
+    ["pw_change", "SELECT * FROM pw_change WHERE client IN ({ids})"],
+  ],
 };
 
 /** Search Console: the text of keywords and pages is written out, not the store's internal numbers. */
@@ -248,6 +253,7 @@ export async function buildArchive({ out, workDir, project, ids, gscSite, stores
     "market/      rank checks and results, map grids, GBP, shops in the area, volumes, competitor links (JSON lines, the store's own columns)",
     "ai/          AI Visibility runs and answers",
     "reports/     the stored monthly reports",
+    "watch/       the page watch's reads of the client's pages and the changes found",
     "activity.jsonl, backlinks-cache.json",
     "",
     "manifest.json lists what is in here and how many rows. To bring a client back, read these files and write the rows into the same tables.",
@@ -266,7 +272,7 @@ export async function buildArchive({ out, workDir, project, ids, gscSite, stores
  *   offsite: { configured: boolean, putArchive(client: string, file: string): Promise<{ key: string, bytes: number }> },
  *   scratchRoot: string,
  *   vaultRows: (projectId: string) => Promise<Record<string, object[]>>,
- *   stores: () => { gsc?: string, market?: string, ai?: string, reports?: string },
+ *   stores: () => { gsc?: string, market?: string, ai?: string, reports?: string, watch?: string },
  *   activityFiles: () => string[],
  *   backlinksFile?: (clientId: string) => string | null,
  *   log?: Pick<Console, "log" | "warn">,
