@@ -191,6 +191,11 @@ let evidence = null;
 // Stored client reports (reportStore.mjs, reportService.mjs): drafts, approval, private links.
 let reportStore = null;
 let reportsApi = null;
+// The cost ledger and the daily spend log (costStore.mjs, costApi.mjs), and the stores its measured costs are read from.
+let costStore = null;
+let costApi = null;
+let marketStoreRef = null;
+let aiStoreRef = null;
 
 // The daily off-server copy to RankLens's own Cloudflare R2 bucket
 // (offsiteBackup.mjs). Off until the RANKLENS_R2_* variables are set; capped
@@ -200,6 +205,7 @@ const MARKET_FILE = path.join(STATE_DIR, "market", "market.sqlite");
 const AI_FILE = path.join(STATE_DIR, "ai", "ai.sqlite");
 const PLACES_FILE = path.join(HERE, "data", "places.sqlite");
 const REPORTS_FILE = path.join(STATE_DIR, "reports", "reports.sqlite");
+const COSTS_FILE = path.join(STATE_DIR, "costs", "costs.sqlite");
 const GSC_FILE = path.join(GSC_DIR, "gsc.sqlite");
 const offsite = createOffsiteBackup({
   config: r2ConfigFromEnv(),
@@ -230,6 +236,20 @@ const offsite = createOffsiteBackup({
         reports = null;
         console.warn(`[offsite] could not copy the reports store: ${e?.message || e}`);
         problems.push(`reports.sqlite could not be copied (${e?.message || e})`);
+      }
+    }
+    // The cost ledger and the daily spend log (costStore.mjs): the same, a verified copy from the live store, one file kept per day.
+    let costs = null;
+    if (costStore) {
+      try {
+        const dir = path.join(STATE_DIR, "costs", "backups");
+        costs = path.join(dir, `costs-${today}.sqlite`);
+        costStore.backupTo(costs);
+        for (const f of await fs.readdir(dir)) if (/^costs-\d{4}-\d{2}-\d{2}\.sqlite$/.test(f) && f < `costs-${today}.sqlite`) await fs.rm(path.join(dir, f), { force: true });
+      } catch (e) {
+        costs = null;
+        console.warn(`[offsite] could not copy the costs store: ${e?.message || e}`);
+        problems.push(`costs.sqlite could not be copied (${e?.message || e})`);
       }
     }
     // The market, AI and places databases (docs/DATA-PLAN.md §3.1): SQLite's online backup on a worker thread, paced to a quarter of the disk,
@@ -264,6 +284,7 @@ const offsite = createOffsiteBackup({
       files: [
         ...(gscReady ? [{ name: "gsc.sqlite", path: gsc, sqlite: true }] : []),
         ...(reports ? [{ name: "reports.sqlite", path: reports, sqlite: true }] : []),
+        ...(costs ? [{ name: "costs.sqlite", path: costs, sqlite: true }] : []),
         ...staged,
         { name: "vault.json", path: path.join(VAULT_DIR, "ranklens-vault.json") },
         { name: "activity.jsonl", path: path.join(VAULT_DIR, "activity.jsonl") },
@@ -274,7 +295,7 @@ const offsite = createOffsiteBackup({
   },
 });
 // The monthly restore test (restoreDrill.mjs), the monthly size check (sizeWatch.mjs) and the archive made before a client is deleted for good (clientArchive.mjs).
-const liveStoreFiles = () => ({ "gsc.sqlite": GSC_FILE, "reports.sqlite": REPORTS_FILE, "market.sqlite": MARKET_FILE, "ai.sqlite": AI_FILE, "places.sqlite": PLACES_FILE });
+const liveStoreFiles = () => ({ "gsc.sqlite": GSC_FILE, "reports.sqlite": REPORTS_FILE, "costs.sqlite": COSTS_FILE, "market.sqlite": MARKET_FILE, "ai.sqlite": AI_FILE, "places.sqlite": PLACES_FILE });
 const restoreDrill = createRestoreDrill({ offsite, scratchRoot: path.join(OFFSITE_DIR, "scratch"), live: liveStoreFiles, busy: () => offsite.status().running });
 const sizeWatch = createSizeWatch({ offsite, dirs: [STATE_DIR, VAULT_DIR], stores: liveStoreFiles });
 const clientArchiver = createClientArchiver({
@@ -679,6 +700,16 @@ async function handleRequest(req, res) {
       if (await reportsApi.handle(req, res, url)) return;
     }
 
+    // Costs: the ledger, the daily spend log, each client's share and what was saved against other tools. Signed in only.
+    if (pathname.startsWith("/api/costs")) {
+      if (!costApi) return json(res, 503, { ok: false, code: "costs-starting" });
+      if (req.method === "POST") {
+        const retryS = overLimit(`${ip}:costs`, 60, 60 * 1000);
+        if (retryS) return rateLimited(res, retryS);
+      }
+      if (await costApi.handle(req, res, url)) return;
+    }
+
     // Work done, proved by evidence: run the check for one client now (free; it only writes what the evidence says).
     if (pathname === "/api/evidence/run" && req.method === "POST") {
       if (!evidence) return json(res, 503, { ok: false, code: "evidence-starting" });
@@ -903,7 +934,7 @@ async function optionalStart(name, fn) {
   }
 }
 /** What came up, for /healthz. */
-const marketUp = { linkmapRead: false, linkmapQueue: false, ai: false, evidence: false, reports: false };
+const marketUp = { linkmapRead: false, linkmapQueue: false, ai: false, evidence: false, reports: false, costs: false };
 
 /**
  * The AI visibility tracker (aiStore.mjs, aiScheduler.mjs, aiApi.mjs): its own SQLite file, a scheduler that posts and reads runs for
@@ -921,6 +952,7 @@ async function startAi(marketStore) {
       console.warn(`[ranklens] ai         store unavailable: ${opened.reason}`);
       return;
     }
+    aiStoreRef = opened.store;
     const vaultReader = M.createInProcessVault(vault.handle, "ai-visibility");
     const names = (projectId) => {
       const out = new Map();
@@ -946,6 +978,28 @@ async function startAi(marketStore) {
   }
 }
 
+/**
+ * The cost ledger (costStore.mjs), the costs measured from the other stores (costMeasured.mjs) and the app's routes (costApi.mjs). It does not depend on the
+ * market store: the ledger works without it, and a month's measured part says what it could not read. The spend guard's days are kept from here on, and the
+ * earlier day files it already has on disk are brought in once.
+ */
+async function startCosts() {
+  marketUp.costs = await optionalStart("costs", async () => {
+    const { openCostStore } = await import("./costStore.mjs");
+    const { createCostMeasurer } = await import("./costMeasured.mjs");
+    const { createCostApi } = await import("./costApi.mjs");
+    const M = await import("./placementMonitor.mjs");
+    const opened = await openCostStore(COSTS_FILE);
+    if (!opened.ok) throw new Error(opened.reason);
+    costStore = opened.store;
+    const reader = M.createInProcessVault(vault.handle, "costs");
+    costApi = createCostApi({ store: costStore, measurer: createCostMeasurer({ market: () => marketStoreRef, ai: () => aiStoreRef, vault: reader }), vault: reader, sendJson: json });
+    const earlier = await costApi.importSpendFiles(companion.spend.dir);
+    await companion.spend.attachLog((day, rec) => costStore.recordDay(day, rec));
+    console.log(`[ranklens] costs      ledger on; daily spend log on (${earlier} earlier days brought in)`);
+  });
+}
+
 async function startMarket() {
   try {
     const { openMarketStore } = await import("./marketStore.mjs");
@@ -959,6 +1013,7 @@ async function startMarket() {
       void startAi(null);
       return;
     }
+    marketStoreRef = opened.store;
     // The LinkMap API is optional: if it can't load (2026-10-06: a package missing on the host), the rank schedule and
     // /api/market must still run.
     marketUp.linkmapRead = await optionalStart("LinkMap read API", () => mountV1Read(opened.store));
@@ -979,7 +1034,7 @@ async function startMarket() {
       const opened2 = await openReportStore(path.join(STATE_DIR, "reports", "reports.sqlite"));
       if (!opened2.ok) throw new Error(opened2.reason);
       reportStore = opened2.store;
-      const svc = createReportService({ store: opened2.store, vault: M2.createInProcessVault(vault.handle, "reports"), evidence, sendJson: json });
+      const svc = createReportService({ store: opened2.store, vault: M2.createInProcessVault(vault.handle, "reports"), evidence, costs: async () => (costApi ? await costApi.portfolioSection() : null), sendJson: json });
       reportsApi = svc;
       if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_REPORTS ?? "").trim())) svc.start();
     });
@@ -1147,6 +1202,7 @@ async function main() {
     companion.warm();
     void startPlacementMonitor();
     void startMarket();
+    void startCosts();
   });
 }
 

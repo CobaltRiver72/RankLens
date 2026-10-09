@@ -23,6 +23,7 @@ import {
   Swords,
   Sparkles,
   ListTodo,
+  Wallet,
 } from "lucide-react";
 import { rankStrings } from "@/lib/engine/search";
 import { pageSearchText } from "@/lib/utils";
@@ -55,6 +56,7 @@ const VIEWS: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "imports", label: "Imports", icon: Upload },
   { key: "portfolio", label: "Portfolio · all clients", icon: Briefcase },
   { key: "linkspend", label: "Link spend · all clients", icon: Coins },
+  { key: "costs", label: "Costs · all clients", icon: Wallet },
   { key: "reports", label: "Monthly reports · all clients", icon: FileText },
   { key: "workacross", label: "Work · all clients", icon: ListTodo },
   { key: "campaigns", label: "Campaigns", icon: Megaphone },

@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 180 tools: 161 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 186 tools: 167 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -791,6 +791,70 @@ Change queued links: status (todo, submitted, indexed, gave-up, or dismissed to 
 | `kind` | `force-index` \| `outreach` \| `ignore` |  |  |
 | `notes` | string |  |  |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `add_cost`
+
+Adds one cost: a vendor (DataForSEO, Ahrefs, Semrush, Hostinger, Cloudflare, Claude, a CloudPush platform…), a category, an amount and the month. A recurring cost (recurrence monthly, or yearly: shown as 1/12 a month) runs from `month` until it is stopped. Leave `project` out for a SHARED cost (Ahrefs, hosting, a platform): it is split evenly across the active clients; give a project for one client's own cost. Only record an amount from a document the owner points to (an invoice, a billing page: put it in `evidence`); never guess one. DataForSEO's daily usage, AI-visibility runs, LinkMap jobs and the Link Plan's links are MEASURED by RankLens itself: do not enter them again (enter DataForSEO only for a fixed fee). A card or bank number anywhere in the text is refused; only an invoice or receipt number goes in `invoiceRef`. `dedupeKey` makes a repeat call return the same line instead of a second one (use one, e.g. 'cloudpush|<platform>|<yyyy-mm>'). CloudPush: read its spending through the CloudPush MCP (`cp_get_generation_spending`) and record it here with vendor 'CloudPush: <platform>' and category publishing. dryRun shows the line without saving it.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `vendor` | string | yes | Who is paid: DataForSEO, Ahrefs, Hostinger, 'CloudPush: Medium'… |
+| `category` | `data-apis` \| `seo-tools` \| `hosting` \| `ai` \| `publishing` \| `links` \| `other` | yes | data-apis (DataForSEO, Serper…), seo-tools (Ahrefs, Semrush, Mangools…), hosting (Hostinger, Cloudflare…), ai (Claude / Anthropic…), publishing (CloudPush platforms…), links (bought links), other (people and the rest). |
+| `amount` | number | yes | The amount for ONE period: a month for monthly, the whole year for yearly, the single payment for once. |
+| `currency` | string |  | Default USD. Never converted: a currency is shown on its own. |
+| `recurrence` | `once` \| `monthly` \| `yearly` |  | Default once. |
+| `month` | string |  | yyyy-mm: the month of a one-off cost, or the first month of a recurring one. Default: this month. |
+| `endMonth` | string |  | A recurring cost's last month, if it has already ended. |
+| `project` | string |  | Leave out for a shared cost. |
+| `note` | string |  |  |
+| `invoiceRef` | string |  | The vendor's invoice or receipt number. Never a card or bank number. |
+| `invoicePath` | string |  | A local invoice: .pdf, .png, .jpg, .webp (10 MB max); stored in the RankLens file store. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dedupeKey` | string |  | Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `update_cost`
+
+Changes a ledger line without ever deleting it. Give the line `id` and exactly ONE kind of change: (1) `correctMonth` + `amount`: that month's amount only (the other months keep the line's own); (2) `stopAfter`: the last month a recurring line is charged for (a price change is: stop the old line, add a new one); (3) `voidReason`: the line stops counting everywhere but stays on record with the reason; (4) the description fields (vendor, category, project, note, invoiceRef, invoicePath, evidence). Use `list_costs` with ledger: true to find a line's id. A card or bank number is refused. dryRun shows the result without saving it.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | The cost line's id (cl_…). |
+| `correctMonth` | string |  | With `amount`: the month whose amount is corrected. |
+| `amount` | number |  | The month's corrected amount, with correctMonth. |
+| `correctionNote` | string |  |  |
+| `stopAfter` | string |  | The last month a recurring line is charged for. |
+| `voidReason` | string |  | Why the line is void (a duplicate, entered in error…). |
+| `vendor` | string |  |  |
+| `category` | `data-apis` \| `seo-tools` \| `hosting` \| `ai` \| `publishing` \| `links` \| `other` |  | data-apis (DataForSEO, Serper…), seo-tools (Ahrefs, Semrush, Mangools…), hosting (Hostinger, Cloudflare…), ai (Claude / Anthropic…), publishing (CloudPush platforms…), links (bought links), other (people and the rest). |
+| `project` | string |  | Re-assign to this client; the word 'shared' makes it a shared cost. |
+| `note` | string |  |  |
+| `invoiceRef` | string |  |  |
+| `invoicePath` | string |  | A local invoice file to attach (.pdf, .png, .jpg, .webp). |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_comparison_price`
+
+Edits one comparison row (give its `id`: price, where it came from, the day it was checked) or adds a new one (give a `tool`; a CloudPush platform's row, for instance, with kind cloudpush). Every edit keeps the row as it was. `low` and `high` are the monthly price per unit (the same number when there is one price); `per` says what the unit is (client, location, keyword, or flat). `matches` names the costs that stand against it: 'feature:grid', 'vendor:Ahrefs', 'category:publishing'. Set `source` and `checkedOn` every time a price is checked. dryRun shows the row without saving it.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | string |  | An existing row's id (cmp_…); leave out to add a row. |
+| `tool` | string |  | The tool or service it stands in for (required for a new row). |
+| `kind` | `ranklens` \| `cloudpush` |  |  |
+| `per` | `client` \| `location` \| `keyword` \| `flat` |  |  |
+| `low` | number |  |  |
+| `high` | number |  |  |
+| `currency` | string |  |  |
+| `quantity` | number \| null |  | How many units to price; null counts them (active clients, tracked keywords, or 1 for flat). |
+| `matches` | string[] |  |  |
+| `replaces` | string |  | Which of our features it replaces, in plain words. |
+| `note` | string |  |  |
+| `source` | string |  | Where the price came from (the vendor's pricing page and its URL). |
+| `checkedOn` | string |  | yyyy-mm-dd the price was checked. |
+| `active` | boolean |  | false leaves the row out of the saving (it is kept). |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `set_project_domain`
@@ -1863,6 +1927,39 @@ What links cost and what is working now, for every client at once (the app's Lin
 | `range` | `month` \| `3m` \| `12m` \| `all` |  | Default 3m. |
 | `by` | `client` \| `vendor` \| `both` |  | Default both. |
 | `project` | string |  | Only this client (its vendors, its months). Omit for the fleet. |
+
+### `list_costs`
+
+What cost something in a month or a range of months, typed (entered) and counted by RankLens (measured), each with its vendor, category, client and amount; filter by category, vendor, project or source, and group by category, vendor, client or month. Money is per currency, never added across currencies. A shared cost has no client. With ledger: true it lists the ledger LINES instead (every cost that was entered, voided ones too, with their ids, for update_cost).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `month` | string |  | One month. Default: this month. |
+| `from` | string |  | yyyy-mm |
+| `to` | string |  | yyyy-mm |
+| `category` | `data-apis` \| `seo-tools` \| `hosting` \| `ai` \| `publishing` \| `links` \| `other` |  | data-apis (DataForSEO, Serper…), seo-tools (Ahrefs, Semrush, Mangools…), hosting (Hostinger, Cloudflare…), ai (Claude / Anthropic…), publishing (CloudPush platforms…), links (bought links), other (people and the rest). |
+| `vendor` | string |  |  |
+| `project` | string |  | One client's costs; 'shared' for the shared ones. |
+| `source` | `entered` \| `measured` |  |  |
+| `groupBy` | `category` \| `vendor` \| `client` \| `month` |  |  |
+| `ledger` | boolean |  | List the ledger lines (ids, recurring runs, voided ones) instead of a month's costs. |
+
+### `cost_report`
+
+One month's costs: the total, measured against entered, by category, vendor and client (each client's own costs plus its share of the shared ones, split evenly across the clients active that month), DataForSEO split by feature (rank checks, map pack, grids, AI…), against last month, the 12-month trend, and money saved against the comparison tools as a RANGE (never an exact figure). The same numbers as the Costs screen and the CEO report's 'Costs and savings' section. Internal: never put it in a client's report. A month in progress says so.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `month` | string |  | Default: this month. |
+| `includeItems` | boolean |  | Include every item of the month (default false). |
+
+### `cost_comparison`
+
+The table of tools RankLens and CloudPush stand in for (BrightLocal, Local Falcon, an AI visibility tool, a rank tracker, AgencyAnalytics, and any CloudPush rows): how each is priced, its price, where it came from and the day it was checked, and which of our costs stand against it. Also the month's saving as a range. The seeded prices are from review sites (research of 2026-10-09), not the vendors' pages: check them before relying on them.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `month` | string |  | The month to work the saving out for. Default: this month. |
 
 ### `list_site_pages`
 

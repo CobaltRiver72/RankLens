@@ -20,6 +20,7 @@ Nothing in this plan spends money except where §8 says so.
 |---|---|---|---|---|
 | `gsc.sqlite` | Search Console clicks, impressions, position, per day, page and query | 146 MB | Never (keeps days Google deleted) | Yes, daily |
 | `reports.sqlite` | Monthly client reports, as approved | 0.3 MB | Never | Yes, daily |
+| `costs.sqlite` | The cost ledger, the daily spend log, the comparison prices (docs/COSTS-PLAN.md) | small | Never | Yes, daily |
 | Vault (`ranklens-vault.json`) | Clients, keywords, Work Plan, Link Plan, annotations, issues, decisions | 79 MB | Never (trash 30 days, then purged) | Yes, daily |
 | `activity.jsonl` | What Claude and the sessions did | 1 MB | Never | Yes, daily |
 | `market.sqlite` | Daily rank checks (top 20), map pack, **map grid scans**, GBP profiles, reviews, posts, competitor links, volumes, SERP changes | 7 MB | Never | **No** |

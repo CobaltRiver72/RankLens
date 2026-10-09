@@ -15,6 +15,7 @@ A set is one folder in R2, `sets/<YYYY-MM-DD>/` in the bucket `ranklens-backups`
 | `market.sqlite.gz` | Rank checks, map pack, map grid scans, GBP profiles, reviews, competitor links, volumes, SERP changes | `<STATE_DIR>/market/market.sqlite` |
 | `ai.sqlite.gz` | AI Visibility runs and answers | `<STATE_DIR>/ai/ai.sqlite` |
 | `reports.sqlite.gz` | Stored client reports | `<STATE_DIR>/reports/reports.sqlite` |
+| `costs.sqlite.gz` | The cost ledger, the daily spend log and the comparison prices | `<STATE_DIR>/costs/costs.sqlite` |
 | `places.sqlite.gz` | Shops in the area (also in git: `server/data/places.sqlite`) | `server/data/places.sqlite` (comes back with the code) |
 | `vault.json.gz` | The vault: clients, keywords, Work Plan, Link Plan, notes, issues, decisions | `<VAULT_DIR>/ranklens-vault.json` |
 | `activity.jsonl.gz` | What Claude and the sessions did | `<VAULT_DIR>/activity.jsonl` |
@@ -87,11 +88,12 @@ With the app stopped, on the host (SSH or the file manager), replacing any file 
 
 ```bash
 S=~/ranklens-data     # your RANKLENS_STATE_DIR
-mkdir -p $S/gsc $S/market $S/ai $S/reports $S/vault $S/companion
+mkdir -p $S/gsc $S/market $S/ai $S/reports $S/costs $S/vault $S/companion
 cp out/gsc.sqlite     $S/gsc/gsc.sqlite
 cp out/market.sqlite  $S/market/market.sqlite
 cp out/ai.sqlite      $S/ai/ai.sqlite
 cp out/reports.sqlite $S/reports/reports.sqlite
+cp out/costs.sqlite   $S/costs/costs.sqlite
 cp out/vault.json     $S/vault/ranklens-vault.json
 cp out/activity.jsonl $S/vault/activity.jsonl
 cp out/clients.json   $S/companion/clients.json
