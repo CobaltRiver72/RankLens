@@ -8,6 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import { buildEvents, eventsAround, inScope, scopeContext } from "../src/lib/timeline/events.ts";
+import { issueTimelineEvents } from "../src/lib/issues/timeline.ts";
 import { RULES, addDays, meanSeries, outcomeOf } from "../src/lib/work/outcomes.ts";
 import { buildUnits, doseTable, pageView } from "../src/lib/links/dose.ts";
 import { PLAYBOOK_NOTE, patternsFor, tallyPlaybook } from "../src/lib/work/playbookTable.ts";
@@ -49,6 +50,8 @@ export function createLearnData(deps) {
   const m = () => deps.market ?? null;
   const aiS = () => deps.ai ?? null;
   const w = () => deps.watch ?? null;
+  // The issue history (historyStore.mjs): "issue found" and "issue fixed" markers (docs/ISSUES-HISTORY-PLAN.md §4).
+  const hist = () => deps.history ?? null;
   const g = () => deps.gsc ?? null;
   const cache = new Map();
   /** Vault tables, kept 15 seconds (one screen asks for several things at once). */
@@ -81,7 +84,7 @@ export function createLearnData(deps) {
   async function events(clientId, { from = "0000-01-01", to = "9999-12-31" } = {}) {
     const p = await projectOf(clientId);
     if (!p) return null;
-    const t = await tables(["trackedKeyword", "annotation", "workItem", "linkPlanItem", "googleUpdate"]);
+    const t = await tables(["trackedKeyword", "annotation", "workItem", "linkPlanItem", "googleUpdate", "issue"]);
     const fromMs = from === "0000-01-01" ? 0 : startOfDay(from);
     const toMs = to === "9999-12-31" ? now() + DAY : endOfDay(to);
     const pageChanges = w() ? w().changes(clientId, { from: fromMs, to: toMs, limit: 2000 }) : [];
@@ -94,10 +97,24 @@ export function createLearnData(deps) {
       googleUpdates: allGoogleUpdates(t.googleUpdate ?? []),
       pageChanges,
       gbpEvents,
-    }).filter((e) => e.day >= from && e.day <= to);
+    });
+    // Issues found and fixed (their fixed day comes from the history, or the issue's own fixedOn). An issue set to won't fix shows
+    // only where it was found.
+    const myIssues = (t.issue ?? []).filter((i) => i && i.projectId === clientId);
+    if (myIssues.length) {
+      let history = [];
+      try {
+        history = hist() ? hist().events(clientId) : [];
+      } catch {
+        history = [];
+      }
+      for (const e of issueTimelineEvents(myIssues, history)) all.push(e);
+      all.sort((a, b) => a.day.localeCompare(b.day) || a.id.localeCompare(b.id));
+    }
+    const shown = all.filter((e) => e.day >= from && e.day <= to);
     const tracked = (t.trackedKeyword ?? []).filter((k) => k && k.projectId === clientId);
     return {
-      events: all,
+      events: shown,
       startedOn: typeof p.startedOn === "string" && DAY_RE.test(p.startedOn) ? p.startedOn : null,
       keywordPages: [...scopeContext(tracked).keywordPage].map(([keyword, page]) => ({ keyword, page })),
     };
@@ -207,7 +224,9 @@ export function createLearnData(deps) {
     const to = addDays(day, 91) < today ? addDays(day, 91) : today;
     const tracked = await trackedOf(clientId);
     const subject = keywordsOf(scope, tracked);
-    const ev = eventsOut ?? (await events(clientId, {}));
+    const ev0 = eventsOut ?? (await events(clientId, {}));
+    // "An issue was found" is a marker, not a change: it never counts as another change nearby or spoils a control keyword.
+    const ev = ev0 && { ...ev0, events: ev0.events.filter((e) => e.kind !== "issue-found") };
     const ctx = scopeContext(tracked);
     const around = eventsAround(ev.events, day, 90, exceptEventId).filter((e) => inScope(e, scope, ctx));
     // The control: tracked keywords that are not the subject and had no change of their own near the day.

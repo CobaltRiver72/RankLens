@@ -7,7 +7,9 @@ const srv = await startThrowawayServer({ password: PASSWORD, env: { RANKLENS_PAG
 try {
   const P = { id: "p-learn", name: "Learn Test Detailing", client: "learn-test.invalid", startedOn: "2026-09-01", createdAt: 1, updatedAt: 1 };
   const ann = { id: "a1", projectId: P.id, date: "2026-09-10", kind: "title", label: "Title changed on /x/: new", url: "https://learn-test.invalid/x/", keywords: ["x keyword"], note: "n", source: "log-a-change", createdAt: 1, updatedAt: 1 };
-  assert.equal((await srv.putVault({ project: [P], trackedKeyword: [], linkPlanItem: [], placementKit: [], placementVersion: [], authorProfile: [], workItem: [], annotation: [ann], issue: [], googleUpdate: [], "~tombstones": [] })).status, 200);
+  // Two issues (ISSUES-HISTORY-PLAN §4), found and fixed outside the window checked below.
+  const iss = (id, status, extra = {}) => ({ id, projectId: P.id, title: `Issue ${id}`, category: "on-page", severity: "high", url: "https://learn-test.invalid/a/", sourceTool: "manual", status, firstSeen: "2026-09-03", linkedWorkItemIds: [], createdAt: 1, updatedAt: 1, ...extra });
+  assert.equal((await srv.putVault({ project: [P], trackedKeyword: [], linkPlanItem: [], placementKit: [], placementVersion: [], authorProfile: [], workItem: [], annotation: [ann], issue: [iss("i1", "open"), iss("i2", "fixed", { fixedOn: "2026-09-20" })], googleUpdate: [], "~tombstones": [] })).status, 200);
   assert.equal((await fetch(`${srv.base}/api/learn/events?client=p-learn`)).status, 401, "signed out: 401");
   assert.equal((await srv.app("GET", "/api/learn/events")).status, 400);
   assert.equal((await srv.app("GET", "/api/learn/events?client=nope")).status, 404);
@@ -29,6 +31,14 @@ try {
   const c = await srv.app("GET", "/api/learn/series?client=p-learn&metric=clicks");
   assert.match(c.body.note, /not connected/, "without Search Console it says so");
   console.log("  ✓ /api/learn/events and /series: signed in only, validated, a window, the client's start day, and honest when nothing is stored");
+
+  // Issues on the timeline (ISSUES-HISTORY-PLAN §4): "found" on its first-seen day, "fixed" on its fixed day.
+  const withIssues = ev.body.events;
+  const found = withIssues.filter((e) => e.source === "issue" && e.kind === "issue-found").map((e) => e.ref.issueId).sort();
+  assert.deepEqual(found, ["i1", "i2"], "both issues are marked where they were found");
+  const fixed = withIssues.find((e) => e.kind === "issue-fixed");
+  assert.equal(fixed?.day, "2026-09-20", "the fixed one is marked on its fixed day");
+  console.log("  ✓ the timeline marks each issue where it was found and, once fixed, the day it was fixed");
 
   process.env.RANKLENS_URL = srv.base;
   process.env.RANKLENS_PASSWORD = PASSWORD;
