@@ -20,6 +20,8 @@ import { usableRange } from "@/lib/gsc/coverage";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { WindowsTable, pageVariants, series } from "@/views/linkplan/LinkResults";
+import { learnOutcome, type OutcomeOut } from "@/lib/timeline/client";
+import { VERDICT_TEXT as OUTCOME_TEXT, type Outcome } from "@/lib/work/outcomes";
 
 const TONE: Record<string, string> = {
   improved: "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200",
@@ -55,12 +57,16 @@ export function DidItWork({ item }: { item: WorkItem }) {
   const workItems = useLiveQuery(() => db.workItem.where("projectId").equals(item.projectId).toArray(), [item.projectId]);
   const updateRows = useLiveQuery(() => db.googleUpdate.toArray(), []);
   const [result, setResult] = React.useState<WorkResult | null>(null);
+  const [outcome, setOutcome] = React.useState<OutcomeOut | null>(null);
+  const [outError, setOutError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
   // A changed done date or subject makes any reading stale.
   React.useEffect(() => {
     setResult(null);
+    setOutcome(null);
+    setOutError(null);
     setError(null);
   }, [item.id, item.doneOn, item.subjectKind, item.subjectValue]);
 
@@ -70,23 +76,26 @@ export function DidItWork({ item }: { item: WorkItem }) {
     if (!annotations || !workItems || !updateRows || !item.doneOn) return;
     setLoading(true);
     setError(null);
+    setOutError(null);
+    // The daily ranks, the map grid and AI Visibility come from the server's own stores; they do not need Search Console, so a client
+    // that is not connected there still gets them.
+    const scopeKind = item.subjectKind === "page" || item.subjectKind === "keyword" ? item.subjectKind : "site";
+    const fromServer = learnOutcome(item.projectId, { kind: scopeKind, value: item.subjectValue, day: item.doneOn, eventId: item.id.startsWith("event|") ? item.id.slice(6) : `wk|${item.id}` }).then(setOutcome, (e) => setOutError(e instanceof Error ? e.message : String(e)));
     try {
       const today = isoDay(Date.now());
       // Numbers only inside the stored, synced, settled history (lib/gsc/coverage.ts).
       const range = usableRange((await liveStatus(true)).byProject.get(item.projectId), today);
-      if (!range.ok) {
-        setError(range.reason);
-        return;
-      }
-      setResult(await readWorkResult(item, { range, today, annotations, workItems, updateRows }));
+      if (!range.ok) setError(range.reason);
+      else setResult(await readWorkResult(item, { range, today, annotations, workItems, updateRows }));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      await fromServer;
       setLoading(false);
     }
   }
 
-  if (!result) {
+  if (!result && !outcome) {
     return (
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <Button size="sm" variant="outline" onClick={() => void read()} disabled={loading || !annotations || !workItems || !updateRows}>
@@ -94,9 +103,11 @@ export function DidItWork({ item }: { item: WorkItem }) {
           Did it work?
         </Button>
         {error && <span className="text-xs text-rose-600">{error}</span>}
+        {outError && <span className="text-xs text-rose-600">{outError}</span>}
       </div>
     );
   }
+  if (!result) return <OutcomeCard outcome={outcome as OutcomeOut} gscNote={error} onClose={() => setOutcome(null)} />;
   const at = result.windows.findIndex((w) => w.days === result.basis);
   const vs = at >= 0 ? result.versusSite[at] : null;
   const o = result.overlaps;
@@ -138,6 +149,91 @@ export function DidItWork({ item }: { item: WorkItem }) {
             ))}
           </ul>
         </div>
+      )}
+      {outcome && <OutcomeSections outcome={outcome} />}
+    </div>
+  );
+}
+
+const SIGN = (n: number | null) => (n === null ? "—" : `${n > 0 ? "+" : ""}${n}`);
+
+/** One measure's reading: the verdict, the windows and what it was judged against. */
+function OutcomeRow({ r }: { r: OutcomeOut["results"][number] }) {
+  const o: Outcome = r.outcome;
+  const tone = o.verdict === "improved" ? TONE.improved : o.verdict === "declined" ? TONE.declined : "bg-muted text-muted-foreground";
+  return (
+    <div className="space-y-1 rounded-md border bg-background p-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium">{o.label}</span>
+        <span className={cn("rounded-md px-2 py-0.5 text-[11px] font-medium", tone)}>{OUTCOME_TEXT[o.verdict]}</span>
+      </div>
+      <p className="text-xs text-muted-foreground">{o.note}</p>
+      {o.windows.some((w) => w.ready && w.after) && (
+        <div className="overflow-x-auto">
+          <table className="w-full text-[11px]">
+            <thead className="text-muted-foreground">
+              <tr>
+                <th className="py-0.5 text-left font-medium">Window</th>
+                <th className="py-0.5 text-right font-medium">Before → after</th>
+                <th className="py-0.5 text-right font-medium">Change</th>
+                <th className="py-0.5 text-right font-medium">Untouched</th>
+                <th className="py-0.5 text-right font-medium">Beyond them</th>
+              </tr>
+            </thead>
+            <tbody>
+              {o.windows.map((w) => (
+                <tr key={w.days} className="border-t">
+                  <td className="py-0.5">{w.days} days</td>
+                  {w.ready && w.after ? (
+                    <>
+                      <td className="py-0.5 text-right tabular-nums">{w.before.value ?? "—"} → {w.after.value ?? "—"} <span className="text-muted-foreground">({w.before.n}/{w.after.n} readings)</span></td>
+                      <td className="py-0.5 text-right tabular-nums">{SIGN(w.change)}</td>
+                      <td className="py-0.5 text-right tabular-nums">{SIGN(w.controlChange)}</td>
+                      <td className="py-0.5 text-right tabular-nums">{SIGN(w.adjusted)}</td>
+                    </>
+                  ) : (
+                    <td colSpan={4} className="py-0.5 text-right text-muted-foreground">{OUTCOME_TEXT[w.verdict]}</td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="text-[11px] text-muted-foreground">Source: {r.source ?? "stored data"}. Unit: {o.unit}. {o.control.kind === "none" ? `No control: ${o.control.why}.` : `Control: ${o.control.members} untouched keywords.`}</p>
+    </div>
+  );
+}
+
+function OutcomeSections({ outcome }: { outcome: OutcomeOut }) {
+  return (
+    <div className="space-y-2 border-t pt-2">
+      <div className="text-xs font-medium">Rankings, map and AI</div>
+      {outcome.results.map((r) => (
+        <OutcomeRow key={r.measure} r={r} />
+      ))}
+      {outcome.subjectKeywords.length > 0 && <p className="text-[11px] text-muted-foreground">Read for: {outcome.subjectKeywords.join(", ")}.</p>}
+    </div>
+  );
+}
+
+function OutcomeCard({ outcome, gscNote, onClose }: { outcome: OutcomeOut; gscNote: string | null; onClose: () => void }) {
+  return (
+    <div className="mt-2 space-y-2 rounded-md border bg-background p-2.5">
+      <div className="flex items-start justify-between gap-2">
+        {gscNote ? <p className="text-xs text-muted-foreground">Search Console: {gscNote}</p> : <span />}
+        <button type="button" className="text-[11px] text-muted-foreground underline-offset-4 hover:underline" onClick={onClose}>
+          Close
+        </button>
+      </div>
+      <OutcomeSections outcome={outcome} />
+      {outcome.overlaps.length > 0 && (
+        <ul className="space-y-0.5 text-[11px] text-muted-foreground">
+          <li className="font-medium text-foreground">Also near this day</li>
+          {outcome.overlaps.slice(0, 8).map((e) => (
+            <li key={e.id}>{e.day}: {e.title}</li>
+          ))}
+        </ul>
       )}
     </div>
   );

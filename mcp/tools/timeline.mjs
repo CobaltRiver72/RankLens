@@ -44,4 +44,44 @@ export function registerTimelineTools(server) {
       return json(out);
     }),
   );
+
+  server.registerTool(
+    "change_outcome",
+    {
+      title: "Did a change move the ranks, the map or AI? (one change)",
+      description:
+        "Read-only. For one dated change (a page, a keyword, or the whole client) the outcome 28, 56 and 90 days before vs after on: the daily Google rank checks of the page's keywords, the map grid (share of points in the top 3) and AI Visibility (share of answers naming the client). The rank result is judged against tracked keywords nobody changed near that day, so a ranking that rose with the rest did not 'work'. Each window says 'too soon' (the days have not passed) or 'too few readings to tell' rather than a number it cannot support; the other changes around the day are listed beside it, and the label says 'indicative, not proof' when there are any. Correlation, not proof.",
+      inputSchema: { project: PROJECT, day: DAY, scope: z.enum(["site", "page", "keyword"]).optional(), value: z.string().max(2000).optional().describe("The page address or the keyword.") },
+    },
+    guarded(async ({ project, day, scope = "site", value }) => {
+      if (scope !== "site" && !value) throw new Error("A page or keyword scope needs a value.");
+      const p = await resolveProject(project);
+      const o = await learn(`outcome?client=${encodeURIComponent(p.id)}&kind=${scope}${scope === "site" ? "" : `&value=${encodeURIComponent(value)}`}&day=${day}`);
+      return json({ project: projectRef(p), day: o.day, scope: o.scope, readFor: o.subjectKeywords, untouchedKeywords: o.controlKeywords, results: o.results.map((r) => ({ measure: r.measure, source: r.source, verdict: r.outcome.verdict, note: r.outcome.note, basisDays: r.outcome.basis, windows: r.outcome.windows, control: r.outcome.control, label: r.outcome.label2 })), alsoNearThisDay: o.overlaps.map((e) => ({ day: e.day, source: e.source, title: e.title })) });
+    }),
+  );
+
+  server.registerTool(
+    "what_works",
+    {
+      title: "What worked (patterns across clients)",
+      description:
+        "Read-only. What changes rankings and what doesn't, as patterns from the stored daily rank checks: (1) the playbook table — each kind of change (title rewrites, content changes, internal links, schema, Google Business Profile changes, links going live …), how many were measured, how many were followed by a gain beyond keywords nobody touched, and the typical size; (2) the link dose table — pages grouped by links gained in a month (0, 1–2, 3–5, 6+) with the median change in position 30/60/90 days later beside pages that gained none, split by kind of link and anchor type. Fewer than 5 measured (or 5 pages) is 'too few to say', never a number. Patterns, not proof. With a project it reads that client only (and, with `page`, that page's months).",
+      inputSchema: { project: PROJECT.optional().describe("Omit for every client."), part: z.enum(["playbook", "links", "both"]).optional(), page: z.string().max(2000).optional().describe("One of the client's pages, for its links month by month.") },
+    },
+    guarded(async ({ project, part = "both", page }) => {
+      const p = project ? await resolveProject(project) : null;
+      const id = p ? encodeURIComponent(p.id) : "all";
+      const out = { scope: p ? projectRef(p) : "every client" };
+      if (part !== "links") {
+        const pb = await learn(`playbook?client=${id}`);
+        out.playbook = { read: pb.today, changes: pb.changes, rows: pb.rows, note: pb.note };
+      }
+      if (part !== "playbook") {
+        const l = await learn(`links?client=${id}${page && p ? `&page=${encodeURIComponent(page)}` : ""}`);
+        out.links = { ...l.table, ...(l.page ? { page: l.page } : {}) };
+      }
+      return json(out);
+    }),
+  );
 }

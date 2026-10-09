@@ -7,7 +7,10 @@
 // never fetches anything and never spends. Each number says where it comes from (`source`).
 // ---------------------------------------------------------------------------
 
-import { buildEvents, scopeContext } from "../src/lib/timeline/events.ts";
+import { buildEvents, eventsAround, inScope, scopeContext } from "../src/lib/timeline/events.ts";
+import { RULES, addDays, meanSeries, outcomeOf } from "../src/lib/work/outcomes.ts";
+import { buildUnits, doseTable, pageView } from "../src/lib/links/dose.ts";
+import { PLAYBOOK_NOTE, patternsFor, tallyPlaybook } from "../src/lib/work/playbookTable.ts";
 import { allGoogleUpdates } from "../src/lib/placement/googleUpdates.ts";
 import { pageKey } from "../src/lib/rank/trackedPositions.ts";
 import { rosterKey } from "../src/lib/rank/types.ts";
@@ -185,7 +188,136 @@ export function createLearnData(deps) {
     return { ...head, points: points(map), note: scope.kind === "site" ? undefined : "AI answers are about the whole business, so this is the client's line." };
   }
 
-  return { events, series, projectOf, trackedOf, keywordsOf, tables, METRICS };
+  // --- outcomes: did a change move the daily ranks, the map grid, AI Visibility? (docs/DATA-PLAN.md §5.3) -------------------------------
+
+  const toPts = (s) => (s?.points ?? []).map((p) => ({ day: p.day, value: p.value }));
+  /** An event bears on a keyword's page only if it is about that page or names the keyword; a Google update touches everyone and is no "change". */
+  const touches = (e, kw, ctx) => (e.subject.kind !== "site" || (e.keywords?.length ?? 0) > 0) && inScope(e, { kind: "keyword", value: kw }, ctx);
+
+  /**
+   * The outcome of one change (an event on this client) on each measure.
+   * @param {string} clientId
+   * @param {{ scope: { kind: "site" } | { kind: "page"|"keyword", value: string }, day: string, measures?: string[], exceptEventId?: string }} o
+   */
+  async function outcome(clientId, { scope, day, measures = ["rank", "coverage", "ai"], exceptEventId, eventsOut = null } = {}) {
+    const p = await projectOf(clientId);
+    if (!p || !DAY_RE.test(day ?? "")) return null;
+    const today = dayOf(now());
+    const from = addDays(day, -91);
+    const to = addDays(day, 91) < today ? addDays(day, 91) : today;
+    const tracked = await trackedOf(clientId);
+    const subject = keywordsOf(scope, tracked);
+    const ev = eventsOut ?? (await events(clientId, {}));
+    const ctx = scopeContext(tracked);
+    const around = eventsAround(ev.events, day, 90, exceptEventId).filter((e) => inScope(e, scope, ctx));
+    // The control: tracked keywords that are not the subject and had no change of their own near the day.
+    const subjectKeys = new Set(subject.map((k) => rosterKey(k.query)));
+    const controls = tracked.filter((k) => !subjectKeys.has(rosterKey(k.query)) && !eventsAround(ev.events, day, 90, exceptEventId).some((e) => touches(e, k.query, ctx)));
+    const results = [];
+    for (const measure of measures) {
+      if (!RULES[measure]) continue;
+      const own = await series(clientId, measure, scope, { from, to });
+      let control = null;
+      let why;
+      if (measure === "ai") why = "AI answers are about the whole business: there is no untouched part to compare with";
+      else if (scope.kind === "site" || !subject.length) why = "the change is on the whole client, so nothing was left untouched to compare with";
+      else if (!controls.length) why = "every other tracked keyword had a change of its own near this day";
+      else {
+        const members = [];
+        for (const k of controls) {
+          const s = await series(clientId, measure, { kind: "keyword", value: k.query }, { from, to });
+          if (s?.points.length) members.push(toPts(s));
+        }
+        control = members.length ? meanSeries(members) : null;
+        if (!control) why = "the untouched keywords have no readings for this measure";
+        results.push({ measure, source: own?.source ?? null, note: own?.note, outcome: outcomeOf({ measure, series: toPts(own), control, controlMembers: members.length, noControlWhy: why, eventDay: day, today, overlaps: around.length }) });
+        continue;
+      }
+      results.push({ measure, source: own?.source ?? null, note: own?.note, outcome: outcomeOf({ measure, series: toPts(own), control: null, noControlWhy: why, eventDay: day, today, overlaps: around.length }) });
+    }
+    return { day, scope, subjectKeywords: subject.map((k) => k.query), controlKeywords: controls.length, results, overlaps: around.slice(0, 30) };
+  }
+
+  // --- links: what happened after the links went live (docs/DATA-PLAN.md §5.4) ------------------------------------------------------
+
+  const memo = new Map();
+  /** A result kept for ten minutes: these read a lot, and the answer does not change by the minute. */
+  async function cached(key, fn) {
+    const hit = memo.get(key);
+    if (hit && now() - hit.at < 10 * 60_000) return hit.value;
+    const value = await fn();
+    memo.set(key, { at: now(), value });
+    return value;
+  }
+  const yieldLoop = () => new Promise((r) => setImmediate(r));
+  async function liveClients(which) {
+    const t = await tables(["project"]);
+    const all = (t.project ?? []).filter((p) => p && !p.trashedAt && !p.deletedAt).map((p) => p.id);
+    return which && which !== "all" ? all.filter((id) => id === which) : all;
+  }
+
+  /** The link dose table across the clients (or one), and, for one client with a page, that page's months. */
+  async function links({ client = "all", page = null } = {}) {
+    const key = `links|${client}`;
+    const built = await cached(key, async () => {
+      const today = dayOf(now());
+      const from = dayOf(now() - 18 * 30 * DAY);
+      const t = await tables(["linkPlanItem", "trackedKeyword"]);
+      const linkRows = [];
+      const pages = [];
+      for (const id of await liveClients(client)) {
+        const items = (t.linkPlanItem ?? []).filter((l) => l && l.projectId === id && l.liveAt && l.status !== "cancelled" && l.status !== "planned");
+        const tracked = (t.trackedKeyword ?? []).filter((k) => k && k.projectId === id && k.status !== "retired" && k.pageUrl);
+        const urls = new Map();
+        for (const k of tracked) urls.set(pageKey(k.pageUrl), k.pageUrl);
+        for (const l of items) if (!urls.has(pageKey(l.targetPage))) urls.set(pageKey(l.targetPage), l.targetPage);
+        // Only clients with daily rank checks can be read.
+        for (const [pk, url] of urls) {
+          const s = await series(id, "rank", { kind: "page", value: url }, { from, to: today });
+          if (s?.points.length) pages.push({ projectId: id, page: pk, series: toPts(s) });
+          await yieldLoop();
+        }
+        linkRows.push(...items.map((l) => ({ projectId: id, targetPage: l.targetPage, liveAt: l.liveAt, anchorType: l.anchorType, liveUrl: l.liveUrl, vendorDomain: l.vendorDomain, notes: l.notes })));
+      }
+      const units = buildUnits({ links: linkRows, pages, today });
+      return { units, table: doseTable(units, today) };
+    });
+    return { table: built.table, ...(page && client !== "all" ? { page: pageView(built.units, client, page) } : {}) };
+  }
+
+  // --- the playbook table: which kinds of change tend to be followed by a gain (docs/DATA-PLAN.md §5.5) ----------------------------
+
+  /** The table for the clients (or one): every change with a page or a keyword, measured on the daily ranks against untouched keywords. */
+  async function playbook({ client = "all" } = {}) {
+    return cached(`playbook|${client}`, async () => {
+      const today = dayOf(now());
+      const measured = [];
+      let events_ = 0;
+      for (const id of await liveClients(client)) {
+        const ev = await events(id, {});
+        if (!ev) continue;
+        const own = ev.events.filter((e) => ["work", "logged", "page-watch", "link"].includes(e.source) && e.kind !== "algorithm-update" && e.day >= dayOf(now() - 540 * DAY)).slice(-200);
+        for (const e of own) {
+          const scope = e.subject.kind === "page" ? { kind: "page", value: e.subject.value } : e.subject.kind === "keyword" ? { kind: "keyword", value: e.subject.value } : e.keywords?.length === 1 ? { kind: "keyword", value: e.keywords[0] } : null;
+          if (!scope) continue;
+          events_++;
+          let o = null;
+          // Changes younger than 28 days are "too soon" without reading anything.
+          if (addDays(e.day, 28) <= today) {
+            const out = await outcome(id, { scope, day: e.day, measures: ["rank"], exceptEventId: e.id, eventsOut: ev });
+            o = out?.results[0]?.outcome ?? null;
+          }
+          measured.push({ id: `${id}|${e.id}`, projectId: id, day: e.day, kind: e.kind === "link-live" || e.kind === "link-lost" ? "link-live" : e.kind, source: e.source, page: e.subject.kind === "page" ? e.subject.value : e.url, outcome: o ? { verdict: o.verdict, gain: o.gain, basis: o.basis } : null });
+          await yieldLoop();
+        }
+      }
+      // A link LOST is not a change that was made: only links going live are tallied.
+      const rows = tallyPlaybook(measured.filter((m) => !/lost/.test(m.id)));
+      return { today, clients: client === "all" ? (await liveClients("all")).length : 1, changes: events_, rows, patterns: patternsFor(rows), note: PLAYBOOK_NOTE };
+    });
+  }
+
+  return { events, series, outcome, links, playbook, projectOf, trackedOf, keywordsOf, tables, METRICS };
 }
 
 /** The spellings a page address is stored under: with and without www, with and without a trailing slash. */

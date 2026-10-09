@@ -25,6 +25,7 @@ import {
   ListTodo,
   Wallet,
   History,
+  FlaskConical,
 } from "lucide-react";
 import { rankStrings } from "@/lib/engine/search";
 import { pageSearchText } from "@/lib/utils";
@@ -48,6 +49,7 @@ const VIEWS: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "ranktracker", label: "Rank Tracker", icon: LineChart },
   { key: "competitors", label: "Competitors", icon: Swords },
   { key: "timeline", label: "Timeline", icon: History },
+  { key: "whatworked", label: "What worked · all clients", icon: FlaskConical },
   { key: "ai", label: "AI Visibility", icon: Sparkles },
   { key: "issues", label: "Issues", icon: ShieldAlert },
   { key: "workplan", label: "Work Plan", icon: ClipboardList },

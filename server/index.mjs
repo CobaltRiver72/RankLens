@@ -201,6 +201,7 @@ let issueRecorder = null;
 let historyApi = null;
 let watchStoreRef = null;
 let learnApiHandle = null;
+let learnDataRef = null;
 // The cost ledger and the daily spend log (costStore.mjs, costApi.mjs), and the stores its measured costs are read from.
 let costStore = null;
 let costApi = null;
@@ -1154,7 +1155,14 @@ async function buildLearnApi() {
     },
     gsc: { read: async (fn, ...args) => (gscAccess ? gscAccess.read(fn, ...args) : []), tracked: (site) => !!gscAccess && !!gscAccess.info(site).tracked },
   });
+  learnDataRef = learn;
   return createLearnApi({ learn, sendJson: json });
+}
+
+/** The learn data, built on first use (the reports ask for the playbook table without a request). */
+async function getLearnData() {
+  learnApiHandle ??= await buildLearnApi();
+  return learnDataRef;
 }
 
 async function startMarket() {
@@ -1191,7 +1199,7 @@ async function startMarket() {
       const opened2 = await openReportStore(path.join(STATE_DIR, "reports", "reports.sqlite"));
       if (!opened2.ok) throw new Error(opened2.reason);
       reportStore = opened2.store;
-      const svc = createReportService({ store: opened2.store, vault: M2.createInProcessVault(vault.handle, "reports"), evidence, costs: async () => (costApi ? await costApi.portfolioSection() : null), sendJson: json });
+      const svc = createReportService({ store: opened2.store, vault: M2.createInProcessVault(vault.handle, "reports"), evidence, costs: async () => (costApi ? await costApi.portfolioSection() : null), patterns: async () => (await (await getLearnData()).playbook({ client: "all" })).patterns, /* the playbook table (docs/DATA-PLAN.md §5.5): Year in review and the CEO portfolio */ sendJson: json });
       reportsApi = svc;
       if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_REPORTS ?? "").trim())) svc.start();
     });

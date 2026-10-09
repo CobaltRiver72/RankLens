@@ -38,6 +38,7 @@ export type ViewKey =
   | "linkspend"
   | "costs"
   | "timeline"
+  | "whatworked"
   | "reports";
 
 /** Payload carried when deep-linking from a dashboard card into a table view. */

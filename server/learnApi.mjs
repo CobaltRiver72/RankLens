@@ -1,7 +1,9 @@
 // The app's reads for the timeline and for "what worked" (docs/DATA-PLAN.md §5.3–§5.6). Read-only, in-process, free.
 //   GET /api/learn/events?client=[&from=&to=]                          every dated thing on the client, and its start day
 //   GET /api/learn/series?client=&metric=&kind=site|page|keyword[&value=&from=&to=]   one metric's daily points
-// (Phase 4 adds /outcome, /links and /playbook below.)
+//   GET /api/learn/outcome?client=&kind=&value=&day=[&measures=rank,coverage,ai&event=]   did a change move the ranks, the map grid, AI?
+//   GET /api/learn/links?client=all|id[&page=]    the link dose table (0 / 1–2 / 3–5 / 6+ links a month, then 30/60/90 days of ranks), per page for one client
+//   GET /api/learn/playbook?client=all|id          what works: each kind of change, how many measured, how many gained, the typical size
 import { METRICS } from "./learnData.mjs";
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -33,6 +35,24 @@ export function createLearnApi({ learn, sendJson, now = Date.now, extra = [] }) 
       const out = await learn.series(client, metric, kind === "site" ? { kind } : { kind, value: q("value") }, { from, to });
       if (!out) return sendJson(res, 404, { ok: false, code: "no-such-client" }), true;
       return sendJson(res, 200, { ok: true, from, to, ...out }), true;
+    }
+    if (req.method === "GET" && url.pathname === "/api/learn/outcome") {
+      if (!client) return bad("client-required", "Needs a client.");
+      const day = q("day") || "";
+      if (!DAY_RE.test(day)) return bad("bad-day", "day is yyyy-mm-dd.");
+      const kind = q("kind") || "site";
+      if (!["site", "page", "keyword"].includes(kind) || (kind !== "site" && !q("value"))) return bad("bad-scope", "kind is site, page or keyword; a page or keyword needs a value.");
+      const measures = (q("measures") || "rank,coverage,ai").split(",").map((m) => m.trim()).filter(Boolean);
+      const out = await learn.outcome(client, { scope: kind === "site" ? { kind } : { kind, value: q("value") }, day, measures, exceptEventId: q("event") || undefined });
+      if (!out) return sendJson(res, 404, { ok: false, code: "no-such-client" }), true;
+      return sendJson(res, 200, { ok: true, ...out }), true;
+    }
+    if (req.method === "GET" && url.pathname === "/api/learn/links") {
+      const which = client || "all";
+      return sendJson(res, 200, { ok: true, ...(await learn.links({ client: which, page: q("page") })) }), true;
+    }
+    if (req.method === "GET" && url.pathname === "/api/learn/playbook") {
+      return sendJson(res, 200, { ok: true, ...(await learn.playbook({ client: client || "all" })) }), true;
     }
     for (const h of extra) if (await h(req, res, url)) return true;
     return false;
