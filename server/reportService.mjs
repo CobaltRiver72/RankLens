@@ -8,6 +8,8 @@
 import { lineProblem } from "../src/lib/report/evidence.ts";
 import { renderReportHtml, prevMonth, htmlRuleProblem } from "../src/lib/report/monthly.ts";
 import { buildSinceReport, renderSinceHtml } from "../src/lib/report/since.ts";
+import { buildYearReport, renderYearHtml } from "../src/lib/report/year.ts";
+import { buildPortfolio, portfolioRow, renderPortfolioHtml } from "../src/lib/report/portfolio.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { readJsonBody } from "./v1Api.mjs";
 import { MONTH_RE, Locked } from "./reportStore.mjs";
@@ -30,11 +32,12 @@ function guardedHtml(report, preparedBy) {
  *   vault: { read(names: string[]): Promise<{ tables: Record<string, any[]> } | null> },
  *   buildFor?: (project: object, month: string, o: { preparedBy?: string }) => Promise<object>,
  *   evidence?: { run(o: { clientId: string }): Promise<unknown> } | null,
+ *   patterns?: () => Promise<{ label: string, measured: number, gains: number, typical?: string | null }[] | null>,
  *   snapshotFor?: (project: object, spec: object, o: { tables: object, today: string, takenAt: number, prefer?: object[] }) => Promise<object>,
  *   sendJson: Function, now?: () => number, log?: Console,
  * }} o
  */
-export function createReportService({ store, vault, buildFor, evidence = null, snapshotFor, sendJson, now = Date.now, log = console }) {
+export function createReportService({ store, vault, buildFor, evidence = null, snapshotFor, patterns = async () => null, sendJson, now = Date.now, log = console }) {
   let timer = null;
   let baselineTimer = null;
   let summaryTimer = null;
@@ -176,7 +179,7 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
       } catch (e) {
         log.warn?.(`[reports] evidence before the report: ${e?.message || e}`);
       }
-      const latest = store.sinceLatest(clientId);
+      const latest = store.since.latest(clientId);
       const prepared = typeof preparedBy === "string" ? preparedBy.trim().slice(0, 120) || null : latest?.status === "draft" ? latest.preparedBy : null;
       const prefer = (base.snapshot?.ai?.answers ?? []).map((a) => ({ promptId: a.promptId, platform: a.platform }));
       const nowSnap = await snap(p, { kind: "now", day: today() }, { prefer });
@@ -191,19 +194,76 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
         work: (tables.workItem || []).filter((w) => w.projectId === p.id),
         ...(prepared ? { preparedBy: prepared } : {}),
       });
-      return store.saveSinceDraft({ client: clientId, baselineId: base.id, asOf: report.asOf, report, html: guardedSinceHtml(report), preparedBy: prepared, now: now() });
+      return store.since.saveDraft({ client: clientId, baselineId: base.id, asOf: report.asOf, report, html: guardedSinceHtml(report), preparedBy: prepared, now: now() });
     });
+  }
+
+  /** What the playbook table says worked best, or null when it has nothing to say (the playbook module is the Learn phase's: docs/DATA-PLAN.md §5.5). Never throws. */
+  async function patternsOrNull() {
+    try {
+      const p = await patterns();
+      return Array.isArray(p) && p.length ? p : null;
+    } catch (e) {
+      log.warn?.(`[reports] playbook table: ${e?.message || e}`);
+      return null;
+    }
+  }
+
+  const guardedPage = (html, preparedBy) => {
+    const broken = htmlRuleProblem(html, preparedBy);
+    if (broken) throw bad(422, "rule-broken", `This report was not saved: a line in it ${broken === "disavow" ? 'mentions "disavow"' : "names the agency"}, which never goes in a client's report.`);
+    return html;
+  };
+
+  /** Build (or rebuild) a client's "Year in review" draft from its frozen starting point and monthly summaries. It says how many months it covers. */
+  function buildYear({ clientId, preparedBy }) {
+    return once(`year|${clientId}`, async () => {
+      const p = await project(clientId);
+      const base = store.baseline(clientId);
+      if (!base) throw bad(409, "no-baseline", "This client has no baseline yet: set its start date in Client → Business first.");
+      const latest = store.year.latest(clientId);
+      const prepared = typeof preparedBy === "string" ? preparedBy.trim().slice(0, 120) || null : latest?.status === "draft" ? latest.preparedBy : null;
+      const summaries = store.summaries(clientId).map((r) => r.snapshot);
+      const report = buildYearReport({
+        client: { id: p.id, name: p.name, ...(projectDomain(p) ? { domain: projectDomain(p) } : {}) },
+        startedOn: base.startedOn,
+        baseline: base.snapshot,
+        summaries,
+        patterns: await patternsOrNull(),
+        ...(prepared ? { preparedBy: prepared } : {}),
+      });
+      const html = guardedPage(renderYearHtml(report), prepared);
+      return store.year.saveDraft({ client: clientId, baselineId: base.id, asOf: report.through ?? today().slice(0, 7), report, html, preparedBy: prepared, now: now() });
+    });
+  }
+
+  /**
+   * The CEO portfolio: every active client's baseline against its newest monthly summary, with totals and the playbook table. INTERNAL: it may name the
+   * agency (when typed) and is never sent to a client. Built on demand from frozen snapshots, so it is instant and nothing is stored.
+   */
+  async function portfolio({ preparedBy } = {}) {
+    const projects = ((await vault.read(["project"]))?.tables.project ?? []).filter((p) => p && !p.trashedAt && !p.deletedAt);
+    const rows = projects.map((p) => {
+      const base = store.baseline(p.id);
+      const summaries = store.summaries(p.id);
+      const newest = summaries[summaries.length - 1]?.snapshot ?? null;
+      return portfolioRow({ id: p.id, name: p.name }, base?.startedOn ?? p.startedOn ?? null, base?.snapshot ?? null, newest);
+    });
+    const typed = typeof preparedBy === "string" ? preparedBy.trim().slice(0, 120) : "";
+    const report = buildPortfolio({ generatedOn: today(), rows, patterns: await patternsOrNull(), ...(typed ? { preparedBy: typed } : {}) });
+    return { report, html: renderPortfolioHtml(report) };
   }
 
   /** One line per active client for the Since-we-started list: its start date, baseline and report state. */
   async function sinceOverview() {
     const snapP = await vault.read(["project"]);
     const dates = store.baselineDates();
-    const states = store.sinceStates();
+    const states = store.since.states();
+    const yearStates = store.year.states();
     const months = store.summaryMonths();
     return (snapP?.tables.project ?? [])
       .filter((p) => p && !p.trashedAt && !p.deletedAt)
-      .map((p) => ({ client: p.id, name: p.name, startedOn: p.startedOn ?? null, baselineOn: dates[p.id] ?? null, since: states[p.id] ?? null, summaries: (months[p.id] ?? []).length }))
+      .map((p) => ({ client: p.id, name: p.name, startedOn: p.startedOn ?? null, baselineOn: dates[p.id] ?? null, since: states[p.id] ?? null, year: yearStates[p.id] ?? null, summaries: (months[p.id] ?? []).length }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
@@ -346,8 +406,9 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
       }
       // --- the baseline, the monthly summaries and "Since we started" ---
       if (req.method === "POST" && p === "/api/reports/summaries/run") return sendJson(res, 200, { ok: true, run: await summaryTick({ force: true }) }), true;
+      if (req.method === "GET" && p === "/api/reports/portfolio") return sendJson(res, 200, { ok: true, ...(await portfolio({ preparedBy: url.searchParams.get("preparedBy") ?? undefined })) }), true;
       if (req.method === "GET" && p === "/api/reports/overview") return sendJson(res, 200, { ok: true, clients: await sinceOverview(), months: store.summaryMonths() }), true;
-      if (p.startsWith("/api/reports/baseline") || p.startsWith("/api/reports/summaries") || p.startsWith("/api/reports/since")) {
+      if (p.startsWith("/api/reports/baseline") || p.startsWith("/api/reports/summaries") || p.startsWith("/api/reports/since") || p.startsWith("/api/reports/year")) {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         if (req.method === "GET" && p === "/api/reports/baseline") {
           const pr = await project(client);
@@ -363,27 +424,32 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
           if (m) return sendJson(res, 200, { ok: true, summary: store.summary(client, m) }), true;
           return sendJson(res, 200, { ok: true, summaries: store.summaries(client) }), true;
         }
-        if (req.method === "GET" && p === "/api/reports/since") {
-          const id = url.searchParams.get("id");
-          const r = id ? store.sinceGet(id, { body: true }) : store.sinceLatest(client);
-          return sendJson(res, 200, { ok: true, report: r && r.client === client ? one(r) : null, history: store.sinceList(client) }), true;
-        }
-        if (req.method === "POST" && p === "/api/reports/since/build") {
-          const b = await readJsonBody(req, 10_000);
-          return sendJson(res, 200, { ok: true, report: one(await buildSince({ clientId: client, preparedBy: b.preparedBy })) }), true;
-        }
-        if (req.method === "POST" && (p === "/api/reports/since/approve" || p === "/api/reports/since/share")) {
-          const id = Number(url.searchParams.get("id"));
-          const cur = store.sinceGet(id);
-          if (!cur || cur.client !== client) throw bad(404, "not-found", "That report hasn't been built yet.");
-          const b = await readJsonBody(req, 10_000);
-          if (p.endsWith("/approve")) {
-            if (b.confirm !== true) throw bad(409, "confirm-required", "Approving locks this report for good. Send confirm: true to approve it.");
-            return sendJson(res, 200, { ok: true, report: one(store.approveSince({ id, by: "owner", now: now() })) }), true;
+        const kindOf = /^\/api\/reports\/(since|year)(\/|$)/.exec(p)?.[1];
+        if (kindOf) {
+          const pages = store[kindOf];
+          const builder = kindOf === "since" ? buildSince : buildYear;
+          if (req.method === "GET" && p === `/api/reports/${kindOf}`) {
+            const id = url.searchParams.get("id");
+            const r = id ? pages.get(id, { body: true }) : pages.latest(client);
+            return sendJson(res, 200, { ok: true, report: r && r.client === client ? one(r) : null, history: pages.list(client) }), true;
           }
-          const r = store.setSinceShare({ id, on: b.action !== "revoke" });
-          if (!r) throw bad(409, "not-approved", "Only an approved report has a private link.");
-          return sendJson(res, 200, { ok: true, report: one(r) }), true;
+          if (req.method === "POST" && p === `/api/reports/${kindOf}/build`) {
+            const b = await readJsonBody(req, 10_000);
+            return sendJson(res, 200, { ok: true, report: one(await builder({ clientId: client, preparedBy: b.preparedBy })) }), true;
+          }
+          if (req.method === "POST" && (p === `/api/reports/${kindOf}/approve` || p === `/api/reports/${kindOf}/share`)) {
+            const id = Number(url.searchParams.get("id"));
+            const cur = pages.get(id);
+            if (!cur || cur.client !== client) throw bad(404, "not-found", "That report hasn't been built yet.");
+            const b = await readJsonBody(req, 10_000);
+            if (p.endsWith("/approve")) {
+              if (b.confirm !== true) throw bad(409, "confirm-required", "Approving locks this report for good. Send confirm: true to approve it.");
+              return sendJson(res, 200, { ok: true, report: one(pages.approve({ id, by: "owner", now: now() })) }), true;
+            }
+            const r = pages.setShare({ id, on: b.action !== "revoke" });
+            if (!r) throw bad(409, "not-approved", "Only an approved report has a private link.");
+            return sendJson(res, 200, { ok: true, report: one(r) }), true;
+          }
         }
         return sendJson(res, 404, { ok: false, code: "not-found" }), true;
       }
@@ -408,6 +474,8 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     baselineTick,
     summaryTick,
     buildSince,
+    buildYear,
+    portfolio,
     handle,
     status: () => ({ on: !!timer, ...state }),
     start({ firstAfterMs = 5 * 60_000, everyMs = 3 * HOUR } = {}) {

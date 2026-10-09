@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { useScreenTab } from "@/store/appState";
 import { tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
 import { SinceReports } from "@/views/reports/Since";
+import { PortfolioReport } from "@/views/reports/PortfolioReport";
 
 const when = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 
@@ -41,10 +42,12 @@ const CHIP: Record<ReportListRow["status"], string> = {
 };
 const CHIP_TEXT: Record<ReportListRow["status"], string> = { none: "Not built yet", draft: "Draft: needs your review", approved: "Approved" };
 
-type ReportView = "monthly" | "since";
+type ReportView = "monthly" | "since" | "year" | "portfolio";
 const VIEWS: { v: ReportView; label: string }[] = [
   { v: "monthly", label: "Monthly" },
   { v: "since", label: "Since we started" },
+  { v: "year", label: "Year in review" },
+  { v: "portfolio", label: "All clients" },
 ];
 
 /** The Reports screen: the monthly reports, and the baseline-against-now report. */
@@ -59,7 +62,8 @@ export function Reports() {
       ))}
     </div>
   );
-  return view === "since" ? <SinceReports tabs={tabs} /> : <MonthlyReports tabs={tabs} />;
+  if (view === "since" || view === "year") return <SinceReports key={view} kind={view} tabs={tabs} />;
+  return view === "portfolio" ? <PortfolioReport tabs={tabs} /> : <MonthlyReports tabs={tabs} />;
 }
 
 function MonthlyReports({ tabs }: { tabs: React.ReactNode }) {

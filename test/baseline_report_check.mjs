@@ -160,6 +160,36 @@ try {
   assert.equal((await get(`/api/reports/summaries?client=c1&month=${lastMonth}`)).summary.takenAt, last.takenAt);
   ok("monthly summaries are written once from the start month and never recomputed");
 
+  // --- the year in review: it says how many months it covers; approving locks it ---
+  const yr = await srv.app("POST", "/api/reports/year/build?client=c1", {});
+  assert.equal(yr.status, 200, JSON.stringify(yr.body));
+  const y = yr.body.report;
+  assert.equal(y.status, "draft");
+  assert.equal(y.report.monthsCovered, months.length);
+  assert.equal(y.report.complete, false);
+  assert.match(y.html, new RegExp(`${months.length} of 12 months covered`));
+  assert.match(y.html, /Next year's plan/);
+  assert.ok(!/What has worked best/.test(y.html), "no playbook table yet: no section");
+  assert.equal((await srv.app("POST", `/api/reports/year/approve?client=c1&id=${y.id}`, {})).body.code, "confirm-required");
+  const ya = (await srv.app("POST", `/api/reports/year/approve?client=c1&id=${y.id}`, { confirm: true })).body.report;
+  assert.equal(ya.status, "approved");
+  assert.equal(await (await fetch(`${srv.base}${ya.share.path}`)).text(), y.html);
+  assert.notEqual((await srv.app("POST", "/api/reports/year/build?client=c1", {})).body.report.id, y.id, "after approval a rebuild is a new draft");
+  assert.equal((await get(`/api/reports/year?client=c1&id=${y.id}`)).report.html, y.html);
+  assert.equal((await srv.app("POST", "/api/reports/year/build?client=nope", {})).status, 404);
+  ok("the year in review says how many months it covers, and approving locks it with a private link");
+
+  // --- the CEO portfolio: internal, from the frozen numbers ---
+  const pf = await get("/api/reports/portfolio?preparedBy=Demo%20Agency");
+  assert.equal(pf.ok, true);
+  const prow = pf.report.rows.find((r) => r.client.id === "c1");
+  assert.equal(prow.startedOn, START);
+  assert.equal(prow.nowMonth, lastMonth);
+  assert.equal(pf.report.totals.compared, 1);
+  assert.match(pf.html, /Internal: not for clients/);
+  assert.match(pf.html, /prepared by Demo Agency/, "the portfolio is internal: the agency may be named");
+  ok("the portfolio lists each client's start against its newest frozen summary, internal");
+
   // --- the list for the screen ---
   const ov = await get("/api/reports/overview");
   const row = ov.clients.find((c) => c.client === "c1");

@@ -85,6 +85,7 @@ export interface SinceOverviewRow {
   startedOn: string | null;
   baselineOn: string | null;
   since: { id: number; status: "draft" | "approved" } | null;
+  year: { id: number; status: "draft" | "approved" } | null;
   summaries: number;
 }
 export interface MonthlySummary {
@@ -98,7 +99,13 @@ export const baselineOf = (client: string) => call<{ startedOn: string | null; b
 export const baselineWrite = (client: string) => call<{ created: boolean; baseline: StoredBaseline }>("POST", `/baseline?client=${q(client)}`);
 export const summariesOf = (client: string) => call<{ summaries: MonthlySummary[] }>("GET", `/summaries?client=${q(client)}`);
 export const sinceOverview = () => call<{ clients: SinceOverviewRow[]; months: Record<string, string[]> }>("GET", "/overview");
-export const sinceOne = (client: string, id?: number) => call<{ report: StoredSince | null; history: SinceRow[] }>("GET", `/since?client=${q(client)}${id ? `&id=${id}` : ""}`);
-export const sinceBuild = (client: string, preparedBy?: string) => call<{ report: StoredSince }>("POST", `/since/build?client=${q(client)}`, { preparedBy });
-export const sinceApprove = (client: string, id: number) => call<{ report: StoredSince }>("POST", `/since/approve?client=${q(client)}&id=${id}`, { confirm: true });
-export const sinceShare = (client: string, id: number, action: "new" | "revoke") => call<{ report: StoredSince }>("POST", `/since/share?client=${q(client)}&id=${id}`, { action });
+/** "Since we started" and "Year in review" are stored the same way: a draft that can be rebuilt, approved (locked), then shared by a private link. */
+export type PageKind = "since" | "year";
+export interface StoredPage extends Omit<StoredSince, "report"> {
+  report: unknown;
+}
+export const pageOne = (kind: PageKind, client: string, id?: number) => call<{ report: StoredPage | null; history: SinceRow[] }>("GET", `/${kind}?client=${q(client)}${id ? `&id=${id}` : ""}`);
+export const pageBuild = (kind: PageKind, client: string, preparedBy?: string) => call<{ report: StoredPage }>("POST", `/${kind}/build?client=${q(client)}`, { preparedBy });
+export const pageApprove = (kind: PageKind, client: string, id: number) => call<{ report: StoredPage }>("POST", `/${kind}/approve?client=${q(client)}&id=${id}`, { confirm: true });
+export const pageShare = (kind: PageKind, client: string, id: number, action: "new" | "revoke") => call<{ report: StoredPage }>("POST", `/${kind}/share?client=${q(client)}&id=${id}`, { action });
+export const portfolioOf = (preparedBy?: string) => call<{ html: string; report: { totals: { compared: number; clients: number } } }>("GET", `/portfolio${preparedBy ? `?preparedBy=${q(preparedBy)}` : ""}`);

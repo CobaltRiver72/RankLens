@@ -8,13 +8,16 @@ import { PageHeader } from "@/components/PageHeader";
 import { FillView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { PREPARED_KEY, baselineOf, baselineWrite, sinceApprove, sinceBuild, sinceOne, sinceOverview, sinceShare, type BaselineMeta, type SinceOverviewRow, type StoredBaseline, type StoredSince } from "@/lib/reports/client";
+import { PREPARED_KEY, baselineOf, baselineWrite, pageApprove, pageBuild, pageOne, pageShare, sinceOverview, type BaselineMeta, type PageKind, type SinceOverviewRow, type StoredBaseline, type StoredPage } from "@/lib/reports/client";
 
 const when = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 const longDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
 type State = "no-date" | "no-baseline" | "ready" | "draft" | "approved";
-const stateOf = (r: SinceOverviewRow): State => (r.since?.status === "approved" ? "approved" : r.since?.status === "draft" ? "draft" : r.baselineOn ? "ready" : r.startedOn ? "no-baseline" : "no-date");
+const stateOf = (r: SinceOverviewRow, kind: PageKind): State => {
+  const page = kind === "year" ? r.year : r.since;
+  return page?.status === "approved" ? "approved" : page?.status === "draft" ? "draft" : r.baselineOn ? "ready" : r.startedOn ? "no-baseline" : "no-date";
+};
 const CHIP: Record<State, string> = {
   "no-date": "bg-muted text-muted-foreground",
   "no-baseline": "bg-muted text-muted-foreground",
@@ -23,7 +26,8 @@ const CHIP: Record<State, string> = {
   approved: "bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-100",
 };
 
-export function SinceReports({ tabs }: { tabs: React.ReactNode }) {
+/** One screen for the two per-client pages built from frozen numbers: "Since we started" and "Year in review". */
+export function SinceReports({ tabs, kind = "since" }: { tabs: React.ReactNode; kind?: PageKind }) {
   const [rows, setRows] = React.useState<SinceOverviewRow[] | null>(null);
   const [client, setClient] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -48,7 +52,7 @@ export function SinceReports({ tabs }: { tabs: React.ReactNode }) {
     <FillView>
       <PageHeader
         title="Reports"
-        subtitle="Where a client started and where they are now, on one page. The starting point is locked from the start date in Client → Business. You read the draft, approve it, and send it yourself: nothing is sent for you."
+        subtitle={kind === "year" ? "A client's twelve monthly summaries as trends, the biggest wins and room for next year's plan. It says how many months it covers until a full year is stored. You approve it and send it yourself." : "Where a client started and where they are now, on one page. The starting point is locked from the start date in Client → Business. You read the draft, approve it, and send it yourself: nothing is sent for you."}
         actions={
           <div className="flex flex-col gap-1">
             <label htmlFor="sr-by" className="text-xs font-medium text-muted-foreground">
@@ -81,13 +85,13 @@ export function SinceReports({ tabs }: { tabs: React.ReactNode }) {
         <div className="grid shrink-0 gap-4 xl:min-h-0 xl:flex-1 xl:shrink xl:grid-cols-[18rem_1fr]">
           <ul className="max-h-[45vh] shrink-0 space-y-1 overflow-auto rounded-lg border bg-card p-2 xl:max-h-none xl:min-h-0" aria-label="Clients">
             {rows.map((r) => {
-              const st = stateOf(r);
+              const st = stateOf(r, kind);
               return (
                 <li key={r.client}>
-                  <button type="button" onClick={() => setClient(r.client)} className={cn("flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-sm hover:bg-muted", client === r.client && "bg-muted font-medium")} aria-label={`Open the Since we started report for ${r.name}`}>
+                  <button type="button" onClick={() => setClient(r.client)} className={cn("flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-sm hover:bg-muted", client === r.client && "bg-muted font-medium")} aria-label={`Open the ${kind === "year" ? "Year in review" : "Since we started report"} for ${r.name}`}>
                     <span className="min-w-0">
                       <span className="block truncate">{r.name}</span>
-                      {r.startedOn && <span className="block text-[11px] font-normal text-muted-foreground">since {longDay(r.startedOn)}</span>}
+                      {r.startedOn && <span className="block text-[11px] font-normal text-muted-foreground">since {longDay(r.startedOn)}{kind === "year" ? ` · ${r.summaries} month${r.summaries === 1 ? "" : "s"} stored` : ""}</span>}
                     </span>
                     <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold", CHIP[st])}>{st === "approved" ? "Approved" : st === "draft" ? "Draft" : st === "ready" ? "Locked" : "None"}</span>
                   </button>
@@ -96,7 +100,7 @@ export function SinceReports({ tabs }: { tabs: React.ReactNode }) {
             })}
           </ul>
           <div className="flex min-h-[24rem] min-w-0 flex-col gap-2">
-            {open ? <SincePanel key={open.client} row={open} preparedBy={preparedBy} onChanged={refresh} /> : <EmptyState icon={FileText} title="Pick a client" description="Open a client to see their starting point and the report." />}
+            {open ? <SincePanel key={`${kind}|${open.client}`} kind={kind} row={open} preparedBy={preparedBy} onChanged={refresh} /> : <EmptyState icon={FileText} title="Pick a client" description="Open a client to see their starting point and the report." />}
           </div>
         </div>
       )}
@@ -104,9 +108,9 @@ export function SinceReports({ tabs }: { tabs: React.ReactNode }) {
   );
 }
 
-function SincePanel({ row, preparedBy, onChanged }: { row: SinceOverviewRow; preparedBy: string; onChanged: () => Promise<void> }) {
+function SincePanel({ kind, row, preparedBy, onChanged }: { kind: PageKind; row: SinceOverviewRow; preparedBy: string; onChanged: () => Promise<void> }) {
   const [base, setBase] = React.useState<{ startedOn: string | null; baseline: StoredBaseline | null; history: BaselineMeta[] } | undefined>(undefined);
-  const [rep, setRep] = React.useState<StoredSince | null | undefined>(undefined);
+  const [rep, setRep] = React.useState<StoredPage | null | undefined>(undefined);
   const [busy, setBusy] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [asking, setAsking] = React.useState(false);
@@ -114,13 +118,13 @@ function SincePanel({ row, preparedBy, onChanged }: { row: SinceOverviewRow; pre
   const frame = React.useRef<HTMLIFrameElement>(null);
   const load = React.useCallback(async () => {
     try {
-      const [b, r] = await Promise.all([baselineOf(row.client), sinceOne(row.client)]);
+      const [b, r] = await Promise.all([baselineOf(row.client), pageOne(kind, row.client)]);
       setBase(b);
       setRep(r.report);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [row.client]);
+  }, [row.client, kind]);
   React.useEffect(() => void load(), [load]);
 
   async function act(name: string, fn: () => Promise<unknown>) {
@@ -205,8 +209,8 @@ function SincePanel({ row, preparedBy, onChanged }: { row: SinceOverviewRow; pre
       {error && <p className="text-xs text-rose-600 [overflow-wrap:anywhere]">{error}</p>}
       {!rep ? (
         <div className="space-y-2 rounded-lg border bg-card p-4 text-sm">
-          <p>No "Since we started" report has been built for <strong>{row.name}</strong> yet. Build a draft to see the starting point beside today's numbers.</p>
-          <Button size="sm" disabled={!!busy} onClick={() => void act("build", () => sinceBuild(row.client, preparedBy))}>
+          <p>{kind === "year" ? "No year in review has been built for " : "No \"Since we started\" report has been built for "}<strong>{row.name}</strong> yet. {kind === "year" ? `Build a draft from the ${row.summaries} monthly summar${row.summaries === 1 ? "y" : "ies"} stored.` : "Build a draft to see the starting point beside today's numbers."}</p>
+          <Button size="sm" disabled={!!busy} onClick={() => void act("build", () => pageBuild(kind, row.client, preparedBy))}>
             {busy === "build" && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Build the draft
           </Button>
         </div>
@@ -217,17 +221,17 @@ function SincePanel({ row, preparedBy, onChanged }: { row: SinceOverviewRow; pre
               <span className={cn("mr-2 rounded-full px-2 py-0.5 text-[10px] font-semibold", CHIP[rep.status])}>{approved ? "Approved" : "Draft: needs your review"}</span>
               {approved ? (
                 <span className="inline-flex items-center gap-1">
-                  <Lock className="h-3 w-3" /> approved {rep.approvedAt ? when(rep.approvedAt) : ""}, numbers as of {longDay(rep.asOf)}: it stays exactly as it was
+                  <Lock className="h-3 w-3" /> approved {rep.approvedAt ? when(rep.approvedAt) : ""}, numbers {kind === "year" ? `through ${rep.asOf}` : `as of ${longDay(rep.asOf)}`}: it stays exactly as it was
                 </span>
               ) : (
                 <span>
-                  built {when(rep.builtAt)}, numbers as of {longDay(rep.asOf)}
+                  built {when(rep.builtAt)}, numbers {kind === "year" ? `through ${rep.asOf}` : `as of ${longDay(rep.asOf)}`}
                   {rep.builds > 1 ? ` (${rep.builds} times)` : ""}
                 </span>
               )}
             </div>
             <div className="flex flex-wrap gap-1.5">
-              <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void act("build", () => sinceBuild(row.client, preparedBy))} title={approved ? "Starts a new draft with today's numbers. The approved report stays as it is." : "Read today's numbers again."}>
+              <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void act("build", () => pageBuild(kind, row.client, preparedBy))} title={approved ? "Starts a new draft with today's numbers. The approved report stays as it is." : "Read today's numbers again."}>
                 {busy === "build" && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
                 {approved ? "New draft with today's numbers" : "Rebuild draft"}
               </Button>
@@ -246,7 +250,7 @@ function SincePanel({ row, preparedBy, onChanged }: { row: SinceOverviewRow; pre
               <p className="font-medium">Approve this report?</p>
               <p className="text-xs text-muted-foreground">It is locked for good: no rebuild, no edit. It gets a private link you can copy. RankLens never sends it to anyone: sending stays your action.</p>
               <div className="flex gap-2">
-                <Button size="sm" disabled={!!busy} onClick={() => void act("approve", () => sinceApprove(row.client, rep.id))}>
+                <Button size="sm" disabled={!!busy} onClick={() => void act("approve", () => pageApprove(kind, row.client, rep.id))}>
                   {busy === "approve" && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Yes, approve and lock it
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>
@@ -271,21 +275,21 @@ function SincePanel({ row, preparedBy, onChanged }: { row: SinceOverviewRow; pre
                   >
                     <Copy className="mr-1 h-3.5 w-3.5" /> {copied ? "Copied" : "Copy"}
                   </Button>
-                  <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void act("share-new", () => sinceShare(row.client, rep.id, "new"))} title="The old link stops working">
+                  <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void act("share-new", () => pageShare(kind, row.client, rep.id, "new"))} title="The old link stops working">
                     New link
                   </Button>
-                  <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void act("share-off", () => sinceShare(row.client, rep.id, "revoke"))}>
+                  <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void act("share-off", () => pageShare(kind, row.client, rep.id, "revoke"))}>
                     Turn the link off
                   </Button>
                 </div>
               ) : (
-                <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void act("share-new", () => sinceShare(row.client, rep.id, "new"))}>
+                <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void act("share-new", () => pageShare(kind, row.client, rep.id, "new"))}>
                   Make a private link
                 </Button>
               )}
             </div>
           )}
-          <iframe ref={frame} title={`${row.name}: since we started`} srcDoc={rep.html} sandbox="allow-same-origin allow-modals" className="min-h-[30rem] w-full flex-1 rounded-lg border bg-white" />
+          <iframe ref={frame} title={`${row.name}: ${kind === "year" ? "year in review" : "since we started"}`} srcDoc={rep.html} sandbox="allow-same-origin allow-modals" className="min-h-[30rem] w-full flex-1 rounded-lg border bg-white" />
         </>
       )}
     </>

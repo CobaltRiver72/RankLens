@@ -72,6 +72,25 @@ CREATE TABLE IF NOT EXISTS since_report (
 );
 CREATE INDEX IF NOT EXISTS since_report_client ON since_report (client, id);
 CREATE UNIQUE INDEX IF NOT EXISTS since_report_share ON since_report (share_token) WHERE share_token IS NOT NULL;
+
+-- "Year in review": the twelve monthly summaries as trends (docs/DATA-PLAN.md §6). Same shape as year_report: a draft can be rebuilt, an approved one is locked.
+CREATE TABLE IF NOT EXISTS year_report (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  client TEXT NOT NULL,
+  baseline_id INTEGER,
+  as_of TEXT NOT NULL,                -- yyyy-mm: the newest month it covers
+  status TEXT NOT NULL,               -- draft | approved
+  built_at INTEGER NOT NULL,
+  builds INTEGER NOT NULL DEFAULT 1,
+  approved_at INTEGER,
+  approved_by TEXT,
+  prepared_by TEXT,
+  report TEXT NOT NULL,
+  html TEXT NOT NULL,
+  share_token TEXT
+);
+CREATE INDEX IF NOT EXISTS year_report_client ON year_report (client, id);
+CREATE UNIQUE INDEX IF NOT EXISTS year_report_share ON year_report (share_token) WHERE share_token IS NOT NULL;
 `;
 
 const parse = (s, d) => {
@@ -131,11 +150,11 @@ function create(db) {
     } : null;
   const baselineRow = (r) => (r ? { id: r.id, client: r.client, startedOn: r.started_on, takenAt: r.taken_at, status: r.status, replacedAt: r.replaced_at ?? null, replacedBy: r.replaced_by ?? null, snapshot: parse(r.snapshot, null) } : null);
   const summaryRow = (r) => (r ? { client: r.client, month: r.month, takenAt: r.taken_at, snapshot: parse(r.snapshot, null) } : null);
-  const sinceRow = (r, { body = false } = {}) =>
+  const pageRow = (r, { body = false } = {}) =>
     r ? {
       id: r.id,
       client: r.client,
-      baselineId: r.baseline_id,
+      baselineId: r.baseline_id ?? null,
       asOf: r.as_of,
       status: r.status,
       builtAt: r.built_at,
@@ -146,6 +165,42 @@ function create(db) {
       hasShare: !!r.share_token,
       ...(body ? { report: parse(r.report, null), html: r.html, shareToken: r.share_token ?? null } : {}),
     } : null;
+  /** The store of one kind of stored page ("since_report", "year_report"): the newest draft is the one being worked on, an approved page is never changed. */
+  function periodReports(table) {
+    const one = (id) => prep(`SELECT * FROM ${table} WHERE id = ?`).get(Number(id));
+    return {
+      get: (id, opts) => pageRow(one(id), opts),
+      /** The client's pages, newest first (no bodies). */
+      list: (client) => prep(`SELECT * FROM ${table} WHERE client = ? ORDER BY id DESC`).all(String(client)).map((r) => pageRow(r)),
+      /** The client's newest page of any state, with its body. */
+      latest: (client) => pageRow(prep(`SELECT * FROM ${table} WHERE client = ? ORDER BY id DESC LIMIT 1`).get(String(client)), { body: true }),
+      /** { client → { id, status } } for the newest page of each client. */
+      states: () => Object.fromEntries(prep(`SELECT client, id, status FROM ${table} s WHERE id = (SELECT MAX(id) FROM ${table} x WHERE x.client = s.client)`).all().map((r) => [r.client, { id: r.id, status: r.status }])),
+      /** Save a freshly built draft: it replaces the client's open draft, or starts a new page when the newest one is approved. */
+      saveDraft({ client, baselineId = null, asOf, report, html, preparedBy = null, now = Date.now() }) {
+        const cur = prep(`SELECT * FROM ${table} WHERE client = ? AND status = 'draft' ORDER BY id DESC LIMIT 1`).get(String(client));
+        if (cur) {
+          prep(`UPDATE ${table} SET baseline_id = ?, as_of = ?, built_at = ?, builds = builds + 1, prepared_by = ?, report = ?, html = ? WHERE id = ?`).run(baselineId, asOf, now, preparedBy, JSON.stringify(report), html, cur.id);
+          return pageRow(one(cur.id), { body: true });
+        }
+        const id = Number(prep(`INSERT INTO ${table} (client, baseline_id, as_of, status, built_at, prepared_by, report, html) VALUES (?, ?, ?, 'draft', ?, ?, ?, ?)`).run(String(client), baselineId, asOf, now, preparedBy, JSON.stringify(report), html).lastInsertRowid);
+        return pageRow(one(id), { body: true });
+      },
+      approve({ id, by = null, now = Date.now() }) {
+        const cur = one(id);
+        if (!cur) return null;
+        if (cur.status === "approved") return pageRow(cur, { body: true });
+        prep(`UPDATE ${table} SET status = 'approved', approved_at = ?, approved_by = ?, share_token = ? WHERE id = ? AND status = 'draft'`).run(now, by, newToken(), Number(id));
+        return pageRow(one(id), { body: true });
+      },
+      setShare({ id, on }) {
+        const cur = one(id);
+        if (!cur || cur.status !== "approved") return null;
+        prep(`UPDATE ${table} SET share_token = ? WHERE id = ?`).run(on ? newToken() : null, Number(id));
+        return pageRow(one(id), { body: true });
+      },
+    };
+  }
   const get = (client, month) => prep("SELECT * FROM client_report WHERE client = ? AND month = ?").get(String(client), String(month));
 
   return {
@@ -198,8 +253,11 @@ function create(db) {
       if (typeof token !== "string" || token.length < 20 || token.length > 80) return null;
       const r = prep("SELECT client, month, html FROM client_report WHERE share_token = ? AND status = 'approved'").get(token);
       if (r) return { client: r.client, month: r.month, html: r.html };
-      const x = prep("SELECT client, as_of, html FROM since_report WHERE share_token = ? AND status = 'approved'").get(token);
-      return x ? { client: x.client, month: x.as_of, html: x.html } : null;
+      for (const table of ["since_report", "year_report"]) {
+        const x = prep(`SELECT client, as_of, html FROM ${table} WHERE share_token = ? AND status = 'approved'`).get(token);
+        if (x) return { client: x.client, month: x.as_of, html: x.html };
+      }
+      return null;
     },
     // --- baselines -----------------------------------------------------------------------------------------------------------
     /** The client's active baseline (with its snapshot), or null. */
@@ -245,37 +303,9 @@ function create(db) {
       return { summary: summaryRow(prep("SELECT * FROM monthly_summary WHERE client = ? AND month = ?").get(String(client), String(month))), created: Number(r.changes) > 0 };
     },
 
-    // --- "Since we started" ---------------------------------------------------------------------------------------------------
-    sinceGet: (id, opts) => sinceRow(prep("SELECT * FROM since_report WHERE id = ?").get(Number(id)), opts),
-    /** The client's reports, newest first (no bodies). */
-    sinceList: (client) => prep("SELECT * FROM since_report WHERE client = ? ORDER BY id DESC").all(String(client)).map((r) => sinceRow(r)),
-    /** The client's newest report of any state, with its body. */
-    sinceLatest: (client) => sinceRow(prep("SELECT * FROM since_report WHERE client = ? ORDER BY id DESC LIMIT 1").get(String(client)), { body: true }),
-    /** Which clients have a "Since we started" report, and its state: { client → { id, status } } for the newest of each. */
-    sinceStates: () => Object.fromEntries(prep("SELECT client, id, status FROM since_report s WHERE id = (SELECT MAX(id) FROM since_report x WHERE x.client = s.client)").all().map((r) => [r.client, { id: r.id, status: r.status }])),
-    /** Save a freshly built draft: it replaces the client's open draft, or starts a new report when the newest one is approved. */
-    saveSinceDraft({ client, baselineId, asOf, report, html, preparedBy = null, now = Date.now() }) {
-      const cur = prep("SELECT * FROM since_report WHERE client = ? AND status = 'draft' ORDER BY id DESC LIMIT 1").get(String(client));
-      if (cur) {
-        prep("UPDATE since_report SET baseline_id = ?, as_of = ?, built_at = ?, builds = builds + 1, prepared_by = ?, report = ?, html = ? WHERE id = ?").run(Number(baselineId), asOf, now, preparedBy, JSON.stringify(report), html, cur.id);
-        return sinceRow(prep("SELECT * FROM since_report WHERE id = ?").get(cur.id), { body: true });
-      }
-      const id = Number(prep("INSERT INTO since_report (client, baseline_id, as_of, status, built_at, prepared_by, report, html) VALUES (?, ?, ?, 'draft', ?, ?, ?, ?)").run(String(client), Number(baselineId), asOf, now, preparedBy, JSON.stringify(report), html).lastInsertRowid);
-      return sinceRow(prep("SELECT * FROM since_report WHERE id = ?").get(id), { body: true });
-    },
-    approveSince({ id, by = null, now = Date.now() }) {
-      const cur = prep("SELECT * FROM since_report WHERE id = ?").get(Number(id));
-      if (!cur) return null;
-      if (cur.status === "approved") return sinceRow(cur, { body: true });
-      prep("UPDATE since_report SET status = 'approved', approved_at = ?, approved_by = ?, share_token = ? WHERE id = ? AND status = 'draft'").run(now, by, newToken(), Number(id));
-      return sinceRow(prep("SELECT * FROM since_report WHERE id = ?").get(Number(id)), { body: true });
-    },
-    setSinceShare({ id, on }) {
-      const cur = prep("SELECT * FROM since_report WHERE id = ?").get(Number(id));
-      if (!cur || cur.status !== "approved") return null;
-      prep("UPDATE since_report SET share_token = ? WHERE id = ?").run(on ? newToken() : null, Number(id));
-      return sinceRow(prep("SELECT * FROM since_report WHERE id = ?").get(Number(id)), { body: true });
-    },
+    // --- "Since we started" and "Year in review": one stored page per client, draft until approved ---------------------------------------
+    since: periodReports("since_report"),
+    year: periodReports("year_report"),
 
     /**
      * A consistent copy of the whole file to `dest`, taken while the store stays live (the daily off-site backup reads it). Written under a
