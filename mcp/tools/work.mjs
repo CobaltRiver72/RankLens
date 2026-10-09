@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { WORK_KINDS, WORK_KIND_BY_KEY, kindLabel } from "../../src/lib/work/types.ts";
 import { lineProblem } from "../../src/lib/report/evidence.ts";
+import { effectiveDue } from "../../src/lib/work/board.ts";
 import { buildWorkItem, isOverdue, patchWorkItem, playbookCandidates, activeSteps, withStepAdded, withStepRemoved } from "../../src/lib/work/model.ts";
 import { CLAUDE, clock, randomId, readTables, writeTables } from "../vaultWrite.mjs";
 import {
@@ -25,7 +26,8 @@ import {
 // The no-disavow rule: the kind exists in the app, never through the MCP.
 const MCP_KINDS = WORK_KINDS.filter((k) => k.key !== "disavow").map((k) => k.key);
 const KIND = z.enum(MCP_KINDS).describe(`Work kind. One of: ${WORK_KINDS.filter((k) => k.key !== "disavow").map((k) => `${k.key} (${k.label})`).join(", ")}`);
-const STATUS = z.enum(["planned", "doing", "done", "dropped"]);
+// "doing" is what is stored; the app calls it In progress, and so do the tool descriptions.
+const STATUS = z.enum(["planned", "doing", "done", "dropped"]).describe("planned | doing (shown as \"In progress\" in the app) | done | dropped");
 const PRIORITY = z.enum(["low", "medium", "high"]);
 const AREA = z.enum(["onpage", "offpage", "technical", "content", "gmb", "reporting"]);
 const SUBJECT_KIND = z.enum(["site", "page", "keyword", "domain"]);
@@ -33,7 +35,7 @@ const SUBJECT_KIND = z.enum(["site", "page", "keyword", "domain"]);
 const workItemId = (projectId, dedupeKey) => (dedupeKey ? `wi|claude|${projectId}|${dedupeKey}` : `wi|${randomId()}`);
 
 /** A work item as tools show it. */
-export function showWork(i, month = clock().month) {
+export function showWork(i, month = clock().month, today = clock().today) {
   return {
     id: i.id,
     title: i.title,
@@ -43,11 +45,12 @@ export function showWork(i, month = clock().month) {
     status: i.status,
     priority: i.priority,
     plannedFor: i.plannedFor ?? null,
+    dueOn: i.dueOn ?? null,
     subject: i.subjectValue ? `${i.subjectKind}: ${i.subjectValue}` : i.subjectKind,
     doneOn: i.doneOn ?? null,
     observed: i.observed ?? null,
     notes: i.notes ?? null,
-    overdue: isOverdue(i, month),
+    overdue: isOverdue(i, month, today),
     ...(i.playbookId ? { playbookId: i.playbookId, stepKey: i.stepKey } : {}),
     ...(i.evidence ? { evidence: i.evidence } : {}),
     createdBy: i.createdBy ?? "operator",
@@ -71,7 +74,8 @@ const WORK_FIELDS = {
   subjectKind: SUBJECT_KIND.optional().describe("Defaults to the kind's usual subject."),
   subjectValue: z.string().max(1000).optional().describe("The page URL, keyword or domain it is about. Empty for sitewide work."),
   priority: PRIORITY.optional(),
-  plannedFor: MONTH.optional().describe("yyyy-mm. Default: this month."),
+  plannedFor: MONTH.optional().describe("yyyy-mm. Default: this month (or the month of dueOn, when that is given)."),
+  dueOn: DAY.optional().describe("yyyy-mm-dd: the day it is due, inside the planned month. Once set, the item counts as overdue from the day after it; without one, from the month turning."),
   status: STATUS.optional().describe("Default planned."),
   doneOn: DAY.optional().describe("With status done: when it was done. Default today."),
   observed: z.string().max(4000).optional().describe("What changed afterwards (self-reported)."),
@@ -163,7 +167,8 @@ export function registerWorkTools(server) {
     title: z.string().max(300).optional(),
     status: STATUS.optional().describe('"dropped" retires the item (it is never deleted).'),
     priority: PRIORITY.optional(),
-    plannedFor: MONTH.optional(),
+    plannedFor: MONTH.optional().describe("Moving to another month drops the old due day unless a new dueOn inside the new month is given."),
+    dueOn: DAY.nullable().optional().describe("yyyy-mm-dd, inside the planned month. null clears the due day."),
     subjectKind: SUBJECT_KIND.optional(),
     subjectValue: z.string().max(1000).optional(),
     notes: z.string().max(4000).optional(),
@@ -176,6 +181,8 @@ export function registerWorkTools(server) {
 
   async function updateWorkItem({ id, dryRun, ...patch }, summary) {
     const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+    // null clears the due day: the key stays, with no value, so the patch overwrites it.
+    if (clean.dueOn === null) clean.dueOn = undefined;
     if (clean.clientLine !== undefined) {
       const bad = lineProblem(clean.clientLine);
       if (bad) throw new Error(`clientLine: ${bad}`);
@@ -200,7 +207,8 @@ export function registerWorkTools(server) {
     "update_work_item",
     {
       title: "Update a work item",
-      description: "Change a work item's status, priority, month, subject, notes. Moving to done stamps doneOn; moving off done clears it. status dropped retires it.",
+      description:
+        "Change a work item's status, priority, month, due day, subject, notes. Moving to done stamps doneOn; moving off done clears it. status dropped retires it. status doing is \"In progress\" in the app. dueOn sets the day it is due inside the month (null clears it); moving the item to another month drops the old day.",
       inputSchema: UPDATE_FIELDS,
     },
     guarded((args) => updateWorkItem(args, (w, dry) => `${dry ? "Would set the work item to" : "Work item is now"} ${w.status}.`)),
@@ -223,7 +231,7 @@ export function registerWorkTools(server) {
     {
       title: "List work items",
       description:
-        "A client's work items with filters. overdue: planned for a month before this one and not done or dropped. Paged with cursor.",
+        "A client's work items with filters. overdue: still planned or in progress and past its due day (or, with no due day, planned for a month before this one). dueBefore: items whose due day (or, with none, the last day of their month) is before that date. Each item carries dueOn. Paged with cursor.",
       inputSchema: {
         project: PROJECT,
         status: z.union([STATUS, z.array(STATUS)]).optional(),
@@ -232,6 +240,8 @@ export function registerWorkTools(server) {
         kind: z.string().optional(),
         subjectContains: z.string().optional(),
         overdue: z.boolean().optional(),
+        priority: PRIORITY.optional(),
+        dueBefore: DAY.optional().describe("Only items due before this day (yyyy-mm-dd). An item with no due day counts as due on the last day of its month."),
         createdBy: z.enum(["claude", "operator"]).optional(),
         cursor: CURSOR,
         pageSize: PAGE_SIZE,
@@ -240,7 +250,7 @@ export function registerWorkTools(server) {
     guarded(async (a) => {
       const p = await resolveProject(a.project);
       const { tables } = await readTables(["workItem"]);
-      const month = clock().month;
+      const { month, today } = clock();
       const statuses = a.status ? [a.status].flat() : null;
       const needle = a.subjectContains?.toLowerCase();
       const rows = (tables.workItem || [])
@@ -250,10 +260,12 @@ export function registerWorkTools(server) {
         .filter((w) => !a.area || w.area === a.area)
         .filter((w) => !a.kind || w.kind === a.kind)
         .filter((w) => !needle || (w.subjectValue || "").toLowerCase().includes(needle) || (w.title || "").toLowerCase().includes(needle))
-        .filter((w) => a.overdue === undefined || isOverdue(w, month) === a.overdue)
+        .filter((w) => a.overdue === undefined || isOverdue(w, month, today) === a.overdue)
+        .filter((w) => !a.priority || w.priority === a.priority)
+        .filter((w) => !a.dueBefore || (!!w.plannedFor && effectiveDue(w) < a.dueBefore))
         .filter((w) => !a.createdBy || (a.createdBy === "claude" ? w.createdBy === "claude" : w.createdBy !== "claude"))
-        .sort((x, y) => (x.plannedFor || "").localeCompare(y.plannedFor || "") || x.createdAt - y.createdAt);
-      const page = paginate(rows.map((w) => showWork(w, month)), a.cursor, a.pageSize);
+        .sort((x, y) => (x.plannedFor || "").localeCompare(y.plannedFor || "") || (x.dueOn || "9").localeCompare(y.dueOn || "9") || x.createdAt - y.createdAt);
+      const page = paginate(rows.map((w) => showWork(w, month, today)), a.cursor, a.pageSize);
       return json({ project: projectRef(p), ...page });
     }),
   );

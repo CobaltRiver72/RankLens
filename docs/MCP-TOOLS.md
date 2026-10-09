@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 152 tools: 133 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 153 tools: 134 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -20,7 +20,8 @@ Add one item to a client's Work Plan (or, with status done, to the Work Log). Id
 | `subjectKind` | `site` \| `page` \| `keyword` \| `domain` |  | Defaults to the kind's usual subject. |
 | `subjectValue` | string |  | The page URL, keyword or domain it is about. Empty for sitewide work. |
 | `priority` | `low` \| `medium` \| `high` |  |  |
-| `plannedFor` | string |  | yyyy-mm. Default: this month. |
+| `plannedFor` | string |  | yyyy-mm. Default: this month (or the month of dueOn, when that is given). |
+| `dueOn` | string |  | yyyy-mm-dd: the day it is due, inside the planned month. Once set, the item counts as overdue from the day after it; without one, from the month turning. |
 | `status` | `planned` \| `doing` \| `done` \| `dropped` |  | Default planned. |
 | `doneOn` | string |  | With status done: when it was done. Default today. |
 | `observed` | string |  | What changed afterwards (self-reported). |
@@ -38,12 +39,12 @@ Add up to 500 work items in one write (one read and one precondition round trip)
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string |  | Default project for items that do not name one. |
-| `items` | { project?: string, kind: `entity` \| `internal-links` \| `schema` \| `headings` \| `title-meta` \| `copy` \| `images` \| `nap` \| `socials` \| `schema-sameas` \| `homepage-fixes` \| `new-page` \| `service-page` \| `location-page` \| `blog` \| `faq` \| `indexing` \| `redirect` \| `speed` \| `sitemap` \| `canonical` \| `outreach` \| `citation` \| `guest-post` \| `link-purchase` \| `force-index` \| `pr` \| `citations-campaign` \| `gmb-categories` \| `gmb-services` \| `gmb-post` \| `gmb-photos` \| `gmb-reviews` \| `gmb-hours` \| `monthly-report` \| `client-call` \| `audit`, title?: string, subjectKind?: `site` \| `page` \| `keyword` \| `domain`, subjectValue?: string, priority?: `low` \| `medium` \| `high`, plannedFor?: string, status?: `planned` \| `doing` \| `done` \| `dropped`, doneOn?: string, observed?: string, notes?: string, clientLine?: string, redirect?: { from: string, to: string }, evidence?: string, dedupeKey?: string }[] | yes |  |
+| `items` | { project?: string, kind: `entity` \| `internal-links` \| `schema` \| `headings` \| `title-meta` \| `copy` \| `images` \| `nap` \| `socials` \| `schema-sameas` \| `homepage-fixes` \| `new-page` \| `service-page` \| `location-page` \| `blog` \| `faq` \| `indexing` \| `redirect` \| `speed` \| `sitemap` \| `canonical` \| `outreach` \| `citation` \| `guest-post` \| `link-purchase` \| `force-index` \| `pr` \| `citations-campaign` \| `gmb-categories` \| `gmb-services` \| `gmb-post` \| `gmb-photos` \| `gmb-reviews` \| `gmb-hours` \| `monthly-report` \| `client-call` \| `audit`, title?: string, subjectKind?: `site` \| `page` \| `keyword` \| `domain`, subjectValue?: string, priority?: `low` \| `medium` \| `high`, plannedFor?: string, dueOn?: string, status?: `planned` \| `doing` \| `done` \| `dropped`, doneOn?: string, observed?: string, notes?: string, clientLine?: string, redirect?: { from: string, to: string }, evidence?: string, dedupeKey?: string }[] | yes |  |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `update_work_item`
 
-Change a work item's status, priority, month, subject, notes. Moving to done stamps doneOn; moving off done clears it. status dropped retires it.
+Change a work item's status, priority, month, due day, subject, notes. Moving to done stamps doneOn; moving off done clears it. status dropped retires it. status doing is "In progress" in the app. dueOn sets the day it is due inside the month (null clears it); moving the item to another month drops the old day.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -51,7 +52,8 @@ Change a work item's status, priority, month, subject, notes. Moving to done sta
 | `title` | string |  |  |
 | `status` | `planned` \| `doing` \| `done` \| `dropped` |  | "dropped" retires the item (it is never deleted). |
 | `priority` | `low` \| `medium` \| `high` |  |  |
-| `plannedFor` | string |  | yyyy-mm |
+| `plannedFor` | string |  | Moving to another month drops the old due day unless a new dueOn inside the new month is given. |
+| `dueOn` | string \| null |  | yyyy-mm-dd, inside the planned month. null clears the due day. |
 | `subjectKind` | `site` \| `page` \| `keyword` \| `domain` |  |  |
 | `subjectValue` | string |  |  |
 | `notes` | string |  |  |
@@ -710,7 +712,7 @@ Every known backlink that reaches one of a client's pages: links naming the exac
 
 ### `list_work_items`
 
-A client's work items with filters. overdue: planned for a month before this one and not done or dropped. Paged with cursor.
+A client's work items with filters. overdue: still planned or in progress and past its due day (or, with no due day, planned for a month before this one). dueBefore: items whose due day (or, with none, the last day of their month) is before that date. Each item carries dueOn. Paged with cursor.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -721,6 +723,8 @@ A client's work items with filters. overdue: planned for a month before this one
 | `kind` | string |  |  |
 | `subjectContains` | string |  |  |
 | `overdue` | boolean |  |  |
+| `priority` | `low` \| `medium` \| `high` |  |  |
+| `dueBefore` | string |  | Only items due before this day (yyyy-mm-dd). An item with no due day counts as due on the last day of its month. |
 | `createdBy` | `claude` \| `operator` |  |  |
 | `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
 | `pageSize` | integer |  | Rows per page (default 100, max 500). |
@@ -748,6 +752,20 @@ Every client × every step of a playbook for one month, with each cell's status 
 The work kinds (with area and default subject) accepted by the work and playbook tools.
 
 _No input._
+
+### `work_across_clients`
+
+Read-only: every client's open work (planned and in progress) for a month, in the groups the 'Work · all clients' screen shows. overdue: past its due day, or (no due day) planned for an earlier month, whatever month you ask for. today: due today. thisWeek: due after today and up to Sunday. laterThisMonth: the rest of the month's open work (due later, or with no due day). nextUp: the top 5 by due day (an item with no due day counts as the end of its month), then priority. Reads the table itself, so work added a moment ago is in it. status 'doing' is 'In progress' in the app. Filters: project, area, status (planned | doing | overdue), priority. limit caps the rows in each group (the counts are always complete).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `month` | string |  | yyyy-mm. Default: this month. |
+| `today` | string |  | Treat this as today (yyyy-mm-dd). Default: today. |
+| `project` | string |  | Only this client. |
+| `area` | `onpage` \| `offpage` \| `technical` \| `content` \| `gmb` \| `reporting` |  |  |
+| `status` | `planned` \| `doing` \| `overdue` |  |  |
+| `priority` | `low` \| `medium` \| `high` |  |  |
+| `limit` | integer |  | Most rows per group (default 100). |
 
 ### `list_issues`
 
@@ -1782,7 +1800,7 @@ Completed work for a project, newest first, with the date it was done and what w
 
 ### `work_plan`
 
-Open (planned/doing) work for a project, grouped by the month it is planned for.
+Open (planned / doing, which the app calls In progress) work for a project, grouped by the month it is planned for, each with its due day when it has one.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

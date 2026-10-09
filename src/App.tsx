@@ -31,6 +31,7 @@ const RankTracker = React.lazy(() => import("@/views/RankTracker").then((m) => (
 const Competitors = React.lazy(() => import("@/views/Competitors").then((m) => ({ default: m.Competitors })));
 const AiVisibility = React.lazy(() => import("@/views/AiVisibility").then((m) => ({ default: m.AiVisibility })));
 const WorkPlan = React.lazy(() => import("@/views/WorkPlan").then((m) => ({ default: m.WorkPlan })));
+const WorkAcross = React.lazy(() => import("@/views/WorkAcross").then((m) => ({ default: m.WorkAcross })));
 const Campaigns = React.lazy(() => import("@/views/Campaigns").then((m) => ({ default: m.Campaigns })));
 const Cannibalisation = React.lazy(() => import("@/views/Cannibalisation").then((m) => ({ default: m.Cannibalisation })));
 const Issues = React.lazy(() => import("@/views/Issues").then((m) => ({ default: m.Issues })));
@@ -66,6 +67,7 @@ const VIEW_MODULES = [
   () => import("@/views/AiVisibility"),
   () => import("@/views/WorkPlan"),
   () => import("@/views/Campaigns"),
+  () => import("@/views/WorkAcross"),
   () => import("@/views/Issues"),
   () => import("@/views/Cannibalisation"),
   () => import("@/views/LinkPlan"),
@@ -83,7 +85,7 @@ function ViewFallback() {
 }
 
 /** Views that belong to no one client, and so outlive a switch between them. */
-const ALL_CLIENT_VIEWS = new Set<ViewKey>(["campaigns", "marketplace", "fleetissues", "fleetactivity", "portfolio", "linkspend", "reports"]);
+const ALL_CLIENT_VIEWS = new Set<ViewKey>(["campaigns", "workacross", "marketplace", "fleetissues", "fleetactivity", "portfolio", "linkspend", "reports"]);
 
 /**
  * The drawer outlives views, so it gets a boundary of its own; a crash in it
@@ -268,6 +270,7 @@ export default function App() {
               {view === "ai" && <AiVisibility />}
               {view === "workplan" && <WorkPlan />}
               {view === "campaigns" && <Campaigns />}
+              {view === "workacross" && <WorkAcross />}
               {view === "issues" && <Issues />}
               {view === "fleetissues" && <FleetIssues />}
               {view === "linkplan" && <LinkPlan />}

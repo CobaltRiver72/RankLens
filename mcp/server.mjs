@@ -18,6 +18,7 @@ import { anchorClassifier, linksWithQuarantine } from "./anchors.mjs";
 import { readTables } from "./vaultWrite.mjs";
 import { annotationsInRange, registerAnnotationTools } from "./tools/annotations.mjs";
 import { registerWorkTools } from "./tools/work.mjs";
+import { registerWorkAcrossTools } from "./tools/workAcross.mjs";
 import { registerIssueTools } from "./tools/issues.mjs";
 import { registerRankTools } from "./tools/rank.mjs";
 import { registerLocalTools } from "./tools/local.mjs";
@@ -886,7 +887,7 @@ server.registerTool(
   "work_plan",
   {
     title: "Work plan",
-    description: "Open (planned/doing) work for a project, grouped by the month it is planned for.",
+    description: "Open (planned / doing, which the app calls In progress) work for a project, grouped by the month it is planned for, each with its due day when it has one.",
     inputSchema: { project: z.string().optional() },
   },
   async ({ project }) => {
@@ -903,6 +904,7 @@ server.registerTool(
         subject: i.subjectValue ?? null,
         status: i.status,
         priority: i.priority,
+        dueOn: i.dueOn ?? null,
       });
     }
     return json({ project: p.project.name, openTotal: open.length, byMonth });
@@ -1027,6 +1029,7 @@ server.registerTool(
 );
 
 registerWorkTools(server);
+registerWorkAcrossTools(server);
 registerIssueTools(server);
 registerAnnotationTools(server);
 registerRankTools(server);

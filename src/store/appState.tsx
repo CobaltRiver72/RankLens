@@ -26,6 +26,7 @@ export type ViewKey =
   | "ai"
   | "workplan"
   | "campaigns"
+  | "workacross"
   | "marketplace"
   | "issues"
   | "fleetissues"

@@ -25,6 +25,8 @@ export interface NewWorkInput extends Provenance {
   subjectKind?: WorkSubjectKind;
   subjectValue?: string;
   plannedFor?: string;
+  /** yyyy-mm-dd, inside the planned month (or, with no plannedFor given, it sets the month). */
+  dueOn?: string;
   priority?: WorkPriority;
   status?: WorkStatus;
   /** Explicit completion date, for logging work finished before it was recorded. */
@@ -49,9 +51,22 @@ export interface Clock {
   month: string;
 }
 
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A due day must be a real yyyy-mm-dd inside the planned month. Throws the sentence a person should read. */
+export function checkDueOn(dueOn: string, plannedFor: string | undefined): void {
+  if (!DAY_RE.test(dueOn) || Number.isNaN(Date.parse(`${dueOn}T00:00:00Z`)) || new Date(`${dueOn}T00:00:00Z`).toISOString().slice(0, 10) !== dueOn) {
+    throw new Error(`The due day ${dueOn} is not a date (use yyyy-mm-dd).`);
+  }
+  if (plannedFor && !dueOn.startsWith(`${plannedFor}-`)) throw new Error(`The due day ${dueOn} is not inside the planned month ${plannedFor}.`);
+}
+
 export function buildWorkItem(input: NewWorkInput, id: string, clock: Clock): WorkItem {
   const def = WORK_KIND_BY_KEY.get(input.kind);
   const status = input.status ?? "planned";
+  const dueOn = input.dueOn || undefined;
+  const plannedFor = input.plannedFor || (dueOn ? dueOn.slice(0, 7) : clock.month);
+  if (dueOn) checkDueOn(dueOn, plannedFor);
   return {
     id,
     projectId: input.projectId,
@@ -67,7 +82,8 @@ export function buildWorkItem(input: NewWorkInput, id: string, clock: Clock): Wo
     // `||`, not `??`: a cleared date input hands over "", and a done item with
     // doneOn "" fell out of the Plan (it is done) AND the Log (which needs a
     // date) — there, but visible nowhere.
-    plannedFor: input.plannedFor || clock.month,
+    plannedFor,
+    ...(dueOn ? { dueOn } : {}),
     doneOn: status === "done" ? input.doneOn || clock.today : undefined,
     observed: input.observed?.trim() || undefined,
     notes: input.notes,
@@ -96,6 +112,10 @@ export function buildWorkItem(input: NewWorkInput, id: string, clock: Clock): Wo
  */
 export function patchWorkItem(cur: WorkItem, patch: Partial<WorkItem>, clock: Clock): WorkItem {
   const next: WorkItem = { ...cur, ...patch, updatedAt: clock.now };
+  // The due day lives inside the planned month. A new due day is checked against the month it will have; moving the item to another
+  // month without a new day drops the old one (a day in the wrong month would say "overdue" about the wrong thing).
+  if (patch.dueOn) checkDueOn(patch.dueOn, next.plannedFor);
+  else if (!next.dueOn || (next.plannedFor && !next.dueOn.startsWith(`${next.plannedFor}-`))) next.dueOn = undefined;
   if (patch.status && patch.status !== cur.status) {
     if (patch.status === "done") {
       next.doneOn = patch.doneOn || cur.doneOn || clock.today;
@@ -114,9 +134,14 @@ export function patchWorkItem(cur: WorkItem, patch: Partial<WorkItem>, clock: Cl
   return next;
 }
 
-/** Overdue: planned for a month before this one and still not done or dropped. */
-export function isOverdue(item: WorkItem, month: string): boolean {
-  return (item.status === "planned" || item.status === "doing") && !!item.plannedFor && item.plannedFor < month;
+/**
+ * Overdue: still planned or in progress, and past its time. With a due day (and `today` given) that is the day after it; otherwise it
+ * is the month turning: planned for a month before this one.
+ */
+export function isOverdue(item: WorkItem, month: string, today?: string): boolean {
+  if (item.status !== "planned" && item.status !== "doing") return false;
+  if (item.dueOn && today) return item.dueOn < today;
+  return !!item.plannedFor && item.plannedFor < month;
 }
 
 // --- playbooks ---------------------------------------------------------------

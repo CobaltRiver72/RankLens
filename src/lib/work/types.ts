@@ -55,6 +55,11 @@ export interface WorkItem extends Provenance {
    * rather than a backlog. A backlog is an unordered pile; a plan says when.
    */
   plannedFor?: string;
+  /**
+   * yyyy-mm-dd, optional: the day it is due, inside `plannedFor`'s month. When set, "overdue" counts from that day, not from the
+   * month turning. Cleared by moving the item to another month (unless a day in the new month is given).
+   */
+  dueOn?: string;
   /** yyyy-mm-dd. Set when status becomes "done" — the dated intervention. */
   doneOn?: string;
   /** What changed afterwards, in the operator's own words. Self-reported. */
@@ -193,7 +198,8 @@ export const AREA_ORDER: WorkArea[] = ["onpage", "content", "technical", "offpag
 
 export const STATUS_LABEL: Record<WorkStatus, string> = {
   planned: "Planned",
-  doing: "Doing",
+  // Stored as "doing"; the screen and the tools say "In progress".
+  doing: "In progress",
   done: "Done",
   dropped: "Dropped",
 };
