@@ -192,10 +192,11 @@ export async function loadFromVault() {
 /**
  * A signed-in request to the hosted site: signs in only when there is no
  * session or it was refused, and waits out one 429 for as long as the server's
- * Retry-After asks. Shared by the vault read and the per-client GSC API.
+ * Retry-After asks (unless waitOn429 is false: the caller has a way round it).
+ * Shared by the vault read and the per-client GSC API.
  * @param {string} pathAndQuery e.g. "/api/gsc/summary?client=acme"
  */
-export async function authedFetch(pathAndQuery, init = {}) {
+export async function authedFetch(pathAndQuery, init = {}, { waitOn429 = true } = {}) {
   if (transport) return transport(pathAndQuery, init);
   const get = async () => {
     jar ??= await signIn();
@@ -207,7 +208,7 @@ export async function authedFetch(pathAndQuery, init = {}) {
     jar = null;
     res = await get();
   }
-  if (res.status === 429) {
+  if (res.status === 429 && waitOn429) {
     const waitMs = Math.min(MAX_RETRY_WAIT_MS, 1000 * (Number(res.headers.get("retry-after")) || 30));
     console.error(`[ranklens] hosted site rate-limited; retrying in ${Math.round(waitMs / 1000)}s`);
     await new Promise((r) => setTimeout(r, waitMs));

@@ -237,7 +237,7 @@ export function registerAiTools(server) {
     {
       title: "Switch a client's AI tracking on or off, or change its tier",
       description:
-        "Switching ON spends money from then on (weekly or monthly runs), so it is a dry run until confirm: true: call it first without confirm, show the user the cost per cycle and a month, and apply only on their yes. Switching OFF or changing nothing that raises the cost needs no confirm. Fields: on, tier (core | standard | full | custom; core is the recommended start), platforms (with tier custom), cadence (weekly | monthly), starredDaily, apiPromptLimit. Claude and Perplexity can't be added until their price has been measured (run_ai_pilot). It never changes the prompts.",
+        "Switching ON spends money from then on (weekly or monthly runs), so it is a dry run until confirm: true: call it first without confirm, show the user the cost per cycle and a month, and apply only on their yes. Switching OFF or changing nothing that raises the cost needs no confirm but applies at once: preview it with dryRun: true. Fields: on, tier (core | standard | full | custom; core is the recommended start), platforms (with tier custom), cadence (weekly | monthly), starredDaily, apiPromptLimit. Claude and Perplexity can't be added until their price has been measured (run_ai_pilot). It never changes the prompts.",
       inputSchema: {
         project: PROJECT,
         on: z.boolean().optional(),
@@ -249,9 +249,10 @@ export function registerAiTools(server) {
         mentions: z.boolean().optional().describe("Monthly LLM Mentions discovery (about $0.62 a month). Switching it ON costs money: confirm."),
         sentiment: z.boolean().optional().describe("Read the sentiment of each sentence that names the client (about $0.001 each). Switching it ON costs money: confirm."),
         confirm: z.boolean().optional(),
+        dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, on, tier, platforms, cadence, starredDaily, apiPromptLimit, mentions, sentiment, confirm }) => {
+    guarded(async ({ project, on, tier, platforms, cadence, starredDaily, apiPromptLimit, mentions, sentiment, confirm, dryRun }) => {
       const p = await resolveProject(project);
       const settings = await ai("GET", `settings?client=${q(p.id)}`);
       const prompts = await savedPrompts(p.id);
@@ -276,9 +277,9 @@ export function registerAiTools(server) {
           if (!row) throw new Error("The client is gone.");
           return { ops: [{ op: "put", table: "project", row: { ...row, aiTracking: { ...next, ...(next.on && !cur.on ? { since: c.now } : {}) }, updatedBy: CLAUDE, updatedAt: c.now } }] };
         },
-        {},
+        { dryRun },
       );
-      return json({ project: projectRef(p), ...writeReport(`AI tracking is now ${summary}`, out), costAsSet: cost });
+      return json({ project: projectRef(p), ...writeReport(dryRun ? `Would set AI tracking to ${summary}` : `AI tracking is now ${summary}`, out), costAsSet: cost });
     }),
   );
 

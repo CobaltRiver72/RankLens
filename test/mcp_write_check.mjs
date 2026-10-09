@@ -367,14 +367,15 @@ async function main() {
   const gp = await call("create_game_plan_item", { project: P1.id, kind: "keyword", value: "ceramic coating test city", targetPage: "https://test-detailer.invalid/ceramic-coating/" });
   const gpDry = await call("update_game_plan_item", { id: gp.item.id, archive: true, dryRun: true });
   assert.match(gpDry.summary, /^Would archive/);
-  assert.equal((await call("game_plan", { project: P1.id })).length, 1, "a dry run archives nothing");
+  assert.equal((await call("game_plan", { project: P1.id })).items.length, 1, "a dry run archives nothing");
   const gpArch = await call("update_game_plan_item", { id: gp.item.id, archive: true });
   assert.equal(gpArch.item.archived, true);
-  assert.equal((await call("game_plan", { project: P1.id })).length, 0, "archived items leave the Game Plan");
-  assert.equal((await call("game_plan", { project: P1.id, includeArchived: true }))[0].archived, true, "…and are still there when asked for");
+  assert.equal((await call("game_plan", { project: P1.id })).items.length, 0, "archived items leave the Game Plan");
+  assert.equal((await call("game_plan", { project: P1.id })).archivedHidden, 1, "…and says how many it hid");
+  assert.equal((await call("game_plan", { project: P1.id, includeArchived: true })).items[0].archived, true, "…and are still there when asked for");
   const gpBack = await call("update_game_plan_item", { id: gp.item.id, archive: false });
   assert.match(gpBack.summary, /restored/);
-  assert.equal((await call("game_plan", { project: P1.id })).length, 1);
+  assert.equal((await call("game_plan", { project: P1.id })).items.length, 1);
   const movers = await call("rank_movers", { project: P1.id, start: "2026-05-19", end: "2026-05-28", compareStart: "2026-05-10", compareEnd: "2026-05-18" });
   assert.equal(movers.losses[0].keyword, "ceramic coating test city");
   assert.equal(movers.top3.left[0].keyword, "ceramic coating test city");
@@ -395,6 +396,14 @@ async function main() {
   await call("set_link_budget", { project: P1.id, month: PLAYBOOK_MONTH, amount: 500 });
   const lp = await call("create_link_plan_item", { project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/ceramic-coating/", anchorType: "partial", anchorText: "ceramic coating in Test City", vendor: "goodblog.example", status: "ordered", createWorkItem: true, dedupeKey: "oct-goodblog" });
   assert.equal(lp.item.price, 150, "price defaults to the vendor's");
+  // Round 8: a site that isn't in the Marketplace (a link-gap site) is planned by its domain, like the app; nonsense is refused.
+  const gapSite = await call("create_link_plan_item", { project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/ceramic-coating/", anchorType: "branded", vendor: "https://www.ZZ-Not-A-Real-Vendor-123.com/", dryRun: true });
+  assert.equal(gapSite.wrote, false);
+  assert.equal(gapSite.item.vendor, "zz-not-a-real-vendor-123.com", "kept as the site's domain");
+  assert.match(gapSite.notes[0], /not in the Link Marketplace/);
+  await assert.rejects(call("create_link_plan_item", { project: P1.id, month: PLAYBOOK_MONTH, targetPage: "https://test-detailer.invalid/", anchorType: "branded", vendor: "not a site" }), /neither a vendor/);
+  const moved = await call("update_link_plan_item", { id: lp.item.id, vendor: "other-site.example", dryRun: true });
+  assert.equal(moved.item.vendor, "other-site.example", "the vendor can be changed");
   assert.ok(lp.item.workItemId);
   const plan = await call("link_plan", { project: P1.id, month: PLAYBOOK_MONTH });
   assert.equal(plan.months[0].committed, 150);

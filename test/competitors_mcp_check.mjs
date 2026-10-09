@@ -228,6 +228,9 @@ async function main() {
   assert.equal((await call("rank_schedule", { project: P.id })).mapsSchedule.on, true);
   const mapsOnNoKey = await market("POST", `run?client=${P.id}&force=1`);
   assert.equal(mapsOnNoKey.body.run.stopped, "no DataForSEO key on this server", "map checks never spend without a key either");
+  const offDry = await call("set_maps_schedule", { project: P.id, on: false, dryRun: true });
+  assert.equal(offDry.wrote, false);
+  assert.equal((await vaultTable("project"))[0].mapsSchedule.on, true, "a dry run of OFF changes nothing (round 8)");
   await call("set_maps_schedule", { project: P.id, on: false });
   assert.equal((await vaultTable("project"))[0].mapsSchedule.on, false, "off needs no confirm");
   await call("set_rank_schedule", { project: P.id, cadence: "off" });
@@ -238,6 +241,9 @@ async function main() {
   await call("set_competitor_pulls", { project: P.id, cadence: "monthly", source: "dataforseo", limit: 1000, confirm: true });
   assert.deepEqual((await vaultTable("project"))[0].competitorPulls, { cadence: "monthly", source: "dataforseo", limit: 1000, perDomain: false });
   assert.match((await call("rank_schedule", { project: P.id })).competitorPulls.mostPerMonth, /\$0\.12 a month/);
+  const pullsOffDry = await call("set_competitor_pulls", { project: P.id, cadence: "off", dryRun: true });
+  assert.equal(pullsOffDry.wrote, false);
+  assert.equal((await vaultTable("project"))[0].competitorPulls.cadence, "monthly", "a dry run of OFF changes nothing (round 8)");
   await call("set_competitor_pulls", { project: P.id, cadence: "off" });
   assert.equal((await vaultTable("project"))[0].competitorPulls.cadence, "off");
   log("  ok: rank_schedule and set_rank_schedule — off by default, cost shown, confirm to spend, a keyword's own cadence, off without confirm");
