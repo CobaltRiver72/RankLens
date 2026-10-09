@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 194 tools: 175 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 238 tools: 219 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -165,6 +165,7 @@ Add a problem found on a client's site to its issue register (separate from the 
 | `status` | `open` \| `verified` \| `in-progress` \| `fixed` \| `wontfix` |  | Default open. |
 | `firstSeen` | string |  | yyyy-mm-dd. Default today. |
 | `notes` | string |  |  |
+| `clientLine` | string |  | The plain line a client reads about this issue: what was wrong and why it mattered, no tool names (never the title). Without one the report uses a standard line for the category. |
 | `dedupeKey` | string |  | Idempotency key, e.g. "missing-h1:/services/tint". Recording the same finding again returns the existing issue. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
@@ -175,7 +176,7 @@ Record up to 500 issues for one client in one write — an audit's findings. Ide
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
-| `issues` | { title: string, category: `technical` \| `on-page` \| `content` \| `duplication` \| `internal-links` \| `schema` \| `links` \| `gbp` \| `speed` \| `entity`, severity: `critical` \| `high` \| `medium` \| `low`, url?: string, subject?: string, evidence?: string, evidencePath?: string, sourceTool?: `linkmap` \| `ahrefs` \| `semrush` \| `gsc` \| `infranodus` \| `live-check` \| `manual`, status?: `open` \| `verified` \| `in-progress` \| `fixed` \| `wontfix`, firstSeen?: string, notes?: string, dedupeKey?: string }[] | yes |  |
+| `issues` | { title: string, category: `technical` \| `on-page` \| `content` \| `duplication` \| `internal-links` \| `schema` \| `links` \| `gbp` \| `speed` \| `entity`, severity: `critical` \| `high` \| `medium` \| `low`, url?: string, subject?: string, evidence?: string, evidencePath?: string, sourceTool?: `linkmap` \| `ahrefs` \| `semrush` \| `gsc` \| `infranodus` \| `live-check` \| `manual`, status?: `open` \| `verified` \| `in-progress` \| `fixed` \| `wontfix`, firstSeen?: string, notes?: string, clientLine?: string, dedupeKey?: string }[] | yes |  |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `update_issue`
@@ -194,6 +195,7 @@ Change an issue's status, severity, category, title, url, evidence or notes. Iss
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `evidencePath` | string |  |  |
 | `notes` | string |  |  |
+| `clientLine` | string |  | The plain line a client reads: what was wrong and why it mattered. No tool names. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `verify_issue`
@@ -1282,7 +1284,7 @@ Write (dryRun: true first). Edit an annotation on a client's timeline: move its 
 | `annotationId` | string | yes |  |
 | `date` | string |  | yyyy-mm-dd |
 | `label` | string |  |  |
-| `kind` | `launch` \| `redirect` \| `title` \| `content` \| `schema` \| `links` \| `gbp` \| `algorithm-update` \| `note` |  |  |
+| `kind` | `launch` \| `redirect` \| `title` \| `content` \| `schema` \| `links` \| `gbp` \| `algorithm-update` \| `note` \| `meta` \| `internal-links` \| `technical` \| `other` |  |  |
 | `url` | string \| null |  | null clears. |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
@@ -1384,7 +1386,7 @@ Read-only: every client's open work (planned and in progress) for a month, in th
 
 ### `list_issues`
 
-A client's issue register, worst first. Filters: status (default: the open ones — open, verified, in-progress), severity, category, url contains, who made it (createdBy), a text search. Paged.
+A client's issue register, worst first. Filters: status (default: the open ones — open, verified, in-progress), severity, category, url contains, a text search (title, notes, evidence, url, subject). Paged. Each issue carries fixedOn (the first day it became fixed) and statusChangedOn; fixed ones on the page also carry `after`: what Google did in the 28 days after the fix against the 28 before (Search Console, the same rules as work_results: too soon under 28 days, too few clicks to tell, judged against the rest of the site; a pattern, not proof). Turn it off with after=false (each reading asks the Search Console store).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1394,7 +1396,8 @@ A client's issue register, worst first. Filters: status (default: the open ones 
 | `category` | `technical` \| `on-page` \| `content` \| `duplication` \| `internal-links` \| `schema` \| `links` \| `gbp` \| `speed` \| `entity` \| string[] |  |  |
 | `url` | string |  | Only issues whose url or subject contains this. |
 | `sourceTool` | `linkmap` \| `ahrefs` \| `semrush` \| `gsc` \| `infranodus` \| `live-check` \| `manual` |  |  |
-| `createdBy` | string |  | Only issues made by this writer: "claude" (through the MCP) or "operator" (made in the app). |
+| `recordedBy` | `you` \| `claude` \| `linkmap` |  | Who recorded it: you (in the app), Claude (through this MCP) or LinkMap's crawl. |
+| `after` | boolean |  | Read what Google did after each fixed issue on the page (default true; at most 20 are read). |
 | `text` | string |  | Only issues whose title, notes, evidence, url or subject contains this (case-insensitive). |
 | `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
 | `pageSize` | integer |  | Rows per page (default 100, max 500). |
@@ -1406,6 +1409,28 @@ Counts by severity, category and status for one client — or, with no project, 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string |  | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
+### `issue_history`
+
+Every change to one issue, or to all of a client's issues, newest first: the day and time, who made it (you, Claude, LinkMap, a check), what changed (recorded, status, severity, category, checked on the live site, work item linked, an edited field) with before and after. Written by the server when a save lands, from the app and from Claude alike, and kept for good. An event marked source 'backfill' or 'backup' was recovered from the register and the daily backups when history began, not seen as it happened. Read-only.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  | The client. Not needed when issueId is given. |
+| `issueId` | string |  | One issue. |
+| `since` | string |  |  |
+| `until` | string |  |  |
+| `limit` | integer |  | Default 200. |
+
+### `issues_month`
+
+What happened to a client's issues in a month: found (by severity), fixed (each with its fixed day and how it was checked), still open at month end (high and critical listed), set aside, and what Google did after earlier fixes (about 28, 56 and 90 days on: Search Console, the same rules as work_results; a pattern, not proof). `forClient` is exactly what the monthly client report prints (plain lines, no titles, no tool names, no internal notes); the other lists are internal and carry the titles. Read-only. Needs the issue history for fixed days of issues fixed before it began (older ones fall back to their own dates).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `month` | string |  | Default last month. |
+| `after` | boolean |  | Read what Google did after (default true; each reading asks the Search Console store). |
 
 ### `list_annotations`
 

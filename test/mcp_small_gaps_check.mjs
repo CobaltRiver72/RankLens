@@ -91,8 +91,8 @@ try {
   ok("review_serp_change takes annotationId (checked against the client's annotations)");
 
   // --- list_issues filters
-  assert.deepEqual((await call("list_issues", { project: "p-a", createdBy: "claude" })).rows.map((r) => r.id), ["i2"]);
-  assert.deepEqual((await call("list_issues", { project: "p-a", createdBy: "operator" })).rows.map((r) => r.id), ["i1"]);
+  assert.deepEqual((await call("list_issues", { project: "p-a", recordedBy: "claude" })).rows.map((r) => r.id), ["i2"]);
+  assert.deepEqual((await call("list_issues", { project: "p-a", recordedBy: "you" })).rows.map((r) => r.id), ["i1"]);
   assert.deepEqual((await call("list_issues", { project: "p-a", text: "SHORT COPY" })).rows.map((r) => r.id), ["i1"]);
   assert.deepEqual((await call("list_issues", { project: "p-a", text: "gallery" })).rows.map((r) => r.id), ["i2"]);
   assert.equal((await call("list_issues", { project: "p-a", text: "no such words" })).rows.length, 0);
