@@ -153,13 +153,24 @@ never depends on someone remembering to write it down.
 | GBP rating and review count | per pull | Have |
 | Referring domains to the site and to each target page | monthly | **New**, see decision 3 |
 
-### 5.2 Baseline and monthly frozen summary
+### 5.2 Baseline and monthly frozen summary: BUILT (2026-10-09)
 
-- **Start date per client** (the day the SEO work began; set in Client → Business). On that day RankLens writes a **baseline
-  record**, a frozen copy of every number above, and it never changes. For SFSC the baseline can be back-dated: Search Console,
-  rank checks, the 7×7 and 9×9 grids and the 2026-10-07 AI round already exist.
-- **Monthly frozen summary** (the 1st of each month, per client): the same numbers for the month, written once into
-  `reports.sqlite`. Year-over-year and "since we started" read these, so they are instant and never shift.
+- **Start date per client** (the day the SEO work began; set in Client → Business as the project field `startedOn`, "yyyy-mm-dd"). The server writes the
+  client's **baseline record** within about 10 minutes of the date being saved (or at once with "Write the starting point now"). It is a frozen copy of
+  every number above as of that day, and it never changes. A date in the past is fine: each number comes from what was stored **on or nearest after** that
+  day (rank checks, map scans, the AI round, the listing's rating), or the last stored day up to 14 days before it when nothing was stored after, and the
+  baseline says per number which day it really comes from. Changing the date later writes a **new** baseline; the old one is kept and marked replaced.
+  - Holds: Search Console (the 28 days before the start day), each keyword's Google and map-pack position, the map grid scan of each keyword (with every spot's
+    rank, so the first scan can be drawn beside the newest), AI Visibility (named in X of Y per platform with brand checks left out, the round's id, and a
+    few answers' own words), the shop's rating and review count (from its map listing), referring domains by first-seen date plus Link Plan links live, and
+    work finished to date. A part with nothing stored says why (`gaps`), never a silent blank.
+  - Code: `src/lib/report/snapshot.ts` (the same builders make a baseline, a month and "now"), `aiSnapshot.ts`, `server/snapshotData.mjs`,
+    `mcp/tools/reportSnapshot.mjs`. Tables `baseline`, `monthly_summary`, `since_report` in `reports.sqlite`; SQLite triggers refuse any change to what a
+    baseline or a summary holds. Routes `GET/POST /api/reports/baseline`, `/summaries`, `/overview`.
+- **Monthly frozen summary:** the same snapshot for the month, written once into `reports.sqlite`. **Changed from the plan: it is written from the 4th, not the
+  1st**, in the same pass as the draft reports, because Search Console's last 3 days of a month are not settled on the 1st and a summary is never recomputed.
+  Each client with a baseline gets a summary for every completed month from its start month to last month that has none (a month written after the
+  month is marked `backfilled`); an existing one is never touched. `POST /api/reports/summaries/run` runs the pass now.
 
 ### 5.3 "Did it work?" for every kind of change
 
@@ -206,9 +217,9 @@ Click a marker to see what it was and Did it work? for it.
 | Report | What | Status |
 |---|---|---|
 | Monthly client report | This month vs last month, work done with proof | Have |
-| **Since we started** | Baseline vs now, on one page: clicks, impressions, keyword positions, map grid (first scan beside the newest), AI Visibility (first round vs now, with the first answers' text), reviews and rating, links built, work done | **New** |
-| **Year in review** | 12 monthly frozen summaries as trends, the biggest wins, what worked best (from §5.5), next year's plan | **New** |
-| **CEO portfolio** | Every client: start vs now, one line each, with totals (clicks gained, keywords on page 1, map coverage), plus the playbook table | **New** |
+| **Since we started** | Baseline vs now, on one page: clicks, impressions, keyword positions, map grid (first scan beside the newest), AI Visibility (first round vs now, with the first answers' text), reviews and rating, links built, work done | **Built 2026-10-09** (Reports → Since we started) |
+| **Year in review** | 12 monthly frozen summaries as trends, the biggest wins, what worked best (from §5.5), next year's plan | **Built 2026-10-09** (Reports → Year in review). It says how many months it covers until 12 are stored. *What worked best* is wired to a provider seam (`patterns` in `server/reportService.mjs`, shape `{label, measured, gains, typical}[]`) and stays out of the page until the Learn phase's playbook table supplies it |
+| **CEO portfolio** | Every client: start vs now, one line each, with totals (clicks gained, keywords on page 1, map coverage), plus the playbook table | **Built 2026-10-09** (Reports → All clients). Internal, built on demand from each baseline against its newest monthly summary; a client missing either side is listed with what is missing |
 
 Every report:
 - reads the frozen numbers;

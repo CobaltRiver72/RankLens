@@ -6,6 +6,7 @@
 import * as React from "react";
 import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
 import { db, uid, type Project } from "@/lib/db";
+import { startPatch, startedDay } from "@/lib/report/startDate";
 import { changeLog, saveChangeNote, type ChangeDay, type ChangeEventRow, type ChangeReview } from "@/lib/market/client";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -172,7 +173,7 @@ export function ChangeLog({ project }: { project: Project }) {
     setLog((cur) => (cur ? { ...cur, days: cur.days.map((d) => (d.id === id ? { ...d, review: r } : { ...d, events: d.events.map((e) => (e.id === id ? { ...e, review: r } : e)) })) } : cur));
   }, []);
 
-  const startDay = dateInput(project.startedAt) || (log?.firstCheckAt ? dateInput(log.firstCheckAt) : "");
+  const startDay = startedDay(project) || (log?.firstCheckAt ? dateInput(log.firstCheckAt) : "");
   const keywords = React.useMemo(() => [...new Set((log?.days ?? []).flatMap((d) => d.events.map((e) => e.keyword)))].sort(), [log]);
   const days = React.useMemo(() => {
     const out: ChangeDay[] = [];
@@ -185,7 +186,7 @@ export function ChangeLog({ project }: { project: Project }) {
   }, [log, startDay, keyword, only]);
 
   async function setStart(v: string) {
-    await db.project.update(project.id, { startedAt: v ? Date.parse(`${v}T00:00:00Z`) : undefined, updatedAt: Date.now() });
+    await db.project.update(project.id, startPatch(v));
   }
 
   if (error) return <p className="text-sm text-rose-600">{error}</p>;
@@ -196,7 +197,7 @@ export function ChangeLog({ project }: { project: Project }) {
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2 rounded-xl border bg-card p-4 text-xs shadow-soft">
         <label className="flex flex-col gap-1">
           <span className="font-medium">Project started</span>
-          <input type="date" value={dateInput(project.startedAt)} placeholder={startDay} onChange={(e) => void setStart(e.target.value)} className="h-8 rounded-md border bg-background px-2" aria-label="Project start date" />
+          <input type="date" value={startedDay(project)} placeholder={startDay} onChange={(e) => void setStart(e.target.value)} className="h-8 rounded-md border bg-background px-2" aria-label="Project start date" />
         </label>
         <label className="flex flex-col gap-1">
           <span className="font-medium">Keyword</span>
@@ -218,7 +219,7 @@ export function ChangeLog({ project }: { project: Project }) {
           </select>
         </label>
         <p className="min-w-[14rem] flex-1 text-muted-foreground">
-          Counting from {startDay ? dayLabel(startDay) : "the first check"}{project.startedAt ? "" : " (set the date the work started to count from there)"}. Matching the kind of page Google ranks comes first: when the top 10 turns from directories to articles, the page's layout has to change.
+          Counting from {startDay ? dayLabel(startDay) : "the first check"}{startedDay(project) ? "" : " (set the date the work started to count from there)"}. Matching the kind of page Google ranks comes first: when the top 10 turns from directories to articles, the page's layout has to change.
         </p>
       </div>
       {days.length === 0 ? (

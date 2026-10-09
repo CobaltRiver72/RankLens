@@ -134,6 +134,8 @@ export interface Project {
   rankSchedule?: RankSchedule;
   /** The day the SEO project started (ms, UTC midnight): the SERP change log counts from here. Absent = from the first check. */
   startedAt?: number;
+  /** The day the SEO work began (yyyy-mm-dd), set in Client → Business. The server writes the client's baseline from it (lib/report/startDate.ts). `startedAt` is the same day in ms. */
+  startedOn?: string;
   /** AI visibility tracking (lib/ai): OFF until switched on; nothing is sent to an AI platform before. */
   aiTracking?: AiTracking;
   /** The prompts tracked across AI platforms (about 30): small, so the vault keeps them. */

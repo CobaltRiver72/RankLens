@@ -64,6 +64,7 @@ import { mapsCheckCost } from "../src/lib/serp/depth.ts";
 import { createGeocoder } from "./geocode.mjs";
 import { gbpCompare } from "./gbpTracker.mjs";
 import { reportData } from "./reportData.mjs";
+import { marketSnapshot, specFromQuery } from "./snapshotData.mjs";
 import { reviewStats } from "../src/lib/gbp/tracking.ts";
 import { scanSummary } from "./gridScanner.mjs";
 import { areaView } from "./areaShops.mjs";
@@ -168,6 +169,15 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
         const project = readProject ? await readProject(client) : null;
         if (!project) return sendJson(res, 404, { ok: false, code: "no-such-client", message: "That client isn't in the vault (yet)." }), true;
         return sendJson(res, 200, { ok: true, ...reportData(store, project, month) }), true;
+      }
+      // The market part of a frozen snapshot (baseline, monthly summary, "now"): server/snapshotData.mjs, src/lib/report/snapshot.ts.
+      if (req.method === "GET" && p === "/api/market/snapshot") {
+        if (!needClient()) return true;
+        const spec = specFromQuery(url.searchParams);
+        if (!spec) return sendJson(res, 400, { ok: false, code: "bad-request", message: "kind=start&day=yyyy-mm-dd, kind=month&month=yyyy-mm or kind=now is required" }), true;
+        const project = readProject ? await readProject(client) : null;
+        if (!project) return sendJson(res, 404, { ok: false, code: "no-such-client", message: "That client isn't in the vault (yet)." }), true;
+        return sendJson(res, 200, { ok: true, ...marketSnapshot(store, project, spec) }), true;
       }
       if (p.startsWith("/api/market/gbp/")) {
         if (!needClient()) return true;

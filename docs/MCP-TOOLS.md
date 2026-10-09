@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 146 tools: 127 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 153 tools: 134 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -1012,6 +1012,70 @@ Builds (or rebuilds) a client's monthly report as a DRAFT, from today's numbers 
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `month` | string |  | The report month (default: last month). |
+| `preparedBy` | string |  | Printed as 'prepared by …' (the user's agency name: never added on its own). |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `client_baseline`
+
+Read-only. The baseline RankLens wrote when the client's start date was saved (Client → Business, the owner's to set; never guess one): Search Console for the 28 days before the start, every keyword's Google and map-pack position, the map grid scan of each keyword, AI Visibility (named in X of Y, brand checks left out, the round's id, a few answers' words), the shop's rating and reviews, links and work done. Every part says its source and the day it really comes from (a start date in the past uses what was stored on or nearest after it), and `gaps` says why a part is missing. It never changes: a new start date writes a new baseline and the old one is kept, marked replaced.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `includeSnapshot` | boolean |  | Include the whole snapshot (default true). |
+
+### `client_monthly_summaries`
+
+Read-only. The monthly summaries RankLens wrote once for each completed month since the client's start (from the 4th of the month, when Search Console has settled): the same numbers as the baseline, for the month. They are never recomputed, so they do not move when a matching rule changes. A summary marked `backfilled` was written after its month, from what was stored then.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `month` | string |  | One month (yyyy-mm); default: all of them. |
+
+### `client_since_report`
+
+Read-only. The stored "Since we started": the locked starting point against today's numbers on one page, every number with its source and day. Status draft = waiting for the owner's review, approved = locked. Nothing is composed here: if none has been built, it says so (build a draft with build_since_report). Drafts are the owner's to review: do not describe a draft as final, and never send a report anywhere. Approving is the owner's click, never yours.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `includeHtml` | boolean |  | Include the printable HTML page (default false). |
+
+### `client_year_review`
+
+Read-only. The stored "Year in review": the twelve monthly summaries as trends, the biggest wins, what worked best (patterns, not proof) and room for next year's plan; it says how many months it covers until a full year is stored. Status draft = waiting for the owner's review, approved = locked. Nothing is composed here: if none has been built, it says so (build a draft with build_year_review). Drafts are the owner's to review: do not describe a draft as final, and never send a report anywhere. Approving is the owner's click, never yours.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `includeHtml` | boolean |  | Include the printable HTML page (default false). |
+
+### `portfolio_report`
+
+Read-only. Every client's locked starting point against its newest frozen monthly summary, one line each, with totals (clicks gained a month, keywords on page 1, map coverage) and the playbook table across clients. INTERNAL: it is never sent to a client. A client with no start date, starting point or summary is listed with what is missing; the totals count only clients with both sides.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `includeHtml` | boolean |  | Include the printable HTML page (default false). |
+
+### `build_since_report`
+
+Builds (or rebuilds) a client's "Since we started" as a DRAFT from the stored baseline and today's numbers. Costs nothing. Needs the client's baseline (its start date saved). Rebuilding replaces the open draft; if the newest one is approved it stays as it is and a new draft starts. It does NOT approve or send anything: approving is the owner's click in the Reports screen. dryRun says what it would do.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `preparedBy` | string |  | Printed as 'prepared by …' (the user's agency name: never added on its own). |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `build_year_review`
+
+Builds (or rebuilds) a client's "Year in review" as a DRAFT from the stored baseline and monthly summaries. Costs nothing. Needs the client's baseline (its start date saved). Rebuilding replaces the open draft; if the newest one is approved it stays as it is and a new draft starts. It does NOT approve or send anything: approving is the owner's click in the Reports screen. dryRun says what it would do.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `preparedBy` | string |  | Printed as 'prepared by …' (the user's agency name: never added on its own). |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 

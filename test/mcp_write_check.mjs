@@ -257,11 +257,15 @@ async function main() {
   assert.match(dryUpdate.summary, /^Would /, "update summaries on a dry run say Would, too");
   assert.equal(dry.changes[0].before, null);
   assert.equal((await browserGet()).data.workItem.length, 0, "dry run wrote nothing");
+  // Warm the whole-vault cache BEFORE the write, so the freshness check below means something.
+  assert.equal((await call("work_plan", { project: P1.id })).openTotal, 0);
   const created = await call("create_work_item", { project: "test-detailer.invalid", kind: "title-meta", subjectValue: "https://test-detailer.invalid/ceramic-coating/", title: "Rewrite ceramic title", dedupeKey: "title:/ceramic", evidence: "SEO-Main/clients/test/audit.md", priority: "high" });
   const wid = created.item.id;
   assert.equal(created.changes[0].status, "inserted");
   assert.equal(created.changes[0].after.createdBy, "claude");
   assert.equal(created.changes[0].after.evidence, "SEO-Main/clients/test/audit.md");
+  // work_plan reads the table, not the 5-minute cached copy: the item just added is there at once (2026-10-09).
+  assert.equal((await call("work_plan", { project: P1.id })).openTotal, 1, "work_plan sees a new item straight away");
   const again = await call("create_work_item", { project: "Test Detailer", kind: "title-meta", title: "Different words", dedupeKey: "title:/ceramic" });
   assert.equal(again.item.id, wid, "same dedupeKey returns the same item");
   assert.equal(again.changes[0].status, "exists");

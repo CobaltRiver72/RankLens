@@ -12,7 +12,7 @@ export interface RankCheck {
   device?: string | null;
   /** ms */
   checkedAt: number;
-  items: readonly { type: string; rankGroup?: number | null; domain?: string; url?: string; title?: string; cid?: string }[];
+  items: readonly { type: string; rankGroup?: number | null; domain?: string; url?: string; title?: string; cid?: string; ratingValue?: number; ratingVotes?: number }[];
 }
 export interface RankIdentity {
   domain?: string | null;
@@ -54,7 +54,7 @@ export interface RankingsPart {
 const plain = (t: unknown) => String(t ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 const domainOf = (it: { domain?: string; url?: string }) => normalizeDomain(it.domain) ?? normalizeDomain(it.url);
 
-function googlePosition(items: RankCheck["items"], domain: string | null | undefined): number | null {
+export function googlePosition(items: RankCheck["items"], domain: string | null | undefined): number | null {
   const want = normalizeDomain(domain ?? undefined);
   if (!want) return null;
   let best: number | null = null;
@@ -66,18 +66,23 @@ function googlePosition(items: RankCheck["items"], domain: string | null | undef
   return best;
 }
 
-function mapPosition(items: RankCheck["items"], id: RankIdentity): number | null {
+/** The client's own listing among the map results (by website, Google listing id or name), the best-placed one. */
+export function ownMapItem(items: RankCheck["items"], id: RankIdentity): RankCheck["items"][number] | null {
   const want = normalizeDomain(id.domain ?? undefined);
   const names = (id.names ?? []).map(plain).filter((n) => n.length >= 6);
   const cids = new Set(id.cids ?? []);
-  let best: number | null = null;
+  let best: RankCheck["items"][number] | null = null;
   for (const it of items) {
     if (it.type !== "maps" || it.rankGroup == null) continue;
     const d = domainOf(it);
     const mine = (d && want && (d === want || d.endsWith(`.${want}`))) || (it.cid && cids.has(it.cid)) || (it.title && names.includes(plain(it.title)));
-    if (mine) best = best === null ? it.rankGroup : Math.min(best, it.rankGroup);
+    if (mine && (best === null || it.rankGroup < (best.rankGroup as number))) best = it;
   }
   return best;
+}
+
+export function mapPosition(items: RankCheck["items"], id: RankIdentity): number | null {
+  return ownMapItem(items, id)?.rankGroup ?? null;
 }
 
 const DAY = 86_400_000;
