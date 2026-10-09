@@ -6,12 +6,11 @@
 // OFF for every client until switched on in Settings (which shows the monthly cost first); nothing is sent to an AI platform before.
 // ---------------------------------------------------------------------------
 
-import * as React from "react";
 import * as Tabs from "@radix-ui/react-tabs";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Sparkles } from "lucide-react";
 import { db } from "@/lib/db";
-import { useAppState } from "@/store/appState";
+import { useAppState, useScreenTab } from "@/store/appState";
 import { FillView } from "@/components/ViewContainer";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
@@ -34,7 +33,7 @@ const TABS: { key: Tab; label: string }[] = [
 export function AiVisibility() {
   const { projectId } = useAppState();
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
-  const [tab, setTab] = React.useState<Tab>("overview");
+  const [tab, setTab] = useScreenTab<Tab>("overview", TABS.map((t) => t.key));
   return (
     <FillView>
       <PageHeader title="AI Visibility" subtitle="Is the client named when people ask an AI, how high, is its site cited, who else is named, and how that changes." />

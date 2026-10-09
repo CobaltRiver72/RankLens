@@ -10,7 +10,7 @@
 import * as React from "react";
 import * as Tabs from "@radix-ui/react-tabs";
 import { Link2, Upload, ShieldCheck, FileText, RefreshCw, Loader2 } from "lucide-react";
-import { useAppState } from "@/store/appState";
+import { useAppState, useScreenTab } from "@/store/appState";
 import { useBacklinkImports } from "@/lib/useBacklinks";
 import { loadSampleBacklinks } from "@/lib/backlinks/sampleData";
 import { recomputeBacklinks } from "@/lib/backlinks/importer";
@@ -55,7 +55,7 @@ const TABS: { key: BacklinkTab; label: string }[] = [
 export function Backlinks() {
   const { projectId, filters, setFilter } = useAppState();
   const saved = (filters.backlinks as { tab?: BacklinkTab } | undefined) ?? {};
-  const [tab, setTab] = React.useState<BacklinkTab>(saved.tab ?? "overview");
+  const [tab, setTab] = useScreenTab<BacklinkTab>(saved.tab ?? "overview", TABS.map((t) => t.key));
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [verifyOpen, setVerifyOpen] = React.useState(false);
   const [reportOpen, setReportOpen] = React.useState(false);

@@ -2,7 +2,7 @@ import { tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
 import { MapGrid } from "@/views/local/MapGrid";
 import * as React from "react";
 import { MapPin, Upload, AlertTriangle, Plus } from "lucide-react";
-import { useAppState } from "@/store/appState";
+import { useAppState, useScreenTab } from "@/store/appState";
 import { useLocalGrid } from "@/lib/local/useLocalGrid";
 import { setLocalPlaces } from "@/lib/local/localRules";
 import type { LocalCell } from "@/lib/local/grid";
@@ -165,7 +165,7 @@ function LocalDemand() {
 
 /** Local: the demand view (which places want which services) and the map grid (where the shop ranks on Google Maps, point by point). */
 export function Locations() {
-  const [tab, setTab] = React.useState<"demand" | "grid">("demand");
+  const [tab, setTab] = useScreenTab<"demand" | "grid">("demand", ["demand", "grid"]);
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="shrink-0 px-4 pt-3 sm:px-6">

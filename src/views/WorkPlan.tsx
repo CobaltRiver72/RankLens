@@ -19,7 +19,7 @@ import { DraftPlan } from "@/views/work/DraftPlan";
 import { useLiveQuery } from "dexie-react-hooks";
 import { ClipboardList, Plus, CalendarCheck, ListTodo } from "lucide-react";
 import { db } from "@/lib/db";
-import { useAppState } from "@/store/appState";
+import { useAppState, useScreenTab } from "@/store/appState";
 import { useCitationActions, useSourceGap, useSourceLibrary } from "@/lib/useSources";
 import { buildSourcePlan } from "@/lib/backlinks/planItems";
 import { SourcePlanSection } from "@/views/work/SourcePlanSection";
@@ -178,7 +178,7 @@ function RowMeta({ item, hideLine = false }: { item: WorkItem; hideLine?: boolea
 
 export function WorkPlan() {
   const { projectId } = useAppState();
-  const [tab, setTab] = React.useState<"plan" | "log">("plan");
+  const [tab, setTab] = useScreenTab<"plan" | "log">("plan", ["plan", "log"]);
   const [adding, setAdding] = React.useState(false);
   const [drafting, setDrafting] = React.useState(false);
   const [newKind, setNewKind] = React.useState(WORK_KINDS[0].key);
@@ -231,7 +231,7 @@ export function WorkPlan() {
   React.useEffect(() => {
     if (!focusId) return;
     const hit = allItems.find((i) => i.id === focusId);
-    if (hit) setTab(hit.status === "done" ? "log" : "plan");
+    if (hit) setTab(hit.status === "done" ? "log" : "plan", { quiet: true });
   }, [focusId, allItems]);
 
   const months = React.useMemo(() => horizonMonths(3), []);

@@ -9,12 +9,11 @@
 // change log notes each of those, dated, for review.
 // ---------------------------------------------------------------------------
 
-import * as React from "react";
 import * as Tabs from "@radix-ui/react-tabs";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Swords } from "lucide-react";
 import { db } from "@/lib/db";
-import { useAppState } from "@/store/appState";
+import { useAppState, useScreenTab } from "@/store/appState";
 import { FillView } from "@/components/ViewContainer";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
@@ -37,7 +36,7 @@ const TABS: { key: Tab; label: string }[] = [
 export function Competitors() {
   const { projectId } = useAppState();
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
-  const [tab, setTab] = React.useState<Tab>("competitors");
+  const [tab, setTab] = useScreenTab<Tab>("competitors", TABS.map((t) => t.key));
   return (
     <FillView>
       <PageHeader title="Competitors" subtitle="Who ranks on Google and in the map pack, what changed on the results and when, who moved on which date, and how your Google Business Profile compares." />

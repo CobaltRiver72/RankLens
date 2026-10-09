@@ -20,7 +20,7 @@ import * as Tabs from "@radix-ui/react-tabs";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Building2, Plus, Trash2, ListChecks, Upload, Check } from "lucide-react";
 import { db } from "@/lib/db";
-import { useAppState } from "@/store/appState";
+import { useAppState, useScreenTab } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
 import { ScrollView } from "@/components/ViewContainer";
 import { EmptyState } from "@/components/EmptyState";
@@ -98,7 +98,7 @@ export function Client() {
       () => (projectId ? db.intakeAnswer.where("projectId").equals(projectId).count() : 0),
       [projectId],
     ) ?? 0;
-  const [tab, setTab] = React.useState<Tab>("business");
+  const [tab, setTab] = useScreenTab<Tab>("business", ["business", "location", "owner", "services", "profiles", "intake"]);
 
   /**
    * Edits live in a DRAFT until Save.

@@ -6,6 +6,7 @@ import { vaultSettled } from "@/lib/vault";
 import { purgeServerData, type PurgeReport } from "@/lib/projectPurge";
 import { deleteProjectData, trashProject as trashProjectData, restoreProject as restoreProjectData } from "@/lib/projects";
 import { isRangeId, resolveRange } from "@/lib/gsc/live";
+import { afterChange, entryKey, entryOf, replayable, type NavEntry } from "@/lib/navHistory";
 
 export type ViewKey =
   | "today"
@@ -74,6 +75,9 @@ interface AppStateContextValue {
   restoreProject: (id: string) => Promise<void>;
   focusedPage: string | null;
   openPageKeywords: (page: string) => void;
+  /** The tab open inside the current screen (null until the screen says): part of back and forward. Use useScreenTab(). */
+  screenTab: string | null;
+  setScreenTab: (tab: string, o?: { quiet?: boolean }) => void;
   /** Persisted per-view UI state (e.g. table preset + search). */
   filters: Record<string, unknown>;
   setFilter: (key: string, value: unknown) => void;
@@ -91,6 +95,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [compareSnapshotId, setCompareSnapshotIdState] = React.useState<string | null>(null);
   const [filters, setFilters] = React.useState<Record<string, unknown>>({});
   const [focusedPage, setFocusedPage] = React.useState<string | null>(null);
+  const [screenTab, setScreenTabState] = React.useState<string | null>(null);
+  // A tab set without the user choosing it (the screen's first tab, a deep link): it fills in the current history step.
+  const quietTab = React.useRef<string | null>(null);
+  const setScreenTab = React.useCallback((tab: string, o?: { quiet?: boolean }) => {
+    quietTab.current = o?.quiet ? tab : null;
+    setScreenTabState(tab);
+  }, []);
   const navRef = React.useRef<NavPayload | null>(null);
   const [navSeq, forceNav] = React.useState(0);
   // The active project, readable from async continuations: an answer that
@@ -349,6 +360,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const setView = React.useCallback((next: ViewKey, payload?: NavPayload) => {
     if (navGuardRef.current && navGuardRef.current() === false) return;
     navRef.current = payload ?? null;
+    stepPayload.current = replayable(payload);
+    if (next !== viewRef.current) setScreenTabState(null);
     setViewState(next);
     forceNav((n) => n + 1);
   }, []);
@@ -357,8 +370,79 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     // A change of view like any other: a dirty form gets its say first.
     if (navGuardRef.current && navGuardRef.current() === false) return;
     setFocusedPage(page);
+    setScreenTabState(null);
     setViewState("pagekeywords");
   }, []);
+
+  // ---- Back and forward (src/lib/navHistory.ts) ----------------------------------------------------------------------------------
+  // How the screen being opened was opened (its preset, search, month), for the history step; read once by the effect below.
+  const stepPayload = React.useRef<NavPayload | null>(null);
+  // Set while the screen is being put back to a step the browser went back or forward to: nothing is pushed until it is there.
+  const restoring = React.useRef<NavEntry | null>(null);
+  const current = React.useRef<NavEntry | null>(null);
+  const viewRef = React.useRef<ViewKey>(view);
+  React.useEffect(() => {
+    if (!ready) return;
+    viewRef.current = view;
+    const now: NavEntry = { projectId, view, tab: screenTab, focusedPage: view === "pagekeywords" ? focusedPage : null, payload: stepPayload.current };
+    stepPayload.current = null;
+    if (restoring.current) {
+      if (entryKey(restoring.current) !== entryKey(now)) return; // the client switch and the screen change land one after the other
+      restoring.current = null;
+    }
+    current.current = now;
+    const step = afterChange(now, entryOf(window.history.state), quietTab.current);
+    // The screen's first tab is set in the same moment the screen opens: it waits for the step after the screen's own.
+    if (quietTab.current === now.tab) quietTab.current = null;
+    const state = { ...(window.history.state ?? {}), rl: now };
+    if (step === "replace") window.history.replaceState(state, "");
+    else if (step === "push") window.history.pushState({ rl: now }, "");
+  }, [ready, projectId, view, screenTab, focusedPage]);
+
+  React.useEffect(() => {
+    const onPop = (e: PopStateEvent) => {
+      const to = entryOf(e.state);
+      if (!to || !current.current) return;
+      // A form with unsaved edits gets its say when back or forward LEAVES its screen, as it does for a click; "stay" puts the step it
+      // was on back. Another tab of the same screen keeps the form, so it isn't asked.
+      const leaving = to.view !== current.current.view || to.projectId !== current.current.projectId;
+      if (leaving && navGuardRef.current && navGuardRef.current() === false) {
+        window.history.pushState({ rl: current.current }, "");
+        return;
+      }
+      // Already there (nothing would change, so nothing would clear the flag): just remember where we are.
+      if (entryKey(to) === entryKey(current.current)) {
+        current.current = to;
+        return;
+      }
+      restoring.current = to;
+      const show = () => {
+        navRef.current = to.payload;
+        if (to.view === "pagekeywords" && to.focusedPage) setFocusedPage(to.focusedPage);
+        setScreenTabState(to.tab);
+        setViewState(to.view);
+        forceNav((n) => n + 1);
+      };
+      if (!to.projectId || to.projectId === projectIdRef.current) return show();
+      // Back to another client: only one that still exists and isn't in the trash.
+      void db.project.get(to.projectId).then(
+        (p) => {
+          if (p && !p.trashedAt) {
+            switchProject(p.id, true);
+            show();
+          } else {
+            restoring.current = null;
+            if (current.current) window.history.replaceState({ rl: current.current }, "");
+          }
+        },
+        () => {
+          restoring.current = null;
+        },
+      );
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [switchProject]);
 
   const consumeNavPayload = React.useCallback(() => {
     const p = navRef.current;
@@ -499,6 +583,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       restoreProject,
       focusedPage,
       openPageKeywords,
+      screenTab,
+      setScreenTab,
       filters,
       setFilter,
     }),
@@ -522,12 +608,36 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       restoreProject,
       focusedPage,
       openPageKeywords,
+      screenTab,
+      setScreenTab,
       filters,
       setFilter,
     ],
   );
 
   return <AppStateContext.Provider value={value}>{children}</AppStateContext.Provider>;
+}
+
+/**
+ * The tab inside a screen, as a history step: switching tabs is a step back and forward go through, like switching screens.
+ * `first` is the tab the screen opens on (it fills in the screen's step quietly). `set(tab, { quiet: true })` for a tab the app
+ * picks rather than the user (a deep link landing on the right tab): it changes the step instead of adding one.
+ */
+export function useScreenTab<T extends string>(first: T, tabs?: readonly T[]): [T, (tab: T, o?: { quiet?: boolean }) => void] {
+  const { screenTab, setScreenTab } = useAppState();
+  const known = screenTab != null && (!tabs || (tabs as readonly string[]).includes(screenTab));
+  const tab = (known ? screenTab : first) as T;
+  React.useEffect(() => {
+    if (!known) setScreenTab(first, { quiet: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [known]);
+  const set = React.useCallback(
+    (t: T, o?: { quiet?: boolean }) => {
+      if (t !== tab) setScreenTab(t, o);
+    },
+    [tab, setScreenTab],
+  );
+  return [tab, set];
 }
 
 export function useAppState() {
