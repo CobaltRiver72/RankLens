@@ -858,6 +858,16 @@ const KIND_AREA_NOTE =
   "the agency's own work — useful for lining interventions up against rank movement, but " +
   "not independent evidence. State that when reporting them to a client.";
 
+/**
+ * Work items read from the table itself, as game_plan does. The whole-vault copy is cached for 5 minutes, so an item Claude (or the
+ * app) added or finished a moment ago was missing from work_plan, work_log and campaign_status (2026-10-09). Falls back to the
+ * cached copy only when the table can't be read.
+ */
+async function freshWorkItems(p) {
+  const { tables } = await readTables(["workItem"]).catch(() => ({ tables: null }));
+  return tables ? (tables.workItem || []).filter((i) => i.projectId === p.project.id) : (p.workItems ?? []);
+}
+
 server.registerTool(
   "work_log",
   {
@@ -869,7 +879,7 @@ server.registerTool(
   },
   async ({ project, since, limit = 100 }) => {
     const p = await resolveProject(project);
-    const items = (p.workItems ?? [])
+    const items = (await freshWorkItems(p))
       .filter((i) => i.status === "done" && i.doneOn && (!since || i.doneOn >= since))
       .sort((a, b) => (b.doneOn || "").localeCompare(a.doneOn || ""));
     return json({
@@ -899,7 +909,7 @@ server.registerTool(
   },
   async ({ project }) => {
     const p = await resolveProject(project);
-    const open = (p.workItems ?? []).filter((i) => i.status === "planned" || i.status === "doing");
+    const open = (await freshWorkItems(p)).filter((i) => i.status === "planned" || i.status === "doing");
     const byMonth = {};
     for (const i of open) {
       const m = i.plannedFor || "unscheduled";
@@ -928,10 +938,13 @@ server.registerTool(
   },
   async ({ month, playbook }) => {
     const projects = await loadProjects();
+    // Fresh tables (see freshWorkItems): the cached copy can be 5 minutes old.
+    const fresh = await readTables(["workItem", "playbook"]).catch(() => null);
+    const itemsOf = (p) => (fresh ? (fresh.tables.workItem || []).filter((i) => i.projectId === p.project.id) : (p.workItems ?? []));
     // An archived playbook is the app's "deleted" (it is archived, never
     // removed, so the vault cannot resurrect it): it must not answer here as if
     // it were still running.
-    const books = (projects[0]?.playbooks ?? []).filter((b) => !b.archivedAt);
+    const books = ((fresh ? fresh.tables.playbook : projects[0]?.playbooks) ?? []).filter((b) => !b.archivedAt);
     if (books.length === 0) return json({ error: "No playbooks found.", playbooks: [] });
     const book =
       (playbook && books.find((b) => b.id === playbook || b.name.toLowerCase().includes(playbook.toLowerCase()))) ||
@@ -940,7 +953,7 @@ server.registerTool(
     // Default to the month with the most items, so the tool is useful with no args.
     const months = new Set();
     for (const p of projects)
-      for (const i of p.workItems ?? []) if (i.playbookId === book.id && i.plannedFor) months.add(i.plannedFor);
+      for (const i of itemsOf(p)) if (i.playbookId === book.id && i.plannedFor) months.add(i.plannedFor);
     const target = month || [...months].sort().reverse()[0];
     if (!target) return json({ playbook: book.name, error: "This playbook has not been applied to any month yet." });
 
@@ -952,7 +965,7 @@ server.registerTool(
     const rows = [];
     const outstanding = Object.fromEntries(steps.map((st) => [st.label, 0]));
     for (const p of projects) {
-      const mine = (p.workItems ?? []).filter((i) => i.playbookId === book.id && i.plannedFor === target);
+      const mine = itemsOf(p).filter((i) => i.playbookId === book.id && i.plannedFor === target);
       if (mine.length === 0) continue;
       const byStep = {};
       for (const st of steps) {
