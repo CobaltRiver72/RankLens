@@ -45,6 +45,7 @@ import {
 } from "@/lib/client/profiles";
 import { importClientRecords, parseClientImport } from "@/lib/client/import";
 import { Services } from "@/views/client/Services";
+import { StartDate } from "@/views/client/StartDate";
 import { Location } from "@/views/client/Location";
 import { Intake } from "@/views/client/Intake";
 import { FillFromIntake } from "@/views/client/FillFromIntake";
@@ -331,6 +332,7 @@ export function Client() {
           </Tabs.List>
 
           <Tabs.Content value="business" className="outline-none">
+            <StartDate project={project} />
             <BusinessForm key={formKey} b={current.business} onPatch={editBusiness} />
           </Tabs.Content>
 
