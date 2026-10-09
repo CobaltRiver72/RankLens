@@ -173,7 +173,7 @@ function ChangeDialog({ line, overrides, clientName, clients, onClose, onChanged
 }
 
 export function Ledger({ clients, refreshKey, onChanged }: { clients: CostClient[]; refreshKey: number; onChanged: () => void }) {
-  const [data, setData] = React.useState<{ lines: CostLine[]; overrides: MonthOverride[] } | null>(null);
+  const [data, setData] = React.useState<{ lines: CostLine[]; overrides: MonthOverride[]; gridLines: number } | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [adding, setAdding] = React.useState(false);
   const [changing, setChanging] = React.useState<CostLine | null>(null);
@@ -209,6 +209,7 @@ export function Ledger({ clients, refreshKey, onChanged }: { clients: CostClient
         </div>
       </div>
       {error && <p className="text-sm text-rose-600">{error}</p>}
+      {data && data.gridLines > 0 && <p className="text-xs text-muted-foreground">The {data.gridLines.toLocaleString("en-US")} CloudPush platform amounts are not listed here: they are in the Platforms tab, one grid a month, and they count in the Overview like any other cost.</p>}
       {!data && !error && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading" />}
       {data && (
         <TableBox>

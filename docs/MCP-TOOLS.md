@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 190 tools: 171 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 194 tools: 175 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -857,6 +857,29 @@ Edits one comparison row (give its `id`: price, where it came from, the day it w
 | `source` | string |  | Where the price came from (the vendor's pricing page and its URL). |
 | `checkedOn` | string |  | yyyy-mm-dd the price was checked. |
 | `active` | boolean |  | false leaves the row out of the saving (it is kept). |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_platforms`
+
+Changes the CloudPush platform list: add a platform, rename one (its amounts take the new name), retire one that is no longer used, or restore a retired one. Nothing is ever deleted: a retired platform keeps every amount it holds, and a name that is already on the list (whatever the case or spacing) is refused, never duplicated. dryRun shows what would change.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `add` | string[] |  | Names of platforms to add. |
+| `rename` | { platform: string, name: string }[] |  |  |
+| `retire` | string[] |  | Platforms (id or name) no longer used. |
+| `restore` | string[] |  | Retired platforms (id or name) to bring back. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_platform_costs`
+
+Sets many cells of one month's client × platform grid from the platforms' official billing reports. Each row is {platform, client, amount, currency?}: the platform by name or id, the client by name, domain or id (or 'shared' for a bill that is not per client), and the amount that client was billed on that platform that month (0 must be sent as 0; null clears a cell). Up to 1,000 rows. Safe to repeat: a cell is found by platform, client and month, so sending the same report twice changes nothing; a different figure corrects the cell and keeps the history. A platform or client that cannot be matched is listed in `skipped`, never guessed, and two rows for one cell with different figures are listed in `conflicts` and not applied. Name the report file in `evidence`. Use dryRun first: it lists every cell, before → after. Read CloudPush's own spending through the CloudPush MCP only where the owner points to it; never invent an amount.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `month` | string | yes | The month the report covers (yyyy-mm), not one that has not started. |
+| `rows` | { platform: string, client: string, amount: number \| null, currency?: string }[] | yes |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `set_project_domain`
@@ -2009,6 +2032,22 @@ The table of tools RankLens and CloudPush stand in for (BrightLocal, Local Falco
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `month` | string |  | The month to work the saving out for. Default: this month. |
+
+### `list_platforms`
+
+The fixed list of cloud platforms CloudPush publishes every client on (seeded with AWS, Azure, DigitalOcean, Vultr, Wasabi, Linode, Oracle, Backblaze, Bunny, IBM, OVHcloud, UpCloud, Scaleway and Netlify), with how many amounts each holds. A retired platform stays on the list, with its history. The amounts differ per client and per month: see platform_costs and set_platform_costs.
+
+_No input._
+
+### `platform_costs`
+
+The month's client × platform grid: for each active client the amount entered on each platform (a platform with nothing entered is simply absent: 'not entered' is never $0), the shared row (a bill that is not per client), the totals per client and per platform and for the month, 'N of M entered', and what is missing, by platform. Use it to see what is left to fill before set_platform_costs. Money is per currency, never added across currencies.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `month` | string | yes | The month to read (yyyy-mm). Not a month that has not started. |
+| `platform` | string |  | Only this platform (id or name). |
+| `missingNames` | integer |  | How many client names to list per platform under `missing` (default 40). |
 
 ### `list_site_pages`
 

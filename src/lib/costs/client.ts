@@ -3,6 +3,7 @@
 import type { CostReport } from "./report.ts";
 import type { CostLine, InvoiceFile, MonthOverride } from "./model.ts";
 import type { ComparisonRow } from "./savings.ts";
+import type { PlatformGrid, PlatformInfo } from "./platforms.ts";
 
 export interface CostClient {
   id: string;
@@ -26,7 +27,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 const q = encodeURIComponent;
 
 export const costReport = (month?: string) => call<{ report: CostReport; problems: string[]; clients: CostClient[] }>("GET", `/report${month ? `?month=${q(month)}` : ""}`);
-export const costLines = () => call<{ lines: CostLine[]; overrides: MonthOverride[] }>("GET", "/lines");
+export const costLines = () => call<{ lines: CostLine[]; overrides: MonthOverride[]; gridLines: number }>("GET", "/lines");
 export const costLineHistory = (id: string) => call<{ line: CostLine; overrides: MonthOverride[]; history: CostEvent[] }>("GET", `/lines?id=${q(id)}`);
 
 export interface NewCost {
@@ -57,3 +58,22 @@ export const costComparisonSave = (row: Partial<ComparisonRow> & { id?: string }
 
 export const costSettingsSave = (excludedClients: string[]) => call<{ excludedClients: string[] }>("POST", "/settings", { excludedClients });
 export const costSettings = () => call<{ excludedClients: string[]; alwaysLeftOut: string; clients: { id: string; name: string; excluded: boolean }[] }>("GET", "/settings");
+
+// --- the CloudPush platforms (docs/COSTS-PLAN.md §9) ---
+export interface PlatformRow extends PlatformInfo {
+  position: number;
+  /** How many amounts the platform holds, ever. */
+  cells: number;
+}
+export interface CellResult {
+  platform: string;
+  client: string | null;
+  status: "added" | "corrected" | "unchanged" | "cleared" | "replaced" | "empty";
+  before: { amount: number; currency: string } | null;
+  after: { amount: number; currency: string } | null;
+}
+export const costPlatforms = () => call<{ platforms: PlatformRow[] }>("GET", "/platforms");
+export const costPlatformsEdit = (ops: { add?: string[]; rename?: { platform: string; name: string }[]; retire?: string[]; restore?: string[] }) => call<{ platforms: PlatformRow[]; changes: { kind: string; platform: string }[] }>("POST", "/platforms", { ...ops, createdBy: "owner" });
+export const costPlatformGrid = (month: string) => call<{ grid: PlatformGrid }>("GET", `/platforms/grid?month=${q(month)}`);
+/** Set one cell (amount) or clear it (null). `client` is a project id, or null for the shared row. */
+export const costPlatformCell = (body: { month: string; platform: string; client: string | null; amount: number | null; currency?: string }) => call<{ result: CellResult }>("POST", "/platforms/cell", { ...body, createdBy: "owner" });

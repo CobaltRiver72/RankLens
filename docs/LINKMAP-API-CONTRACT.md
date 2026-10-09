@@ -744,3 +744,176 @@ RankLens's own "Verify redirects" check (§10.4): one source of truth.
 - **Done marks are written once.** A replay of a `live` post marks the item done only if the first write never landed; an owner who reopened the item is not overruled. An item done by a crawl carries `doneBy: "evidence"` and `proof: {source: "crawl", at, url, note}`.
 - **Chains across plans** (§10.5): a removed page that is the target of an approved 301, a target another plan removes, and a link re-pointed at a removed page each block approval, and such a card is left off the copy list and the verification. A live check counts only for the card's **current target** and only if made **after** the owner's answer.
 - `gsc/page` says `variantsMayBeIncomplete: true` when more addresses matched than the 5,000 rows read.
+
+## 12. Findings: LinkMap's crawl issues into RankLens Issues (v1.9, 2026-10-09; proposed by the RankLens PM, agreed by the LinkMap PM with the changes marked **[LinkMap, 2026-10-09]**)
+
+**Purpose:**
+- LinkMap's issue engine (`compute_issues` in `app.py`: about 42 rules, the same list as LinkMap's Issues tab) already finds what is
+  wrong on a client's site at every crawl.
+- RankLens's Issues register is where the owner keeps problems for a year and more, puts them in the monthly report and checks
+  what Google did after a fix (`docs/ISSUES-HISTORY-PLAN.md`).
+- With this section, the findings flow over by themselves, and a finding that a later good crawl no longer sees is marked fixed
+  with the crawl's date.
+
+### 12.1 Post (LinkMap → RankLens), one batch per usable crawl
+
+`POST /api/v1/clients/:id/findings` (scope `results`)
+```json
+{
+  "crawl": {"snapshotId": "…", "crawledAt": "2026-10-09T14:02:00Z", "engine": "quick | full", "pages": 412, "complete": true},
+  "groups": [
+    {"rule": "missing-meta", "category": "on-page", "severity": "medium", "label": "Missing meta description",
+     "fix": "Add a compelling ~150-character meta description.", "count": 27, "dismissed": 2,
+     "items": [{"url": "https://client.com/services/", "detail": "", "target": null}]}
+  ]
+}
+```
+- **One group per rule**, exactly as `compute_issues` returns it (the rule ids are listed in 12.4):
+  - `rule` = its `id`;
+  - `category` = `technical` | `indexability` | `links` | `on-page`;
+  - `severity` = `critical` | `high` | `medium` | `low` | `notice`;
+  - `items` = at most 200 per group; each is `{url, detail, target}` (`target` is the second URL of a redirect or link finding,
+    else `null`; `detail` is `""` when there is nothing to add).
+- **Every rule the crawl could check is sent, including the ones with no findings** (`count: 0`, `items: []`). That is how
+  RankLens tells "fixed" from "not checked".
+  - **[LinkMap, 2026-10-09] A rule the crawl could not judge is left out, never sent as 0:** an old crawl without the field the
+    rule reads (re-scan), no XML sitemap to compare with (the sitemap rules), no robots.txt (the "no Sitemap line" rule).
+    **A rule that is missing from a post means "not checked": RankLens leaves its issue as it is.**
+  - **[LinkMap] `count` is every finding of the rule on the crawl, the dismissed ones included.** `dismissed` (always sent, `0`
+    when none) says how many of them the owner dismissed in LinkMap, and `items` holds only the rest, so the open number is
+    `count - dismissed` and a rule whose findings are all dismissed is still found, never "fixed". RankLens marks fixed only at
+    `count: 0`.
+  - **[LinkMap] `items` may hold fewer than `count - dismissed`:** at most 200 a group, and when a whole body would pass 900,000
+    bytes LinkMap halves every group's `items` until it fits (`count` is never trimmed). RankLens treats `items` as examples
+    and `count` as the number.
+- `detail` and `label` are capped at 300 characters (**[LinkMap]** `fix` at 600, `url` and `target` at 2,000). **Never page
+  text.** A finding's `text` (anchor or snippet), `suggestedUrl`, the archive flag and the owner's ack (ClickUp id, note) are left
+  out. **[LinkMap] One exception to know about:** for the two anchor rules (`anchor-generic`, `anchor-empty`) and
+  `own-domain-no-slash`, `detail` is the link's anchor text in quotes (and the bad href), capped at 300; that is the finding.
+- **Items the owner dismissed in LinkMap** (`ack` dismissed) are left out of `items` and counted in `dismissed`. Items marked filed
+  are sent.
+- **Idempotent per `crawl.snapshotId`:** a re-post replays and never duplicates (**[LinkMap]** reply gains `replayed: true`).
+  LinkMap keeps an unsent body and retries it with the same bytes, and an older crawl's unsent body goes out before the newer
+  one, so RankLens may see two snapshots in a row, oldest first.
+- **Only a usable crawl** posts (the §11.3 rules):
+  - never a held or blocked scan, and never a 1-page crawl;
+  - `complete: false` (a crawl capped or cut short) may post, but then RankLens adds and updates only, and never marks anything
+    fixed. **[LinkMap]** LinkMap sets it false when the crawl hit its page limit (the crawl's own "Page limit reached ... PARTIAL"
+    warning); `crawl.pages` is the number of pages the crawl holds, `crawl.engine` and `crawl.crawledAt` are as in §11.2.
+- **Only while the client's "Send to LinkMap" is on:** RankLens answers 409 for a client that is off (LinkMap logs it once and
+  does not retry). Posted by the worker after the crawl, never during it, in the same run as the observations (the same token
+  and scopes: `results` to post, `read` to read back); a failed post is retried (401/403 after 15 minutes, 429 after
+  `Retry-After`, network 60 s doubling to 10 minutes); a 400, 404 or 413 is not retried.
+- **Errors:** 400 for a malformed body (no `snapshotId`, a `crawledAt` that isn't a time or is in the future, a duplicate `rule`
+  in one body, a bad `category` or `severity`, `dismissed` above `count`, more than 200 `items` in a group); 403 without the
+  `results` scope; 409 `switch-off`. **[LinkMap]** An unknown `rule` id is not an error: it is ignored and listed in `ignored`
+  (the list grows with LinkMap's issue engine).
+
+### 12.2 What RankLens does with it
+- **One RankLens issue per rule per client:**
+  - id `lm|<client>|<rule>`;
+  - source LinkMap;
+  - recorded by "linkmap";
+  - title = the label with the count ("Missing meta description: 27 pages");
+  - the affected pages, the fix and the crawl as evidence.
+
+  One issue per rule, not per page, so a site with 300 short titles is one issue that shrinks as pages are fixed. Every change of
+  count is a dated event in the issue's history.
+- **Severity:** `notice` → low. **Category:** `on-page` → on-page, `links` → links, `technical` and `indexability` → technical.
+  An existing issue's severity the owner changed in RankLens is kept.
+- **A rule with findings:**
+  - creates the issue, or updates its count, pages and "last seen";
+  - an issue that was fixed and is found again is **reopened**, with a "found again" event, never silently;
+  - an issue the owner set to "won't fix" stays won't fix, and only its count and "last seen" update.
+- **A rule with `count: 0` on a complete crawl, for an open issue:** marked **fixed by evidence**:
+  - `fixedOn` = the crawl day;
+  - proof = the crawl's `snapshotId`.
+
+  RankLens never marks fixed from an incomplete crawl, or from a crawl with under half the pages of the previous complete one
+  (the same "a bad scan never undoes work" rule as §11.3).
+- **Notices:** they are low and come in folded: the Issues list shows them under "Low" and they are left out of the client
+  report.
+- **Reply:** `{ok, created, updated, fixed, reopened, ignored: [{rule, reason}]}`.
+
+### 12.3 Read back (RankLens → LinkMap)
+`GET /api/v1/clients/:id/findings` (scope `read`): each LinkMap-sourced issue's `rule`, RankLens status, `fixedOn`, and whether the
+owner set it to won't fix.
+- **[LinkMap] Shape (what LinkMap reads):** the list envelope of the other reads,
+  `{ok, schemaVersion, items: [{rule, status, fixedOn, wontFix}], nextCursor}`:
+  - `rule` = the rule id of 12.1;
+  - `status` = RankLens' issue status (`open` | `verified` | `in-progress` | `fixed` | `wontfix`);
+  - `fixedOn` = `yyyy-mm-dd` or `null`;
+  - `wontFix` = true when the owner set it aside (LinkMap also treats `status: "wontfix"` as set aside).
+
+  Extra keys are ignored. LinkMap reads it after each findings post, one call.
+- LinkMap shows "set aside in RankLens" on the rule's card in its Issues view. It is display only.
+- It never changes LinkMap's own acks.
+
+### 12.4 The rules (LinkMap's issue engine today, 46)
+**[LinkMap]** `rule` is stable; labels and advice may be reworded, and rules may be added (RankLens ignores an id it does not know,
+12.1). `severity` here is what `compute_issues` gives the rule; the owner's change in RankLens is kept (12.2).
+
+| rule | category | severity | label |
+|---|---|---|---|
+| `broken-linked` | links | critical | Broken page with internal links |
+| `broken` | links | high | Broken page (4xx/5xx) |
+| `waf-blocked` | technical | medium | Blocked by the site's security layer |
+| `orphan` | links | high | Orphan page — no internal links |
+| `nav-only` | links | medium | Linked only from nav/footer |
+| `deep` | links | low | Deep page — 4+ clicks from home |
+| `noindex-linked` | indexability | high | Noindex on a linked page |
+| `canonical-redirect` | indexability | medium | Canonical points to a redirect |
+| `canonical-other` | indexability | medium | Canonical points to another URL |
+| `missing-title` | on-page | high | Missing title tag |
+| `dup-title` | on-page | high | Duplicate title tag |
+| `title-long` | on-page | low | Title too long (>60 chars) |
+| `title-short` | on-page | notice | Title very short (<30 chars) |
+| `missing-meta` | on-page | medium | Missing meta description |
+| `dup-meta` | on-page | medium | Duplicate meta description |
+| `meta-long` | on-page | low | Meta description too long (>160) |
+| `missing-h1` | on-page | high | Missing H1 |
+| `multi-h1` | on-page | medium | Multiple H1 tags |
+| `thin` | on-page | medium | Thin content (<200 words) |
+| `img-alt` | on-page | low | Images missing alt text |
+| `no-viewport` | technical | low | No mobile viewport tag |
+| `heading-skip` | on-page | medium | Skipped heading level |
+| `h1-not-first` | on-page | low | H1 is not the first heading |
+| `near-dup` | on-page | medium | Near-duplicate content |
+| `no-schema` | technical | low | No structured data (schema.org) |
+| `mixed-content` | technical | high | Mixed content (http:// resources) |
+| `http-internal-link` | technical | medium | Internal link hardcoded to the wrong scheme |
+| `xrobots-noindex` | indexability | high | X-Robots-Tag blocks indexing |
+| `meta-refresh` | technical | medium | Meta-refresh redirect |
+| `no-og-image` | on-page | notice | No Open Graph image |
+| `slow` | technical | low | Slow response (>1.5s) |
+| `heavy` | technical | low | Large HTML page (>500 KB) |
+| `robots-blocked` | indexability | high | Blocked by robots.txt |
+| `sitemap-noindex` | indexability | medium | In XML sitemap but noindex |
+| `sitemap-broken` | technical | high | In XML sitemap but returns an error |
+| `missing-from-sitemap` | indexability | low | Indexable page missing from XML sitemap |
+| `redir-loop` | technical | critical | Redirect loop |
+| `redir-broken` | technical | high | Redirect lands on a broken page |
+| `link-to-redirect` | links | medium | Internal links point to a redirect |
+| `redir-chain` | technical | medium | Redirect chain (2+ hops) |
+| `sitemap-redirect` | technical | medium | Sitemap URL redirects or errors |
+| `anchor-generic` | links | low | Generic anchor text |
+| `anchor-empty` | links | medium | Empty anchor text |
+| `own-domain-no-slash` | links | high | Link to your own site is missing a "/" after the domain |
+| `no-robots` | technical | notice | No robots.txt |
+| `robots-no-sitemap` | technical | notice | robots.txt doesn't declare a sitemap |
+
+**[LinkMap] Two things RankLens should know about the rules:**
+- When LinkMap's 404 control test failed on a site (a catch-all answers 200 or a redirect for any address), every redirect and 404
+  finding is void there. LinkMap then **leaves those rules out of the post** (so they read as "not checked", never as findings and
+  never as fixes): `broken`, `broken-linked`, `sitemap-broken`, `redir-loop`, `redir-broken`, `link-to-redirect`, `redir-chain`,
+  `sitemap-redirect`, `canonical-redirect`. RankLens' own "Verify redirects" check (§10.4) stays the source of truth for redirects,
+  as in §11.
+- `waf-blocked` is "a firewall refused the crawler", not "the page is broken"; it is a finding about LinkMap's access. Treat it
+  as you like, but it should not read as a client fault in a report.
+
+### 12.5 As built in LinkMap (2026-10-09)
+- Code: `seo/findings.py` (the body: pure), `seo/obsrun.py` (the post, in the observation runner's run), `seo/rlapi.py`
+  (`post_findings`, `findings`), `app.py` (`issue_rule_catalog`, `_findings_source`). Ledger: `_seo/findings.json` (what RankLens
+  accepted per snapshot, unsent bodies, the read-back). Local status: `GET /api/seo/findings/status?project=`.
+- **Data boundary:** this widens what leaves LinkMap's machine: page URLs and short `detail` strings of a client's findings now
+  reach RankLens, for a client whose "Send to LinkMap" is on. Page text, screenshots and ack notes still do not.
