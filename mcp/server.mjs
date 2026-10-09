@@ -365,7 +365,7 @@ server.registerTool(
   "game_plan",
   {
     title: "Game plan",
-    description: "The project's game-plan items. Archived (removed) items are left out unless includeArchived.",
+    description: "The project's game-plan items ({project, archivedHidden, items}). Archived (removed) items are left out unless includeArchived; archivedHidden says how many.",
     inputSchema: { project: z.string().optional(), includeArchived: z.boolean().optional() },
   },
   async ({ project, includeArchived }) => {
@@ -375,8 +375,11 @@ server.registerTool(
     // or in the app) still showed its old state.
     const { tables } = await readTables(["gamePlanItem"]).catch(() => ({ tables: null }));
     const items = tables ? (tables.gamePlanItem || []).filter((g) => g.projectId === p.project.id) : (p.gamePlan ?? []);
-    return json(
-      items.filter((g) => includeArchived || !g.archivedAt).map((g) => ({
+    const archived = items.filter((g) => g.archivedAt).length;
+    return json({
+      project: { id: p.project.id, name: p.project.name },
+      archivedHidden: includeArchived ? 0 : archived,
+      items: items.filter((g) => includeArchived || !g.archivedAt).map((g) => ({
         id: g.id,
         kind: g.kind,
         value: g.value,
@@ -387,7 +390,7 @@ server.registerTool(
         notes: g.notes ?? null,
         ...(g.archivedAt ? { archived: true } : {}),
       })),
-    );
+    });
   },
 );
 
