@@ -54,6 +54,20 @@ try {
   assert.ok(!add.isError, add.content?.[0]?.text);
   const bad = await client.callTool({ name: "add_annotation", arguments: { project: "p-learn", date: "2026-09-12", kind: "other", label: "Submitted a disavow file" } });
   assert.ok(bad.isError, "no disavow, anywhere");
+  const oc = await client.callTool({ name: "change_outcome", arguments: { project: "p-learn", day: "2026-09-10", scope: "page", value: "https://learn-test.invalid/x/" } });
+  assert.ok(!oc.isError, oc.content?.[0]?.text);
+  const ocj = JSON.parse(oc.content[0].text);
+  assert.deepEqual(ocj.results.map((r) => r.measure), ["rank", "coverage", "ai"]);
+  assert.ok(ocj.results.every((r) => ["no-history", "too-soon", "too-little-data"].includes(r.verdict)), "nothing stored: no number is made up");
+  const ww = await client.callTool({ name: "what_works", arguments: {} });
+  assert.ok(!ww.isError, ww.content?.[0]?.text);
+  const wwj = JSON.parse(ww.content[0].text);
+  assert.ok(wwj.playbook.rows.every((r) => r.measured === 0 && r.tooFew && r.typical === null), "the logged title change is listed, but nothing is measurable so no size is claimed");
+  assert.equal(wwj.playbook.rows[0].unreadable, 1);
+  assert.equal(wwj.links.groups.length, 4);
+  assert.match(wwj.playbook.note, /not proof/);
+  assert.equal((await srv.app("GET", "/api/learn/playbook?client=all")).status, 200);
+  console.log("  ✓ MCP change_outcome and what_works: with nothing stored they say so instead of making a number; the playbook and dose tables are empty and labelled");
   console.log("  ✓ MCP client_timeline reads events and the series; add_annotation takes the new kinds, keywords and note, and refuses disavow");
 } finally {
   await srv.stop();

@@ -28,6 +28,7 @@ const PageKeywords = React.lazy(() => import("@/views/PageKeywords").then((m) =>
 const LinkMarketplace = React.lazy(() => import("@/views/LinkMarketplace").then((m) => ({ default: m.LinkMarketplace })));
 const SerpTracker = React.lazy(() => import("@/views/SerpTracker").then((m) => ({ default: m.SerpTracker })));
 const RankTracker = React.lazy(() => import("@/views/RankTracker").then((m) => ({ default: m.RankTracker })));
+const WhatWorked = React.lazy(() => import("@/views/WhatWorked").then((m) => ({ default: m.WhatWorked })));
 const Timeline = React.lazy(() => import("@/views/timeline/Timeline").then((m) => ({ default: m.Timeline })));
 const Competitors = React.lazy(() => import("@/views/Competitors").then((m) => ({ default: m.Competitors })));
 const AiVisibility = React.lazy(() => import("@/views/AiVisibility").then((m) => ({ default: m.AiVisibility })));
@@ -67,6 +68,7 @@ const VIEW_MODULES = [
   () => import("@/views/RankTracker"),
   () => import("@/views/Competitors"),
   () => import("@/views/timeline/Timeline"),
+  () => import("@/views/WhatWorked"),
   () => import("@/views/AiVisibility"),
   () => import("@/views/WorkPlan"),
   () => import("@/views/Campaigns"),
@@ -89,7 +91,7 @@ function ViewFallback() {
 }
 
 /** Views that belong to no one client, and so outlive a switch between them. */
-const ALL_CLIENT_VIEWS = new Set<ViewKey>(["campaigns", "workacross", "marketplace", "fleetissues", "fleetactivity", "portfolio", "linkspend", "costs", "reports"]);
+const ALL_CLIENT_VIEWS = new Set<ViewKey>(["campaigns", "workacross", "marketplace", "fleetissues", "fleetactivity", "portfolio", "linkspend", "costs", "reports", "whatworked"]);
 
 /**
  * The drawer outlives views, so it gets a boundary of its own; a crash in it
@@ -272,6 +274,7 @@ export default function App() {
               {view === "ranktracker" && <RankTracker />}
               {view === "competitors" && <Competitors />}
               {view === "timeline" && <Timeline />}
+              {view === "whatworked" && <WhatWorked />}
               {view === "ai" && <AiVisibility />}
               {view === "workplan" && <WorkPlan />}
               {view === "campaigns" && <Campaigns />}

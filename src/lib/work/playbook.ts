@@ -22,6 +22,10 @@ import type { Provenance } from "@/lib/provenance";
 import type { WorkItem, WorkPriority } from "./types";
 import { activeSteps, playbookCandidates, playbookItemId, withStepAdded as addStep, withStepRemoved } from "./model";
 
+// What works across clients (the playbook TABLE, docs/DATA-PLAN.md §5.5) is pure and lives in playbookTable.ts, which the server and the
+// reports import: this file reads the browser's database, so only the app can import it. The same names are re-exported for the app.
+export { MIN_MEASURED, PLAYBOOK_NOTE, dedupeChanges, kindLabel, patternsFor, tallyPlaybook, type Measured, type PlaybookRow } from "./playbookTable";
+
 // The step and id rules are pure and shared with the MCP server (model.ts).
 export { activeSteps, playbookItemId, withStepRemoved };
 

@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 188 tools: 169 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 190 tools: 171 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -1269,6 +1269,27 @@ Read-only. Everything dated on a client, oldest first: links that went live or w
 | `metric` | `rank` \| `gsc-position` \| `clicks` \| `coverage` \| `ai` |  |  |
 | `scope` | `site` \| `page` \| `keyword` |  | What the series is for (default the whole client). |
 | `value` | string |  | The page address or the keyword, for scope page or keyword. |
+
+### `change_outcome`
+
+Read-only. For one dated change (a page, a keyword, or the whole client) the outcome 28, 56 and 90 days before vs after on: the daily Google rank checks of the page's keywords, the map grid (share of points in the top 3) and AI Visibility (share of answers naming the client). The rank result is judged against tracked keywords nobody changed near that day, so a ranking that rose with the rest did not 'work'. Each window says 'too soon' (the days have not passed) or 'too few readings to tell' rather than a number it cannot support; the other changes around the day are listed beside it, and the label says 'indicative, not proof' when there are any. Correlation, not proof.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `day` | string | yes | yyyy-mm-dd |
+| `scope` | `site` \| `page` \| `keyword` |  |  |
+| `value` | string |  | The page address or the keyword. |
+
+### `what_works`
+
+Read-only. What changes rankings and what doesn't, as patterns from the stored daily rank checks: (1) the playbook table — each kind of change (title rewrites, content changes, internal links, schema, Google Business Profile changes, links going live …), how many were measured, how many were followed by a gain beyond keywords nobody touched, and the typical size; (2) the link dose table — pages grouped by links gained in a month (0, 1–2, 3–5, 6+) with the median change in position 30/60/90 days later beside pages that gained none, split by kind of link and anchor type. Fewer than 5 measured (or 5 pages) is 'too few to say', never a number. Patterns, not proof. With a project it reads that client only (and, with `page`, that page's months).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  | Omit for every client. |
+| `part` | `playbook` \| `links` \| `both` |  |  |
+| `page` | string |  | One of the client's pages, for its links month by month. |
 
 ### `placement_report`
 

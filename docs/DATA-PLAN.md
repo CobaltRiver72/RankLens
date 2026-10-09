@@ -177,6 +177,8 @@ never depends on someone remembering to write it down.
 
 ### 5.3 "Did it work?" for every kind of change
 
+**BUILT 2026-10-09 (Phase 4).** `src/lib/work/outcomes.ts` (pure) + `server/learnData.mjs` `outcome()`, `GET /api/learn/outcome`, MCP `change_outcome`; shown in the existing "Did it work?" card (work items, and every event on the Timeline) under "Rankings, map and AI": the daily rank checks of the page's keywords (a page's keywords' mean, 28/56/90 days before vs after; 7 readings a side needed), the map grid (share of points in the top 3 per scan; 2 scans a side) and AI Visibility (share of answers naming the client per cycle; 2 cycles a side). **The control** is the tracked keywords that are not the subject and had no change of their own within 90 days; the verdict is judged on the change minus theirs, so a ranking that rose with the rest did not "work". A change on the whole client has no control and says so; AI has none (it is about the business) and says so. "Too soon" and "too few to tell" are kept, and the other events within 90 days are listed beside it ("indicative, not proof"). The Search Console clicks reading (against the rest of the site) is unchanged.
+
 The existing Did it work? (Search Console, 28/56/90 days before vs after, judged against the whole site, with overlapping events
 flagged "indicative, not proof") is extended to:
 - daily rank positions of the page's keywords;
@@ -188,6 +190,8 @@ change in the same weeks (the control). A ranking that rose with the whole site 
 
 ### 5.4 Links: "what happened when I got X links"
 
+**BUILT 2026-10-09 (Phase 4).** `src/lib/links/dose.ts` (pure), `server/learnData.mjs` `links()`, `GET /api/learn/links`, the "What worked" screen (All clients group) → Links, MCP `what_works`. A unit is a page-month: the links that went live that month (the Link Plan's `liveAt`; free sources only), the page's keywords' median daily rank in the 28 days before the first link, and the median in the 13 days around +30, +60 and +90. The comparison is page-months with no links this month nor in the two before it. Groups 0 / 1–2 / 3–5 / 6+, each with pages, page-months, the median change at 30/60/90 days (negative is up) and the change beyond the no-links group; split by link kind (read from the address: Web 2.0, directory, press release by a note, otherwise paid post) and by anchor type; **under 5 pages in a group shows "too few to say"** and no number. For one client, one page's months are listed with the position 30/60/90 days after each. Needs daily rank checks: a client without them is not in it.
+
 - **Per target page:** links live per month (from the Link Plan and imports) against its keywords' positions, on one chart, 30/60/90
   days after.
 - **Across all pages and clients:** pages grouped by links gained in a month (0, 1–2, 3–5, 6+). For each group: the median position
@@ -195,6 +199,8 @@ change in the same weeks (the control). A ranking that rose with the whole site 
   and by anchor type. Under 5 pages in a group shows "too few to say", never a number.
 
 ### 5.5 What works: the playbook table
+
+**BUILT 2026-10-09 (Phase 4).** `src/lib/work/playbookTable.ts` (pure, no database; re-exported by `src/lib/work/playbook.ts` for the app), `server/learnData.mjs` `playbook()`, `GET /api/learn/playbook`, the "What worked" screen → What works, MCP `what_works`. **For session 2:** `src/lib/work/playbook.ts` already existed (the recurring-work playbooks, which read the browser's database), so the table lives in `playbookTable.ts`; the server, MCP and reports must import `playbookTable.ts` (or take the rows from `/api/learn/playbook`). `server/index.mjs` now passes `patterns` to `createReportService`: it returns `{label, measured, gains, typical}[]` (only kinds with 5+ measured), which Year in review and the CEO portfolio show as patterns. Each change on record that is about a page or a keyword (work done, logged changes, page-watch changes, links going live; the same change logged and seen by the page watch within a week counts once) is measured on the daily ranks with the control above; a kind with fewer than 5 measured says "too few to say".
 
 Across every client, each kind of change (title rewrite, content refresh, internal links, schema, GBP categories, links, PR …):
 - how many were measured;
@@ -240,8 +246,8 @@ Every report:
 |---|---|---|---|
 | **1. Protect** — **BUILT 2026-10-09** | §2.2–2.6 and §3: every store in the daily set, the new retention, restore test, Backups card, archive-before-purge, AI text kept 13 months, baselines never trimmed, size check | Until this lands, a lost disk loses SFSC's "before" for rankings, grids and AI | 1 session |
 | **2. Baseline** | §5.2: start date, baseline record (SFSC back-dated), monthly frozen summary + the **Since we started** report | The comparison the client and CEO will ask for first | 1 session |
-| **3. Record** | §4: page watch, "Log a change" button, the timeline chart (§5.6) | Every week without it is a week of changes not recorded | 1 session |
-| **4. Learn** | §5.3–5.5: Did it work? on ranks, grid and AI; links per page and the dose table; the playbook table | Needs a few months of Phase 3 events to say anything | 1 session |
+| **3. Record** — **BUILT 2026-10-09** | §4: page watch, "Log a change" button, the timeline chart (§5.6) | Every week without it is a week of changes not recorded | 1 session |
+| **4. Learn** — **BUILT 2026-10-09** | §5.3–5.5: Did it work? on ranks, grid and AI; links per page and the dose table; the playbook table | Needs a few months of Phase 3 events to say anything | 1 session |
 | **5. Show** | §6: Year in review and the CEO portfolio | Needs Phases 2–4 | 1 session |
 
 Phases 1 and 2 can run side by side: they touch different files. Phase 3 can start with them. All the work follows the usual rules:
