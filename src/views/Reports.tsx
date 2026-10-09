@@ -12,14 +12,16 @@ import { db } from "@/lib/db";
 import { isoDay } from "@/lib/placement/results";
 import { lineProblem } from "@/lib/report/evidence";
 import { monthLabel, prevMonth } from "@/lib/report/monthly";
-import { reportApprove, reportBuild, reportHeadline, reportList, reportOne, reportShare, type ReportListRow, type StoredReport } from "@/lib/reports/client";
+import { PREPARED_KEY, reportApprove, reportBuild, reportHeadline, reportList, reportOne, reportShare, type ReportListRow, type StoredReport } from "@/lib/reports/client";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { FillView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useScreenTab } from "@/store/appState";
+import { tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
+import { SinceReports } from "@/views/reports/Since";
 
-const PREPARED_KEY = "ranklens.report.preparedBy";
 const when = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 
 function lastMonths(n: number): string[] {
@@ -39,7 +41,28 @@ const CHIP: Record<ReportListRow["status"], string> = {
 };
 const CHIP_TEXT: Record<ReportListRow["status"], string> = { none: "Not built yet", draft: "Draft: needs your review", approved: "Approved" };
 
+type ReportView = "monthly" | "since";
+const VIEWS: { v: ReportView; label: string }[] = [
+  { v: "monthly", label: "Monthly" },
+  { v: "since", label: "Since we started" },
+];
+
+/** The Reports screen: the monthly reports, and the baseline-against-now report. */
 export function Reports() {
+  const [view, setView] = useScreenTab<ReportView>("monthly", VIEWS.map((x) => x.v));
+  const tabs = (
+    <div className={tabsListClass} role="tablist" aria-label="Kind of report">
+      {VIEWS.map((x) => (
+        <button key={x.v} type="button" role="tab" aria-selected={view === x.v} data-state={view === x.v ? "active" : "inactive"} onClick={() => setView(x.v)} className={tabsTriggerClass}>
+          {x.label}
+        </button>
+      ))}
+    </div>
+  );
+  return view === "since" ? <SinceReports tabs={tabs} /> : <MonthlyReports tabs={tabs} />;
+}
+
+function MonthlyReports({ tabs }: { tabs: React.ReactNode }) {
   const projects = useLiveQuery(() => db.project.toArray(), []);
   const months = React.useMemo(() => lastMonths(12), []);
   const [month, setMonth] = React.useState(months[0]);
@@ -114,6 +137,7 @@ export function Reports() {
           </div>
         }
       />
+      {tabs}
       {error && <div className="text-sm text-rose-600">{error}</div>}
       {!projects || !rows ? (
         error ? null : <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading" />

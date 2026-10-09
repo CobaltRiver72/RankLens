@@ -2,6 +2,9 @@
 
 import type { ClientReport } from "@/lib/report/monthly";
 
+/** Where the owner's "prepared by" is remembered in this browser (a convenience; never sent anywhere on its own). */
+export const PREPARED_KEY = "ranklens.report.preparedBy";
+
 export type ReportStatus = "none" | "draft" | "approved";
 export interface ReportListRow {
   client: string;
@@ -42,3 +45,60 @@ export const reportHeadline = (client: string, month: string, lines: string[]) =
 export const reportApprove = (client: string, month: string) => call<{ report: StoredReport }>("POST", `/approve?client=${q(client)}&month=${q(month)}`, { confirm: true });
 export const reportShare = (client: string, month: string, action: "new" | "revoke") => call<{ report: StoredReport }>("POST", `/share?client=${q(client)}&month=${q(month)}`, { action });
 export const reportBuildAll = () => call<{ run: { month: string; built: number; failed: number; skipped: number } }>("POST", "/build-all");
+
+// --- the baseline, the monthly summaries and "Since we started" (docs/DATA-PLAN.md §5.2, §6) ---
+import type { Snapshot } from "@/lib/report/snapshot";
+import type { SinceReport } from "@/lib/report/since";
+
+export interface BaselineMeta {
+  id: number;
+  client: string;
+  startedOn: string;
+  takenAt: number;
+  status: "active" | "replaced";
+  replacedAt: number | null;
+  replacedBy: number | null;
+}
+export interface StoredBaseline extends BaselineMeta {
+  snapshot: Snapshot;
+}
+export interface SinceRow {
+  id: number;
+  client: string;
+  baselineId: number;
+  asOf: string;
+  status: "draft" | "approved";
+  builtAt: number;
+  builds: number;
+  approvedAt: number | null;
+  preparedBy: string | null;
+  hasShare: boolean;
+}
+export interface StoredSince extends SinceRow {
+  report: SinceReport | null;
+  html: string;
+  share: { token: string; path: string } | null;
+}
+export interface SinceOverviewRow {
+  client: string;
+  name: string;
+  startedOn: string | null;
+  baselineOn: string | null;
+  since: { id: number; status: "draft" | "approved" } | null;
+  summaries: number;
+}
+export interface MonthlySummary {
+  client: string;
+  month: string;
+  takenAt: number;
+  snapshot: Snapshot;
+}
+
+export const baselineOf = (client: string) => call<{ startedOn: string | null; baseline: StoredBaseline | null; history: BaselineMeta[] }>("GET", `/baseline?client=${q(client)}`);
+export const baselineWrite = (client: string) => call<{ created: boolean; baseline: StoredBaseline }>("POST", `/baseline?client=${q(client)}`);
+export const summariesOf = (client: string) => call<{ summaries: MonthlySummary[] }>("GET", `/summaries?client=${q(client)}`);
+export const sinceOverview = () => call<{ clients: SinceOverviewRow[]; months: Record<string, string[]> }>("GET", "/overview");
+export const sinceOne = (client: string, id?: number) => call<{ report: StoredSince | null; history: SinceRow[] }>("GET", `/since?client=${q(client)}${id ? `&id=${id}` : ""}`);
+export const sinceBuild = (client: string, preparedBy?: string) => call<{ report: StoredSince }>("POST", `/since/build?client=${q(client)}`, { preparedBy });
+export const sinceApprove = (client: string, id: number) => call<{ report: StoredSince }>("POST", `/since/approve?client=${q(client)}&id=${id}`, { confirm: true });
+export const sinceShare = (client: string, id: number, action: "new" | "revoke") => call<{ report: StoredSince }>("POST", `/since/share?client=${q(client)}&id=${id}`, { action });

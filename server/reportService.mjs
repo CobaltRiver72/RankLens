@@ -7,6 +7,7 @@
 
 import { lineProblem } from "../src/lib/report/evidence.ts";
 import { renderReportHtml, prevMonth, htmlRuleProblem } from "../src/lib/report/monthly.ts";
+import { buildSinceReport, renderSinceHtml } from "../src/lib/report/since.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { readJsonBody } from "./v1Api.mjs";
 import { MONTH_RE, Locked } from "./reportStore.mjs";
@@ -29,11 +30,14 @@ function guardedHtml(report, preparedBy) {
  *   vault: { read(names: string[]): Promise<{ tables: Record<string, any[]> } | null> },
  *   buildFor?: (project: object, month: string, o: { preparedBy?: string }) => Promise<object>,
  *   evidence?: { run(o: { clientId: string }): Promise<unknown> } | null,
+ *   snapshotFor?: (project: object, spec: object, o: { tables: object, today: string, takenAt: number, prefer?: object[] }) => Promise<object>,
  *   sendJson: Function, now?: () => number, log?: Console,
  * }} o
  */
-export function createReportService({ store, vault, buildFor, evidence = null, sendJson, now = Date.now, log = console }) {
+export function createReportService({ store, vault, buildFor, evidence = null, snapshotFor, sendJson, now = Date.now, log = console }) {
   let timer = null;
+  let baselineTimer = null;
+  let summaryTimer = null;
   const state = { lastRunAt: null, last: null, lastError: null };
   const building = new Map();
 
@@ -55,6 +59,153 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
   const make = buildFor ?? defaultBuild;
   // The owner's own headline replaces the built one on the page; the built one is kept (`builtHeadline`) so it can come back.
   const withEdit = (report, edit) => (Array.isArray(edit) && edit.length ? { ...report, builtHeadline: report.headline, headline: edit } : report);
+
+  // --- frozen snapshots: the baseline, the monthly summaries, and "Since we started" (docs/DATA-PLAN.md §5.2, §6) ---
+  const SNAP_TABLES = ["workItem", "linkPlanItem"];
+  const today = () => new Date(now()).toISOString().slice(0, 10);
+  const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+  const validDay = (d) => typeof d === "string" && DAY_RE.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
+  /** The snapshot builder: the same code the server runs for a report, on the vault's tables as they are now. */
+  async function snap(p, spec, { prefer = [], fresh = true } = {}) {
+    const take = snapshotFor ?? (await import("../mcp/tools/reportSnapshot.mjs")).snapshotFor;
+    const { readTables, clearTableCache } = await import("../mcp/vaultWrite.mjs");
+    if (fresh) clearTableCache();
+    const { tables } = await readTables(SNAP_TABLES);
+    return take({ ...p, domain: projectDomain(p) ?? undefined }, spec, { tables, today: today(), takenAt: now(), prefer });
+  }
+  const locks = new Map();
+  /** One job per key at a time: the timer and a button must not write the same baseline twice. */
+  const once = (key, fn) => {
+    if (locks.has(key)) return locks.get(key);
+    const run = Promise.resolve().then(fn).finally(() => locks.delete(key));
+    locks.set(key, run);
+    return run;
+  };
+
+  /**
+   * Write a client's baseline for the start date saved on its project. The same date again changes nothing; a different date writes a new baseline and
+   * marks the old one replaced. Refuses a missing, malformed or future date.
+   */
+  function writeBaseline({ clientId }) {
+    return once(`baseline|${clientId}`, async () => {
+      const p = await project(clientId);
+      if (!p.startedOn) throw bad(409, "no-start-date", "This client has no start date yet. Set it in Client → Business.");
+      if (!validDay(p.startedOn)) throw bad(400, "bad-start-date", "The start date isn't a real day (yyyy-mm-dd).");
+      if (p.startedOn > today()) throw bad(409, "future-start-date", "The start date is in the future: the baseline is written on that day, not before.");
+      const cur = store.baseline(clientId);
+      if (cur && cur.startedOn === p.startedOn) return { baseline: cur, created: false };
+      const snapshot = await snap(p, { kind: "start", day: p.startedOn });
+      return store.saveBaseline({ client: clientId, startedOn: p.startedOn, snapshot, now: now() });
+    });
+  }
+
+  /** Every active client whose saved start date has no baseline yet (or a different one): write it. Old baselines are never touched. */
+  async function baselineTick() {
+    const out = { written: 0, failed: 0 };
+    const snapshotOfProjects = await vault.read(["project"]);
+    const dates = store.baselineDates();
+    for (const p of (snapshotOfProjects?.tables.project ?? []).filter((x) => x && !x.trashedAt && !x.deletedAt && x.startedOn)) {
+      if (dates[p.id] === p.startedOn || !validDay(p.startedOn) || p.startedOn > today()) continue;
+      try {
+        const r = await writeBaseline({ clientId: p.id });
+        if (r.created) out.written++;
+      } catch (e) {
+        out.failed++;
+        log.warn?.(`[reports] baseline for ${p.name}: ${e?.message || e}`);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * From the 4th (when Search Console has settled the month's last days): every client with a baseline gets the summary of each COMPLETED month
+   * from its start month to last month that has none yet. Written once; an existing one is never touched. The first pass after this ships also
+   * covers the months since the start, from what was stored then.
+   */
+  async function summaryTickOnce({ force = false } = {}) {
+    const t = now();
+    const day = new Date(t).getUTCDate();
+    const out = { written: 0, failed: 0, skipped: 0 };
+    if (!force && day < 4) return { ...out, note: "before the 4th: Search Console hasn't settled" };
+    const last = prevMonth(ym(t));
+    const projects = (await vault.read(["project"]))?.tables.project ?? [];
+    const have = store.summaryMonths();
+    const baselineDates = store.baselineDates();
+    for (const p of projects.filter((x) => x && !x.trashedAt && !x.deletedAt && baselineDates[x.id])) {
+      const first = baselineDates[p.id].slice(0, 7);
+      const months = [];
+      for (let m = last; m >= first && months.length < 13; m = prevMonth(m)) months.push(m);
+      for (const month of months.reverse()) {
+        if ((have[p.id] ?? []).includes(month)) {
+          out.skipped++;
+          continue;
+        }
+        try {
+          const snapshot = await snap(p, { kind: "month", month }, { fresh: false });
+          // A month older than the last completed one is written late (the timer wasn't there yet): from what was stored, and marked so.
+          store.saveSummary({ client: p.id, month, snapshot: month === last ? snapshot : { ...snapshot, backfilled: true }, now: t });
+          out.written++;
+        } catch (e) {
+          out.failed++;
+          state.lastError = `${p.name} ${month}: ${String(e?.message || e)}`;
+          log.warn?.(`[reports] summary ${state.lastError}`);
+        }
+      }
+    }
+    return out;
+  }
+  let summaryRun = null;
+  const summaryTick = (o) => (summaryRun ??= summaryTickOnce(o).finally(() => (summaryRun = null)));
+
+  /** The page a "Since we started" report is saved as: it must pass the same hard rules as every report. */
+  function guardedSinceHtml(report) {
+    const html = renderSinceHtml(report);
+    const broken = htmlRuleProblem(html, report.preparedBy);
+    if (broken) throw bad(422, "rule-broken", `This report was not saved: a line in it ${broken === "disavow" ? 'mentions "disavow"' : "names the agency"}, which never goes in a client's report. Fix the text it came from (a Work Log line, a link's vendor or anchor), then rebuild.`);
+    return html;
+  }
+
+  /** Build (or rebuild) a client's "Since we started" draft: the baseline against today's numbers, read the same way. An approved one is never rebuilt. */
+  function buildSince({ clientId, preparedBy }) {
+    return once(`since|${clientId}`, async () => {
+      const p = await project(clientId);
+      const base = store.baseline(clientId);
+      if (!base) throw bad(409, "no-baseline", "This client has no baseline yet: set its start date in Client → Business first.");
+      try {
+        await evidence?.run({ clientId });
+      } catch (e) {
+        log.warn?.(`[reports] evidence before the report: ${e?.message || e}`);
+      }
+      const latest = store.sinceLatest(clientId);
+      const prepared = typeof preparedBy === "string" ? preparedBy.trim().slice(0, 120) || null : latest?.status === "draft" ? latest.preparedBy : null;
+      const prefer = (base.snapshot?.ai?.answers ?? []).map((a) => ({ promptId: a.promptId, platform: a.platform }));
+      const nowSnap = await snap(p, { kind: "now", day: today() }, { prefer });
+      const { readTables } = await import("../mcp/vaultWrite.mjs");
+      const { tables } = await readTables(["workItem"]);
+      const report = buildSinceReport({
+        client: { id: p.id, name: p.name, ...(projectDomain(p) ? { domain: projectDomain(p) } : {}) },
+        startedOn: base.startedOn,
+        baselineId: base.id,
+        baseline: base.snapshot,
+        now: nowSnap,
+        work: (tables.workItem || []).filter((w) => w.projectId === p.id),
+        ...(prepared ? { preparedBy: prepared } : {}),
+      });
+      return store.saveSinceDraft({ client: clientId, baselineId: base.id, asOf: report.asOf, report, html: guardedSinceHtml(report), preparedBy: prepared, now: now() });
+    });
+  }
+
+  /** One line per active client for the Since-we-started list: its start date, baseline and report state. */
+  async function sinceOverview() {
+    const snapP = await vault.read(["project"]);
+    const dates = store.baselineDates();
+    const states = store.sinceStates();
+    const months = store.summaryMonths();
+    return (snapP?.tables.project ?? [])
+      .filter((p) => p && !p.trashedAt && !p.deletedAt)
+      .map((p) => ({ client: p.id, name: p.name, startedOn: p.startedOn ?? null, baselineOn: dates[p.id] ?? null, since: states[p.id] ?? null, summaries: (months[p.id] ?? []).length }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
 
   /** Build (or rebuild) a client's draft for a month. An approved report is refused. */
   async function build({ clientId, month, preparedBy }) {
@@ -193,6 +344,49 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
         if (!r) throw bad(409, "not-approved", "Only an approved report has a private link.");
         return sendJson(res, 200, { ok: true, report: one(r) }), true;
       }
+      // --- the baseline, the monthly summaries and "Since we started" ---
+      if (req.method === "POST" && p === "/api/reports/summaries/run") return sendJson(res, 200, { ok: true, run: await summaryTick({ force: true }) }), true;
+      if (req.method === "GET" && p === "/api/reports/overview") return sendJson(res, 200, { ok: true, clients: await sinceOverview(), months: store.summaryMonths() }), true;
+      if (p.startsWith("/api/reports/baseline") || p.startsWith("/api/reports/summaries") || p.startsWith("/api/reports/since")) {
+        if (!client) throw bad(400, "client-required", "?client=<project id> is required");
+        if (req.method === "GET" && p === "/api/reports/baseline") {
+          const pr = await project(client);
+          const active = store.baseline(client);
+          return sendJson(res, 200, { ok: true, startedOn: pr.startedOn ?? null, baseline: active, history: store.baselines(client).map(({ snapshot: _s, ...meta }) => meta) }), true;
+        }
+        if (req.method === "POST" && p === "/api/reports/baseline") {
+          const r = await writeBaseline({ clientId: client });
+          return sendJson(res, 200, { ok: true, created: r.created, baseline: r.baseline }), true;
+        }
+        if (req.method === "GET" && p === "/api/reports/summaries") {
+          const m = url.searchParams.get("month");
+          if (m) return sendJson(res, 200, { ok: true, summary: store.summary(client, m) }), true;
+          return sendJson(res, 200, { ok: true, summaries: store.summaries(client) }), true;
+        }
+        if (req.method === "GET" && p === "/api/reports/since") {
+          const id = url.searchParams.get("id");
+          const r = id ? store.sinceGet(id, { body: true }) : store.sinceLatest(client);
+          return sendJson(res, 200, { ok: true, report: r && r.client === client ? one(r) : null, history: store.sinceList(client) }), true;
+        }
+        if (req.method === "POST" && p === "/api/reports/since/build") {
+          const b = await readJsonBody(req, 10_000);
+          return sendJson(res, 200, { ok: true, report: one(await buildSince({ clientId: client, preparedBy: b.preparedBy })) }), true;
+        }
+        if (req.method === "POST" && (p === "/api/reports/since/approve" || p === "/api/reports/since/share")) {
+          const id = Number(url.searchParams.get("id"));
+          const cur = store.sinceGet(id);
+          if (!cur || cur.client !== client) throw bad(404, "not-found", "That report hasn't been built yet.");
+          const b = await readJsonBody(req, 10_000);
+          if (p.endsWith("/approve")) {
+            if (b.confirm !== true) throw bad(409, "confirm-required", "Approving locks this report for good. Send confirm: true to approve it.");
+            return sendJson(res, 200, { ok: true, report: one(store.approveSince({ id, by: "owner", now: now() })) }), true;
+          }
+          const r = store.setSinceShare({ id, on: b.action !== "revoke" });
+          if (!r) throw bad(409, "not-approved", "Only an approved report has a private link.");
+          return sendJson(res, 200, { ok: true, report: one(r) }), true;
+        }
+        return sendJson(res, 404, { ok: false, code: "not-found" }), true;
+      }
       if (req.method === "POST" && p === "/api/reports/build-all") {
         return sendJson(res, 200, { ok: true, run: await autoBuild({ force: true }) }), true;
       }
@@ -210,6 +404,10 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     editHeadline,
     list,
     autoBuild,
+    writeBaseline,
+    baselineTick,
+    summaryTick,
+    buildSince,
     handle,
     status: () => ({ on: !!timer, ...state }),
     start({ firstAfterMs = 5 * 60_000, everyMs = 3 * HOUR } = {}) {
@@ -217,10 +415,19 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
       setTimeout(go, firstAfterMs).unref?.();
       timer = setInterval(go, everyMs);
       timer.unref?.();
+      // A saved start date gets its baseline within minutes; the monthly summaries are written from the 4th (the same pass as the draft reports).
+      const goBaseline = () => void baselineTick().catch((e) => log.warn?.(`[reports] baselines: ${e?.message || e}`));
+      const goSummary = () => void summaryTick().catch((e) => log.warn?.(`[reports] summaries: ${e?.message || e}`));
+      setTimeout(goBaseline, 2 * 60_000).unref?.();
+      setTimeout(goSummary, firstAfterMs + 60_000).unref?.();
+      baselineTimer = setInterval(goBaseline, 10 * 60_000);
+      baselineTimer.unref?.();
+      summaryTimer = setInterval(goSummary, everyMs);
+      summaryTimer.unref?.();
     },
     stop() {
-      if (timer) clearInterval(timer);
-      timer = null;
+      for (const t of [timer, baselineTimer, summaryTimer]) if (t) clearInterval(t);
+      timer = baselineTimer = summaryTimer = null;
     },
   };
 }
