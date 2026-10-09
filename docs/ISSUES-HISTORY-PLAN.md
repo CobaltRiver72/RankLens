@@ -76,6 +76,27 @@ for session 1.
 - **Add issue:** a button on the Issues page (title, category, severity, page, evidence, note).
 - The opened issue shows its history (newest first) and the "after" result.
 
+### 7. Phase 2: LinkMap's findings (after §1–§6 are pushed)
+`docs/LINKMAP-API-CONTRACT.md` §12 is the contract.
+- **The route:**
+  - `POST /api/v1/clients/:id/findings`, scope `results`, built in `server/v1Api.mjs` beside observations;
+  - idempotent per `snapshotId`;
+  - 409 when the client's "Send to LinkMap" is off.
+- **One issue per rule per client.** Every change goes through the history store (actor `linkmap`), so counts going 27 → 12 → 0
+  are dated events.
+- **The safety rules (§12.2), each with its own test:**
+  - fixed only on a complete crawl with at least half the previous complete crawl's pages;
+  - reopened, never silently;
+  - won't fix stays won't fix;
+  - a severity the owner changed is kept.
+- **`GET /api/v1/clients/:id/findings`** for LinkMap to read back.
+- Writes go to the vault's `issue` table through the server's own patch path. They are then backed up, in the reports and on the
+  timeline like any issue.
+- **Issues screen:**
+  - a LinkMap issue shows its pages (up to 200, "and 112 more"), the fix, and the crawl it was last seen in;
+  - a filter by source (you / Claude / LinkMap).
+- **MCP:** `list_issues` filters by source.
+
 ## Rules
 Nothing deleted. No paid calls. Every number names its source and date. Plain words. The agency name and the word disavow never
 appear in a client report.
@@ -85,7 +106,8 @@ appear in a client report.
 ## Build brief (for a laptop session)
 Paste this into a new Claude Code session opened in the RankLens folder:
 
-> You are the Issues history builder. Build everything in `docs/ISSUES-HISTORY-PLAN.md`.
+> You are the Issues history builder. Build everything in `docs/ISSUES-HISTORY-PLAN.md`: §1–§6 first, then §7 (LinkMap's
+> findings, contract §12).
 > - Read first: `docs/PROMPT-NEW-LAPTOP-2026-10-06.md`, `docs/memory/*.md`, then that plan.
 > - Your files:
 >   - new `server/historyStore.mjs`;
@@ -95,7 +117,8 @@ Paste this into a new Claude Code session opened in the RankLens folder:
 >   - `src/views/Issues.tsx` (+ new `src/views/issues/*`);
 >   - the issues parts of `src/lib/report/monthly.ts`, `src/lib/report/snapshot.ts`, `since.ts` and `year.ts` (keep these
 >     changes small: other sessions use these files);
->   - `mcp/tools/issues.mjs`.
+>   - `mcp/tools/issues.mjs`;
+>   - for §7, the findings routes in `server/v1Api.mjs` (keep it small, beside observations).
 > - Reuse `src/lib/work/results.ts` for the before / after rules, don't copy it. The timeline is data session 1's: only add an
 >   event source.
 > - **This laptop is overloaded:**
