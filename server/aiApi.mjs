@@ -28,6 +28,8 @@ import { generatePrompts } from "../src/lib/ai/prompts.ts";
 import { PLATFORMS, platformOf } from "../src/lib/ai/platforms.ts";
 import { changes, cellStats, citedPages, competitorBoard, fanOutBoard, latestCycle, platformScores, portfolioLine, sentimentBoard, shareOfVoice, sourceLeaderboard, visibilityTrend } from "../src/lib/ai/metrics.ts";
 import { aiReportPart } from "../src/lib/ai/report.ts";
+import { aiSnapshot } from "../src/lib/report/aiSnapshot.ts";
+import { specFromQuery } from "./snapshotData.mjs";
 import { clientIdentity, isBrandPrompt } from "../src/lib/ai/identity.ts";
 import { guardPayload } from "./lmGuard.mjs";
 import { DEFAULT_TRACKING } from "../src/lib/ai/types.ts";
@@ -237,6 +239,21 @@ export function createAiApi({ store, scheduler, vault, sendJson, env = process.e
         if (!/^\d{4}-\d{2}$/.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
         const part = aiReportPart(rowsOf(p), (p.aiPrompts ?? []).map((x) => ({ id: x.id, text: x.text })), { month, clientDomain: projectDomain(p) ?? null });
         return sendJson(res, 200, { ok: true, part: part ? guardPayload(part).payload : null }), true;
+      }
+      // The AI part of a frozen snapshot (baseline, monthly summary, "now"): the round that stands for the day, brand checks left out, and a few answers' own words.
+      if (req.method === "GET" && path === "/api/ai/snapshot") {
+        const { p } = await load(client);
+        const spec = specFromQuery(url.searchParams);
+        if (!spec) throw bad(400, "bad-request", "kind=start&day=yyyy-mm-dd, kind=month&month=yyyy-mm or kind=now is required");
+        const prefer = (url.searchParams.get("prefer") ?? "").split(",").map((x) => x.split(":")).filter((x) => x.length === 2 && x[0] && x[1]).slice(0, 12).map(([promptId, platform]) => ({ promptId, platform }));
+        const b = brandIds(p);
+        const rows = store.rows(p.id).filter((r) => !b.has(r.promptId));
+        const excerptOf = (runId) => {
+          const a = store.answer(runId)?.answer;
+          return a ? a.snippet || (a.markdown ? a.markdown.slice(0, 700) : null) : null;
+        };
+        const part = aiSnapshot(rows, (p.aiPrompts ?? []).map((x) => ({ id: x.id, text: x.text })), spec, excerptOf, prefer);
+        return sendJson(res, 200, { ok: true, ai: part ? guardPayload(part).payload : null }), true;
       }
       if (req.method === "POST" && path === "/api/ai/pilot") {
         const { p } = await load(client);

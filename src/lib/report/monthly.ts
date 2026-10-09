@@ -412,7 +412,7 @@ export function buildReport(i: ReportInput): ClientReport {
 
 // --- HTML ----------------------------------------------------------------------------------
 
-const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
+export const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
 /** A position change in words a client reads right: a lower number is higher on Google. */
 function placesText(delta: number): string {
   if (delta === 0) return "no change vs last month";
@@ -475,7 +475,7 @@ export function honestPart(r: ClientReport): { attention: string[]; notes: strin
 }
 
 /** The one report style, the same for every client: plain, calm, readable on a phone, and clean on paper. */
-const REPORT_CSS = `:root{color-scheme:light;--ink:#1b1f2a;--mute:#566070;--line:#e3e6ec;--accent:#4338ca;--soft:#f4f5fb;--good:#047857;--bad:#be123c;--bg:#fff}
+export const REPORT_CSS = `:root{color-scheme:light;--ink:#1b1f2a;--mute:#566070;--line:#e3e6ec;--accent:#4338ca;--soft:#f4f5fb;--good:#047857;--bad:#be123c;--bg:#fff}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
 main{max-width:820px;margin:0 auto;padding:28px 18px 56px}header{border-bottom:3px solid var(--accent);padding-bottom:14px;margin-bottom:20px}
 h1{margin:0 0 2px;font-size:28px;line-height:1.2;overflow-wrap:anywhere}h2{font-size:19px;margin:0 0 4px;line-height:1.3}h3{font-size:15px;margin:18px 0 4px}h4{font-size:13.5px;margin:12px 0 2px;color:var(--mute);font-weight:600}
