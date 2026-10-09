@@ -11,7 +11,7 @@ const client = clientIdentity({ name: "So Fresh So Clean Detailers", domain: "so
 const rival = competitorIdentity({ domain: "detailersofnaples.com", names: ["Detailers of Naples, LLC"] });
 const read = (text: string, entities: any[] = []) => analyzeAnswer({ text, entities, sources: [], fanOut: [] }, client, [rival]);
 
-assert.equal(ANALYSIS_VERSION, 3);
+assert.equal(ANALYSIS_VERSION, 4);
 {
   const a = read("| 1 | **Detailers of Naples** | Best overall |\n| 5 | **So Fresh & So Clean** | Excellent detailing |");
   assert.equal(a.mentioned, true, "'So Fresh & So Clean' names the client");
@@ -48,7 +48,7 @@ assert.equal(ANALYSIS_VERSION, 3);
   const after = store.rows("c")[0];
   assert.equal(after.mentioned, true, "now counted as named");
   assert.equal(after.rank, 2);
-  assert.equal(store.meta("analysisVersion"), "3");
+  assert.equal(store.meta("analysisVersion"), "4");
   // A competitor matched by its WEBSITE when first read (its listed name alone doesn't match) keeps the match after the re-read.
   assert.equal(after.competitors.find((c: any) => c.key === "detailersofnaples.com")?.mentioned, true, "the competitor's match by website survives the re-read");
   const t2: any = await sched.tick({ noPlan: true });
@@ -67,5 +67,21 @@ assert.equal(ANALYSIS_VERSION, 3);
   assert.equal(b("Detailers of Naples vs Ceramic Pro Naples", "compare"), false, "a compare of two competitors is not about the client");
   assert.equal(b("How fresh and clean does a ceramic coating keep a car?", "question"), false, "no false hit");
   ok("a brand check: kind 'brand', or a prompt naming the client (name, '&' form, website); a prompt without its name is counted");
+}
+// v4 (2026-10-09): SFSC's real AI Overview listed Naples Ceramic Coatings, Ceramic Pro Naples, then SFSC as Google place cards; v3 said
+// "#1" because it knew those two competitors only by website. And ChatGPT's "Detailers of Naples, LLC" was not detailersofnaples.com.
+{
+  const byWebsite = ["naplesceramiccoatings.com", "ceramicpronaples.com", "detailersofnaples.com", "ceramicpro.com"].map((domain) => competitorIdentity({ domain }));
+  const card = (title: string, n: number) => ({ domain: "google.com", url: `https://www.google.com/searchviewer/10?svid=x${n}&sa=X`, title, rank: n });
+  const md = "**[Naples Ceramic Coatings](https://www.google.com/searchviewer/10?svid=x1)** leads, alongside **[Ceramic Pro Naples](https://www.google.com/searchviewer/10?svid=x2)** and **[So Fresh & So Clean Detailers](https://www.google.com/searchviewer/10?svid=x3)**.";
+  const a = analyzeAnswer({ text: md, entities: [], sources: [card("Naples Ceramic Coatings", 1), card("Ceramic Pro Naples", 2), card("So Fresh & So Clean Detailers", 3)], fanOut: [] }, client, byWebsite);
+  assert.equal(a.rank, 3, "third, as Google listed it");
+  assert.deepEqual(a.named.map((x) => x.who), ["naplesceramiccoatings.com", "ceramicpronaples.com", "client"]);
+  assert.equal(a.competitors.find((c) => c.key === "ceramicpro.com")!.mentioned, false, "the national brand's website is not 'Ceramic Pro Naples'");
+  const g = analyzeAnswer({ text: "x", entities: [{ name: "Detailers of Naples, LLC", kind: "local" }, { name: "DC Auto Pros", kind: "local" }], sources: [{ domain: "detailersofnaples.com", url: "https://detailersofnaples.com/tesla", rank: 1 }], fanOut: [] }, client, byWebsite);
+  assert.deepEqual(g.named, [{ name: "Detailers of Naples, LLC", who: "detailersofnaples.com" }, { name: "DC Auto Pros", who: null }], "one business, not two");
+  const plainLink = analyzeAnswer({ text: "See yelp", entities: [], sources: [{ domain: "google.com", url: "https://www.google.com/search?q=x", title: "Some search", rank: 1 }], fanOut: [] }, client, byWebsite);
+  assert.deepEqual(plainLink.named, [], "a Google search link is not a place card");
+  ok("v4: Google's place cards are the answer's list in order (SFSC third, not first); a listed name that spells a competitor's website is that competitor");
 }
 console.log("ai matching v2 checks passed");

@@ -126,8 +126,12 @@ export function competitorIdentity(o: { domain: string; names?: readonly string[
  * (server/aiScheduler.mjs), so old numbers don't keep an old mistake.
  *   2 (2026-10-08): "So Fresh & So Clean" is "So Fresh So Clean" (an "and" between the words of a name is optional).
  *   3 (2026-10-08): the re-read keeps whose website each listed business was (v2's re-read dropped it and undercounted competitors).
+ *   4 (2026-10-09): Google's place cards (an AI Overview's "searchviewer" links, titled with the business) are the answer's list of
+ *      businesses, in order; a listed business whose name spells a competitor's website ("Naples Ceramic Coatings" =
+ *      naplesceramiccoatings.com) is that competitor. v3 had SFSC "#1" in an AI Overview that listed it third, after two competitors
+ *      RankLens knew only by website, and listed "Detailers of Naples, LLC" and detailersofnaples.com as two businesses.
  */
-export const ANALYSIS_VERSION = 3;
+export const ANALYSIS_VERSION = 4;
 
 const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /**
@@ -177,7 +181,16 @@ function firstMentions(text: string, rawText: string, ids: readonly Identity[]):
   return at;
 }
 
-/** Which identity a listed business or brand is: by domain first, then by name: an exact name beats a name found inside, and the longest wins. */
+/** A website's name part, letters and digits only: "naplesceramiccoatings.com" → "naplesceramiccoatings", "ceramic-pro.co.uk" → "ceramicpro". */
+const domainStem = (d: string) => d.split(".")[0].replace(/[^a-z0-9]/g, "");
+/** A business name with its spaces (and any "and", "the" or company suffix) taken out, to compare with a website's name part. */
+const squash = (name: string) => norm(name).replace(SUFFIXES, " ").replace(/\band\b/g, " ").replace(/\s+/g, "");
+
+/**
+ * Which identity a listed business or brand is: by domain first; then by a name that spells the website ("Naples Ceramic Coatings" is
+ * naplesceramiccoatings.com: an exact spelling of at least 8 letters, never a part of it, so "Ceramic Pro Naples" is not ceramicpro.com);
+ * then by name: an exact name beats a name found inside, and the longest wins.
+ */
 function entityOwner(e: Named, ids: readonly Identity[]): string | null {
   const d = normalizeDomain(e.domain ?? e.url ?? undefined);
   if (d) {
@@ -186,6 +199,11 @@ function entityOwner(e: Named, ids: readonly Identity[]): string | null {
   }
   const n = norm(e.name);
   if (!n) return null;
+  const sq = squash(e.name);
+  if (sq.length >= 8) {
+    const hit = ids.find((id) => id.domains.some((x) => domainStem(x) === sq));
+    if (hit) return hit.key;
+  }
   let best: { key: string; score: number } | null = null;
   for (const id of ids) {
     for (const x of id.names) {
@@ -200,6 +218,26 @@ const sourceIs = (s: Source, id: Identity) => {
   const d = normalizeDomain(s.domain || s.url);
   return !!d && id.domains.some((x) => d === x || d.endsWith(`.${x}`));
 };
+
+/**
+ * Google's place cards among the sources: links to a business's card on Google (an AI Overview's "searchviewer" links, a Maps place),
+ * titled with the business's name, in the answer's order. They are the answer's list of businesses, like ChatGPT's local list.
+ */
+function placeCards(sources: readonly Source[]): Named[] {
+  const out: Named[] = [];
+  for (const s of sources) {
+    const title = (s.title ?? "").trim();
+    if (!title || !s.url) continue;
+    let u: URL;
+    try {
+      u = new URL(s.url);
+    } catch {
+      continue;
+    }
+    if (/(^|\.)google\.[a-z.]+$/.test(u.hostname) && /^\/(searchviewer\/|maps\/place\/)/.test(u.pathname)) out.push({ name: title, kind: "local" });
+  }
+  return out;
+}
 
 const plain = (md: string) => md.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`#>]+/g, "").replace(/\s+/g, " ").trim();
 
@@ -230,7 +268,8 @@ export function analyzeAnswer(a: ParsedAnswer, client: Identity, competitors: re
     seen.add(k);
     named.push({ name, who });
   };
-  for (const e of a.entities) add(e.name, entityOwner(e, all));
+  // Google's place cards first (they ARE the answer's list), then the businesses the provider listed.
+  for (const e of [...placeCards(a.sources), ...a.entities]) add(e.name, entityOwner(e, all));
   const found = firstMentions(text, a.text, all);
   const inText = all
     .map((id) => ({ id, at: found.get(id.key) ?? -1 }))
