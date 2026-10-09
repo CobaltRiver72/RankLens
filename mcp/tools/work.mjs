@@ -57,6 +57,11 @@ export function showWork(i, month = clock().month) {
     ...(i.doneBy ? { doneBy: i.doneBy } : {}),
     ...(i.proof ? { proof: i.proof } : {}),
     ...(i.check ? { redirectTest: { from: i.check.from, to: i.check.to, last: i.check.lastResult ?? null } } : {}),
+    // Where it came from, as the app shows it (a LinkMap suggestion: its keyword, its reason, the competitor pages).
+    ...(i.source ? { source: i.source } : {}),
+    ...(i.keyword ? { keyword: i.keyword } : {}),
+    ...(i.reason ? { reason: i.reason } : {}),
+    ...(i.evidenceUrls?.length ? { evidenceUrls: i.evidenceUrls } : {}),
   };
 }
 

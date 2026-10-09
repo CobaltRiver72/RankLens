@@ -19,7 +19,7 @@ import {
   Radar,
   LineChart,
   ClipboardList,
-  Megaphone, Building2, Braces, ShieldAlert, Coins, Newspaper, GitCompareArrows, RotateCcw, Briefcase, Swords, Sparkles,} from "lucide-react";
+  Megaphone, Building2, Braces, ShieldAlert, Coins, Newspaper, GitCompareArrows, RotateCcw, Briefcase, Swords, Sparkles, ChevronDown,} from "lucide-react";
 import { downloadProjectJson } from "@/lib/exportData";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db } from "@/lib/db";
@@ -41,38 +41,140 @@ import { TRASH_DAYS } from "@/lib/projects";
 import { EnrichmentRulesDialog } from "@/components/EnrichmentRulesDialog";
 import { LocalPlacesDialog } from "@/components/LocalPlacesDialog";
 
-const NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
+type NavItem = { key: ViewKey; label: string; icon: typeof LayoutDashboard };
+
+/**
+ * The sidebar in groups (2026-10-09): a flat list of 24 screens made everything look equally important. The three screens used
+ * most stay on top; the client's screens are grouped by the job they do; screens that cover every client sit apart at the bottom.
+ * Names are unchanged, so nothing is harder to find. (Data session 1's Timeline goes in "Plan & deliver".)
+ */
+const TOP_NAV: NavItem[] = [
+  { key: "portfolio", label: "Portfolio", icon: Briefcase },
   { key: "today", label: "Today's Focus", icon: LayoutDashboard },
-  { key: "client", label: "Client", icon: Building2 },
-  { key: "schema", label: "Schema", icon: Braces },
-  { key: "keywords", label: "Keywords", icon: Search },
-  { key: "pages", label: "Pages", icon: FileText },
-  { key: "cannibal", label: "Cannibalisation", icon: GitCompareArrows },
-  { key: "local", label: "Local", icon: MapPin },
-  { key: "backlinks", label: "Backlinks", icon: Link2 },
-  { key: "serp", label: "SERP Tracker", icon: Radar },
-  { key: "ranktracker", label: "Rank Tracker", icon: LineChart },
-  { key: "competitors", label: "Competitors", icon: Swords },
-  { key: "ai", label: "AI Visibility", icon: Sparkles },
-  { key: "issues", label: "Issues", icon: ShieldAlert },
-  { key: "workplan", label: "Work Plan", icon: ClipboardList },
-  { key: "linkplan", label: "Link Plan", icon: Coins },
-  { key: "pr", label: "Monthly PR", icon: Newspaper },
-  { key: "gameplan", label: "Game Plan", icon: ListChecks },
-  { key: "imports", label: "Imports", icon: Upload },
+  { key: "reports", label: "Reports", icon: FileText },
+];
+
+const NAV_GROUPS: { id: string; label: string; items: NavItem[] }[] = [
+  {
+    id: "visibility",
+    label: "Search & visibility",
+    items: [
+      { key: "ranktracker", label: "Rank Tracker", icon: LineChart },
+      { key: "serp", label: "SERP Tracker", icon: Radar },
+      { key: "local", label: "Local", icon: MapPin },
+      { key: "competitors", label: "Competitors", icon: Swords },
+      { key: "ai", label: "AI Visibility", icon: Sparkles },
+    ],
+  },
+  {
+    id: "gsc",
+    label: "Search Console data",
+    items: [
+      { key: "keywords", label: "Keywords", icon: Search },
+      { key: "pages", label: "Pages", icon: FileText },
+      { key: "cannibal", label: "Cannibalisation", icon: GitCompareArrows },
+    ],
+  },
+  {
+    id: "improve",
+    label: "Improve & build",
+    items: [
+      { key: "issues", label: "Issues", icon: ShieldAlert },
+      { key: "schema", label: "Schema", icon: Braces },
+      { key: "backlinks", label: "Backlinks", icon: Link2 },
+      { key: "linkplan", label: "Link Plan", icon: Coins },
+      { key: "pr", label: "Monthly PR", icon: Newspaper },
+    ],
+  },
+  {
+    id: "plan",
+    label: "Plan & deliver",
+    items: [
+      { key: "gameplan", label: "Game Plan", icon: ListChecks },
+      { key: "workplan", label: "Work Plan", icon: ClipboardList },
+    ],
+  },
+  {
+    id: "setup",
+    label: "Client setup",
+    items: [
+      { key: "client", label: "Client", icon: Building2 },
+      { key: "imports", label: "Imports", icon: Upload },
+    ],
+  },
 ];
 
 // Shown regardless of which client project is active — a shared, agency-wide
 // resource, not part of any one client's workspace. Kept in its own group
-// (below a divider) so that distinction is visible, not just conceptual.
-const GLOBAL_NAV: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
-  { key: "portfolio", label: "Portfolio", icon: Briefcase },
+// (at the bottom) so that distinction is visible, not just conceptual.
+const GLOBAL_NAV: NavItem[] = [
+  { key: "marketplace", label: "Link Marketplace", icon: Store },
   { key: "linkspend", label: "Link spend", icon: Coins },
-  { key: "reports", label: "Reports", icon: FileText },
   { key: "campaigns", label: "Campaigns", icon: Megaphone },
   { key: "fleetissues", label: "Issues · all clients", icon: ShieldAlert },
-  { key: "marketplace", label: "Link Marketplace", icon: Store },
 ];
+
+/** Which groups are closed: remembered in this browser (a convenience; everything works without it). */
+const CLOSED_KEY = "ranklens.sidebar.closed";
+function useClosedGroups(): [Set<string>, (id: string) => void] {
+  const [closed, setClosed] = React.useState<Set<string>>(() => {
+    try {
+      const v = JSON.parse(window.localStorage.getItem(CLOSED_KEY) ?? "[]");
+      return new Set(Array.isArray(v) ? v.map(String) : []);
+    } catch {
+      return new Set();
+    }
+  });
+  const toggle = React.useCallback((id: string) => {
+    setClosed((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      try {
+        window.localStorage.setItem(CLOSED_KEY, JSON.stringify([...next]));
+      } catch {
+        /* private window or blocked storage: it just isn't remembered */
+      }
+      return next;
+    });
+  }, []);
+  return [closed, toggle];
+}
+
+/** Work Plan items still open and planned for this month or before: the number beside Work Plan. */
+function useWorkDue(projectId: string | null): number {
+  return (
+    useLiveQuery(async () => {
+      if (!projectId) return 0;
+      const d = new Date();
+      const month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      const rows = await db.workItem.where("projectId").equals(projectId).toArray();
+      return rows.filter((w) => (w.status === "planned" || w.status === "doing") && !!w.plannedFor && w.plannedFor <= month).length;
+    }, [projectId]) ?? 0
+  );
+}
+
+function NavButton({ item, active, badge, badgeTitle, onPick }: { item: NavItem; active: boolean; badge?: number; badgeTitle?: string; onPick: () => void }) {
+  const Icon = item.icon;
+  return (
+    <button
+      onClick={onPick}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "flex w-full items-center gap-3 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors",
+        active ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-accent hover:text-foreground",
+      )}
+    >
+      <Icon className="h-4 w-4 shrink-0" />
+      <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
+      {!!badge && (
+        <span className="shrink-0 rounded-full bg-primary/10 px-1.5 text-[11px] font-semibold tabular-nums text-primary" title={badgeTitle}>
+          {badge}
+        </span>
+      )}
+    </button>
+  );
+}
 
 /** The vault's status, for the indicator and the footer alike. */
 function useSyncStatus(): SyncStatusValue {
@@ -195,6 +297,12 @@ export function Sidebar({
     [allProjects],
   );
   const sync = useSyncStatus();
+  const [closed, toggleGroup] = useClosedGroups();
+  const workDue = useWorkDue(projectId);
+  const pick = (key: ViewKey) => {
+    setView(key);
+    onNavigate?.();
+  };
 
   const [projectQuery, setProjectQuery] = React.useState("");
   const [menuOpen, setMenuOpen] = React.useState(false);
@@ -472,48 +580,54 @@ export function Sidebar({
       {/* Scrolls on its own. Without min-h-0 + overflow the list pushed the
           sidebar past the window, and focusing a lower item scrolled the WHOLE
           app up, top bar included, with no way to scroll it back. */}
-      <nav className="mt-4 min-h-0 flex-1 space-y-1 overflow-y-auto px-3 pb-2 scrollbar-thin">
-        {NAV.map(({ key, label, icon: Icon }) => (
-          <button
-            key={key}
-            onClick={() => {
-              setView(key);
-              onNavigate?.();
-            }}
-            className={cn(
-              "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-              view === key
-                ? "bg-primary/10 text-primary"
-                : "text-muted-foreground hover:bg-accent hover:text-foreground",
-            )}
-          >
-            <Icon className="h-4 w-4" />
-            {label}
-          </button>
-        ))}
+      <nav className="mt-4 min-h-0 flex-1 overflow-y-auto px-3 pb-2 scrollbar-thin" aria-label="Screens">
+        <div className="space-y-0.5">
+          {TOP_NAV.map((item) => (
+            <NavButton key={item.key} item={item} active={view === item.key} onPick={() => pick(item.key)} />
+          ))}
+        </div>
 
-        <div className="my-3 border-t" />
-        <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-          All clients
-        </p>
-        {GLOBAL_NAV.map(({ key, label, icon: Icon }) => (
-          <button
-            key={key}
-            onClick={() => {
-              setView(key);
-              onNavigate?.();
-            }}
-            className={cn(
-              "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-              view === key
-                ? "bg-primary/10 text-primary"
-                : "text-muted-foreground hover:bg-accent hover:text-foreground",
-            )}
-          >
-            <Icon className="h-4 w-4" />
-            {label}
-          </button>
-        ))}
+        {NAV_GROUPS.map((g) => {
+          // The group holding the screen you're on is always open.
+          const holdsCurrent = g.items.some((i) => i.key === view);
+          const open = holdsCurrent || !closed.has(g.id);
+          return (
+            <div key={g.id} className="mt-3">
+              <button
+                type="button"
+                onClick={() => !holdsCurrent && toggleGroup(g.id)}
+                aria-expanded={open}
+                className={cn("flex w-full items-center justify-between rounded-md px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground", !holdsCurrent && "hover:text-foreground")}
+                title={holdsCurrent ? "The screen you're on is in this group" : open ? "Hide this group" : "Show this group"}
+              >
+                {g.label}
+                <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", !open && "-rotate-90", holdsCurrent && "opacity-30")} />
+              </button>
+              {open && (
+                <div className="mt-0.5 space-y-0.5">
+                  {g.items.map((item) => (
+                    <NavButton
+                      key={item.key}
+                      item={item}
+                      active={view === item.key}
+                      onPick={() => pick(item.key)}
+                      {...(item.key === "workplan" && workDue ? { badge: workDue, badgeTitle: `${workDue} open item${workDue === 1 ? "" : "s"} planned for this month or earlier` } : {})}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        <div className="mt-4 border-t pt-3">
+          <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">All clients</p>
+          <div className="space-y-0.5">
+            {GLOBAL_NAV.map((item) => (
+              <NavButton key={item.key} item={item} active={view === item.key} onPick={() => pick(item.key)} />
+            ))}
+          </div>
+        </div>
       </nav>
 
       <div className="p-3">
