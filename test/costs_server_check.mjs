@@ -47,7 +47,7 @@ try {
   const base = vault(project());
   const data = {
     ...base,
-    project: [project(), { id: "c2", name: "Second Shop", createdAt: 1, updatedAt: 1 }, { id: "c3", name: "My First Project", createdAt: 1, updatedAt: 1 }],
+    project: [project(), { id: "c2", name: "Second Shop", createdAt: 1, updatedAt: 1 }, { id: "c3", name: "My First Project", createdAt: 1, updatedAt: 1 }, { id: "c4", name: "Acme Plumbing (Sample)", createdAt: 1, updatedAt: 1 }],
     linkPlanItem: [
       ...base.linkPlanItem,
       { id: "l3", projectId: "c1", month: THIS, targetPage: "https://demo-shop.invalid/", anchorType: "brand", status: "ordered", price: 100, fees: 10, currency: "USD", vendorDomain: "linkseller.invalid", createdAt: 1, updatedAt: 1 },
@@ -66,6 +66,7 @@ try {
   assert.equal(r0.report.entered.USD, undefined, "nothing was typed, so nothing is entered");
   assert.equal(r0.report.activeClients, 2, "the sample project is left out");
   assert.equal(r0.clients.find((c) => c.id === "c3").excluded, true);
+  assert.equal(r0.clients.find((c) => c.id === "c4").excluded, true, "\"Sample\" anywhere in the name: the app's sample client is not a client");
   assert.equal(r0.clients.find((c) => c.id === "c1").excluded, false);
   const c1 = r0.report.perClient.find((c) => c.client.id === "c1");
   assert.ok(c1.own.USD >= 110);

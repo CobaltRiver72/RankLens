@@ -22,7 +22,8 @@ import { CATEGORY_KEYS, MONTH_RE, DAY_RE, addMonths, isCategory, sumItems, categ
 const bad = (status, code, message) => Object.assign(new Error(message), { status, code });
 const ym = (ms) => new Date(ms).toISOString().slice(0, 7);
 /** Sample and blank projects that are never given a share (the owner's own list is a setting on top of this). */
-const NOT_A_CLIENT = /^(my first project|sample\b.*)$/i;
+// "Sample" as a word anywhere ("Acme Plumbing (Sample)", the app's sample client, was counted as a client: 2026-10-09).
+const NOT_A_CLIENT = /^my first project$|\bsample\b/i;
 
 /**
  * @param {{
@@ -198,7 +199,7 @@ export function createCostApi({ store, measurer, vault, sendJson, now = Date.now
         return sendJson(res, 200, { ok: true, days: store.daily(from, to) }), true;
       }
       if (p === "/api/costs/settings") {
-        if (req.method === "GET") return sendJson(res, 200, { ok: true, excludedClients: store.setting("excludedClients", []), alwaysLeftOut: "A project named \"My First Project\" or starting with \"Sample\" never gets a share.", clients: await clients() }), true;
+        if (req.method === "GET") return sendJson(res, 200, { ok: true, excludedClients: store.setting("excludedClients", []), alwaysLeftOut: "A project named \"My First Project\" or with the word \"Sample\" in its name never gets a share.", clients: await clients() }), true;
         if (req.method === "POST") {
           const b = await readJsonBody(req, 20_000);
           if (!Array.isArray(b.excludedClients) || b.excludedClients.some((x) => typeof x !== "string" || x.length > 120)) throw bad(400, "bad-request", "excludedClients must be a list of project ids");
