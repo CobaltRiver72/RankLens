@@ -18,7 +18,8 @@ export function Stat({ label, value, sub, title }: { label: string; value: strin
 
 export function Section({ title, hint, children }: { title: string; hint?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <section className="space-y-2">
+    // min-w-0: inside a grid a section would otherwise grow to its table's width and run past a phone's screen (the table scrolls in its box instead).
+    <section className="min-w-0 space-y-2">
       <div>
         <h2 className="text-sm font-semibold">{title}</h2>
         {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
