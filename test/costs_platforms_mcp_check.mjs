@@ -52,7 +52,7 @@ try {
   assert.equal(added.wrote, true);
   assert.equal(added.platforms.find((p) => p.id === "bunny").retired, true);
   assert.match(await call("set_platforms", { add: ["hetzner"] }, true), /already on the list/);
-  assert.match(await call("set_platforms", { retire: ["nowhere"] }, true), /No platform "nowhere"/);
+  assert.match(await call("set_platforms", { retire: ["nowhere"] }, true), /No platform \\?"nowhere/, "an unknown platform is refused, with the list");
   await call("set_platforms", { restore: ["Bunny"] });
   ok("list_platforms and set_platforms: the 14, add / retire / restore, a duplicate name and an unknown platform are refused, a dry run changes nothing");
 
