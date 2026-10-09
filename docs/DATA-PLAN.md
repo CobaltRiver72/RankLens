@@ -1,0 +1,231 @@
+# RankLens data plan: keep everything, back it up, prove what worked (plan, 2026-10-09)
+
+The goal, in the user's words: save every client's data for at least a year (from day one), so a client or the CEO can see where
+they started and where they are now, and so every change (links, titles, content, GBP) can be compared with what the rankings did
+next, to learn what moves rankings and what doesn't.
+
+This plan has three layers:
+1. **Keep**: nothing that was measured is ever thrown away (§2).
+2. **Protect**: every store is copied off the server daily, a year of copies is kept, and the copies are restored and checked every
+   month (§3).
+3. **Prove**: one timeline of everything done, measured against everything that moved, turned into reports (§4–§6).
+
+Nothing in this plan spends money except where §8 says so.
+
+---
+
+## 1. Where the data is today (measured 2026-10-09)
+
+| Store (on the Hostinger server) | Holds | Size now | Deleted? | Off-server copy |
+|---|---|---|---|---|
+| `gsc.sqlite` | Search Console clicks, impressions, position, per day, page and query | 146 MB | Never (keeps days Google deleted) | Yes, daily |
+| `reports.sqlite` | Monthly client reports, as approved | 0.3 MB | Never | Yes, daily |
+| Vault (`ranklens-vault.json`) | Clients, keywords, Work Plan, Link Plan, annotations, issues, decisions | 79 MB | Never (trash 30 days, then purged) | Yes, daily |
+| `activity.jsonl` | What Claude and the sessions did | 1 MB | Never | Yes, daily |
+| `market.sqlite` | Daily rank checks (top 20), map pack, **map grid scans**, GBP profiles, reviews, posts, competitor links, volumes, SERP changes | 7 MB | Never | **No** |
+| `ai.sqlite` | AI Visibility runs and answers | small | **Full answer text cut after 4 rounds** | **No** |
+| `places.sqlite` | Shops in the area | small | Never | **No** |
+| R2 `ranklens-files` | HTML copies of placed links, screenshots | — | Never | It is the copy |
+
+The off-server copy (R2 bucket `ranklens-backups`): one set a day (59 MB compressed today), and it keeps **7 daily, 4 weekly and 6
+monthly** sets. So today the oldest copy is 6 months old, and rankings, map grids, profiles and AI results are on one disk only.
+
+---
+
+## 2. Keep: the rules (what is never thrown away)
+
+1. **Every measurement is kept for good**, raw: each day's Search Console rows, each rank check with its full top 20, every point of
+   every map grid scan, every GBP snapshot and review, every AI run, every backlink import, every page snapshot. "At least a year"
+   is the floor, not the limit: the server has room (100 GB disk; all of RankLens is under 0.3 GB today).
+2. **AI answers keep their full text for 13 months** instead of 4 rounds, and a client's **first round (the baseline) keeps its
+   full text forever**. Cost: about 5 KB an answer, a few MB a client a year.
+3. **The first map grid scan of each keyword is the baseline**, marked so, and never trimmed.
+4. **Numbers as they were reported are frozen.** When the matching rules change (as AI Visibility's did on 2026-10-08/09, v2–v4), the
+   stored answers are re-read, which changes old numbers. That is right for analysis, but a report already sent must still say what
+   it said. So: a **monthly frozen summary** per client (§5.2) is written once and never recomputed; analysis reads the re-read data,
+   reports read the frozen one, and both are kept.
+5. **Deleting a client stays possible, but is archived first**: before the permanent purge, the client's data from every store is
+   written to R2 as one archive (`archive/<client>/<date>.tar.gz`), kept for 13 months. A client deleted by mistake can be brought
+   back.
+6. A size check runs monthly and warns at 50 GB on the server or 80% of the R2 cap, with the biggest tables named. Nothing is ever
+   deleted to make room without the user's yes.
+
+---
+
+## 3. Protect: backups
+
+### 3.1 What goes into the daily set
+
+Add the missing stores, each copied with SQLite's online backup (paced: the disk's 20 MB/s is shared with 3 websites), checked with
+`PRAGMA integrity_check`, then compressed:
+
+`gsc.sqlite`, `reports.sqlite`, **`market.sqlite`**, **`ai.sqlite`**, **`places.sqlite`**, `vault.json`, `activity.jsonl`,
+`clients.json`, and a list of the file keys in `ranklens-files` (the files themselves are already in R2).
+
+Expected size: about 65 MB compressed a day now.
+
+### 3.2 How long copies are kept
+
+| Kind | Kept | Now |
+|---|---|---|
+| Daily | 7 | 7 |
+| Weekly (Sunday) | 5 | 4 |
+| Monthly (the 1st) | **13** | 6 |
+| Yearly (January 1st, and each client's start date) | **forever** | none |
+
+Year one: about 25 sets × 65–100 MB ≈ **2–2.5 GB**, inside the current 5 GB cap. The cap guard never removes a yearly or start-date
+set: if those alone would pass the cap, it stops and warns instead.
+
+### 3.3 A third copy (recommended)
+
+Once a week, the newest set is downloaded to the Mac that already runs the LinkMap worker (`~/RankLens-backups/`, the newest 8 weekly
+and every monthly kept). Free, and it survives losing both Hostinger and the Cloudflare account. Server + R2 + Mac is the "3-2-1" rule.
+
+### 3.4 Proving the copies work
+
+A backup that was never restored is a hope. On the 2nd of each month the server restores the newest monthly set into a scratch
+folder, paced:
+- opens every store;
+- runs `integrity_check`;
+- compares row counts with the live stores;
+- deletes the scratch copy.
+
+The result shows on a **Backups card** in Settings: the last set, its size, the last restore test, and what is kept. A failed test
+raises an alert. A written runbook (`docs/RESTORE.md`) covers bringing the whole server back from a set, step by step.
+
+### 3.5 Cost
+
+R2 storage is free up to 10 GB across the Cloudflare account (both RankLens buckets share it), then $0.015 per GB a month. Year one
+fits in the free part. Decision 1 in §8 is whether RankLens may grow past it later (20 GB in total would be about $0.15 a month).
+
+---
+
+## 4. Record: one timeline of everything done
+
+Every change becomes a dated event on the client's timeline, tied to a page and/or keywords where it has one. Most of it is
+recorded already; this phase fills the gaps and puts it all in one place.
+
+| Event | Where it comes from | Status |
+|---|---|---|
+| A link went live / was lost | Link Plan + placement monitor (verified, with an HTML copy) | Have |
+| A backlink first seen | Backlink imports (Ahrefs, Semrush) and competitor pulls | Have |
+| Work done (any kind) | Work Plan / Work Log, marked done by hand or by evidence | Have |
+| Title, meta, H1, content, schema change on the client's site | **Page watch (new):** weekly, free, one fetch per tracked page (target pages + top pages) stores title, meta description, H1, word count, schema types, canonical, internal links count; a change becomes an event automatically, with before → after | **New** |
+| A change logged by hand | **"Log a change" (new)**: a button on every page, keyword and screen: what changed, the page, the keywords, a note; two clicks. Uses the existing annotation table | **New** (UI) |
+| GBP change (name, category, hours, photos), review, owner reply | GBP tracking (when switched on) | Have |
+| Redirect / merge / prune | LinkMap site plan + observations | Have |
+| Google algorithm update | Fleet-wide Google updates list | Have |
+| PR release live | PR releases | Have |
+
+The page watch means a title change made outside RankLens (by the client, a developer, WordPress) is still recorded: the timeline
+never depends on someone remembering to write it down.
+
+---
+
+## 5. Measure and compare
+
+### 5.1 The outcome series (what moved)
+
+| Series | How often | Status |
+|---|---|---|
+| Search Console clicks, impressions, CTR, position (site, page, query) | daily | Have |
+| Google rank for tracked keywords (top 20, from the shop's pin) | daily where switched on | Have |
+| Map pack top 10 | daily where switched on | Have |
+| Map grid (coverage, average rank) | per scan (weekly where switched on) | Have |
+| AI Visibility (named in X of Y, position, cited) | per round | Have |
+| GBP rating and review count | per pull | Have |
+| Referring domains to the site and to each target page | monthly | **New**, see decision 3 |
+
+### 5.2 Baseline and monthly frozen summary
+
+- **Start date per client** (the day the SEO work began; set in Client → Business). On that day RankLens writes a **baseline
+  record**, a frozen copy of every number above, and it never changes. For SFSC the baseline can be back-dated: Search Console,
+  rank checks, the 7×7 and 9×9 grids and the 2026-10-07 AI round already exist.
+- **Monthly frozen summary** (the 1st of each month, per client): the same numbers for the month, written once into
+  `reports.sqlite`. Year-over-year and "since we started" read these, so they are instant and never shift.
+
+### 5.3 "Did it work?" for every kind of change
+
+The existing Did it work? (Search Console, 28/56/90 days before vs after, judged against the whole site, with overlapping events
+flagged "indicative, not proof") is extended to:
+- daily rank positions of the page's keywords;
+- map grid (for GBP work and local pages);
+- AI Visibility (for content and citations work).
+
+Each result says how sure it can be. "Too soon" and "too few to tell" are kept, and so is the comparison against pages that had no
+change in the same weeks (the control). A ranking that rose with the whole site did not "work".
+
+### 5.4 Links: "what happened when I got X links"
+
+- **Per target page:** links live per month (from the Link Plan and imports) against its keywords' positions, on one chart, 30/60/90
+  days after.
+- **Across all pages and clients:** pages grouped by links gained in a month (0, 1–2, 3–5, 6+). For each group: the median position
+  change 30/60/90 days later, compared with pages that got none. Also split by link type (web 2.0, guest post, local, PR, directory)
+  and by anchor type. Under 5 pages in a group shows "too few to say", never a number.
+
+### 5.5 What works: the playbook table
+
+Across every client, each kind of change (title rewrite, content refresh, internal links, schema, GBP categories, links, PR …):
+- how many were measured;
+- how often it was followed by a gain beyond the site's own trend;
+- the median size of that gain.
+
+This is the "what changes rankings and what doesn't" answer, and it grows with every month of data. It is labelled as patterns, not
+proof.
+
+### 5.6 The timeline chart (the screen to show people)
+
+Per client, page or keyword:
+- one chart: position (or clicks, or map coverage, or AI named-in);
+- markers for every event in §4: links, title changes, work done, GBP changes, Google updates;
+- the baseline line.
+
+Click a marker to see what it was and Did it work? for it.
+
+---
+
+## 6. Reports for the client and the CEO
+
+| Report | What | Status |
+|---|---|---|
+| Monthly client report | This month vs last month, work done with proof | Have |
+| **Since we started** | Baseline vs now, on one page: clicks, impressions, keyword positions, map grid (first scan beside the newest), AI Visibility (first round vs now, with the first answers' text), reviews and rating, links built, work done | **New** |
+| **Year in review** | 12 monthly frozen summaries as trends, the biggest wins, what worked best (from §5.5), next year's plan | **New** |
+| **CEO portfolio** | Every client: start vs now, one line each, with totals (clicks gained, keywords on page 1, map coverage), plus the playbook table | **New** |
+
+Every report:
+- reads the frozen numbers;
+- names its sources ("Google Search Console", "Google Maps scan from the shop's pin");
+- never shows the agency name to a client;
+- opens as a page, saves as PDF, and is stored once approved.
+
+---
+
+## 7. Order of work
+
+| Phase | What | Why first | Size |
+|---|---|---|---|
+| **1. Protect** | §2.2–2.6 and §3: every store in the daily set, the new retention, restore test, Backups card, archive-before-purge, AI text kept 13 months, baselines never trimmed, size check | Until this lands, a lost disk loses SFSC's "before" for rankings, grids and AI | 1 session |
+| **2. Baseline** | §5.2: start date, baseline record (SFSC back-dated), monthly frozen summary + the **Since we started** report | The comparison the client and CEO will ask for first | 1 session |
+| **3. Record** | §4: page watch, "Log a change" button, the timeline chart (§5.6) | Every week without it is a week of changes not recorded | 1 session |
+| **4. Learn** | §5.3–5.5: Did it work? on ranks, grid and AI; links per page and the dose table; the playbook table | Needs a few months of Phase 3 events to say anything | 1 session |
+| **5. Show** | §6: Year in review and the CEO portfolio | Needs Phases 2–4 | 1 session |
+
+Phases 1 and 2 can run side by side: they touch different files. Phase 3 can start with them. All the work follows the usual rules:
+- tests;
+- the server deps check;
+- no loopback calls;
+- push both branches;
+- check `/healthz` after each deploy.
+
+---
+
+## 8. Decisions for the user
+
+1. **R2 past the free 10 GB, later.** Year one fits free. Allow RankLens to grow to 20 GB when it needs to (about $0.15 a month
+   more), or stay at the free cap and be warned first? *Recommended: allow 20 GB.*
+2. **The third copy on the Mac** (weekly, free). *Recommended: yes.*
+3. **Referring domains, monthly** (§5.1). Free from the Link Plan and the backlink imports you upload; or an automatic monthly pull
+   per client from DataForSEO (a few cents a client, the exact price shown before it's switched on, off by default). *Recommended:
+   free first; switch the pull on per client later if the imports are too irregular.*
+4. **Start dates.** The day the SEO work began for each client (SFSC first).
