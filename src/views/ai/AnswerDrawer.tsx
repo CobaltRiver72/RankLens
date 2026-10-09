@@ -63,7 +63,7 @@ function Sample({ run, project, clientDomain }: { run: AiAnswerRun; project: Pro
           <AnswerText markdown={a.markdown} marks={marks} />
         </article>
       ) : (
-        <p className="text-xs text-muted-foreground">The full text is kept for the newest 4 cycles. {a.snippet ? `The sentence naming the client: "${a.snippet}"` : ""}</p>
+        <p className="text-xs text-muted-foreground">The full text is kept for 13 months, and a client's first round for good. {a.snippet ? `The sentence naming the client: "${a.snippet}"` : ""}</p>
       )}
       {a.named.length > 0 && (
         <section>

@@ -359,6 +359,12 @@ export async function openMarketStore(file) {
         /* already there */
       }
     }
+    // The first finished grid scan of each keyword is its BASELINE (docs/DATA-PLAN.md §2.3): marked, and never trimmed or replaced.
+    try {
+      db.exec("ALTER TABLE grid_scan ADD COLUMN baseline INTEGER NOT NULL DEFAULT 0");
+    } catch {
+      /* already there */
+    }
     // Volumes read before the table was keyed by place: kept (with no place: they match any place of that keyword until a new answer replaces them).
     try {
       db.exec("INSERT OR IGNORE INTO kw_volume2 (client, keyword, place, location_name, level, volume, cpc, competition, monthly, fetched_at) SELECT client, keyword, '', location_name, level, volume, cpc, competition, monthly, fetched_at FROM kw_volume");
@@ -375,7 +381,9 @@ export async function openMarketStore(file) {
         /* already there */
       }
     }
-    return { ok: true, store: createMarketStore(db, file) };
+    const store = createMarketStore(db, file);
+    store.markGridBaselines(); // scans made before the column existed
+    return { ok: true, store };
   } catch (e) {
     return { ok: false, reason: String(e?.message || e) };
   }
@@ -912,9 +920,21 @@ function createMarketStore(db, file) {
 
   function finishScan(id, { status, finishedAt, error = null, cost = null }) {
     prep("UPDATE grid_scan SET status = ?, finished_at = ?, error = ?, cost = COALESCE(?, cost) WHERE id = ?").run(status, Math.floor(finishedAt), error ? String(error).slice(0, 500) : null, cost, String(id));
+    if (status === "done" || status === "partial") markGridBaselines();
+  }
+  /** Mark the earliest finished scan of every keyword that has none marked yet as its baseline. Marked once, never moved. */
+  function markGridBaselines() {
+    return Number(
+      prep(
+        `UPDATE grid_scan SET baseline = 1 WHERE rowid IN (
+           SELECT (SELECT x.rowid FROM grid_scan x WHERE x.client = g.client AND x.keyword = g.keyword AND x.status IN ('done', 'partial') ORDER BY x.started_at, x.rowid LIMIT 1)
+           FROM (SELECT DISTINCT client, keyword FROM grid_scan WHERE status IN ('done', 'partial')) g
+           WHERE NOT EXISTS (SELECT 1 FROM grid_scan b WHERE b.client = g.client AND b.keyword = g.keyword AND b.baseline = 1))`,
+      ).run().changes,
+    );
   }
 
-  const scanOut = (r) => ({ id: r.id, client: r.client, keyword: r.keyword, center: { lat: r.center_lat, lng: r.center_lng }, size: r.size, spacingMiles: r.spacing, zoom: r.zoom, device: r.device, startedAt: r.started_at, finishedAt: r.finished_at, costUsd: r.cost, status: r.status, source: r.source, ...(r.error ? { error: r.error } : {}) });
+  const scanOut = (r) => ({ id: r.id, client: r.client, keyword: r.keyword, center: { lat: r.center_lat, lng: r.center_lng }, size: r.size, spacingMiles: r.spacing, zoom: r.zoom, device: r.device, startedAt: r.started_at, finishedAt: r.finished_at, costUsd: r.cost, status: r.status, source: r.source, ...(r.baseline ? { baseline: true } : {}), ...(r.error ? { error: r.error } : {}) });
 
   /** A client's scans, newest first, optionally for one keyword. */
   const withProgress = (o) => (o.status === "running" ? { ...o, progress: scanProgress(o) } : o);
@@ -1278,5 +1298,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, finishScan, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
+  return { file, db, addCheck, has, latest, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, finishScan, markGridBaselines, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
 }

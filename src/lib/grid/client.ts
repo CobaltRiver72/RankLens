@@ -15,6 +15,8 @@ export interface GridScanRow {
   costUsd: number;
   status: "running" | "done" | "partial" | "failed";
   source: "manual" | "schedule" | "claude";
+  /** The first finished scan of this keyword: its baseline, kept for good. */
+  baseline?: boolean;
   error?: string;
   metrics: GridMetrics | null;
   previousId?: string;

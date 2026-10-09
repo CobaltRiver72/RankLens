@@ -34,6 +34,13 @@ monthly** sets. So today the oldest copy is 6 months old, and rankings, map grid
 
 ## 2. Keep: the rules (what is never thrown away)
 
+**BUILT 2026-10-09 (Phase 1, data session 1):** rules 2, 3, 5 and 6 below, as described, and rule 1's backup side. How each is done:
+AI text: `server/aiStore.mjs` `trimMarkdown(13)` (13 months; a client's earliest cycle keeps its text for good). Baseline grid scan:
+`grid_scan.baseline`, set on the first finished (done/partial) scan of each client's keyword, filled in for old scans when the
+store opens. Archive before purge: `server/clientArchive.mjs`, called by the app's delete (`src/lib/projectPurge.ts`) before anything
+is removed; if the server has R2 and the archive fails, nothing is deleted. Size check: `server/sizeWatch.mjs`. Rule 4 (frozen
+monthly summaries) is session 2's.
+
 1. **Every measurement is kept for good**, raw: each day's Search Console rows, each rank check with its full top 20, every point of
    every map grid scan, every GBP snapshot and review, every AI run, every backlink import, every page snapshot. "At least a year"
    is the floor, not the limit: the server has room (100 GB disk; all of RankLens is under 0.3 GB today).
@@ -53,6 +60,16 @@ monthly** sets. So today the oldest copy is 6 months old, and rankings, map grid
 ---
 
 ## 3. Protect: backups
+
+**BUILT 2026-10-09 (Phase 1).** What differs from the text below, decided while building:
+- **The monthly set is the first set of the month** (the 1st, or the nearest after), not the newest of the month. January 1st and each client's start day (`project.startedOn`, session 2 sets it) are kept for good. Once a set is protected it stays protected.
+- **The cap is a setting** (Imports → Backups → "Change the cap", 1–20 GB, default **5 GB**). Nothing in the code or the MCP raises it. The cap guard first removes sets past retention, then the oldest sets not kept for good, never the newest set; if that is not enough it stops, raises an alert and deletes nothing. `RANKLENS_R2_MAX_GB` still sets the default (never above 5.5 GB).
+- **A damaged database is left out, not uploaded.** Each database is copied with SQLite's online backup (a worker thread, paced to about 5 MB/s) and must pass `PRAGMA integrity_check`; if one fails, the rest of the set still goes, the manifest says what is missing, and an alert shows on the card until a good set follows.
+- **The manifest records each database's row counts.** The restore test compares the restored copy with them exactly (so it proves the copy, not just that a file opens), and sets them beside the live store's where that is cheap (stores over 64 MB are not counted live). Fewer rows now than in the set is a note, not a failure (deleting a client does that).
+- **Alerts** (`state.alerts`, shown red on the card, in `GET /api/backup/offsite` and the MCP `backup_status`): backup failed, set incomplete, restore test failed, size warning, cap blocked, archive failed. Each clears on the next success of its kind.
+- **The Backups card is on Imports** (the screen that holds the other server settings: API connections, integration tokens).
+- **The third copy** (§3.3) is built (`tools/backup-pull/`: script, launchd file, README) and NOT installed: the user installs it on the Mac that runs the LinkMap worker.
+- **Restore runbook:** `docs/RESTORE.md`.
 
 ### 3.1 What goes into the daily set
 
@@ -205,7 +222,7 @@ Every report:
 
 | Phase | What | Why first | Size |
 |---|---|---|---|
-| **1. Protect** | §2.2–2.6 and §3: every store in the daily set, the new retention, restore test, Backups card, archive-before-purge, AI text kept 13 months, baselines never trimmed, size check | Until this lands, a lost disk loses SFSC's "before" for rankings, grids and AI | 1 session |
+| **1. Protect** — **BUILT 2026-10-09** | §2.2–2.6 and §3: every store in the daily set, the new retention, restore test, Backups card, archive-before-purge, AI text kept 13 months, baselines never trimmed, size check | Until this lands, a lost disk loses SFSC's "before" for rankings, grids and AI | 1 session |
 | **2. Baseline** | §5.2: start date, baseline record (SFSC back-dated), monthly frozen summary + the **Since we started** report | The comparison the client and CEO will ask for first | 1 session |
 | **3. Record** | §4: page watch, "Log a change" button, the timeline chart (§5.6) | Every week without it is a week of changes not recorded | 1 session |
 | **4. Learn** | §5.3–5.5: Did it work? on ranks, grid and AI; links per page and the dose table; the playbook table | Needs a few months of Phase 3 events to say anything | 1 session |

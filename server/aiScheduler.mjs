@@ -370,7 +370,7 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
           await post(run, snap);
           await sentimentPass(snap, run);
           if (!opts.noPlan) await discover(snap, run, opts);
-          store.trimMarkdown(4);
+          store.trimMarkdown(); // 13 months; a client's first round for good
         } else run.note = "no vault yet";
       } catch (e) {
         run.error = String(e?.message || e);

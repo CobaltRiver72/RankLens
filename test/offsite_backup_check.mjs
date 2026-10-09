@@ -64,20 +64,22 @@ const ok = (name) => {
   ok("only a ranklens* bucket is accepted; cap ≤ 5.5 GB whatever the env says");
 }
 
-// 3. Retention: 7 daily + 4 weekly + 6 monthly, newest always kept.
+// 3. Retention: 7 daily + 5 weekly + 13 monthly (the 1st of each), newest always kept.
 {
   const dates = [];
-  for (let i = 0; i < 400; i++) dates.push(new Date(Date.UTC(2026, 0, 1) + i * 86400e3).toISOString().slice(0, 10));
+  for (let i = 0; i < 700; i++) dates.push(new Date(Date.UTC(2025, 0, 1) + i * 86400e3).toISOString().slice(0, 10));
   const keep = planRetention(dates);
   const newest = dates.at(-1);
   assert.ok(keep.has(newest));
   for (const d of dates.slice(-7)) assert.ok(keep.has(d), `daily ${d}`);
-  assert.ok(keep.size <= 17 && keep.size >= 12, `kept ${keep.size}`);
+  assert.ok(keep.size <= 25 && keep.size >= 18, `kept ${keep.size}`);
   const months = new Set([...keep].map((d) => d.slice(0, 7)));
-  assert.equal(months.size, 6, "six months represented");
+  assert.ok(months.size >= 13, `${months.size} months represented`);
+  assert.ok(keep.has("2025-12-01") && keep.has("2026-06-01"), "the 1st of a month is the monthly set");
+  assert.ok(!keep.has("2025-01-01"), "older than 13 months is not kept by the monthly rule");
   assert.equal(planRetention([]).size, 0);
   assert.deepEqual([...planRetention(["2026-09-01"])], ["2026-09-01"]);
-  ok(`retention keeps ${keep.size} of 400 daily sets (7 daily, 4 weekly, 6 monthly)`);
+  ok(`retention keeps ${keep.size} of 700 daily sets (7 daily, 5 weekly, 13 monthly)`);
 }
 
 // --- the fake R2 -------------------------------------------------------------

@@ -87,6 +87,12 @@ export function createFilesStore({ config = filesConfigFromEnv(), client, now = 
     bucket: config.bucket,
     capBytes: config.capBytes,
 
+    /** Every stored file's key, size and time, for the daily backup set (the files themselves are already in R2). Null when the store is off. */
+    async keyList() {
+      if (!r2) return null;
+      return (await r2.list("f/")).map((o) => ({ key: o.key, size: o.size, lastModified: o.lastModified }));
+    },
+
     async usage() {
       if (!r2) return { configured: false, reason: config.reason, capBytes: config.capBytes };
       const u = await used();

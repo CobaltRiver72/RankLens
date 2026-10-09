@@ -16,6 +16,9 @@
 // throws, and the caller deletes nothing, so a retry finds everything as it
 // was instead of half a project.
 //
+// Before any of that, the server writes an archive of the client's data from every store to R2 (server/clientArchive.mjs) and reads it
+// back; if it cannot, nothing is deleted.
+//
 // This only ever runs for a project that has already sat in trash past its
 // purgeAt, or from an explicit "Delete permanently now" — never directly from
 // the project switcher, which moves a project to trash instead (see
@@ -30,6 +33,8 @@ import { companionBase, authHeaders, timedFetch } from "@/lib/backlinks/companio
 import { getCompanionToken, getVerifyConfig, isProxiedCompanion } from "@/lib/backlinks/verifyConfig";
 
 export interface PurgeReport {
+  /** The copy of the client's data from every store, saved off the server before anything was deleted. */
+  archive: string;
   gsc: string;
   backlinks: string;
   activity: string;
@@ -40,10 +45,10 @@ export class PurgeError extends Error {}
 /** Statuses that mean "there is nothing of this here", not "it failed". */
 const NOTHING_HERE = new Set([400, 404, 405, 409, 503]);
 
-async function call(label: string, url: string, init: RequestInit): Promise<{ status: number; body: Record<string, unknown> | null } | null> {
+async function call(label: string, url: string, init: RequestInit, timeoutMs = 60_000): Promise<{ status: number; body: Record<string, unknown> | null } | null> {
   let res: Response;
   try {
-    res = await timedFetch(url, init, 60_000);
+    res = await timedFetch(url, init, timeoutMs);
   } catch (e) {
     throw new PurgeError(`${label}: the server could not be reached (${e instanceof Error ? e.message : String(e)}). Nothing was deleted.`);
   }
@@ -67,8 +72,16 @@ function companionConfigured(): boolean {
  * @param others every OTHER project, to tell whether its Search Console property is shared
  */
 export async function purgeServerData(project: Project, others: readonly Project[]): Promise<PurgeReport> {
-  const report: PurgeReport = { gsc: "none stored", backlinks: "none cached", activity: "none logged" };
+  const report: PurgeReport = { archive: "not saved (no off-server backup on this server)", gsc: "none stored", backlinks: "none cached", activity: "none logged" };
   const clientId = project.apiClientId;
+
+  // 0. The archive FIRST (docs/DATA-PLAN.md §2.5): the client's data from every store is written to R2 and read back, kept 13 months.
+  // If the server is set up for it and it fails, nothing is deleted. A server with no off-server backup has nowhere to save to.
+  {
+    const q = new URLSearchParams({ project: project.id, confirm: project.id });
+    const r = await call("Saving a copy before deleting", `/api/backup/archive?${q}`, { method: "POST" }, 30 * 60_000);
+    if (r) report.archive = `saved to the off-server backup (${Math.max(1, Math.round(Number(r.body?.bytes ?? 0) / 1e6))} MB), kept 13 months`;
+  }
 
   // 1. Search Console history — only when no other project shares the property.
   if (project.gscProperty && clientId) {
