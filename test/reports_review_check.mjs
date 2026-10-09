@@ -159,7 +159,7 @@ const planned = (id, o = {}) => ({ id, projectId: "c1", kind: "copy", title: "in
     s3.close();
     // the server puts it in the set it sends to R2, under the name reports.sqlite
     const src = fs.readFileSync(new URL("../server/index.mjs", import.meta.url), "utf8");
-    assert.match(src, /\{ name: "reports\.sqlite", path: reports \}/, "reports.sqlite is in offsite.sources");
+    assert.match(src, /\{ name: "reports\.sqlite", path: reports(, sqlite: true)? \}/, "reports.sqlite is in offsite.sources");
     assert.match(src, /reportStore\.backupTo\(reports\)/);
     ok("the reports store has a verified live copy (VACUUM INTO, renamed only when it opens); it holds the approved report and its link; it is in the daily off-site files as reports.sqlite");
   } finally {

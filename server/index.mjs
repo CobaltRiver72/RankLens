@@ -215,6 +215,8 @@ const offsite = createOffsiteBackup({
     const today = new Date().toISOString().slice(0, 10);
     const gsc = path.join(GSC_DIR, "backups", `gsc-${today}.sqlite`);
     const gscReady = await fs.stat(gsc).then(() => true, () => false);
+    // The GSC store is copied from today's verified local backup, never read live; while that is still being made, wait (and copy nothing else yet).
+    if (gscStoreOpen && !gscReady) return { waiting: "today's local GSC backup is not made yet", files: [] };
     const problems = [];
     // The stored client reports (approved ones can't be rebuilt the same): a verified copy taken from the live store, one file kept per day.
     let reports = null;
@@ -258,9 +260,6 @@ const offsite = createOffsiteBackup({
       problems.push(`the list of stored files could not be read (${e?.message || e})`);
     }
     return {
-      // The GSC store is copied from today's verified local backup, never
-      // read live; while that is still being made, wait for it.
-      waiting: gscStoreOpen && !gscReady ? "today's local GSC backup is not made yet" : undefined,
       problems,
       files: [
         ...(gscReady ? [{ name: "gsc.sqlite", path: gsc, sqlite: true }] : []),

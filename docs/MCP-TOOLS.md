@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 145 tools: 126 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 146 tools: 127 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -943,6 +943,12 @@ Google's ranking updates (core, spam, Discover…) with their rollout start and 
 |---|---|---|---|
 | `start` | string |  | yyyy-mm-dd |
 | `end` | string |  | yyyy-mm-dd |
+
+### `backup_status`
+
+Read-only. How RankLens's off-server backup stands: the last set made (when, size, which stores were in it, whether it was read back and matched), the sets kept in R2 (7 daily, 5 weekly, 13 monthly, plus every January 1st and each client's start day for good, with why), the last monthly restore test (a set brought back into a scratch folder, every database opened and its row counts matched), the space used against the cap, the monthly size check, archives made before a client was deleted, and any ALERT (a failed backup, a failed restore test, a size warning). Use it before saying data is safe, and when the user asks. It changes nothing.
+
+_No input._
 
 ### `placement_report`
 
