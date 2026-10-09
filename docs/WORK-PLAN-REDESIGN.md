@@ -1,5 +1,7 @@
 # Work Plan redesign (2026-10-09)
 
+**BUILT 2026-10-09.** The screens, the due day, the all-clients Work screen and the MCP changes below are in. Tests: `test/work_due_check.mjs`, `test/work_across_mcp_check.mjs`, `test/work_plan_screen_check.mjs`.
+
 Kalraj shared four inspiration screens (an all-clients "Work" page and a per-client "Work Plan"). This is the review of what we
 have, what to change, and the build brief. The data model stays; every new field is optional.
 
