@@ -1,4 +1,5 @@
-// The answer drawer: one prompt on one platform. The answer with the client and its competitors highlighted, the sources in rank order
+// The answer drawer: one prompt on one platform. One line on what the answer did ("Named 3rd of 3, after …"), the answer shown the way
+// the AI's app shows it (src/components/AnswerText.tsx) with the client and its competitors highlighted, the sources in rank order
 // (the client's own pages marked), the searches the AI ran (fan-out), the samples side by side, the history, and the platform's own
 // "check" link where it gives one. API answers (Claude, Perplexity) carry "API answer: may differ from the app".
 
@@ -9,103 +10,118 @@ import { aiCell, type AiAnswerRun, type AiCell } from "@/lib/ai/client";
 import { nameVariants } from "@/lib/ai/identity";
 import { platformOf, type PlatformId } from "@/lib/ai/platforms";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
-import { ResultLink } from "@/components/ResultLink";
+import { AnswerText, shortUrl, type Mark } from "@/components/AnswerText";
+import { safeHref } from "@/lib/safeHref";
 import { cn } from "@/lib/utils";
 
 const when = (ms: number | null) => (ms ? new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
-const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
+const isGoogleCard = (url?: string) => !!url && /^https?:\/\/(www\.)?google\.[a-z.]+\/(searchviewer|maps)\b/i.test(url);
 
-/** The answer text with the client's names marked green and each competitor's amber. Plain text: nothing from an answer is ever rendered as HTML. */
-function Highlighted({ text, client, competitors }: { text: string; client: string[]; competitors: string[] }) {
-  const terms = [...client.map((t) => ({ t, k: "me" })), ...competitors.map((t) => ({ t, k: "them" }))].filter((x) => x.t.length >= 4).sort((a, b) => b.t.length - a.t.length);
-  if (!terms.length) return <>{text}</>;
-  const re = new RegExp(`(${terms.map((x) => esc(x.t)).join("|")})`, "gi");
-  const kind = (s: string) => terms.find((x) => x.t.toLowerCase() === s.toLowerCase())?.k;
-  return (
-    <>
-      {text.split(re).map((part, i) =>
-        i % 2 === 1 ? (
-          <mark key={i} className={cn("rounded px-0.5", kind(part) === "me" ? "bg-emerald-200 text-emerald-950 dark:bg-emerald-500/30 dark:text-emerald-50" : "bg-amber-200 text-amber-950 dark:bg-amber-500/30 dark:text-amber-50")}>
-            {part}
-          </mark>
-        ) : (
-          <React.Fragment key={i}>{part}</React.Fragment>
-        ),
-      )}
-    </>
-  );
+/** One line that says what the answer did: "Named 3rd of 3, after Naples Ceramic Coatings and Ceramic Pro Naples." */
+function summary(a: NonNullable<AiAnswerRun["answer"]>): string {
+  const names = a.named.map((n) => n.name);
+  const list = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+  if (a.mentioned && a.rank) {
+    if (a.rank === 1) return names.length > 1 ? `Named first of ${names.length} businesses.` : "Named, the only business in the answer.";
+    const before = names.slice(0, a.rank - 1);
+    return `Named ${ordinal(a.rank)} of ${names.length}, after ${before.length > 3 ? `${list(before.slice(0, 3))} and ${before.length - 3} more` : list(before)}.`;
+  }
+  if (a.mentioned) return "Named.";
+  if (!names.length) return "Not named. The answer names no business.";
+  return `Not named. It names ${names.length} ${names.length === 1 ? "business" : "businesses"}${names.length ? `, first ${names[0]}` : ""}.`;
 }
 
 function Sample({ run, project, clientDomain }: { run: AiAnswerRun; project: Project; clientDomain: string | null }) {
   const a = run.answer;
-  const clientTerms = React.useMemo(() => [...nameVariants(project.name), ...(project.aiAliases?.client ?? []), ...(clientDomain ? [clientDomain] : [])], [project.name, project.aiAliases?.client, clientDomain]);
+  const marks = React.useMemo<Mark[]>(() => {
+    const me = [...nameVariants(project.name), ...(project.aiAliases?.client ?? []), ...(clientDomain ? [clientDomain] : [])].map((term) => ({ term, kind: "me" as const }));
+    const them = [...(a?.named ?? []).filter((n) => n.who && n.who !== "client").flatMap((n) => [n.name, n.who as string]), ...(a?.competitors ?? []).filter((c) => c.mentioned).map((c) => c.name)];
+    return [...me, ...[...new Set(them)].map((term) => ({ term, kind: "them" as const }))];
+  }, [project.name, project.aiAliases?.client, clientDomain, a]);
   if (run.status === "error") return <p className="text-xs text-rose-600">This run failed: {run.error}</p>;
   if (!a) return <p className="text-xs text-muted-foreground">Waiting for the answer ({run.status}).</p>;
-  const named = a.competitors.filter((c) => c.mentioned).map((c) => c.name);
+  const mineUrl = (domain: string) => !!clientDomain && (domain === clientDomain || domain.endsWith(`.${clientDomain}`));
   return (
-    <div className="space-y-3 text-sm">
-      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-        <span className={cn("rounded-full px-2 py-0.5 font-semibold", a.mentioned ? "bg-emerald-100 text-emerald-900" : "bg-rose-100 text-rose-900")}>{a.mentioned ? `Named${a.rank ? `, position #${a.rank}` : ""}` : "Not named"}</span>
-        {a.mentioned && a.sentiment && <span className={cn("rounded-full px-2 py-0.5 font-semibold", a.sentiment === "positive" ? "bg-emerald-100 text-emerald-900" : a.sentiment === "negative" ? "bg-rose-100 text-rose-900" : "bg-muted text-muted-foreground")} title="How the sentence naming the client reads (read by a small model call)">{a.sentiment === "unclear" ? "tone unclear" : `${a.sentiment} tone`}</span>}
-        <span className="text-muted-foreground">{a.cited ? "Site cited" : "Site not cited"}</span>
-        {run.model && <span className="text-muted-foreground">model {run.model}</span>}
-        {run.askedLocation && <span className="text-muted-foreground">asked from: {run.askedLocation}</span>}
-        {run.checkUrl && (
-          <a href={run.checkUrl} target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:underline">
-            Check it yourself
-          </a>
-        )}
-      </p>
+    <div className="space-y-4 text-sm">
+      <div className={cn("rounded-lg border px-4 py-3", a.mentioned ? "border-emerald-200 bg-emerald-50 dark:border-emerald-500/30 dark:bg-emerald-500/10" : "border-rose-200 bg-rose-50 dark:border-rose-500/30 dark:bg-rose-500/10")}>
+        <p className="text-[15px] font-semibold">{summary(a)}</p>
+        <p className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+          <span>{a.cited ? "Your site is one of its sources" : "Your site is not one of its sources"}</span>
+          {a.mentioned && a.sentiment && <span title="How the sentence naming the client reads (read by a small model call)">{a.sentiment === "unclear" ? "tone unclear" : `${a.sentiment} tone`}</span>}
+          {run.model && <span>model {run.model}</span>}
+          {run.askedLocation && <span>asked from {run.locationMode === "coordinate" ? "the shop's map pin" : run.askedLocation}</span>}
+          {run.checkUrl && (
+            <a href={run.checkUrl} target="_blank" rel="noopener noreferrer" className="text-primary underline-offset-2 hover:underline">
+              Check it yourself
+            </a>
+          )}
+        </p>
+      </div>
       {a.markdown ? (
-        <div className="max-h-72 overflow-auto whitespace-pre-wrap rounded-md border bg-muted/20 p-3 text-[13px] leading-relaxed [overflow-wrap:anywhere] scrollbar-thin">
-          <Highlighted text={a.markdown} client={clientTerms} competitors={named} />
-        </div>
+        <article className="rounded-xl border bg-card px-5 py-4 shadow-soft" aria-label="The answer">
+          <AnswerText markdown={a.markdown} marks={marks} />
+        </article>
       ) : (
         <p className="text-xs text-muted-foreground">The full text is kept for the newest 4 cycles. {a.snippet ? `The sentence naming the client: "${a.snippet}"` : ""}</p>
       )}
       {a.named.length > 0 && (
-        <div>
-          <h5 className="text-xs font-semibold">Named, in order</h5>
-          <ol className="mt-1 list-decimal space-y-0.5 pl-5 text-xs">
+        <section>
+          <h5 className="text-xs font-semibold">Businesses it named, in order</h5>
+          <ol className="mt-1.5 flex flex-wrap gap-1.5 text-xs">
             {a.named.map((n, i) => (
-              <li key={i} className={cn(n.who === "client" && "font-semibold text-emerald-700 dark:text-emerald-300")}>
-                {n.who === "client" ? `${n.name} (you)` : n.name}
+              <li key={i} className={cn("rounded-full border px-2.5 py-1", n.who === "client" ? "border-emerald-300 bg-emerald-100 font-semibold text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-50" : n.who ? "border-amber-300 bg-amber-50 text-amber-950 dark:bg-amber-500/15 dark:text-amber-50" : "bg-muted/40")} title={n.who && n.who !== "client" ? `Tracked competitor: ${n.who}` : undefined}>
+                <span className="tabular-nums text-muted-foreground">{i + 1}.</span> {n.who === "client" ? `${n.name} (you)` : n.name}
               </li>
             ))}
           </ol>
-        </div>
+          <p className="mt-1 text-[11px] text-muted-foreground">Green: you. Amber: a tracked competitor. Grey: a business you don't track.</p>
+        </section>
       )}
       {a.sources.length > 0 && (
-        <div>
+        <section>
           <h5 className="text-xs font-semibold">Sources it used</h5>
-          <ol className="mt-1 space-y-0.5 text-xs">
+          <ol className="mt-1.5 grid gap-1.5 sm:grid-cols-2">
             {a.sources.slice(0, 12).map((s) => {
-              const mine = !!clientDomain && (s.domain === clientDomain || s.domain.endsWith(`.${clientDomain}`));
-              return (
-                <li key={`${s.rank}-${s.domain}`} className="flex min-w-0 flex-wrap gap-x-2">
-                  <span className="w-5 shrink-0 tabular-nums text-muted-foreground">#{s.rank}</span>
-                  <span className={cn("min-w-0 [overflow-wrap:anywhere]", mine && "font-semibold text-emerald-700 dark:text-emerald-300")}>
-                    {s.domain}
-                    {mine ? " (your site)" : ""}
+              const mine = mineUrl(s.domain);
+              const card = isGoogleCard(s.url);
+              const href = safeHref(s.url) ?? safeHref(s.domain);
+              const body = (
+                <>
+                  <span className="block truncate font-medium">{s.title || (card ? "Google listing" : s.domain)}</span>
+                  <span className="block truncate text-[11px] text-muted-foreground">
+                    {card ? "Google business listing" : s.url ? shortUrl(s.url) : s.domain}
+                    {mine ? " · your site" : ""}
                   </span>
-                  <ResultLink url={s.url} domain={s.domain} className="text-[11px]" />
+                </>
+              );
+              return (
+                <li key={`${s.rank}-${s.domain}-${s.url ?? ""}`} className={cn("flex min-w-0 gap-2 rounded-lg border px-3 py-2 text-xs", mine && "border-emerald-300 bg-emerald-50 dark:bg-emerald-500/10")}>
+                  <span className="shrink-0 tabular-nums text-muted-foreground">{s.rank}</span>
+                  {href ? (
+                    <a href={href} target="_blank" rel="noopener noreferrer nofollow" className="min-w-0 flex-1 hover:underline" title={href}>
+                      {body}
+                    </a>
+                  ) : (
+                    <span className="min-w-0 flex-1">{body}</span>
+                  )}
                 </li>
               );
             })}
           </ol>
-        </div>
+        </section>
       )}
       {a.fanOut.length > 0 && (
-        <div>
-          <h5 className="text-xs font-semibold">Searches the AI ran</h5>
-          <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs text-muted-foreground">
+        <section>
+          <h5 className="text-xs font-semibold">Searches the AI ran to write this</h5>
+          <ul className="mt-1.5 flex flex-wrap gap-1.5 text-xs">
             {a.fanOut.map((q, i) => (
-              <li key={i} className="[overflow-wrap:anywhere]">
+              <li key={i} className="rounded-full bg-muted px-2.5 py-1 [overflow-wrap:anywhere]">
                 {q}
               </li>
             ))}
           </ul>
-        </div>
+        </section>
       )}
     </div>
   );
@@ -133,10 +149,10 @@ export function AnswerDrawer({ project, promptId, platform, onClose }: { project
     return [...m.entries()].sort((a, b) => b[0] - a[0]);
   }, [data]);
   const current = data?.runs.find((r) => r.id === sel) ?? null;
-  const latest = cycles[0]?.[1] ?? [];
+  const latest = [...(cycles[0]?.[1] ?? [])].sort((x, y) => x.sample - y.sample);
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
-      <SheetContent width="max-w-2xl">
+      <SheetContent width="max-w-3xl">
         <div className="border-b px-6 py-4 pr-12">
           <h3 className="text-base font-semibold [overflow-wrap:anywhere]">{data?.prompt?.text ?? "Prompt"}</h3>
           <p className="mt-0.5 text-xs text-muted-foreground">{pl?.label}{pl?.what ? `: ${pl.what}` : ""}</p>
