@@ -104,8 +104,20 @@ export async function allProjects() {
   return projectCache.rows;
 }
 
+/** Drop the 30 s project list: a client was just added, renamed or re-domained. */
+export function forgetProjects() {
+  projectCache = null;
+}
+
 export async function resolveProject(query) {
-  return matchProject(await allProjects(), query);
+  try {
+    return matchProject(await allProjects(), query);
+  } catch (e) {
+    // A client added or renamed in the last 30 s (by a tool, or in the app) is not in the cached list: look once more on a fresh read.
+    if (!projectCache || !/^Unknown project/.test(String(e?.message))) throw e;
+    projectCache = null;
+    return matchProject(await allProjects(), query);
+  }
 }
 
 /** A project list argument: an array of names/domains/ids, or "all". */

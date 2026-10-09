@@ -986,6 +986,328 @@ Record the URLs a release was published at, in bulk (up to 300): pass urls and/o
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
+### `create_project`
+
+Write (dryRun: true first, show the user, run it only on their yes). Creates a client from a name and a domain, with any of the facts update_project takes (business, owner, terms, cities, ...). Refused when the domain or the name already belongs to a client (a trashed one too: restore it in the app). It does NOT connect Search Console: only the user does that (connect_gsc_property, after their yes), so there is no gscProperty here. Nothing paid is switched on. Idempotent with dedupeKey. The app picks the new client up the next time it loads.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes |  |
+| `domain` | string | yes | Any form: https://www.acme.com/, acme.com. |
+| `gscProperty` | string |  | NOT ACCEPTED. Search Console is connected only by the user (connect_gsc_property, after their yes); passing this is refused. |
+| `notes` | string \| null |  | Free notes about the client. null clears. |
+| `industry` | string[] |  | Industry tags, e.g. ["window-tint"]. Replaces the list. |
+| `startedAt` | string \| null |  | The day the SEO project started (yyyy-mm-dd): the change log counts from here. null clears. |
+| `business` | { legalName?: string \| null, gmbName?: string \| null, alternateNames?: string[] \| null, businessKind?: `auto-detailing` \| `window-tint` \| `ppf` \| `auto-body` \| `car-wash` \| `auto-repair` \| `other` \| null, description?: string \| null, disambiguatingDescription?: string \| null, website?: string \| null, streetAddress?: string \| null, addressLine2?: string \| null, addressLocality?: string \| null, addressRegion?: string \| null, postalCode?: string \| null, addressCountry?: string \| null, latitude?: number \| null, longitude?: number \| null, hasMap?: string \| null, telephone?: string \| null, email?: string \| null, priceRange?: string \| null, foundingDate?: string \| null, employeesMin?: integer \| null, employeesMax?: integer \| null, serviceRadiusM?: number \| null, hours?: { day: `Monday` \| `Tuesday` \| `Wednesday` \| `Thursday` \| `Friday` \| `Saturday` \| `Sunday`, opens?: string, closes?: string, closed?: boolean }[] \| null, logoUrl?: string \| null, imageUrls?: string[] \| null } |  | Business facts; merged field by field into what is there. null clears a field. |
+| `owner` | { firstName?: string \| null, lastName?: string \| null, displayName?: string \| null, role?: `owner` \| `founder` \| `ceo` \| `other` \| null, roleLabel?: string \| null, telephone?: string \| null, email?: string \| null, imageUrl?: string \| null, bio?: string \| null, disambiguatingDescription?: string \| null, occupation?: string \| null, education?: string \| null } |  | The person behind the business; merged field by field. null clears a field. Date of birth and gender are app-only. |
+| `brandTerms` | string[] |  | Words that make a Search Console query 'branded'. Replaces the list. |
+| `serviceTerms` | string[] |  | Service words used to classify keywords. Replaces the list. |
+| `cities` | string[] |  | Cities the client serves. Replaces the list. |
+| `competitorNames` | string[] |  | Competitors' business names as they appear in queries. Replaces the list. |
+| `localPlaces` | { name: string, region: string }[] |  | The Local grid's place list. Replaces the list; a place already there keeps its source and date. |
+| `aiAliases` | { client?: string[], competitors?: object } |  | Extra names that identify the client (and competitors, by domain) in AI answers. Each part given replaces that part. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+| `dedupeKey` | string |  | Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+
+### `update_project`
+
+Write (dryRun: true first, show the user, run it only on their yes). Changes only the fields passed. Scalars set with a value and clear with null; business and owner merge field by field (null clears one field); the lists (industry, brandTerms, serviceTerms, cities, competitorNames, localPlaces, hours) REPLACE the whole list, so read get_project first. The dry run and the result show each field's before → after. Not here: the Search Console property (connect_gsc_property, after the user's yes), trash/restore/delete, and the owner's date of birth and gender (app only). Telephones are stored as +1XXXXXXXXXX. Text may not contain the agency's name or 'disavow'. Refused for a client in the trash.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `name` | string |  |  |
+| `domain` | string |  | Changes the canonical domain the client is found by. |
+| `gscProperty` | string |  | NOT ACCEPTED. Search Console is connected only by the user (connect_gsc_property, after their yes); passing this is refused. |
+| `notes` | string \| null |  | Free notes about the client. null clears. |
+| `industry` | string[] |  | Industry tags, e.g. ["window-tint"]. Replaces the list. |
+| `startedAt` | string \| null |  | The day the SEO project started (yyyy-mm-dd): the change log counts from here. null clears. |
+| `business` | { legalName?: string \| null, gmbName?: string \| null, alternateNames?: string[] \| null, businessKind?: `auto-detailing` \| `window-tint` \| `ppf` \| `auto-body` \| `car-wash` \| `auto-repair` \| `other` \| null, description?: string \| null, disambiguatingDescription?: string \| null, website?: string \| null, streetAddress?: string \| null, addressLine2?: string \| null, addressLocality?: string \| null, addressRegion?: string \| null, postalCode?: string \| null, addressCountry?: string \| null, latitude?: number \| null, longitude?: number \| null, hasMap?: string \| null, telephone?: string \| null, email?: string \| null, priceRange?: string \| null, foundingDate?: string \| null, employeesMin?: integer \| null, employeesMax?: integer \| null, serviceRadiusM?: number \| null, hours?: { day: `Monday` \| `Tuesday` \| `Wednesday` \| `Thursday` \| `Friday` \| `Saturday` \| `Sunday`, opens?: string, closes?: string, closed?: boolean }[] \| null, logoUrl?: string \| null, imageUrls?: string[] \| null } |  | Business facts; merged field by field into what is there. null clears a field. |
+| `owner` | { firstName?: string \| null, lastName?: string \| null, displayName?: string \| null, role?: `owner` \| `founder` \| `ceo` \| `other` \| null, roleLabel?: string \| null, telephone?: string \| null, email?: string \| null, imageUrl?: string \| null, bio?: string \| null, disambiguatingDescription?: string \| null, occupation?: string \| null, education?: string \| null } |  | The person behind the business; merged field by field. null clears a field. Date of birth and gender are app-only. |
+| `brandTerms` | string[] |  | Words that make a Search Console query 'branded'. Replaces the list. |
+| `serviceTerms` | string[] |  | Service words used to classify keywords. Replaces the list. |
+| `cities` | string[] |  | Cities the client serves. Replaces the list. |
+| `competitorNames` | string[] |  | Competitors' business names as they appear in queries. Replaces the list. |
+| `localPlaces` | { name: string, region: string }[] |  | The Local grid's place list. Replaces the list; a place already there keeps its source and date. |
+| `aiAliases` | { client?: string[], competitors?: object } |  | Extra names that identify the client (and competitors, by domain) in AI answers. Each part given replaces that part. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+
+### `set_exclusions`
+
+Read and write. With nothing to add or remove it returns the client's exclusion lists. Otherwise adds/removes URL patterns (a substring such as /commodity/, lower-cased; at least 3 characters) and exact page URLs, hiding them from every Search Console number the app and the MCP report; nothing is deleted, restoring is the same call with remove. The dry run (and the result) says how many of the client's stored pages the patterns would hide and their clicks over the last 28 days, so a pattern that is too broad shows before it is saved. The Search Console store applies the lists when the app next loads (it pushes them).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `addPatterns` | string[] |  |  |
+| `removePatterns` | string[] |  |  |
+| `addPages` | string[] |  | Exact page URLs. |
+| `removePages` | string[] |  |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+
+### `gsc_sync_now`
+
+Write (dryRun: true shows what would happen). Starts a Search Console sync for one client that is ALREADY connected (the user set its property); the server fetches in the background, so ask gsc_status a minute later. Costs nothing (Google's API is free). Refused when the client has no property (only the user connects Google), and when Google is not connected on the server. If the client's sync was stopped, syncing switches it back on, so that needs confirm: true. This is different from refresh_data, which only reloads the MCP's own cache.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+| `confirm` | boolean |  | true: also switch sync back on for a client whose sync is stopped. |
+
+### `gsc_track`
+
+Write (dryRun: true first). on: true keeps a connected client synced in the background (and starts a sync); on: false stops syncing (the stored data is kept, and its numbers stop moving: they will read as a drop against live clients, so the 28-day numbers are not trusted for a stopped client). Only for a client the user has already connected: a client with no property is refused, and nothing here connects one. Turning ON is refused when Google is not connected on the server. Stopping needs confirm: true.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `on` | boolean | yes |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+| `confirm` | boolean |  | true: needed to stop a client's sync (after the user's yes). |
+
+### `run_due_checks`
+
+SPENDS DataForSEO money, so without confirm: true it only previews: how many keywords are due (organic, map pack, Local Finder), the cost, today's spend and what is left. Then confirm: true runs them through the server's spend guard. Only what the client's schedule covers: a rank schedule, map pack or Local Finder switch that is OFF stays off (this never switches anything on; the user does that in the app, which shows the monthly cost). force: true checks every scheduled keyword now, due or not. The run may also read Google Business Profile and report screenshots if they are due and switched on (not in this estimate). For checking specific keywords outside the schedule use run_serp_check.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `force` | boolean |  | true: every scheduled keyword now, not only the due ones. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+| `confirm` | boolean |  | true: really run it, after the user has seen the preview and said yes. Without it nothing is sent or spent. |
+
+### `gbp_read_now`
+
+SPENDS DataForSEO money, so without confirm: true it only previews (businesses, what is due, the cost, today's spend left). Reads the client's profile and its main competitors' (reviews and posts as the client's GBP tracking is set). Refused when GBP tracking is OFF for the client: this never switches it on (the user does, in the app, which shows the monthly cost). Goes through the server's spend guard.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+| `confirm` | boolean |  | true: really run it, after the user has seen the preview and said yes. Without it nothing is sent or spent. |
+
+### `area_pull_now`
+
+SPENDS DataForSEO money, so without confirm: true it only previews (the categories searched, the radius, the most it can cost, when it last ran, today's spend left). Searches every business in the client's categories around the shop. Refused when the 'All shops nearby' switch is OFF for the client or the shop has no confirmed pin: this never switches anything on. Goes through the server's spend guard.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+| `confirm` | boolean |  | true: really run it, after the user has seen the preview and said yes. Without it nothing is sent or spent. |
+
+### `take_screenshot_set`
+
+SPENDS DataForSEO money, so without confirm: true it only previews (how many pictures, the cost, today's spend left). Takes the client's monthly set of Google results screenshots for the report and keeps them in file storage. Refused when 'Report screenshots' is OFF for the client: this never switches it on. One picture of one stored check is save_serp_screenshot. Goes through the server's spend guard.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+| `confirm` | boolean |  | true: really run it, after the user has seen the preview and said yes. Without it nothing is sent or spent. |
+
+### `placement_recheck`
+
+Fetches the page each live paid link or PR placement sits on and records whether the link is still there, its anchor and target, and (for a found link not checked in the last 30 days) asks Google whether the page is indexed: about $0.002 each through the spend guard. Pass exactly one of: id (one Link Plan item or syndication), project (every placement of one client), or all: true (every client's: needs confirm). Without confirm: true it only previews: the placements it would re-check, the most it can cost, today's spend left. Index checks the day's ceiling cannot cover are skipped (the placement shows 'unknown'); the page fetches are free and always happen. A miss is raised only after a second look, as in the weekly pass.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | string |  | One Link Plan item id or syndication id. |
+| `project` | string |  | Every placement of this client. |
+| `all` | boolean |  | Every placement of every client. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+| `confirm` | boolean |  | true: really run it, after the user has seen the preview and said yes. Without it nothing is sent or spent. |
+
+### `evidence_run_now`
+
+Free; sends nothing. Runs the same pass the app's 'Test now' button runs for one client: reads what RankLens has seen (verified links, live press copies, the Google Business Profile change log, the owner's review replies), tests the redirects the owner asked it to prove, and writes ONLY what the evidence says: a new Work Log item, or an open one marked done with the day it was seen and what was seen. dryRun explains what it would look at without running it (the pass cannot be previewed item by item). The server also runs it every few hours.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `linkmap_job`
+
+Write (dryRun: true first). cancel: a queued or claimed job is stopped (it cannot be undone, but it can be retried). retry: a failed or cancelled job goes back in the queue (refused when a newer job for the same subject is already queued). Free. Find job ids with linkmap_results or the app's queue panel.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `jobId` | string | yes |  |
+| `action` | `cancel` \| `retry` | yes |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `linkmap_scan_now`
+
+Write (dryRun: true first). Looks for Link Plan items and pages changed since this client's 'Send to LinkMap' switch was turned on and queues jobs for them (the server also does this on its own). Free. Refused while the switch is OFF for the client: this never turns it on. The result says how many jobs were queued and how many already existed.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `linkmap_verify_redirects`
+
+Write (dryRun: true first). A free plain-HTTP trace of every approved, done or verified 301 on the client's site plan (up to the server's cap): does the old address answer one permanent redirect to the target, which answers 200? The verdicts are stored so each card can say 'verified'. Sends no key and costs nothing. Refused while a check for this client is already running.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `upsert_service`
+
+Write (dryRun: true first). With serviceId it changes that service; without, it adds one by name (or finds the one that already has that name and changes it). Only the fields passed change; the lists (keywords, brands, tiers, synonyms) REPLACE the whole list, so read list_services first. name on an existing service renames it (the id stays). A name typed here counts as confirmed, as in the app; pass nameConfirmed: false to leave it unconfirmed. page must be a page of the client's own site. Tiers, prices and warranties are the client's words: never invent them. No delete here: removing a service is done in the app.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `serviceId` | string |  | The service to change (from list_services). |
+| `name` | string |  | The service's name. Required to add one. |
+| `nameConfirmed` | boolean |  |  |
+| `page` | string \| null |  | The page that sells it (full URL). null clears. |
+| `keywords` | string[] |  |  |
+| `brands` | string[] |  |  |
+| `tiers` | { name: string, price?: string, warranty?: string, notes?: string }[] |  |  |
+| `synonyms` | string[] |  |  |
+| `turnaround` | string \| null |  | How long the job takes ("1 to 2 days"). Recorded, never published. |
+| `notes` | string \| null |  |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+
+### `seed_profiles`
+
+Write (dryRun: true first). Adds the 24 standard platform rows (Google Business Profile, Facebook, Instagram, YouTube, ... for the business, the owner and ops) that the client does not have yet, each with status 'unknown' (nobody has looked). Create-only: a row that exists, with its URL and verified date, is never touched.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `upsert_profile`
+
+Write (dryRun: true first). One row of the client's profile inventory (citation / sameAs): adds it when the platform + belongsTo is new, otherwise changes only the fields passed. haveIt = the CLIENT controls it (not the same as it existing); status live / not-created / unknown; profileUrl; bioLinksToSite = the profile links back to the client's site; inLiveSchemaSameAs = it is in the site's live schema sameAs; lastVerified = the day someone actually looked. Never invent: setting status 'live', or lastVerified, needs evidence (the URL you checked or a note of how you know). A new platform name that slugs like an existing one is that row, never a duplicate.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `platform` | string | yes | As the operator writes it: "Facebook Page", "Yelp". |
+| `belongsTo` | `business` \| `owner` \| `ops` | yes |  |
+| `haveIt` | boolean |  |  |
+| `status` | `live` \| `not-created` \| `unknown` |  |  |
+| `profileUrl` | string \| null |  | Full URL. null clears. |
+| `bioLinksToSite` | boolean |  |  |
+| `inLiveSchemaSameAs` | boolean |  |  |
+| `lastVerified` | string \| null |  | yyyy-mm-dd, the day it was really checked. null clears. |
+| `notes` | string \| null |  |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+
+### `update_intake_answer`
+
+Write (dryRun: true first). On one intake answer: applied (the operator's bookkeeping: has this been acted on) and/or notes (your note, beside the answer, never over it). The answer text is stored word for word and is never changed by anything. Find ids with intake_answers.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `answerId` | string | yes |  |
+| `applied` | boolean |  |  |
+| `notes` | string \| null |  | null clears. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `carry_intake_answer`
+
+Write (dryRun: true first). Puts a value you worked out from an intake answer into the business record (business.<field>), the owner (owner.<field>) or a service (service:<id>.turnaround or .notes), and in the same write ticks the answer applied and stamps where it went (appliedTo), so the record shows the value came from the client's own words. The answer text is never changed. You give the value (the same checks as update_project apply: phone, email, URL, dates, hours ...); if it is only your reading of the answer, say so in evidence. The owner's gender and date of birth are app-only.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `answerId` | string | yes | From intake_answers. |
+| `to` | string | yes | "business.foundingDate", "owner.bio", "service:<serviceId>.turnaround". |
+| `value` | string \| number \| boolean \| any[] | yes | What to write there. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+
+### `set_report_headline`
+
+Write (dryRun: true first, show the user). Replaces the 1-5 headline lines of a client's DRAFT monthly report with yours (each line is checked against the same hard rules as every report line: no agency name, no invented numbers or promises; the app's rule decides). Refused for a report that has not been built or that the owner has approved (approved reports are locked). The built headline is kept, so revert_report_headline puts it back. Approving the report and sharing it stay the owner's click; nothing is sent.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `month` | string |  | The report month (default: last month). |
+| `lines` | string[] | yes |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `revert_report_headline`
+
+Write (dryRun: true first). Removes an edited headline from a DRAFT report so it shows the one RankLens built. Refused when the report is approved (locked), not built, or has no edited headline.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `month` | string |  | Default: last month. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `build_all_reports`
+
+Write (dryRun: true first). The same pass the server runs by itself on the 4th: builds a DRAFT of last month's report for every active client that has no report for it. A report that exists (draft or approved) is never touched. Costs nothing, sends nothing; the owner reviews and approves each draft. dryRun lists who would get one.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `ai_tick`
+
+SPENDS only what the client's AI tracking switch and schedule already allow (it reads finished answers, queues what is due and posts it), so without confirm: true it only previews: whether tracking is ON, what is queued, the cost as set and today's AI spend left. Refused while AI tracking is OFF for the client: this never switches it on. Goes through the server's spend guard.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+| `confirm` | boolean |  | true: run the pass, after the user has seen the preview and said yes. |
+
+### `update_annotation`
+
+Write (dryRun: true first). Edit an annotation on a client's timeline: move its date (a launch that slipped), reword its label, change its kind or the page it concerns. Only the fields given change. The annotation is found by id (from list_annotations). Removing one is not possible from here: the app has no archive state for annotations.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `annotationId` | string | yes |  |
+| `date` | string |  | yyyy-mm-dd |
+| `label` | string |  |  |
+| `kind` | `launch` \| `redirect` \| `title` \| `content` \| `schema` \| `links` \| `gbp` \| `algorithm-update` \| `note` |  |  |
+| `url` | string \| null |  | null clears. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `screenshot_of_check`
+
+SPENDS $0.004, so without confirm: true it only previews (the cost, today's DataForSEO spend left, or why no picture can be taken). A picture of one stored check you pick by id (list_serp_checks), not only the latest: copied to file storage for the client report. DataForSEO keeps a search for 30 days, so the check must be newer than 29 days and have a task id. A check already photographed is returned and costs nothing. For the latest check of a keyword, save_serp_screenshot does the same.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `checkId` | string | yes |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+| `confirm` | boolean |  | true: spend $0.004, after the user's yes. |
+
+### `upload_file`
+
+Write (dryRun: true first). Reads one file from THIS computer (an absolute path to a PNG, JPEG, WebP, GIF or PDF up to 10 MB) and stores it in RankLens's file storage, which counts against the storage cap. Returns its reference (sha256, size, type) for a record to keep, and file_link opens it. The same bytes are stored once. Refused: any other type, a file over 10 MB, and anything in a hidden or credential folder (.ssh, .aws, node_modules, key and .env files). dryRun reads the file and says what would be stored without sending it.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | Absolute path on this computer. |
+| `name` | string |  | A display name (default: the file name). |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
 ## Read tools (new)
 
 ### `links_to_page`
@@ -1062,7 +1384,7 @@ Read-only: every client's open work (planned and in progress) for a month, in th
 
 ### `list_issues`
 
-A client's issue register, worst first. Filters: status (default: the open ones — open, verified, in-progress), severity, category, url contains. Paged.
+A client's issue register, worst first. Filters: status (default: the open ones — open, verified, in-progress), severity, category, url contains, who made it (createdBy), a text search. Paged.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1072,6 +1394,8 @@ A client's issue register, worst first. Filters: status (default: the open ones 
 | `category` | `technical` \| `on-page` \| `content` \| `duplication` \| `internal-links` \| `schema` \| `links` \| `gbp` \| `speed` \| `entity` \| string[] |  |  |
 | `url` | string |  | Only issues whose url or subject contains this. |
 | `sourceTool` | `linkmap` \| `ahrefs` \| `semrush` \| `gsc` \| `infranodus` \| `live-check` \| `manual` |  |  |
+| `createdBy` | string |  | Only issues made by this writer: "claude" (through the MCP) or "operator" (made in the app). |
+| `text` | string |  | Only issues whose title, notes, evidence, url or subject contains this (case-insensitive). |
 | `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
 | `pageSize` | integer |  | Rows per page (default 100, max 500). |
 
@@ -1569,6 +1893,7 @@ Write the user's review of one change (an id from serp_changes) or a whole day (
 | `note` | string |  |  |
 | `reviewed` | boolean |  |  |
 | `action` | string |  |  |
+| `annotationId` | string |  | Link the change to a timeline annotation (an id from list_annotations / add_annotation), e.g. the algorithm-update you logged for it. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `gbp_compare`
@@ -1808,6 +2133,7 @@ Switching ON spends money from then on (weekly or monthly runs), so it is a dry 
 | `apiPromptLimit` | integer |  |  |
 | `mentions` | boolean |  | Monthly LLM Mentions discovery (about $0.62 a month). Switching it ON costs money: confirm. |
 | `sentiment` | boolean |  | Read the sentiment of each sentence that names the client (about $0.001 each). Switching it ON costs money: confirm. |
+| `samples` | object |  | Answers collected per prompt each cycle, by platform, e.g. { "chatgpt": 3 } (1-5; more samples = a steadier number and a higher cost: confirm when tracking is ON). Platforms not named keep theirs. |
 | `confirm` | boolean |  |  |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
@@ -2156,6 +2482,143 @@ Where a client's month of press release was published: TOTAL placements beside I
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `month` | string |  | Default: the client's latest month with placements. |
+
+### `get_project`
+
+Read-only. The client's record: name, domain, notes, industry, project start date, the business facts (legal and Google name, address, phone, email, hours, map point, price range, service radius, description, logo) and the owner (name, role, bio, photo), the brand and service terms, cities, competitor names, the Local grid's places, AI aliases, and the URL exclusions, plus 'missing': what is still empty that the site's schema and the reports need. Source: the project record in the hosted vault, with its last-changed date and who changed it. Search Console shows the property only; it is connected by the user. The owner's date of birth and gender are recorded by the app and never returned.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
+### `gsc_status`
+
+Read-only. For each client: is Search Console connected (a property set by the user), is it being synced, the last sync time, how far the stored data goes, how many days of history are still missing, the last error and whether a sync is running now. state is worked out here: error, behind (stored data more than 5 days old), waiting for first sync, syncing, stopped (connected but sync switched off, data kept), ok, not connected. Also says whether Google itself is connected (nothing syncs without it) and lists clients the store does not know yet. Source: the server's Search Console store and fetcher, read just now. Worst first. Pass project for one client.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  | One client; omit for all. |
+
+### `gsc_devices`
+
+Read-only. Clicks, impressions, CTR and average position by device for one client and one date range, from the lifetime Search Console store (the client must be connected and synced). Mobile, desktop and tablet. The range and what is stored are echoed, so 'no data for these dates' reads differently from 'nothing fetched yet'.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `start` | string |  | YYYY-MM-DD. Default: 28 days before end. |
+| `end` | string |  | YYYY-MM-DD. Default: the last day with data. |
+
+### `gsc_countries`
+
+Read-only. Clicks, impressions, CTR and average position by country for one client and one date range, from the lifetime Search Console store (the client must be connected and synced). Country codes as Google reports them. The range and what is stored are echoed, so 'no data for these dates' reads differently from 'nothing fetched yet'.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `start` | string |  | YYYY-MM-DD. Default: 28 days before end. |
+| `end` | string |  | YYYY-MM-DD. Default: the last day with data. |
+
+### `site_integrity`
+
+Read-only, free. The alarm on Today's Focus: Google is sending a client's site traffic for words that have nothing to do with the business (gambling, pharma, adult, or a large unexplained cluster), which is what an injected-spam compromise looks like in Search Console. Judged exactly as the app does (same word lists and thresholds) on the last 28 days of stored Search Console data, against the client's record: name, business facts, services, brands, cities and its site pages. With no project: every client with Search Console data, and ONLY the flagged ones are listed, each with the queries that triggered it and the pages serving them (page-level when the keyword-by-page data is stored); clients that could not be checked are listed apart, because silence is not 'clean'. With a project: that client's full result, clean or not. A flag is not proof: check the pages.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  | One client (always returns its result); omit to check every client and list only the flagged. |
+| `start` | string |  | YYYY-MM-DD. Default: 28 days before end. |
+| `end` | string |  | YYYY-MM-DD. Default: the last day with data. |
+
+### `spend_status`
+
+Read-only. What the server's spend guard has counted today (UTC) for DataForSEO (dollars), Ahrefs (units) and AI-visibility runs (dollars, also inside the DataForSEO total), against the daily ceilings, with what is left, and which provider keys are set (true/false only: no key is ever shown). Look here before any paid run: a request is refused once used + its cost goes over a ceiling. Resets at midnight UTC.
+
+_No input._
+
+### `placement_status`
+
+Read-only. The weekly re-check of live paid links and PR placements: when it last ran and what it found, when it next looks, how many misses await a second look, and whether the index check and page snapshots are available. Source: the server's placement monitor, read now.
+
+_No input._
+
+### `list_services`
+
+Read-only. Every service on the client's Services screen: id, name (and whether the name is confirmed: an unconfirmed one was proposed from a page's address and is never published), the page that sells it and that page's kind, target keywords, brands, tiers with prices and warranties, the Local grid's synonyms, turnaround and notes. Source: the servicePage rows in the hosted vault.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
+### `ai_portfolio`
+
+Read-only. For every active client: is AI tracking on, and its newest-cycle line (how often the AIs named the client, 'named in N of M runs', the cycle date). Clients whose tracking is off show only that. Source: the server's AI answer store, read now.
+
+_No input._
+
+### `ai_competitors`
+
+Read-only. For the newest cycle: each tracked competitor's share of the answers, per platform ('named in N of M runs'), the prompts where a competitor is named in most runs and the client is not (they are ahead there), and the other businesses the AIs named that nobody tracks. Empty until AI tracking has run.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
+### `gbp_history`
+
+Read-only. One business's daily profile snapshots, oldest first: rating, review count, photo count, claimed, category. Default: the client's own listing; pass cid for a competitor (gbp_compare lists them). Exists only for the days GBP tracking (set_gbp_tracking) has read the profile: the result says which days.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `cid` | string |  |  |
+| `limit` | integer |  | Most recent N days (default 120). |
+
+### `opportunities`
+
+Read-only. The app's Keywords / Pages opportunity views for one client: each row's clicks, impressions, CTR, position, the expected CTR at that position, the CTR gap, the extra clicks a month from reaching the target position (opportunityScore, 'clicks/mo'), and the change against the period just before (deltaClicks, deltaPosition; a row that was in the earlier period and is gone entirely counts as lost). level: keywords | pages. preset: quickwins | lowctr | zeroclick | branded | nearme | decaying | all (branded and nearme are keywords only). sort: score | ctrgap | clicks | impressions | decline. URL exclusions are applied. Source: the lifetime Search Console store; the client must be connected and synced.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `level` | `keywords` \| `pages` |  |  |
+| `preset` | `quickwins` \| `lowctr` \| `zeroclick` \| `branded` \| `nearme` \| `decaying` \| `all` |  |  |
+| `sort` | `score` \| `ctrgap` \| `clicks` \| `impressions` \| `decline` |  |  |
+| `start` | string |  |  |
+| `end` | string |  |  |
+| `compare` | boolean |  | Include the change against the period of the same length just before (default true; decaying needs it). |
+| `limit` | integer |  | Default 50. |
+
+### `list_serp_checks`
+
+Read-only. The good Google checks stored for a client, newest last: id, keyword, location, device, depth, when it was checked and who was first, for the period (default 30 days). kind: organic (default), maps (the map pack's top 10) or finder (Local Finder). Filter by keyword. Use the id with screenshot_of_check, or to see what a past day looked like. Checks set aside as suspect are not listed (serp_snapshot / serp_changes explain them).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keyword` | string |  |  |
+| `kind` | `organic` \| `maps` \| `finder` |  |  |
+| `days` | integer |  | Default 30. |
+| `limit` | integer |  | Most recent N (default 100). |
+
+### `file_link`
+
+Read-only. A signed link (about 5 minutes) to a file in RankLens's file storage, by its sha256 (from upload_file, a placement kit, a screenshot or a report). The bytes are not returned; open the link.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `sha256` | string | yes |  |
+
+### `storage_usage`
+
+Read-only. Sizes, read now: the file store (used against its cap), the Search Console store, the market store (checks stored, first and last), and the vault with its backups. Use before storing a lot, or to see which store is growing.
+
+_No input._
+
+### `offsite_backup_status`
+
+Read-only. The off-server copy of RankLens's data (the daily set in its own storage bucket): whether it is set up, the bucket and its cap, whether a run is going now, the last run and what it holds. Starting a run, verifying or restoring stay in the app.
+
+_No input._
 
 ## Read tools (existing, some extended)
 

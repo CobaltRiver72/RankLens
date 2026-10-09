@@ -47,7 +47,7 @@ export function registerSiteTools(server) {
       return json({
         project: projectRef(p),
         ...paginate(pages, cursor, pageSize),
-        services: services.map((s) => ({ name: s.name, url: s.url ?? null, targetKeywords: s.keywords ?? [], brands: s.brands ?? [] })),
+        services: services.map((s) => ({ id: s.id, name: s.name, nameConfirmed: s.nameConfirmed !== false, url: s.url ?? null, targetKeywords: s.keywords ?? [], brands: s.brands ?? [], tiers: s.tiers ?? [] })),
       });
     }),
   );
