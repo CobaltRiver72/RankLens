@@ -42,7 +42,7 @@ const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 
 // --- views ---------------------------------------------------------------------
 
-function showCheck(res) {
+export function showCheck(res) {
   return {
     summary: checksSummary(res),
     canOrder: res.canOrder,

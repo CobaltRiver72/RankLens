@@ -19,6 +19,9 @@ const SCREEN = {
   annotation: "Today's Focus (chart annotations)",
   linkVendor: "Link Marketplace",
   project: "Client",
+  competitorImport: "Backlinks → Compare (a competitor's links)",
+  domainFlag: "Backlinks → Domains / Spam (a mark that applies to every client)",
+  linkVerdict: "Backlinks (your verdict on a link or site)",
 };
 const TYPE = {
   workItem: "work item",
@@ -32,7 +35,32 @@ const TYPE = {
   annotation: "annotation",
   linkVendor: "vendor",
   project: "client",
+  competitorImport: "competitor backlink import",
+  domainFlag: "spam mark",
+  linkVerdict: "link verdict",
 };
+
+/** The competitor backlink imports Claude made (market store, source "claude"), as log entries. */
+async function claudeCompetitorImports(projectIds, sinceMs) {
+  const out = [];
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(6, projectIds.length) }, async () => {
+      while (next < projectIds.length) {
+        const id = projectIds[next++];
+        const res = await authedFetch(`/api/market/backlinks/summary?client=${encodeURIComponent(id)}`).catch(() => null);
+        const body = res?.ok ? await res.json().catch(() => null) : null;
+        for (const c of body?.competitors ?? []) {
+          for (const i of c.imports ?? []) {
+            if (i.source !== "claude" || (sinceMs && i.at < sinceMs)) continue;
+            out.push({ at: i.at, table: "competitorImport", key: i.id, projectId: id, status: "inserted", before: null, after: i, title: `${c.competitor}: ${i.rows} ${i.tool} ${i.report} rows`, changes: [`File: ${i.fileName ?? "(unnamed)"}`, `As of: ${i.asOf ?? "—"}`] });
+          }
+        }
+      }
+    }),
+  );
+  return out;
+}
 
 export function registerActivityTools(server) {
   server.registerTool(
@@ -75,21 +103,26 @@ export function registerActivityTools(server) {
         }
       }
 
-      const names = new Map((await allProjects()).map((x) => [x.id, x.name]));
-      const entries = [...(logged ?? []), ...unlogged]
+      const allRows = await allProjects();
+      const names = new Map(allRows.map((x) => [x.id, x.name]));
+      // Competitor exports Claude imported go to the server's market store, not the vault, so the vault's log doesn't hold them.
+      const imported = type && type !== "competitorImport" ? [] : await claudeCompetitorImports(p ? [p.id] : allRows.map((x) => x.id), sinceMs);
+      const entries = [...(logged ?? []), ...unlogged, ...imported]
         .sort((a, b) => b.at - a.at)
         .slice(0, limit)
         .map((e) => ({
           at: e.at ? new Date(e.at).toISOString() : null,
           action: e.status === "inserted" ? "created" : "changed",
           type: TYPE[e.table] ?? e.table,
-          title: recordTitle(e.after ?? e.before, e.key),
+          title: e.title ?? recordTitle(e.after ?? e.before, e.key),
           id: e.key,
           client: e.projectId ? (names.get(e.projectId) ?? e.projectId) : "all clients",
           screen: SCREEN[e.table] ?? null,
           ...(e.unlogged
             ? { changes: "not recorded (made before the change log existed)" }
-            : { changes: describeChanges(e.before, e.after).map((c) => `${c.label}: ${c.from} → ${c.to}`) }),
+            : e.changes
+              ? { changes: e.changes }
+              : { changes: describeChanges(e.before, e.after).map((c) => `${c.label}: ${c.from} → ${c.to}`) }),
           ...(typeof e.after?.evidence === "string" ? { evidence: e.after.evidence } : {}),
         }));
       return json({
