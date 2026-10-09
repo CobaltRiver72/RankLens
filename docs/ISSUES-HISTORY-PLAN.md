@@ -140,6 +140,18 @@ Nothing here has been run: the laptop was too loaded for the tests, tsc or a bro
   "Google after" columns, and the client name stays in place while the all-clients table scrolls sideways (`sticky: true` in a column's
   `meta`, new in `DataTable.tsx`).
 
+### §7 LinkMap's findings (built after §1–§6 were pushed)
+- Routes in `server/lmApi.mjs` (the observations routes live there too; `server/v1Api.mjs` is only the router): `POST` and `GET
+  /api/v1/clients/:id/findings`. Rules: `src/lib/issues/findings.ts` (pure; each rule has its own test in `test/issues_findings_check.mjs`).
+  Writing: `server/findings.mjs`, through the server's own patch path, so every change is an event in the issue's history (actor `linkmap`).
+  Details and the small additions to the contract are in `docs/LINKMAP-API-CONTRACT.md` §12.4.
+- New issue fields: `rule`, `count`, `lastSeenOn`, `lastSnapshotId`, `lmSeverity`. New history kinds: `count` (every change of the
+  affected-pages count, 27 → 12 → 0) and `found-again`. Notices are left out of the client report, the frozen snapshot and their counts.
+- The first 20 pages go in the issue's evidence; up to 200 are kept in `history.sqlite` (`finding_page`, with `finding_crawl` for the
+  idempotent replay and the page counts of earlier crawls). Both are in the daily set and in a deleted client's archive.
+- Issues screen: a "Recorded by" filter (everyone / you / Claude / LinkMap), and a LinkMap issue shows its pages ("and N more"), the fix and
+  the crawl it was last seen in. MCP: `list_issues` filters by `sourceTool` and by `recordedBy`.
+
 ### Note for data session 1 (the timeline, §4)
 The timeline has no documented hook for another source yet, and its source list (`EventSource` in `src/lib/timeline/events.ts`) is yours,
 so it was not edited. What is ready for it:

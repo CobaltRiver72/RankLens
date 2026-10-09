@@ -120,6 +120,16 @@ export interface Issue extends Provenance {
   fixedOn?: string;
   /** yyyy-mm-dd — the day it was set aside (won't fix). Cleared when it is taken out of won't fix. */
   setAsideOn?: string;
+  // --- issues LinkMap's crawl found (docs/LINKMAP-API-CONTRACT.md §12; src/lib/issues/findings.ts): one issue per rule per client ---
+  /** The LinkMap rule's id (e.g. "missing-meta"). Set only on issues that came from a crawl. */
+  rule?: string;
+  /** How many pages the rule found in the newest crawl. */
+  count?: number;
+  /** yyyy-mm-dd — the crawl day it was last seen. */
+  lastSeenOn?: string;
+  lastSnapshotId?: string;
+  /** The severity LinkMap last sent ("notice" is shown as low and left out of client reports). The owner's own severity is kept while it differs from this. */
+  lmSeverity?: string;
   createdAt: number;
   updatedAt: number;
 }

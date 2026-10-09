@@ -959,7 +959,9 @@ async function mountLinkmapQueue(store) {
   const { createObservationStore, createObservations } = await import("./observations.mjs");
   const obsStore = createObservationStore(store.db);
   const sitePlan = createSitePlan({ queue, db: store.db, vault: lmVault, obs: obsStore, facts: { gsc: () => gscAccess, backlinkFacts: (p, keys) => (pageFactsFn ? pageFactsFn.backlinkFacts(p, keys) : Promise.resolve(new Map())) } });
-  lmApi = createLmApi({ queue, vault: lmVault, sendJson: json, sitePlan, observations: createObservations({ obs: obsStore, sitePlan, vault: lmVault }) });
+  // LinkMap's crawl findings into the Issues register (findings.mjs): the issue history's store keeps the crawls and each issue's pages, and opens a moment later.
+  const { createFindings } = await import("./findings.mjs");
+  lmApi = createLmApi({ queue, vault: lmVault, sendJson: json, sitePlan, observations: createObservations({ obs: obsStore, sitePlan, vault: lmVault }), findings: createFindings({ vault: lmVault, history: () => historyStore }) });
   v1Api.add(...lmApi.v1Routes);
   if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_LINKMAP_SCAN ?? "").trim())) {
     const tick = () => void lmApi.scan().catch((e) => console.warn(`[ranklens] linkmap scan: ${e?.message || e}`));

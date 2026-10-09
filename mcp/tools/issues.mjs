@@ -106,6 +106,7 @@ export function showIssue(i, events = null) {
     fixedOn,
     setAsideOn: i.status === "wontfix" ? (setAsideDay(i, events ?? []) ?? null) : null,
     createdBy: i.createdBy ?? "operator",
+    ...(i.rule ? { crawl: { rule: i.rule, pages: i.count ?? null, lastSeenOn: i.lastSeenOn ?? null, snapshotId: i.lastSnapshotId ?? null, linkmapSeverity: i.lmSeverity ?? null } } : {}),
     ...(i.dedupeKey ? { dedupeKey: i.dedupeKey } : {}),
   };
 }
@@ -283,6 +284,7 @@ export function registerIssueTools(server) {
         category: z.union([CATEGORY, z.array(CATEGORY)]).optional(),
         url: z.string().optional().describe("Only issues whose url or subject contains this."),
         sourceTool: SOURCE.optional(),
+        recordedBy: z.enum(["you", "claude", "linkmap"]).optional().describe("Who recorded it: you (in the app), Claude (through this MCP) or LinkMap's crawl."),
         after: z.boolean().optional().describe("Read what Google did after each fixed issue on the page (default true; at most 20 are read)."),
         cursor: CURSOR,
         pageSize: PAGE_SIZE,
@@ -302,6 +304,7 @@ export function registerIssueTools(server) {
         .filter((i) => !sev || sev.includes(i.severity))
         .filter((i) => !cat || cat.includes(i.category))
         .filter((i) => !a.sourceTool || i.sourceTool === a.sourceTool)
+        .filter((i) => !a.recordedBy || (i.createdBy === "claude" ? "claude" : i.createdBy === "linkmap" ? "linkmap" : "you") === a.recordedBy)
         .filter((i) => !needle || `${i.url ?? ""} ${i.subject ?? ""}`.toLowerCase().includes(needle))
         .sort(byWorst);
       const page = paginate(rows, a.cursor, a.pageSize);

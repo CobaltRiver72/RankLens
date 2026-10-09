@@ -17,6 +17,8 @@
 //   POST /api/linkmap/site-plan/verify?client=         trace every approved 301 now (free) and keep what each says
 // For LinkMap (read scope):
 //   GET  /api/v1/clients/:id/site-plan                 the newest plan(s) with each page's state back (§10.4)
+//   POST /api/v1/clients/:id/findings                  scope results: a crawl's findings, one group per rule, into the Issues register (§12)
+//   GET  /api/v1/clients/:id/findings                  scope read: each crawl-found issue's rule, status, fixedOn, set aside (§12.3)
 //
 // Nothing is queued for a client whose "Send to LinkMap" switch is off, and a job already queued for a client that is switched
 // off is not handed to a worker. The switch is `project.linkmapSync = { on, since }` (a vault field the browser sets).
@@ -41,7 +43,7 @@ const bad = (status, code, message) => Object.assign(new Error(message), { statu
  *   now?: () => number,
  * }} o
  */
-export function createLmApi({ queue, vault, sendJson, sitePlan = null, observations = null, now = Date.now }) {
+export function createLmApi({ queue, vault, sendJson, sitePlan = null, observations = null, findings = null, now = Date.now }) {
   const SCAN_TABLES = ["project", "linkPlanItem", "placementKit", "placementVersion", "trackedKeyword"];
   const live = (p) => p && !p.trashedAt && !p.deletedAt;
   const switchedOn = (p) => live(p) && !!p.linkmapSync?.on;
@@ -160,6 +162,32 @@ export function createLmApi({ queue, vault, sendJson, sitePlan = null, observati
         if (!switchedOn(pr)) throw bad(409, "switch-off", "Send to LinkMap is off for this client: observations aren't taken.");
         const b = await readJsonBody(req, 1_000_000);
         sendJson(res, 200, { ok: true, schemaVersion: 1, ...(await observations.post(pr, b)) });
+      },
+    },
+  );
+
+  // The crawl's findings into the Issues register (contract §12; src/lib/issues/findings.ts, server/findings.mjs).
+  v1Routes.push(
+    {
+      method: "GET",
+      path: /^\/api\/v1\/clients\/([^/]+)\/findings$/,
+      scope: "read",
+      handler: async ({ res, params }) => {
+        if (!findings) throw bad(503, "findings-off", "Findings aren't set up on this server.");
+        const pr = await projectOf(params[0]);
+        sendJson(res, 200, { ok: true, schemaVersion: 1, client: { id: pr.id, name: pr.name, domain: projectDomain(pr) ?? null }, sendToLinkmap: switchedOn(pr), findings: await findings.read(pr) });
+      },
+    },
+    {
+      method: "POST",
+      path: /^\/api\/v1\/clients\/([^/]+)\/findings$/,
+      scope: "results",
+      handler: async ({ req, res, params }) => {
+        if (!findings) throw bad(503, "findings-off", "Findings aren't set up on this server.");
+        const pr = await projectOf(params[0]);
+        if (!switchedOn(pr)) throw bad(409, "switch-off", "Send to LinkMap is off for this client: findings aren't taken.");
+        const b = await readJsonBody(req, 8_000_000);
+        sendJson(res, 200, { schemaVersion: 1, ...(await findings.post(pr, b)) });
       },
     },
   );

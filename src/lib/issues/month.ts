@@ -100,6 +100,9 @@ export interface IssuesMonth {
   after: IssueAfterLine[];
 }
 
+/** A crawl's "notice" is a low-key observation, not a problem to report: it is left out of what a client reads and counts. */
+export const isClientIssue = (i: Pick<Issue, "lmSeverity">) => i.lmSeverity !== "notice";
+
 const READ = new Set<WorkVerdict>(["improved", "declined", "flat", "mixed"]);
 const inMonth = (d: string | null | undefined, b: { start: string; end: string }) => !!d && d >= b.start && d <= b.end;
 
@@ -120,6 +123,7 @@ const worst = (a: IssueRef, b: IssueRef) => SEVERITY_RANK[a.severity] - SEVERITY
  */
 export function buildIssuesMonth(o: { issues: readonly Issue[]; events: readonly IssueEvent[]; month: string; after?: Record<string, { verdict: WorkVerdict; note: string }> }): IssuesMonth | null {
   const b = monthBounds(o.month);
+  const issues = o.issues.filter(isClientIssue);
   const bySeverity: Record<IssueSeverity, number> = { critical: 0, high: 0, medium: 0, low: 0 };
   const found: IssueRef[] = [];
   const fixed: IssueRef[] = [];
@@ -127,7 +131,7 @@ export function buildIssuesMonth(o: { issues: readonly Issue[]; events: readonly
   let setAside = 0;
   const afterLines: IssueAfterLine[] = [];
   const endMs = Date.parse(`${b.end}T00:00:00Z`);
-  for (const i of o.issues) {
+  for (const i of issues) {
     const fx = fixedDay(i, o.events);
     if (inMonth(i.firstSeen, b)) {
       found.push(refOf(i, null));

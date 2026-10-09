@@ -10,7 +10,7 @@
 
 import { CATEGORY_LABEL, SEVERITY_LABEL, STATUS_LABEL, type Issue, type IssueCategory, type IssueSeverity, type IssueStatus } from "./model.ts";
 
-export type IssueEventKind = "created" | "status" | "severity" | "category" | "verified" | "linked" | "unlinked" | "edited";
+export type IssueEventKind = "created" | "status" | "severity" | "category" | "verified" | "linked" | "unlinked" | "edited" | "count" | "found-again";
 
 /** Where an event came from: the browser's save, the MCP's patch, the one-time backfill from today's rows, or from older backups. */
 export type IssueEventSource = "app" | "mcp" | "backfill" | "backup";
@@ -102,11 +102,16 @@ export function diffIssue(before: Issue | null | undefined, after: Issue, ctx: D
   if ((before.lastVerifiedAt ?? 0) !== (after.lastVerifiedAt ?? 0) || (before.verifiedHow ?? "") !== (after.verifiedHow ?? "")) {
     if (after.lastVerifiedAt || after.verifiedHow) push("verified", { field: "verifiedHow", before: before.verifiedHow, after: after.verifiedHow, note: after.status });
   }
+  // A crawl's count of affected pages (issues from LinkMap's crawl): every change is a dated event, so 27 → 12 → 0 can be read back.
+  if (after.count !== undefined && (before.count ?? null) !== after.count) push("count", { field: "count", before: before.count, after: after.count });
   const was = new Set(before.linkedWorkItemIds ?? []);
   const now = new Set(after.linkedWorkItemIds ?? []);
   for (const id of now) if (!was.has(id)) push("linked", { field: "linkedWorkItemIds", after: id });
   for (const id of was) if (!now.has(id)) push("unlinked", { field: "linkedWorkItemIds", before: id });
+  // An issue a crawl keeps (it has a `rule`) rewrites its title and evidence at every crawl: the count event says what changed.
+  const managed = !!after.rule;
   for (const f of Object.keys(EDIT_FIELDS)) {
+    if (managed && (f === "title" || f === "evidence")) continue;
     const a = (before as unknown as Record<string, unknown>)[f] ?? "";
     const b = (after as unknown as Record<string, unknown>)[f] ?? "";
     if (a !== b) push("edited", { field: f, before: a, after: b });
@@ -136,6 +141,10 @@ export function eventLine(e: Pick<IssueEvent, "kind" | "field" | "before" | "aft
       return "A work item was unlinked";
     case "edited":
       return `${EDIT_FIELDS[e.field ?? ""] ?? e.field ?? "A field"} changed`;
+    case "count":
+      return `Pages affected ${e.before ?? "—"} → ${e.after ?? "—"}`;
+    case "found-again":
+      return `Found again by a crawl${e.note ? `: ${e.note}` : ""}`;
   }
 }
 

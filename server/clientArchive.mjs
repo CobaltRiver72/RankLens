@@ -117,7 +117,11 @@ export const SPEC = {
     ["pw_snapshot", "SELECT * FROM pw_snapshot WHERE client IN ({ids})"],
     ["pw_change", "SELECT * FROM pw_change WHERE client IN ({ids})"],
   ],
-  history: [["issue_event", "SELECT * FROM issue_event WHERE client IN ({ids})"]],
+  history: [
+    ["issue_event", "SELECT * FROM issue_event WHERE client IN ({ids})"],
+    ["finding_crawl", "SELECT * FROM finding_crawl WHERE client IN ({ids})"],
+    ["finding_page", "SELECT * FROM finding_page WHERE client IN ({ids})"],
+  ],
 };
 
 /** Search Console: the text of keywords and pages is written out, not the store's internal numbers. */

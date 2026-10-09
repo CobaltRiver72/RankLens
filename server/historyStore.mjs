@@ -42,6 +42,29 @@ CREATE TABLE IF NOT EXISTS issue_event (
 CREATE INDEX IF NOT EXISTS issue_event_client ON issue_event (client, at);
 CREATE INDEX IF NOT EXISTS issue_event_issue ON issue_event (issue_id, at);
 CREATE TABLE IF NOT EXISTS history_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+-- LinkMap's crawls (docs/LINKMAP-API-CONTRACT.md §12): one row per crawl taken, with what was answered (a re-post replays it), and the affected
+-- pages of each crawl-found issue as of its newest crawl (up to 200: kept here, not in the vault).
+CREATE TABLE IF NOT EXISTS finding_crawl (
+  client TEXT NOT NULL,
+  snapshot_id TEXT NOT NULL,
+  crawled_at INTEGER NOT NULL,
+  engine TEXT,
+  pages INTEGER NOT NULL,
+  complete INTEGER NOT NULL,
+  received_at INTEGER NOT NULL,
+  reply TEXT NOT NULL,
+  PRIMARY KEY (client, snapshot_id)
+);
+CREATE INDEX IF NOT EXISTS finding_crawl_time ON finding_crawl (client, crawled_at);
+CREATE TABLE IF NOT EXISTS finding_page (
+  issue_id TEXT PRIMARY KEY,
+  client TEXT NOT NULL,
+  snapshot_id TEXT NOT NULL,
+  crawled_at INTEGER NOT NULL,
+  total INTEGER NOT NULL,
+  fix TEXT,
+  items TEXT NOT NULL
+);
 -- History is kept for good: what the app and Claude changed is never edited or removed. (The backfill's own rows can be replaced.)
 CREATE TRIGGER IF NOT EXISTS issue_event_keep_update BEFORE UPDATE ON issue_event BEGIN SELECT RAISE(ABORT, 'issue history is never changed'); END;
 CREATE TRIGGER IF NOT EXISTS issue_event_keep_delete BEFORE DELETE ON issue_event WHEN OLD.source IN ('app', 'mcp') BEGIN SELECT RAISE(ABORT, 'issue history is never deleted'); END;
@@ -104,6 +127,32 @@ function create(db, file, DatabaseSync) {
     /** Remove what an earlier backfill wrote (never the app's or the MCP's rows), so it can be written again from better sources. */
     clearBackfill() {
       return Number(prep("DELETE FROM issue_event WHERE source IN ('backfill', 'backup')").run().changes);
+    },
+    // --- LinkMap's crawls (src/lib/issues/findings.ts, server/findings.mjs) ---------------------------------------------------------
+    /** A crawl already taken, with the reply it got, or null. */
+    crawl(client, snapshotId) {
+      const r = prep("SELECT * FROM finding_crawl WHERE client = ? AND snapshot_id = ?").get(String(client), String(snapshotId));
+      if (!r) return null;
+      return { client: r.client, snapshotId: r.snapshot_id, crawledAt: r.crawled_at, engine: r.engine, pages: r.pages, complete: !!r.complete, receivedAt: r.received_at, reply: JSON.parse(r.reply) };
+    },
+    addCrawl(client, c, reply, receivedAt = Date.now()) {
+      prep("INSERT OR IGNORE INTO finding_crawl (client, snapshot_id, crawled_at, engine, pages, complete, received_at, reply) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(String(client), c.snapshotId, Math.floor(c.crawledAt), c.engine ?? null, c.pages, c.complete ? 1 : 0, Math.floor(receivedAt), JSON.stringify(reply));
+    },
+    /** When the newest crawl taken was made (epoch ms), or null. */
+    newestCrawlAt(client) {
+      return prep("SELECT MAX(crawled_at) AS t FROM finding_crawl WHERE client = ?").get(String(client)).t ?? null;
+    },
+    /** The page count of the newest COMPLETE crawl made at or before `at`, or null. */
+    prevCompletePages(client, at) {
+      return prep("SELECT pages FROM finding_crawl WHERE client = ? AND complete = 1 AND crawled_at <= ? ORDER BY crawled_at DESC LIMIT 1").get(String(client), Math.floor(at))?.pages ?? null;
+    },
+    setPages(issueId, { client, snapshotId, crawledAt, total, fix = null, items }) {
+      prep("INSERT INTO finding_page (issue_id, client, snapshot_id, crawled_at, total, fix, items) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(issue_id) DO UPDATE SET client = excluded.client, snapshot_id = excluded.snapshot_id, crawled_at = excluded.crawled_at, total = excluded.total, fix = excluded.fix, items = excluded.items").run(String(issueId), String(client), snapshotId, Math.floor(crawledAt), total, fix, JSON.stringify(items ?? []));
+    },
+    /** The affected pages of a crawl-found issue as of its newest crawl, or null. */
+    pages(issueId) {
+      const r = prep("SELECT * FROM finding_page WHERE issue_id = ?").get(String(issueId));
+      return r ? { issueId: r.issue_id, client: r.client, snapshotId: r.snapshot_id, crawledAt: r.crawled_at, total: r.total, fix: r.fix, items: JSON.parse(r.items) } : null;
     },
     meta(key, dflt = null) {
       const r = prep("SELECT value FROM history_meta WHERE key = ?").get(String(key));
@@ -346,6 +395,12 @@ export function createHistoryApi({ store, vault = null, backfill = null, sendJso
       if (!client) return sendJson(res, 400, { ok: false, code: "client-required" }), true;
       const events = store.events(client, { issueId: q("issue") || null, from: num("from", 0), to: num("to", Number.MAX_SAFE_INTEGER), limit: Math.min(MAX_EVENTS, num("limit", MAX_EVENTS)) });
       return sendJson(res, 200, { ok: true, events }), true;
+    }
+    // The affected pages of a crawl-found issue (up to 200), its fix and the crawl they are from.
+    if (req.method === "GET" && url.pathname === "/api/history/finding-pages") {
+      const issue = q("issue");
+      if (!issue) return sendJson(res, 400, { ok: false, code: "issue-required" }), true;
+      return sendJson(res, 200, { ok: true, pages: store.pages(issue) }), true;
     }
     if (req.method === "GET" && url.pathname === "/api/history/issue-events/all") {
       return sendJson(res, 200, { ok: true, events: store.allEvents({ from: num("from", 0), to: num("to", Number.MAX_SAFE_INTEGER), limit: Math.min(MAX_EVENTS, num("limit", MAX_EVENTS)) }) }), true;

@@ -48,10 +48,11 @@ import { Badge } from "@/components/ui/badge";
 import { Segmented } from "@/components/ui/segmented";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
-import { ByFilterSwitch, ClaudeBadge, matchesBy, type ByFilter } from "@/components/Provenance";
+import { ClaudeBadge } from "@/components/Provenance";
 import { useFocusRecord, useOpenRecord } from "@/lib/recordNav";
 import { AddIssueButton } from "@/views/issues/AddIssue";
 import { IssueHistory } from "@/views/issues/IssueHistory";
+import { FindingPages } from "@/views/issues/FindingPages";
 import { AfterCell, IssueAfter, useIssueAfter } from "@/views/issues/IssueAfter";
 import type { WorkResult } from "@/lib/work/results";
 
@@ -72,6 +73,11 @@ const byWorst = (a: Issue, b: Issue) =>
 const fmtDate = (ms?: number) => (ms ? new Date(ms).toLocaleDateString() : "—");
 
 type Scope = "open" | "closed" | "all";
+/** Who recorded an issue: you, Claude (through the MCP) or LinkMap's crawl. */
+type Source = "you" | "claude" | "linkmap";
+const sourceOf = (i: Pick<Issue, "createdBy">): Source => (i.createdBy === "claude" ? "claude" : i.createdBy === "linkmap" ? "linkmap" : "you");
+const SOURCE_NAME: Record<Source, string> = { you: "You", claude: "Claude", linkmap: "LinkMap" };
+
 const SCOPES = [
   { value: "open", label: "Open" },
   { value: "closed", label: "Fixed & won't fix" },
@@ -157,7 +163,7 @@ const BASE_COLUMNS: ColumnDef<Issue, unknown>[] = [
   {
     id: "by",
     header: "Recorded by",
-    accessorFn: (r) => (r.createdBy === "claude" ? "Claude" : "You"),
+    accessorFn: (r) => SOURCE_NAME[sourceOf(r)],
     meta: { label: "Recorded by" } satisfies ColumnMetaRL,
   },
 ];
@@ -190,7 +196,7 @@ export function Issues() {
   const { projectId } = useAppState();
   const [scope, setScope] = React.useState<Scope>("open");
   const [selected, setSelected] = React.useState<Issue | null>(null);
-  const [by, setBy] = React.useState<ByFilter>("all");
+  const [by, setBy] = React.useState<"all" | Source>("all");
   const all = useLiveQuery<Issue[]>(() => (projectId ? db.issue.where("projectId").equals(projectId).toArray() : []), [projectId]);
   // The history of the client's issues (each fixed day, read again when an issue changes), and what Google did after each fix.
   const [events, setEvents] = React.useState<IssueEvent[]>([]);
@@ -210,7 +216,7 @@ export function Issues() {
     () =>
       (all ?? [])
         .filter((i) => (scope === "all" ? true : scope === "open" ? OPEN_ISSUE_STATUSES.includes(i.status) : !OPEN_ISSUE_STATUSES.includes(i.status)))
-        .filter((i) => matchesBy(i, by))
+        .filter((i) => by === "all" || sourceOf(i) === by)
         .sort(byWorst),
     [all, scope, by],
   );
@@ -227,6 +233,11 @@ export function Issues() {
   // Keep the open sheet on the live row, so a status change shows at once.
   const current = selected ? ((all ?? []).find((i) => i.id === selected.id) ?? selected) : null;
 
+  const sourceOptions: { value: "all" | Source; label: string }[] = [
+    { value: "all", label: "Everyone" },
+    ...(["you", "claude", "linkmap"] as const).map((s) => ({ value: s, label: `${SOURCE_NAME[s]} ${(all ?? []).filter((i) => sourceOf(i) === s).length}` })),
+  ];
+
   if (!projectId) return null;
   return (
     <FillView>
@@ -235,7 +246,7 @@ export function Issues() {
         subtitle="Problems found on this site, kept with their evidence until they are fixed and verified."
         actions={
           <>
-            <ByFilterSwitch value={by} onChange={setBy} counts={{ claude: (all ?? []).filter((i) => i.createdBy === "claude").length, total: (all ?? []).length }} />
+            <Segmented size="default" label="Recorded by" options={sourceOptions} value={by} onChange={setBy} />
             <Segmented size="default" label="Which issues" options={SCOPES} value={scope} onChange={setScope} />
             <AddIssueButton projectId={projectId} onAdded={() => setScope("open")} />
           </>
@@ -309,7 +320,7 @@ function IssueSheet({ issue, events, onClose }: { issue: Issue | null; events: r
                 <span>first seen {issue.firstSeen}</span>
                 {fixedDay(issue, events) ? <span>fixed {fixedDay(issue, events)}</span> : null}
                 {issue.statusChangedOn ? <span>status changed {issue.statusChangedOn}</span> : null}
-                <span>recorded by {issue.createdBy === "claude" ? "Claude" : "you"}</span>
+                <span>recorded by {SOURCE_NAME[sourceOf(issue)].toLowerCase()}</span>
               </DialogPrimitive.Description>
             </div>
             <div className="min-h-0 flex-1 space-y-5 overflow-auto p-5 text-sm scrollbar-thin">
@@ -373,6 +384,7 @@ function IssueSheet({ issue, events, onClose }: { issue: Issue | null; events: r
                   <p className="whitespace-pre-wrap">{issue.notes}</p>
                 </section>
               )}
+              <FindingPages issue={issue} />
               {issue.clientLine && (
                 <section className="space-y-1">
                   <h3 className="text-sm font-semibold">Line for the client's report</h3>

@@ -103,7 +103,8 @@ export async function gatherReport(o: {
       }
     }
   }
-  const issueRows = mine(tables.issue);
+  // A crawl's "notice" (LinkMap, severity shown as low) is left out of what a client reads and counts.
+  const issueRows = mine(tables.issue).filter((i) => (i as { lmSeverity?: string }).lmSeverity !== "notice");
   const issues = issueRows.map((i) => ({ status: i.status, severity: i.severity, firstSeen: i.firstSeen }));
   // The month's issues: found, fixed (by the issue's own fixed day, else its history), still open at month end, set aside, and what Google did after.
   const issuesMonth = issueRows.length ? buildIssuesMonth({ issues: issueRows as unknown as Issue[], events: (tables.issueEvents ?? []).filter((e) => e.client === client.id), month, after: o.issueAfter }) : null;

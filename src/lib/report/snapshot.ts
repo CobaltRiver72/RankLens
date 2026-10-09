@@ -18,7 +18,7 @@ import { googlePosition, mapPosition, ownMapItem, type RankCheck, type RankIdent
 import { monthRange } from "./monthly.ts";
 import { CATEGORY_LABEL, ISSUE_CATEGORIES, OPEN_ISSUE_STATUSES, type Issue, type IssueCategory } from "../issues/model.ts";
 import { fixedDay, statusOn, type IssueEvent } from "../issues/history.ts";
-import { buildIssuesMonth, type IssueRef } from "../issues/month.ts";
+import { buildIssuesMonth, isClientIssue, type IssueRef } from "../issues/month.ts";
 
 export const SNAPSHOT_VERSION = 1;
 const DAY = 86_400_000;
@@ -269,7 +269,7 @@ export interface SnapIssues extends Sourced {
 /** The issue register as it stood on the snapshot's day. Null when the client has no issue recorded by then. */
 export function issuesPart(issues: readonly Issue[], events: readonly IssueEvent[], spec: SnapshotSpec): SnapIssues | null {
   const asOf = specAsOf(spec);
-  const seen = issues.filter((i) => i.firstSeen <= asOf);
+  const seen = issues.filter((i) => i.firstSeen <= asOf && isClientIssue(i));
   if (!seen.length) return null;
   const open = seen.filter((i) => (OPEN_ISSUE_STATUSES as readonly string[]).includes(statusOn(i, events, asOf) ?? ""));
   const fixedBy = (i: Issue) => {

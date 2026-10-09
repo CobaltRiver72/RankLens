@@ -817,3 +817,17 @@ RankLens's own "Verify redirects" check (§10.4): one source of truth.
 owner set it to won't fix.
 - LinkMap may show "set aside in RankLens" beside a finding.
 - It never changes LinkMap's own acks.
+
+### 12.4 As built in RankLens (2026-10-09; nothing here changes what LinkMap sends)
+- The routes are in `server/lmApi.mjs` beside observations; the rules are `src/lib/issues/findings.ts`; the writing is `server/findings.mjs`.
+- The reply is `{ok, schemaVersion, crawl: {snapshotId}, created, updated, fixed, reopened, ignored: [{rule, reason}]}`. A re-post of a taken
+  crawl answers the first reply again with `replayed: true`.
+- `ignored` also names, per rule, why a rule with no findings was **not** marked fixed (an incomplete crawl, or one under half the previous
+  complete crawl's pages). A crawl older than the newest one already taken changes nothing: one entry, rule `"*"`.
+- A group RankLens can't use (bad rule id, category, severity or count, no label, a label that breaks a hard rule) is left out and named in
+  `ignored`; the rest of the post stands. A bad `crawl` is a 400. The body may be up to 8 MB.
+- The issue keeps the first 20 pages in its evidence text; all of up to 200 are kept by the server beside the vault (for the Issues screen),
+  so the vault stays small. `dismissed` is accepted and not stored.
+- A rule found again after it was fixed is **reopened** with a "found again" entry in the issue's history; "won't fix" and a severity the
+  owner changed are kept. `notice` is stored as low and left out of the client report and its counts.
+
