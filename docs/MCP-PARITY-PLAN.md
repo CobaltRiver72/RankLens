@@ -99,6 +99,16 @@ Claude can't onboard or correct a client without the browser.
 - Opportunity reads: decaying and near-me presets, CTR gap, compare deltas, page-level opportunity score.
 
 ## 12. Imports and checks via server (low/medium)
+
+**BUILT 2026-10-09 (MCP session B), `mcp/tools/imports.mjs`, `mcp/parseExports.mjs`. Free routes only; the plan changed where noted.**
+- `import_competitor_backlinks`: a competitor's Ahrefs / Semrush / Mangools export file from this computer → the server's market store (`/api/market/backlinks/import|rows|commit`). The file is read by the app's own parser (the backlinks worker, loaded through tsx with a stand-in `self`), so detection, columns, rel and lost flags are the app's. Parts of one export become one import; dryRun parses and shows what it would replace.
+- `run_site_inventory` (robots.txt + sitemaps, plain HTTP, free; the app's merge rules: a confirmed kind survives, first-seen kept, nothing deleted; dryRun reads without storing), `reguess_page_kinds`, `set_page_kind`, `confirm_page_kinds` (the Schema screen's controls; confirmed rows are marked `kindSetBy: claude`). Server: `sitePage` is a patchable table.
+- `trace_redirects` (plain HTTP, free; saved as `redirectResult` rows, which `links_to_page` and `redirect_results` read; `redirectResult` is patchable) and `check_domain_dr` (Ahrefs' free Domain Rating with the server's key; reads only, nothing saved).
+
+**Changed from the plan, and why:**
+- The client's OWN backlink files and Search Console zip / CSV stay an import in the app. Those rows live in the browser's tables and reach every device through the vault; thousands of them written through the patch route would grow the vault (which has to stay small) and make every browser download it again. Competitor files go to the market store, which is built for bulk.
+- The own-site API fetch (`/api/market/backlinks/fetch`) is paid and hands the rows to the app to import; nothing is stored on the server, so there is nothing for the MCP to start.
+- Companion jobs not exposed: `live-check` (`verify_link_placement` already checks a placement), `index-check` and `domain-traffic` (paid), `schema-scan` and `entity-resolve` (the app stores their results by its own rules; schema output is the Schema builder's).
 - Server-side import of GSC zip/CSV and own backlink CSV (today parsed only in the browser worker), competitor export upload (`/api/market/backlinks/import|rows|commit`), own-site backlink API fetch (`/api/market/backlinks/fetch`).
 - Companion job kinds as tools: redirect-trace, live-check, index-check, domain DR (free), domain traffic (paid), site-inventory (sitemap crawl), schema-scan, entity-resolve.
 - Schema screen writes: set page kind, re-guess, confirm kinds (SchemaBuilder covers schema output, so only the inventory matters here).

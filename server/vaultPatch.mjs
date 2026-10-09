@@ -67,11 +67,15 @@ export const PRIMARY_KEY = new Map([
   // MCP session B (citations and the Action Queue): follow-up work on a link or site (src/lib/backlinks/actions.ts). Never deleted
   // here: a citation taken off the plan is status "dismissed", which the app's lists leave out.
   ["linkAction", "id"],
+  // MCP session B (free checks and the page inventory): the client's sitemap pages with their kinds (src/lib/schema/sitePages.ts) and
+  // where a URL redirects to (src/lib/backlinks/redirects.ts; global, keyed by URL).
+  ["sitePage", "id"],
+  ["redirectResult", "id"],
 ]);
 export const PATCHABLE_TABLES = new Set(PRIMARY_KEY.keys());
 
 /** Tables whose rows belong to a client through `projectId`, so a deleted client's tombstone covers them. */
-const PROJECT_SCOPED = new Set(["workItem", "gamePlanItem", "annotation", "trackedKeyword", "issue", "linkPlanItem", "linkBudget", "serpCheck", "placementKit", "placementVersion", "authorProfile", "prRelease", "syndication", "lmDecision", "linkVerdict", "linkAction"]);
+const PROJECT_SCOPED = new Set(["workItem", "gamePlanItem", "annotation", "trackedKeyword", "issue", "linkPlanItem", "linkBudget", "serpCheck", "placementKit", "placementVersion", "authorProfile", "prRelease", "syndication", "lmDecision", "linkVerdict", "linkAction", "sitePage"]);
 
 const NAME_RE = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 export const isTableName = (s) => typeof s === "string" && NAME_RE.test(s);

@@ -21,7 +21,7 @@ const WRITE = new Set([
   "update_vendor_status", "create_link_plan_item", "update_link_plan_item", "set_link_budget", "verify_link_placement",
   "set_project_domain", "backfill_project_domains", "run_serp_check",
   "set_domain_flag", "undo_domain_flag", "set_link_verdict", "upsert_vendor", "choose_competitor",
-  "queue_citation", "set_citation_status", "unqueue_citation", "queue_link_action", "update_queue_item",
+  "import_competitor_backlinks", "run_site_inventory", "reguess_page_kinds", "set_page_kind", "confirm_page_kinds", "trace_redirects", "queue_citation", "set_citation_status", "unqueue_citation", "queue_link_action", "update_queue_item",
   "create_pr_release", "update_pr_release", "approve_pr_release", "add_syndication_urls",
   "set_home_point", "set_keyword_check_from", "set_gbp_tracking", "grid_scan", "set_grid_schedule", "set_area_shops", "set_keyword_volumes",
   "set_local_finder", "save_serp_screenshot", "set_report_screenshots",

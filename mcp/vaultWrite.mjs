@@ -52,6 +52,8 @@ export const KEY_PATH = {
   domainFlag: "id",
   linkVerdict: "id",
   linkAction: "id",
+  sitePage: "id",
+  redirectResult: "id",
 };
 
 export const CLAUDE = "claude";

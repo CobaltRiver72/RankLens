@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 171 tools: 152 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 178 tools: 159 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -657,6 +657,74 @@ The Competitors tab's 'Choose': make one competitor a chosen competitor on EVERY
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `domain` | string | yes | The competitor's domain or URL. |
 | `keywords` | string[] |  | Only these tracked keywords. Default: every keyword it ranks for. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `import_competitor_backlinks`
+
+Upload a competitor's backlinks or referring-domains export (an Ahrefs, Semrush or Mangools CSV / XLSX / ZIP, from a file on this computer) as that competitor's links: the app's Backlinks → Import → 'Whose links are these?'. The file is read by the app's own parser, so its tool, report and columns are detected the same way; the parts of one export (same tool and report) become one import. The newest import per competitor + tool + report is the current one (the older stays on record). Free: no API is called. Kept apart from the client's own backlinks. dryRun reads the file and shows what would be stored (tool, report, rows, date, and the import it would replace) without uploading. A Search Console file is the client's own and is refused here. link_gap, competitor_backlinks and what_it_takes then use it.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `competitor` | string | yes | The competitor's domain whose links these are. |
+| `files` | string[] | yes | Paths of the export files on this computer (.csv, .tsv, .txt, .xlsx, .zip). |
+| `asOf` | string |  | The export's date (default: the newest 'Last seen' in it, else today). |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `run_site_inventory`
+
+Discover every page a client's site lists: reads robots.txt and the sitemaps it names (plain HTTP, free; the pages themselves are not fetched) and stores the URLs as the client's page inventory, each with a page kind guessed from the whole set (home, service, location, blog, blogpost …). The Schema screen and list_site_pages read it. Like the app's crawl, a page the sitemap no longer lists is left alone, a re-crawl never overwrites a kind a person confirmed, and the first-seen date is kept. dryRun does the (free) read and shows the pages that would be added or changed without storing anything.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `siteUrl` | string |  | The site's address when it isn't https://<domain> (an http-only site, another port). Its host must be the client's own domain. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `reguess_page_kinds`
+
+The Schema screen's 'Re-guess': classify the client's inventory pages again from the whole set of URLs, changing only pages whose kind a person has not confirmed. A confirmed kind is never touched. Free, no fetching. dryRun shows which pages would change.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_page_kind`
+
+The Schema screen's kind dropdown: set the kind of one or more inventory pages and mark it confirmed (a decision, not a guess). Pages are full URLs or paths on the client's site ("/ceramic-coating/"); they must already be in the inventory (run_site_inventory). Kinds: home, faq, about, serviceshub, service, location, locindex, blog, blogpost, contact, gallery, reviews, legal, forms, resource, custom, other. dryRun first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `pages` | string[] | yes |  |
+| `kind` | `home` \| `faq` \| `about` \| `serviceshub` \| `service` \| `location` \| `locindex` \| `blog` \| `blogpost` \| `contact` \| `gallery` \| `reviews` \| `legal` \| `forms` \| `resource` \| `custom` \| `other` | yes |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `confirm_page_kinds`
+
+The Schema screen's 'Confirm': accept this app's guessed kinds as they stand, so nothing downstream treats a guess as a fact only until someone agrees. Only pages that HAVE a guess and aren't confirmed yet are touched. Pass urls (full URLs or paths) for those pages, or confirm: true to accept every guess for the client, optionally narrowed with kinds. Review first (list_site_pages, or dryRun): a confirmed kind survives every later crawl. Marked as confirmed by Claude.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `urls` | string[] |  | Only these pages. |
+| `kinds` | `home` \| `faq` \| `about` \| `serviceshub` \| `service` \| `location` \| `locindex` \| `blog` \| `blogpost` \| `contact` \| `gallery` \| `reviews` \| `legal` \| `forms` \| `resource` \| `custom` \| `other`[] |  | Only pages guessed as these kinds. |
+| `confirm` | boolean |  | Required to confirm every guess when no urls are given. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `trace_redirects`
+
+Follow each URL's redirects hop by hop (plain HTTP, free; at most 4 at once, polite to each host): the chain with every status, the final URL and status, loops and errors. Saved the way the app saves a trace (one result per URL, replaced by the next trace), so links_to_page and redirect_results see it. dryRun traces and shows the result without saving. Up to 100 URLs.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `urls` | string[] | yes |  |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
@@ -1719,6 +1787,14 @@ One planned link's placement kit, read in full: the article (HTML and text), the
 |---|---|---|---|
 | `id` | string | yes | The kit id (kit\|<linkPlanItemId>) or the planned link's id (from link_plan). |
 
+### `check_domain_dr`
+
+Ahrefs' free Domain Rating for up to 50 sites, one request each, using the server's Ahrefs key (counts no API units). READS ONLY: nothing is saved to the app's DR cache or the Marketplace (the app's own 'Check DR' stores and shares it). For a quick look at a vendor or a linking site. Errors per site are shown, not hidden.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `domains` | string[] | yes |  |
+
 ### `source_gap`
 
 The Backlinks → Sources checklist for one client: the curated Source Library (citations, data aggregators, social, directories, reviews, industry sources) against the client's referring domains. For each source: present (a tool sees a link from it; the listing URL and which tools) or missing, whether it is queued on the client's plan and its status, and where to go (the client's listing, else the submit page, else the site). Missing must-have and core sources come first. The client's industry tags (project.industry) decide which niche sources apply. PR syndication sites are not checklist items. Read-only: queue_citation adds the ones to do. Paged.
@@ -1851,7 +1927,7 @@ Every record Claude created or changed through this MCP: when, the record, what 
 |---|---|---|---|
 | `project` | string \| `all` |  | A client, or "all" (default). |
 | `since` | string |  | YYYY-MM-DD or an ISO date-time: only activity at or after it. |
-| `type` | `workItem` \| `issue` \| `gamePlanItem` \| `trackedKeyword` \| `serpCheck` \| `linkPlanItem` \| `linkBudget` \| `playbook` \| `annotation` \| `linkVendor` \| `project` \| `domainFlag` \| `linkVerdict` |  | Only one kind of record. |
+| `type` | `workItem` \| `issue` \| `gamePlanItem` \| `trackedKeyword` \| `serpCheck` \| `linkPlanItem` \| `linkBudget` \| `playbook` \| `annotation` \| `linkVendor` \| `project` \| `competitorImport` \| `domainFlag` \| `linkVerdict` |  | Only one kind of record. |
 | `limit` | integer |  | Default 100. |
 
 ### `list_pr_releases`
