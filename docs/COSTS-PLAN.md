@@ -117,3 +117,24 @@ Paste this into a new Claude Code session opened in the RankLens folder:
 > - The PM on the other Mac runs the tests, fixes what fails, deploys and tests it live.
 > - End with a short report: what you built, the commit, the files, anything you weren't sure about. Plain words, no "still open"
 >   lists.
+
+---
+
+## Built (2026-10-09, branch `costs-builder`)
+What is where:
+- **Store and routes:** `server/costStore.mjs` (`costs.sqlite`: `cost_line`, `cost_month_override`, `cost_event`, `daily_spend`, `comparison`, `comparison_edit`, `cost_setting`), `server/costMeasured.mjs` (the measured costs), `server/costApi.mjs` (`/api/costs/*`, signed in only). Wired in `server/index.mjs` as `startCosts()`; `/healthz` shows `up.costs`.
+- **The numbers:** `src/lib/costs/` (`model.ts` months and lines, `report.ts` the month's report and the CEO section, `savings.ts` the comparison and its seed prices, `guard.ts` the card / bank refusal, `client.ts` the app's calls). Pure, shared by the server, the MCP and the screens.
+- **Daily spend log:** `createSpendGuard` (`server/companionMount.mjs`) tells the log the day's totals after every write (`attachLog`). At start-up the log also takes in the earlier day files the guard already keeps in `STATE_DIR/spend/`, so it begins at the first day there is a record of.
+- **Screen:** Costs, under "All clients" (`src/views/Costs.tsx`, `src/views/costs/*`): Overview, Ledger (Add cost, Change), Comparison.
+- **CEO report:** "Costs and savings" in the portfolio (`src/lib/report/portfolio.ts`, passed in by `server/reportService.mjs`); it is on the Reports → All clients page.
+- **MCP:** `mcp/tools/costs.mjs`: `add_cost`, `update_cost`, `list_costs`, `cost_report`, `cost_comparison`, `set_comparison_price` (listed in `docs/MCP-TOOLS.md`).
+- **Backup:** `costs.sqlite` is in the daily off-server set (`server/index.mjs` offsite sources; `docs/RESTORE.md`).
+- **Tests:** `test/costs_check.mjs` (logic and store), `test/costs_server_check.mjs` (a throwaway server), `test/costs_mcp_check.mjs`; `test/healthz_up_check.mjs` and `test/offsite_server_check.mjs` now expect `costs`.
+
+Choices the plan left open:
+- **What is "measured":** the daily spend log (DataForSEO, AI, Ahrefs and Semrush units); rank, map-pack and Local Finder checks counted from `serp_check` at the DataForSEO list price for their depth (counted, not billed: the line says so); `grid_scan.cost`, `area_pull.cost`, `kw_task.cost`, `serp_shot.cost`; `ai_run.cost_usd` and `ai_mention.cost_usd`; `lm_result.cost_usd` (LinkMap, category AI); the Link Plan's links ordered or later (price plus fees, by the month each link is planned for, as the Link spend screen does).
+- **DataForSEO's month total** is the daily log's total. What the features add up to is shown beside it, and the rest is one line, "DataForSEO, not itemised" (Business Profile reads, index checks, backlink pulls), shared across clients. Where the log does not cover a month, the features stand alone.
+- **Do not enter measured costs again.** DataForSEO usage, AI runs, LinkMap jobs and Link Plan links are counted by RankLens; the ledger is for subscriptions and fixed fees. Press release distribution is not counted yet.
+- **Active clients for a month:** non-trashed projects, minus "My First Project", projects whose name starts with "Sample" and the ones the owner unticks on the Overview, and minus a client whose start date (`startedOn`) is in a later month.
+- **Prices:** money is kept to a hundredth of a cent (rank checks cost fractions of a cent) and shown with up to four decimals below $1.
+- **Comparison:** the five seed rows carry the plan's prices, the source "Review-site pricing, research of 2026-10-09 (not the vendor's own page)" and the date 2026-10-09. No CloudPush row is seeded (Kalraj enters them). A row's `matches` (`feature:grid`, `vendor:Ahrefs`, `category:publishing`) say which of our costs stand against it; each cost counts once however many rows it matches. A price per keyword with no keyword count is listed and left out of the total.

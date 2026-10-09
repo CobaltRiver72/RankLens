@@ -66,11 +66,22 @@ export function createSpendGuard(stateDir) {
     }
   }
 
+  // The daily spend log (server/costStore.mjs): told the day's totals after every write, so each day is kept for good and not only until midnight.
+  let dayLog = null;
+  const logDay = (day, rec) => {
+    try {
+      dayLog?.(day, rec);
+    } catch {
+      /* the log never gets in the way of the spend check */
+    }
+  };
+
   async function write(rec) {
     await fs.mkdir(dir, { recursive: true });
     const tmp = `${file()}.${process.pid}.${Date.now()}.tmp`;
     await fs.writeFile(tmp, JSON.stringify(rec), "utf8");
     await fs.rename(tmp, file());
+    logDay(today(), rec);
   }
 
   // Check and record are ONE step. As two separate awaits, ten jobs posted
@@ -138,6 +149,13 @@ export function createSpendGuard(stateDir) {
       const rec = await read();
       return { ...rec, maxUnits, maxUsd, maxSemrush, maxAi, day: today() };
     },
+    /** Send every day's totals to `fn(day, record)` from now on, starting with today's as they stand. Used by the cost log. */
+    attachLog(fn) {
+      dayLog = fn;
+      return serial(async () => logDay(today(), await read()));
+    },
+    /** The folder the guard keeps one file per day in (the cost log reads the earlier days from it once). */
+    dir,
   };
 }
 

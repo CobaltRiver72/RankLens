@@ -19,7 +19,7 @@ import {
   Radar,
   LineChart,
   ClipboardList,
-  Megaphone, Building2, Braces, ShieldAlert, Coins, Newspaper, GitCompareArrows, RotateCcw, Briefcase, Swords, Sparkles, ChevronDown, ListTodo,} from "lucide-react";
+  Megaphone, Building2, Braces, ShieldAlert, Coins, Newspaper, GitCompareArrows, RotateCcw, Briefcase, Swords, Sparkles, ChevronDown, ListTodo, Wallet,} from "lucide-react";
 import { downloadProjectJson } from "@/lib/exportData";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db } from "@/lib/db";
@@ -110,6 +110,7 @@ const NAV_GROUPS: { id: string; label: string; items: NavItem[] }[] = [
 const GLOBAL_NAV: NavItem[] = [
   { key: "marketplace", label: "Link Marketplace", icon: Store },
   { key: "linkspend", label: "Link spend", icon: Coins },
+  { key: "costs", label: "Costs", icon: Wallet },
   { key: "workacross", label: "Work · all clients", icon: ListTodo },
   { key: "campaigns", label: "Campaigns", icon: Megaphone },
   { key: "fleetissues", label: "Issues · all clients", icon: ShieldAlert },

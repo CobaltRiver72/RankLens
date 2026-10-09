@@ -33,11 +33,12 @@ function guardedHtml(report, preparedBy) {
  *   buildFor?: (project: object, month: string, o: { preparedBy?: string }) => Promise<object>,
  *   evidence?: { run(o: { clientId: string }): Promise<unknown> } | null,
  *   patterns?: () => Promise<{ label: string, measured: number, gains: number, typical?: string | null }[] | null>,
+ *   costs?: (() => Promise<import("../src/lib/costs/report.ts").CostsSection | null>) | null,
  *   snapshotFor?: (project: object, spec: object, o: { tables: object, today: string, takenAt: number, prefer?: object[] }) => Promise<object>,
  *   sendJson: Function, now?: () => number, log?: Console,
  * }} o
  */
-export function createReportService({ store, vault, buildFor, evidence = null, snapshotFor, patterns = async () => null, sendJson, now = Date.now, log = console }) {
+export function createReportService({ store, vault, buildFor, evidence = null, snapshotFor, patterns = async () => null, costs = null, sendJson, now = Date.now, log = console }) {
   let timer = null;
   let baselineTimer = null;
   let summaryTimer = null;
@@ -250,7 +251,9 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
       return portfolioRow({ id: p.id, name: p.name }, base?.startedOn ?? p.startedOn ?? null, base?.snapshot ?? null, newest);
     });
     const typed = typeof preparedBy === "string" ? preparedBy.trim().slice(0, 120) : "";
-    const report = buildPortfolio({ generatedOn: today(), rows, patterns: await patternsOrNull(), ...(typed ? { preparedBy: typed } : {}) });
+    // "Costs and savings" (docs/COSTS-PLAN.md §5): this month against last. Left out, never failing the report, when the costs store is not running.
+    const costsSection = costs ? await costs().catch((e) => (log.warn?.(`[reports] costs section: ${e?.message || e}`), null)) : null;
+    const report = buildPortfolio({ generatedOn: today(), rows, patterns: await patternsOrNull(), costs: costsSection, ...(typed ? { preparedBy: typed } : {}) });
     return { report, html: renderPortfolioHtml(report) };
   }
 
