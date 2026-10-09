@@ -1,0 +1,293 @@
+// ---------------------------------------------------------------------------
+// Timeline (docs/DATA-PLAN.md §5.6): one chart per client, page or keyword — position, clicks, map coverage or AI named-in over time —
+// with a marker for every event on it (links live or lost, changes the page watch saw, work done, GBP changes, Google updates, changes
+// someone logged) and a line where the work started. Click a marker for what it was, before → after, and "Did it work?".
+//
+// Every number is read from a store on this server and says which (the line under the chart). Nothing here spends or fetches.
+// ---------------------------------------------------------------------------
+
+import * as React from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { CartesianGrid, ComposedChart, Line, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { History, Loader2 } from "lucide-react";
+import { db, type WorkItem } from "@/lib/db";
+import { useAppState } from "@/store/appState";
+import { FillView } from "@/components/ViewContainer";
+import { PageHeader } from "@/components/PageHeader";
+import { EmptyState } from "@/components/EmptyState";
+import { Segmented } from "@/components/ui/segmented";
+import { LogChangeButton } from "@/components/LogChange";
+import { DidItWork } from "@/views/work/DidItWork";
+import { learnEvents, learnSeries, type EventsOut, type SeriesOut } from "@/lib/timeline/client";
+import { SOURCE_LABEL, inScope, markersByDay, scopeContext, type EventSource, type Marker, type Scope, type TimelineEvent } from "@/lib/timeline/events";
+import { cn } from "@/lib/utils";
+
+type MetricTab = "position" | "clicks" | "coverage" | "ai";
+const METRIC_TABS: { value: MetricTab; label: string }[] = [
+  { value: "position", label: "Position" },
+  { value: "clicks", label: "Clicks" },
+  { value: "coverage", label: "Map coverage" },
+  { value: "ai", label: "AI named-in" },
+];
+const RANGES = [
+  { value: "180", label: "6 months" },
+  { value: "365", label: "12 months" },
+  { value: "730", label: "2 years" },
+] as const;
+
+const COLOR: Record<EventSource, string> = {
+  logged: "#6366f1",
+  work: "#059669",
+  "page-watch": "#d97706",
+  link: "#0d9488",
+  gbp: "#0284c7",
+  "google-update": "#7c3aed",
+};
+const dayMs = (d: string) => Date.parse(`${d}T00:00:00Z`);
+const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/** The value the line has on or just before a day (so a marker sits on the line), else the first one after. */
+function valueAt(points: { day: string; value: number | null }[], day: string): number | null {
+  let last: number | null = null;
+  for (const p of points) {
+    if (p.value == null) continue;
+    if (p.day <= day) last = p.value;
+    else return last ?? p.value;
+  }
+  return last;
+}
+
+export function Timeline() {
+  const { projectId } = useAppState();
+  const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  if (!projectId || !project) {
+    return (
+      <FillView>
+        <PageHeader title="Timeline" subtitle="Everything done for a client, on one line with what the rankings did." />
+        <EmptyState icon={History} title="Pick a client" description="The timeline is read from the client's stored data." />
+      </FillView>
+    );
+  }
+  return <TimelineFor key={project.id} projectId={project.id} projectName={project.name} />;
+}
+
+function TimelineFor({ projectId, projectName }: { projectId: string; projectName: string }) {
+  const tracked = useLiveQuery(() => db.trackedKeyword.where("projectId").equals(projectId).toArray(), [projectId]) ?? [];
+  const [metric, setMetric] = React.useState<MetricTab>("position");
+  const [range, setRange] = React.useState<(typeof RANGES)[number]["value"]>("365");
+  const [scopeKey, setScopeKey] = React.useState("site");
+  const [data, setData] = React.useState<EventsOut | null>(null);
+  const [series, setSeries] = React.useState<SeriesOut | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [picked, setPicked] = React.useState<string | null>(null);
+  const [loading, setLoading] = React.useState(false);
+
+  const pages = React.useMemo(() => [...new Set(tracked.filter((t) => t.status !== "retired" && t.pageUrl).map((t) => t.pageUrl as string))], [tracked]);
+  const keywords = React.useMemo(() => tracked.filter((t) => t.status !== "retired").map((t) => t.query), [tracked]);
+  const scope: Scope = scopeKey === "site" ? { kind: "site" } : scopeKey.startsWith("p:") ? { kind: "page", value: scopeKey.slice(2) } : { kind: "keyword", value: scopeKey.slice(2) };
+
+  // Events: when the client is opened, and again a few seconds after a change is logged or work is marked done here (the server reads
+  // them from the vault, which this browser saves to in the background).
+  const edits = useLiveQuery(async () => (await db.annotation.where("projectId").equals(projectId).count()) * 1000 + (await db.workItem.where("projectId").equals(projectId).filter((w) => w.status === "done").count()), [projectId]);
+  const first = React.useRef(true);
+  React.useEffect(() => {
+    let off = false;
+    const run = () =>
+      learnEvents(projectId).then(
+        (d) => !off && setData(d),
+        (e) => !off && setError(e instanceof Error ? e.message : String(e)),
+      );
+    if (first.current) {
+      first.current = false;
+      setData(null);
+      void run();
+      return () => {
+        off = true;
+      };
+    }
+    // Twice: the save to the server is in the background and takes a few seconds.
+    const timers = [3500, 9000].map((ms) => window.setTimeout(() => void run(), ms));
+    return () => {
+      off = true;
+      timers.forEach((t) => window.clearTimeout(t));
+    };
+  }, [projectId, edits]);
+
+  // The line: position reads the daily rank checks where the scope has them, else Search Console's average position.
+  React.useEffect(() => {
+    let off = false;
+    setLoading(true);
+    setError(null);
+    const to = iso(Date.now());
+    const from = iso(Date.now() - Number(range) * 86_400_000);
+    (async () => {
+      let s: SeriesOut;
+      if (metric === "position") {
+        s = await learnSeries(projectId, "rank", scope, from, to);
+        if (s.points.length < 3) s = await learnSeries(projectId, "gsc-position", scope, from, to);
+      } else s = await learnSeries(projectId, metric === "clicks" ? "clicks" : metric, scope, from, to);
+      if (!off) setSeries(s);
+    })()
+      .catch((e) => !off && setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => !off && setLoading(false));
+    return () => {
+      off = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, metric, range, scopeKey]);
+
+  const ctx = React.useMemo(() => scopeContext(tracked), [tracked]);
+  const from = iso(Date.now() - Number(range) * 86_400_000);
+  const events = React.useMemo(() => (data?.events ?? []).filter((e) => e.day >= from && inScope(e, scope, ctx)), [data, scopeKey, ctx, from]); // eslint-disable-line react-hooks/exhaustive-deps
+  const markers = React.useMemo(() => markersByDay(events), [events]);
+  const pts = (series?.points ?? []).filter((p) => p.value != null).map((p) => ({ t: dayMs(p.day), day: p.day, value: p.value as number }));
+  const lower = series?.better === "lower";
+  const selected: Marker | null = markers.find((m) => m.day === picked) ?? null;
+  const startedOn = data?.startedOn && data.startedOn >= from ? data.startedOn : null;
+  // The chart starts where the line does: a dot before the first number would sit on nothing (it is still in the list below).
+  const domainMin = pts.length ? pts[0].t : dayMs(from);
+  const drawn = markers.filter((m) => dayMs(m.day) >= domainMin);
+  const domainMax = Date.now();
+
+  return (
+    <FillView>
+      <PageHeader
+        title="Timeline"
+        subtitle={`${projectName}: what was done, when, and what the rankings did next.`}
+        actions={<LogChangeButton context={scope.kind === "page" ? { url: scope.value } : scope.kind === "keyword" ? { keywords: [scope.value] } : undefined} />}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <Segmented options={METRIC_TABS} value={metric} onChange={setMetric} label="What the line shows" />
+        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          For
+          <select value={scopeKey} onChange={(e) => (setScopeKey(e.target.value), setPicked(null))} className="h-9 max-w-[16rem] rounded-md border bg-background px-2 text-sm text-foreground" aria-label="Whole client, a page or a keyword">
+            <option value="site">The whole client</option>
+            {pages.length > 0 && (
+              <optgroup label="A page">
+                {pages.map((p) => (
+                  <option key={p} value={`p:${p}`}>
+                    {p.replace(/^https?:\/\/(www\.)?/, "")}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {keywords.length > 0 && (
+              <optgroup label="A keyword">
+                {keywords.map((k) => (
+                  <option key={k} value={`k:${k}`}>
+                    {k}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+        </label>
+        <Segmented options={RANGES.map((r) => ({ value: r.value, label: r.label }))} value={range} onChange={setRange} label="How far back" size="sm" />
+        {loading && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Reading" />}
+      </div>
+
+      {error && <p className="text-sm text-rose-600">{error}</p>}
+
+      <section className="rounded-lg border bg-card p-3 sm:p-4" aria-label="Timeline chart">
+        <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3">
+          <h2 className="text-sm font-semibold">{series ? `${series.label}${scope.kind === "site" ? "" : `: ${scope.kind === "page" ? scope.value.replace(/^https?:\/\/(www\.)?/, "") : scope.value}`}` : "…"}</h2>
+          {series && <span className="text-xs text-muted-foreground">{series.unit}{lower ? " (up is better)" : ""}</span>}
+        </div>
+        {series && pts.length === 0 && !loading ? (
+          <p className="py-10 text-center text-sm text-muted-foreground">{series.note ?? "Nothing stored for this yet."}</p>
+        ) : (
+          <div className="h-72 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart data={pts} margin={{ top: 12, right: 12, bottom: 0, left: -8 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                <XAxis dataKey="t" type="number" scale="time" domain={[domainMin, domainMax]} tickFormatter={(t: number) => iso(t).slice(2, 7)} tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" minTickGap={28} />
+                <YAxis reversed={lower} tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" allowDecimals={false} domain={lower ? [1, "auto"] : [0, "auto"]} width={36} />
+                <Tooltip labelFormatter={(t: number) => iso(t)} formatter={(v: number) => [v, series?.label ?? ""]} contentStyle={{ fontSize: 12, borderRadius: 8, border: "1px solid hsl(var(--border))" }} />
+                {startedOn && <ReferenceLine x={dayMs(startedOn)} stroke="#111827" strokeDasharray="6 3" label={{ value: "Work started", position: "insideTopLeft", fontSize: 10 }} />}
+                <Line type="monotone" dataKey="value" stroke="hsl(243 75% 59%)" strokeWidth={2} dot={pts.length < 40} isAnimationActive={false} connectNulls />
+                {drawn.map((m) => {
+                  const y = valueAt(series?.points ?? [], m.day);
+                  if (y == null) return null;
+                  return (
+                    <ReferenceDot
+                      key={m.day}
+                      x={dayMs(m.day)}
+                      y={y}
+                      r={picked === m.day ? 8 : 5}
+                      fill={COLOR[m.source]}
+                      stroke="#fff"
+                      strokeWidth={1.5}
+                      ifOverflow="visible"
+                      className="cursor-pointer"
+                      onClick={() => setPicked(m.day === picked ? null : m.day)}
+                    />
+                  );
+                })}
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+        <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground" aria-label="What the dots are">
+          {(Object.keys(COLOR) as EventSource[]).map((s) => (
+            <li key={s} className="flex items-center gap-1.5">
+              <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: COLOR[s] }} aria-hidden />
+              {SOURCE_LABEL[s]}
+            </li>
+          ))}
+          {startedOn && (
+            <li className="flex items-center gap-1.5">
+              <span className="inline-block h-0 w-4 border-t-2 border-dashed border-gray-900" aria-hidden />
+              Work started {startedOn}
+            </li>
+          )}
+        </ul>
+        {series && (
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            Source: {series.source}, {series.from} to {series.to}. {data ? `${events.length} events on this view` : "Reading the events…"}; the dots are what was done or seen, and a dot on the line is not proof that it moved it.
+            {series.note && pts.length > 0 ? ` ${series.note}` : ""}
+          </p>
+        )}
+      </section>
+
+      <section aria-label="Events" className="space-y-2">
+        <h2 className="text-sm font-semibold">{selected ? `What happened on ${selected.day}` : "Click a dot for what it was"}</h2>
+        {selected ? <EventList projectId={projectId} events={selected.events} /> : <EventList projectId={projectId} events={[...events].reverse().slice(0, 8)} compact />}
+        {!selected && events.length > 8 && <p className="text-xs text-muted-foreground">The newest 8 of {events.length}. Click a dot to see a day's.</p>}
+        {data && events.length === 0 && <p className="text-sm text-muted-foreground">Nothing is on record for this view yet. Log a change, mark work done, or let the page watch read the pages for a week.</p>}
+      </section>
+    </FillView>
+  );
+}
+
+/** A synthetic finished work item, so an event reads through the same "Did it work?" as work does. */
+function asWork(projectId: string, e: TimelineEvent): WorkItem {
+  const subjectKind = e.subject.kind === "page" ? "page" : e.keywords?.length === 1 ? "keyword" : e.subject.kind;
+  const subjectValue = e.subject.kind === "page" ? e.subject.value : e.keywords?.length === 1 ? e.keywords[0] : e.subject.kind === "keyword" ? e.subject.value : undefined;
+  return { id: `event|${e.id}`, projectId, kind: e.kind, title: e.title, status: "done", doneOn: e.day, subjectKind, subjectValue } as unknown as WorkItem;
+}
+
+function EventList({ projectId, events, compact = false }: { projectId: string; events: TimelineEvent[]; compact?: boolean }) {
+  return (
+    <ul className="space-y-2">
+      {events.map((e) => (
+        <li key={e.id} className="rounded-md border bg-card p-3 text-sm">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: COLOR[e.source] }} aria-hidden />
+            <span className="text-xs text-muted-foreground">{e.day}</span>
+            <span className="rounded bg-muted px-1.5 py-0.5 text-[11px]">{SOURCE_LABEL[e.source]}</span>
+          </div>
+          <p className={cn("mt-1 [overflow-wrap:anywhere]", e.tone === "down" && "text-rose-700 dark:text-rose-300")}>{e.title}</p>
+          {(e.before != null || e.after != null) && (
+            <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+              Before: <span className="text-foreground">{e.before ?? "(none)"}</span> → After: <span className="text-foreground">{e.after ?? "(none)"}</span>
+            </p>
+          )}
+          {e.detail && <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">{e.detail}</p>}
+          {e.keywords && e.keywords.length > 0 && <p className="mt-1 text-xs text-muted-foreground">Keywords: {e.keywords.join(", ")}</p>}
+          {e.url && e.source !== "google-update" && <p className="mt-1 break-all text-xs text-muted-foreground">Page: {e.url}</p>}
+          {!compact && e.source !== "google-update" && <DidItWork item={asWork(projectId, e)} />}
+        </li>
+      ))}
+    </ul>
+  );
+}

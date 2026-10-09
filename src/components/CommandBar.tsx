@@ -24,6 +24,7 @@ import {
   Sparkles,
   ListTodo,
   Wallet,
+  History,
 } from "lucide-react";
 import { rankStrings } from "@/lib/engine/search";
 import { pageSearchText } from "@/lib/utils";
@@ -46,6 +47,7 @@ const VIEWS: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "serp", label: "SERP Tracker", icon: Radar },
   { key: "ranktracker", label: "Rank Tracker", icon: LineChart },
   { key: "competitors", label: "Competitors", icon: Swords },
+  { key: "timeline", label: "Timeline", icon: History },
   { key: "ai", label: "AI Visibility", icon: Sparkles },
   { key: "issues", label: "Issues", icon: ShieldAlert },
   { key: "workplan", label: "Work Plan", icon: ClipboardList },
