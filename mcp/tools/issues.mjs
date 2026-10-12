@@ -338,7 +338,7 @@ export function registerIssueTools(server) {
         const p = await resolveProject(project);
         return json({ project: projectRef(p), ...summarizeIssues(issues.filter((i) => i.projectId === p.id)) });
       }
-      const projects = await allProjects();
+      const projects = (await allProjects()).filter((p) => !p.trashedAt && !p.deletedAt);
       const rows = projects
         .map((p) => ({ project: projectRef(p), ...summarizeIssues(issues.filter((i) => i.projectId === p.id)) }))
         .filter((r) => r.total > 0)

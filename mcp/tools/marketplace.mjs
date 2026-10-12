@@ -8,7 +8,7 @@ import { vendorIsUntagged, vendorNeedsData } from "../../src/lib/marketplace/typ
 import { loadFromVault } from "../vaultSource.mjs";
 import { anchorClassifier, linksWithQuarantine } from "../anchors.mjs";
 import { CLAUDE, clock, randomId, readTables, writeTables } from "../vaultWrite.mjs";
-import { CURSOR, DEDUPE, DRY_RUN, EVIDENCE, MONTH, PAGE_SIZE, PROJECT, allProjects, guarded, json, matchProject, paginate, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
+import { CURSOR, DEDUPE, DRY_RUN, EVIDENCE, MONTH, PAGE_SIZE, PROJECT, allProjects, guarded, json, matchProject, paginate, projectRef, refuseTrashed, resolveProject, writeReport } from "../toolkit.mjs";
 import { pageKey } from "./rank.mjs";
 import { anchorMatch, checkPlacement, decodeEntities, extractLinks } from "../../src/lib/placement/checkPlacement.ts";
 import { MAX_EXACT_PER_MONTH, MAX_EXACT_SHARE, SHARE_RULE_FROM } from "../../src/lib/placement/checks.ts";
@@ -430,7 +430,7 @@ export function registerMarketplaceTools(server) {
         ? (tables.linkPlanItem || []).find((i) => i.id === planItemId)
         : (tables.linkPlanItem || []).find((i) => i.liveUrl && pageKey(i.liveUrl) === pageKey(liveUrl) && (!scoped || i.projectId === scoped.id));
       if (planItemId && !item) throw new Error(`No planned link with id ${planItemId}.`);
-      const p = item ? matchProject(await allProjects(), item.projectId) : scoped;
+      const p = item ? refuseTrashed(matchProject(await allProjects(), item.projectId)) : scoped;
       if (!p) throw new Error("Pass project or planItemId so the client's domain is known.");
       const domain = projectDomain(p);
       if (!domain) throw new Error(`${p.name} has no domain on file.`);

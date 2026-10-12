@@ -317,12 +317,13 @@ export function registerSiteTools(server) {
       title: "Fleet overview",
       description:
         "Every client on one page: 28-day clicks / impressions / position vs the previous 28 days (lifetime GSC store), open issues by severity, open and overdue work items, last activity date, and this month's link budget used. Sorted by what needs attention.",
-      inputSchema: { end: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Last day of the 28-day window. Default: 2 days ago (Search Console lags)."), sort: z.enum(["attention", "clicks", "change", "name"]).optional() },
+      inputSchema: { end: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Last day of the 28-day window. Default: 3 days ago, as the Portfolio page (Search Console lags)."), sort: z.enum(["attention", "clicks", "change", "name"]).optional() },
     },
     guarded(async ({ end, sort }) => {
-      const projects = await allProjects();
+      // Clients in the trash are hidden, as on the Portfolio page.
+      const projects = (await allProjects()).filter((p) => !p.trashedAt && !p.deletedAt);
       const { month } = clock();
-      const e = end ?? daysAgo(new Date().toISOString().slice(0, 10), 2);
+      const e = end ?? daysAgo(new Date().toISOString().slice(0, 10), 3);
       const s = daysAgo(e, 27);
       const pe = daysAgo(s, 1);
       const ps = daysAgo(pe, 27);

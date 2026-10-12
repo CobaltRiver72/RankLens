@@ -13,7 +13,7 @@ import { z } from "zod";
 import { opportunityEngine, scoreMatch, makeExcluder, reconcileBacklinks, BUCKET_LABEL } from "./engine.mjs";
 import { loadFromVault, vaultConfigured, invalidateVaultCache, vaultCacheAge } from "./vaultSource.mjs";
 import { gscStoreAvailable, gscClients, resolveGscClient, gsc, makeEnricher, excluderFor, excludedQueriesFor, summaryWithoutExcluded, withoutExcluded } from "./gscSource.mjs";
-import { CURSOR, PAGE_SIZE, json, matchProject, paginate, resolveProject as resolveProjectRow } from "./toolkit.mjs";
+import { CURSOR, PAGE_SIZE, json, matchProject, paginate, refuseTrashedForWrites, resolveProject as resolveProjectRow } from "./toolkit.mjs";
 import { anchorClassifier, linksWithQuarantine } from "./anchors.mjs";
 import { readTables } from "./vaultWrite.mjs";
 import { annotationsInRange, registerAnnotationTools } from "./tools/annotations.mjs";
@@ -139,6 +139,8 @@ function latestSnapshotId(p) {
 const rowsFor = (rows, snapId) => rows.filter((r) => r.snapshotId === snapId);
 
 const server = new McpServer({ name: "ranklens", version: "0.2.0" });
+// Write and spend tools refuse a client in the trash (toolkit.mjs): before any tool is registered.
+refuseTrashedForWrites(server);
 
 // --- lifetime GSC store ------------------------------------------------------
 // When the hosted server has it, every Search Console tool asks for ONE client

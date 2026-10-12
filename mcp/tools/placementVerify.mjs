@@ -9,7 +9,7 @@ import { linkLiveAnnotation } from "../../src/lib/placement/results.ts";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { fileLink, uploadFile } from "../filesSource.mjs";
 import { authedFetch } from "../vaultSource.mjs";
-import { DEDUPE, DRY_RUN, EVIDENCE, allProjects, guarded, json, matchProject, projectRef, writeReport } from "../toolkit.mjs";
+import { DEDUPE, DRY_RUN, EVIDENCE, allProjects, guarded, json, matchProject, projectRef, refuseTrashed, writeReport } from "../toolkit.mjs";
 import { showPlanItem } from "./marketplace.mjs";
 
 const hostPath = (u) => {
@@ -57,7 +57,7 @@ export function registerPlacementVerifyTools(server) {
       if (!item) throw new Error(`No planned link with id ${planItemId}.`);
       const url = liveUrl ?? item.liveUrl;
       if (!url) throw new Error("This plan item has no live URL: pass liveUrl.");
-      const p = matchProject(await allProjects(), item.projectId);
+      const p = refuseTrashed(matchProject(await allProjects(), item.projectId));
       if (!p) throw new Error("The plan item's client was not found.");
       const domain = projectDomain(p);
       if (!domain) throw new Error(`${p.name} has no domain on file.`);
