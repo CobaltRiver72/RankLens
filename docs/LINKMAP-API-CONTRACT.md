@@ -1131,8 +1131,8 @@ chosen competitor's ranking page (from the newest good Google check):
 - **The result.** It comes back on the job (`complete`, `result.schemaVersion: 1`, `decisions: [{type: category | service | attribute | service-page, subject, answer, reason, confidence, given}]`).
   RankLens turns each into a Decisions card marked **owner only**.
 - **Jev off for a client (agreed 2026-10-12):** the job completes with `decisions: []` and `jev: "not_run"`, never retried. RankLens
-  shows the keyword's gap as "Jev hasn't decided" and queues it again when the gap changes. The gap changes when Jev's switch
-  for that client turns on, since the switch state is part of what RankLens compares. "Add to Work Plan" makes a `gmb-*` work item. Nothing changes
+  shows the keyword's gap as "Jev hasn't decided" and queues it again when the gap changes, or when the owner presses "Ask Jev
+  again" (Jev's switch lives in LinkMap, so RankLens can't see it turn on). "Add to Work Plan" makes a `gmb-*` work item. Nothing changes
   on the profile without the owner's click; RankLens never writes to a profile.
 
 ### 14.4 One anchor rule (agreed 2026-10-12)
