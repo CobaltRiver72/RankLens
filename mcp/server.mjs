@@ -969,9 +969,13 @@ server.registerTool(
     // it were still running.
     const books = ((fresh ? fresh.tables.playbook : projects[0]?.playbooks) ?? []).filter((b) => !b.archivedAt);
     if (books.length === 0) return json({ error: "No playbooks found.", playbooks: [] });
-    const book =
-      (playbook && books.find((b) => b.id === playbook || b.name.toLowerCase().includes(playbook.toLowerCase()))) ||
-      books[0];
+    // A name that matches no playbook (or several) is said, never answered for another playbook.
+    const named = playbook ? playbook.toLowerCase() : null;
+    const exact = named ? books.filter((b) => b.id === playbook || b.name.toLowerCase() === named) : [];
+    const hits = exact.length || !named ? exact : books.filter((b) => b.name.toLowerCase().includes(named));
+    if (named && hits.length !== 1)
+      return json({ error: hits.length ? `"${playbook}" matches ${hits.length} playbooks: pass one name exactly.` : `No playbook matches "${playbook}".`, playbooks: (hits.length ? hits : books).map((b) => ({ id: b.id, name: b.name })) });
+    const book = named ? hits[0] : books[0];
 
     // Default to the month with the most items, so the tool is useful with no args.
     const months = new Set();
