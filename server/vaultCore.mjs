@@ -36,7 +36,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
-import { applyPatch, isTableName, tablesBody, validateOps } from "./vaultPatch.mjs";
+import { applyPatch, isTableName, tableSpans, tablesBody, validateOps } from "./vaultPatch.mjs";
 import { hashesOffThread } from "./vaultHashes.mjs";
 import { actorOf, createActivityLog, cursorOf } from "./activityLog.mjs";
 import { checkGuards, guardSlices, guardSlicesOfFile, refusal } from "./vaultGuards.mjs";
@@ -91,6 +91,18 @@ export const SHRINK_GUARDED_TABLES = ["linkVendor", "domainMetricsResult", "doma
  * like a writer that "does not know the table", or no save could ever land.
  */
 const LOCAL_ONLY_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFact", "vaultLog"]);
+
+/**
+ * A Search Console FILE import's rows. Since 2026-10 a browser keeps them to
+ * itself too (UNSYNCED_TABLES in src/lib/vault.ts) — a 100k-row query×page CSV
+ * rode in every whole-vault save — so its save leaves these tables out. Unlike
+ * the tables above they are not dropped: the rows the stored vault already
+ * holds (every import from before, which the MCP still reads) are carried into
+ * each new version from the live file, minus the rows of a client or snapshot
+ * the save deletes (carryFileImports). They still count as rows, so losing
+ * some takes a pre-shrink backup like any other table.
+ */
+const FILE_IMPORT_TABLES = ["queryRow", "pageRow", "queryPageRow", "dateRow", "deviceRow", "countryRow"];
 
 /**
  * Top-level keys that are sync bookkeeping, not tables — today only
@@ -966,6 +978,68 @@ export function createVaultRoutes(opts) {
     return slices;
   }
 
+  /**
+   * The file-import tables (FILE_IMPORT_TABLES) a save leaves out while the
+   * live file holds rows in them, spliced into the payload from the live file.
+   * Caller holds the write lock, so the live file is the version the save was
+   * based on. A client or snapshot tombstoned in the payload takes its rows
+   * with it, as it does in every browser (childrenOf in src/lib/vault.ts); the
+   * table is parsed only when one of those keys appears in its bytes at all.
+   *
+   * @param {Buffer|string} payload
+   * @param {Record<string, number>} counts  the payload's
+   * @returns {Promise<{ payload: Buffer, counts: Record<string, number>, carried: string[] } | null>} null when nothing is carried
+   */
+  async function carryFileImports(payload, counts) {
+    const prev = await liveCounts();
+    const names = FILE_IMPORT_TABLES.filter((t) => counts[t] === undefined && (prev?.[t] ?? 0) > 0);
+    if (!names.length) return null;
+    const live = await fs.readFile(file);
+    const ls = tableSpans(live);
+    const buf = Buffer.isBuffer(payload) ? payload : Buffer.from(payload, "utf8");
+    const ps = tableSpans(buf);
+    if (!ls || !ps) return null;
+
+    const deadProjects = new Set();
+    const deadSnapshots = new Set();
+    const ts = ps.spans.get("~tombstones");
+    const tombs = ts ? JSON.parse(buf.toString("utf8", ts.start, ts.end)) : [];
+    for (const tb of Array.isArray(tombs) ? tombs : []) {
+      if (!tb || typeof tb !== "object" || tb.k == null) continue;
+      if (tb.t === "project") deadProjects.add(String(tb.k));
+      else if (tb.t === "snapshot") deadSnapshots.add(String(tb.k));
+    }
+    const deadKeys = [...deadProjects, ...deadSnapshots].map((k) => JSON.stringify(k));
+
+    const out = { ...counts };
+    const parts = [buf.subarray(0, ps.close)];
+    let sep = ps.spans.size > 0 ? "," : "";
+    const carried = [];
+    for (const name of names) {
+      const s = ls.spans.get(name);
+      if (!s || live[s.start] !== 0x5b) continue;
+      let bytes = live.subarray(s.start, s.end);
+      let n = prev[name];
+      if (deadKeys.some((k) => bytes.includes(k))) {
+        const rows = JSON.parse(bytes.toString("utf8"));
+        const kept = rows.filter(
+          (r) => !(r && typeof r === "object" && (deadProjects.has(String(r.projectId)) || deadSnapshots.has(String(r.snapshotId)))),
+        );
+        if (kept.length !== rows.length) {
+          bytes = Buffer.from(JSON.stringify(kept), "utf8");
+          n = kept.length;
+        }
+      }
+      parts.push(Buffer.from(`${sep}${JSON.stringify(name)}:`, "utf8"), bytes);
+      sep = ",";
+      out[name] = n;
+      carried.push(name);
+    }
+    if (!carried.length) return null;
+    parts.push(buf.subarray(ps.close));
+    return { payload: Buffer.concat(parts), counts: out, carried };
+  }
+
   async function putSnapshot(req, res) {
     // GATE 1 — read-only. The migration-window shield.
     if (isReadOnly()) return sendJson(res, 503, { ok: false, code: "readonly" });
@@ -1027,7 +1101,7 @@ export function createVaultRoutes(opts) {
 
       // GATE 3 — shape, for the streaming path too: top level must be a plain
       // object of arrays, and any counts header must match the payload.
-      const actual = countsOf(payload);
+      let actual = countsOf(payload);
       if (!actual) return sendJson(res, 400, { ok: false, code: "unparseable" });
       if (nextCounts && typeof nextCounts === "object") {
         for (const [t, n] of Object.entries(nextCounts)) {
@@ -1043,6 +1117,30 @@ export function createVaultRoutes(opts) {
         // writer able to land between this check and the rename below.
         const late = preconditionFailure(req, await mtime());
         if (late) return sendJson(res, late.status, late.body);
+
+        // The Search Console file-import rows this browser never uploads (#37):
+        // the stored ones go into the new version, so the gates below judge
+        // the vault as it will be. If this fails they stay missing, and the
+        // tables-missing gate refuses the save rather than drop them.
+        let carry = null;
+        try {
+          carry = await carryFileImports(payload, actual);
+        } catch (e) {
+          console.warn(`[vault] could not carry the stored file-import rows: ${e?.message || e}`);
+        }
+        if (carry) {
+          const tmp = tmpPath(dataDir, "ranklens-vault");
+          try {
+            await fs.writeFile(tmp, carry.payload);
+          } catch (e) {
+            await fs.unlink(tmp).catch(() => {});
+            throw e;
+          }
+          if (stagedTmp) await fs.unlink(stagedTmp).catch(() => {});
+          stagedTmp = tmp;
+          payload = carry.payload;
+          actual = nextCounts = carry.counts;
+        }
 
         // GATE 4 — shrink refusal. Only the three unambiguous catastrophes; an
         // ordinary delete must still be able to persist, or the client's retry

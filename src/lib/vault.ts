@@ -123,8 +123,18 @@ const LOCK_NAME = "ranklens-vault-sync";
  *
  * `vaultLog` is this file's own bookkeeping, and means nothing to another
  * browser.
+ *
+ * The rows of a Search Console FILE import (queryRow, pageRow, queryPageRow,
+ * dateRow, deviceRow, countryRow) are excluded for rankFact's reason: size. A
+ * 100k-row query×page CSV went straight into the whole-vault save, the thing
+ * that once took the server down at 184 MB, and live clients' numbers come from
+ * the server's own store anyway. The snapshot record itself still syncs. The
+ * rows the stored vault already holds stay there: the server carries them into
+ * every save that leaves them out, minus those of a client or snapshot the save
+ * deletes (FILE_IMPORT_TABLES in server/vaultCore.mjs). A pull applies only
+ * synced tables, so they never come back down either.
  */
-const UNSYNCED_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFact", LOG]);
+const UNSYNCED_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFact", "queryRow", "pageRow", "queryPageRow", "dateRow", "deviceRow", "countryRow", LOG]);
 function syncTables(): Table[] {
   return db.tables.filter((t) => !UNSYNCED_TABLES.has(t.name));
 }
@@ -197,7 +207,8 @@ export function projectChildTables(): string[] {
 }
 function childrenOf(parent: string): { table: string; via: string }[] {
   if (parent === "project") {
-    return [...projectChildren()].map((table) => ({ table, via: "projectId" })).concat({ table: "backlinkMeta", via: "id" });
+    // A snapshot's rows are kept in each browser (UNSYNCED_TABLES), but a client deleted elsewhere still takes them with it here.
+    return [...new Set([...projectChildren(), ...SNAPSHOT_CHILDREN])].map((table) => ({ table, via: "projectId" })).concat({ table: "backlinkMeta", via: "id" });
   }
   if (parent === "snapshot") return [...SNAPSHOT_CHILDREN].map((table) => ({ table, via: "snapshotId" }));
   if (parent === "backlinkImport") return [{ table: "backlinkRow", via: "importId" }];
@@ -893,7 +904,8 @@ async function pullChanged(): Promise<boolean> {
   const now = m.tableHashes;
   if (!now || typeof m.mtimeMs !== "number") return false;
   if (Object.keys(base.hashes).some((k) => !(k in now))) return false;
-  const changed = Object.keys(now).filter((k) => base.hashes[k] !== now[k]);
+  // A per-browser table the stored copy still holds (the file-import rows the server carries) is never applied, so never fetched.
+  const changed = Object.keys(now).filter((k) => base.hashes[k] !== now[k] && !UNSYNCED_TABLES.has(k));
   if (changed.length === 0) {
     // A new version with the same content (a save that changed nothing).
     lastMtime = m.mtimeMs;
@@ -915,7 +927,7 @@ async function pullChanged(): Promise<boolean> {
   const got = r.tableHashes;
   if (!r.ok || !isRecord(r.tables) || !got || typeof r.mtimeMs !== "number") return false;
   // Something else changed between the two reads: its rows are not in hand.
-  if (Object.keys(got).some((k) => !names.includes(k) && got[k] !== base.hashes[k])) return false;
+  if (Object.keys(got).some((k) => !names.includes(k) && !UNSYNCED_TABLES.has(k) && got[k] !== base.hashes[k])) return false;
   if (Object.keys(base.hashes).some((k) => !(k in got))) return false;
   try {
     await mergeSnapshot(r.tables, r.mtimeMs);

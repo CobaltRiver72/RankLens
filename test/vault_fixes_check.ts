@@ -190,6 +190,9 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 }
 
+/** The Search Console file-import tables a browser keeps to itself; the server carries the stored ones (server/vaultCore.mjs FILE_IMPORT_TABLES). */
+const FILE_IMPORT = ["queryRow", "pageRow", "queryPageRow", "dateRow", "deviceRow", "countryRow"];
+
 class Server {
   data: Data | null = null;
   mtime = 0;
@@ -257,6 +260,13 @@ class Server {
           this.log.push(`${line} -> 412`);
           return json(412, { ok: false, code: "stale-base", mtimeMs: this.mtime });
         }
+        // As the real server does (carryFileImports): the stored file-import rows go into the new version, minus a deleted client's or snapshot's.
+        const tombs = (payload["~tombstones"] ?? []) as Row[];
+        const dead = (t: string) => new Set(tombs.filter((tb) => tb.t === t).map((tb) => String(tb.k)));
+        const [deadP, deadS] = [dead("project"), dead("snapshot")];
+        for (const t of FILE_IMPORT) {
+          if (!(t in payload) && this.rows(t).length) payload[t] = this.rows(t).filter((r) => !deadP.has(String(r.projectId)) && !deadS.has(String(r.snapshotId)));
+        }
         if (headers["X-Vault-Allow-Shrink"] !== "1") {
           const missing = Object.keys(this.data).filter((t) => (this.data![t]?.length ?? 0) > 0 && !(t in payload));
           if (missing.length) {
@@ -280,6 +290,8 @@ function fresh(): Server {
 }
 
 const P = (id: string, name: string): Row => ({ id, name, createdAt: 1, updatedAt: 1 });
+/** A Search Console file-import query row. */
+const Q = (id: string, snapshotId: string, projectId: string): Row => ({ id, snapshotId, projectId, query: `kw ${id}`, clicks: 1, impressions: 1, ctr: 1, position: 1, branded: false, intent: "unknown" });
 
 async function settle(...tabs: Tab[]): Promise<void> {
   // Let debounces, polls and merges run to quiescence.
@@ -453,10 +465,11 @@ async function v5WriteDuringRestore(): Promise<void> {
   fresh().write({ project: [P("P", "c")] });
   const a = await openTab(new Device("A"));
   await a.vault.initVault();
-  const qp = Array.from({ length: 12000 }, (_, i) => ({ id: `qp${i}`, snapshotId: "s1", projectId: "P", query: `q${i}`, page: "/", clicks: 1, impressions: 1, ctr: 1, position: 1 }));
-  server.write({ project: [P("P", "c")], snapshot: [{ id: "s1", projectId: "P", label: "x", importedAt: 1, sourceType: "api", tables: {} }], queryPageRow: qp });
+  // A big synced table (the file-import rows stay in each browser since 2026-10, so they are no longer the bulk of a pull).
+  const bl = Array.from({ length: 12000 }, (_, i) => ({ id: `bl${i}`, importId: "i1", projectId: "P", sourceDomainKey: `d${i}.example`, sourceUrl: `https://d${i}.example/`, targetUrl: "https://c.example/" }));
+  server.write({ project: [P("P", "c")], backlinkRow: bl });
   let fired = false;
-  a.db.queryPageRow.hook("creating", () => {
+  a.db.backlinkRow.hook("creating", () => {
     if (fired) return;
     fired = true;
     setTimeout(() => void a.db.annotation.add({ id: "note1", projectId: "P", date: "2026-09-24", label: "Title tag changed", kind: "title" }), 0);
@@ -464,7 +477,7 @@ async function v5WriteDuringRestore(): Promise<void> {
   await waitFor(() => fired, 5000);
   await settle(a);
   check(fired, "(the note was written while the pull was restoring)");
-  check((await a.db.queryPageRow.count()) === 12000, "the pull completed");
+  check((await a.db.backlinkRow.count()) === 12000, "the pull completed");
   check(server.rows("annotation").some((n) => n.id === "note1"), "the note reached the server");
   closeTab(a);
 }
@@ -510,17 +523,23 @@ async function v7DeleteTravels(): Promise<void> {
   console.log("\nV7 — deleting a client removes it everywhere, and nobody brings it back");
   fresh().write({
     project: [P("P", "Churned"), P("Q", "Kept")],
-    snapshot: [{ id: "s1", projectId: "P", label: "x", importedAt: 1, sourceType: "api", tables: {} }],
-    queryRow: [1, 2, 3].map((i) => ({ id: `q${i}`, snapshotId: "s1", projectId: "P", query: `k${i}`, clicks: 1, impressions: 1, ctr: 1, position: 1, branded: false, intent: "unknown" })),
+    snapshot: [{ id: "s1", projectId: "P", label: "x", importedAt: 1, sourceType: "api", tables: {} }, { id: "s9", projectId: "Q", label: "y", importedAt: 1, sourceType: "csv", tables: {} }],
+    // Stored before the file-import rows stayed in each browser: the server keeps them, and a delete must still reach them.
+    queryRow: [...[1, 2, 3].map((i) => Q(`q${i}`, "s1", "P")), Q("qQ", "s9", "Q")],
     workItem: [{ id: "w1", projectId: "P", status: "done" }],
   });
   const a = await openTab(new Device("A"));
   const b = await openTab(new Device("B"));
   await a.vault.initVault();
   await b.vault.initVault();
+  check((await b.db.queryRow.count()) === 0, "(a pull leaves the stored file-import rows on the server)");
+  // B's own import of P (kept in B only).
+  await b.db.queryRow.bulkPut([Q("b1", "s1", "P"), Q("b2", "s1", "P")]);
   await a.deleteProjectData("P");
   await settle(a, b);
-  check(!server.row("project", "P") && server.rows("queryRow").length === 0 && server.rows("workItem").length === 0, "the server lost P and all its rows");
+  check(!server.puts().some((l) => l.includes("409")), "no save was refused for leaving the file-import rows out");
+  check(!server.row("project", "P") && server.rows("workItem").length === 0, "the server lost P and all its rows");
+  check(server.rows("queryRow").map((r) => r.id).join() === "qQ", "including its stored file-import rows, while Q's were carried");
   const tombs = server.rows("~tombstones");
   check(tombs.length === 1 && tombs[0].t === "project" && tombs[0].k === "P", "as ONE tombstone for the client, not one per row");
   check(!(await b.db.project.get("P")) && (await b.db.queryRow.count()) === 0 && (await b.db.workItem.count()) === 0, "B deleted P and its rows on its next pull");
@@ -539,7 +558,7 @@ async function v7SnapshotDeleteIsOneTombstone(): Promise<void> {
   fresh().write({
     project: [P("P", "c")],
     snapshot: [{ id: "s1", projectId: "P", label: "May", importedAt: 1, sourceType: "csv", tables: {} }, { id: "s2", projectId: "P", label: "June", importedAt: 2, sourceType: "csv", tables: {} }],
-    queryRow: rows(40, "q"),
+    queryRow: [...rows(40, "q"), Q("q-june", "s2", "P")],
     pageRow: rows(10, "p"),
     dateRow: rows(30, "d"),
   });
@@ -547,6 +566,9 @@ async function v7SnapshotDeleteIsOneTombstone(): Promise<void> {
   const b = await openTab(new Device("B"));
   await a.vault.initVault();
   await b.vault.initVault();
+  // B's own copy of both imports (the file-import rows stay in the browser that imported them).
+  await b.db.queryRow.bulkPut([Q("bq1", "s1", "P"), Q("bq2", "s1", "P"), Q("bq-june", "s2", "P")]);
+  await b.db.dateRow.bulkPut([{ id: "bd1", snapshotId: "s1", projectId: "P", date: "2026-05-01", clicks: 1, impressions: 1, ctr: 1, position: 1 }]);
   const d = a.db;
   await d.transaction("rw", [d.snapshot, d.queryRow, d.pageRow, d.dateRow, d.queryPageRow, d.deviceRow, d.countryRow], async () => {
     for (const t of [d.queryRow, d.pageRow, d.dateRow, d.queryPageRow, d.deviceRow, d.countryRow]) await t.where("snapshotId").equals("s1").delete();
@@ -555,8 +577,9 @@ async function v7SnapshotDeleteIsOneTombstone(): Promise<void> {
   await settle(a, b);
   const tombs = server.rows("~tombstones");
   check(tombs.length === 1 && tombs[0].t === "snapshot" && tombs[0].k === "s1", "one tombstone for the snapshot, none for its 80 rows");
-  check((await b.db.queryRow.count()) === 0 && (await b.db.dateRow.count()) === 0 && !(await b.db.snapshot.get("s1")), "the other device dropped the snapshot and its rows");
-  check(!!(await b.db.snapshot.get("s2")), "and kept the snapshot nobody deleted");
+  check((await b.db.queryRow.count()) === 1 && (await b.db.dateRow.count()) === 0 && !(await b.db.snapshot.get("s1")), "the other device dropped the snapshot and its rows");
+  check(!!(await b.db.snapshot.get("s2")) && !!(await b.db.queryRow.get("bq-june")), "and kept the snapshot nobody deleted, with its rows");
+  check(server.rows("queryRow").map((r) => r.id).join() === "q-june" && server.rows("pageRow").length === 0 && server.rows("dateRow").length === 0, "the server dropped the stored rows of s1 and carried s2's");
   closeTab(a);
   closeTab(b);
 }
@@ -788,9 +811,7 @@ async function realServerWire(): Promise<void> {
   // two project rows, deleting one is a 50% drop, which the server's shrink
   // guard refuses outright (a tombstone is bookkeeping, not a row, so it does
   // not offset the drop) — the confirm-to-shrink path, not this one.
-  await a.db.queryRow.bulkPut(
-    Array.from({ length: 12 }, (_, i) => ({ id: `kq${i}`, snapshotId: "sq", projectId: "Q", query: `kept ${i}`, clicks: 1, impressions: 1, ctr: 1, position: 1, branded: false, intent: "unknown" })),
-  );
+  await a.db.annotation.bulkPut(Array.from({ length: 12 }, (_, i) => ({ id: `kn${i}`, projectId: "Q", date: "2026-09-01", label: `kept ${i}`, kind: "note" })));
   await a.vault.initVault();
   await settle(a);
   const onDisk = () => JSON.parse(fs.readFileSync(path.join(dir, "ranklens-vault.json"), "utf8"));
@@ -808,6 +829,38 @@ async function realServerWire(): Promise<void> {
     body: stale,
   });
   check(r.status === 409 && (await r.json()).code === "tables-missing", "an older build's save without it is refused (409 tables-missing)");
+  closeTab(a);
+}
+
+async function realServerFileImports(): Promise<void> {
+  console.log("\nWire #37 — the real server keeps the stored file-import rows a browser no longer uploads, and a client delete still reaches them");
+  const v = await realVault("file-import-vault");
+  // What the vault holds after years of browsers that uploaded every import.
+  const notes = Array.from({ length: 12 }, (_, i) => ({ id: `kn${i}`, projectId: "Q", date: "2026-09-01", label: `kept ${i}`, kind: "note" }));
+  const stored = {
+    project: [P("P", "Churned"), P("Q", "Kept")],
+    snapshot: [{ id: "sP", projectId: "P", label: "x", importedAt: 1, sourceType: "csv", tables: {} }, { id: "sQ", projectId: "Q", label: "y", importedAt: 1, sourceType: "csv", tables: {} }],
+    annotation: notes,
+    queryRow: [Q("p1", "sP", "P"), Q("p2", "sP", "P"), Q("p3", "sP", "P"), ...Array.from({ length: 12 }, (_, i) => Q(`k${i}`, "sQ", "Q"))],
+    pageRow: [{ id: "pp1", snapshotId: "sP", projectId: "P", page: "/", clicks: 1, impressions: 1, ctr: 1, position: 1 }],
+    "~tombstones": [],
+  };
+  fs.writeFileSync(path.join(TMP, "file-import-vault", "ranklens-vault.json"), JSON.stringify(stored));
+  const a = await openTab(new Device("A"), { onFetch: v.bridge });
+  await a.db.open();
+  await a.vault.initVault();
+  await settle(a);
+  check((await a.db.queryRow.count()) === 0 && (await a.db.annotation.count()) === 12, "the pull took the synced tables and left the file-import rows on the server");
+  await a.db.annotation.update("kn0", { label: "edited" });
+  await settle(a);
+  check(v.log.some((l) => l === "PUT snapshot -> 200") && !v.log.some((l) => l.includes("409")), `a save without them is accepted (${v.log.join(", ")})`);
+  check(v.onDisk().annotation?.find((n) => n.id === "kn0")?.label === "edited", "(the edit landed)");
+  check(v.onDisk().queryRow?.length === 15 && v.onDisk().pageRow?.length === 1, "the stored file-import rows were carried into the new version");
+  await a.deleteProjectData("P");
+  await settle(a);
+  const disk = v.onDisk();
+  check(!disk.project?.some((p) => p.id === "P") && disk["~tombstones"]?.length === 1, "the delete landed as one tombstone");
+  check(disk.queryRow?.length === 12 && disk.queryRow.every((r) => r.projectId === "Q") && disk.pageRow?.length === 0, "and took P's stored file-import rows with it, keeping Q's");
   closeTab(a);
 }
 
@@ -913,7 +966,7 @@ async function partialPulls(): Promise<void> {
   await a.db.project.bulkPut([P("P", "Client")]);
   await a.db.workItem.bulkPut([W("w1", "One"), W("w2", "Two"), W("w3", "Three")]);
   // The bulk of a real vault: rows that never change here and must never be downloaded again.
-  await a.db.queryRow.bulkPut(Array.from({ length: 400 }, (_, i) => ({ id: `q${i}`, snapshotId: "s", projectId: "P", query: `kw ${i}`, clicks: 1, impressions: 1, ctr: 1, position: 1, branded: false, intent: "unknown" })));
+  await a.db.backlinkRow.bulkPut(Array.from({ length: 400 }, (_, i) => ({ id: `bl${i}`, importId: "i1", projectId: "P", sourceDomainKey: `d${i}.example`, sourceUrl: `https://d${i}.example/`, targetUrl: "https://c.example/" })));
   await a.vault.initVault();
   await settle(a);
   await sleep(300); // the fingerprints of the seeded version are recorded after saving goes quiet
@@ -931,7 +984,7 @@ async function partialPulls(): Promise<void> {
   check((await a.db.issue.get("iss|P|a"))?.title === "Found by Claude", "the open tab has Claude's issue");
   check(v.log.some((l) => l.startsWith("GET tables")) && !v.log.some((l) => l.startsWith("GET snapshot")), `it came table by table, not as the whole vault (${v.log.join(", ")})`);
   check(a.vault.vaultPullStats().partialPulls >= 1, "counted as a partial pull");
-  check((await a.db.queryRow.count()) === 400, "every unchanged row is still there");
+  check((await a.db.backlinkRow.count()) === 400, "every unchanged row is still there");
 
   // A delete made on another device travels as a tombstone, table by table too.
   const b = await openTab(new Device("B"), { onFetch: v.bridge });
@@ -984,6 +1037,7 @@ async function main(): Promise<void> {
     ["v12", v12Backoff],
     ["v13", v13Verdicts],
     ["wire", realServerWire],
+    ["wire37", realServerFileImports],
     ["mcp", mcpPatchMeetsUnsavedEdit],
     ["partial", partialPulls],
   ];
