@@ -415,12 +415,14 @@ export function createOffsiteBackup({ config, stateFile, sources, startDays = as
       await removeSet(s, s.date === date ? "an earlier try today, replaced" : "unfinished");
       used -= s.bytes;
     }
-    // Re-running today replaces today's set.
+    // Re-running today replaces today's set, but only once the new copy is up and read back: it is uploaded beside the old one (its own
+    // file names), the manifest is switched last, and only then are the old files removed. Removing first left the day with no set at
+    // all when the upload then failed.
     const todays = sets.find((s) => s.complete && s.date === date);
-    if (todays) {
-      await removeSet(todays, "replaced by today's new copy");
-      used -= todays.bytes;
-    }
+    const suffix = todays ? `.${now().getTime().toString(36)}` : "";
+    // Counted as gone, as before: it is replaced, so no other set is removed to make room for it (the bucket holds both for the
+    // length of one upload).
+    if (todays) used -= todays.bytes;
     sets = sets.filter((s) => s.complete && s.date !== date);
 
     // How much the new set may take. The last set's compression ratio is the
@@ -457,26 +459,37 @@ export function createOffsiteBackup({ config, stateFile, sources, startDays = as
     }
 
     const uploaded = [];
+    const manifestKey = `sets/${date}/manifest.json`;
+    // Today's earlier manifest, put back if the switch to the new one fails part-way (its files are still there until the end).
+    const oldManifest = todays ? await readJson(manifestKey).catch(() => null) : null;
     try {
       for (const f of files) {
-        const key = `sets/${date}/${f.name}.gz`;
+        const key = `sets/${date}/${f.name}${suffix}.gz`;
         const room = cap - used - uploaded.reduce((n, u) => n + u.gzBytes, 0);
         const up = await uploadFileGz(r2, key, f.path, { mbps: readMBps, room, meta: { date } });
         uploaded.push({ name: f.name, ...up, ...(f.tables ? { integrity: "ok", tables: f.tables } : {}) });
       }
-      const manifest = { app: "ranklens", date, createdAt: now().toISOString(), files: uploaded, ...(problems.length ? { problems } : {}) };
-      await r2.putObject(`sets/${date}/manifest.json`, Buffer.from(JSON.stringify(manifest, null, 1)), { contentType: "application/json" });
 
-      // Read it back: a set only counts once R2 returns exactly what was sent.
+      // Read it back: a set only counts once R2 returns exactly what was sent. Before the manifest, so a re-run that fails here leaves
+      // today's earlier set as it was.
       for (const u of uploaded) {
         const back = await readBackGz(r2, u.key);
         if (back.sha256 !== u.sha256 || back.bytes !== u.rawBytes) throw new Error(`${u.key} read back differently from what was uploaded`);
       }
+      const manifest = { app: "ranklens", date, createdAt: now().toISOString(), files: uploaded, ...(problems.length ? { problems } : {}) };
+      await r2.putObject(manifestKey, Buffer.from(JSON.stringify(manifest, null, 1)), { contentType: "application/json" });
     } catch (e) {
-      // Leave no half set behind (and nothing of it counting against the cap).
+      // Leave no half set behind (and nothing of it counting against the cap). Today's earlier set, if any, is kept as it was.
       for (const u of uploaded) await r2.delete(u.key).catch(() => {});
-      await r2.delete(`sets/${date}/manifest.json`).catch(() => {});
+      if (oldManifest) await r2.putObject(manifestKey, Buffer.from(JSON.stringify(oldManifest, null, 1)), { contentType: "application/json" }).catch(() => {});
+      else await r2.delete(manifestKey).catch(() => {});
       return fail(date, t0, e instanceof OverCap ? "over-cap" : "upload-failed", e?.message || String(e));
+    }
+    // The new set is in place: the earlier one of today goes (its files only; the manifest now names the new ones).
+    if (todays) {
+      const current = new Set([manifestKey, ...uploaded.map((u) => u.key)]);
+      for (const k of todays.keys) if (!current.has(k)) await r2.delete(k).catch((e) => log.warn(`[offsite] an old file of today's set was not removed (${k}): ${e?.message || e}`));
+      log.log(`[offsite] replaced set ${date} with a new copy`);
     }
 
     // Retention, now that the new set is safely there. What is kept for good is never in this list.

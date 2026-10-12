@@ -331,7 +331,9 @@ export function createHistoryBackfill({ store, current, backupsDir = null, offsi
         let bytes = 0;
         const outFile = fs.createWriteStream(file);
         try {
-          for await (const chunk of Readable.fromWeb(await offsite.get(`sets/${date}/vault.json.gz`)).pipe(zlib.createGunzip())) {
+          // The manifest names the file: a set re-made the same day has its files under new names.
+          const key = (await offsite.manifest?.(date).catch(() => null))?.files?.find((f) => f.name === "vault.json")?.key ?? `sets/${date}/vault.json.gz`;
+          for await (const chunk of Readable.fromWeb(await offsite.get(key)).pipe(zlib.createGunzip())) {
             bytes += chunk.length;
             if (!outFile.write(chunk)) await new Promise((r) => outFile.once("drain", r));
             const due = (bytes / (mbps * 1e6)) * 1000 - (Date.now() - started);
