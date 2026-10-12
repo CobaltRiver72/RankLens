@@ -268,6 +268,28 @@ const day = (n) => {
   ok("verify catches a changed object and a missing set");
 }
 
+// 7b. Re-making today's set: the new copy goes up beside the old one, and the old one goes only once the new one is read back.
+{
+  for (const k of [...fake.objects.keys()]) fake.objects.delete(k);
+  clock = new Date("2026-09-20T08:00:00Z");
+  const job = createOffsiteBackup({ config: config(), stateFile: path.join(dir, "state5b.json"), sources, readMBps: 200, now, log: quiet });
+  assert.equal((await job.runOnce()).ok, true);
+  const first = [...fake.objects.keys()].sort();
+  const manifestBefore = fake.objects.get("sets/2026-09-20/manifest.json").body.toString();
+  fake.faults.failWhen = (method, url) => method === "PUT" && url.searchParams.get("partNumber") === "2";
+  const r = await job.runOnce({ force: true });
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.deepEqual([...fake.objects.keys()].sort(), first, "a failed re-run leaves today's set as it was");
+  assert.equal(fake.objects.get("sets/2026-09-20/manifest.json").body.toString(), manifestBefore);
+  assert.equal((await job.verify("2026-09-20")).ok, true);
+  assert.equal((await job.runOnce({ force: true })).ok, true);
+  const after = [...fake.objects.keys()];
+  assert.equal(after.length, first.length, "the old files of today's set were removed");
+  assert.ok(after.every((k) => k.endsWith("manifest.json") || !first.includes(k)), "the new copy has its own file names");
+  assert.equal((await job.verify("2026-09-20")).ok, true);
+  ok("re-making today's set keeps the old one until the new one is read back; a failure leaves it as it was");
+}
+
 // 8. Reads from this disk are paced.
 {
   for (const k of [...fake.objects.keys()]) fake.objects.delete(k);
