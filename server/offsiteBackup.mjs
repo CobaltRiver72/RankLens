@@ -302,9 +302,16 @@ export function createOffsiteBackup({ config, stateFile, sources, startDays = as
   }
   async function saveState() {
     await fsp.mkdir(path.dirname(stateFile), { recursive: true });
-    const tmp = `${stateFile}.tmp`;
-    await fsp.writeFile(tmp, JSON.stringify(state, null, 1));
-    await fsp.rename(tmp, stateFile);
+    // Its own temp file each time: two saves at once (a run finishing while an alert is cleared) shared one path, and the loser's
+    // rename failed or moved the other's half-written file into place.
+    const tmp = `${stateFile}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+    try {
+      await fsp.writeFile(tmp, JSON.stringify(state, null, 1));
+      await fsp.rename(tmp, stateFile);
+    } catch (e) {
+      await fsp.rm(tmp, { force: true }).catch(() => {});
+      throw e;
+    }
   }
   function loadSettings() {
     try {

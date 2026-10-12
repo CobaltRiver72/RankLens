@@ -1317,8 +1317,16 @@ async function main() {
     .stat(path.join(VAULT_DIR, "ranklens-vault.json"))
     .then(() => true)
     .catch(() => false);
-  if (!hasFile) {
+  // Only on a disk that never held a vault: any restart with the file missing used to re-arm the sentinel, which let an empty
+  // browser seed over everything and turned the shrink guard off. A vault backup or its counts beside it means the file was
+  // lost, and that must stay loud.
+  const everHadVault =
+    (await fs.stat(path.join(VAULT_DIR, "vault-counts.json")).then(() => true, () => false)) ||
+    (await fs.readdir(path.join(VAULT_DIR, "backups")).then((names) => names.some((n) => n.startsWith("ranklens-vault.")), () => false));
+  if (!hasFile && !everHadVault) {
     await fs.writeFile(path.join(VAULT_DIR, "vault-virgin"), "", { flag: "a" }).catch(() => {});
+  } else if (!hasFile) {
+    console.error("[ranklens] the vault file is MISSING but this disk held one before (backups/counts are here): not treated as a first boot. Restore it from Imports → Backups.");
   }
 
   // One guaranteed snapshot a day, so a quiet day still leaves a checkpoint.

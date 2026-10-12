@@ -689,6 +689,19 @@ export function createVaultRoutes(opts) {
   // --- the write path, shared by PUT and restore ---------------------------
 
   /**
+   * Flush a file's bytes to the disk before it is renamed over the live vault: the rename can reach the disk before the data
+   * does, and a power cut in between leaves an empty or partial file under the live name.
+   */
+  async function syncFile(p) {
+    const fh = await fs.open(p, "r+");
+    try {
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
+  }
+
+  /**
    * Swap `data` in as the live vault. Caller holds the write lock.
    *
    * `stagedPath`, when given, is a file in dataDir already holding exactly
@@ -722,10 +735,12 @@ export function createVaultRoutes(opts) {
             ? await liveCounts()
             : ((await readSidecar())?.tables ?? null);
       if (stagedPath) {
+        await syncFile(stagedPath);
         await fs.rename(stagedPath, file); // atomic swap
       } else {
         const tmp = tmpPath(dataDir, "ranklens-vault"); // unique per write — no shared-path rename race
         await fs.writeFile(tmp, data);
+        await syncFile(tmp);
         await fs.rename(tmp, file); // atomic swap
       }
       await maybeBackup(outgoing, prevCounts, data, nextCounts);
@@ -1273,6 +1288,7 @@ export function createVaultRoutes(opts) {
       }
       const tmp = tmpPath(dataDir, "ranklens-vault"); // unique per write — no shared-path rename race
       await fs.writeFile(tmp, content);
+      await syncFile(tmp);
       await fs.rename(tmp, file);
       await writeSidecar((await mtime()) ?? 0, counts).catch(() => {});
       await fs.unlink(virginSentinel).catch(() => {});
