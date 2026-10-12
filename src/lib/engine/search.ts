@@ -65,15 +65,35 @@ function tokenCoverage(qTokens: string[], cTokens: string[]): number {
  * city's ceramic coating. Quoting is how a caller (or a user) asks for exact.
  * Only a query made ENTIRELY of quoted phrases switches mode, so an ordinary
  * search with a stray quote in it behaves as before.
+ *
+ * Groups of them joined by OR (`"a" OR "b" "c"`) match when any one group
+ * does: the Local cell's "Open in Keywords" sends its queries that way, and
+ * read as one loose search that list matched nothing.
  */
-function quotedPhrases(q: string): string[] | null {
-  if (!/^(?:"[^"]+"\s*)+$/.test(q)) return null;
-  const out: string[] = [];
-  for (const m of q.matchAll(/"([^"]+)"/g)) {
+function quotedAlternatives(q: string): string[][] | null {
+  if (!/^(?:"[^"]+"\s*)+(?:or\s+(?:"[^"]+"\s*)+)*$/.test(q)) return null;
+  const groups: string[][] = [[]];
+  // Outside the quotes the test above allows only "or", so each match is a phrase or a separator.
+  for (const m of q.matchAll(/"([^"]+)"|or/g)) {
+    if (m[1] === undefined) {
+      groups.push([]);
+      continue;
+    }
     const p = norm(m[1]);
-    if (p) out.push(p);
+    if (p) groups[groups.length - 1].push(p);
   }
+  const out = groups.filter((g) => g.length);
   return out.length ? out : null;
+}
+
+function phraseScore(phrases: string[], c: string): number {
+  let first = -1;
+  for (const p of phrases) {
+    const i = c.indexOf(p);
+    if (i < 0) return 0;
+    if (first < 0) first = i;
+  }
+  return c === phrases.join(" ") ? 1000 : 800 - Math.min(100, first);
 }
 
 /**
@@ -84,7 +104,7 @@ function quotedPhrases(q: string): string[] | null {
  *  ~800  substring (earlier = higher)
  *  ~500  per-token overlap (also catches reordered words)
  *  ~400  fuzzy (typo tolerance) on the whole string or any token
- * A query of quoted phrases is exact-only — see quotedPhrases().
+ * A query of quoted phrases is exact-only — see quotedAlternatives().
  */
 export function scoreMatch(query: string, candidate: string): number {
   const q = norm(query);
@@ -92,16 +112,8 @@ export function scoreMatch(query: string, candidate: string): number {
   const c = norm(candidate);
   if (!c) return 0;
 
-  const phrases = quotedPhrases(q);
-  if (phrases) {
-    let first = -1;
-    for (const p of phrases) {
-      const i = c.indexOf(p);
-      if (i < 0) return 0;
-      if (first < 0) first = i;
-    }
-    return c === phrases.join(" ") ? 1000 : 800 - Math.min(100, first);
-  }
+  const groups = quotedAlternatives(q);
+  if (groups) return Math.max(...groups.map((phrases) => phraseScore(phrases, c)));
 
   if (c === q) return 1000;
   if (c.startsWith(q)) return 900 - Math.min(50, c.length - q.length);

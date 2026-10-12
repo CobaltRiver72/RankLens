@@ -60,6 +60,14 @@ export function LocalCellDrawer({
   const dedupeKey = cell && cell.flags[0] ? localCellIssueKey(cell.place, cell.service, cell.flags[0].kind) : null;
   const issueKey = projectId && dedupeKey ? issueId(projectId, dedupeKey, uid) : null;
   const existing = useLiveQuery(() => (issueKey ? db.issue.get(issueKey) : undefined), [issueKey]);
+  // The same cell's work item, if it is already on the plan (and not dropped). "Add to Work Plan" used to add another copy every
+  // time the cell was reopened, because "added" was only remembered while the drawer stayed open.
+  const workTitle = cell && cell.flags[0] ? `${cell.place} — ${cell.service}: ${FLAG_LABEL[cell.flags[0].kind]}` : null;
+  const findWork = React.useCallback(
+    () => (projectId && workTitle ? db.workItem.where("projectId").equals(projectId).filter((w) => w.title === workTitle && w.status !== "dropped").first() : Promise.resolve(undefined)),
+    [projectId, workTitle],
+  );
+  const existingWork = useLiveQuery(findWork, [findWork]);
 
   React.useEffect(() => setWorkAdded(false), [cell]);
 
@@ -91,13 +99,14 @@ export function LocalCellDrawer({
   }
 
   async function addToWorkPlan() {
-    if (!cell || !projectId || !cell.flags[0]) return;
+    if (!cell || !projectId || !cell.flags[0] || busy) return;
     setBusy("work");
     try {
+      if (await findWork()) return setWorkAdded(true);
       await addWork({
         projectId,
         kind: FLAG_WORK_KIND[cell.flags[0].kind],
-        title: `${cell.place} — ${cell.service}: ${FLAG_LABEL[cell.flags[0].kind]}`,
+        title: workTitle ?? undefined,
         subjectValue: cell.ourPage?.url ?? cell.rankingPage?.url,
       });
       setWorkAdded(true);
@@ -215,9 +224,9 @@ export function LocalCellDrawer({
                 </Button>
               )}
               {cell.flags.length > 0 &&
-                (workAdded ? (
+                (workAdded || existingWork ? (
                   <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
-                    <ListChecks className="h-4 w-4" /> Added to Work Plan
+                    <ListChecks className="h-4 w-4" /> {existingWork ? `On the Work Plan (${existingWork.status})` : "Added to Work Plan"}
                   </span>
                 ) : (
                   <Button variant="outline" onClick={() => void addToWorkPlan()} disabled={busy !== null}>

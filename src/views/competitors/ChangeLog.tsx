@@ -5,7 +5,7 @@
 
 import * as React from "react";
 import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
-import { db, uid, type Project } from "@/lib/db";
+import { db, type Project } from "@/lib/db";
 import { isStartDay, startPatch, startedDay } from "@/lib/report/startDate";
 import { changeLog, saveChangeNote, type ChangeDay, type ChangeEventRow, type ChangeReview } from "@/lib/market/client";
 import { Button } from "@/components/ui/button";
@@ -96,8 +96,10 @@ function DayCard({ projectId, day, onSaved, onLogged }: { projectId: string; day
     setBusy(true);
     setError(null);
     try {
-      const id = uid();
-      await db.annotation.add({ id, projectId, date: day.day, kind: "algorithm-update", label: `Possible Google update: the results changed on ${day.keywordsChanged} of ${day.keywordsChecked} keywords`, createdAt: Date.now(), updatedAt: Date.now() });
+      // One annotation per day, whatever happens next: when the server save below failed the button stayed, and each retry
+      // added another copy of the same annotation.
+      const id = `serp-update-${projectId}-${day.id}`;
+      await db.annotation.put({ id, projectId, date: day.day, kind: "algorithm-update", label: `Possible Google update: the results changed on ${day.keywordsChanged} of ${day.keywordsChecked} keywords`, createdAt: Date.now(), updatedAt: Date.now() });
       const r = await saveChangeNote(projectId, day.id, { annotationId: id });
       onSaved(day.id, r);
       onLogged(day.id, id);
