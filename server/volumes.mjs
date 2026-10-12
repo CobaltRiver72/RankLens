@@ -113,8 +113,22 @@ export function createVolumeTracker({ store, spend, provider, now = Date.now }) 
     }
   }
 
+  // Clients with a post in flight. The "pending" check below only sees tasks once they are stored, so a manual pull and the scheduler (or two
+  // clicks) arriving together both found none pending and both bought the month.
+  const posting = new Set();
+
   /** Post this client's month: one task per place. Returns what it did. */
   async function post(project, tracked) {
+    if (posting.has(project.id)) return { ok: true, skipped: "running", posted: 0, costUsd: 0 };
+    posting.add(project.id);
+    try {
+      return await postOnce(project, tracked);
+    } finally {
+      posting.delete(project.id);
+    }
+  }
+
+  async function postOnce(project, tracked) {
     const pl = await plan(project, tracked);
     const out = { posted: 0, failed: 0, costUsd: 0, unknown: [], tooLong: [] };
     if (!pl.cfg.on) return { ok: false, code: "off", reason: "Keyword volumes is off for this client." };

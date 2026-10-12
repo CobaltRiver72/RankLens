@@ -884,7 +884,23 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
     }
   }
 
-  function run(opts) {
+  // "Check now" requests waiting behind the pass in progress, by what they ask for: a second identical click joins the first.
+  const asked = new Map();
+
+  function run(opts = {}) {
+    // A "check now" (one client, or forced) while a pass was running used to get that pass back, its client and force dropped, and its keywords
+    // were not checked. It waits for the pass, then runs as asked.
+    if (running && (opts.projectId || opts.force)) {
+      const key = JSON.stringify({ projectId: opts.projectId ?? null, force: !!opts.force });
+      const joined = asked.get(key);
+      if (joined) return joined;
+      const mine = (async () => {
+        while (running) await running.catch(() => {});
+        return run(opts);
+      })().finally(() => asked.delete(key));
+      asked.set(key, mine);
+      return mine;
+    }
     running ??= runOnce(opts).finally(() => {
       running = null;
     });

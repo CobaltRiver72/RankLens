@@ -111,6 +111,14 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
       const parsed = parseAiResult(r.platform, out.result);
       const analysis = analyzeAnswer(parsed, ctx.client, ctx.competitors);
       const spent = moneySpent(out.result);
+      // The ceiling counted the estimate reserved at posting; a provider's real charge above it is added to the day's count, so the
+      // ceiling sees what was really spent.
+      const real = spent ?? out.costUsd ?? null;
+      const reserved = measuredUsd()[r.platform] ?? platformOf(r.platform)?.usd ?? 0;
+      if (real != null && real > reserved) {
+        const extra = +(real - reserved).toFixed(6);
+        await spend.record?.({ dataforseoUsd: extra, aiUsd: extra });
+      }
       store.complete(r.id, { analysis, parsed, costUsd: spent ?? out.costUsd ?? r.costUsd, costMeasured: spent != null, checkUrl: parsed.checkUrl ?? null, model: parsed.model ?? null }, now());
       run.ingested++;
     }

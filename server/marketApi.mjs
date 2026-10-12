@@ -210,6 +210,7 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
           if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, costUsd: pl.runUsd, businesses: pl.businesses.length, due: { profile: pl.due.profile.length, reviews: pl.due.reviews.length, posts: pl.due.posts.length } }), true;
           const run = {};
           await gbp.run({ project: [project] }, run, { projectId: client, force: true });
+          if (run.gbp?.busy && !run.gbp.clients) return sendJson(res, 409, { ok: false, code: "busy", message: "A read for this client is already running." }), true;
           return sendJson(res, run.gbp?.stopped ? 429 : 200, { ok: !run.gbp?.stopped, run: run.gbp ?? null, message: run.gbp?.stopped }), true;
         }
         return sendJson(res, 404, { ok: false, code: "not-found" }), true;

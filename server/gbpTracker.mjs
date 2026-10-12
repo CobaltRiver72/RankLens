@@ -163,6 +163,9 @@ export function createGbpTracker({ store, spend, provider, now = Date.now, log =
     }
   }
 
+  /** Clients with a read in flight. */
+  const reading = new Set();
+
   /** What is due now for one client, and the cost of the next month. Spends nothing. */
   function plan(project, { force = false } = {}) {
     const cfg = normalizeTracking(project.gbpTracking);
@@ -202,16 +205,26 @@ export function createGbpTracker({ store, spend, provider, now = Date.now, log =
       }
       const out = { clients: 0, profile: 0, reviews: 0, posts: 0, newReviews: 0, changes: 0, failed: 0, costUsd: 0 };
       for (const p of projects) {
-        const pl = plan(p, { force });
-        if (!pl.hasMaps || !pl.businesses.length) continue;
-        out.clients++;
-        for (const kind of ["profile", "reviews", "posts"]) {
-          if (out.stopped) break;
-          if (pl.due[kind].length) await readKind(kind, p, pl.due[kind], pl.cfg, out);
+        // A read of this client already running (the scheduler's, or a "read now"): both would see the same businesses due and buy them twice.
+        if (reading.has(p.id)) {
+          out.busy = (out.busy ?? 0) + 1;
+          continue;
+        }
+        reading.add(p.id);
+        try {
+          const pl = plan(p, { force });
+          if (!pl.hasMaps || !pl.businesses.length) continue;
+          out.clients++;
+          for (const kind of ["profile", "reviews", "posts"]) {
+            if (out.stopped) break;
+            if (pl.due[kind].length) await readKind(kind, p, pl.due[kind], pl.cfg, out);
+          }
+        } finally {
+          reading.delete(p.id);
         }
         if (out.stopped) break;
       }
-      if (out.clients) run.gbp = out;
+      if (out.clients || out.busy) run.gbp = out;
       if (out.costUsd) run.costUsd = usd((run.costUsd ?? 0) + out.costUsd);
     },
   };
