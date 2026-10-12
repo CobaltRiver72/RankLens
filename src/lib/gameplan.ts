@@ -21,8 +21,8 @@ export async function addToGamePlan(
       .filter((g) => g.kind === kind && g.value === value)
       .first();
     if (existing) {
-      // Added again after being removed: bring the same row back.
-      if (existing.archivedAt) await db.gamePlanItem.update(existing.id, { archivedAt: undefined, updatedAt: Date.now() });
+      // Added again after being removed: bring the same row back, as a new to-do (not the "done" it may have had before it was removed).
+      if (existing.archivedAt) await db.gamePlanItem.update(existing.id, { archivedAt: undefined, status: "todo", updatedAt: Date.now() });
       return existing.id;
     }
 

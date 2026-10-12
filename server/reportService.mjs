@@ -130,7 +130,9 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     const t = now();
     const day = new Date(t).getUTCDate();
     const out = { written: 0, failed: 0, skipped: 0 };
-    if (!force && day < 4) return { ...out, note: "before the 4th: Search Console hasn't settled" };
+    // A summary is frozen for good, so it waits for the month's last day to be final in the store: a day is marked final once it is 4 days
+    // old (server/gscIngest.mjs FINAL_AFTER_DAYS), by a sync that may run hours into the 4th. The draft reports still build from the 4th.
+    if (!force && day < 5) return { ...out, note: "before the 5th: the month's last day isn't final in the Search Console store yet" };
     const last = prevMonth(ym(t));
     const projects = (await vault.read(["project"]))?.tables.project ?? [];
     const have = store.summaryMonths();

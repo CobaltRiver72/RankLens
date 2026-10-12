@@ -51,13 +51,14 @@ export function IssueAfter({ issue, events }: { issue: Issue; events: readonly I
   );
 }
 
+/** A reading per issue: the result, or null when it couldn't be read (the store didn't answer, or its data doesn't cover the windows). */
 const cache = new Map<string, WorkResult | null>();
 
 /**
  * The small "after" column of the Issues list: one reading per fixed issue, read one after another in the background (each asks the Search
  * Console store), kept until the issue's fixed day, page or the day changes. Issues that are not fixed have none.
  */
-export function useIssueAfter(issues: readonly Issue[], events: readonly IssueEvent[]): Map<string, WorkResult | null> {
+export function useIssueAfter(issues: readonly Issue[], events: readonly IssueEvent[]): Map<string, WorkResult | null | undefined> {
   const [version, bump] = React.useReducer((n: number) => n + 1, 0);
   const annotations = useLiveQuery(() => db.annotation.toArray(), []);
   const workItems = useLiveQuery(() => db.workItem.toArray(), []);
@@ -75,6 +76,9 @@ export function useIssueAfter(issues: readonly Issue[], events: readonly IssueEv
       try {
         status = await liveStatus(true);
       } catch {
+        // The store didn't answer: say so on these rows rather than "reading…" for ever. Read again the next day (or reload).
+        for (const i of todo) cache.set(key(i), null);
+        if (live) bump();
         return;
       }
       for (const i of todo) {
@@ -101,12 +105,19 @@ export function useIssueAfter(issues: readonly Issue[], events: readonly IssueEv
   }, [todoIds, !!annotations, !!workItems, !!updateRows, !!tracked]);
   // Kept as one value until a reading lands or the issues change, so a table that takes it as a column's input is not rebuilt on every render.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  return React.useMemo(() => new Map(issues.map((i): [string, WorkResult | null] => [i.id, cache.get(key(i)) ?? null])), [version, issues, events, today]);
+  // undefined: not read yet; null: couldn't be read.
+  return React.useMemo(() => new Map(issues.map((i): [string, WorkResult | null | undefined] => [i.id, cache.has(key(i)) ? cache.get(key(i))! : undefined])), [version, issues, events, today]);
 }
 
 /** The cell: the verdict in a few words, or why there is none. */
-export function AfterCell({ issue, result, fixed }: { issue: Issue; result: WorkResult | null; fixed: boolean }) {
+export function AfterCell({ issue, result, fixed }: { issue: Issue; result: WorkResult | null | undefined; fixed: boolean }) {
   if (!fixed) return <span className="text-muted-foreground">—</span>;
+  if (result === null && issue.status === "fixed")
+    return (
+      <span className="text-muted-foreground" title="Search Console couldn't be read for this fix: the store didn't answer, or its stored days don't cover the 28 days before and after. Open the issue to try again.">
+        can't read
+      </span>
+    );
   if (!result) return <span className="text-muted-foreground">{issue.status === "fixed" ? "reading…" : "—"}</span>;
   const short = result.verdict === "improved" ? "Up" : result.verdict === "declined" ? "Down" : result.verdict === "flat" ? "No change" : result.verdict === "mixed" ? "Mixed" : result.verdict === "too-soon" ? "Too soon" : result.verdict === "too-little-data" ? "Too few clicks" : "—";
   return (

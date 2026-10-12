@@ -345,7 +345,8 @@ function Editor({ rep, locked, onUnsaved, onSaved, onRebuild }: { rep: StoredRep
   const workLines = report.workGroups.flatMap((g) => g.items.map((i) => ({ ...i, group: g.label })));
   async function saveWork(id: string) {
     const text = (workEdits[id] ?? "").trim();
-    const bad = lineProblem(text);
+    // An emptied line goes back to the standard wording.
+    const bad = text ? lineProblem(text) : null;
     if (bad) return setErr(bad);
     await db.workItem.update(id, { clientLine: text, updatedAt: Date.now() });
     setWorkEdits((w) => {
@@ -399,7 +400,7 @@ function Editor({ rep, locked, onUnsaved, onSaved, onRebuild }: { rep: StoredRep
             <p className="text-xs font-medium text-muted-foreground">Work lines. A change here is saved on the work item itself, then the draft is rebuilt.</p>
             {workLines.map((w) => {
               const text = workEdits[w.id] ?? w.line;
-              const bad = workEdits[w.id] !== undefined ? lineProblem(text) : null;
+              const bad = workEdits[w.id] !== undefined && text.trim() ? lineProblem(text) : null;
               return (
                 <div key={w.id} className="space-y-0.5">
                   <div className="flex gap-1.5">
