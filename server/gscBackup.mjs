@@ -75,6 +75,9 @@ async function backupOne(file, dest, { targetMBps = 5, pagesPerStep = 256, timeo
   });
 }
 
+/** How many times a paced copy may start over (the store written meanwhile) before VACUUM INTO makes it instead. */
+const MAX_RESTARTS = 3;
+
 const removeTmp = (tmp) => {
   for (const f of [tmp, `${tmp}-journal`, `${tmp}-wal`, `${tmp}-shm`]) fs.rmSync(f, { force: true });
 };
@@ -98,13 +101,32 @@ async function run({ file, dest, targetMBps, pagesPerStep, check: checkKind = "q
       // here delays the next step without touching the server's event loop.
       const pauseMs = Math.max(0, Math.round(((pagesPerStep * pageSize) / (targetMBps * 1024 * 1024)) * 1000));
       const nap = new Int32Array(new SharedArrayBuffer(4));
-      await sqlite.backup(src, tmp, {
-        rate: pagesPerStep,
-        progress: () => {
-          steps++;
-          if (pauseMs) Atomics.wait(nap, 0, 0, pauseMs);
-        },
-      });
+      // SQLite starts an online backup over whenever another connection writes the source, and the write worker commits every
+      // few seconds during a first backfill: a paced copy could restart until it hit its 30-minute timeout, and a delete that
+      // needs a copy first was refused. After a few restarts it stops, and the copy is made with VACUUM INTO instead (one read
+      // transaction, so writes don't disturb it; not paced, but still off the main thread).
+      let restarts = 0;
+      let lastRemaining = Infinity;
+      try {
+        await sqlite.backup(src, tmp, {
+          rate: pagesPerStep,
+          progress: (p) => {
+            steps++;
+            const remaining = Number(p?.remainingPages);
+            if (Number.isFinite(remaining)) {
+              if (remaining > lastRemaining) restarts++;
+              lastRemaining = remaining;
+            }
+            if (restarts >= MAX_RESTARTS) throw new Error("the store kept changing while it was copied");
+            if (pauseMs) Atomics.wait(nap, 0, 0, pauseMs);
+          },
+        });
+      } catch (e) {
+        if (restarts < MAX_RESTARTS) throw e;
+        removeTmp(tmp);
+        method = "vacuum-into";
+        src.exec(`VACUUM INTO '${tmp.replaceAll("'", "''")}'`);
+      }
     } else {
       src.exec(`VACUUM INTO '${tmp.replaceAll("'", "''")}'`);
     }
