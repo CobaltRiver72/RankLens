@@ -100,3 +100,16 @@ export function promptProblem(p: Pick<AiPrompt, "text" | "kind">): string | null
   if (/shop[^\p{L}\p{N}]{0,3}positioner/iu.test(t) || /disavow/i.test(t)) return "That text breaks a RankLens rule.";
   return null;
 }
+
+/**
+ * The prompts as saved: one whose wording changed gets the id of its new wording (as a new prompt does). Ids are kept per question,
+ * and an edited prompt kept its old id, so the next cycle's "lost / gained" compared answers to two different questions.
+ */
+export function withPromptIds(prompts: readonly AiPrompt[], saved: readonly AiPrompt[]): AiPrompt[] {
+  const before = new Map(saved.map((p) => [p.id, p.text]));
+  return prompts.map((p) => {
+    const was = before.get(p.id);
+    const reworded = was === undefined || promptId(was) !== promptId(p.text);
+    return reworded && p.id !== promptId(p.text) ? { ...p, id: promptId(p.text) } : p;
+  });
+}

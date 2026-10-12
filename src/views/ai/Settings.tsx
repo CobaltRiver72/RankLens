@@ -8,17 +8,19 @@ import { Loader2, Plus, Star, Trash2 } from "lucide-react";
 import { db, type Project } from "@/lib/db";
 import { aiPilotPreview, aiPilotRun, aiRunNow, aiRunPreview, aiSettings, aiSuggest, aiTick, type AiPilot, type AiSettings } from "@/lib/ai/client";
 import { aiCost, monthlySpend, samplesOf, spendsMoreThanSaved, trackingForTier } from "@/lib/ai/cost";
-import { promptId, promptProblem } from "@/lib/ai/prompts";
+import { promptId, promptProblem, withPromptIds } from "@/lib/ai/prompts";
 import { NOT_OFFERED, NOT_OFFERED_TEXT, PLATFORMS, TIER_LABEL, TIER_TEXT, type PlatformId, type Tier } from "@/lib/ai/platforms";
 import { DEFAULT_TRACKING, MAX_PROMPTS, MAX_PROMPT_CHARS, MAX_STARRED, PROMPT_KIND_LABEL, type AiAliases, type AiPrompt, type AiTracking, type PromptKind } from "@/lib/ai/types";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
+import { useAppState } from "@/store/appState";
 import { cn } from "@/lib/utils";
 
 const money = (n: number) => (n > 0 && n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`);
 const list = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
 
-export function AiSettingsTab({ project }: { project: Project }) {
+export function AiSettingsTab({ project, onDirty }: { project: Project; onDirty?: (dirty: boolean) => void }) {
+  const { registerNavGuard } = useAppState();
   const saved = React.useMemo(() => ({ tracking: { ...DEFAULT_TRACKING, ...(project.aiTracking ?? {}) } as AiTracking, prompts: project.aiPrompts ?? [], aliases: project.aiAliases ?? ({} as AiAliases) }), [project.aiTracking, project.aiPrompts, project.aiAliases]);
   const [tracking, setTracking] = React.useState<AiTracking>(saved.tracking);
   const [prompts, setPrompts] = React.useState<AiPrompt[]>(saved.prompts);
@@ -52,6 +54,23 @@ export function AiSettingsTab({ project }: { project: Project }) {
   const savedCost = aiCost(saved.tracking, saved.prompts, measured);
   const dirty = JSON.stringify({ tracking, prompts, aliases }) !== savedKey.replace(/^$/, "");
   const spendsMore = spendsMoreThanSaved(tracking, saved.tracking, cost, savedCost);
+  // Unsaved edits (prompts typed in, a tier picked) were dropped without a word on a client switch, a sidebar click, another tab
+  // here, or closing the page. Each of those asks now, as the Client page does.
+  React.useEffect(() => {
+    onDirty?.(dirty);
+    if (!dirty) return;
+    const unregister = registerNavGuard(() => window.confirm("You have unsaved AI settings. Leave without saving?"));
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => {
+      unregister();
+      onDirty?.(false);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+    };
+  }, [dirty, registerNavGuard, onDirty]);
   const competitors = React.useMemo(() => [...new Set([...(project.competitorDomains ?? []), ...(keywords ?? []).flatMap((k) => (k.competitors ?? []).map((c) => c.domain))])], [project.competitorDomains, keywords]);
 
   const set = (patch: Partial<AiTracking>) => (setTracking((t) => ({ ...t, ...patch })), setConfirming(false));
@@ -59,11 +78,13 @@ export function AiSettingsTab({ project }: { project: Project }) {
 
   async function save() {
     if (problems.length) return setError(String(problems[0]));
+    const toSave = withPromptIds(prompts, saved.prompts);
+    if (new Set(toSave.map((p) => p.id)).size < toSave.length) return setError("Two prompts ask the same question: change or remove one.");
     if (spendsMore && !confirming) return setConfirming(true);
     setError(null);
     try {
       const t: AiTracking = { ...tracking, ...(tracking.on && !saved.tracking.on ? { since: Date.now() } : {}) };
-      await db.project.update(project.id, { aiTracking: t, aiPrompts: prompts, aiAliases: aliases, updatedAt: Date.now() });
+      await db.project.update(project.id, { aiTracking: t, aiPrompts: toSave, aiAliases: aliases, updatedAt: Date.now() });
       setConfirming(false);
       setNote("Saved.");
       setTimeout(() => void refresh(), 2500);
