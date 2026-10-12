@@ -41,15 +41,13 @@ LinkMap and RankLens read each other's results. Jev's decisions come back as Dec
    - **page spread:** how many pages get links, and the top linked pages with their RD and share. Home versus inner pages.
      The keyword's ranking page is marked.
    - **link weight:** each link, then summed per page and per site.
-2. **Link weight** (`src/lib/market/linkWeight.ts`, pure, versioned as `weightVersion: 1`). Per link:
-   - `domainStrength` (DR when known, otherwise DataForSEO rank / 10);
-   - × `pageFactor` (from `pageRank` when known, otherwise 1);
-   - × rel (dofollow 1, nofollow 0.1);
-   - × placement (article 1, null 0.8, other 0.6, sidebar 0.4, menu 0.3, footer 0.25);
-   - × repeat (the first link from a site counts 1, then 0.25 each, at most 3 links counted per site per page);
-   - spam = 0, lost = 0.
-
-   The factors are constants in one place, so they can be calibrated later. Every number shows its inputs.
+2. **Link weight:** External Authority v0 from LinkMap's method 6.6, so RankLens's weight and LinkMap's Page Score agree.
+   - **Per referring domain:** its best link × (1 + log10(links from it)).
+   - **The link:** confirmation (0.7 for both sides in a comparison) × rel (dofollow 1, nofollow 0.15, unknown 1). Redirect decay
+     counts as "not judged" (1.0).
+   - `weightVersion: "ea-v0"`, in `src/lib/market/linkWeight.ts` (pure).
+   - `pageRank` and `placement` are shown beside the weight, not inside it, until the method adds them.
+   - See contract §14.1.
 3. **The gap per keyword:**
    - the client's target page against each chosen competitor's ranking page: RDs, weight, anchor mix and dofollow share;
    - the median of the competitors, and how far the client is behind;
@@ -57,7 +55,11 @@ LinkMap and RankLens read each other's results. Jev's decisions come back as Dec
 4. **Screen:** the keyword's Competitors panel gets a "Backlink gap" block. Backlinks → Compare gets the page spread and weight
    columns. Phones: cards, no sideways scroll.
 5. **MCP:** a `backlink_gap` read (per client or keyword). **Contract §14.1:**
-   `GET /api/v1/clients/:id/competitors/backlink-gap?keyword=` gives the same numbers for LinkMap and Jev.
+   `GET /api/v1/clients/:id/competitors/compare?keyword=` gives the same numbers for LinkMap and Jev, with the field names in §14.1.
+6. **Receiving LinkMap's internal links (§14.2):** `POST /api/v1/clients/:id/competitors/internal`.
+   - Stored in the market store, dated and never overwritten.
+   - Added to 14.1 as `internal` for each side.
+   - Shown beside the backlink gap. The MCP `backlink_gap` returns it too.
 
 ## Part G: business profiles (RankLens), the laptop prompt is `docs/PROMPT-COMP-GAP-GBP.md`
 1. **Map competitors per main keyword.** "Main" means the keywords marked as money keywords (`tier: "money"`).
@@ -83,8 +85,41 @@ LinkMap and RankLens read each other's results. Jev's decisions come back as Dec
    Each line gives the evidence (which businesses, read on which day). Nothing is a decision; Jev decides.
 5. **Screen:** Competitors → Business profiles gets a per-keyword "Gap" view, with the existing "what to fix" list kept.
    Phones: cards.
-6. **MCP:** a `gbp_gap` read. **Contract §14.2:** `GET /api/v1/clients/:id/gbp/gap?keyword=` for Jev. Jev's decisions come back
-   through LinkMap as Decisions cards marked "Kalraj only" (the LinkMap PM proposes the shape). RankLens never changes a profile.
+6. **MCP:** a `gbp_gap` read. The route `GET /api/v1/clients/:id/gbp/gap?keyword=`.
+7. **Jev's decisions (§14.3):**
+   - A new job kind `gbp_decide`: queued when a money keyword's gap changes, with the payload in §14.3.
+   - The worker's answers become Decisions cards marked owner only.
+   - "Add to Work Plan" makes a `gmb-*` work item.
+   - RankLens never changes a profile.
+
+## Part D: the CloudPush drip after a profile change (needs the CloudPush side)
+Kalraj's flow:
+1. He makes a GBP change and marks its work item (area `gmb`) done.
+2. RankLens offers **"Start CloudPush drip"**.
+3. CloudPush drip-feeds blog posts to the client's cloud sites on the 17 providers. Each post carries the Google Map embed of the
+   client's listing and local relevance: the city, the service, the changed category or service, nearby places.
+   This sends more signals to the profile.
+
+**RankLens side** (small, built after the CloudPush side agrees the shape):
+- On a done `gmb-*` work item, a "Start CloudPush drip" button (the owner's click, never automatic).
+- It writes a drip request with:
+  - the client;
+  - the listing's CID and Maps URL;
+  - what changed (the work item and its kind);
+  - the services and cities;
+  - the target pages;
+  - the request date.
+- CloudPush reads open requests. The proposed read is `GET /api/v1/cloudpush/drip-requests`, contract §15. CloudPush says when
+  it accepted and when the drip started.
+- RankLens shows that on the work item and in the change timeline, so "what Google did after" is measured against the drip.
+
+**CloudPush side:** CloudPush owns the drip itself:
+- the posts;
+- the map embed;
+- the schedule across providers;
+- the owner's approval in CloudPush (approving, recording a release and publishing stay separate steps there).
+
+RankLens never publishes and never spends on CloudPush.
 
 ## Contract §14 (proposed, for the LinkMap PM)
 - **14.1** `competitors/backlink-gap` (Part B).

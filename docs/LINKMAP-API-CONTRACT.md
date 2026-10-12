@@ -1074,3 +1074,62 @@ LinkMap-visible text. Reuse the functions the MCP tools already use; never a sec
   - Pacing: every hour at most 120 inspections across all clients, one every 1.5 s, at most 2,000 a day per property, each page again after
     7 days. A 429 / 403 / 5xx stops that property until the next hour.
   - **[RankLens build]** A page Google refuses (a 400) is kept with `error` and stays `unknown`; it is asked again after the week.
+
+## 14. Competitor gap (v1.11, 2026-10-12; proposed by the LinkMap PM, written down by the RankLens PM with the notes marked **[RankLens PM]**; the LinkMap PM agrees or changes them)
+
+The owner's split: **LinkMap computes internal links** (the client's and the chosen competitors'); **RankLens computes
+backlinks** (the client's and the competitors') **and business profiles** (5 map competitors per main keyword). Each reads the
+other's numbers. The owner chooses the competitors in RankLens (organic: `keywords[].competitors`; map: `keywords[].mapCompetitors`,
+new). Plan: RankLens `docs/COMP-GAP-PLAN.md`.
+
+### 14.1 RankLens → LinkMap: the backlink comparison
+`GET /api/v1/clients/:id/competitors/compare?keyword=<query>` (scope `read`). For the keyword, the client's target page and each
+chosen competitor's ranking page (from the newest good Google check):
+- `linkingDomains`: referring domains to the whole site; `pageLinkingDomains`: to that page.
+- `anchorMix`: exact / partial / branded / generic / other / empty shares, one anchor per linking domain (its first link by
+  first seen), lost and spam left out; plus `mix`, the four classes of method 8.6 (naked folded into branded).
+- `pagesWithBacklinks`: `{count, home, service, city, blog, other}` (a competitor's page kind is guessed from its URL; the client's
+  comes from its page inventory) and `topPages` (the 10 most-linked pages with their linking domains).
+- `weight`: External Authority v0 (method 6.6), for the page and the site, with `weightVersion: "ea-v0"`.
+- `dofollowShare`, `strongDomains` (DR 40+ or DataForSEO rank 400+), `asOf` (the pull or import date per side), `source`.
+- The gap: the median of the competitors against the client, and `gapSites` (domains linking to the competitors' pages and not to
+  the client, ranked by their weight, spam left out).
+- **[RankLens PM]** EA v0's "confirmation" (GSC-reported 1.0, crawler-only 0.7) would rate the client's GSC-confirmed links above
+  every competitor link, which GSC can never confirm. In a comparison both sides use 0.7 (like with like); the client's own EA
+  outside a comparison keeps the method's rule. Redirect decay is "not judged" (1.0) for competitor links: RankLens has no hops for them.
+- **[RankLens PM]** `pageRank` and `placement` (13.3) are shown beside the weight, not in it, until the method folds them in.
+- **[RankLens PM]** Anchor classes: RankLens's rule (`src/lib/backlinks/anchors.ts`) and LinkMap's `classify_anchor` differ:
+  - brand + service is branded in RankLens and partial in LinkMap;
+  - partial is whole-phrase in RankLens and any shared content word in LinkMap;
+  - the generic lists differ.
+
+  One rule must win before 14.1 ships, so internal and backlink mixes read alike. **The LinkMap PM chooses.**
+
+### 14.2 LinkMap → RankLens: the internal-link summary
+`POST /api/v1/clients/:id/competitors/internal` (scope `write`), sent after each competitor crawl, like findings (§12). Only
+while the client's Send to LinkMap is on (403 `sync-off` otherwise).
+- Body: `{schemaVersion: 1, crawledAt, keyword, sites: [{domain, isClient, pagesCrawled, crawlCap, pages: [{url, isRankingPage,
+  inContent, menuFooter, anchorMix, clickDepth}], topPages: [{url, inContent}]}]}`.
+- Numbers and anchor text only, never page text. At most 300 pages a site, 1 MB a body.
+- RankLens keeps every summary (dated, never overwritten) and shows it beside the backlink comparison. 14.1 adds the newest one
+  as `internal` per side, so one read gives LinkMap and Jev both halves.
+
+### 14.3 GBP decisions by Jev: job kind `gbp_decide`
+- **When.** RankLens queues one per client and main keyword when its business-profile gap (`GET /api/v1/clients/:id/gbp/gap?keyword=`)
+  changes. That covers new competitors, a newly read profile and a change on the client's profile. Like every job, only while
+  Send to LinkMap is on.
+- **Payload.**
+  - The client's main and extra categories, its services and attributes.
+  - The 5 competitors' main and extra categories, services, attributes, review count, rating and pace, photos, posts in the last
+    30 days, and hours.
+  - Which of the client's pages exist for each service.
+  - The read day of each.
+- **The worker.** LinkMap's worker asks Jev typed questions, for example:
+  - "add this category: yes / maybe / no";
+  - "this service needs a page / a GBP service entry / nothing".
+
+  Jev runs inside the worker's Jev gate and spend limits. Every answer names the data it was given. Jev stays callable from
+  LinkMap only.
+- **The result.** It comes back on the job (`complete`, `result.schemaVersion: 1`, `decisions: [{type, subject, answer, why, given}]`).
+  RankLens turns each into a Decisions card marked **owner only**. "Add to Work Plan" makes a `gmb-*` work item. Nothing changes
+  on the profile without the owner's click; RankLens never writes to a profile.

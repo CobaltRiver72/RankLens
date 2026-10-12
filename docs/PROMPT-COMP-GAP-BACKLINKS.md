@@ -17,8 +17,10 @@ page spread, link weight, the gap per keyword).
   - the "Backlink gap" block in `src/views/rank/CompetitorsSheet.tsx`;
   - the page spread and weight columns in `src/views/backlinks/Compare.tsx`;
   - a new MCP read `backlink_gap` (in `mcp/tools/competitorBacklinks.mjs`);
-  - the route `GET /api/v1/clients/:id/competitors/backlink-gap?keyword=` (next to §13.3 in `server/v1MoreReads.mjs`);
-  - contract §14.1.
+  - the route `GET /api/v1/clients/:id/competitors/compare?keyword=` (next to §13.3 in `server/v1MoreReads.mjs`), with exactly
+    the field names of contract §14.1;
+  - the receiving route `POST /api/v1/clients/:id/competitors/internal` (§14.2) and its table in `server/marketStore.mjs`;
+  - contract §14.1–§14.2: mark anything you change as **[RankLens build]**.
 - **Reuse, don't copy:**
   - `store.competitorLinks` / `competitorDomains` (`server/marketStore.mjs`);
   - the spam rules (`spamReasons`, `src/lib/market/spam.ts`);
@@ -29,7 +31,9 @@ page spread, link weight, the gap per keyword).
   The client's own links come from the vault, as `anchor_compare` reads them.
 - **Rules:**
   - No paid call. Read only what is stored.
-  - Weight factors are constants in one place, with `weightVersion: 1`, and every number can show its inputs.
+  - The weight is External Authority v0 (contract §14.1 and LinkMap's method 6.6), `weightVersion: "ea-v0"`. Its factors are
+    constants in one place, and every number can show its inputs.
+  - Anchor classes: use RankLens's rule unless the contract §14.1 says LinkMap's rule won.
   - Spam and lost links count 0. `pageRank` / `placement` null = "not judged", never 0.
   - LinkMap-visible text goes through `server/lmGuard.mjs`.
   - Phones: cards, no sideways scroll.
