@@ -68,6 +68,9 @@ const identity = { domain: "sofresh.invalid", names: ["So Fresh Test Detailers"]
   const noSite = collectBusinesses([{ keyword: "k", checkedAt: 1, items: [biz(1, "So Fresh Test Detailers Naples", "x1"), biz(2, "So Fresh Test Detailers", "x2")] }], identity);
   assert.deepEqual(noSite.filter((b) => b.isYou).map((b) => b.cid), ["x2"], "a competitor whose name merely contains the client's is not the client");
   assert.equal(collectBusinesses(checks, { cid: "d2" }).find((b) => b.isYou).name, "Naples Auto Spa", "found by cid");
+  // A sister branch on the same website is not the client when both listing ids are known and differ.
+  const sister = collectBusinesses([{ keyword: "k", checkedAt: 1, items: [biz(1, "So Fresh Bonita", "branch2", { domain: "sofresh.invalid" }), biz(2, "So Fresh Test Detailers", "me", { domain: "sofresh.invalid" })] }], { ...identity, cid: "me" });
+  assert.deepEqual(sister.filter((b) => b.isYou).map((b) => b.cid), ["me"], "the sister branch with the same website is not the client");
   // Who is compared: you, the main competitors (both lists), then the map pack's top few.
   const sel = selectBusinesses(all, new Set(["detailpros.invalid", "g1"]), { extra: 1, max: 10 });
   assert.deepEqual(sel.map((b) => b.cid), ["me", "d1", "g1", "d2"], "you; the 'both' ones (a business with no website by its cid); then the busiest map business");

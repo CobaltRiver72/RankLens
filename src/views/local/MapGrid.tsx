@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { PinMap, type PinMarker } from "@/components/PinMap";
 import { gridPlan, gridScan, gridScans, gridStart, type GridPlan, type GridScanDetail, type GridScanRow } from "@/lib/grid/client";
 import { GRID_SIZES, gridSpanMiles, normalizeGrid, scanCost, type GridConfig } from "@/lib/grid/geometry";
-import { BAND_COLOR, changeBetween, deltaOf, metricsOver, rankBand, rankIn, type GridMetrics, type ScanPoint } from "@/lib/grid/metrics";
+import { BAND_COLOR, changeBetween, deltaOf, metricsOver, rankBand, rankIn, sameGrid, type GridMetrics, type ScanPoint } from "@/lib/grid/metrics";
 import { confirmedHome } from "@/lib/serp/point";
 import { rosterKey } from "@/lib/rank/types";
 import { cn } from "@/lib/utils";
@@ -155,10 +155,18 @@ export function MapGrid() {
     if (wasRunning.current && !running && finished[0]) setSel(finished[0].id);
     wasRunning.current = running;
   }, [running, finished]);
+  // What the shown scan can be compared with: OLDER scans of the same grid only (sameGrid). Any scan used to be offered, so a newer
+  // one flipped every arrow, and a different size or spacing matched points that are not the same place.
+  const comparable = React.useMemo(() => {
+    const shown = finished.find((s) => s.id === sel);
+    return shown ? finished.filter((s) => s.id !== shown.id && s.startedAt < shown.startedAt && sameGrid(s, shown)) : [];
+  }, [finished, sel]);
   React.useEffect(() => {
     setSel((cur) => (cur && finished.some((s) => s.id === cur) ? cur : finished[0]?.id ?? ""));
-    setCmp((cur) => (cur && finished.some((s) => s.id === cur) ? cur : ""));
   }, [finished]);
+  React.useEffect(() => {
+    setCmp((cur) => (cur && comparable.some((s) => s.id === cur) ? cur : ""));
+  }, [comparable]);
   // A running scan is shown as it fills in (each point is saved when its answer arrives); otherwise the chosen finished one.
   const shownId = runningScan?.id ?? sel;
   const refreshKey = runningScan ? tick : 0;
@@ -204,7 +212,7 @@ export function MapGrid() {
     const key = view === "you" ? null : view;
     const mid0 = ((detail?.scan.size ?? cfg.size) - 1) / 2;
     const rk = (p: ScanPoint) => (key ? rankIn(p.top, key) : p.rank);
-    const ch = cmpDetail && detail && !key ? new Map(changeBetween(cmpDetail.points, pts).map((c) => [`${c.row}:${c.col}`, c])) : null;
+    const ch = cmpDetail && detail && !key && sameGrid(cmpDetail.scan, detail.scan) ? new Map(changeBetween(cmpDetail.points, pts).map((c) => [`${c.row}:${c.col}`, c])) : null;
     return pts.map((p) => {
       const r = rk(p);
       const c = ch?.get(`${p.row}:${p.col}`);
@@ -269,9 +277,11 @@ export function MapGrid() {
   const showKey = view === "you" ? null : view;
   const rankOf = (p: ScanPoint) => (showKey ? rankIn(p.top, showKey) : p.rank);
   const showMetrics: GridMetrics | null = detail ? (showKey ? metricsOver(points, rankOf) : detail.metrics) : null;
-  const prevMetrics: GridMetrics | null = detail?.previous ? (showKey ? metricsOver(detail.previous.points, (p) => rankIn(p.top, showKey)) : detail.previous.metrics) : null;
+  // The server's "previous scan" may be one laid out differently; its numbers are then not a change.
+  const prevComparable = !!detail?.previous && sameGrid(detail.previous.scan, detail.scan);
+  const prevMetrics: GridMetrics | null = detail?.previous && prevComparable ? (showKey ? metricsOver(detail.previous.points, (p) => rankIn(p.top, showKey)) : detail.previous.metrics) : null;
   const d = showMetrics && prevMetrics ? deltaOf(prevMetrics, showMetrics) : null;
-  const changes = cmpDetail && detail && !showKey ? true : null;
+  const changes = cmpDetail && detail && !showKey && sameGrid(cmpDetail.scan, detail.scan) ? true : null;
 
   const pickedPoint = points.find((p) => `${p.row}:${p.col}` === picked) ?? null;
   const offset = (p: ScanPoint) => {
@@ -332,12 +342,12 @@ export function MapGrid() {
               </select>
             </label>
           )}
-          {finished.length > 1 && (
+          {comparable.length > 0 && (
             <label className="flex flex-col gap-0.5 text-xs text-muted-foreground">
               Compare with
               <select value={cmp} onChange={(e) => setCmp(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm text-foreground">
                 <option value="">Nothing</option>
-                {finished.filter((s) => s.id !== sel).map((s) => (
+                {comparable.map((s) => (
                   <option key={s.id} value={s.id}>{when(s.startedAt)}{s.baseline ? " (baseline)" : ""}</option>
                 ))}
               </select>

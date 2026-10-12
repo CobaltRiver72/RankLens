@@ -10,6 +10,7 @@ export interface GridScanRow {
   size: number;
   spacingMiles: number;
   zoom: number;
+  device?: string;
   startedAt: number;
   finishedAt: number | null;
   costUsd: number;

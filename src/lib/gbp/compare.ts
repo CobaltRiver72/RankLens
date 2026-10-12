@@ -107,7 +107,12 @@ export function hoursSummary(wh: WorkHours | null | undefined): { hoursPerWeek: 
 
 const isYou = (b: { cid?: string | null; domain?: string | null; name: string }, id: GbpIdentity) => {
   const own = host(id.domain);
-  if (id.cid && b.cid && id.cid === b.cid) return true;
+  if (id.cid && b.cid) {
+    if (id.cid === b.cid) return true;
+    // Both listing ids known and different: another listing, even with the same website. A sister branch of the same business
+    // used to count as the client, which put its rank and reviews on the client's row.
+    return false;
+  }
   if (own && b.domain && (b.domain === own || b.domain.endsWith(`.${own}`))) return true;
   // A listing with no website is the client's only when its name IS the client's (a competitor's name merely inside it is not).
   if (!b.domain && (id.names ?? []).some((n) => letters(n).length >= 6 && letters(n) === letters(b.name))) return true;

@@ -82,7 +82,32 @@ export type RankBand = "top3" | "top10" | "top20" | "none";
 export const rankBand = (rank: number | null | undefined): RankBand => (rank == null ? "none" : rank <= 3 ? "top3" : rank <= 10 ? "top10" : "top20");
 export const BAND_COLOR: Record<RankBand, string> = { top3: "#16a34a", top10: "#eab308", top20: "#f97316", none: "#94a3b8" };
 
-/** How each point changed between two scans of the same grid: negative rank change = better. Points are matched by row and column. */
+/** How a scan's grid was laid out. Only scans laid out alike can be compared point by point, or number by number. */
+export interface GridShape {
+  center: { lat: number; lng: number };
+  size: number;
+  spacingMiles: number;
+  zoom?: number;
+  device?: string;
+}
+
+/**
+ * Same centre (to about 10 m), size, spacing, zoom and device. Row 2, column 3 of a 5 × 5 grid at 1 mile is not the same place
+ * as row 2, column 3 of a 7 × 7 at 2 miles, nor is a phone search the same as a desktop one: compared anyway, the arrows and the
+ * "change since last scan" measured the grid change, not Google.
+ */
+export function sameGrid(a: GridShape, b: GridShape): boolean {
+  return (
+    a.size === b.size &&
+    a.spacingMiles === b.spacingMiles &&
+    (a.zoom ?? null) === (b.zoom ?? null) &&
+    (a.device ?? "desktop") === (b.device ?? "desktop") &&
+    Math.abs(a.center.lat - b.center.lat) < 1e-4 &&
+    Math.abs(a.center.lng - b.center.lng) < 1e-4
+  );
+}
+
+/** How each point changed between two scans of the same grid (see sameGrid): negative rank change = better. Points are matched by row and column. */
 export function changeBetween(prev: readonly ScanPoint[], cur: readonly ScanPoint[]): { row: number; col: number; before: number | null; after: number | null; change: number | null; gone: boolean; arrived: boolean }[] {
   const at = new Map(prev.filter((p) => !p.suspect).map((p) => [`${p.row}:${p.col}`, p]));
   return cur
