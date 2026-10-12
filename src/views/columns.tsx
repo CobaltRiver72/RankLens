@@ -101,7 +101,9 @@ const baseMetricColumns = [
   },
   {
     id: "position",
-    accessorKey: "position",
+    // A keyword lost since the compare period has no position (0). As a number it sorted ABOVE #1; as undefined it sinks to
+    // the bottom whichever way the column is sorted (sortUndefined "last").
+    accessorFn: (r: { position: number }) => (hasPosition(r.position) ? r.position : undefined),
     header: "Position",
     size: 100,
     meta: {
@@ -111,7 +113,7 @@ const baseMetricColumns = [
     } satisfies ColumnMetaRL,
     cell: ({ getValue }: { getValue: () => unknown }) => (
       <div className="flex justify-end">
-        <PositionBadge position={getValue() as number} />
+        <PositionBadge position={getValue() as number | undefined} />
       </div>
     ),
   },
