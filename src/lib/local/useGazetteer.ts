@@ -37,21 +37,35 @@ async function fetchPlaces(query: string): Promise<Map<string, GazetteerPlace[]>
   return map;
 }
 
-export function useGazetteer(clientState: string | undefined): Map<string, GazetteerPlace[]> {
+export interface GazetteerState {
+  map: Map<string, GazetteerPlace[]>;
+  /** Why the place list could not be read, or null. Without it few queries resolve to a place, which is not "no local demand". */
+  error: string | null;
+  retry: () => void;
+}
+
+export function useGazetteer(clientState: string | undefined): GazetteerState {
   const [map, setMap] = React.useState<Map<string, GazetteerPlace[]>>(new Map());
+  const [error, setError] = React.useState<string | null>(null);
+  const [attempt, setAttempt] = React.useState(0);
   React.useEffect(() => {
     let cancelled = false;
     const query = clientState ? [...new Set([clientState, ...(STATE_NEIGHBORS[clientState] ?? [])])].sort().join(",") : "ALL";
     fetchPlaces(query)
       .then((m) => {
-        if (!cancelled) setMap(m);
+        if (cancelled) return;
+        setError(null);
+        setMap(m);
       })
-      .catch(() => {
-        if (!cancelled) setMap(new Map());
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        setError(e instanceof Error && e.message ? e.message : "The place list could not be read.");
+        setMap(new Map());
       });
     return () => {
       cancelled = true;
     };
-  }, [clientState]);
-  return map;
+  }, [clientState, attempt]);
+  const retry = React.useCallback(() => setAttempt((n) => n + 1), []);
+  return { map, error, retry };
 }

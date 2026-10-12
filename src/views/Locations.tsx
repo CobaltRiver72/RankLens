@@ -101,6 +101,17 @@ function LocalDemand() {
         subtitle={`${fmtInt(report.cells.length)} place × service cells, ${fmtInt(flagged)} flagged. Sorted by what to do next.`}
       />
 
+      {/* Without the place list few searches resolve to a place: what is missing below is missing because of that. */}
+      {report.placesError && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1">Couldn&rsquo;t load the list of places ({report.placesError}), so most searches can&rsquo;t be matched to a city. The demand below is incomplete.</span>
+          <Button size="sm" variant="outline" onClick={report.retryPlaces}>
+            Retry
+          </Button>
+        </div>
+      )}
+
       {report.outsideServiceArea.length > 0 && (
         <Card className="p-3">
           <h2 className="text-sm font-semibold">Outside your curated service area</h2>
@@ -127,7 +138,7 @@ function LocalDemand() {
         </Card>
       )}
 
-      {report.cells.length === 0 ? (
+      {report.cells.length === 0 && report.placesError ? null : report.cells.length === 0 ? (
         <EmptyState
           icon={MapPin}
           title="No local demand detected"
