@@ -402,7 +402,8 @@ export function Compare({ projectId }: { projectId: string }) {
   async function plan(d: CompetitorDomain) {
     if (!project) return;
     const month = new Date().toISOString().slice(0, 7);
-    await addLinkPlanItem({ projectId, month, targetPage: homePage(project.client, own), anchorType: "branded", vendorDomain: d.domain });
+    // Keyed by month and site: a second click (or a visit later this month) finds the planned link instead of adding another.
+    await addLinkPlanItem({ projectId, month, targetPage: homePage(project.client, own), anchorType: "branded", vendorDomain: d.domain, dedupeKey: `compare:${month}:${d.domain}` });
     setPlanned((p) => new Set(p).add(d.domain));
   }
 

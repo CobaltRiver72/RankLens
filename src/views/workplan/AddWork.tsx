@@ -22,9 +22,13 @@ export function AddWork({ projectId, month, onClose }: { projectId: string; mont
   const [alreadyDone, setAlreadyDone] = React.useState(false);
   const [doneDate, setDoneDate] = React.useState(todayIso());
   const [error, setError] = React.useState<string | null>(null);
+  // One item per click: a double click used to add the same work twice.
+  const [saving, setSaving] = React.useState(false);
   const kindDef = WORK_KIND_BY_KEY.get(kind);
 
   async function submit() {
+    if (saving) return;
+    setSaving(true);
     setError(null);
     // A redirect carries its own test (the old and the new address): RankLens proves it done itself, once it answers 301 to a page that answers 200.
     const redirect = kind === "redirect" && /^https?:\/\//i.test(redirFrom.trim()) && /^https?:\/\//i.test(redirTo.trim());
@@ -43,6 +47,8 @@ export function AddWork({ projectId, month, onClose }: { projectId: string; mont
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
     }
   }
   const input = "h-9 rounded-md border bg-background px-2 text-sm";
@@ -140,7 +146,7 @@ export function AddWork({ projectId, month, onClose }: { projectId: string; mont
         </div>
       )}
       {/* A cleared date would log finished work with no date at all. */}
-      <Button onClick={() => void submit()} disabled={alreadyDone && !doneDate}>
+      <Button onClick={() => void submit()} disabled={saving || (alreadyDone && !doneDate)}>
         Add
       </Button>
       <Button variant="outline" onClick={onClose}>

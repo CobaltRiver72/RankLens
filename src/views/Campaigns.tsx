@@ -99,12 +99,20 @@ export function Campaigns() {
     return [...new Set([prev, ...horizonMonths(3), month])].sort();
   }, [month]);
 
+  // One playbook per click: a double click used to make two.
+  const [seeding, setSeeding] = React.useState(false);
   const seed = async () => {
-    const p = await createPlaybook(
-      `Monthly SEO push — ${monthLabel(monthKey(new Date()))}`,
-      STARTER_STEPS.map((s) => newStep(s.kind, s.priority)),
-    );
-    setSelectedId(p.id);
+    if (seeding) return;
+    setSeeding(true);
+    try {
+      const p = await createPlaybook(
+        `Monthly SEO push — ${monthLabel(monthKey(new Date()))}`,
+        STARTER_STEPS.map((s) => newStep(s.kind, s.priority)),
+      );
+      setSelectedId(p.id);
+    } finally {
+      setSeeding(false);
+    }
   };
 
   const doApply = async () => {
@@ -203,7 +211,7 @@ export function Campaigns() {
             ))}
           </select>
         </div>
-        <Button variant="outline" onClick={() => void seed()}>
+        <Button variant="outline" onClick={() => void seed()} disabled={seeding}>
           <Plus className="h-4 w-4" /> New playbook
         </Button>
       </div>

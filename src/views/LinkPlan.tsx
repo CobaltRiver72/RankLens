@@ -500,6 +500,8 @@ function AddLinkForm({ projectId, month, currency: defaultCurrency, onDone }: { 
   const [vendor, setVendor] = React.useState("");
   const [price, setPrice] = React.useState("");
   const [currency, setCurrency] = React.useState(defaultCurrency);
+  // One add per click: a double click used to plan the same link twice.
+  const [saving, setSaving] = React.useState(false);
   return (
     <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-4">
       <label className="flex flex-col gap-1">
@@ -533,10 +535,15 @@ function AddLinkForm({ projectId, month, currency: defaultCurrency, onDone }: { 
         <Input value={currency} maxLength={3} onChange={(e) => setCurrency(e.target.value.toUpperCase())} className="w-16" aria-label="Currency of the price" />
       </label>
       <Button
-        disabled={!target.trim() || !/^[A-Z]{3}$/.test(currency)}
+        disabled={saving || !target.trim() || !/^[A-Z]{3}$/.test(currency)}
         onClick={async () => {
-          await addLinkPlanItem({ projectId, month, targetPage: target, anchorType, anchorText, vendorDomain: vendor || undefined, price: price ? Number(price) : undefined, currency });
-          onDone();
+          setSaving(true);
+          try {
+            await addLinkPlanItem({ projectId, month, targetPage: target, anchorType, anchorText, vendorDomain: vendor || undefined, price: price ? Number(price) : undefined, currency });
+            onDone();
+          } finally {
+            setSaving(false);
+          }
         }}
       >
         Add
