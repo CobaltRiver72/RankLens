@@ -931,7 +931,7 @@ owner set it to won't fix.
 - Reopened issues get a "found again" entry. `notice` is stored as low; `notice` and `waf-blocked` are left out of the client report and its counts.
 
 
-## 13. More reads for LinkMap (v1.10, 2026-10-12; asked by the LinkMap PM, proposed by the RankLens PM)
+## 13. More reads for LinkMap (v1.10, 2026-10-12; asked by the LinkMap PM, proposed by the RankLens PM, agreed by the LinkMap PM with the changes marked **[LinkMap, 2026-10-12]**)
 
 Seven asks from LinkMap. Every read is `GET`, scope `read`, the usual envelope (`schemaVersion`, `client`, `asOf`), paged where it is a
 list (`cursor`, `limit` ≤ 1000), costs nothing, and its text passes the hard-rule guard (`server/lmGuard.mjs`) like every
@@ -945,6 +945,10 @@ LinkMap-visible text. Reuse the functions the MCP tools already use; never a sec
 - Plus the outcomes RankLens measures on daily ranks, the map grid and AI Visibility (`change_outcome` / `/api/learn`): one row per
   event that has one.
 - `?since=yyyy-mm-dd` and `?workItemId=`.
+- **[LinkMap]** Each result's `id` is the same work item id that `/watch` and the site plan read give as `workItemId`: LinkMap
+  joins on it, so finished work is not also listed as waiting.
+- **[LinkMap]** The verdicts keep `incomplete-data` (the tool returns it today), and the body keeps `doneItems` and `byKind` as the
+  tool has them.
 - A client with no Search Console connection answers 200 with `searchConsole: {connected: false}` and the rank-based outcomes only.
 
 ### 13.2 `GET /api/v1/clients/:id/gbp/reviews`
@@ -952,6 +956,7 @@ LinkMap-visible text. Reuse the functions the MCP tools already use; never a sec
   `postedAt`, owner reply text and date. `?since=` and `?competitor=<domain>` for a tracked competitor's reviews.
 - Empty when GBP tracking is off (`gbpTracking: false` in the body).
 - Review text is a customer's words: passed through the hard-rule guard, capped at 5,000 characters, never edited.
+- **[LinkMap]** No reviewer name or photo in the answer: only the words, the rating and the dates.
 
 ### 13.3 `GET /api/v1/clients/:id/competitors/links?domain=<competitor>`
 - The competitor's stored backlinks (the market store's competitor pulls and imports): source URL and domain, target, anchor, rel,
@@ -984,10 +989,29 @@ LinkMap-visible text. Reuse the functions the MCP tools already use; never a sec
   - `workItemId` and that work item's status when it was added.
 
   LinkMap shows each card's RankLens state from it.
+- **[LinkMap] A stable id for these cards.** Their wording carries live counts ("152 backlinks reach this page through…"), so a
+  key hashed from `what` would make a new decision at every scan and repeat cards the owner dismissed.
+  - A change may carry an optional `subject`:
+    - `backlink-redirect`: the old URL;
+    - `technical`: the gate item and the page (e.g. `T4:/ceramic-coating/`);
+    - `page-role`: the keyword.
+  - With `subject`, the key is `lmd:p:<page key>:<keyword>:<hash of type + subject>`.
+  - `GET /decisions` returns `key`, `type`, `subject` and `page` on every row.
+- **[LinkMap] `page-role`** is the owner's choice between two pages.
+  - It carries `options: [{page, label}]` with no default, so it is never "Apply".
+  - On "Add to Work Plan" the decision records the page the owner chose (`choice`), and the work item names that page.
+- **[LinkMap] `backlink-redirect`** carries `from` (the old URL), `hops`, `finalStatus`, `referringDomains` and the proposed
+  one-hop https target.
+  - When a §10 site plan decision already covers the same old URL, RankLens shows the two together and does not create a second
+    `redirect` work item.
 
 ### 13.6 AI fix drafts on page changes
 - A `score_page` change may carry an optional `draft`: `{"text": "…", "format": "html | markdown | plain", "for":
-  "title | meta | h1 | section | faq | schema"}`, capped at 20,000 characters.
+  "title | meta | h1 | section | faq | schema | heading | first_line | mention | alt | image_filename"}`, capped at 20,000
+  characters.
+  - **[LinkMap]** The added `for` values are the kinds LinkMap writes. `image_filename` is for a new upload only.
+  - **[LinkMap]** Optional fields, shown on the card: `before` (the current text), `factsUsed: [{label, value, from}]`, and
+    `gate: "PASS" | "WARN"`. LinkMap never sends a draft that is waiting for a fact.
 - RankLens stores it with the decision, shows it on the card, and copies it into the work item's notes on "Add to Work Plan".
 - It is never applied to the client's site by RankLens.
 - No new result kind is needed; an unknown `for` is kept as text.
@@ -1003,4 +1027,6 @@ LinkMap-visible text. Reuse the functions the MCP tools already use; never a sec
   - Google's `coverageState` (e.g. "Crawled - currently not indexed");
   - `lastCrawled`, `googleCanonical`, `checkedAt`.
 - Pages not checked yet are `unknown`. Never inferred from impressions alone.
-- Until it is built, the owner imports the list by hand, as now.
+- **[LinkMap]** The body says whether Search Console is connected. `connected: false` gives an empty list, never "every page is
+  unknown". It also gives `checked` / `total` known pages. LinkMap's T2 check reads `verdict` and `coverageState`.
+- Until it is built, the owner imports the list by hand, as now. It replaces the import for a connected client.
