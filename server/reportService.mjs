@@ -367,6 +367,17 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     return out;
   }
 
+  /**
+   * The page behind a private link, for the public /r/<token> route: only while its client still exists and isn't in the trash. A deleted or
+   * trashed client's links stop working (a restored client's work again); the stored report itself is kept.
+   */
+  async function shared(token) {
+    const hit = store.byToken(token);
+    if (!hit) return null;
+    const snap = await vault.read(["project"]);
+    return (snap?.tables.project ?? []).some((p) => p && p.id === hit.client && !p.trashedAt && !p.deletedAt) ? hit : null;
+  }
+
   const shareOf = (r) => (r?.shareToken ? { token: r.shareToken, path: `/r/${r.shareToken}` } : null);
   const one = (r) => r && { ...r, share: shareOf(r), shareToken: undefined };
 
@@ -472,6 +483,7 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
   return {
     build,
     editHeadline,
+    shared,
     list,
     autoBuild,
     writeBaseline,

@@ -204,5 +204,23 @@ try {
   ok("#46: a headline saved while a rebuild runs isn't written over by the rebuild");
 }
 
+// --- #51: a private link works only while its client exists and isn't trashed ---------------------------------------------------
+{
+  const { store } = await openReportStore(":memory:");
+  const projects = [{ id: "c1", name: "Alpha" }];
+  const svc = createReportService({ store, vault: { read: async () => ({ tables: { project: projects } }) }, buildFor: async () => ({}), sendJson: () => {}, log: { warn() {} } });
+  store.saveDraft({ client: "c1", month: "2026-09", report: { headline: ["x"] }, html: "<p>ok</p>" });
+  const token = store.approve({ client: "c1", month: "2026-09" }).shareToken;
+  assert.equal((await svc.shared(token))?.html, "<p>ok</p>");
+  projects[0] = { ...projects[0], trashedAt: 1 };
+  assert.equal(await svc.shared(token), null, "a trashed client's link serves nothing");
+  projects.length = 0;
+  assert.equal(await svc.shared(token), null, "nor a deleted one's");
+  projects.push({ id: "c1", name: "Alpha" });
+  assert.equal((await svc.shared(token))?.html, "<p>ok</p>", "restored: the same link works again");
+  assert.equal(await svc.shared("x".repeat(32)), null);
+  ok("#51: a private link is served only while its client exists and isn't in the trash");
+}
+
 console.log("reports_check: all passed");
 process.exit(0);

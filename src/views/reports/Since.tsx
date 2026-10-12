@@ -8,7 +8,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { FillView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { PREPARED_KEY, baselineOf, baselineWrite, pageApprove, pageBuild, pageOne, pageShare, sinceOverview, type BaselineMeta, type PageKind, type SinceOverviewRow, type StoredBaseline, type StoredPage } from "@/lib/reports/client";
+import { PREPARED_KEY, baselineOf, baselineWrite, pageApprove, pageBuild, pageOne, pageShare, sinceOverview, type BaselineMeta, type PageKind, type SinceOverviewRow, type SinceRow, type StoredBaseline, type StoredPage } from "@/lib/reports/client";
 
 const when = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 const longDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
@@ -111,6 +111,8 @@ export function SinceReports({ tabs, kind = "since" }: { tabs: React.ReactNode; 
 function SincePanel({ kind, row, preparedBy, onChanged }: { kind: PageKind; row: SinceOverviewRow; preparedBy: string; onChanged: () => Promise<void> }) {
   const [base, setBase] = React.useState<{ startedOn: string | null; baseline: StoredBaseline | null; history: BaselineMeta[] } | undefined>(undefined);
   const [rep, setRep] = React.useState<StoredPage | null | undefined>(undefined);
+  // Every page of this kind the client has, newest first: an earlier approved page can still have a live link.
+  const [pages, setPages] = React.useState<SinceRow[]>([]);
   const [busy, setBusy] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [asking, setAsking] = React.useState(false);
@@ -121,6 +123,7 @@ function SincePanel({ kind, row, preparedBy, onChanged }: { kind: PageKind; row:
       const [b, r] = await Promise.all([baselineOf(row.client), pageOne(kind, row.client)]);
       setBase(b);
       setRep(r.report);
+      setPages(r.history ?? []);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -287,6 +290,26 @@ function SincePanel({ kind, row, preparedBy, onChanged }: { kind: PageKind; row:
                   Make a private link
                 </Button>
               )}
+            </div>
+          )}
+          {pages.some((p) => p.id !== rep.id && p.hasShare) && (
+            <div className="space-y-1.5 rounded-lg border bg-card p-3 text-xs">
+              <p className="text-sm font-medium">Earlier reports with a private link</p>
+              <p className="text-muted-foreground">These older approved reports can still be opened by anyone with their link.</p>
+              <ul className="space-y-1">
+                {pages
+                  .filter((p) => p.id !== rep.id && p.hasShare)
+                  .map((p) => (
+                    <li key={p.id} className="flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        Numbers {kind === "year" ? `through ${p.asOf}` : `as of ${longDay(p.asOf)}`}, approved {p.approvedAt ? when(p.approvedAt) : ""}
+                      </span>
+                      <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void act(`share-off-${p.id}`, () => pageShare(kind, row.client, p.id, "revoke"))}>
+                        {busy === `share-off-${p.id}` && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Turn the link off
+                      </Button>
+                    </li>
+                  ))}
+              </ul>
             </div>
           )}
           <iframe ref={frame} title={`${row.name}: ${kind === "year" ? "year in review" : "since we started"}`} srcDoc={rep.html} sandbox="allow-same-origin allow-modals" className="min-h-[30rem] w-full flex-1 rounded-lg border bg-white" />
