@@ -17,6 +17,7 @@
 
 import * as React from "react";
 import { normalizeDomain, projectDomain } from "@/lib/projectDomain";
+import { MatchedDomain } from "@/views/client/MatchedDomain";
 import * as Tabs from "@radix-ui/react-tabs";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Building2, Plus, Trash2, ListChecks, Upload, Check } from "lucide-react";
@@ -134,6 +135,8 @@ export function Client() {
     !!mine &&
     (changedKeys(mine.base.business, mine.business).length > 0 || changedKeys(mine.base.owner, mine.owner).length > 0);
   const [justSaved, setJustSaved] = React.useState(false);
+  // A Save that failed (storage full, the database closed) used to show nothing: the bar still said "Unsaved changes".
+  const [saveError, setSaveError] = React.useState<string | null>(null);
   /**
    * Bumped whenever the draft is thrown away, and used to key the forms.
    *
@@ -178,18 +181,24 @@ export function Client() {
   const save = React.useCallback(async () => {
     if (!project || !draft || draft.pid !== project.id) return;
     const d = draft;
+    setSaveError(null);
     // Only the fields the operator changed, laid onto a fresh read. Writing
     // the draft whole put back the record as it was when editing began, over
     // whatever else had landed since.
-    await db.transaction("rw", db.project, async () => {
-      const fresh = await db.project.get(d.pid);
-      if (!fresh) return;
-      await db.project.update(d.pid, {
-        business: mergeChanges(fresh.business ?? {}, d.base.business, d.business),
-        owner: mergeChanges(fresh.owner ?? {}, d.base.owner, d.owner),
-        updatedAt: Date.now(),
+    try {
+      await db.transaction("rw", db.project, async () => {
+        const fresh = await db.project.get(d.pid);
+        if (!fresh) throw new Error("this client is no longer here");
+        await db.project.update(d.pid, {
+          business: mergeChanges(fresh.business ?? {}, d.base.business, d.business),
+          owner: mergeChanges(fresh.owner ?? {}, d.base.owner, d.owner),
+          updatedAt: Date.now(),
+        });
       });
-    });
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : String(e));
+      return;
+    }
     setDraft(null);
     setFormKey((n) => n + 1);
     setJustSaved(true);
@@ -285,8 +294,10 @@ export function Client() {
             dirty ? "border-amber-300 bg-amber-50/90" : "bg-card/90",
           )}
         >
-          <span className="text-xs text-muted-foreground">
-            {dirty
+          <span className={cn("text-xs", saveError && dirty ? "text-red-700" : "text-muted-foreground")}>
+            {saveError && dirty
+              ? `Not saved: ${saveError}. Your changes are still here; try Save again.`
+              : dirty
               ? "Unsaved changes — nothing is stored until you save."
               : justSaved
                 ? "Saved."
@@ -334,6 +345,7 @@ export function Client() {
 
           <Tabs.Content value="business" className="outline-none">
             <StartDate project={project} />
+            <MatchedDomain project={project} />
             <BusinessForm key={formKey} b={current.business} onPatch={editBusiness} matchedDomain={projectDomain(project)} />
           </Tabs.Content>
 
@@ -772,7 +784,7 @@ function BusinessForm({ b, onPatch, matchedDomain }: { b: BusinessFacts; onPatch
           accept={(v) => !v.trim() || !!normalizeDomain(v)}
           placeholder="https://example.com"
           // The website is shown on schema and reports; every check, rank and link match uses the DOMAIN below, which this box does not change.
-          hint={matchedDomain && typed && typed !== matchedDomain ? `RankLens still matches this client on ${matchedDomain} (set on the project). Changing this box doesn't change that.` : undefined}
+          hint={matchedDomain && typed && typed !== matchedDomain ? `RankLens still matches this client on ${matchedDomain}. Changing this box doesn't change that: use Matched domain above.` : undefined}
         />
       </div>
 
