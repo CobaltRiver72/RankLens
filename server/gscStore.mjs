@@ -215,9 +215,10 @@ function createStore(db, file, DatabaseSync) {
         const ins = prep(
           `INSERT INTO ${spec.table} (site, day${colNames.map((c) => `, ${c}`).join("")}, clicks, impr, pos) ` +
             `VALUES (?, ?${colNames.map(() => ", ?").join("")}, ?, ?, ?) ` +
-            // A duplicate key inside one response (it should not happen) sums
-            // rather than failing the whole day.
-            `ON CONFLICT DO UPDATE SET clicks = clicks + excluded.clicks, impr = impr + excluded.impr, pos = excluded.pos`,
+            // A duplicate key (Google repeating a row across pages while the
+            // order shifts) keeps the first sighting rather than failing the
+            // whole day. It used to SUM, which doubled the row.
+            `ON CONFLICT DO NOTHING`,
         );
         for (const r of list) {
           const vals = spec.cols.map((c, i) => (c.dict ? dictId(c.dict, r.keys[i], cache) : r.keys[i]));

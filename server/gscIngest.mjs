@@ -6,7 +6,7 @@
 //   - days never fetched (on the first run, all 16 months Google still has);
 //   - the last few days, which Google keeps revising — re-fetched every run
 //     and REPLACED in place, never added alongside;
-// and nothing else. A day older than FINAL_AFTER_DAYS is marked final once
+// and nothing else. A day up to lastFinalDay() is marked final once
 // stored and is never fetched again, so after the first backfill a run costs
 // a handful of small requests per property.
 //
@@ -34,12 +34,34 @@ const DIMENSIONS = {
 
 const ROW_LIMIT = 25000; // the API's page size ceiling
 
-/** Google revises roughly the last three days; one more for timezone slack. */
+/**
+ * Google revises roughly the last three days of ITS calendar, which is Pacific time. The same lag the app reads as settled
+ * (src/lib/gsc/coverage.ts SETTLED_LAG_DAYS): the store used to count four UTC days, so for most of each day the app showed a
+ * "settled" day the store was still revising.
+ */
+export const SETTLED_LAG_DAYS = 3;
+
+/**
+ * A bound in UTC days that is never later than lastFinalDay() (Pacific today is UTC today or the day before). What the
+ * "is the history complete" checks count up to, with their own day of grace for the run that marks a day final.
+ */
 export const FINAL_AFTER_DAYS = 4;
 
 /** Days since epoch for "today" in UTC. */
 function todayDay(now = Date.now()) {
   return Math.floor(now / 86_400_000);
+}
+
+/** Days since epoch for today as Search Console counts it: the Pacific calendar day (the app's gscToday). */
+function pacificDay(now = Date.now()) {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(now));
+  const part = (type) => parts.find((p) => p.type === type)?.value ?? "";
+  return toDay(`${part("year")}-${part("month")}-${part("day")}`);
+}
+
+/** The last day Google no longer revises, as days since epoch: stored as final, never fetched again. */
+export function lastFinalDay(now = Date.now()) {
+  return pacificDay(now) - SETTLED_LAG_DAYS;
 }
 
 /** The oldest day Google still serves: 16 calendar months back. */
@@ -176,8 +198,7 @@ export function createGscIngest({ store, query, listSites, log = console, chunk 
       await pause();
     }
     if (!stillWanted(siteUrl)) return 0;
-    const today = todayDay(now());
-    await writeDays(siteUrl, from, to, rows, today - FINAL_AFTER_DAYS);
+    await writeDays(siteUrl, from, to, rows, lastFinalDay(now()));
     return to - from + 1;
   }
 
@@ -191,7 +212,12 @@ export function createGscIngest({ store, query, listSites, log = console, chunk 
       // replaced) every run until it is.
       const today = todayDay(now());
       const days = store.daysToFetch(siteUrl, earliestAvailableDay(now()), today);
-      for (const run of chunkDays(days, chunk)) {
+      // A day that turns final in this run is never fetched in the same request as the days still in progress: their numbers
+      // move while the pages are read, so Google's order shifts and a row can be skipped — and a final day is never fetched
+      // again. Settled days are fetched apart (newest-first still: the days in progress, then the settled ones).
+      const finalUpTo = lastFinalDay(now());
+      const runs = [...chunkDays(days.filter((d) => d > finalUpTo), chunk), ...chunkDays(days.filter((d) => d <= finalUpTo), chunk)];
+      for (const run of runs) {
         // Untracked or deleted mid-backfill: stop before writing its days back.
         if (!stillWanted(siteUrl)) break;
         written += await fetchRun(siteUrl, run.from, run.to);
