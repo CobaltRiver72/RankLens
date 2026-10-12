@@ -874,8 +874,8 @@ export async function serpScreenshot(taskId, opts = {}) {
   const api = new URL(dataforseoBase());
   if (u.protocol !== "https:" && u.origin !== api.origin) throw new Error("The picture link is not https; it was not followed");
   // Any host but the API's own goes through the guarded fetch: private and local addresses refused on every hop (a redirect
-  // included), and the body capped as it is read.
-  if (u.origin !== api.origin) {
+  // included), and the body capped as it is read. `opts.fetchImage` replaces it in tests.
+  if (u.origin !== api.origin && !opts.fetchImage) {
     const res = await safeFetch(link, { timeoutMs: 120_000, maxBytes: MAX_SHOT_BYTES });
     if (!res.ok) {
       res.cancel();
@@ -890,7 +890,7 @@ export async function serpScreenshot(taskId, opts = {}) {
     }
     return { bytes, contentType: res.headers.get("content-type") || "" };
   }
-  const res = await fetch(link, { signal });
+  const res = await (opts.fetchImage ?? fetch)(link, { signal });
   if (!res.ok) throw new Error(`The picture could not be downloaded (HTTP ${res.status})`);
   const len = Number(res.headers.get("content-length") || 0);
   if (len > MAX_SHOT_BYTES) throw new Error("The picture is larger than 10 MB; it was not stored");

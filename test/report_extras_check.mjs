@@ -331,7 +331,8 @@ function fakeVault(tables) {
     return Response.json({ status_code: 40400 }, { status: 404 });
   };
   try {
-    const got = await serpScreenshot("TASK9", { login: "l", password: "p" });
+    // The picture's own host is fetched through safeFetch in production; here through the fake above.
+    const got = await serpScreenshot("TASK9", { login: "l", password: "p", fetchImage: (u, i) => globalThis.fetch(u, i) });
     assert.deepEqual(calls[0].body, [{ task_id: "TASK9" }]);
     assert.equal(Buffer.compare(got.bytes, PNG), 0);
     assert.equal(screenshotUrl({ result: [{ items: [{ image: IMG }] }] }), IMG);
