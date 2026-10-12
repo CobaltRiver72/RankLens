@@ -20,9 +20,11 @@ function hrefOf(domain: string): string {
   return `https://${domain}`;
 }
 
-function fmtPrice(n: number | undefined) {
+function fmtPrice(n: number | undefined, currency?: string) {
   if (n == null || Number.isNaN(n)) return <span className="text-muted-foreground">—</span>;
-  return <span className="tabular-nums">${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>;
+  // A sheet's € or £ price is shown in its own currency, never as dollars.
+  const sign = !currency || currency === "USD" ? "$" : currency === "EUR" ? "€" : currency === "GBP" ? "£" : `${currency} `;
+  return <span className="tabular-nums">{sign}{n.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>;
 }
 
 function fmtNum(n: number | undefined) {
@@ -161,7 +163,7 @@ export const vendorColumns: ColumnDef<LinkVendor, unknown>[] = [
     size: 100,
     sortUndefined: "last",
     meta: { label: "Min price", align: "right" } satisfies ColumnMetaRL,
-    cell: ({ row }) => fmtPrice(row.original.minPrice),
+    cell: ({ row }) => fmtPrice(row.original.minPrice, row.original.priceCurrency),
   },
   {
     id: "avgPrice",
@@ -170,7 +172,7 @@ export const vendorColumns: ColumnDef<LinkVendor, unknown>[] = [
     size: 100,
     sortUndefined: "last",
     meta: { label: "Avg price", align: "right" } satisfies ColumnMetaRL,
-    cell: ({ row }) => fmtPrice(row.original.avgPrice),
+    cell: ({ row }) => fmtPrice(row.original.avgPrice, row.original.priceCurrency),
   },
   {
     id: "medianPrice",
@@ -179,7 +181,7 @@ export const vendorColumns: ColumnDef<LinkVendor, unknown>[] = [
     size: 100,
     sortUndefined: "last",
     meta: { label: "Median price", align: "right", defaultHidden: true } satisfies ColumnMetaRL,
-    cell: ({ row }) => fmtPrice(row.original.medianPrice),
+    cell: ({ row }) => fmtPrice(row.original.medianPrice, row.original.priceCurrency),
   },
   {
     // Live check wins when present — it's a fresher, RankLens-verified number;

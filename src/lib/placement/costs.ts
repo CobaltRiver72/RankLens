@@ -132,13 +132,20 @@ export function spendBy(items: readonly LinkPlanItem[], by: "vendor" | "project"
 /** For sorting only — never shown as a total across currencies. */
 const sumMoney = (m: Money) => Object.values(m).reduce((a, b) => a + b, 0);
 
-/** What a month's press releases cost to distribute (sent or later, one per release month and version chain). */
+/**
+ * What a month's press releases cost to distribute: sent or later, ONE per client and month (the version chain). Two sent versions of the same
+ * release are one distribution: the newest version with a cost counts, not both ($300, not $600).
+ */
 export function prSpend(releases: readonly PrRelease[]): Money {
   const out: Money = {};
+  const newest = new Map<string, PrRelease>();
   for (const r of releases) {
-    if (!["sent", "published"].includes(r.status)) continue;
-    add(out, r.distribution?.currency, r.distribution?.cost ?? 0);
+    if (!["sent", "published"].includes(r.status) || !r.distribution?.cost) continue;
+    const k = `${r.projectId}|${r.month}`;
+    const cur = newest.get(k);
+    if (!cur || r.version > cur.version) newest.set(k, r);
   }
+  for (const r of newest.values()) add(out, r.distribution?.currency, r.distribution?.cost ?? 0);
   return out;
 }
 

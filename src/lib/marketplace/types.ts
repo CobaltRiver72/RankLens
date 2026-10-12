@@ -36,6 +36,8 @@ export interface LinkVendor {
   minPrice?: number;
   avgPrice?: number;
   medianPrice?: number;
+  /** The prices' currency when a sheet said so ("€120", "GBP"): 3 letters. Absent: dollars, as before. */
+  priceCurrency?: string;
   sellersCount?: number; // how many distinct sellers offer this domain
   // Link-profile metrics as exported (Ahrefs-sourced via the marketplace tool,
   // NOT independently verified by RankLens — see importDomainRating/Traffic

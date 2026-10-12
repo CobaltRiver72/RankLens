@@ -491,6 +491,14 @@ async function main(): Promise<void> {
     const again = (await db.linkVendor.where("domain").equals("seller-site.com").first())!;
     eq(again.contacts.length, 3, "a case-variant email isn't added a second time");
   }
+  {
+    // #59: a plain "Price" column is the price; "€90" is 90 euros, not dollars
+    await importVendorCsv(new File(["Domain,Price\neuro-site.com,€90\nplain-site.com,40\n"], "prices.csv"));
+    const eu = (await db.linkVendor.where("domain").equals("euro-site.com").first())!;
+    const plain = (await db.linkVendor.where("domain").equals("plain-site.com").first())!;
+    eq({ price: eu.minPrice, cur: eu.priceCurrency }, { price: 90, cur: "EUR" }, "a Price column is read, with its currency");
+    eq({ price: plain.minPrice, cur: plain.priceCurrency }, { price: 40, cur: undefined }, "no sign: dollars, as before");
+  }
 
   // [M6] ----------------------------------------------------------------------
   console.log("\n[M6] UTF-16 Ahrefs exports decode");

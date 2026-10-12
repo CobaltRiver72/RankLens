@@ -70,7 +70,8 @@ export async function addLinkPlanItem(input: NewPlanInput): Promise<string> {
     vendorId: vendor?.id,
     vendorDomain: input.vendorDomain?.trim().toLowerCase() || undefined,
     price: input.price ?? vendor?.minPrice ?? vendor?.avgPrice,
-    currency: /^[A-Za-z]{3}$/.test(input.currency ?? "") ? (input.currency as string).toUpperCase() : "USD",
+    // The vendor's price comes in the vendor's currency; a typed price in the one typed with it.
+    currency: input.price == null && vendor?.priceCurrency && (vendor.minPrice ?? vendor.avgPrice) != null ? vendor.priceCurrency : /^[A-Za-z]{3}$/.test(input.currency ?? "") ? (input.currency as string).toUpperCase() : "USD",
     status: input.status ?? "planned",
     ...(input.notes ? { notes: input.notes } : {}),
     createdBy: "operator",

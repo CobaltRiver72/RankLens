@@ -13,7 +13,7 @@
 // the caller passes as `preparedBy` (never added here).
 // ---------------------------------------------------------------------------
 
-import { formatMoney, spendSummary } from "../placement/costs.ts";
+import { formatMoney, prSpend, spendSummary } from "../placement/costs.ts";
 import { addDays } from "../placement/results.ts";
 import { monthSyndicationReport, type SyndicationRecord } from "../pr/syndicationRows.ts";
 import { pageKey } from "../rank/trackedPositions.ts";
@@ -377,7 +377,7 @@ export function buildReport(i: ReportInput): ClientReport {
         const mine = rep.rows.filter((row) => i.syndication.find((s) => s.id === row.id)?.prReleaseId === r.id);
         return { headline: r.headline, status: r.status, placements: mine.length, live: mine.filter((row) => row.state === "live").length, independentSources: new Set(mine.filter((row) => row.state === "live").map((row) => row.network)).size, ...(r.distribution?.cost ? { cost: formatMoney({ [(r.distribution.currency || "USD").toUpperCase()]: r.distribution.cost }) } : {}) };
       }),
-      spend: formatMoney(rels.reduce((m: Record<string, number>, r) => (["sent", "published"].includes(r.status) && r.distribution?.cost ? { ...m, [(r.distribution.currency || "USD").toUpperCase()]: (m[(r.distribution.currency || "USD").toUpperCase()] ?? 0) + r.distribution.cost } : m), {})),
+      spend: formatMoney(prSpend(rels)),
       summary: `${rep.summary.totalPlacements} placements, ${rep.summary.live} live, from ${rep.summary.independentSources} independent source${rep.summary.independentSources === 1 ? "" : "s"}`,
     };
     for (const w of rep.summary.warnings) notes.push(w);

@@ -39,6 +39,10 @@ const item = (over) => ({ id: "i", projectId: "p1", month: "2026-10", targetPage
   const months = budgetByMonth([...items, item({ id: "g", month: "2026-11", status: "ordered", price: 300 })], [{ id: "b1", projectId: "p1", month: "2026-10", amount: 400, currency: "USD", createdAt: 1, updatedAt: 1 }, { id: "b2", projectId: "p1", month: "2026-11", amount: 250, currency: "USD", createdAt: 1, updatedAt: 1 }]);
   assert.deepEqual(months.map((m) => [m.month, m.remaining, m.overBudget]), [["2026-10", -70, true], ["2026-11", -50, true]]);
   assert.deepEqual(prSpend([{ status: "sent", distribution: { service: "EIN", cost: 399, currency: "USD" } }, { status: "draft", distribution: { service: "EIN", cost: 399 } }]), { USD: 399 });
+  // #59: two sent versions of one month's release are one distribution
+  const v = (version, status) => ({ id: `r${version}`, projectId: "p1", month: "2026-10", version, status, distribution: { service: "EIN", cost: 300, currency: "USD" } });
+  assert.deepEqual(prSpend([v(1, "sent"), v(2, "published")]), { USD: 300 }, "$300, not $600");
+  assert.deepEqual(prSpend([v(1, "sent"), { ...v(1, "sent"), id: "x", projectId: "p2" }]), { USD: 600 }, "two clients' releases are two");
   assert.equal(formatMoney({ USD: 1234.5, EUR: 80 }), "$1,234.5 + EUR 80");
   // Never card or bank details.
   assert.equal(looksLikePaymentDetails("4111 1111 1111 1111"), true, "Luhn-valid card");
