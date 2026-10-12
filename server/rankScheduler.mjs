@@ -59,6 +59,8 @@ const EVENTS_VERSION = 2; // 2: the target page is TrackedKeyword.pageUrl (v1 lo
 const DAY_MS = 86_400_000;
 /** After this many failed checks in a row a map or Local Finder keyword waits a week, not a day. */
 const LIST_FAILS_BEFORE_WEEK = 3;
+/** How long a timed-out organic task is asked for again before it is given up on (DataForSEO keeps it 30 days). */
+const COLLECT_FOR_MS = 3 * DAY_MS;
 /** Scheduled checks closer together than this belong to one run. */
 const RUN_GAP_MS = 30 * 60_000;
 
@@ -686,6 +688,72 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
     return { wrote };
   }
 
+  /** The vault's "latest" rows for fresh organic checks, leaving out the ones set aside as suspect. */
+  function latestOf(fresh, aside) {
+    return fresh
+      .filter((f) => !aside.has(f.row.id))
+      .map((f) => {
+        const { proof, ...rest } = f.row;
+        return { ...rest, id: scheduledRowId(f.c.project.id, f.c.keyword, f.g.loc.locationName, f.g.device), items: compactSerpItems(f.row.items, projectDomain(f.c.project)), ...proofFields(proof ? { ...f.row, ...proofRow(proof) } : f.row), createdBy: SCHEDULE_ACTOR };
+      });
+  }
+
+  /**
+   * Organic checks that timed out after they were posted (paid for): DataForSEO keeps the answer, free, for 30 days. Each pass asks once for the
+   * ones written down (no waiting), stores an answer as the check that was bought (at the time its failure was recorded), judges it like any other, and puts it
+   * in the vault only when no good check is newer. Given up on after three days. Returns how many were read.
+   */
+  async function collectOrganic(tables) {
+    const tasks = store.pendingListTasks("organic");
+    if (!tasks.length || typeof serp?.poll !== "function" || serp.available?.() === false) return 0;
+    const at = now();
+    const by = new Map(tasks.map((t) => [t.taskId, t]));
+    const fresh = [];
+    let read = 0;
+    try {
+      await serp.poll(tasks.map((t) => ({ id: t.taskId, taskId: t.taskId, item: t.request.item })), { deadline: 0, initialDelayMs: 0 }, (r) => {
+        const t = by.get(r.taskId);
+        if (!t) return;
+        if (r.error) {
+          // Still not answered: asked again next pass, for three days. Any other answer (not found, refused) is final.
+          if (!/timed out/i.test(String(r.error)) || at - t.postedAt > COLLECT_FOR_MS) store.finishListTask(t.taskId);
+          return;
+        }
+        const q = t.request;
+        const newer = store.lastGood(q.projectId, q.keyword, q.loc.locationName, q.device);
+        const row = {
+          id: `${scheduledRowId(q.projectId, q.keyword, q.loc.locationName, q.device)}|${t.postedAt}|collected`,
+          projectId: q.projectId,
+          keyword: q.keyword,
+          locationScope: q.loc.scope,
+          ...(q.loc.locationCode != null ? { locationCode: q.loc.locationCode } : {}),
+          locationName: q.loc.locationName,
+          device: q.device,
+          checkedAt: t.postedAt,
+          items: r.items ?? [],
+          itemTypes: r.itemTypes ?? [],
+          depth: q.depth,
+          ...(r.proof ? { proof: r.proof } : {}),
+          taskId: t.taskId,
+          ...(q.from ? { checkedFrom: q.from } : {}),
+        };
+        store.addCheck(row, "schedule");
+        store.finishListTask(t.taskId);
+        read++;
+        const project = (tables.project || []).find((p) => p?.id === q.projectId && !p.trashedAt && !p.deletedAt);
+        const tracked = (tables.trackedKeyword || []).find((k) => k?.id === q.trackedId) ?? null;
+        if (project && (!newer || newer.checkedAt < t.postedAt)) fresh.push({ row, project, tracked, g: { loc: q.loc, device: q.device, depth: q.depth }, c: { project, keyword: q.keyword } });
+      });
+    } catch (e) {
+      log.warn?.(`[rank] collecting timed-out checks: ${e?.message || e}`); // they stay written down: asked again next pass
+    }
+    if (fresh.length) {
+      const w = await writeLatest(latestOf(fresh, judge(fresh)));
+      if (w.failed) log.warn?.(`[rank] collected checks were stored, but not put in the vault: ${w.failed}`);
+    }
+    return read;
+  }
+
   /**
    * One pass: copy hand-made checks, then check what is due.
    * `projectId` limits it to one client; `force` checks that client's scheduled keywords now, due or not.
@@ -708,6 +776,9 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
       }
       const snap = await vault.read(["project", "trackedKeyword"]);
       if (!snap) return { ...run, note: "no vault yet" };
+      // Organic checks that timed out after they were paid for: read by task id, free.
+      const collected = await collectOrganic(snap.tables);
+      if (collected) run.collected = collected;
       // Monthly competitor backlink pulls, for clients that switched them on (lib/market/pullSchedule.ts).
       if (pullCompetitor && !force) run.pulls = await duePulls(snap.tables, projectId);
       const { groups, skipped, due } = dueOf(snap.tables, { projectId, force });
@@ -775,6 +846,11 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
             store.addCheck(row, "schedule");
             if (r.error) {
               run.failed++;
+              // Timed out AFTER it was posted, so already paid for: its task id is written down and a later pass reads the answer, free
+              // (collectOrganic), instead of it being bought again.
+              if (r.taskId && /timed out/i.test(String(r.error))) {
+                store.addListTask({ taskId: r.taskId, kind: "organic", project: c.project.id, postedAt: checkedAt, request: { projectId: c.project.id, keyword: c.keyword, trackedId: c.tracked?.id ?? null, loc: g.loc, device: g.device, depth: g.depth, from: c.from, item: req[Number(r.id)] } });
+              }
               continue;
             }
             run.checked++;
@@ -787,13 +863,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
       const aside = judge(fresh);
       run.suspect = aside.size;
       if (aside.size) run.suspectWhy = [...new Set(aside.values())].slice(0, 3);
-      const latestRows = fresh
-        .filter((f) => !aside.has(f.row.id))
-        .map((f) => {
-          const { proof, ...rest } = f.row;
-          return { ...rest, id: scheduledRowId(f.c.project.id, f.c.keyword, f.g.loc.locationName, f.g.device), items: compactSerpItems(f.row.items, projectDomain(f.c.project)), ...proofFields(proof ? { ...f.row, ...proofRow(proof) } : f.row), createdBy: SCHEDULE_ACTOR };
-        });
-      const w = await writeLatest(latestRows);
+      const w = await writeLatest(latestOf(fresh, aside));
       if (w.failed) run.vault = `the latest checks were stored, but not put in the vault: ${w.failed}`;
       await runMapsPass(snap.tables, run, { projectId, force });
       await runFinderPass(snap.tables, run, { projectId, force });
@@ -942,5 +1012,10 @@ export function dataforseoSerp(env = process.env) {
     return serpCheck(items, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, mode: "standard", locationBook: await locationBookFor(env) });
   };
   fn.available = () => !!(env.DATAFORSEO_LOGIN && env.DATAFORSEO_PASSWORD);
+  /** Free: read posted tasks again by id (a check that timed out after it was paid for). */
+  fn.poll = async (tasks, opts, onResult) => {
+    const { serpPoll } = await import("../companion/providers/dataforseo.mjs");
+    return serpPoll(tasks, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, ...opts }, onResult);
+  };
   return fn;
 }

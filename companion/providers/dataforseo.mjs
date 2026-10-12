@@ -742,6 +742,14 @@ const authOf = (opts) => {
   return authHeader(opts.login, opts.password);
 };
 
+/**
+ * Read posted organic tasks again by their ids (free): `tasks` [{ id, taskId, item }]. The scheduler uses it for a scheduled check that timed out
+ * after it was posted and paid for; a task still not answered at `opts.deadline` comes back as a "timed out" error and can be asked for later.
+ */
+export function serpPoll(tasks, opts = {}, onResult) {
+  return pollDurable("organic", tasks, buildSerpResult, authOf(opts), { deadline: opts.deadline ?? Date.now() + BATCH_DEADLINE_MS, signal: opts.signal, initialDelayMs: opts.initialDelayMs, delayMs: opts.delayMs }, onResult);
+}
+
 /** Post Google Maps tasks (PAID). One `{ id, taskId | error }` per item. */
 export async function mapsPost(items, opts = {}) {
   const auth = authOf(opts);
