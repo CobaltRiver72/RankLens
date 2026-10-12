@@ -88,6 +88,8 @@ export interface ClientInfo {
   name: string;
   /** yyyy-mm of the client's start date, when known: before it the client is not counted as active. */
   startedMonth?: string | null;
+  /** yyyy-mm the client was put in the trash or deleted: after it the client is not counted as active (before it, it still was). */
+  endedMonth?: string | null;
   /** A sample project or one the owner left out (a setting): never given a share. */
   excluded?: boolean;
 }
@@ -298,5 +300,5 @@ export function sumItems(items: readonly CostItem[]): Sums {
 
 /** Clients that carry a share of the shared costs in a month. */
 export function activeClientsIn(clients: readonly ClientInfo[], month: string): ClientInfo[] {
-  return clients.filter((c) => !c.excluded && (!c.startedMonth || c.startedMonth <= month));
+  return clients.filter((c) => !c.excluded && (!c.startedMonth || c.startedMonth <= month) && (!c.endedMonth || month <= c.endedMonth));
 }

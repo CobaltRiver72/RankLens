@@ -46,13 +46,26 @@ export function createCostApi({ store, measurer, vault, sendJson, now = Date.now
     const snap = await vault.read(["project"]).catch(() => null);
     return (snap?.tables.project ?? []).filter((p) => p && p.id && !p.trashedAt && !p.deletedAt);
   }
-  /** The clients costs are split across: every live project, with the sample ones and the owner's list marked as left out. */
-  async function clients() {
+  /**
+   * The clients costs are split across: every live project, with the sample ones and the owner's list marked as left out. With `withEnded`, also
+   * the ones since trashed or deleted, each with the month it ended: a past month is split across the clients of THAT month, not today's. That read
+   * must not fail quietly: an unreadable vault is an error, not "no client is active".
+   */
+  async function clients({ withEnded = false } = {}) {
     const left = new Set(store.setting("excludedClients", []));
-    return (await projects()).map((p) => ({
+    let list;
+    if (withEnded) {
+      const snap = await vault.read(["project"]).catch(() => {
+        throw bad(503, "clients-unreadable", "The client list couldn't be read just now, so costs can't be split across clients. Try again in a moment.");
+      });
+      list = (snap?.tables.project ?? []).filter((p) => p && p.id);
+    } else list = await projects();
+    const monthOf = (ms) => (Number.isFinite(Number(ms)) && Number(ms) > 0 ? new Date(Number(ms)).toISOString().slice(0, 7) : null);
+    return list.map((p) => ({
       id: p.id,
       name: p.name || p.id,
       startedMonth: /^\d{4}-\d{2}/.test(String(p.startedOn ?? "")) ? String(p.startedOn).slice(0, 7) : null,
+      ...(p.trashedAt || p.deletedAt ? { endedMonth: monthOf(p.deletedAt ?? p.trashedAt) } : {}),
       excluded: left.has(p.id) || NOT_A_CLIENT.test(String(p.name ?? "").trim()),
     }));
   }
@@ -67,7 +80,7 @@ export function createCostApi({ store, measurer, vault, sendJson, now = Date.now
   async function report(month = ym(now())) {
     if (!MONTH_RE.test(month)) throw bad(400, "bad-request", "month must be yyyy-mm");
     const from = addMonths(month, -11);
-    const [{ items: measured, problems }, clientList] = await Promise.all([measurer.measured(from, month), clients()]);
+    const [{ items: measured, problems }, clientList] = await Promise.all([measurer.measured(from, month), clients({ withEnded: true })]);
     const r = buildCostReport({
       month,
       generatedOn: today(),
@@ -148,7 +161,7 @@ export function createCostApi({ store, measurer, vault, sendJson, now = Date.now
   /** One month's grid. */
   async function platformGrid(month) {
     checkMonth(month);
-    return buildPlatformGrid({ month, platforms: store.platforms(), cells: store.gridCells(month), clients: await clients() });
+    return buildPlatformGrid({ month, platforms: store.platforms(), cells: store.gridCells(month), clients: await clients({ withEnded: true }) });
   }
 
   /**

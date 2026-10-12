@@ -16,7 +16,7 @@
 // ---------------------------------------------------------------------------
 
 import type { LinkBudget, LinkPlanItem } from "../linkplan/model.ts";
-import { SPENDING_STATUSES } from "../linkplan/model.ts";
+import { isSpent } from "../linkplan/model.ts";
 import type { PrRelease } from "./types.ts";
 
 export type Money = Record<string, number>;
@@ -33,7 +33,8 @@ export function itemCost(i: Pick<LinkPlanItem, "price" | "fees">): number {
   return round2((i.price ?? 0) + (i.fees ?? 0));
 }
 
-export const isCommitted = (i: Pick<LinkPlanItem, "status">) => SPENDING_STATUSES.includes(i.status);
+/** Ordered or later, or paid and then cancelled: a cancelled link's paid money stays spent (lib/linkplan/model.ts isSpent). */
+export const isCommitted = (i: Pick<LinkPlanItem, "status" | "paidAt">) => isSpent(i);
 export const isVerified = (i: Pick<LinkPlanItem, "status" | "lastCheck">) => i.status === "verified" && (!i.lastCheck || i.lastCheck.outcome === undefined || i.lastCheck.outcome === "verified");
 
 export interface SpendSummary {
