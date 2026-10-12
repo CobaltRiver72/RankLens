@@ -229,7 +229,7 @@ Click a marker to see what it was and Did it work? for it.
 |---|---|---|
 | Monthly client report | This month vs last month, work done with proof | Have |
 | **Since we started** | Baseline vs now, on one page: clicks, impressions, keyword positions, map grid (first scan beside the newest), AI Visibility (first round vs now, with the first answers' text), reviews and rating, links built, work done | **Built 2026-10-09** (Reports → Since we started) |
-| **Year in review** | 12 monthly frozen summaries as trends, the biggest wins, what worked best (from §5.5), next year's plan | **Built 2026-10-09** (Reports → Year in review). It says how many months it covers until 12 are stored. *What worked best* is wired to a provider seam (`patterns` in `server/reportService.mjs`, shape `{label, measured, gains, typical}[]`) and stays out of the page until the Learn phase's playbook table supplies it |
+| **Year in review** | 12 monthly frozen summaries as trends, the biggest wins, what worked best (from §5.5), next year's plan | **Built 2026-10-09** (Reports → Year in review). It says how many months it covers until 12 are stored. *What worked best* now comes from the Learn phase's playbook table (`patterns` in `server/reportService.mjs`, wired in `server/index.mjs`); it shows only kinds of change with 5 or more measured results, and the section is left out when there are none |
 | **CEO portfolio** | Every client: start vs now, one line each, with totals (clicks gained, keywords on page 1, map coverage), plus the playbook table | **Built 2026-10-09** (Reports → All clients). Internal, built on demand from each baseline against its newest monthly summary; a client missing either side is listed with what is missing |
 
 Every report:
