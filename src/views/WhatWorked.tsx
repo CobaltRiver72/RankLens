@@ -32,6 +32,8 @@ function useStudy<T>(load: () => Promise<T>, deps: React.DependencyList) {
   const [loading, setLoading] = React.useState(true);
   React.useEffect(() => {
     let off = false;
+    // A new read drops the old table: it belonged to the other client (or scope), and a failed read must not leave it on screen.
+    setData(null);
     setLoading(true);
     setError(null);
     load().then(
@@ -76,7 +78,8 @@ export function WhatWorked() {
           <Playbook client={client} />
         </Tabs.Content>
         <Tabs.Content value="links" className="min-h-0 flex-1 outline-none">
-          <Links client={client} />
+          {/* Keyed by client: the page picked for one client isn't kept for the next. */}
+          <Links key={client} client={client} />
         </Tabs.Content>
       </Tabs.Root>
     </FillView>
