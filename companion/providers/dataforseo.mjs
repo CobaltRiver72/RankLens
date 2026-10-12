@@ -21,6 +21,7 @@
 // Request/response handling follows the DataForSEO v3 docs.
 
 import { normalizeUrl } from "../checks.mjs";
+import { safeFetch } from "../net.mjs";
 import { createLocationBook } from "./locations.mjs";
 
 const LIVE_BASE = "https://api.dataforseo.com";
@@ -856,8 +857,8 @@ export function screenshotUrl(task) {
 }
 
 /**
- * Ask for the picture of one stored SERP task and download it (at most 10 MB). The link is only followed when it is https, or on
- * the same host as the API itself (the sandbox and the test fake): nothing else the answer names is fetched.
+ * Ask for the picture of one stored SERP task and download it (at most 10 MB). The link is only followed when it is https (through
+ * safeFetch), or on the same host as the API itself (the sandbox and the test fake): nothing else the answer names is fetched.
  * @returns {Promise<{ bytes: Buffer, contentType: string }>}
  */
 export async function serpScreenshot(taskId, opts = {}) {
@@ -872,6 +873,23 @@ export async function serpScreenshot(taskId, opts = {}) {
   const u = new URL(link);
   const api = new URL(dataforseoBase());
   if (u.protocol !== "https:" && u.origin !== api.origin) throw new Error("The picture link is not https; it was not followed");
+  // Any host but the API's own goes through the guarded fetch: private and local addresses refused on every hop (a redirect
+  // included), and the body capped as it is read.
+  if (u.origin !== api.origin) {
+    const res = await safeFetch(link, { timeoutMs: 120_000, maxBytes: MAX_SHOT_BYTES });
+    if (!res.ok) {
+      res.cancel();
+      throw new Error(`The picture could not be downloaded (HTTP ${res.status})`);
+    }
+    let bytes;
+    try {
+      bytes = await res.buffer();
+    } catch (e) {
+      if (/cap/.test(String(e?.message))) throw new Error("The picture is larger than 10 MB; it was not stored");
+      throw e;
+    }
+    return { bytes, contentType: res.headers.get("content-type") || "" };
+  }
   const res = await fetch(link, { signal });
   if (!res.ok) throw new Error(`The picture could not be downloaded (HTTP ${res.status})`);
   const len = Number(res.headers.get("content-length") || 0);
