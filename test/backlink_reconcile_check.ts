@@ -241,7 +241,8 @@ assert(!!zetaDom && zetaDom.inDataforseo && !zetaDom.inAhrefs, "dataforseo_refdo
 assert(!!zetaDom && zetaDom.dataforseoLinkCount === 7 && zetaDom.linkCount === 7, "refdomains linkCount carried (7)");
 assert(!!zetaDom && zetaDom.bucket === "crawler-unverified", "DataForSEO domain-only → crawler-unverified");
 assert(!!deltaDom && deltaDom.inDataforseo && deltaDom.inAhrefs && deltaDom.dataforseoLinkCount === 4, "delta.com in both, refdomains count 4");
-assert(!!epsDom && epsDom.inDataforseo && epsDom.dataforseoLinkCount === 1, "link-level DataForSEO presence rolls up to the domain");
+// Audit fix #57: epsilon's one link is lost, so it is seen in DataForSEO but counts no live link.
+assert(!!epsDom && epsDom.inDataforseo && epsDom.dataforseoLinkCount === undefined && epsDom.linkCount === 0, "link-level DataForSEO presence rolls up to the domain; a lost link counts no live link");
 
 if (failures > 0) {
   console.error(`\n${failures} assertion(s) FAILED`);

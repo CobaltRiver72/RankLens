@@ -154,7 +154,8 @@ const section = costsSection(rep);
 assert.equal(section.perClient.length, 2);
 const html = renderPortfolioHtml(buildPortfolio({ generatedOn: "2026-10-09", rows: [], costs: section }));
 assert.match(html, /Costs and savings/);
-assert.match(html, /about \$640–\$760/);
+// #58: the section reads a running month (the 9th), so the other tools are priced for 9 of 31 days.
+assert.match(html, /about \$180–\$220/);
 assert.match(html, /One/);
 assert.match(html, /Internal: not for clients/);
 assert.ok(!/Costs and savings/.test(renderPortfolioHtml(buildPortfolio({ generatedOn: "2026-10-09", rows: [] }))), "no costs store, no section");

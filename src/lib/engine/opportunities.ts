@@ -1,5 +1,5 @@
 import type { QueryRow, PageRow } from "@/lib/db";
-import { expectedCtr, hasPosition, targetPosition } from "./ctrCurve";
+import { expectedCtr, hasPosition, targetPosition } from "./ctrCurve.ts";
 
 export interface Metric {
   clicks: number;

@@ -172,7 +172,10 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
     let added = 0;
     for (const c of snap.tables.serpCheck || []) {
       if (!c?.id || String(c.id).startsWith("sched|") || c.error) continue;
-      if (store.addCheck(c)) added++;
+      // A check the app set aside as wrong (suspect) keeps that flag in the store too, or the store's history would read it as a good
+      // check (PM review 2026-10-12: rank_history and serp_snapshot read the store since audit fix #65).
+      if (store.addCheck(c, undefined, c.suspect ? { suspect: c.suspect } : {})) added++;
+      else if (c.suspect) store.markSuspect(c.id, c.suspect);
     }
     state.mirroredAt = now();
     return added;

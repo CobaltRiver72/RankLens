@@ -625,7 +625,7 @@ async function main() {
     assert.ok(!res.results.some((x) => x.id === open.item.id), "an item that isn't done has no result");
     assert.ok(r.overlaps.googleUpdates.some((u) => /May 2026 core update/.test(u.name)), "the May update is listed beside it");
     assert.equal(r.label, "indicative-not-proof");
-    assert.ok(res.byKind.some((k) => k.kind === "title-meta" && k.tooFewToSay === true));
+    assert.equal(res.byKind, undefined, "audit fix #67: the kinds table is what_works, not work_results");
     const none = await call("work_results", { project: P2.id });
     assert.equal(none.searchConsole.connected, false, "no Search Console connection: nothing is read, and it says so");
     log("  ok: work_results — a finished page item judged against the site, with the May update beside it; unfinished items skipped; no Search Console, no result");

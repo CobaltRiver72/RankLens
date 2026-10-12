@@ -248,7 +248,9 @@ async function main() {
   assert.ok(r.windows[0].before.clicks > 0);
   assert.ok(["flat", "improved", "declined", "mixed", "too-little-data"].includes(r.verdict));
   assert.ok(r.windows[0].restOfSiteChange, "the rest of the site's move is beside it");
-  assert.equal(res.byKind.find((k) => k.kind === "title-meta").tooFewToSay, true);
+  // Audit fix #67: which KINDS of work tend to work is what_works (the app's What Worked), not this tool.
+  assert.equal(res.byKind, undefined);
+  assert.match(res.note, /what_works/);
   log(`  ok: work_results — ${r.verdict}: ${r.note}`);
 
   // --- the monthly client report ----------------------------------------------------------------

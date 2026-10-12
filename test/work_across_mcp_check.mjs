@@ -110,7 +110,9 @@ const TODAY = "2026-10-14"; // a Wednesday; the all-clients read is told this so
 async function main() {
   await startServer();
   await browserLogin();
-  const seeded = await browserPut({ project: [A, B, T], workItem: [], annotation: [], linkPlanItem: [], prRelease: [], syndication: [], playbook: [], gamePlanItem: [], trackedKeyword: [], linkVendor: [], linkBudget: [], googleUpdate: [], issue: [], "~tombstones": [] });
+  // The trashed client's work is seeded directly: since audit fix #67 the MCP refuses to write for a client in the trash.
+  const trashedWork = { id: "wi|trashed", projectId: T.id, area: "onpage", kind: "schema", title: "Trashed client's work", subjectKind: "site", status: "planned", priority: "medium", plannedFor: "2026-10", dueOn: "2026-10-01", createdAt: 1, updatedAt: 1 };
+  const seeded = await browserPut({ project: [A, B, T], workItem: [trashedWork], annotation: [], linkPlanItem: [], prRelease: [], syndication: [], playbook: [], gamePlanItem: [], trackedKeyword: [], linkVendor: [], linkBudget: [], googleUpdate: [], issue: [], "~tombstones": [] });
   assert.equal(seeded.status, 200, JSON.stringify(seeded.body));
   await connectMcp();
   const tools = (await client.listTools()).tools;
@@ -146,10 +148,9 @@ async function main() {
       { project: B.id, kind: "gmb-post", title: "Bravo Sunday", plannedFor: "2026-10", dueOn: "2026-10-18", status: "doing" },
       { project: B.id, kind: "gmb-photos", title: "Bravo next Monday", plannedFor: "2026-10", dueOn: "2026-10-19" },
       { project: B.id, kind: "pr", title: "Bravo finished", plannedFor: "2026-10", status: "done", doneOn: "2026-10-02" },
-      { project: T.id, kind: "schema", title: "Trashed client's work", plannedFor: "2026-10", dueOn: "2026-10-01" },
     ],
   });
-  assert.equal(bulk.items.length, 8);
+  assert.equal(bulk.items.length, 7);
   assert.equal(bulk.items[0].dueOn, TODAY);
   log("  ok: bulk_create_work_items takes dueOn per item");
 
