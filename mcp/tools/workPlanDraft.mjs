@@ -66,7 +66,8 @@ export function registerWorkPlanDraftTools(server) {
         for (const q of queriesNow) q.lookedUp = candidates.includes(q) || !needsPage(q);
         for (const q of candidates) {
           const qp = (await gsc.queryPages(client, start, end, { query: q.query })).rows || [];
-          const top = [...qp].sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions)[0];
+          // Never an excluded page (the app's clientSearchData pageFor): a hidden spam URL is no target.
+          const top = qp.filter((r) => keep({ page: r.page ?? r.url })).sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions)[0];
           if (top) q.page = top.page ?? top.url;
         }
         const a = await gsc.alerts({ client }).catch(() => null);
