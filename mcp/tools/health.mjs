@@ -9,7 +9,8 @@ import { classifyQuery, familyOf, tokens } from "../../src/lib/integrity/classif
 import { readTables } from "../vaultWrite.mjs";
 import { PROJECT, guarded, json, projectRef, resolveProject } from "../toolkit.mjs";
 import { authedFetch } from "../vaultSource.mjs";
-import { excludedQueriesFor, excluderFor, gsc, gscClients, gscStoreAvailable } from "../gscSource.mjs";
+import { canonicalUrlKey } from "../../src/lib/backlinks/urlKey.ts";
+import { gsc, gscClients, gscStoreAvailable } from "../gscSource.mjs";
 
 // --- thresholds: the same numbers as src/lib/integrity/check.ts ----------------------------------
 const CLUSTER_MIN_IMPRESSIONS = 100;
@@ -66,12 +67,8 @@ function vocabularyOf(p, services, pages, brands) {
   const referenced = new Set();
   for (const s of services) for (const b of s.brands ?? []) referenced.add(String(b).toLowerCase());
   for (const b of brands) if (referenced.has(String(b.name).toLowerCase())) add(b.name);
-  // The places the client writes about: its curated cities and its Local grid's places, and the state.
+  // The places the client writes about: its curated cities and the state (the app's placesForProject; its location pages' words come from the paths below).
   for (const c of p.cities ?? []) add(c);
-  for (const pl of p.localPlaces ?? []) {
-    add(pl.name);
-    add(pl.region);
-  }
   const region = String(f?.addressRegion ?? "").trim();
   add(STATES[region.toUpperCase()] ?? region);
   // The site's own paths (a path that names a spam vertical teaches nothing, not even its other words).
@@ -85,16 +82,6 @@ function vocabularyOf(p, services, pages, brands) {
     }
   }
   return out;
-}
-
-/** A page URL as a comparable key: host without www, path without a trailing slash, no query or fragment. */
-function urlKey(u) {
-  try {
-    const x = new URL(u);
-    return `${x.hostname.toLowerCase().replace(/^www\./, "")}${x.pathname.replace(/\/+$/, "")}`;
-  } catch {
-    return null;
-  }
 }
 
 /** The cheap gate: queries only (src/lib/integrity/check.ts scanQueriesForSpam). */
@@ -145,7 +132,7 @@ function flaggedPages(rows, vocab, listed) {
     const named = acc.familyImpressions > 0;
     const cluster = acc.foreignImpressions >= CLUSTER_MIN_IMPRESSIONS && acc.foreignQueries >= CLUSTER_MIN_QUERIES && share >= CLUSTER_MIN_SHARE;
     if (!named && !cluster) continue;
-    const key = urlKey(acc.page);
+    const key = canonicalUrlKey(acc.page);
     const inSitemap = listed && key ? listed.has(key) : undefined;
     acc.evidence.sort((a, b) => Number(!!b.family) - Number(!!a.family) || b.impressions - a.impressions);
     out.push({
@@ -170,9 +157,9 @@ function flaggedPages(rows, vocab, listed) {
 async function checkOne(p, c, tables, window) {
   const end = window.end ?? c.stored?.lastDay;
   const start = window.start ?? (end ? fromDay(dayOf(end) - 27) : undefined);
-  const ex = excluderFor(c);
-  const [res, hidden] = await Promise.all([gsc.queries(c, start, end, { limit: 50000, order: "impressions" }), ex ? excludedQueriesFor(c, start, end) : new Set()]);
-  const queries = (res.rows ?? []).filter((r) => !hidden.has(r.query));
+  // Raw rows, as the app's alarm reads them: URL exclusions are how spam pages get hidden, and must not hide them from this check.
+  const res = await gsc.queries(c, start, end, { limit: 50000, order: "impressions" });
+  const queries = res.rows ?? [];
   const services = tables.servicePage.filter((s) => s.projectId === p.id);
   const pages = tables.sitePage.filter((s) => s.projectId === p.id);
   const vocab = vocabularyOf(p, services, pages, tables.brand);
@@ -185,10 +172,10 @@ async function checkOne(p, c, tables, window) {
   let coverage = "site-level";
   try {
     const qp = await gsc.queryPages(c, start, end, { limit: 200000 });
-    const rows = (qp.rows ?? []).filter((r) => !(ex && ex(r.page)));
+    const rows = qp.rows ?? [];
     if (rows.length) {
       coverage = "page-level";
-      const listed = pages.length ? new Set(pages.map((x) => urlKey(x.url)).filter(Boolean)) : null;
+      const listed = pages.length ? new Set(pages.map((x) => x.urlKey ?? canonicalUrlKey(x.url)).filter(Boolean)) : null;
       pagesOut = flaggedPages(rows, vocab, listed);
     }
   } catch {
