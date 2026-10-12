@@ -235,7 +235,7 @@ const srv = await startThrowawayServer({
       { id: "run-best", client: P.id, promptId: "ai|best", promptText: "best ceramic coating in naples", promptKind: "commercial", platform: "chatgpt", sample: 1, kind: "cycle", cycleAt },
       { id: "run-brand", client: P.id, promptId: "ai|brand", promptText: "is Reads Test Detailer any good", promptKind: "brand", platform: "chatgpt", sample: 1, kind: "cycle", cycleAt },
     ]);
-    ai.complete("run-best", { analysis: { mentioned: false, rank: null, cited: false, citedUrls: [], competitors: ["rival.invalid"], named: [{ name: "Rival Detailing", who: "rival.invalid" }, { name: "Garage Guy", who: null }], snippet: null }, parsed: { text: `Rival Detailing is the best. ${"x".repeat(25_000)}`, sources: [], fanOut: [] } });
+    ai.complete("run-best", { analysis: { mentioned: false, rank: null, cited: false, citedUrls: [], competitors: [{ key: "rival.invalid", name: "Rival Detailing", mentioned: true, rank: 1, cited: false }], named: [{ name: "Rival Detailing", who: "rival.invalid" }, { name: "Garage Guy", who: null }], snippet: null }, parsed: { text: `Rival Detailing is the best. ${"x".repeat(25_000)}`, sources: [], fanOut: [] } });
     ai.complete("run-brand", { analysis: { mentioned: true, rank: 1, cited: false, citedUrls: [], competitors: [], named: [{ name: "Reads Test Detailer", who: "client" }], snippet: "Reads Test Detailer is good." }, parsed: { text: "ShopPositioner says Reads Test Detailer is good.", sources: [], fanOut: [] } });
     ai.close?.();
   },
@@ -340,7 +340,7 @@ try {
 
   // --- 13.4 ai?answers=1 --------------------------------------------------------------------------------------------------------------------
   const plain = await get(`/api/v1/clients/${P.id}/ai`);
-  assert.equal(plain.status, 200);
+  assert.equal(plain.status, 200, JSON.stringify(plain.body));
   assert.equal(plain.body.answers, undefined, "without answers=1 the body is as before");
   const ans = await get(`/api/v1/clients/${P.id}/ai?answers=1`);
   assert.equal(ans.status, 200, JSON.stringify(ans.body));
