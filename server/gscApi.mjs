@@ -391,6 +391,7 @@ export function createGscApi({ store, reader, writer, selfTest, unavailableReaso
         try {
           await setClientProperty(client.clientId, property);
           // Connected: it syncs in the background from here, like one connected on Imports.
+          store.setDeleted?.(property, false);
           store.setTracked(property, true);
           if (ingest) void ingest.refresh(property);
           return sendJson(res, 200, { ok: true, connected: true, preview }), true;
@@ -419,6 +420,7 @@ export function createGscApi({ store, reader, writer, selfTest, unavailableReaso
       if (p === "/api/gsc/refresh" && req.method === "POST") {
         if (!ingest) return sendJson(res, 503, { ok: false, code: "fetcher-unavailable" }), true;
         // Asking for a fetch is asking for this client to be synced.
+        store.setDeleted?.(site, false);
         store.setTracked(site, true);
         void ingest.refresh(site);
         return sendJson(res, 202, { ok: true, client: client.name, property: site, tracked: true, queued: true }), true;
@@ -426,6 +428,7 @@ export function createGscApi({ store, reader, writer, selfTest, unavailableReaso
 
       if (p === "/api/gsc/track" && req.method === "POST") {
         const on = url.searchParams.get("on") !== "0";
+        if (on) store.setDeleted?.(site, false);
         store.setTracked(site, on);
         if (on && ingest) void ingest.refresh(site);
         return sendJson(res, 200, { ok: true, client: client.name, property: site, tracked: on }), true;
@@ -476,6 +479,9 @@ export function createGscApi({ store, reader, writer, selfTest, unavailableReaso
         }
         // In slices, so a large property's delete never stalls every other request.
         const days = await (writer ?? store).deleteSiteInSlices(site);
+        // Remembered: if a later step of the client's delete fails, the client is still in the list with this property, and background
+        // sync would have started it again within two minutes, pulling 16 months back.
+        store.setDeleted?.(site, true, client.clientId);
         // The delete is done either way. Giving the space back is housekeeping:
         // it runs after the answer, a slice at a time (audit item 13), and a
         // failure there must not report a delete that happened as an error.

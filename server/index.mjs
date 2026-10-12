@@ -839,11 +839,19 @@ async function handleRequest(req, res) {
       if (retryS) return rateLimited(res, retryS);
       const projectId = url.searchParams.get("project") || "";
       if (!projectId || url.searchParams.get("confirm") !== projectId) return json(res, 400, { ok: false, code: "confirm-required" });
-      if (!offsite.configured) return json(res, 409, { ok: false, code: "not-configured", message: offsite.status().reason });
       const M = await import("./placementMonitor.mjs");
       const snap = await M.createInProcessVault(vault.handle, "client-archive").read(["project"]);
       const project = (snap?.tables.project ?? []).find((p) => p && p.id === projectId);
       if (!project) return json(res, 404, { ok: false, code: "no-such-project", message: "that project is not in the server's vault, so there is nothing to archive" });
+      // The SERVER's copy decides, not the caller's: a device opened with a stale copy (the client restored since on another one) would
+      // otherwise archive it, delete its history, and win the next sync with its own delete. The client must be in the trash here, and past
+      // its purge date unless this is the explicit "Delete permanently now" (now=1). Checked before anything else, so it holds on a server
+      // with no off-server backup too.
+      if (!project.trashedAt) return json(res, 409, { ok: false, code: "not-trashed", message: "the server's copy of this client is not in the trash (it may have been restored on another device), so nothing was deleted" });
+      if (url.searchParams.get("now") !== "1" && !(Number(project.purgeAt) > 0 && Number(project.purgeAt) <= Date.now())) {
+        return json(res, 409, { ok: false, code: "not-due", message: "the server's copy of this client is not due to be deleted yet (it may have been restored and trashed again on another device), so nothing was deleted" });
+      }
+      if (!offsite.configured) return json(res, 409, { ok: false, code: "not-configured", message: offsite.status().reason });
       // A property another client also uses is not deleted with this client, so it is not archived with it either.
       const shared = (snap.tables.project ?? []).some((p) => p && p.id !== projectId && !p.trashedAt && !p.deletedAt && project.gscProperty && p.gscProperty === project.gscProperty);
       const r = await clientArchiver.archive({ project, gscSite: project.gscProperty && !shared ? project.gscProperty : null });

@@ -2,7 +2,7 @@ import * as React from "react";
 import { liveQuery } from "dexie";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, uid, type Project } from "@/lib/db";
-import { vaultSettled } from "@/lib/vault";
+import { flushSync, vaultSettled } from "@/lib/vault";
 import { purgeServerData, type PurgeReport } from "@/lib/projectPurge";
 import { deleteProjectData, trashProject as trashProjectData, restoreProject as restoreProjectData } from "@/lib/projects";
 import { isRangeId, resolveRange } from "@/lib/gsc/live";
@@ -482,7 +482,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       // which calls trashProject() instead. See the expiry-sweep effect below.
       const all = await db.project.toArray();
       const target = all.find((p) => p.id === id);
-      const report = target ? await purgeServerData(target, all.filter((p) => p.id !== id)) : null;
+      // Before its purge date this is the explicit "Delete permanently now": the server is told so (it refuses an early delete otherwise),
+      // and the trash is saved first, because the server checks ITS copy is in the trash.
+      const early = !!target && !(target.purgeAt && target.purgeAt <= Date.now());
+      if (early) await flushSync().catch(() => false);
+      const report = target ? await purgeServerData(target, all.filter((p) => p.id !== id), { now: early }) : null;
       await deleteProjectData(id);
       // Deleting some other project leaves the selection alone.
       if (projectIdRef.current !== null && projectIdRef.current !== id) return report;

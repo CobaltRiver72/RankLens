@@ -70,17 +70,32 @@ function companionConfigured(): boolean {
 /**
  * Remove what the server keeps for `project` outside the vault.
  * @param others every OTHER project, to tell whether its Search Console property is shared
+ * @param opts.now the explicit "Delete permanently now", before the purge date (the server refuses an early delete otherwise)
  */
-export async function purgeServerData(project: Project, others: readonly Project[]): Promise<PurgeReport> {
+export async function purgeServerData(project: Project, others: readonly Project[], opts: { now?: boolean } = {}): Promise<PurgeReport> {
   const report: PurgeReport = { archive: "not saved (no off-server backup on this server)", gsc: "none stored", backlinks: "none cached", activity: "none logged" };
   const clientId = project.apiClientId;
 
   // 0. The archive FIRST (docs/DATA-PLAN.md §2.5): the client's data from every store is written to R2 and read back, kept 13 months.
   // If the server is set up for it and it fails, nothing is deleted. A server with no off-server backup has nowhere to save to.
+  // The server also checks ITS copy of the client is in the trash and due: a refusal stops the whole delete. Only "no off-server backup
+  // here" (or no such route at all, a local setup) lets it go on without a copy; a 404/409/503 used to read as "nothing here" and
+  // deleted with no archive.
   {
-    const q = new URLSearchParams({ project: project.id, confirm: project.id });
-    const r = await call("Saving a copy before deleting", `/api/backup/archive?${q}`, { method: "POST" }, 30 * 60_000);
-    if (r) report.archive = `saved to the off-server backup (${Math.max(1, Math.round(Number(r.body?.bytes ?? 0) / 1e6))} MB), kept 13 months`;
+    const q = new URLSearchParams({ project: project.id, confirm: project.id, ...(opts.now ? { now: "1" } : {}) });
+    const label = "Saving a copy before deleting";
+    let res: Response;
+    try {
+      res = await timedFetch(`/api/backup/archive?${q}`, { method: "POST" }, 30 * 60_000);
+    } catch (e) {
+      throw new PurgeError(`${label}: the server could not be reached (${e instanceof Error ? e.message : String(e)}). Nothing was deleted.`);
+    }
+    const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (res.ok) report.archive = `saved to the off-server backup (${Math.max(1, Math.round(Number(body?.bytes ?? 0) / 1e6))} MB), kept 13 months`;
+    else if (res.status === 401 || res.status === 403) throw new PurgeError(`${label}: signed out (${res.status}). Sign in again, then delete. Nothing was deleted.`);
+    else if (!(res.status === 409 && body?.code === "not-configured") && !((res.status === 404 || res.status === 405) && !body?.code)) {
+      throw new PurgeError(`${label}: ${body?.message ? String(body.message) : `the server answered ${res.status}`}. Nothing was deleted.`);
+    }
   }
 
   // 1. Search Console history — only when no other project shares the property.

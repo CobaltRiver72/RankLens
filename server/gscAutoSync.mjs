@@ -15,8 +15,8 @@
 
 /**
  * @param {{
- *   store: { trackedSites(): string[], setTracked(url: string, on: boolean): void },
- *   getClients: () => Promise<Array<{ name: string, gscProperty?: string | null }>>,
+ *   store: { trackedSites(): string[], setTracked(url: string, on: boolean): void, deletedSites?(): Array<{ url: string, client: string }> },
+ *   getClients: () => Promise<Array<{ name: string, clientId?: string, gscProperty?: string | null }>>,
  *   canSync: () => Promise<{ ok: boolean, reason?: string }>,
  *   ingest: { refresh(url: string): unknown } | null,
  *   log?: Pick<Console, "log" | "warn">,
@@ -29,10 +29,13 @@ export function createAutoSync({ store, getClients, canSync, ingest, log = conso
     const g = await canSync().catch((e) => ({ ok: false, reason: String(e?.message || e) }));
     if (!g.ok) return { started: [], blocked: g.reason ?? "not connected" };
     const tracked = new Set(store.trackedSites());
+    // A property whose history was deleted on purpose (a client's permanent delete, even one that stopped part-way) is not
+    // picked up again here; the user connecting or syncing it clears that.
+    const deleted = new Set((store.deletedSites?.() ?? []).map((d) => `${d.url}\u0000${d.client}`));
     const started = [];
     for (const c of await getClients()) {
       const url = c.gscProperty;
-      if (!url || tracked.has(url)) continue;
+      if (!url || tracked.has(url) || deleted.has(`${url}\u0000${c.clientId ?? ""}`)) continue;
       store.setTracked(url, true);
       tracked.add(url);
       started.push(url);

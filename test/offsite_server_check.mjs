@@ -20,7 +20,7 @@ const vaultDir = path.join(stateDir, "vault");
 const dataDir = path.join(stateDir, "companion");
 fs.mkdirSync(vaultDir, { recursive: true });
 fs.mkdirSync(dataDir, { recursive: true });
-fs.writeFileSync(path.join(vaultDir, "ranklens-vault.json"), JSON.stringify({ project: [{ id: "p1", name: "Throwaway" }] }));
+fs.writeFileSync(path.join(vaultDir, "ranklens-vault.json"), JSON.stringify({ project: [{ id: "p1", name: "Throwaway", trashedAt: 1, purgeAt: 2 }, { id: "p2", name: "Restored elsewhere" }, { id: "p3", name: "Trashed, not due", trashedAt: 1, purgeAt: 8.64e15 }] }));
 fs.writeFileSync(path.join(dataDir, "clients.json"), JSON.stringify([{ clientId: "c1", name: "Throwaway" }]));
 fs.writeFileSync(path.join(dataDir, "gsc-token.json"), JSON.stringify({ refresh_token: "must-never-leave" }));
 
@@ -178,7 +178,14 @@ try {
   assert.match(archBody.key, new RegExp(`^archive/p1/${today}\\.tar\\.gz$`));
   assert.ok(fake.objects.has(archBody.key));
   assert.equal((await fetch(`${base}/api/backup/archive?project=nope&confirm=nope`, { method: "POST", headers: H })).status, 404);
-  console.log("  ✓ archive over HTTP: saved to archive/<client>/<date>.tar.gz before a delete; unknown project 404");
+  // The server's own copy decides: not in the trash (restored on another device) → refused; in the trash but not due → refused unless "now".
+  const notTrashed = await fetch(`${base}/api/backup/archive?project=p2&confirm=p2`, { method: "POST", headers: H });
+  assert.equal(notTrashed.status, 409);
+  assert.equal((await notTrashed.json()).code, "not-trashed");
+  const notDue = await fetch(`${base}/api/backup/archive?project=p3&confirm=p3`, { method: "POST", headers: H });
+  assert.equal(notDue.status, 409);
+  assert.equal((await notDue.json()).code, "not-due");
+  console.log("  ✓ archive over HTTP: saved to archive/<client>/<date>.tar.gz before a delete; unknown project 404; refused unless the server's copy is trashed and due");
 
   const v = await (await fetch(`${base}/api/backup/offsite/verify?date=latest`, { method: "POST", headers: H })).json();
   assert.equal(v.ok, true, JSON.stringify(v));
