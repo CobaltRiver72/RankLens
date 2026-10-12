@@ -2,7 +2,7 @@ import * as React from "react";
 import { liveQuery } from "dexie";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, uid, type Project } from "@/lib/db";
-import { vaultSettled } from "@/lib/vault";
+import { flushSync, vaultSettled } from "@/lib/vault";
 import { purgeServerData, type PurgeReport } from "@/lib/projectPurge";
 import { deleteProjectData, trashProject as trashProjectData, restoreProject as restoreProjectData } from "@/lib/projects";
 import { isRangeId, resolveRange } from "@/lib/gsc/live";
@@ -90,6 +90,14 @@ interface AppStateContextValue {
 const AppStateContext = React.createContext<AppStateContextValue | null>(null);
 
 const VIEW_STATE_ID = "global";
+
+/**
+ * Filters that belong to one client: Keywords' and Pages' search and preset used to carry over to the next client, so a search
+ * typed for one shop silently filtered the next one's lists. Stored as "<key>@<projectId>"; the screens still read and write
+ * plain "keywords" / "pages", answered for the active client.
+ */
+const PER_CLIENT_FILTERS = new Set(["keywords", "pages"]);
+const clientFilterKey = (key: string, projectId: string | null) => (PER_CLIENT_FILTERS.has(key) && projectId ? `${key}@${projectId}` : key);
 
 export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = React.useState(false);
@@ -255,8 +263,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   }, [ready, projectId, projectSnapshots, activeSnapshotId, compareSnapshotId]);
 
   const setFilter = React.useCallback((key: string, value: unknown) => {
-    setFilters((prev) => ({ ...prev, [key]: value }));
+    const stored = clientFilterKey(key, projectIdRef.current);
+    setFilters((prev) => ({ ...prev, [stored]: value }));
   }, []);
+  // What the screens see: the per-client filters of the active client under their plain names.
+  const visibleFilters = React.useMemo(() => {
+    const out: Record<string, unknown> = { ...filters };
+    for (const key of PER_CLIENT_FILTERS) out[key] = projectId ? filters[clientFilterKey(key, projectId)] : undefined;
+    return out;
+  }, [filters, projectId]);
 
   // A ref, not state: the guard changes on every keystroke in a dirty form, and
   // re-rendering the whole app for that would be absurd.
@@ -482,7 +497,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       // which calls trashProject() instead. See the expiry-sweep effect below.
       const all = await db.project.toArray();
       const target = all.find((p) => p.id === id);
-      const report = target ? await purgeServerData(target, all.filter((p) => p.id !== id)) : null;
+      // Before its purge date this is the explicit "Delete permanently now": the server is told so (it refuses an early delete otherwise),
+      // and the trash is saved first, because the server checks ITS copy is in the trash.
+      const early = !!target && !(target.purgeAt && target.purgeAt <= Date.now());
+      if (early) await flushSync().catch(() => false);
+      const report = target ? await purgeServerData(target, all.filter((p) => p.id !== id), { now: early }) : null;
       await deleteProjectData(id);
       // Deleting some other project leaves the selection alone.
       if (projectIdRef.current !== null && projectIdRef.current !== id) return report;
@@ -594,7 +613,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       openPageKeywords,
       screenTab,
       setScreenTab,
-      filters,
+      filters: visibleFilters,
       setFilter,
     }),
     // navRef.current is intentionally read via navSeq (bumped by setView) so a
@@ -619,7 +638,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       openPageKeywords,
       screenTab,
       setScreenTab,
-      filters,
+      visibleFilters,
       setFilter,
     ],
   );

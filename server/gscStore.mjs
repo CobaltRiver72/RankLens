@@ -97,6 +97,9 @@ CREATE TABLE IF NOT EXISTS fetched (site INTEGER NOT NULL, day INTEGER NOT NULL,
 -- The properties the fetcher keeps current. Opt-in: a client is synced
 -- because someone asked for it, not because it exists in the registry.
 CREATE TABLE IF NOT EXISTS tracked (url TEXT PRIMARY KEY, since INTEGER NOT NULL) WITHOUT ROWID;
+-- Properties whose history was deleted on purpose with a client (its permanent delete). Background sync never picks
+-- that client's property up again on its own; a deliberate connect, sync or track by the user clears the mark.
+CREATE TABLE IF NOT EXISTS deleted_site (url TEXT NOT NULL, client TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (url, client)) WITHOUT ROWID;
 `;
 
 /**
@@ -215,9 +218,10 @@ function createStore(db, file, DatabaseSync) {
         const ins = prep(
           `INSERT INTO ${spec.table} (site, day${colNames.map((c) => `, ${c}`).join("")}, clicks, impr, pos) ` +
             `VALUES (?, ?${colNames.map(() => ", ?").join("")}, ?, ?, ?) ` +
-            // A duplicate key inside one response (it should not happen) sums
-            // rather than failing the whole day.
-            `ON CONFLICT DO UPDATE SET clicks = clicks + excluded.clicks, impr = impr + excluded.impr, pos = excluded.pos`,
+            // A duplicate key (Google repeating a row across pages while the
+            // order shifts) keeps the first sighting rather than failing the
+            // whole day. It used to SUM, which doubled the row.
+            `ON CONFLICT DO NOTHING`,
         );
         for (const r of list) {
           const vals = spec.cols.map((c, i) => (c.dict ? dictId(c.dict, r.keys[i], cache) : r.keys[i]));
@@ -474,6 +478,17 @@ function createStore(db, file, DatabaseSync) {
     else prep("DELETE FROM tracked WHERE url = ?").run(siteUrl);
   }
 
+  /** Mark a property as deleted on purpose with one client (on = true), or clear every mark on it. */
+  function setDeleted(siteUrl, on, clientId = "") {
+    if (on) prep("INSERT INTO deleted_site(url, client, at) VALUES (?, ?, ?) ON CONFLICT(url, client) DO UPDATE SET at = excluded.at").run(siteUrl, String(clientId), Date.now());
+    else prep("DELETE FROM deleted_site WHERE url = ?").run(siteUrl);
+  }
+
+  /** The properties deleted on purpose, with the client each went with: background sync leaves that client's property alone. */
+  function deletedSites() {
+    return prep("SELECT url, client FROM deleted_site").all().map((r) => ({ url: r.url, client: r.client }));
+  }
+
   /**
    * Remove every stored day for one property, and stop tracking it. The only
    * delete path in the store, and it takes a whole property: days are never
@@ -705,6 +720,8 @@ function createStore(db, file, DatabaseSync) {
     trackedSites,
     trackedRows,
     setTracked,
+    setDeleted,
+    deletedSites,
     deleteSite,
     deleteSiteInSlices,
     storedSites,

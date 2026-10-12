@@ -123,8 +123,18 @@ const LOCK_NAME = "ranklens-vault-sync";
  *
  * `vaultLog` is this file's own bookkeeping, and means nothing to another
  * browser.
+ *
+ * The rows of a Search Console FILE import (queryRow, pageRow, queryPageRow,
+ * dateRow, deviceRow, countryRow) are excluded for rankFact's reason: size. A
+ * 100k-row query×page CSV went straight into the whole-vault save, the thing
+ * that once took the server down at 184 MB, and live clients' numbers come from
+ * the server's own store anyway. The snapshot record itself still syncs. A
+ * stored copy that already holds these rows still loads: a pull applies only
+ * synced tables, and the server counts these as local-only
+ * (server/vaultCore.mjs LOCAL_ONLY_TABLES), so the next save simply leaves them
+ * out.
  */
-const UNSYNCED_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFact", LOG]);
+const UNSYNCED_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFact", "queryRow", "pageRow", "queryPageRow", "dateRow", "deviceRow", "countryRow", LOG]);
 function syncTables(): Table[] {
   return db.tables.filter((t) => !UNSYNCED_TABLES.has(t.name));
 }
@@ -191,9 +201,14 @@ function projectChildren(): Set<string> {
   );
   return projectChildrenMemo;
 }
+/** The synced tables a client's rows live in by projectId (projectChildren), for the local cascade of a permanent delete (projects.ts). */
+export function projectChildTables(): string[] {
+  return [...projectChildren()];
+}
 function childrenOf(parent: string): { table: string; via: string }[] {
   if (parent === "project") {
-    return [...projectChildren()].map((table) => ({ table, via: "projectId" })).concat({ table: "backlinkMeta", via: "id" });
+    // A snapshot's rows are kept in each browser (UNSYNCED_TABLES), but a client deleted elsewhere still takes them with it here.
+    return [...new Set([...projectChildren(), ...SNAPSHOT_CHILDREN])].map((table) => ({ table, via: "projectId" })).concat({ table: "backlinkMeta", via: "id" });
   }
   if (parent === "snapshot") return [...SNAPSHOT_CHILDREN].map((table) => ({ table, via: "snapshotId" }));
   if (parent === "backlinkImport") return [{ table: "backlinkRow", via: "importId" }];
@@ -1058,6 +1073,21 @@ async function applyRows(t: Table, rows: unknown[], dead: DeadSet, snapMtime: nu
         // An unsaved local change wins. linkVendor's pending rows still go to
         // its guard, which folds newer paid lookups into them.
         const chunk = name === "linkVendor" ? candidates : candidates.filter((_, j) => !pending.has(keys[j]));
+        // When the row it beats was last written by Claude (or another integration), say so: the next save puts this browser's whole
+        // row back, undoing that change (a status Claude set, say), and nothing else would show it. Not merged field by field: this
+        // browser does not keep the row as it was before its own edit, so it cannot tell which fields each side changed.
+        if (name !== "linkVendor" && pending.size) {
+          const beaten = candidates.filter((r, j) => pending.has(keys[j]) && typeof r.updatedBy === "string" && r.updatedBy !== "operator");
+          if (beaten.length) {
+            const mine = await t.bulkGet(beaten.map((r) => r[keyPath] as IndexableType));
+            beaten.forEach((r, j) => {
+              const m: unknown = mine[j];
+              const local: Record<string, unknown> = isRecord(m) ? m : {};
+              const fields = Object.keys(r).filter((f) => f !== "updatedAt" && f !== "updatedBy" && JSON.stringify(r[f]) !== JSON.stringify(local[f]));
+              if (fields.length) console.warn(`[vault] overwrote ${String(r.updatedBy)}'s change: ${name} ${String(r[keyPath])} keeps this browser's unsaved edit (${fields.join(", ")} differ)`);
+            });
+          }
+        }
         const out = await guardPaid(t, chunk, pending, () => (repaired = true));
         if (out.length) await t.bulkPut(out);
       });

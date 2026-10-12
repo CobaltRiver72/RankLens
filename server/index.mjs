@@ -238,6 +238,8 @@ const offsite = createOffsiteBackup({
     // The GSC store is copied from today's verified local backup, never read live; while that is still being made, wait (and copy nothing else yet).
     if (gscStoreOpen && !gscReady) return { waiting: "today's local GSC backup is not made yet", files: [] };
     const problems = [];
+    // The GSC store failed to open: its file still holds the history, but no local copy is made, so it was left out of the set saying nothing.
+    if (!gscStoreOpen && !gscReady && (await fs.stat(GSC_FILE).then(() => true, () => false))) problems.push("gsc.sqlite is not in this set: the Search Console store did not open on this server");
     // The stored client reports (approved ones can't be rebuilt the same): a verified copy taken from the live store, one file kept per day.
     let reports = null;
     if (reportStore) {
@@ -458,11 +460,26 @@ async function readForm(req) {
  * and should be restarted by a supervisor — assumes a supervisor that restarts
  * promptly and loses nothing. Neither holds: the restart is the platform's, and
  * whatever was in flight is gone either way.
+ *
+ * But a process that keeps throwing is in a state nobody chose: both are
+ * counted (shown on /healthz), and after CRASH_LIMIT uncaught exceptions inside
+ * CRASH_WINDOW_MS the process exits, so the host starts it again clean.
  */
+const CRASH_LIMIT = 5;
+const CRASH_WINDOW_MS = 10 * 60_000;
+const crashes = { uncaught: 0, rejections: 0, recent: [] };
 process.on("unhandledRejection", (err) => {
+  crashes.rejections++;
   console.error("[ranklens] unhandled rejection (kept alive):", err);
 });
 process.on("uncaughtException", (err) => {
+  crashes.uncaught++;
+  const at = Date.now();
+  crashes.recent = [...crashes.recent.filter((t) => at - t < CRASH_WINDOW_MS), at];
+  if (crashes.recent.length >= CRASH_LIMIT) {
+    console.error(`[ranklens] uncaught exception, the ${CRASH_LIMIT}th in ${CRASH_WINDOW_MS / 60_000} minutes: exiting so the host restarts the process clean:`, err);
+    process.exit(1);
+  }
   console.error("[ranklens] uncaught exception (kept alive):", err);
 });
 
@@ -484,7 +501,8 @@ async function handleRequest(req, res) {
     if (pathname === "/healthz") {
       // `market`: the market store ("starting", "on", "unavailable"). `up`: which other optional parts came up (booleans only, no detail), so a deploy
       // can be checked from outside: a part that failed to start (a missing package) used to leave only a log line.
-      return json(res, 200, { app: "ranklens", startedAt: STARTED_AT, uptimeS: Math.round((Date.now() - STARTED_AT) / 1000), market: marketState, up: { ...marketUp } });
+      // `errors`: uncaught exceptions and unhandled rejections since start (the process exits after 5 exceptions in 10 minutes).
+      return json(res, 200, { app: "ranklens", startedAt: STARTED_AT, uptimeS: Math.round((Date.now() - STARTED_AT) / 1000), market: marketState, up: { ...marketUp }, errors: { uncaught: crashes.uncaught, rejections: crashes.rejections } });
     }
 
     if (pathname === "/auth/me") {
@@ -558,7 +576,8 @@ async function handleRequest(req, res) {
     }
 
     // /r/<token>: an APPROVED client report by its private link, for the person the owner shared it with (no sign-in; the token is the key).
-    // Only an approved report with that exact token is served; anything else is the same plain 404. Never indexed, never cached.
+    // Only an approved report with that exact token, of a client that exists and isn't in the trash, is served; anything else is the same
+    // plain 404. Never indexed, never cached.
     if (pathname.startsWith("/r/") && req.method === "GET") {
       const retryS = overLimit(`${ip}:rshare`, 60, 60 * 1000);
       if (retryS) return rateLimited(res, retryS);
@@ -568,7 +587,9 @@ async function handleRequest(req, res) {
       } catch {
         token = "";
       }
-      const hit = reportStore?.byToken(token);
+      // Through the report service: a deleted or trashed client's links stop working (a restored client's work again). A build without
+      // shared() (session C's side not merged yet) reads the store as before.
+      const hit = reportsApi?.shared ? await reportsApi.shared(token).catch(() => null) : reportStore?.byToken(token);
       if (!hit) {
         res.statusCode = 404;
         res.setHeader("Content-Type", "text/plain; charset=utf-8");
@@ -839,11 +860,19 @@ async function handleRequest(req, res) {
       if (retryS) return rateLimited(res, retryS);
       const projectId = url.searchParams.get("project") || "";
       if (!projectId || url.searchParams.get("confirm") !== projectId) return json(res, 400, { ok: false, code: "confirm-required" });
-      if (!offsite.configured) return json(res, 409, { ok: false, code: "not-configured", message: offsite.status().reason });
       const M = await import("./placementMonitor.mjs");
       const snap = await M.createInProcessVault(vault.handle, "client-archive").read(["project"]);
       const project = (snap?.tables.project ?? []).find((p) => p && p.id === projectId);
       if (!project) return json(res, 404, { ok: false, code: "no-such-project", message: "that project is not in the server's vault, so there is nothing to archive" });
+      // The SERVER's copy decides, not the caller's: a device opened with a stale copy (the client restored since on another one) would
+      // otherwise archive it, delete its history, and win the next sync with its own delete. The client must be in the trash here, and past
+      // its purge date unless this is the explicit "Delete permanently now" (now=1). Checked before anything else, so it holds on a server
+      // with no off-server backup too.
+      if (!project.trashedAt) return json(res, 409, { ok: false, code: "not-trashed", message: "the server's copy of this client is not in the trash (it may have been restored on another device), so nothing was deleted" });
+      if (url.searchParams.get("now") !== "1" && !(Number(project.purgeAt) > 0 && Number(project.purgeAt) <= Date.now())) {
+        return json(res, 409, { ok: false, code: "not-due", message: "the server's copy of this client is not due to be deleted yet (it may have been restored and trashed again on another device), so nothing was deleted" });
+      }
+      if (!offsite.configured) return json(res, 409, { ok: false, code: "not-configured", message: offsite.status().reason });
       // A property another client also uses is not deleted with this client, so it is not archived with it either.
       const shared = (snap.tables.project ?? []).some((p) => p && p.id !== projectId && !p.trashedAt && !p.deletedAt && project.gscProperty && p.gscProperty === project.gscProperty);
       const r = await clientArchiver.archive({ project, gscSite: project.gscProperty && !shared ? project.gscProperty : null });
@@ -1307,8 +1336,16 @@ async function main() {
     .stat(path.join(VAULT_DIR, "ranklens-vault.json"))
     .then(() => true)
     .catch(() => false);
-  if (!hasFile) {
+  // Only on a disk that never held a vault: any restart with the file missing used to re-arm the sentinel, which let an empty
+  // browser seed over everything and turned the shrink guard off. A vault backup or its counts beside it means the file was
+  // lost, and that must stay loud.
+  const everHadVault =
+    (await fs.stat(path.join(VAULT_DIR, "vault-counts.json")).then(() => true, () => false)) ||
+    (await fs.readdir(path.join(VAULT_DIR, "backups")).then((names) => names.some((n) => n.startsWith("ranklens-vault.")), () => false));
+  if (!hasFile && !everHadVault) {
     await fs.writeFile(path.join(VAULT_DIR, "vault-virgin"), "", { flag: "a" }).catch(() => {});
+  } else if (!hasFile) {
+    console.error("[ranklens] the vault file is MISSING but this disk held one before (backups/counts are here): not treated as a first boot. Restore it from Imports → Backups.");
   }
 
   // One guaranteed snapshot a day, so a quiet day still leaves a checkpoint.
@@ -1452,7 +1489,7 @@ async function openGsc() {
   if (process.env.RANKLENS_GSC_INGEST !== "0") {
     ingest.start();
     // A client the user connected (Imports, or the MCP after asking) syncs in the background.
-    createAutoSync({ store, getClients, canSync: googleConnected, ingest }).start();
+    createAutoSync({ store, getClients, canSync: googleConnected, ingest, writer }).start();
   }
 
   // A daily copy, seven kept. This store keeps days Google itself has deleted,

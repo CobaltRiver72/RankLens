@@ -31,6 +31,8 @@ const call = {
     const trace = [];
     return { days: await store.deleteSiteInSlices(site, { ...o, trace }), trace };
   },
+  setTracked: (site, on) => store.setTracked(site, on),
+  setDeleted: (site, on, client) => store.setDeleted(site, on, client),
   compactInSlices: async (o = {}) => {
     if (!o.wantTrace) return store.compactInSlices(o);
     const trace = [];

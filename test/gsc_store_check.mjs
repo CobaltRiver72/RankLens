@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { openGscStore, toDay, fromDay } from "../server/gscStore.mjs";
-import { createGscIngest, chunkDays, earliestAvailableDay, FINAL_AFTER_DAYS } from "../server/gscIngest.mjs";
+import { createGscIngest, chunkDays, earliestAvailableDay, FINAL_AFTER_DAYS, lastFinalDay } from "../server/gscIngest.mjs";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gsc-check-"));
 const { ok, store } = await openGscStore(path.join(dir, "gsc.sqlite"));
@@ -69,9 +69,12 @@ calls = 0;
 version = 5;
 await ingest.syncSite(SITE);
 assert.equal(calls, 6, "one chunk of the non-final days, six dimension sets");
-const recentStart = fromDay(today - FINAL_AFTER_DAYS + 1);
+// Final up to Google's (Pacific) today minus 3, the same lag the app reads as settled: 05:00 Pacific on the 24th, so the 21st.
+const lastFinal = lastFinalDay(NOW);
+assert.equal(lastFinal, today - 3, "the last final day is three Pacific days back");
+const recentStart = fromDay(lastFinal + 1);
 const recent = store.queries(SITE, recentStart, fromDay(today - 1)).rows.find((r) => r.query === "ceramic coating");
-assert.equal(recent.clicks, 2 * 5 * (FINAL_AFTER_DAYS - 1), "revised values replaced the old ones in place");
+assert.equal(recent.clicks, 2 * 5 * (today - 1 - lastFinal), "revised values replaced the old ones in place");
 assert.equal(store.coverage(SITE).daysFetched, cov.daysFetched, "no day was added twice");
 assert.equal(store.queries(SITE, cov.firstDay, cov.lastDay).total, 2, "still exactly two keywords");
 const old = store.queries(SITE, fromDay(first), fromDay(first + 9)).rows.find((r) => r.query === "ceramic coating");

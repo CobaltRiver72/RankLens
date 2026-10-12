@@ -86,11 +86,14 @@ export const SHRINK_GUARDED_TABLES = ["linkVendor", "domainMetricsResult", "doma
 /**
  * Tables a browser keeps to itself and never uploads (see UNSYNCED_TABLES in
  * src/lib/vault.ts): per-browser UI state, run checkpoints, the local rank
- * history, and the sync log. A vault file that ever held one — an older
- * client once uploaded some of these — must not make every later save look
- * like a writer that "does not know the table", or no save could ever land.
+ * history, a Search Console file import's rows, and the sync log. A vault file
+ * that ever held one — an older client once uploaded some of these, and every
+ * client uploaded the file-import rows until 2026-10 — must not make every
+ * later save look like a writer that "does not know the table", or no save
+ * could ever land.
  */
-const LOCAL_ONLY_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFact", "vaultLog"]);
+const FILE_IMPORT_TABLES = new Set(["queryRow", "pageRow", "queryPageRow", "dateRow", "deviceRow", "countryRow"]);
+const LOCAL_ONLY_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFact", ...FILE_IMPORT_TABLES, "vaultLog"]);
 
 /**
  * Top-level keys that are sync bookkeeping, not tables — today only
@@ -413,7 +416,8 @@ export function createVaultRoutes(opts) {
    */
   function shrunkTables(prev, next) {
     if (!prev || !next) return [];
-    const names = new Set([...Object.keys(prev), ...Object.keys(next)].filter(countsRows));
+    // The file-import rows still count here, so the save that first leaves them out of the file snapshots the copy that had them.
+    const names = new Set([...Object.keys(prev), ...Object.keys(next)].filter((k) => countsRows(k) || FILE_IMPORT_TABLES.has(k)));
     const out = [];
     for (const t of names) {
       const a = prev[t] ?? 0;
@@ -685,6 +689,22 @@ export function createVaultRoutes(opts) {
   // --- the write path, shared by PUT and restore ---------------------------
 
   /**
+   * Flush a file's bytes to the disk before it is renamed over the live vault: the rename can reach the disk before the data
+   * does, and a power cut in between leaves an empty or partial file under the live name.
+   */
+  async function syncFile(p) {
+    const fh = await fs.open(p, "r+");
+    try {
+      await fh.sync();
+    } catch (e) {
+      // A filesystem that cannot flush on request: the write goes on as it did before.
+      if (e?.code !== "EINVAL" && e?.code !== "ENOTSUP" && e?.code !== "EPERM") throw e;
+    } finally {
+      await fh.close();
+    }
+  }
+
+  /**
    * Swap `data` in as the live vault. Caller holds the write lock.
    *
    * `stagedPath`, when given, is a file in dataDir already holding exactly
@@ -718,10 +738,12 @@ export function createVaultRoutes(opts) {
             ? await liveCounts()
             : ((await readSidecar())?.tables ?? null);
       if (stagedPath) {
+        await syncFile(stagedPath);
         await fs.rename(stagedPath, file); // atomic swap
       } else {
         const tmp = tmpPath(dataDir, "ranklens-vault"); // unique per write — no shared-path rename race
         await fs.writeFile(tmp, data);
+        await syncFile(tmp);
         await fs.rename(tmp, file); // atomic swap
       }
       await maybeBackup(outgoing, prevCounts, data, nextCounts);
@@ -1269,6 +1291,7 @@ export function createVaultRoutes(opts) {
       }
       const tmp = tmpPath(dataDir, "ranklens-vault"); // unique per write — no shared-path rename race
       await fs.writeFile(tmp, content);
+      await syncFile(tmp);
       await fs.rename(tmp, file);
       await writeSidecar((await mtime()) ?? 0, counts).catch(() => {});
       await fs.unlink(virginSentinel).catch(() => {});

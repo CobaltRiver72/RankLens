@@ -193,6 +193,14 @@ function create(db, file) {
       prep("UPDATE ai_run SET status = 'error', done_at = ?, error = ? WHERE id = ?").run(now, String(message).slice(0, 500), id);
     },
 
+    /**
+     * A reply that was empty or could not be read: kept as "no answer" (status 'no-answer', the reason in `error`). Not 'done', so the rates
+     * ("named in N of M answers") leave it out instead of counting it as an answer without the client; not 'error', so it isn't bought again.
+     */
+    markNoAnswer(id, reason, { costUsd = null } = {}, now = Date.now()) {
+      prep("UPDATE ai_run SET status = 'no-answer', done_at = ?, error = ?, cost_usd = COALESCE(?, cost_usd) WHERE id = ?").run(now, String(reason).slice(0, 500), costUsd, id);
+    },
+
     /** Store an answer and finish its run: one transaction. */
     complete(id, { analysis, parsed, costUsd = null, costMeasured = false, checkUrl = null, model = null }, now = Date.now()) {
       tx(() => {
@@ -336,7 +344,7 @@ function create(db, file) {
 
     /** Dollars spent (the providers' reported cost) by a client from a time on. */
     spent(client, since) {
-      return prep("SELECT COALESCE(SUM(cost_usd), 0) AS usd, COUNT(*) AS n FROM ai_run WHERE client = ? AND posted_at >= ? AND status IN ('posted','done')").get(String(client), since);
+      return prep("SELECT COALESCE(SUM(cost_usd), 0) AS usd, COUNT(*) AS n FROM ai_run WHERE client = ? AND posted_at >= ? AND status IN ('posted','done','no-answer')").get(String(client), since);
     },
 
     /** The average real cost of a run by platform, from runs whose cost the provider reported (the cost pilot and after). */

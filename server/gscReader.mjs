@@ -5,10 +5,12 @@
 //   const reader = await createGscReader(store);
 //   const rows = await reader.read("queries", site, start, end, opts);
 //
-// Falls back to the in-process store, the way it worked before, whenever the
-// worker is not there: it failed to start, it crashed (it is restarted, with a
-// pause, for the next read), or a read timed out. So the worst case is the old
-// behaviour, never an error the old code would not have given.
+// Falls back to the in-process store, the way it worked before, when the
+// worker is not there: it failed to start, or it crashed (it is restarted, with
+// a pause, for the next read). A read that TIMED OUT, or was in flight when a
+// stuck worker was replaced, is not run again here: it answers 503. Running a
+// 60 s+ read on the main thread stopped sign-in and the vault answering, and
+// terminating the worker sent every other read in flight here at once.
 // ---------------------------------------------------------------------------
 
 import { Worker } from "node:worker_threads";
@@ -117,9 +119,11 @@ export async function createGscReader(store, { timeoutMs = 60_000, restartPauseM
     try {
       value = await viaWorker(fn, args);
     } catch (e) {
-      // A SQL error is the read's own answer, the same on either thread; only
-      // the worker going away (or hanging) falls back to reading here.
+      // A SQL error is the read's own answer, the same on either thread.
       if (!/^read worker stopped|timed out/.test(e.message)) throw e;
+      // The worker hung on this read, or went away while it was in flight: not re-run on the main thread (see the header).
+      stats.busy = (stats.busy ?? 0) + 1;
+      throw Object.assign(new Error(`The Search Console store is busy (${e.message}). Try again in a moment.`), { status: 503, code: "gsc-busy" });
     }
     if (value !== NO_WORKER) {
       stats.worker++;

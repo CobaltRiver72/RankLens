@@ -66,8 +66,21 @@ export function createAreaTracker({ store, spend, provider, now = Date.now }) {
     };
   }
 
+  // Clients with a pull in flight: a manual pull and the scheduler's (or two clicks) arriving together each paid for the same search.
+  const pulling = new Set();
+
   /** One pull (the switch must be on). Reserves its most-it-can-cost first. Returns { ok, ... }. */
-  async function pull(project, { force = false } = {}) {
+  async function pull(project, opts = {}) {
+    if (pulling.has(project.id)) return { ok: true, skipped: "a pull for this client is already running" };
+    pulling.add(project.id);
+    try {
+      return await pullOnce(project, opts);
+    } finally {
+      pulling.delete(project.id);
+    }
+  }
+
+  async function pullOnce(project, { force = false } = {}) {
     if (!normalizeArea(project.areaShops).on) return { ok: false, code: "off", reason: "All shops nearby is off for this client." };
     if (provider.available?.() === false) return { ok: false, code: "no-key", reason: "No DataForSEO key on this server." };
     const pl = await plan(project);

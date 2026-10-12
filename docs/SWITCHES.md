@@ -29,7 +29,8 @@ their first real request runs the first time you switch them on, and costs cents
 **Free and always on:**
 - Search Console sync (for connected clients).
 - Backlink imports.
-- The placement monitor.
+- The placement monitor's weekly re-checks. Its monthly "is it indexed" check is not free: about $0.002 per found link a month,
+  on DataForSEO, through the daily limit.
 - Decisions, the site plan cards and observations from LinkMap.
 - The change log, Competitors, "What it takes", the Work Plan and the Link Plan.
 
