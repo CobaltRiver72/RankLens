@@ -1,5 +1,8 @@
 import * as React from "react";
-import { ArrowLeft, FileText } from "lucide-react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { ArrowLeft, FileText, Loader2 } from "lucide-react";
+import { db } from "@/lib/db";
+import { normalizeDomain, projectDomain } from "@/lib/projectDomain";
 import type { ColumnDef } from "@tanstack/react-table";
 import { usePageRows, useQueryPageRows } from "@/lib/useData";
 import { computeOpp } from "@/lib/engine/opportunities";
@@ -118,7 +121,13 @@ const columns: ColumnDef<PageKw, unknown>[] = [
 ];
 
 export function PageKeywords() {
-  const { activeSnapshotId, focusedPage, setView } = useAppState();
+  const { activeSnapshotId, focusedPage: openedPage, projectId, setView } = useAppState();
+  // The open page stays in app state across a client switch, so client B showed client A's URL (and an empty list for it).
+  // A page on another site than this client's is not this client's page.
+  const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  const own = project && project.id === projectId ? projectDomain(project) : undefined;
+  const host = normalizeDomain(openedPage);
+  const focusedPage = openedPage && (!own || !host || host === own || host.endsWith(`.${own}`)) ? openedPage : null;
 
   // The page's own row, and its keyword × page rows: through the `page` index
   // for a stored snapshot (filtering the whole table for one page walked every
@@ -173,7 +182,12 @@ export function PageKeywords() {
           </Button>
         }
       />
-      {rows.length === 0 ? (
+      {qpRows === undefined ? (
+        // Still reading: not the same as "no keyword data", which used to show here while the rows loaded.
+        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin" /> Reading this page&rsquo;s keywords…
+        </p>
+      ) : rows.length === 0 ? (
         <EmptyState
           icon={FileText}
           title="No keyword data for this page"
