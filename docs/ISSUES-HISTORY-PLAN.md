@@ -153,14 +153,9 @@ Nothing here has been run: the laptop was too loaded for the tests, tsc or a bro
 - Issues screen: a "Recorded by" filter (everyone / you / Claude / LinkMap), and a LinkMap issue shows its pages ("and N more"), the fix and
   the crawl it was last seen in. MCP: `list_issues` filters by `sourceTool` and by `recordedBy`.
 
-### Note for data session 1 (the timeline, §4)
-The timeline has no documented hook for another source yet, and its source list (`EventSource` in `src/lib/timeline/events.ts`) is yours,
-so it was not edited. What is ready for it:
-- `GET /api/history/timeline?client=<id>` returns the client's issue markers, and `issueTimelineEvents(issues, events)` in
-  `src/lib/issues/timeline.ts` builds them (kinds `issue-found` and `issue-fixed`, `source: "issue"`, `ref.issueId`). They are shaped like
-  `TimelineEvent`; add `"issue"` to `EventSource` and `SOURCE_LABEL`, map them through `buildEvents` (or merge them after it), and have a
-  click call `useOpenRecord()({ table: "issue", key: issueId, projectId })` (`src/lib/recordNav.tsx`): the Issues screen already opens the
-  issue it is asked for.
+### §4 The timeline: done by data session 1
+Session 1 took `issueTimelineEvents` (`src/lib/issues/timeline.ts`) into its timeline (`EventSource` has `"issue"`, `server/learnData.mjs` merges the markers).
+Nothing is left for this session there.
 
 ---
 
