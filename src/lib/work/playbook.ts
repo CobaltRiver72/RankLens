@@ -138,12 +138,17 @@ export async function applyPlaybook(
   });
 }
 
-/** Every item for one campaign-month, keyed projectId -> stepKey -> item. */
+/**
+ * Every item for one campaign-month, keyed projectId -> stepKey -> item. An item made for this month keeps its place in this month's grid when
+ * it is moved to another month in the Work Plan (its id says the month it was made for, playbookItemId): it used to drop out, read "not applied"
+ * and count as done in the footer. Where a client has two items for a step, the one made for this month is shown.
+ */
 export async function campaignGrid(
   playbookId: string,
   plannedFor: string,
 ): Promise<Map<string, Map<string, WorkItem>>> {
-  const rows = await db.workItem.where("[playbookId+plannedFor]").equals([playbookId, plannedFor]).toArray();
+  const madeFor = `wi|${playbookId}|${plannedFor}|`;
+  const rows = (await db.workItem.where("playbookId").equals(playbookId).toArray()).filter((r) => r.plannedFor === plannedFor || r.id.startsWith(madeFor));
   const out = new Map<string, Map<string, WorkItem>>();
   for (const r of rows) {
     if (!r.stepKey) continue;
@@ -152,7 +157,8 @@ export async function campaignGrid(
       m = new Map();
       out.set(r.projectId, m);
     }
-    m.set(r.stepKey, r);
+    const cur = m.get(r.stepKey);
+    if (!cur || (!cur.id.startsWith(madeFor) && r.id.startsWith(madeFor))) m.set(r.stepKey, r);
   }
   return out;
 }

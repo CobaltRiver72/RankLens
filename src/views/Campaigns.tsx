@@ -344,10 +344,19 @@ export function Campaigns() {
                 </td>
                 {steps.map((s) => {
                   let outstanding = 0;
+                  let present = 0;
                   for (const row of grid.values()) {
                     const it = row.get(s.key);
+                    if (it) present += 1;
                     if (it && it.status !== "done" && it.status !== "dropped") outstanding += 1;
                   }
+                  // A step no client has (added after Apply) isn't "all done": nothing was made for it yet.
+                  if (present === 0)
+                    return (
+                      <td key={s.key} className="border-t border-r px-2 py-1.5 text-center text-xs text-muted-foreground" title={`No client has this step for ${monthLabel(month)} yet: press "Apply" to create it.`}>
+                        not applied
+                      </td>
+                    );
                   return (
                     <td
                       key={s.key}
