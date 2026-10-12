@@ -61,7 +61,10 @@ async function paidRun({ p, what, preview, costOf, run, confirm, dryRun, extra =
   if (!spend.dataforseo.keySet) throw new Error("There is no DataForSEO key on the server (the user saves it in the app), so nothing can run.");
   if (over) throw new Error(`This would cost up to ${usd(cost)} and only ${usd(left)} is left of today's ${usd(spend.dataforseo.ceilingUsd)} DataForSEO ceiling. Nothing was run.`);
   const out = await run();
-  return { ...view, ...writeReport(`Ran: ${what}.`, { dryRun: false, wrote: true, changes: [out.summary ?? out] }), result: out };
+  // A run that spent nothing and counted nothing did nothing (nothing was due): it must not read as done.
+  const sum = out.summary ?? out ?? {};
+  const idle = Number(sum.costUsd) === 0 && !["checked", "mapsChecked", "taken", "read", "found", "businesses"].some((k) => Number(sum[k]) > 0);
+  return { ...view, ...writeReport(idle ? `Nothing ran: nothing was due to ${what}.` : `Ran: ${what}.`, { dryRun: false, wrote: !idle, changes: [sum] }), result: out };
 }
 
 export function registerRunNowTools(server) {
@@ -281,7 +284,8 @@ export function registerRunNowTools(server) {
       else for (const t of chosen) runs.push(await call("POST", `/api/placement/recheck?id=${q(t.id)}`));
       const sum = (k) => runs.reduce((n, r) => n + (r.run?.[k] ?? r[k] ?? 0), 0);
       const result = { checked: sum("checked"), unreachable: sum("unreachable"), held: sum("held"), changed: sum("changed"), alerts: sum("alerts"), indexed: sum("indexed") };
-      return json({ ...view, ...writeReport(`Re-checked ${chosen.length} placement(s).`, { dryRun: false, wrote: true, changes: [result] }), result, next: "placement_status shows the monitor's state; alerts shows anything it raised." });
+      const did = Object.values(result).some((n) => n > 0);
+      return json({ ...view, ...writeReport(did ? `Re-checked ${chosen.length} placement(s).` : "Nothing was re-checked (the monitor found nothing to do).", { dryRun: false, wrote: did, changes: [result] }), result, next: "placement_status shows the monitor's state; alerts shows anything it raised." });
     }),
   );
 
@@ -298,7 +302,7 @@ export function registerRunNowTools(server) {
       const p = await resolveProject(project);
       if (dryRun) {
         const { tables } = await readTables(["workItem"]);
-        const open = (tables.workItem || []).filter((w) => w.projectId === p.id && w.status !== "done" && w.status !== "cancelled");
+        const open = (tables.workItem || []).filter((w) => w.projectId === p.id && w.status !== "done" && w.status !== "dropped");
         const redirects = open.filter((w) => w.check?.kind === "redirect");
         return json({ project: projectRef(p), ...writeReport(`Would read the evidence for ${p.name} and test ${redirects.length} redirect(s) the owner asked it to prove; it could mark any of ${open.length} open work item(s) done and add Work Log items. Free; nothing is sent.`, { dryRun: true, wrote: false, changes: [] }), openWorkItems: open.length, redirectChecks: redirects.map((w) => ({ id: w.id, from: w.check.from, to: w.check.to })) });
       }

@@ -116,7 +116,8 @@ async function enrichModule() {
 export async function makeEnricher(client) {
   const { makeBrandMatcher, deriveBrandTerms, enrichQuery } = await enrichModule();
   const rules = client.rules ?? {};
-  const brandTerms = rules.brandTerms?.length ? rules.brandTerms : deriveBrandTerms(client.name, client.domain);
+  // The pushed rules come from the app's rulesFor (an emptied list stays empty); only a registry without rules falls back to the name.
+  const brandTerms = rules.brandTerms !== undefined ? rules.brandTerms : deriveBrandTerms(client.name, client.domain);
   const isBranded = makeBrandMatcher(brandTerms);
   const opts = { cities: rules.cities ?? [], services: rules.services ?? [] };
   return (row) => ({ ...row, ...enrichQuery(row.query, isBranded(row.query), opts) });
@@ -134,13 +135,46 @@ export function excluderFor(client) {
 }
 
 /**
+ * Take the excluded pages' clicks and impressions out of a range's totals (audit #11), so a headline doesn't count the spam the
+ * lists beside it leave out. CTR is recomputed and the position re-weighted without those impressions. `excluded` is the page
+ * rows' sum; Search Console counts a search once per page, so it never takes the totals below zero.
+ */
+export function withoutExcluded(totals, pageRows, ex) {
+  if (!ex || !totals) return totals;
+  let clicks = 0;
+  let impressions = 0;
+  let posW = 0;
+  for (const r of pageRows ?? []) {
+    if (!ex(r.page)) continue;
+    clicks += r.clicks;
+    impressions += r.impressions;
+    posW += (r.position || 0) * r.impressions;
+  }
+  if (!clicks && !impressions) return totals;
+  const c = Math.max(0, (totals.clicks ?? 0) - clicks);
+  const i = Math.max(0, (totals.impressions ?? 0) - impressions);
+  const pos = totals.position && i > 0 ? Math.max(1, (totals.position * (totals.impressions ?? 0) - posW) / i) : i > 0 ? totals.position : null;
+  return { ...totals, clicks: c, impressions: i, ctr: i ? c / i : 0, position: pos };
+}
+
+/** The store's summary for a range with the client's excluded pages taken out (one extra read only when it has exclusions). */
+export async function summaryWithoutExcluded(client, start, end) {
+  const res = await gsc.summary(client, start, end);
+  const ex = excluderFor(client);
+  if (!ex || !res.summary) return res;
+  const pages = await gsc.pages(client, start, end, { limit: 50000 });
+  return { ...res, summary: withoutExcluded(res.summary, pages.rows, ex) };
+}
+
+/**
  * Keywords whose every ranking page is excluded — hidden, as the app hides
  * them. Only costs a request when the client actually has exclusions.
  */
 export async function excludedQueriesFor(client, start, end) {
   const ex = excluderFor(client);
   if (!ex) return new Set();
-  const { rows } = await gsc.queryPages(client, start, end);
+  // The app reads up to 1,000,000 keyword-by-page rows for this (lib/gsc/live.ts); the server's default is 50,000.
+  const { rows } = await gsc.queryPages(client, start, end, { limit: 1000000 });
   const byQ = new Map();
   for (const r of rows) {
     const e = byQ.get(r.query) ?? { total: 0, excl: 0 };

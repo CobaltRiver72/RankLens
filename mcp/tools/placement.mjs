@@ -88,7 +88,7 @@ export const showProfile = (p, kits = 0) => ({
 // --- context for the checks -------------------------------------------------------
 
 /** The client's backlink picture for one page: who links now, who links exact, and which exact links were first seen in `month`. */
-async function pageAnchorStats(p, targetPage, month) {
+export async function pageAnchorStats(p, targetPage, month) {
   const exp = (await loadFromVault()).find((x) => x.project.id === p.id);
   if (!exp) return null;
   const [{ links }, cls] = await Promise.all([linksWithQuarantine(exp), anchorClassifier(exp)]);

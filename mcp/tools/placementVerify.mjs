@@ -9,7 +9,7 @@ import { linkLiveAnnotation } from "../../src/lib/placement/results.ts";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { fileLink, uploadFile } from "../filesSource.mjs";
 import { authedFetch } from "../vaultSource.mjs";
-import { DEDUPE, DRY_RUN, EVIDENCE, allProjects, guarded, json, matchProject, projectRef, writeReport } from "../toolkit.mjs";
+import { DEDUPE, DRY_RUN, EVIDENCE, allProjects, guarded, json, matchProject, projectRef, refuseTrashed, writeReport } from "../toolkit.mjs";
 import { showPlanItem } from "./marketplace.mjs";
 
 const hostPath = (u) => {
@@ -48,16 +48,17 @@ export function registerPlacementVerifyTools(server) {
         snapshot: z.boolean().optional().describe("Store the HTML snapshot (default true)."),
         evidence: EVIDENCE,
         dedupeKey: DEDUPE,
+        confirm: z.boolean().optional().describe("true: when the link is verified, also ask Google whether the page is indexed (one paid query, about $0.002, inside the daily ceiling). Without it nothing is spent."),
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ planItemId, liveUrl, snapshot = true, evidence, dedupeKey, dryRun }) => {
+    guarded(async ({ planItemId, liveUrl, snapshot = true, evidence, dedupeKey, confirm, dryRun }) => {
       const { tables } = await readTables(["linkPlanItem", "placementKit", "placementVersion"]);
       const item = (tables.linkPlanItem || []).find((i) => i.id === planItemId);
       if (!item) throw new Error(`No planned link with id ${planItemId}.`);
       const url = liveUrl ?? item.liveUrl;
       if (!url) throw new Error("This plan item has no live URL: pass liveUrl.");
-      const p = matchProject(await allProjects(), item.projectId);
+      const p = refuseTrashed(matchProject(await allProjects(), item.projectId));
       if (!p) throw new Error("The plan item's client was not found.");
       const domain = projectDomain(p);
       if (!domain) throw new Error(`${p.name} has no domain on file.`);
@@ -115,9 +116,11 @@ export function registerPlacementVerifyTools(server) {
         lost: check.found ? `the only link to the client is ${check.rel}` : "no link to the client on that page",
       }[check.outcome];
       const link = ref && !dryRun ? await fileLink(ref.sha256).catch(() => null) : null;
-      // Is the page in Google? Asked now, at verification, not at next week's re-check: one paid query through the server's ceiling.
+      // Is the page in Google? Asked now, at verification, not at next week's re-check: one paid query through the server's ceiling,
+      // only with confirm (it spends).
       let indexed = null;
-      if (!dryRun && check.outcome === "verified") {
+      if (check.outcome === "verified" && (dryRun || !confirm)) indexed = { status: "not-checked", reason: "Asking Google whether the page is indexed costs about $0.002: pass confirm: true (after the user's yes), or leave it to the weekly re-check." };
+      else if (check.outcome === "verified") {
         indexed = await authedFetch(`/api/placement/index?id=${encodeURIComponent(item.id)}`, { method: "POST" })
           .then(async (r) => (r.ok ? (await r.json()).indexed ?? null : { status: "not-checked", reason: r.status === 503 ? "the server's placement monitor is off" : `HTTP ${r.status}` }))
           .catch((e) => ({ status: "not-checked", reason: String(e?.message || e) }));

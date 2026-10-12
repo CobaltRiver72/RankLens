@@ -155,8 +155,8 @@ export function registerPrTools(server) {
     },
     guarded(async ({ project, month, images, distributionService, evidence, dedupeKey, dryRun, ...copy }) => {
       const p = await resolveProject(project);
-      const stored = images?.length && !dryRun ? await storeImages(images) : undefined;
-      const out = await writeTables(["prRelease"], (t) => {
+      let stored;
+      const compute = (t) => {
         const rows = t.prRelease || [];
         const { now } = clock();
         const fixedId = dedupeKey ? `pr|claude|${p.id}|${dedupeKey}` : null;
@@ -203,7 +203,13 @@ export function registerPrTools(server) {
         const v = prViolations(row);
         if (v.length) throw new Error(`Refused: ${violationText(v)}`);
         return { ops: [{ op: "insert", table: "prRelease", row }], result: { release: row, changed: latest ? releaseDiff(latest, row) : null } };
-      }, { dryRun });
+      };
+      // The copy is checked (a dry pass) before any image is uploaded: a refused release stores nothing.
+      if (images?.length && !dryRun) {
+        await writeTables(["prRelease"], compute, { dryRun: true });
+        stored = await storeImages(images);
+      }
+      const out = await writeTables(["prRelease"], compute, { dryRun });
       const { release, changed } = out.result;
       const verb = out.changes[0]?.status === "exists" ? "Already there" : dryRun ? "Would create" : "Created";
       return json({
@@ -244,8 +250,8 @@ export function registerPrTools(server) {
     },
     guarded(async ({ releaseId, images, facts, distribution, status, confirm, evidence, dryRun, ...copy }) => {
       if (status && (!confirm || !evidence?.trim())) return fail(`Marking a release ${status} is the user's decision. Ask them, then pass confirm: true and evidence (their yes, quoted).`);
-      const stored = images?.length && !dryRun ? await storeImages(images) : undefined;
-      const out = await writeTables(["prRelease"], (t) => {
+      let stored;
+      const compute = (t) => {
         const cur = (t.prRelease || []).find((r) => r.id === releaseId);
         if (!cur) throw new Error(`No press release ${releaseId}. list_pr_releases shows the ids.`);
         const { now } = clock();
@@ -262,7 +268,13 @@ export function registerPrTools(server) {
         const v = prViolations(row);
         if (v.length) throw new Error(`Refused: ${violationText(v)}`);
         return { ops: [{ op: "put", table: "prRelease", row }], result: { release: row, dropped: cur.factCheck && !row.factCheck } };
-      }, { dryRun });
+      };
+      // The copy is checked (a dry pass) before any image is uploaded: a refused edit stores nothing.
+      if (images?.length && !dryRun) {
+        await writeTables(["prRelease"], compute, { dryRun: true });
+        stored = await storeImages(images);
+      }
+      const out = await writeTables(["prRelease"], compute, { dryRun });
       const { release, dropped } = out.result;
       return json({
         ...writeReport(`${dryRun ? "Would update" : "Updated"} version ${release.version} (${release.status}).${dropped ? " The copy changed, so its fact check was dropped: run it again." : ""}`, out),

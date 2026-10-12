@@ -9,7 +9,7 @@
 // Approving a report and its private link stay the owner's click.
 import { z } from "zod";
 import { lineProblem } from "../../src/lib/report/evidence.ts";
-import { computeOpp } from "../engine.mjs";
+import { opportunityEngine } from "../engine.mjs";
 import { DRY_RUN, MONTH, PROJECT, allProjects, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { authedFetch } from "../vaultSource.mjs";
 import { excludedQueriesFor, excluderFor, gsc, gscClientForProject, makeEnricher } from "../gscSource.mjs";
@@ -253,6 +253,7 @@ export function registerReportAdminTools(server) {
       }
       const prevBy = new Map(prevRows.map((r) => [r[key], r]));
       const perMonth = 30 / days;
+      const { computeOpp } = await opportunityEngine();
       const scored = rows.map((r) => {
         const o = computeOpp(r, perMonth);
         const prev = prevBy.get(r[key]);

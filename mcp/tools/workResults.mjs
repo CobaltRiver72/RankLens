@@ -8,7 +8,7 @@ import { z } from "zod";
 import { addDays, isoDay } from "../../src/lib/placement/results.ts";
 import { allGoogleUpdates } from "../../src/lib/placement/googleUpdates.ts";
 import { pageKey } from "../../src/lib/rank/trackedPositions.ts";
-import { byKind, measurable, overlapsAround, seriesRange, workResult, VERDICT_TEXT } from "../../src/lib/work/results.ts";
+import { measurable, overlapsAround, seriesRange, workResult, VERDICT_TEXT } from "../../src/lib/work/results.ts";
 import { usableRange } from "../../src/lib/gsc/coverage.ts";
 import { gsc, gscClientForProject } from "../gscSource.mjs";
 import { readTables } from "../vaultWrite.mjs";
@@ -19,7 +19,7 @@ const DAY = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "yyyy-mm-dd");
 
 /**
  * The results for these finished items: one site series for the whole span, each page or keyword read once.
- * @returns {{ raw: object[], results: object[] }}  raw = workResult()s (for byKind), results = what the tool shows
+ * @returns {{ raw: object[], results: object[] }}  raw = workResult()s (the report reads its verdicts), results = what the tool shows
  */
 export async function computeWorkResults({ client, picked, tables, all, today }) {
   const updates = allGoogleUpdates(tables.googleUpdate || []);
@@ -79,7 +79,7 @@ export function registerWorkResultsTools(server) {
     {
       title: "Did it work? (finished work, before and after)",
       description:
-        "For a client's finished work items: the page's (or keyword's, or the whole site's) clicks, impressions and average position 28, 56 and 90 days before vs after the day the work was done, from the stored Search Console history, judged against what the WHOLE SITE did in the same days (a page that rose with the site did not 'work'). Beside each result: the Google updates, annotations and other finished work on the same subject in that window, and the label 'indicative, not proof' whenever anything overlaps. A window that isn't settled yet (3-day lag) is 'too soon', never a result; fewer than 30 clicks is 'too few to tell'. Also a table of which KINDS of work tend to move things (fewer than 5 measured is 'too few to say'). Read-only; the client must be connected to Search Console (the user does that on Imports).",
+        "For a client's finished work items: the page's (or keyword's, or the whole site's) clicks, impressions and average position 28, 56 and 90 days before vs after the day the work was done, from the stored Search Console history, judged against what the WHOLE SITE did in the same days (a page that rose with the site did not 'work'). Beside each result: the Google updates, annotations and other finished work on the same subject in that window, and the label 'indicative, not proof' whenever anything overlaps. A window that isn't settled yet (3-day lag) is 'too soon', never a result; fewer than 30 clicks is 'too few to tell'. Which KINDS of work tend to move things is what_works (the app's What Worked table), not this tool. Read-only; the client must be connected to Search Console (the user does that on Imports).",
       inputSchema: {
         project: PROJECT,
         since: DAY.optional().describe("Only work done on or after this day."),
@@ -107,7 +107,7 @@ export function registerWorkResultsTools(server) {
         });
       }
       const today = isoDay(Date.now());
-      const { raw, results } = await computeWorkResults({ client, picked, tables, all, today });
+      const { results } = await computeWorkResults({ client, picked, tables, all, today });
       return json({
         project: projectRef(p),
         searchConsole: { connected: true },
@@ -116,8 +116,7 @@ export function registerWorkResultsTools(server) {
         read: results.length,
         skippedByLimit: Math.max(0, readable.length - picked.length),
         results,
-        byKind: byKind(raw),
-        note: "Correlation, not proof: read each result with the overlaps listed beside it. Verdicts are judged against the whole site's move in the same days.",
+        note: "Correlation, not proof: read each result with the overlaps listed beside it. Verdicts are judged against the whole site's move in the same days. Which kinds of work tend to move things: what_works (the app's What Worked).",
       });
     }),
   );

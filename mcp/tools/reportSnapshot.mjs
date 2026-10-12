@@ -8,7 +8,7 @@ import { readTables } from "../vaultWrite.mjs";
 import { linksWithQuarantine } from "../anchors.mjs";
 import { usableRange, covers } from "../../src/lib/gsc/coverage.ts";
 import { assemble, gscWindow, issuesPart, linksPart, workPart, specAsOf } from "../../src/lib/report/snapshot.ts";
-import { gsc, gscClientForProject } from "../gscSource.mjs";
+import { gscClientForProject, summaryWithoutExcluded } from "../gscSource.mjs";
 import { market } from "./competitors.mjs";
 import { readIssueEvents } from "./issues.mjs";
 
@@ -68,7 +68,8 @@ export async function snapshotFor(p, spec, { tables, today, takenAt = Date.now()
     else if (!range.ok) gaps.push(range.reason);
     else if (!covers(range, win.start, win.end)) gaps.push(`The stored Search Console history runs ${range.from} to ${range.to}, which doesn't cover ${win.start} to ${win.end}, so there are no traffic numbers for that period.`);
     else {
-      const s = (await gsc.summary(gscClient, win.start, win.end)).summary ?? {};
+      // Without the client's excluded pages, as the lists leave them out (audit #11).
+      const s = (await summaryWithoutExcluded(gscClient, win.start, win.end)).summary ?? {};
       if ((s.clicks ?? 0) > 0 || (s.impressions ?? 0) > 0) {
         parts.search = { source: "Google Search Console", day: win.start, dayTo: win.end, period: win, clicks: s.clicks ?? 0, impressions: s.impressions ?? 0, ctr: s.ctr ?? 0, position: s.position ? Math.round(s.position * 10) / 10 : null };
       } else gaps.push(`Search Console has no stored clicks or impressions for ${win.start} to ${win.end}.`);

@@ -687,7 +687,7 @@ export function registerBacklinkTriageTools(server, h) {
       const { links, hasData } = await h.quarantinedLinks(exp);
       const c = (await gscStoreAvailable()) ? await resolveGscClient(pr.id).catch(() => null) : null;
       let pages = [];
-      if (c?.stored?.firstDay) pages = (await gsc.pages(c, c.stored.firstDay, c.stored.lastDay, { limit: 50000 })).rows.map((r) => r.page);
+      if (c?.stored?.firstDay) pages = (await gsc.pages(c, c.stored.firstDay, c.stored.lastDay, { limit: 500000 })).rows.map((r) => r.page);
       if (!pages.length) {
         return json({ project: projectRef(pr), hasBacklinkData: hasData, injected: [], note: "No Search Console pages stored for this client, so a made-up page can't be told from a real one. Connect and sync Search Console first." });
       }

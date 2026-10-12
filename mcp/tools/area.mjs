@@ -5,7 +5,7 @@
 //                     only shows the most it can cost.
 import { z } from "zod";
 import { areaCostMax, areaCostPerMonth, normalizeArea } from "../../src/lib/area/area.ts";
-import { clock, readTables, writeTables } from "../vaultWrite.mjs";
+import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { market } from "./competitors.mjs";
 
@@ -66,8 +66,8 @@ export function registerAreaTools(server) {
       const out = await writeTables(["project"], (t) => {
         const cur = (t.project || []).find((x) => x.id === p.id);
         if (!cur) throw new Error(`${p.name} was not found.`);
-        return { ops: [{ op: "put", table: "project", row: { ...cur, areaShops: on ? { ...cfg, since: cur.areaShops?.on ? cur.areaShops.since ?? clock().now : clock().now } : { ...normalizeArea(cur.areaShops), on: false }, updatedAt: clock().now } }] };
-      });
+        return { ops: [{ op: "put", table: "project", row: { ...cur, areaShops: on ? { ...cfg, since: cur.areaShops?.on ? cur.areaShops.since ?? clock().now : clock().now } : { ...normalizeArea(cur.areaShops), on: false }, updatedAt: clock().now, updatedBy: CLAUDE } }] };
+      }, { dryRun });
       return json({ project: projectRef(p), ...writeReport(on ? `All shops nearby on (${cfg.radiusKm} km, about $${areaCostPerMonth()} a month at most).` : "All shops nearby off.", out) });
     }),
   );

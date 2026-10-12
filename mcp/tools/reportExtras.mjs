@@ -13,7 +13,7 @@ import { rosterKey } from "../../src/lib/rank/types.ts";
 import { finderPositionOf } from "../../src/lib/market/competitorsView.ts";
 import { projectDomain } from "../../src/lib/projectDomain.ts";
 import { confirmedHome } from "../../src/lib/serp/point.ts";
-import { clock, readTables, writeTables } from "../vaultWrite.mjs";
+import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { market } from "./competitors.mjs";
 
@@ -90,8 +90,8 @@ export function registerReportExtraTools(server) {
       const out = await writeTables(["project"], (t) => {
         const cur = (t.project || []).find((x) => x.id === p.id);
         if (!cur) throw new Error(`${p.name} was not found.`);
-        return { ops: [{ op: "put", table: "project", row: { ...cur, finderSchedule: sched, updatedAt: clock().now } }] };
-      });
+        return { ops: [{ op: "put", table: "project", row: { ...cur, finderSchedule: sched, updatedAt: clock().now, updatedBy: CLAUDE } }] };
+      }, { dryRun });
       return json({ project: projectRef(p), ...writeReport(on ? `Local Finder checks on (about $${cost.usd} over 30 days).` : "Local Finder checks off.", out), costOver30Days: cost });
     }),
   );
@@ -151,8 +151,8 @@ export function registerReportExtraTools(server) {
       const out = await writeTables(["project"], (t) => {
         const cur = (t.project || []).find((x) => x.id === p.id);
         if (!cur) throw new Error(`${p.name} was not found.`);
-        return { ops: [{ op: "put", table: "project", row: { ...cur, reportShots: on ? { ...cfg, since: cur.reportShots?.on ? cur.reportShots.since ?? clock().now : clock().now } : { ...cfg, on: false }, updatedAt: clock().now } }] };
-      });
+        return { ops: [{ op: "put", table: "project", row: { ...cur, reportShots: on ? { ...cfg, since: cur.reportShots?.on ? cur.reportShots.since ?? clock().now : clock().now } : { ...cfg, on: false }, updatedAt: clock().now, updatedBy: CLAUDE } }] };
+      }, { dryRun });
       return json({ project: projectRef(p), ...writeReport(on ? `Report screenshots on (up to ${cost.pictures} a month, about $${cost.usd}).` : "Report screenshots off.", out), cost });
     }),
   );

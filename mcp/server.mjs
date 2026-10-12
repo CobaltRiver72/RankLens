@@ -10,10 +10,10 @@ import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { computeOpp, scoreMatch, makeExcluder, reconcileBacklinks, BUCKET_LABEL } from "./engine.mjs";
+import { opportunityEngine, scoreMatch, makeExcluder, reconcileBacklinks, BUCKET_LABEL } from "./engine.mjs";
 import { loadFromVault, vaultConfigured, invalidateVaultCache, vaultCacheAge } from "./vaultSource.mjs";
-import { gscStoreAvailable, gscClients, resolveGscClient, gsc, makeEnricher, excluderFor, excludedQueriesFor } from "./gscSource.mjs";
-import { CURSOR, PAGE_SIZE, json, matchProject, paginate, resolveProject as resolveProjectRow } from "./toolkit.mjs";
+import { gscStoreAvailable, gscClients, resolveGscClient, gsc, makeEnricher, excluderFor, excludedQueriesFor, summaryWithoutExcluded, withoutExcluded } from "./gscSource.mjs";
+import { CURSOR, PAGE_SIZE, json, matchProject, paginate, refuseTrashedForWrites, resolveProject as resolveProjectRow } from "./toolkit.mjs";
 import { anchorClassifier, linksWithQuarantine } from "./anchors.mjs";
 import { readTables } from "./vaultWrite.mjs";
 import { annotationsInRange, registerAnnotationTools } from "./tools/annotations.mjs";
@@ -139,6 +139,8 @@ function latestSnapshotId(p) {
 const rowsFor = (rows, snapId) => rows.filter((r) => r.snapshotId === snapId);
 
 const server = new McpServer({ name: "ranklens", version: "0.2.0" });
+// Write and spend tools refuse a client in the trash (toolkit.mjs): before any tool is registered.
+refuseTrashedForWrites(server);
 
 // --- lifetime GSC store ------------------------------------------------------
 // When the hosted server has it, every Search Console tool asks for ONE client
@@ -174,6 +176,12 @@ async function liveQueries(client, start, end) {
     excludedQueriesFor(client, start, end),
   ]);
   return { res, rows: res.rows.filter((r) => !excluded.has(r.query)).map(enrich) };
+}
+
+/** What scales a range's totals to one month, as the app's monthlyFactor does. */
+function perMonthOf(start, end) {
+  const days = start && end ? Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000) + 1 : NaN;
+  return days > 0 ? 30 / days : 1;
 }
 
 const rangeOf = (r) => ({ range: `${r.range.start} → ${r.range.end}`, storedHistory: r.stored.firstDay ? `${r.stored.firstDay} → ${r.stored.lastDay}` : "nothing fetched yet" });
@@ -248,20 +256,24 @@ server.registerTool(
     inputSchema: { query: z.string(), project: z.string().optional(), limit: z.number().int().min(1).max(5000).optional(), ...RANGE },
   },
   async ({ query, project, limit = 25, start, end }) => {
+    const { computeOpp } = await opportunityEngine();
     const c = await liveClient(project);
     if (c) {
       const { res, rows } = await liveQueries(c, start, end);
+      const perMonth = perMonthOf(res.range.start, res.range.end);
       const results = rows
         .map((r) => ({ r, score: scoreMatch(query, r.query) }))
         .filter((x) => x.score > 0)
         .sort((a, b) => b.score - a.score)
         .slice(0, limit)
-        .map(({ r }) => fmtQuery(r));
+        .map(({ r }) => fmtQuery({ ...r, ...computeOpp(r, perMonth) }));
       return json({ project: c.name, ...rangeOf(res), query, results });
     }
     const p = await resolveProject(project);
     const ex = makeExcluder(p.project);
     const snapId = latestSnapshotId(p);
+    const snap = p.snapshots.find((s) => s.id === snapId);
+    const perMonth = perMonthOf(snap?.rangeStart, snap?.rangeEnd);
     const excludedQ = excludedQueries(p, snapId, ex);
     const rows = rowsFor(p.queryRows, snapId).filter((r) => !excludedQ.has(r.query));
     const ranked = rows
@@ -269,7 +281,7 @@ server.registerTool(
       .filter((x) => x.score > 0)
       .sort((a, b) => b.score - a.score)
       .slice(0, limit)
-      .map(({ r }) => fmtQuery(r));
+      .map(({ r }) => fmtQuery({ ...r, ...computeOpp(r, perMonth) }));
     return json({ project: p.project.name, query, results: ranked });
   },
 );
@@ -288,36 +300,36 @@ server.registerTool(
     },
   },
   async ({ project, preset = "quickwins", limit = 25, start, end }) => {
+    const { computeOpp, PRESETS } = await opportunityEngine();
     const c = await liveClient(project);
     let scored, name, rangeInfo = {};
     if (c) {
       const { res, rows } = await liveQueries(c, start, end);
-      scored = rows.map((r) => ({ ...r, ...computeOpp(r) }));
+      const perMonth = perMonthOf(res.range.start, res.range.end);
+      scored = rows.map((r) => ({ ...r, ...computeOpp(r, perMonth) }));
       name = c.name;
       rangeInfo = rangeOf(res);
     } else {
       const p = await resolveProject(project);
       const ex = makeExcluder(p.project);
       const snapId = latestSnapshotId(p);
+      const snap = p.snapshots.find((s) => s.id === snapId);
+      const perMonth = perMonthOf(snap?.rangeStart, snap?.rangeEnd);
       const excludedQ = excludedQueries(p, snapId, ex);
       scored = rowsFor(p.queryRows, snapId)
         .filter((r) => !excludedQ.has(r.query))
-        .map((r) => ({ ...r, ...computeOpp(r) }));
+        .map((r) => ({ ...r, ...computeOpp(r, perMonth) }));
       name = p.project.name;
     }
-    const pred = {
-      quickwins: (r) => r.striking && r.opportunityScore >= 5,
-      lowctr: (r) => r.position <= 10 && r.impressions >= 100 && r.ctr < r.expectedCtr * 0.6,
-      zeroclick: (r) => r.impressions >= 100 && (r.clicks === 0 || r.ctr < 0.003),
-      branded: (r) => r.branded,
-      local: (r) => r.intent === "local" || !!r.geo,
-      all: () => true,
-    }[preset];
+    // The app's presets, each with its own sort ("local" is the app's "nearme"); "all" sorts by score.
+    const app = PRESETS[preset === "local" ? "nearme" : preset];
+    const pred = app ? app.predicate : () => true;
+    const sortBy = app ? app.sortBy : (r) => -r.opportunityScore;
     const result = scored
       .filter(pred)
-      .sort((a, b) => b.opportunityScore - a.opportunityScore)
+      .sort((a, b) => sortBy(a) - sortBy(b))
       .slice(0, limit)
-      .map(fmtQuery);
+      .map((r) => fmtQuery(r));
     return json({ project: name, ...rangeInfo, preset, count: result.length, results: result });
   },
 );
@@ -425,7 +437,8 @@ server.registerTool(
     const c = await liveClient(project);
     if (c) {
       const [s, q, pg] = await Promise.all([
-        gsc.summary(c, start, end),
+        // Without the excluded pages, as the keyword and page lists leave them out (audit #11).
+        summaryWithoutExcluded(c, start, end),
         gsc.queries(c, start, end, { limit: 1 }),
         gsc.pages(c, start, end, { limit: 1 }),
       ]);
@@ -435,7 +448,7 @@ server.registerTool(
         clicks: s.summary.clicks,
         impressions: s.summary.impressions,
         ctr: +s.summary.ctr.toFixed(4),
-        avgPosition: +s.summary.position.toFixed(1),
+        avgPosition: s.summary.position == null ? null : +s.summary.position.toFixed(1),
         keywords: q.total,
         pages: pg.total,
       });
@@ -444,7 +457,10 @@ server.registerTool(
     const snapId = latestSnapshotId(p);
     const snap = p.snapshots.find((s) => s.id === snapId);
     const dates = rowsFor(p.dateRows, snapId);
-    const base = dates.length ? dates : rowsFor(p.queryRows, snapId);
+    // Excluded pages leave the totals as they leave the lists (audit #11): out of the daily totals by page, or as hidden keywords.
+    const ex = makeExcluder(p.project);
+    const hiddenQ = dates.length ? new Set() : excludedQueries(p, snapId, ex);
+    const base = dates.length ? dates : rowsFor(p.queryRows, snapId).filter((r) => !hiddenQ.has(r.query));
     let clicks = 0, impressions = 0, posW = 0, w = 0;
     for (const r of base) {
       clicks += r.clicks;
@@ -453,14 +469,15 @@ server.registerTool(
       posW += r.position * ww;
       w += ww;
     }
+    const t = dates.length ? withoutExcluded({ clicks, impressions, position: w ? posW / w : 0 }, rowsFor(p.pageRows, snapId), ex) : { clicks, impressions, position: w ? posW / w : 0 };
     return json({
       project: p.project.name,
       snapshot: snap?.label,
       range: snap ? `${snap.rangeStart} → ${snap.rangeEnd}` : null,
-      clicks,
-      impressions,
-      ctr: impressions ? +(clicks / impressions).toFixed(4) : 0,
-      avgPosition: w ? +(posW / w).toFixed(1) : 0,
+      clicks: t.clicks,
+      impressions: t.impressions,
+      ctr: t.impressions ? +(t.clicks / t.impressions).toFixed(4) : 0,
+      avgPosition: t.position ? +t.position.toFixed(1) : 0,
       keywords: rowsFor(p.queryRows, snapId).length,
       pages: rowsFor(p.pageRows, snapId).length,
     });
@@ -483,8 +500,8 @@ function excludedQueries(p, snapId, ex) {
   return set;
 }
 
+/** One scored keyword row (scored by the app's computeOpp, per month). */
 function fmtQuery(r) {
-  const o = computeOpp(r);
   return {
     query: r.query,
     clicks: r.clicks,
@@ -494,7 +511,7 @@ function fmtQuery(r) {
     intent: r.intent,
     geo: r.geo ?? null,
     branded: !!r.branded,
-    opportunityScore: o.opportunityScore,
+    opportunityScore: Math.round(r.opportunityScore),
   };
 }
 
@@ -959,9 +976,13 @@ server.registerTool(
     // it were still running.
     const books = ((fresh ? fresh.tables.playbook : projects[0]?.playbooks) ?? []).filter((b) => !b.archivedAt);
     if (books.length === 0) return json({ error: "No playbooks found.", playbooks: [] });
-    const book =
-      (playbook && books.find((b) => b.id === playbook || b.name.toLowerCase().includes(playbook.toLowerCase()))) ||
-      books[0];
+    // A name that matches no playbook (or several) is said, never answered for another playbook.
+    const named = playbook ? playbook.toLowerCase() : null;
+    const exact = named ? books.filter((b) => b.id === playbook || b.name.toLowerCase() === named) : [];
+    const hits = exact.length || !named ? exact : books.filter((b) => b.name.toLowerCase().includes(named));
+    if (named && hits.length !== 1)
+      return json({ error: hits.length ? `"${playbook}" matches ${hits.length} playbooks: pass one name exactly.` : `No playbook matches "${playbook}".`, playbooks: (hits.length ? hits : books).map((b) => ({ id: b.id, name: b.name })) });
+    const book = named ? hits[0] : books[0];
 
     // Default to the month with the most items, so the tool is useful with no args.
     const months = new Set();

@@ -3,6 +3,7 @@
 // project resolution, and the input fields every write tool takes.
 // ---------------------------------------------------------------------------
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
 import { readTables } from "./vaultWrite.mjs";
 import { loadFromVault } from "./vaultSource.mjs";
@@ -109,25 +110,52 @@ export function forgetProjects() {
   projectCache = null;
 }
 
+// --- clients in the trash -------------------------------------------------------
+//
+// The app hides a trashed client everywhere and stops its scheduled work. Every tool that can write or spend (it takes dryRun
+// or confirm) runs inside `toolCall`, and resolveProject refuses a trashed client for it; reads still find it (get_project says
+// it is in the trash). "all" never includes one.
+
+const toolCall = new AsyncLocalStorage();
+
+/** Call once on the server, before any tool is registered. */
+export function refuseTrashedForWrites(server) {
+  const register = server.registerTool.bind(server);
+  server.registerTool = (name, def, handler) => {
+    const shape = def?.inputSchema ?? {};
+    const writes = "dryRun" in shape || "confirm" in shape;
+    return register(name, def, writes ? (...a) => toolCall.run({ name }, () => handler(...a)) : handler);
+  };
+}
+
+/** The project, unless it is in the trash and the running tool writes or spends. */
+export function refuseTrashed(p) {
+  const call = toolCall.getStore();
+  if (call && p?.trashedAt) throw new Error(`${p.name} is in the trash: restore it in the app before ${call.name} writes or spends anything for it.`);
+  return p;
+}
+
+const live = (rows) => rows.filter((p) => !p.trashedAt && !p.deletedAt);
+
 export async function resolveProject(query) {
   try {
-    return matchProject(await allProjects(), query);
+    return refuseTrashed(matchProject(await allProjects(), query));
   } catch (e) {
     // A client added or renamed in the last 30 s (by a tool, or in the app) is not in the cached list: look once more on a fresh read.
     if (!projectCache || !/^Unknown project/.test(String(e?.message))) throw e;
     projectCache = null;
-    return matchProject(await allProjects(), query);
+    return refuseTrashed(matchProject(await allProjects(), query));
   }
 }
 
-/** A project list argument: an array of names/domains/ids, or "all". */
+/** A project list argument: an array of names/domains/ids, or "all" (every client not in the trash). */
 export async function resolveProjects(list) {
   const rows = await allProjects();
-  if (list === "all" || (Array.isArray(list) && list.length === 1 && list[0] === "all")) return rows;
+  if (list === "all" || (Array.isArray(list) && list.length === 1 && list[0] === "all")) return live(rows);
   if (!Array.isArray(list) || !list.length) throw new Error('Pass projects: a list of names/domains/ids, or "all".');
   const out = [];
   for (const q of list) {
-    const p = matchProject(rows, q);
+    const p = refuseTrashed(matchProject(rows, q));
     if (!out.includes(p)) out.push(p);
   }
   return out;

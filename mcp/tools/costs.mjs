@@ -190,7 +190,7 @@ export function registerCostTools(server) {
         measured: r.measured,
         entered: r.entered,
         ...(r.groups ? { groups: r.groups } : {}),
-        ...(r.items.length > 500 ? { itemsShown: 500, note: "Only the first 500 items are listed (the totals and groups cover all of them): narrow it with vendor, project or category, or read the CloudPush platforms with platform_costs." } : {}),
+        ...(r.items.length > 500 ? { itemsShown: 500, truncatedNote: "Only the first 500 items are listed (the totals and groups cover all of them): narrow it with vendor, project or category, or read the CloudPush platforms with platform_costs." } : {}),
         items: r.items.slice(0, 500).map((i) => ({ month: i.month, source: i.source, vendor: i.vendor, category: i.category, what: i.label, client: i.clientName ?? i.client, amount: i.amount, currency: i.currency, ...(i.how ? { how: i.how } : {}), ...(i.lineId ? { line: i.lineId } : {}) })),
         ...(r.problems?.length ? { couldNotRead: r.problems } : {}),
         note: "Measured = counted by RankLens from its own records; entered = typed from a document. Shared costs are split evenly across the active clients in the report, not here.",
