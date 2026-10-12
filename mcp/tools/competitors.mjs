@@ -10,7 +10,7 @@
 import { z } from "zod";
 import { rosterKey } from "../../src/lib/rank/types.ts";
 import { normalizeDomain, projectDomain } from "../../src/lib/projectDomain.ts";
-import { positionOf, suggestCompetitors, topDomains, withCompetitors } from "../../src/lib/rank/competitors.ts";
+import { positionOf, suggestCompetitors, topDomains, topOrganicPick, withCompetitors } from "../../src/lib/rank/competitors.ts";
 import { CADENCE_LABEL, effectiveSchedule, monthlyCost, normalizeSchedule, unschedulable } from "../../src/lib/rank/schedule.ts";
 import { mapsMonthlyCost, normalizeMapsSchedule } from "../../src/lib/rank/mapsSchedule.ts";
 import { mapsPositionOf } from "../../src/lib/market/competitorsView.ts";
@@ -44,7 +44,7 @@ export function registerCompetitorTools(server) {
     {
       title: "Suggest competitors per keyword",
       description:
-        "Read-only. For a client's tracked keywords (or one): who ranks in the latest stored Google check (top 10; the client's own site left out; directories and social sites marked and listed last), which competitors are already chosen, the client's own position, and the domains already chosen for the client's other keywords. Competitors are never assumed: show these to the user and choose with set_keyword_competitors. A keyword with no check yet says so (run_serp_check, or switch its schedule on).",
+        "Read-only. For a client's tracked keywords (or one): who ranks in the latest stored Google check (top 10; the client's own site left out; directories and social sites marked and listed last), topOrganic5 (the first 5 real businesses, as the app's Use-the-top-5-organic button picks them), which competitors are already chosen, the client's own position, and the domains already chosen for the client's other keywords. Competitors are never assumed: show these to the user and choose with set_keyword_competitors. A keyword with no check yet says so (run_serp_check, or switch its schedule on).",
       inputSchema: { project: PROJECT, keyword: z.string().optional().describe("One tracked keyword (default: all active ones).") },
     },
     guarded(async ({ project, keyword }) => {
@@ -56,6 +56,7 @@ export function registerCompetitorTools(server) {
       const out = roster.map((k) => {
         const mine = checks.filter((c) => c.keyword === rosterKey(k.query)).sort((a, b) => b.checkedAt - a.checkedAt)[0];
         if (!mine) return { keyword: k.query, checked: false, note: "No Google check stored for this keyword yet.", chosen: (k.competitors ?? []).map((c) => c.domain) };
+        const sug = suggestCompetitors(mine.items, { clientDomain: domain, chosen: k.competitors, clientCompetitors: p.competitorDomains });
         return {
           keyword: k.query,
           checked: true,
@@ -64,7 +65,9 @@ export function registerCompetitorTools(server) {
           device: mine.device,
           clientPosition: domain ? positionOf(mine.items, domain) : null,
           chosen: (k.competitors ?? []).map((c) => ({ domain: c.domain, position: positionOf(mine.items, c.domain), chosenBy: c.chosenBy })),
-          suggestions: suggestCompetitors(mine.items, { clientDomain: domain, chosen: k.competitors, clientCompetitors: p.competitorDomains }),
+          suggestions: sug,
+          // The app's "Use the top 5 organic" button: the first 5 real businesses (no directory or social site, not the client).
+          topOrganic5: topOrganicPick(sug, 5),
         };
       });
       return json({ project: projectRef(p), clientDomain: domain ?? null, alreadyChosenForClient: p.competitorDomains ?? [], keywords: out });

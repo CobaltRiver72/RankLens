@@ -29,6 +29,8 @@ import { pageOf } from "./v1Paging.mjs";
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const REVIEW_CAP = 5000;
+// A link's `pageRank` (§13.3) is DataForSEO's page rank of the linking page, on its default 0–1000 scale (rank_scale one_thousand).
+const PAGE_RANK_SCALE = "dataforseo-0-1000";
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 const iso = (ms) => (Number.isFinite(ms) && ms ? new Date(ms).toISOString() : null);
 /** A date (yyyy-mm-dd or a full time) as ms, or null; 400 when it isn't one. */
@@ -169,15 +171,15 @@ export function createV1MoreReads({ base, store, sendJson, gsc = () => null, lea
         // A referring-domains export knows only the domain: listed once, with no source URL.
         const domainOnly = store.competitorDomains(p.id, { competitor: domain, limit: 20_000 }).filter((d) => !withLinks.has(d.domain));
         rows = [
-          ...links.map((l) => ({ sourceUrl: l.sourceUrl ?? null, sourceDomain: l.sourceDomain, targetUrl: l.targetUrl ?? null, anchor: l.anchor ?? "", rel: l.nofollow === undefined ? null : l.nofollow ? "nofollow" : "dofollow", linkType: l.linkType ?? null, dr: l.dr ?? null, firstSeen: l.firstSeen ?? null, lastSeen: l.lastSeen ?? null, lost: !!l.lost })),
-          ...domainOnly.map((d) => ({ sourceUrl: null, sourceDomain: d.domain, targetUrl: d.competitors[0]?.targets?.[0] ?? null, anchor: null, rel: null, linkType: null, dr: d.dr ?? null, firstSeen: d.firstSeen ?? null, lastSeen: null, lost: false })),
+          ...links.map((l) => ({ sourceUrl: l.sourceUrl ?? null, sourceDomain: l.sourceDomain, targetUrl: l.targetUrl ?? null, anchor: l.anchor ?? "", rel: l.nofollow === undefined ? null : l.nofollow ? "nofollow" : "dofollow", linkType: l.linkType ?? null, dr: l.dr ?? null, firstSeen: l.firstSeen ?? null, lastSeen: l.lastSeen ?? null, lost: !!l.lost, pageRank: l.pageRank ?? null, placement: l.placement ?? null })),
+          ...domainOnly.map((d) => ({ sourceUrl: null, sourceDomain: d.domain, targetUrl: d.competitors[0]?.targets?.[0] ?? null, anchor: null, rel: null, linkType: null, dr: d.dr ?? null, firstSeen: d.firstSeen ?? null, lastSeen: null, lost: false, pageRank: null, placement: null })),
         ]
           .filter((l) => includeSpam || !reasons.has(l.sourceDomain))
           .map((l) => ({ ...l, clientHasLink: clientLinksFrom(ours, l.sourceDomain), ...spam(l.sourceDomain) }))
           .sort((a, b) => a.sourceDomain.localeCompare(b.sourceDomain) || String(a.sourceUrl ?? "").localeCompare(String(b.sourceUrl ?? "")));
       }
       const pg = pageOf(rows, url);
-      sendJson(res, 200, { ...base.envelope(p), ...fresh, gap, includeSpam, total: pg.total, ...guardPayload({ items: pg.items }).payload, nextCursor: pg.nextCursor });
+      sendJson(res, 200, { ...base.envelope(p), ...fresh, gap, includeSpam, ...(gap ? {} : { pageRankScale: PAGE_RANK_SCALE }), total: pg.total, ...guardPayload({ items: pg.items }).payload, nextCursor: pg.nextCursor });
     } finally {
       clearTableCache();
     }

@@ -309,6 +309,9 @@ CREATE INDEX IF NOT EXISTS bl_link_import ON bl_link (import_id, source_domain);
 CREATE INDEX IF NOT EXISTS bl_link_domain ON bl_link (source_domain, import_id);
 `;
 
+/** Where a link sits on its page (contract §13.3). */
+export const PLACEMENTS = ["article", "sidebar", "footer", "menu", "other"];
+
 const kwKey = (k) => String(k ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 const host = (raw) =>
   String(raw ?? "")
@@ -332,7 +335,9 @@ export async function openMarketStore(file) {
     // Phase 3: DataForSEO's own 0–1000 rank, kept apart from Ahrefs DR (0–100).
     // Columns added after the first deploy: DataForSEO's 0–1000 rank (kept apart from Ahrefs DR) and a
     // 0–100 spam score from the export / API (Ahrefs "Is spam" = 100, DataForSEO's spam score as given).
-    for (const col of ["rank REAL", "spam REAL"]) {
+    // Contract §13.3 (2026-10-12): the linking page's strength (DataForSEO's page rank, 0–1000) and where the link sits on that page
+    // (article | sidebar | footer | menu | other; null = not judged), for LinkMap's link weight.
+    for (const col of ["rank REAL", "spam REAL", "page_rank REAL", "placement TEXT"]) {
       try {
         db.exec(`ALTER TABLE bl_link ADD COLUMN ${col}`);
       } catch {
@@ -1167,7 +1172,7 @@ function createMarketStore(db, file) {
     const imp = prep("SELECT * FROM bl_import WHERE id = ?").get(String(importId));
     if (!imp) throw new Error("no such import");
     if (imp.complete) throw new Error("that import is already committed");
-    const ins = prep("INSERT INTO bl_link (import_id, source_domain, source_url, target_url, anchor, nofollow, link_type, first_seen, last_seen, lost, dr, traffic, links, rank, spam) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    const ins = prep("INSERT INTO bl_link (import_id, source_domain, source_url, target_url, anchor, nofollow, link_type, first_seen, last_seen, lost, dr, traffic, links, rank, spam, page_rank, placement) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     const s = (v, n) => (v == null || v === "" ? null : String(v).slice(0, n));
     const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
     let n = 0;
@@ -1176,7 +1181,7 @@ function createMarketStore(db, file) {
       for (const r of rows) {
         const d = host(r.sourceDomain || r.sourceUrl);
         if (!d) continue;
-        ins.run(String(importId), d, s(r.sourceUrl, 2000), s(r.targetUrl, 2000), s(r.anchor, 500), r.nofollow == null ? null : r.nofollow ? 1 : 0, s(r.linkType, 40), s(r.firstSeen, 10), s(r.lastSeen, 10), r.lost ? 1 : 0, num(r.domainRating), num(r.domainTraffic), num(r.linkCount), num(r.rank), r.isSpam ? 100 : num(r.spamScore));
+        ins.run(String(importId), d, s(r.sourceUrl, 2000), s(r.targetUrl, 2000), s(r.anchor, 500), r.nofollow == null ? null : r.nofollow ? 1 : 0, s(r.linkType, 40), s(r.firstSeen, 10), s(r.lastSeen, 10), r.lost ? 1 : 0, num(r.domainRating), num(r.domainTraffic), num(r.linkCount), num(r.rank), r.isSpam ? 100 : num(r.spamScore), num(r.pageRank), PLACEMENTS.includes(r.placement) ? r.placement : null);
         n++;
       }
       prep("UPDATE bl_import SET rows = rows + ? WHERE id = ?").run(n, String(importId));
@@ -1285,8 +1290,8 @@ function createMarketStore(db, file) {
     const ids = currentImports(project, competitor).filter((i) => i.report === "backlinks").map((i) => i.id);
     const out = [];
     for (const id of ids) {
-      for (const r of prep("SELECT source_domain, source_url, target_url, anchor, nofollow, link_type, dr, first_seen, last_seen, lost FROM bl_link WHERE import_id = ? LIMIT ?").all(id, limit)) {
-        out.push({ sourceDomain: r.source_domain, sourceUrl: r.source_url, targetUrl: r.target_url, anchor: r.anchor ?? "", nofollow: r.nofollow == null ? undefined : !!r.nofollow, linkType: r.link_type, dr: r.dr, firstSeen: r.first_seen, lastSeen: r.last_seen ?? null, lost: !!r.lost });
+      for (const r of prep("SELECT source_domain, source_url, target_url, anchor, nofollow, link_type, dr, first_seen, last_seen, lost, page_rank, placement FROM bl_link WHERE import_id = ? LIMIT ?").all(id, limit)) {
+        out.push({ sourceDomain: r.source_domain, sourceUrl: r.source_url, targetUrl: r.target_url, anchor: r.anchor ?? "", nofollow: r.nofollow == null ? undefined : !!r.nofollow, linkType: r.link_type, dr: r.dr, firstSeen: r.first_seen, lastSeen: r.last_seen ?? null, lost: !!r.lost, pageRank: r.page_rank ?? null, placement: r.placement ?? null });
         if (out.length >= limit) return out;
       }
     }

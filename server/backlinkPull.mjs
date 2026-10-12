@@ -72,6 +72,20 @@ export function pullSources(env = process.env) {
 
 // --- DataForSEO -----------------------------------------------------------------------------
 
+/**
+ * Where the link sits, from DataForSEO's `semantic_location` (the HTML5 element around it): article / main → article, aside → sidebar,
+ * footer → footer, nav / header → menu, any other element → other; none given → null ("not judged"). Contract §13.3.
+ */
+export function placementOf(semanticLocation) {
+  const s = String(semanticLocation ?? "").trim().toLowerCase();
+  if (!s) return null;
+  if (s === "article" || s === "main") return "article";
+  if (s === "aside") return "sidebar";
+  if (s === "footer") return "footer";
+  if (s === "nav" || s === "header") return "menu";
+  return "other";
+}
+
 async function dataforseo({ target, perDomain, limit, fetchImpl, env, reserve }) {
   const auth = "Basic " + Buffer.from(`${env.DATAFORSEO_LOGIN}:${env.DATAFORSEO_PASSWORD}`).toString("base64");
   // "One per referring domain" is the backlinks endpoint's own one_per_domain mode: real links (anchor,
@@ -105,7 +119,7 @@ async function dataforseo({ target, perDomain, limit, fetchImpl, env, reserve })
     if (typeof r0.total_count === "number") total = r0.total_count;
     const items = r0.items ?? [];
     for (const i of items) {
-      rows.push({ sourceUrl: i.url_from, sourceDomain: host(i.domain_from || i.url_from), targetUrl: i.url_to, anchor: i.anchor ?? "", nofollow: i.dofollow === undefined ? undefined : !i.dofollow, linkType: i.item_type, firstSeen: day(i.first_seen), lastSeen: day(i.last_seen), lost: !!i.is_lost, rank: i.domain_from_rank ?? null, spamScore: i.backlink_spam_score ?? null });
+      rows.push({ sourceUrl: i.url_from, sourceDomain: host(i.domain_from || i.url_from), targetUrl: i.url_to, anchor: i.anchor ?? "", nofollow: i.dofollow === undefined ? undefined : !i.dofollow, linkType: i.item_type, firstSeen: day(i.first_seen), lastSeen: day(i.last_seen), lost: !!i.is_lost, rank: i.domain_from_rank ?? null, spamScore: i.backlink_spam_score ?? null, pageRank: typeof i.page_from_rank === "number" ? i.page_from_rank : null, placement: placementOf(i.semantic_location) });
     }
     if (items.length < want || (total != null && offset + items.length >= total)) break;
   }

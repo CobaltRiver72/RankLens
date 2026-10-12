@@ -965,6 +965,11 @@ LinkMap-visible text. Reuse the functions the MCP tools already use; never a sec
 - Spam-quarantined source domains are left out unless `includeSpam=1`.
 - `pulledAt` and the source (`dataforseo | ahrefs | semrush | import`) say how fresh the data is. RankLens never pulls here: no
   spend.
+- **Added 2026-10-12 (agreed with the LinkMap PM, for the competitor link weight):** each link also has `pageRank` (how strong the
+  linking page is: DataForSEO's page rank, scale named in the body as `pageRankScale: "dataforseo-0-1000"`) and `placement` (where
+  the link sits on that page: `article | sidebar | footer | menu | other`). Both are `null` when not known ("not judged"): file
+  imports, Ahrefs and Semrush pulls, and DataForSEO pulls made before 2026-10-12. Mapping from DataForSEO's `semantic_location`:
+  article / main → article, aside → sidebar, footer → footer, nav / header → menu, any other element → other, none → null.
 
 ### 13.4 `/api/v1/clients/:id/ai?answers=1`: the answer text
 - With `answers=1`, `answers` lists the newest cycle's runs: `promptId`, `prompt`, `platform`, `sample`, `brandCheck`, `named`
@@ -1047,8 +1052,8 @@ LinkMap-visible text. Reuse the functions the MCP tools already use; never a sec
   `business: {cid, name, domain, isYou}`. **[RankLens build]** `?competitor=` must be one of the businesses GBP tracking reads for the client
   (the Business profiles table), else 404.
 - **13.3 competitors/links:** body `{competitor, pulledAt, sources, imports: [{source, tool, report, rows, asOf, at}], gap, includeSpam, total,
-  items, nextCursor}`. Link items `{sourceUrl, sourceDomain, targetUrl, anchor, rel: dofollow | nofollow | null, linkType, dr, firstSeen,
-  lastSeen, lost, clientHasLink, spam?}` (a referring-domains export gives domain-only rows: `sourceUrl: null`). `?gap=1` items `{rank, domain,
+  items, nextCursor}` (plus `pageRankScale` without `gap`). Link items `{sourceUrl, sourceDomain, targetUrl, anchor, rel: dofollow | nofollow | null, linkType, dr, firstSeen,
+  lastSeen, lost, pageRank, placement, clientHasLink, spam?}` (a referring-domains export gives domain-only rows: `sourceUrl: null`). `?gap=1` items `{rank, domain,
   dr, dataforseoRank?, firstSeen, linksTo: [{domain, links, dofollow, anchors, targets}], spam?}`. Spam is the Compare tab's competitor spam
   rule (with `includeSpam=1` shown, marked `spam: <reason>`).
 - **13.4 ai?answers=1:** each answer also has `runId` and `answeredAt`; the body adds `answersCycleAt` and `answersTotal`. **[RankLens build]**

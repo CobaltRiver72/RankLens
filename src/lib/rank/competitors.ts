@@ -111,6 +111,11 @@ export function suggestCompetitors(
     .sort((a, b) => Number(a.directory) - Number(b.directory) || a.position - b.position);
 }
 
+/** The "use the top 5 organic" pick: the first `n` suggestions that are real businesses (no directory or social site, never the client), by position. */
+export function topOrganicPick(suggestions: readonly CompetitorSuggestion[], n = 5): string[] {
+  return suggestions.filter((s) => !s.directory).sort((a, b) => a.position - b.position).slice(0, n).map((s) => s.domain);
+}
+
 /** Set a keyword's competitors to exactly `domains` (normalised, each once, at most 10), keeping each kept one's `since` and `chosenBy`. */
 export function withCompetitors(current: readonly KeywordCompetitor[] | undefined, domains: readonly string[], by: "user" | "claude", now: number, clientDomain?: string): KeywordCompetitor[] {
   const own = normalizeDomain(clientDomain);

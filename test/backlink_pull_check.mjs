@@ -31,7 +31,7 @@ let ahrefsUsage = 1000;
 // Fake providers that behave like the real ones: DataForSEO pages by offset with a total_count; Ahrefs returns
 // at most AHREFS_CAP rows a request whatever is asked (the plan cap) and filters by `where first_seen`.
 const DFS_TOTAL = 2500;
-const dfsLink = (n) => ({ domain_from: n % 2 ? `site${n}.example` : `www.blog${n}.example`, url_from: `https://site${n}.example/p`, url_to: "https://rival.example/", anchor: n === 0 ? "Rival" : `anchor ${n}`, dofollow: n % 2 === 0, first_seen: "2025-01-02 00:00:00 +00:00", last_seen: "2026-10-01 00:00:00 +00:00", is_lost: false, domain_from_rank: 1000 - n, backlink_spam_score: n === 1 ? 90 : 3 });
+const dfsLink = (n) => ({ domain_from: n % 2 ? `site${n}.example` : `www.blog${n}.example`, url_from: `https://site${n}.example/p`, url_to: "https://rival.example/", anchor: n === 0 ? "Rival" : `anchor ${n}`, dofollow: n % 2 === 0, first_seen: "2025-01-02 00:00:00 +00:00", last_seen: "2026-10-01 00:00:00 +00:00", is_lost: false, domain_from_rank: 1000 - n, backlink_spam_score: n === 1 ? 90 : 3, page_from_rank: 200 + n, semantic_location: ["article", "aside", "footer", "nav", "section", null][n % 6] });
 const AHREFS_CAP = 2;
 const AHREFS_ROWS = [
   { url_from: "https://a.example/1", first_seen: "2026-09-05T00:00:00Z", domain_rating_source: 44 },
@@ -106,6 +106,9 @@ const deps = { store, spend, fetchImpl, env, now: () => Date.parse("2026-10-05T1
   const d = store.competitorDomains("p1");
   assert.equal(d.find((x) => x.domain === "site1.example").spam, 90, "DataForSEO's spam score kept");
   assert.equal(d.find((x) => x.domain === "blog0.example").rank, 1000, "rank kept apart from DR; www. stripped");
+  // Contract §13.3: the linking page's strength and where the link sits, for LinkMap's link weight.
+  const byDom = new Map(store.competitorLinks("p1", "rival.example").map((l) => [l.sourceDomain, l]));
+  assert.deepEqual(["blog0.example", "site1.example", "blog2.example", "site3.example", "blog4.example", "site5.example"].map((x) => [byDom.get(x).pageRank, byDom.get(x).placement]), [[200, "article"], [201, "sidebar"], [202, "footer"], [203, "menu"], [204, "other"], [205, null]], "page rank kept; semantic location → article / sidebar / footer / menu / other, none → not judged");
   const one = await pullCompetitorBacklinks(deps, { project: "p1", competitor: "rival.example", source: "dataforseo", perDomain: true });
   assert.equal(one.report, "backlinks", "one per domain is still real links, with anchors and rel");
   assert.equal(JSON.parse(calls.at(-1).init.body)[0].mode, "one_per_domain");

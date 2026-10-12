@@ -11,7 +11,7 @@ import * as React from "react";
 import { db, type Project, type TrackedKeyword } from "@/lib/db";
 import { competitorPositions, type MarketCheck } from "@/lib/market/client";
 import { normalizeDomain, projectDomain } from "@/lib/projectDomain";
-import { positionOf, suggestCompetitors, topDomains, withCompetitors } from "@/lib/rank/competitors";
+import { positionOf, suggestCompetitors, topDomains, topOrganicPick, withCompetitors } from "@/lib/rank/competitors";
 import { CADENCE_LABEL, type RankCadence } from "@/lib/rank/schedule";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
@@ -66,6 +66,7 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
   const suggestions = check ? suggestCompetitors(check.items, { clientDomain: own, chosen: keyword.competitors, clientCompetitors: project.competitorDomains, top: 10 }) : [];
   const offered = [...new Set([...suggestions.map((s) => s.domain), ...(project.competitorDomains ?? []), ...picked])];
   const dirty = picked.join(",") !== chosenKey;
+  const top5 = topOrganicPick(suggestions, 5);
   const toggle = (d: string) => setPicked((p) => (p.includes(d) ? p.filter((x) => x !== d) : [...p, d]));
 
   async function save() {
@@ -135,7 +136,12 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
           )}
 
           <Section title="Competitors for this keyword">
-            <p className="mb-2 text-xs text-muted-foreground">Tick the 3–4 that matter. Suggestions are the latest top 10 without your own site; directories and social sites are marked.</p>
+            <p className="mb-2 text-xs text-muted-foreground">Tick the ones that matter. Suggestions are the latest top 10 without your own site; directories and social sites are marked.</p>
+            {top5.length > 0 && (
+              <Button size="sm" variant="outline" className="mb-2" onClick={() => setPicked(top5)} disabled={picked.join(",") === top5.join(",")} title={top5.join(", ")}>
+                Use the top {top5.length} organic
+              </Button>
+            )}
             {offered.length === 0 && <p className="text-xs text-muted-foreground">No suggestions yet. Add a domain below.</p>}
             <ul className="space-y-1">
               {offered.map((d) => {
@@ -171,6 +177,7 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
               >
                 Add
               </Button>
+              {dirty && picked.length > 0 && <span className="text-xs text-amber-700">Not saved yet</span>}
               <Button size="sm" onClick={() => void save()} disabled={!dirty}>
                 Save competitors
               </Button>

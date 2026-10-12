@@ -328,6 +328,8 @@ try {
   const news = cl.body.items.find((l) => l.sourceDomain === "news-a.example");
   assert.deepEqual([news.clientHasLink, news.rel, news.lastSeen, news.sourceUrl], [true, "dofollow", "2026-10-01", "https://news-a.example/story"]);
   assert.deepEqual([cl.body.items[0].clientHasLink, cl.body.items[0].rel], [false, "nofollow"]);
+  assert.equal(cl.body.pageRankScale, "dataforseo-0-1000");
+  assert.ok(cl.body.items.every((l) => "pageRank" in l && "placement" in l), "every link says its page rank and placement (null = not judged)");
   const withSpam = await get(`/api/v1/clients/${P.id}/competitors/links?domain=rival.invalid&includeSpam=1`);
   assert.ok(withSpam.body.items.find((l) => l.sourceDomain === "spam-c.example")?.spam, "includeSpam shows it, marked");
   const gap = await get(`/api/v1/clients/${P.id}/competitors/links?domain=https://www.rival.invalid/&gap=1`);
