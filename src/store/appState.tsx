@@ -91,6 +91,14 @@ const AppStateContext = React.createContext<AppStateContextValue | null>(null);
 
 const VIEW_STATE_ID = "global";
 
+/**
+ * Filters that belong to one client: Keywords' and Pages' search and preset used to carry over to the next client, so a search
+ * typed for one shop silently filtered the next one's lists. Stored as "<key>@<projectId>"; the screens still read and write
+ * plain "keywords" / "pages", answered for the active client.
+ */
+const PER_CLIENT_FILTERS = new Set(["keywords", "pages"]);
+const clientFilterKey = (key: string, projectId: string | null) => (PER_CLIENT_FILTERS.has(key) && projectId ? `${key}@${projectId}` : key);
+
 export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = React.useState(false);
   const [projectId, setProjectIdState] = React.useState<string | null>(null);
@@ -255,8 +263,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   }, [ready, projectId, projectSnapshots, activeSnapshotId, compareSnapshotId]);
 
   const setFilter = React.useCallback((key: string, value: unknown) => {
-    setFilters((prev) => ({ ...prev, [key]: value }));
+    const stored = clientFilterKey(key, projectIdRef.current);
+    setFilters((prev) => ({ ...prev, [stored]: value }));
   }, []);
+  // What the screens see: the per-client filters of the active client under their plain names.
+  const visibleFilters = React.useMemo(() => {
+    const out: Record<string, unknown> = { ...filters };
+    for (const key of PER_CLIENT_FILTERS) out[key] = projectId ? filters[clientFilterKey(key, projectId)] : undefined;
+    return out;
+  }, [filters, projectId]);
 
   // A ref, not state: the guard changes on every keystroke in a dirty form, and
   // re-rendering the whole app for that would be absurd.
@@ -598,7 +613,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       openPageKeywords,
       screenTab,
       setScreenTab,
-      filters,
+      filters: visibleFilters,
       setFilter,
     }),
     // navRef.current is intentionally read via navSeq (bumped by setView) so a
@@ -623,7 +638,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       openPageKeywords,
       screenTab,
       setScreenTab,
-      filters,
+      visibleFilters,
       setFilter,
     ],
   );
