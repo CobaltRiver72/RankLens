@@ -61,6 +61,10 @@ LinkMap and RankLens read each other's results. Jev's decisions come back as Dec
    - Added to 14.1 as `internal` for each side.
    - Shown beside the backlink gap. The MCP `backlink_gap` returns it too.
 
+**Built 2026-10-12 (laptop session COMP-B-RL, awaiting the PM's tests and deploy):** the weight (`linkWeight.ts`, EA v0), the measures and the gap (`backlinkGap.ts`),
+the keyword's Competitors panel → "Backlink gap" (cards), Compare's page-spread and weight columns, the MCP `backlink_gap`, the routes `competitors/compare` (§14.1) and
+`competitors/internal` (§14.2, the `comp_internal` table). As built: contract §14.5.
+
 ## Part G: business profiles (RankLens), the laptop prompt is `docs/PROMPT-COMP-GAP-GBP.md`
 1. **Map competitors per main keyword.** "Main" means the keywords marked as money keywords (`tier: "money"`).
    - New, optional, on the tracked keyword: `mapCompetitors: [{cid, name, domain?, chosenBy, since}]`, at most 10.

@@ -202,10 +202,12 @@ export async function computeBacklinkGap(h, project, { keyword, data, maxGapSite
     const client = { domain: own, position: check && own ? positionOf(check.items, own) : null, page, hasLinkData: mine.links.length > 0, links: clientLinks, classify: cls.classify, kinds, asOf: isoDay(clientImported), source: "vault" };
     return { check, client, competitors };
   };
+  // LinkMap's newest internal-link post that has this keyword (contract §14.2), on each side, beside the backlink numbers.
   const withInternal = async (g, keywordText) => {
-    const row = await d.internal(keywordText);
-    const sum = row ? { crawledAt: row.crawledAt, body: row.body } : null;
-    return { ...g, client: { ...g.client, internal: internalSide(sum, { client: true }) }, competitors: g.competitors.map((c) => ({ ...c, internal: internalSide(sum, { domain: c.domain }) })), internalCrawledAt: sum ? new Date(sum.crawledAt).toISOString() : null };
+    const post = await d.internal(keywordText);
+    const sum = post ? { crawledAt: post.crawledAt, body: post.body } : null;
+    const side = (s, who) => (keywordText ? internalSide(sum, keywordText, who, s.page) : null);
+    return { ...g, client: { ...g.client, internal: side(g.client, { client: true }) }, competitors: g.competitors.map((c) => ({ ...c, internal: side(c, { domain: c.domain }) })), internalCrawledAt: sum ? new Date(sum.crawledAt).toISOString() : null };
   };
 
   if (keyword) {

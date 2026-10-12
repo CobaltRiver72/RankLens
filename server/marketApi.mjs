@@ -50,7 +50,7 @@
 // GET  /api/market/backlinks/summary?client=        per competitor: referring domains, links, dofollow share, imports
 // GET  /api/market/backlinks/domains?client=[&competitor=&limit=]   referring domains, which competitors each links to
 // GET  /api/market/backlinks/links?client=&competitor=[&limit=]     one competitor's links (anchors)
-// GET  /api/market/backlinks/internal?client=[&keyword=]   the newest internal-link summary LinkMap sent (contract §14.2), or null
+// GET  /api/market/backlinks/internal?client=[&keyword=]   the newest internal-link post LinkMap sent (that has the keyword, when given), or null
 // GET  /api/market/backlinks/sources               which APIs this server has keys for
 // POST /api/market/backlinks/pull?client=&competitor=&source=[&perDomain=1&limit=][&confirm=1]
 //      pull from DataForSEO / Ahrefs / Semrush (Phase 3). Without confirm=1 only the estimate. SPENDS.

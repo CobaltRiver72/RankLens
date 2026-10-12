@@ -1150,3 +1150,41 @@ empty → naked → branded → generic → exact → partial → other.
   against it: RankLens with `test/anchor_rule_check.ts`, LinkMap with its copy. A change to the rule changes the list first.
 - **[RankLens build]** Live on RankLens 2026-10-12. Partial was whole-phrase before, so some anchors that read "other" now read
   "partial", on every screen and in every MCP read that shows an anchor mix.
+
+### 14.5 As built in RankLens: 14.1 and 14.2 (2026-10-12; the places marked **[RankLens build]** are what the code does, tell RankLens if one should change)
+- **Where:** `server/v1MoreReads.mjs` (both routes), `mcp/tools/competitorBacklinks.mjs` (`computeBacklinkGap`, behind the MCP's `backlink_gap` and the
+  route, one function), `src/lib/market/linkWeight.ts` (EA v0), `src/lib/market/backlinkGap.ts` (the measures and the gap),
+  `src/lib/market/internalLinks.ts` (the §14.2 check), the `comp_internal` table in `server/marketStore.mjs`. Tests: `test/backlink_gap_check.mjs`,
+  `test/competitors_compare_check.mjs`, `test/backlink_gap_mcp_check.mjs`. Reads only what is stored: nothing is pulled, nothing is spent.
+- **14.1 `GET /api/v1/clients/:id/competitors/compare?keyword=<query>[&maxGapSites=25]`.** Errors: 400 without `keyword`; 404 for an unknown client, an untracked
+  keyword, or a keyword with no chosen competitors. The envelope's `client` stays `{id, name, domain}`, so the comparison is under `result`
+  (`weightVersion`, `client`, `competitors[]`, `median`, `behind`, `gapSites`, `notes`, `internalCrawledAt`, `check`); the body also has `pageRankScale`.
+  - **A side** (`result.client`, each `result.competitors[]`):
+    - identity: `domain`, `position` (organic, newest good check), `page` (the client's target page; a competitor's ranking page, `null` when it isn't in the check),
+      `hasLinkData`, `linkLevel` (`links | domains | none`: `domains` = a referring-domains export, which has domains and nothing else), `asOf` (the pull or import day; the client's: its newest backlink import), `source` (`dataforseo | ahrefs | semrush | import`, the client's `vault`);
+    - counts: `linkingDomains` (site), `links`, `pageLinkingDomains` (to `page`), `strongDomains` (DR 40+ or DataForSEO rank 400+);
+    - rel: `dofollowShare`, `pageDofollowShare` (of the linking domains that say it, the share with a followed link);
+    - `anchorMix` (page) and `siteAnchorMix` (site): shares 0–1 of linking domains in RankLens's classes (`branded naked exact partial generic other empty`), one anchor per
+      linking domain (its first link by first seen); `mix` and `siteMix`: method 8.6's four (`branded` incl. naked, `partial`, `generic`, `exact`; other and empty are the rest);
+    - `pagesWithBacklinks`: `{count, home, service, city, blog, other}` (pages with at least one link; a competitor's kind guessed from its URLs, the client's from its page inventory) and `topPages`: up to 10 `{url, kind, linkingDomains, share, weight, isRankingPage, isHome}`;
+    - `weight`: `{weightVersion: "ea-v0", page, site, confirmation: 0.7}`; `weightInputs`: `{page: [...], site: [...], excluded}`, each domain `{domain, links, best, multiplicity, weight, inputs: {confirmation, rel, relFactor, redirectDecay, redirect: "not judged"}}`, the 10 heaviest;
+    - beside the weight, not in it: `alongside.page` `{links, withPageRank, withPlacement, placements}` and `topLinks` `{sourceDomain, dr, rank, pageRank, placement}`; `null` = not judged;
+    - `excluded`: `{spam, lost}` links, counted apart (they count 0);
+    - `internal`: §14.2's newest post for this keyword, for this side, or `null`.
+  - **[RankLens build]** A page-level number is `null`, never 0, when it can't be known: no ranking page, or a referring-domains export (`linkLevel: "domains"`).
+  - **`median`:** over the competitors that have a ranking page and their links: `basis` (their domains), `linkingDomains`, `pageLinkingDomains`, `strongDomains`, `dofollowShare`, `pageDofollowShare`, `weightPage`, `weightSite`, `mix`.
+    **`behind`:** the median minus the client (positive = the client is behind): `pageLinkingDomains`, `weightPage`, `weightSite`, `weightPct` (the client's page weight as % of the median), `dofollowPoints`, `mixPoints`; `null` when no competitor can be compared.
+  - **`gapSites`:** `{scope: "page" | "site", total, missingWeight, items}`. Domains linking to the competitors' ranking pages (`scope: "site"`: to their sites, when none has a ranking page) and not to the client
+    (the client's own domains, spam-quarantined ones included, are never suggested: the `link_gap` rule), ranked by weight: `{domain, dr, dataforseoRank, firstSeen, weight, share, cumulativeShare, linksTo: [{competitor, links, weight}]}`.
+  - **Weight (EA v0), as built:** per linking domain its best link × (1 + log10 of its live, non-spam links); a link = confirmation × rel (dofollow 1, nofollow 0.15, unknown 1) × redirect decay (not judged: 1).
+    The page's weight counts the links to that page, the site's all links. Both sides use confirmation 0.7 (§14.1 note). DR, `pageRank` and `placement` are not in it.
+  - **[RankLens build]** `anchorMix` and `mix` are the page's, `siteAnchorMix` and `siteMix` the site's (the contract didn't say which). Anchor classes: RankLens's rule, which is the 14.4 rule.
+  - **[RankLens build]** The text in the answer passes `server/lmGuard.mjs`.
+- **14.2 `POST /api/v1/clients/:id/competitors/internal`.** Scope `results` (the scope LinkMap's token already has for findings and observations). Errors: 401, 403 (no scope, or `sync-off`),
+  404 unknown client, 400 for a bad body (the reason in `message`), larger than 1 MB refused. Answer `{ok, schemaVersion: 1, id, duplicate, crawledAt, keywords, pages}`.
+  - Checked: `schemaVersion` 1; `crawledAt` a date; 1–60 keywords, each once; every page row has a domain and a URL (at most 2,000 characters); at most 300 pages a site per keyword;
+    numbers must be numbers, 0 or more; `anchorMix` may hold only `exact partial branded generic` (class shares; any other key would be anchor text and is refused); at most one client site per keyword.
+  - **[RankLens build]** Every post is kept as received, dated (`comp_internal`), never overwritten. The newest crawl is the current summary, per keyword: the newest post that has the keyword.
+    A post with the same bytes (a retry) is kept once and answers `duplicate: true` with the first id.
+  - 14.1 shows the current one as `internal` per side: `{crawledAt, pagesCrawled, pages (that site's rows), rankingPage (the row whose URL is the side's page, or null), topPages}`.
+  - **[RankLens build]** Without a Send-to-LinkMap switch the post is 403 `sync-off`, like findings (§12); nothing else is read or written.

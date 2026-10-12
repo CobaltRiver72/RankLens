@@ -18,6 +18,7 @@
 // transaction per check.
 // ---------------------------------------------------------------------------
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -308,17 +309,18 @@ CREATE TABLE IF NOT EXISTS bl_link (
 CREATE INDEX IF NOT EXISTS bl_link_import ON bl_link (import_id, source_domain);
 CREATE INDEX IF NOT EXISTS bl_link_domain ON bl_link (source_domain, import_id);
 
--- LinkMap's internal-link summaries of the client and the chosen competitors (contract §14.2). Every summary is kept as posted, dated;
--- a newer one never replaces an older one.
+-- LinkMap's internal-link summaries of the client and the chosen competitors (contract §14.2). Every post is kept as received, dated;
+-- the newest crawl is the current one, an older one is never overwritten. A retry sends the same bytes: the same hash, kept once.
 CREATE TABLE IF NOT EXISTS comp_internal (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   project TEXT NOT NULL,
-  keyword TEXT NOT NULL,
   crawled_at INTEGER NOT NULL,
   received_at INTEGER NOT NULL,
+  hash TEXT NOT NULL,
   body TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS comp_internal_project ON comp_internal (project, keyword, crawled_at);
+CREATE UNIQUE INDEX IF NOT EXISTS comp_internal_hash ON comp_internal (project, hash);
+CREATE INDEX IF NOT EXISTS comp_internal_project ON comp_internal (project, crawled_at);
 `;
 
 /** Where a link sits on its page (contract §13.3). */
@@ -1310,17 +1312,24 @@ function createMarketStore(db, file) {
     return out;
   }
 
-  /** Keep one internal-link summary (contract §14.2) as posted; never overwrites. Returns its id. */
-  function addInternal(project, { keyword, crawledAt, receivedAt = Date.now(), body }) {
-    const r = prep("INSERT INTO comp_internal (project, keyword, crawled_at, received_at, body) VALUES (?, ?, ?, ?, ?)").run(String(project), kwKey(keyword), Number(crawledAt), Number(receivedAt), JSON.stringify(body));
-    return Number(r.lastInsertRowid);
+  /** Keep one internal-link post (contract §14.2) as received; never overwrites. A post with the same bytes is kept once. Returns { id, duplicate }. */
+  function addInternal(project, { crawledAt, receivedAt = Date.now(), body }) {
+    const text = JSON.stringify(body);
+    const hash = crypto.createHash("sha256").update(text).digest("hex");
+    const old = prep("SELECT id FROM comp_internal WHERE project = ? AND hash = ?").get(String(project), hash);
+    if (old) return { id: Number(old.id), duplicate: true };
+    const r = prep("INSERT INTO comp_internal (project, crawled_at, received_at, hash, body) VALUES (?, ?, ?, ?, ?)").run(String(project), Number(crawledAt), Number(receivedAt), hash, text);
+    return { id: Number(r.lastInsertRowid), duplicate: false };
   }
 
-  /** The summaries kept for a client, newest crawl first; `keyword` narrows to one. */
+  /** The posts kept for a client, newest crawl first. With `keyword`, the newest post that has that keyword is first (and `current` is it). */
   function internalOf(project, { keyword = null, limit = 20 } = {}) {
-    return prep("SELECT id, keyword, crawled_at, received_at, body FROM comp_internal WHERE project = ? AND (? IS NULL OR keyword = ?) ORDER BY crawled_at DESC, id DESC LIMIT ?")
-      .all(String(project), keyword == null ? null : kwKey(keyword), keyword == null ? null : kwKey(keyword), limit)
-      .map((r) => ({ id: r.id, keyword: r.keyword, crawledAt: r.crawled_at, receivedAt: r.received_at, body: JSON.parse(r.body) }));
+    const rows = prep("SELECT id, crawled_at, received_at, body FROM comp_internal WHERE project = ? ORDER BY crawled_at DESC, id DESC LIMIT ?")
+      .all(String(project), keyword == null ? limit : 400)
+      .map((r) => ({ id: r.id, crawledAt: r.crawled_at, receivedAt: r.received_at, body: JSON.parse(r.body) }));
+    if (keyword == null) return rows;
+    const want = kwKey(keyword);
+    return rows.filter((r) => r.body.keywords.some((k) => kwKey(k.keyword) === want)).slice(0, limit);
   }
 
   /** When a competitor was last pulled from a tool (a committed import, file or API), or null. */

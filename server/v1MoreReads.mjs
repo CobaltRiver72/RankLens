@@ -21,7 +21,6 @@ import { clientDomainSet, clientLinksFrom, linkGap } from "../src/lib/market/lin
 import { SPAM_REASON_LABEL } from "../src/lib/market/spam.ts";
 import { indexingView, knownPages } from "../src/lib/gsc/indexing.ts";
 import { InternalError, checkInternalPayload } from "../src/lib/market/internalLinks.ts";
-import { rosterKey } from "../src/lib/rank/types.ts";
 import { anchorClassifier, linksWithQuarantine } from "../mcp/anchors.mjs";
 import { computeBacklinkGap, spamReasons, storeMarketData } from "../mcp/tools/competitorBacklinks.mjs";
 import { doneWorkItems, workResultsOf } from "../mcp/tools/workResults.mjs";
@@ -235,9 +234,9 @@ export function createV1MoreReads({ base, store, sendJson, gsc = () => null, lea
         if (e instanceof InternalError) throw fail(400, "bad-request", e.message);
         throw e;
       }
-      // Kept as posted, dated; a newer one never replaces an older one.
-      const id = store.addInternal(p.id, { keyword: rosterKey(summary.keyword), crawledAt: summary.crawledAt, receivedAt: now(), body: summary });
-      sendJson(res, 200, { ok: true, schemaVersion: 1, id, keyword: summary.keyword, crawledAt: iso(summary.crawledAt), sites: summary.sites.length, pages: summary.sites.reduce((n, s) => n + s.pages.length, 0) });
+      // Kept as received, dated: the newest crawl is the current summary, an older one is never overwritten; a retry (the same bytes) is kept once.
+      const { id, duplicate } = store.addInternal(p.id, { crawledAt: summary.crawledAt, receivedAt: now(), body: summary });
+      sendJson(res, 200, { ok: true, schemaVersion: 1, id, duplicate, crawledAt: iso(summary.crawledAt), keywords: summary.keywords.length, pages: summary.keywords.reduce((n, k) => n + k.pages.length, 0) });
     },
   });
 

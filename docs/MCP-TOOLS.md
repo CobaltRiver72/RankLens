@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 238 tools: 219 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 239 tools: 220 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -2190,6 +2190,16 @@ Read-only. For one tracked keyword: the client's target page against the chosen 
 |---|---|---|---|
 | `project` | string | yes |  |
 | `keyword` | string | yes |  |
+
+### `backlink_gap`
+
+Read-only, nothing is pulled or spent. For one tracked keyword (`keyword`): the client's target page against each chosen competitor's ranking page, counted by referring domain, from the stored links, spam and lost links left out: linking domains (site and page), strong ones (DR 40+ or DataForSEO rank 400+), dofollow share, the anchor mix (one anchor per linking domain; RankLens's classes plus method 8.6's four), the page spread (pages with links by kind: home / service / city / blog / other, the 10 most-linked pages), and the weight (External Authority v0, `weightVersion: "ea-v0"`, an ESTIMATE: best link × (1 + log10 links) per domain, both sides at confirmation 0.7, with the inputs that built it). Then the median of the competitors, how far the client is behind it, and `gapSites`: the sites linking to the competitors' pages and not to the client, ranked by weight (with their share of the missing weight). `pageRank` and `placement` are shown beside the weight, not in it; null = not judged. LinkMap's internal-link summary (contract §14.2) rides along as `internal` on each side when it has been sent. Without `keyword`: the site-level gap against every competitor chosen on an active keyword, plus one line per keyword. Patterns, not proof: links are one input. To act: create_link_plan_item for sites the user picks.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes |  |
+| `keyword` | string |  | A tracked keyword with competitors chosen. Omit for the whole client. |
+| `maxGapSites` | integer |  | How many gap sites to list (default 25). |
 
 ### `pull_competitor_backlinks`
 

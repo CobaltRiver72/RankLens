@@ -16,7 +16,7 @@ import type { MarketCheck } from "@/lib/market/client";
 import { competitorClassifier } from "@/lib/market/competitorAnchors";
 import { useCompetitorSpam } from "@/lib/market/useCompetitorSpam";
 import { backlinkGap, type AnchorShares, type BacklinkGap, type BgSite } from "@/lib/market/backlinkGap";
-import { internalSide, type InternalSummary } from "@/lib/market/internalLinks";
+import { internalSide, type InternalPost } from "@/lib/market/internalLinks";
 import { clientDomainSet } from "@/lib/market/linkGap";
 import { rankingPageOf } from "@/lib/market/whatItTakes";
 import { lenientUrlKey } from "@/lib/backlinks/urlKey";
@@ -96,8 +96,8 @@ function SiteCard({ s, you, internal }: { s: BgSite; you?: boolean; internal?: R
       )}
       {internal && (
         <p className="text-[11px] text-muted-foreground">
-          LinkMap, {internal.crawledAt.slice(0, 10)}: {fmtInt(internal.pagesCrawled)} pages crawled
-          {internal.pages.find((p) => p.isRankingPage) ? `; the ranking page has ${fmtInt(internal.pages.find((p) => p.isRankingPage)!.inContent)} in-content and ${fmtInt(internal.pages.find((p) => p.isRankingPage)!.menuFooter)} menu / footer internal links` : ""}.
+          LinkMap, {internal.crawledAt?.slice(0, 10)}: {internal.pagesCrawled != null ? `${fmtInt(internal.pagesCrawled)} pages crawled` : `${internal.pages.length} pages read`}
+          {internal.rankingPage ? `; the ranking page has ${fmtInt(internal.rankingPage.inContent)} in-content and ${fmtInt(internal.rankingPage.inMenuFooter)} menu / footer internal links${internal.rankingPage.linkingPages != null ? ` from ${fmtInt(internal.rankingPage.linkingPages)} pages` : ""}${internal.rankingPage.clickDepth != null ? `, ${internal.rankingPage.clickDepth} click${internal.rankingPage.clickDepth === 1 ? "" : "s"} deep` : ""}` : ""}.
         </p>
       )}
       {s.excluded.spam + s.excluded.lost > 0 && <p className="text-[11px] text-muted-foreground">Left out: {s.excluded.spam} spam, {s.excluded.lost} lost links.</p>}
@@ -130,7 +130,7 @@ export function BacklinkGapPanel({ project, keyword, check }: { project: Project
   const [busy, setBusy] = React.useState(false);
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [result, setResult] = React.useState<(BacklinkGap & { internalSum: { crawledAt: number; body: InternalSummary } | null }) | null>(null);
+  const [result, setResult] = React.useState<(BacklinkGap & { internalSum: { crawledAt: number; body: InternalPost } | null }) | null>(null);
   const chosenKey = (keyword.competitors ?? []).map((c) => c.domain).sort().join(",");
 
   React.useEffect(() => {
@@ -213,9 +213,9 @@ export function BacklinkGapPanel({ project, keyword, check }: { project: Project
   return (
     <div className="space-y-3 text-xs">
       <div className="grid gap-2 sm:grid-cols-2">
-        <SiteCard s={r.client} you internal={internalSide(sum, { client: true })} />
+        <SiteCard s={r.client} you internal={internalSide(sum, keyword.query, { client: true }, r.client.page)} />
         {r.competitors.map((c) => (
-          <SiteCard key={c.domain} s={c} internal={internalSide(sum, { domain: c.domain })} />
+          <SiteCard key={c.domain} s={c} internal={internalSide(sum, keyword.query, { domain: c.domain }, c.page)} />
         ))}
       </div>
 

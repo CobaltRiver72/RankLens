@@ -177,32 +177,37 @@ const rival = {
 
 // --- §14.2: the internal-link summary ----------------------------------------------------------------------------------------------------
 {
+  const row = (domain, url, o = {}) => ({ domain, url, isClient: domain === "client.invalid", crawledAt: "2026-10-12T09:00:00Z", pagesCrawled: domain === "client.invalid" ? 120 : 300, inContent: 7, inMenuFooter: 2, linkingPages: 5, anchorMix: { exact: 0.4, partial: 0.1, branded: 0.2, generic: 0.1 }, clickDepth: 1, ...o });
   const body = {
     schemaVersion: 1,
     crawledAt: "2026-10-12T10:00:00Z",
-    keyword: "Ceramic Coating Naples",
-    sites: [
-      { domain: "client.invalid", isClient: true, pagesCrawled: 120, crawlCap: 300, pages: [{ url: "https://client.invalid/ceramic-coating/", isRankingPage: true, inContent: 7, menuFooter: 2, anchorMix: { branded: 0.2, exact: 0.4 }, clickDepth: 1 }], topPages: [{ url: "https://client.invalid/", inContent: 30 }] },
-      { domain: "https://www.rival.invalid/", isClient: false, pagesCrawled: 300, crawlCap: 300, pages: [{ url: PAGE, isRankingPage: true, inContent: 25, menuFooter: 3, anchorMix: {}, clickDepth: 2 }], topPages: [] },
+    keywords: [
+      { keyword: "Ceramic Coating Naples", pages: [row("client.invalid", "https://client.invalid/ceramic-coating/"), row("https://www.rival.invalid/", PAGE, { inContent: 25, inMenuFooter: 3, clickDepth: 2 })], topPages: { "client.invalid": [{ url: "https://client.invalid/", inContent: 30 }] } },
+      { keyword: "ppf naples", pages: [row("client.invalid", "https://client.invalid/ppf/")], topPages: {} },
     ],
   };
   const s = checkInternalPayload(body);
-  assert.deepEqual([s.keyword, s.sites.length, s.crawledAt], ["Ceramic Coating Naples", 2, Date.parse("2026-10-12T10:00:00Z")]);
-  assert.equal(s.sites[1].domain, "rival.invalid", "a domain is normalised");
-  const sum = { crawledAt: s.crawledAt, body: s };
-  assert.equal(internalSide(sum, { client: true }).pages[0].inContent, 7);
-  assert.equal(internalSide(sum, { domain: "rival.invalid" }).pagesCrawled, 300);
-  assert.equal(internalSide(sum, { domain: "nobody.invalid" }), null);
-  assert.equal(internalSide(null, { client: true }), null);
+  assert.deepEqual([s.keywords.length, s.crawledAt], [2, Date.parse("2026-10-12T10:00:00Z")]);
+  assert.equal(s.keywords[0].pages[1].domain, "rival.invalid", "a domain is normalised");
+  const post = { crawledAt: s.crawledAt, body: s };
+  const mine = internalSide(post, "ceramic coating naples", { client: true }, "https://client.invalid/ceramic-coating");
+  assert.deepEqual([mine.pagesCrawled, mine.rankingPage.inContent, mine.rankingPage.linkingPages, mine.topPages[0].inContent], [120, 7, 5, 30], "the keyword is found whatever its case; the ranking page's row is picked out by URL");
+  const theirs = internalSide(post, "Ceramic Coating Naples", { domain: "rival.invalid" }, PAGE);
+  assert.deepEqual([theirs.pagesCrawled, theirs.rankingPage.inMenuFooter, theirs.rankingPage.clickDepth, theirs.topPages], [300, 3, 2, []]);
+  assert.equal(internalSide(post, "ceramic coating naples", { domain: "nobody.invalid" }), null);
+  assert.equal(internalSide(post, "no such keyword", { client: true }), null);
+  assert.equal(internalSide(null, "x", { client: true }), null);
   const bad = (m, re) => assert.throws(() => checkInternalPayload(m), (e) => e instanceof InternalError && re.test(e.message));
   bad({ ...body, schemaVersion: 2 }, /schemaVersion/);
   bad({ ...body, crawledAt: "soon" }, /crawledAt/);
-  bad({ ...body, sites: [] }, /sites/);
-  bad({ ...body, sites: [{ ...body.sites[0], pages: Array.from({ length: 301 }, () => body.sites[0].pages[0]) }] }, /300 pages/);
-  bad({ ...body, sites: [{ ...body.sites[0], pages: [{ url: "x".repeat(2001), inContent: 1 }] }] }, /url/);
-  bad({ ...body, sites: [{ ...body.sites[0] }, { ...body.sites[1], isClient: true }] }, /one site may be the client/);
-  bad({ ...body, sites: [{ ...body.sites[0], pages: [{ url: "https://client.invalid/", inContent: "many" }] }] }, /inContent/);
-  ok("internal summary: checked on arrival (version, date, 1–12 sites, at most 300 pages, short urls, numbers only, one client), read back per side");
+  bad({ ...body, keywords: [] }, /keywords/);
+  bad({ ...body, keywords: [body.keywords[0], { ...body.keywords[1], keyword: "ceramic  coating naples" }] }, /twice/);
+  bad({ ...body, keywords: [{ ...body.keywords[0], pages: Array.from({ length: 301 }, (_, i) => row("client.invalid", `https://client.invalid/p${i}/`)) }] }, /300 pages/);
+  bad({ ...body, keywords: [{ ...body.keywords[0], pages: [row("client.invalid", "x".repeat(2001))] }] }, /url/);
+  bad({ ...body, keywords: [{ ...body.keywords[0], pages: [row("client.invalid", "https://client.invalid/a/", { anchorMix: { "cheap ceramic coating": 3 } })] }] }, /never anchor text/);
+  bad({ ...body, keywords: [{ ...body.keywords[0], pages: [row("client.invalid", "https://client.invalid/a/"), row("other.invalid", "https://other.invalid/", { isClient: true })] }] }, /one site may be the client/);
+  bad({ ...body, keywords: [{ ...body.keywords[0], pages: [row("client.invalid", "https://client.invalid/a/", { inContent: "many" })] }] }, /inContent/);
+  ok("internal summary: checked on arrival (version, date, keywords, at most 300 pages a site, short urls, class shares only, one client), read back per keyword and side with the ranking page's row");
 }
 
 console.log("backlink gap: all checks passed");

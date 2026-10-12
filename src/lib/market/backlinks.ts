@@ -98,7 +98,7 @@ export const competitorLinks = (projectId: string, competitor: string) =>
 
 /** The newest internal-link summary LinkMap sent (contract §14.2), for one keyword or any; null when none. */
 export const competitorInternal = (projectId: string, keyword?: string) =>
-  get<{ summary: { crawledAt: number; body: import("@/lib/market/internalLinks").InternalSummary } | null }>(`internal?client=${encodeURIComponent(projectId)}${keyword ? `&keyword=${encodeURIComponent(keyword)}` : ""}`).then((b) => b.summary);
+  get<{ summary: { crawledAt: number; body: import("@/lib/market/internalLinks").InternalPost } | null }>(`internal?client=${encodeURIComponent(projectId)}${keyword ? `&keyword=${encodeURIComponent(keyword)}` : ""}`).then((b) => b.summary);
 
 /**
  * The link gap: referring domains that link to at least `min` of the competitors and not to the client

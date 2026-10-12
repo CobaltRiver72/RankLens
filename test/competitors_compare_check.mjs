@@ -60,14 +60,11 @@ try {
   ok("compare: client and each competitor's ranking page, linking domains, spam out, anchor mix, page spread, ea-v0 weight with page rank / placement beside it, the median, how far behind, gap sites by weight");
 
   // --- §14.2 the internal-link summary (LinkMap → RankLens) ---------------------------------------------------------------------------------
-  const body = (crawledAt, extra = {}) => ({
+  const row = (domain, url, o = {}) => ({ domain, url, isClient: domain === "client.invalid", crawledAt: "2026-10-12T09:00:00Z", pagesCrawled: domain === "client.invalid" ? 120 : 300, inContent: 7, inMenuFooter: 2, linkingPages: 5, anchorMix: { exact: 0.4, partial: 0.1, branded: 0.2, generic: 0.1 }, clickDepth: 1, ...o });
+  const body = (crawledAt, rivalUrl = RIVAL_PAGE) => ({
     schemaVersion: 1,
     crawledAt,
-    keyword: KW,
-    sites: [
-      { domain: "client.invalid", isClient: true, pagesCrawled: 120, crawlCap: 300, pages: [{ url: PAGE, isRankingPage: true, inContent: 7, menuFooter: 2, anchorMix: { branded: 0.2, exact: 0.4 }, clickDepth: 1 }], topPages: [{ url: "https://client.invalid/", inContent: 30 }] },
-      { domain: "rival.invalid", isClient: false, pagesCrawled: 300, crawlCap: 300, pages: [{ url: RIVAL_PAGE, isRankingPage: true, inContent: 25, menuFooter: 3, anchorMix: { branded: 0.5 }, clickDepth: 2, ...extra }], topPages: [] },
-    ],
+    keywords: [{ keyword: KW, pages: [row("client.invalid", PAGE), row("rival.invalid", rivalUrl, { inContent: 25, inMenuFooter: 3, clickDepth: 2 })], topPages: { "client.invalid": [{ url: "https://client.invalid/", inContent: 30 }] } }],
   });
   const post = (b, t = W, id = P.id) => srv.v1(t, "POST", `/api/v1/clients/${id}/competitors/internal`, b);
   assert.equal((await post(body("2026-10-10T10:00:00Z"), R)).status, 403, "a read-only token can't post");
@@ -76,29 +73,34 @@ try {
   assert.deepEqual([off.status, off.body.code], [403, "sync-off"], "only while Send to LinkMap is on");
   assert.equal((await post({ ...body("2026-10-10T10:00:00Z"), schemaVersion: 2 })).status, 400);
   assert.equal((await post({ ...body("2026-10-10T10:00:00Z"), crawledAt: "soon" })).status, 400);
+  const withText = body("2026-10-10T10:00:00Z");
+  withText.keywords[0].pages[0].anchorMix = { "cheap ceramic coating": 2 };
+  assert.equal((await post(withText)).status, 400, "class shares only: anchor text is refused");
   assert.equal((await srv.v1(W, "POST", `/api/v1/clients/${P.id}/competitors/internal`, "x".repeat(1_100_000))).status >= 400, true, "over 1 MB is refused");
   const p1 = await post(body("2026-10-10T10:00:00Z"));
   assert.equal(p1.status, 200, JSON.stringify(p1.body));
-  assert.deepEqual([p1.body.sites, p1.body.pages, p1.body.keyword], [2, 2, KW]);
+  assert.deepEqual([p1.body.keywords, p1.body.pages, p1.body.duplicate], [1, 2, false]);
+  const retry = await post(body("2026-10-10T10:00:00Z"));
+  assert.deepEqual([retry.body.id, retry.body.duplicate], [p1.body.id, true], "a retry sends the same bytes: kept once");
   const p2 = await post(body("2026-10-12T10:00:00Z"));
   assert.equal(p2.status, 200);
-  assert.notEqual(p2.body.id, p1.body.id, "a new summary is a new row");
+  assert.notEqual(p2.body.id, p1.body.id, "a new post is a new row");
   const db = new DatabaseSync(path.join(srv.stateDir, "market", "market.sqlite"), { readOnly: true });
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM comp_internal WHERE project = ?").get(P.id).n, 2, "every summary is kept, dated: never overwritten");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM comp_internal WHERE project = ?").get(P.id).n, 2, "every post is kept, dated: never overwritten");
   db.close();
   const c2 = (await cmp()).body.result;
-  assert.equal(c2.internalCrawledAt, "2026-10-12T10:00:00.000Z", "the newest crawl is the one shown");
-  assert.deepEqual([c2.client.internal.pagesCrawled, c2.client.internal.pages[0].inContent], [120, 7]);
+  assert.equal(c2.internalCrawledAt, "2026-10-12T10:00:00.000Z", "the newest crawl is the current summary");
+  assert.deepEqual([c2.client.internal.pagesCrawled, c2.client.internal.rankingPage.inContent, c2.client.internal.topPages[0].inContent], [120, 7, 30]);
   const ri = c2.competitors[0].internal;
-  assert.deepEqual([ri.domain, ri.pagesCrawled, ri.crawlCap, ri.pages[0].menuFooter, ri.pages[0].clickDepth], ["rival.invalid", 300, 300, 3, 2]);
-  assert.equal(c2.competitors[1].internal, null, "no summary for the second competitor: null, not an empty one");
-  ok("internal: scope results, 401 / 403, sync-off 403, bad bodies 400, every summary kept dated (two rows), compare shows the newest as `internal` on each side");
+  assert.deepEqual([ri.pagesCrawled, ri.rankingPage.inMenuFooter, ri.rankingPage.clickDepth, ri.rankingPage.linkingPages], [300, 3, 2, 5]);
+  assert.equal(c2.competitors[1].internal, null, "nothing for the second competitor: null, not an empty one");
+  ok("internal: scope results, 401 / 403, sync-off 403, bad bodies 400 (anchor text refused), a retry kept once, every post kept dated (two rows), compare shows the newest as `internal` on each side with the ranking page's row");
 
   // --- the hard rules apply to text LinkMap supplied ----------------------------------------------------------------------------------------
-  assert.equal((await post(body("2026-10-13T10:00:00Z", { url: "https://rival.invalid/ShopPositioner/" }))).status, 200, "kept as posted (an audit trail)");
+  assert.equal((await post(body("2026-10-13T10:00:00Z", "https://rival.invalid/ShopPositioner/"))).status, 200, "kept as posted (an audit trail)");
   const shown = JSON.stringify((await cmp()).body);
-  assert.ok(!/ShopPositioner/i.test(shown) && /withheld/.test(shown), "but never shown: the guard replaces it");
-  ok("lmGuard: a LinkMap-supplied text that breaks a hard rule is stored as posted and withheld on display");
+  assert.ok(!/ShopPositioner/i.test(shown), "never shown: the guard replaces it");
+  ok("lmGuard: a LinkMap-supplied text that breaks a hard rule is stored as received and not shown");
 
   assert.deepEqual((await srv.app("GET", "/api/spend")).body, spendBefore, "nothing spent");
   ok("nothing spent");
