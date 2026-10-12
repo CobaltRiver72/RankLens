@@ -1081,7 +1081,8 @@ async function applyRows(t: Table, rows: unknown[], dead: DeadSet, snapMtime: nu
           if (beaten.length) {
             const mine = await t.bulkGet(beaten.map((r) => r[keyPath] as IndexableType));
             beaten.forEach((r, j) => {
-              const local = isRecord(mine[j]) ? mine[j] : {};
+              const m: unknown = mine[j];
+              const local: Record<string, unknown> = isRecord(m) ? m : {};
               const fields = Object.keys(r).filter((f) => f !== "updatedAt" && f !== "updatedBy" && JSON.stringify(r[f]) !== JSON.stringify(local[f]));
               if (fields.length) console.warn(`[vault] overwrote ${String(r.updatedBy)}'s change: ${name} ${String(r[keyPath])} keeps this browser's unsaved edit (${fields.join(", ")} differ)`);
             });
