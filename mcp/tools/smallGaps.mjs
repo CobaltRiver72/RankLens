@@ -111,13 +111,22 @@ export function registerSmallGapTools(server) {
     },
     guarded(async ({ project, keyword, kind = "organic", days = 30, limit = 100 }) => {
       const p = await resolveProject(project);
-      const r = await market(`checks?client=${q(p.id)}&kind=${kind}&days=${days}&items=3${keyword ? `&keyword=${q(rosterKey(keyword))}` : ""}`);
+      // The server answers the OLDEST 5,000 checks of the period; past that, a shorter period is read so the newest are never the ones dropped.
+      const CAP = 5000;
+      const read = (d) => market(`checks?client=${q(p.id)}&kind=${kind}&days=${d}&items=3${keyword ? `&keyword=${q(rosterKey(keyword))}` : ""}`);
+      let span = days;
+      let r = await read(span);
+      while ((r.checks?.length ?? 0) >= CAP && span > 1) {
+        span = Math.max(1, Math.floor(span / 2));
+        r = await read(span);
+      }
       const rows = (r.checks ?? []).sort((a, b) => a.checkedAt - b.checkedAt).slice(-limit);
       return json({
         project: projectRef(p),
         source: "the market store's stored checks",
         kind,
-        period: `last ${days} days`,
+        period: `last ${span} days`,
+        ...(span < days ? { note: `More than ${CAP} checks in the last ${days} days: only the last ${span} days were read.` } : {}),
         total: r.checks?.length ?? 0,
         returned: rows.length,
         checks: rows.map((c) => ({ id: c.id, keyword: c.keyword, location: c.location, device: c.device, depth: c.depth, checkedAt: iso(c.checkedAt), first: c.items?.[0]?.domain ?? c.items?.[0]?.title ?? null })),

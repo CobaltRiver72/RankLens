@@ -73,7 +73,9 @@ export function registerSerpChangeTools(server) {
     guarded(async ({ project, from, to, keyword, onlyImportant, unreviewed }) => {
       const p = await resolveProject(project);
       const start = from ?? (p.startedAt ? new Date(p.startedAt).toISOString().slice(0, 10) : null);
-      const body = await market(`changes?client=${encodeURIComponent(p.id)}${keyword ? `&keyword=${encodeURIComponent(rosterKey(keyword))}` : ""}`);
+      // The period goes to the server: it answers the newest 5,000 changes at most, so filtering afterwards lost an older period.
+      const range = `${start ? `&from=${Date.parse(`${start}T00:00:00Z`)}` : ""}${to ? `&to=${Date.parse(`${to}T23:59:59.999Z`)}` : ""}`;
+      const body = await market(`changes?client=${encodeURIComponent(p.id)}${range}${keyword ? `&keyword=${encodeURIComponent(rosterKey(keyword))}` : ""}`);
       const days = [];
       for (const d of body.days) {
         if ((start && d.day < start) || (to && d.day > to)) continue;
@@ -93,6 +95,7 @@ export function registerSerpChangeTools(server) {
         project: projectRef(p),
         countingFrom: start ?? (body.firstCheckAt ? iso(body.firstCheckAt).slice(0, 10) : null),
         projectStartSet: !!p.startedAt,
+        ...(body.events >= 5000 ? { truncated: true, truncatedNote: "Only the newest 5,000 changes in the period: narrow from/to or keyword for the rest." } : {}),
         days,
         ...(days.length ? {} : { note: "No changes in this period. The first daily check is the baseline; changes appear from the second." }),
       });
