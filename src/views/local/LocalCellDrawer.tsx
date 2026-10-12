@@ -64,7 +64,7 @@ export function LocalCellDrawer({
   // time the cell was reopened, because "added" was only remembered while the drawer stayed open.
   const workTitle = cell && cell.flags[0] ? `${cell.place} — ${cell.service}: ${FLAG_LABEL[cell.flags[0].kind]}` : null;
   const findWork = React.useCallback(
-    () => (projectId && workTitle ? db.workItem.where("projectId").equals(projectId).filter((w) => w.title === workTitle && w.status !== "dropped").first() : Promise.resolve(undefined)),
+    async () => (projectId && workTitle ? await db.workItem.where("projectId").equals(projectId).filter((w) => w.title === workTitle && w.status !== "dropped").first() : undefined),
     [projectId, workTitle],
   );
   const existingWork = useLiveQuery(findWork, [findWork]);
