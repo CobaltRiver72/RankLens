@@ -930,3 +930,77 @@ owner set it to won't fix.
 - The issue keeps the first 20 pages in its evidence; up to 200 are kept beside the vault, in `history.sqlite`, for the Issues screen.
 - Reopened issues get a "found again" entry. `notice` is stored as low; `notice` and `waf-blocked` are left out of the client report and its counts.
 
+
+## 13. More reads for LinkMap (v1.10, 2026-10-12; asked by the LinkMap PM, proposed by the RankLens PM)
+
+Seven asks from LinkMap. Every read is `GET`, scope `read`, the usual envelope (`schemaVersion`, `client`, `asOf`), paged where it is a
+list (`cursor`, `limit` ≤ 1000), costs nothing, and its text passes the hard-rule guard (`server/lmGuard.mjs`) like every
+LinkMap-visible text. Reuse the functions the MCP tools already use; never a second copy of the rules.
+
+### 13.1 `GET /api/v1/clients/:id/work-results` ("Did it work?")
+- The `work_results` MCP tool as a read route (`mcp/tools/workResults.mjs`), with the same shape and words: per finished work item,
+  the subject, `doneOn`, windows (28 / 56 / 90 days: before / after / ready), the verdict (`improved | declined | flat | mixed |
+  too-little-data | too-soon`), the rest-of-site change, overlaps (Google updates, annotations, other work) and
+  `label: "indicative-not-proof"`.
+- Plus the outcomes RankLens measures on daily ranks, the map grid and AI Visibility (`change_outcome` / `/api/learn`): one row per
+  event that has one.
+- `?since=yyyy-mm-dd` and `?workItemId=`.
+- A client with no Search Console connection answers 200 with `searchConsole: {connected: false}` and the rank-based outcomes only.
+
+### 13.2 `GET /api/v1/clients/:id/gbp/reviews`
+- The client's stored Google reviews (the market store, as `/api/market/gbp/reviews` reads it): `reviewId`, `rating`, `text`,
+  `postedAt`, owner reply text and date. `?since=` and `?competitor=<domain>` for a tracked competitor's reviews.
+- Empty when GBP tracking is off (`gbpTracking: false` in the body).
+- Review text is a customer's words: passed through the hard-rule guard, capped at 5,000 characters, never edited.
+
+### 13.3 `GET /api/v1/clients/:id/competitors/links?domain=<competitor>`
+- The competitor's stored backlinks (the market store's competitor pulls and imports): source URL and domain, target, anchor, rel,
+  DR, first / last seen, lost, and whether the CLIENT already has a link from that source domain.
+- `?gap=1` returns only the source domains the client has no link from, ranked as `link_gap` ranks them (the "next 10 sites").
+- Spam-quarantined source domains are left out unless `includeSpam=1`.
+- `pulledAt` and the source (`dataforseo | ahrefs | semrush | import`) say how fresh the data is. RankLens never pulls here: no
+  spend.
+
+### 13.4 `/api/v1/clients/:id/ai?answers=1`: the answer text
+- With `answers=1`, `answers` lists the newest cycle's runs: `promptId`, `prompt`, `platform`, `sample`, `brandCheck`, `named`
+  (the businesses in order, each with `who`: client / competitor domain / null), `clientNamed`, and `text` (the stored answer
+  markdown, capped at 20,000 characters, `truncated` flag).
+- `?promptId=` and `?platform=` narrow it. Without `answers=1` the body is exactly as today.
+- "What AI says about competitors but not us" is then the runs where a competitor is named and `clientNamed` is false, outside
+  brand checks.
+
+### 13.5 Decisions: three more change types, and a read of decisions
+- **Types:** `score_page` changes may carry `type`:
+  - `backlink-redirect` (a link points to a redirect: fix the link or the redirect);
+  - `technical` (a technical fix on the page);
+  - `page-role` (home vs service page: which page should rank).
+
+  They become decisions like the other types and, on "Add to Work Plan", the work kinds `redirect`, `indexing` and `copy`.
+- **Read:** `GET /api/v1/clients/:id/decisions` lists every decision RankLens holds for LinkMap's suggestions and page changes:
+  - `key` (§8);
+  - `kind` (suggestion | page-change);
+  - `type`, `page`, `keyword`;
+  - `state` (`open | applied | added | dismissed | stale`), `decidedAt`;
+  - `workItemId` and that work item's status when it was added.
+
+  LinkMap shows each card's RankLens state from it.
+
+### 13.6 AI fix drafts on page changes
+- A `score_page` change may carry an optional `draft`: `{"text": "…", "format": "html | markdown | plain", "for":
+  "title | meta | h1 | section | faq | schema"}`, capped at 20,000 characters.
+- RankLens stores it with the decision, shows it on the card, and copies it into the work item's notes on "Add to Work Plan".
+- It is never applied to the client's site by RankLens.
+- No new result kind is needed; an unknown `for` is kept as text.
+
+### 13.7 Google's indexed pages
+- Google offers no full list of a site's indexed pages through its API.
+- What RankLens can do, for clients the owner has connected to Search Console: Google's URL Inspection for each known page (the
+  site page inventory, the target pages, the sitemap). It is free, at most 2,000 inspections a day per property, paced, and runs
+  weekly.
+- `GET /api/v1/clients/:id/indexing` returns per page:
+  - `url`;
+  - `verdict` (`indexed | not-indexed | unknown`);
+  - Google's `coverageState` (e.g. "Crawled - currently not indexed");
+  - `lastCrawled`, `googleCanonical`, `checkedAt`.
+- Pages not checked yet are `unknown`. Never inferred from impressions alone.
+- Until it is built, the owner imports the list by hand, as now.
