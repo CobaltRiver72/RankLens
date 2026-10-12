@@ -20,8 +20,14 @@ export const REVIEWS_PER_RUN = 20;
 export const REVIEWS_BACKFILL = 200;
 /** Posts read per weekly run. */
 export const POSTS_PER_RUN = 10;
-/** Most businesses read for one client: it, its main competitors, and the map pack's top few. */
-export const MAX_BUSINESSES = 10;
+/**
+ * Most businesses read for one client: it, the map competitors the owner chose for the main keywords (5 each), its main
+ * competitors, and the map pack's top few. Was 10 before the chosen map competitors (2026-10-12).
+ */
+export const MAX_BUSINESSES = 25;
+
+/** What a switch made before the map competitors existed was agreed at. */
+export const LEGACY_BUSINESSES = 10;
 
 export const DEFAULT_TRACKING: GbpTracking = { on: false, reviews: true, posts: true, backfill: false };
 
@@ -32,7 +38,14 @@ export function normalizeTracking(t: Partial<GbpTracking> | null | undefined): G
     posts: t?.posts !== false,
     backfill: !!t?.backfill,
     ...(t?.since ? { since: t.since } : {}),
+    ...(t?.businesses ? { businesses: Math.max(1, Math.min(MAX_BUSINESSES, Math.floor(t.businesses))) } : {}),
   };
+}
+
+/** The most businesses a read may cover: what the owner agreed at the switch (10 for one made before the map competitors), the full 25 when asking what a switch would cost. */
+export function readCap(t: Partial<GbpTracking> | null | undefined): number {
+  const c = normalizeTracking(t);
+  return c.on ? (c.businesses ?? LEGACY_BUSINESSES) : MAX_BUSINESSES;
 }
 
 export interface TrackingCost {

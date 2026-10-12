@@ -1,12 +1,15 @@
 // Google Business Profile (GBP) intelligence (docs/LOCAL-AND-AI-PLAN.md, phase L1): the Competitors → Business profiles tab.
 //   gbp_compare        READ. The client's profile next to its main competitors', and a plain "what to fix" list with evidence.
 //   gbp_reviews        READ. A business's stored reviews with the owner's replies, review velocity and reply rate.
+//   gbp_gap            READ. The client's profile against the map competitors the owner chose for a main keyword (categories, services, attributes, reviews, photos, posts, hours), with the evidence.
 //   gbp_changes        READ. Dated changes to the profiles (a category added, hours, rating drop, new post, a review burst).
 //   set_gbp_tracking   WRITE. The per-client "GBP tracking" switch (OFF by default): daily profile snapshots, weekly reviews and posts.
 //                      Switching on SPENDS: without confirm: true it only shows the monthly cost.
 // The free half of the comparison comes from the map checks already stored; the paid half exists only once tracking is on.
 import { z } from "zod";
 import { normalizeTracking } from "../../src/lib/gbp/tracking.ts";
+import { moneyKeywords } from "../../src/lib/rank/mapCompetitors.ts";
+import { rosterKey } from "../../src/lib/rank/types.ts";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { market } from "./competitors.mjs";
@@ -57,6 +60,51 @@ export function registerGbpTools(server) {
         competitors: g.table.competitors.map(rowOut),
         whatToFix: g.fixes,
       });
+    }),
+  );
+
+  server.registerTool(
+    "gbp_gap",
+    {
+      title: "Business profile gap for a main keyword",
+      description:
+        "Read-only. For a main (money) keyword, the client's Google Business Profile against the 5 map competitors the owner chose for it (set_keyword_map_competitors): the main category they use (counted: \"4 of 5\"), each extra category with how many list it and whether the client does, the services they list (only when GBP tracking's profile reads returned them), the attributes they have that the client lacks, the topics their customers raise, reviews (count, rating, pace a month, reply rate), photos, posts in the last 30 days and weekly hours. Every line names the businesses and the day each was read. It is EVIDENCE, never a decision: the owner and Jev decide, and RankLens never changes a profile. Pass `keyword`, or leave it out for every main keyword that has map competitors chosen. Numbers come from the stored map checks (free) and, where GBP tracking has read them, the daily profile snapshots, reviews and posts; a number the data lacks is null, never guessed.",
+      inputSchema: { project: PROJECT, keyword: z.string().optional().describe("One tracked keyword (default: every main keyword with map competitors chosen)."), full: z.boolean().optional().describe("Also return each business's numbers and every category (default: the lines and the counts).") },
+    },
+    guarded(async ({ project, keyword, full }) => {
+      const p = await resolveProject(project);
+      let keywords;
+      if (keyword) keywords = [keyword];
+      else {
+        const { tables } = await readTables(["trackedKeyword"]);
+        keywords = moneyKeywords((tables.trackedKeyword || []).filter((k) => k.projectId === p.id)).filter((k) => (k.mapCompetitors ?? []).length).map((k) => k.query);
+        if (!keywords.length) return json({ project: projectRef(p), keywords: [], note: "No main (money) keyword has map competitors chosen yet: suggest_competitors shows topMaps5, set_keyword_map_competitors chooses them (the owner decides)." });
+      }
+      const out = [];
+      for (const kw of keywords.slice(0, 20)) {
+        const g = await market(`gbp/gap?client=${q(p)}&keyword=${encodeURIComponent(rosterKey(kw))}`);
+        const x = g.gap;
+        out.push({
+          keyword: g.keyword,
+          main: g.main,
+          gbpTracking: g.gbpTracking,
+          asOf: x.asOf,
+          label: "evidence-not-a-decision",
+          ...(g.mapCompetitors.length ? {} : { note: "No map competitors are chosen for this keyword (set_keyword_map_competitors)." }),
+          chosen: g.mapCompetitors.map((c) => ({ cid: c.cid, name: c.name, domain: c.domain, chosenBy: c.chosenBy })),
+          ...(x.notRead.length ? { notReadYet: x.notRead } : {}),
+          you: x.you && { name: x.you.name, cid: x.you.cid, readOn: x.you.readOn, mainCategory: x.you.primaryCategory, extraCategories: x.you.categories, services: x.you.services, attributes: x.you.attributes },
+          lines: x.lines.map((l) => ({ area: l.area, text: l.text, evidence: l.evidence, clientHas: l.clientHas })),
+          mainCategory: { youUse: x.mainCategory.youUse, counts: x.mainCategory.items.map((i) => ({ category: i.label, count: i.count, of: x.mainCategory.of })) },
+          extraCategories: x.extraCategories.slice(0, full ? 50 : 10).map((i) => ({ category: i.label, count: i.count, of: i.of, clientHas: i.clientHas, businesses: i.businesses.map((b) => b.name) })),
+          services: x.services.known ? { items: x.services.items.slice(0, full ? 80 : 15).map((i) => ({ service: i.label, count: i.count, of: i.of, clientHas: i.clientHas })) } : { known: false, note: "No profile snapshot lists services yet (GBP tracking reads them daily from DataForSEO's business info; a business with none listed shows none)." },
+          attributesCompetitorsHave: { clientKnown: x.attributes.clientKnown, items: x.attributes.items.slice(0, full ? 60 : 12).map((i) => ({ attribute: i.label, count: i.count, of: i.of, clientHas: i.clientHas })) },
+          reviewTopics: x.topics.slice(0, 8),
+          numbers: x.metrics.map((m) => ({ measure: m.label, you: m.you, competitorsMedian: m.median, youAreBehind: m.behind, ...(full ? { each: m.per.map((e) => ({ business: e.business.name, value: e.value, readOn: e.business.readOn })) } : {}) })),
+          competitors: x.competitors.map((b) => ({ name: b.name, cid: b.cid, readOn: b.readOn, source: b.source === "profile" ? "daily profile snapshot" : "map check" })),
+        });
+      }
+      return json({ project: projectRef(p), keywords: out });
     }),
   );
 
@@ -136,6 +184,8 @@ export function registerGbpTools(server) {
       const cfg = normalizeTracking({ on, reviews, posts, backfill, since: p.gbpTracking?.since });
       const plan = await market(`gbp/plan?client=${q(p)}&reviews=${cfg.reviews ? 1 : 0}&posts=${cfg.posts ? 1 : 0}&backfill=${cfg.backfill ? 1 : 0}`);
       const cost = plan.cost;
+      // The most businesses read is what the owner agrees here, with this cost shown (choosing more map competitors later never raises it).
+      const agreed = normalizeTracking({ ...cfg, businesses: on ? plan.businesses.length : cfg.businesses });
       if (on && (!confirm || dryRun || !plan.hasMaps)) {
         return json({
           project: projectRef(p),
@@ -143,7 +193,7 @@ export function registerGbpTools(server) {
           wrote: false,
           summary: !plan.hasMaps
             ? `${p.name} has no map pack checks stored yet, so there is no one to read: switch them on first (set_maps_schedule).`
-            : `GBP tracking would read ${plan.businesses.length} business(es): about $${cost.usd} a month (profiles $${cost.profilesUsd}, reviews $${cost.reviewsUsd}, posts $${cost.postsUsd})${cfg.backfill ? `, plus $${cost.backfillUsd} once for the last 200 reviews of each` : ""}. This spends money: pass confirm: true to switch it on.`,
+            : `GBP tracking would read ${plan.businesses.length} business(es)${plan.chosen ? ` (${plan.chosen} of them map competitors chosen for main keywords, read first)` : ""}: about $${cost.usd} a month (profiles $${cost.profilesUsd}, reviews $${cost.reviewsUsd}, posts $${cost.postsUsd})${cfg.backfill ? `, plus $${cost.backfillUsd} once for the last 200 reviews of each` : ""}. This spends money: pass confirm: true to switch it on.`,
           businesses: plan.businesses.map((b) => ({ name: b.name, cid: b.cid, you: b.isYou })),
           costOver30Days: cost,
         });
@@ -151,7 +201,7 @@ export function registerGbpTools(server) {
       const out = await writeTables(["project"], (t) => {
         const cur = (t.project || []).find((x) => x.id === p.id);
         if (!cur) throw new Error(`${p.name} was not found.`);
-        const next = on ? { ...cfg, since: cur.gbpTracking?.on ? cur.gbpTracking.since ?? clock().now : clock().now } : { ...normalizeTracking(cur.gbpTracking), on: false };
+        const next = on ? { ...agreed, since: cur.gbpTracking?.on ? cur.gbpTracking.since ?? clock().now : clock().now } : { ...normalizeTracking(cur.gbpTracking), on: false };
         return { ops: [{ op: "put", table: "project", row: { ...cur, gbpTracking: next, updatedAt: clock().now, updatedBy: CLAUDE } }] };
       }, { dryRun });
       return json({ project: projectRef(p), ...writeReport(on ? `GBP tracking on: ${plan.businesses.length} business(es), about $${cost.usd} a month.` : "GBP tracking off.", out), costOver30Days: cost });

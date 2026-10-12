@@ -27,7 +27,7 @@
 
 import crypto from "node:crypto";
 import { KINDS, subjectKeyOf } from "./lmQueue.mjs";
-import { currentHashes, manualJob, plannedJobs } from "./lmEnqueue.mjs";
+import { currentHashes, gbpDecideJobs, manualGbpJob, manualJob, plannedJobs } from "./lmEnqueue.mjs";
 import { readJsonBody } from "./v1Api.mjs";
 import { guardJob, guardResult } from "./lmGuard.mjs";
 import { PlanError, checkSitePlanPayload } from "../src/lib/siteplan/plan.ts";
@@ -46,8 +46,8 @@ const bad = (status, code, message) => Object.assign(new Error(message), { statu
  *   now?: () => number,
  * }} o
  */
-export function createLmApi({ queue, vault, sendJson, sitePlan = null, observations = null, findings = null, now = Date.now }) {
-  const SCAN_TABLES = ["project", "linkPlanItem", "placementKit", "placementVersion", "trackedKeyword"];
+export function createLmApi({ queue, vault, sendJson, sitePlan = null, observations = null, findings = null, gbpGaps = null, now = Date.now }) {
+  const SCAN_TABLES = ["project", "linkPlanItem", "placementKit", "placementVersion", "trackedKeyword", "servicePage"];
   const live = (p) => p && !p.trashedAt && !p.deletedAt;
   const switchedOn = (p) => live(p) && !!p.linkmapSync?.on;
 
@@ -78,6 +78,21 @@ export function createLmApi({ queue, vault, sendJson, sitePlan = null, observati
           queued++;
           newJobs++;
         } else deduped++;
+      }
+      // The business-profile gap of each main keyword, when it changed (§14.3). `gbpGaps` reads the market store; nothing here spends.
+      if (gbpGaps) {
+        try {
+          for (const j of gbpDecideJobs({ project: p, gaps: await gbpGaps(p, snap.tables) })) {
+            if (newJobs >= MAX_NEW_PER_SCAN) break;
+            const r = queue.enqueue({ client: p.id, ...j });
+            if (r.created) {
+              queued++;
+              newJobs++;
+            } else deduped++;
+          }
+        } catch (e) {
+          console.warn(`[ranklens] linkmap scan (gbp gap): ${e?.message || e}`);
+        }
       }
     }
     return { queued, deduped, clients };
@@ -205,7 +220,7 @@ export function createLmApi({ queue, vault, sendJson, sitePlan = null, observati
       const pr = await projectOf(params[0]);
       const tables = (await vault.read([...SCAN_TABLES, "workItem", "lmDecision"]))?.tables ?? {};
       const hashes = currentHashes({ project: pr, tables });
-      const results = ["score_placement", "score_page"].flatMap((k) => queue.latestResults(pr.id, k, hashes)).map(guardResult);
+      const results = ["score_placement", "score_page", "gbp_decide"].flatMap((k) => queue.latestResults(pr.id, k, hashes)).map(guardResult);
       const mine = (rows) => (rows || []).filter((r) => r && r.projectId === pr.id);
       const rows = mine(tables.lmDecision);
       const work = mine(tables.workItem);
@@ -221,7 +236,8 @@ export function createLmApi({ queue, vault, sendJson, sitePlan = null, observati
           kind: d.kind,
           type: d.changeType ?? null,
           subject: d.subject ?? null,
-          page: d.kind === "page-change" ? (d.pageUrl ?? null) : (items.get(d.itemId)?.targetPage ?? null),
+          page: d.kind === "page-change" ? (d.pageUrl ?? null) : d.kind === "gbp" ? null : (items.get(d.itemId)?.targetPage ?? null),
+          ...(d.ownerOnly ? { ownerOnly: true } : {}),
           keyword: d.keyword ?? null,
           ...(d.kind === "suggestion" ? { itemId: d.itemId, stage: d.stage ?? null } : {}),
           what: d.what,
@@ -292,7 +308,7 @@ export function createLmApi({ queue, vault, sendJson, sitePlan = null, observati
         const subject = url.searchParams.get("subject");
         if (!subject) throw bad(400, "bad-request", "subject is required (e.g. a Link Plan item id, with &stage=, or a page address)");
         const stage = url.searchParams.get("stage");
-        const subj = kind === "score_page" ? { pageUrl: subject, keyword: url.searchParams.get("keyword") ?? undefined } : { itemId: subject, stage: stage ?? "draft" };
+        const subj = kind === "score_page" ? { pageUrl: subject, keyword: url.searchParams.get("keyword") ?? undefined } : kind === "gbp_decide" ? { keyword: subject } : { itemId: subject, stage: stage ?? "draft" };
         const skey = subjectKeyOf(kind, pr.id, subj);
         const want = currentHashes({ project: pr, tables: (await vault.read(SCAN_TABLES)).tables }).get(skey) ?? null;
         const one = queue.latestResult(pr.id, kind, skey, want);
@@ -303,6 +319,14 @@ export function createLmApi({ queue, vault, sendJson, sitePlan = null, observati
         if (!switchedOn(pr)) throw bad(409, "switch-off", "Send to LinkMap is off for this client. Turn it on first; nothing is queued while it's off.");
         const b = await readJsonBody(req, 200_000);
         const snap = await vault.read(SCAN_TABLES);
+        if (b.kind === "gbp_decide") {
+          // "Ask Jev again" for one main keyword: its current gap, queued now. Needs the keyword's map competitors and the client's own listing.
+          const kw = String(b.subject?.keyword ?? "").trim().toLowerCase();
+          const gap = gbpGaps && kw ? (await gbpGaps(pr, snap.tables)).find((g) => String(g.keyword).trim().toLowerCase() === kw) : null;
+          if (!gap) throw bad(404, "not-found", "That isn't a main keyword with map competitors chosen and the client's own listing in the map checks, so there is no gap to send.");
+          const made = queue.enqueue({ client: pr.id, ...manualGbpJob({ project: pr, gap, nonce: crypto.randomBytes(4).toString("hex") }) });
+          return sendJson(res, 200, { ok: true, ...made, job: guardJob(made.job) }), true;
+        }
         const job = manualJob({ project: pr, tables: snap.tables, kind: b.kind, subject: b.subject, nonce: crypto.randomBytes(4).toString("hex") });
         const made = queue.enqueue({ client: pr.id, ...job });
         return sendJson(res, 200, { ok: true, ...made, job: guardJob(made.job) }), true;

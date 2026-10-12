@@ -36,14 +36,15 @@ export function FromLinkmap({ projectId }: { projectId: string }) {
           {pending.map(({ d }) => (
             <li key={d.key} className={cn("rounded-md border bg-muted/30 p-2 text-xs [overflow-wrap:anywhere]", d.stale && "opacity-80")}>
               <div className="flex flex-wrap items-baseline gap-x-2">
-                <span className="rounded bg-background px-1.5 py-0.5 text-[10px] font-medium uppercase text-muted-foreground">{d.kind === "page-change" ? d.changeType || "page" : "link"}</span>
+                <span className="rounded bg-background px-1.5 py-0.5 text-[10px] font-medium uppercase text-muted-foreground">{d.kind === "page-change" ? d.changeType || "page" : d.kind === "gbp" ? "profile" : "link"}</span>
+                {d.ownerOnly && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium uppercase text-amber-900 dark:bg-amber-500/20 dark:text-amber-100" title="Only you decide this. RankLens never changes a Google Business Profile.">Owner only</span>}
                 <span className="font-medium">{d.what}</span>
                 <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">{ago(d.scoredAt)}</span>
               </div>
               {d.why && <p className="mt-0.5 text-muted-foreground">{d.why}</p>}
               <p className="mt-0.5 text-[11px] text-muted-foreground">
-                {d.kind === "page-change" ? `${d.pageUrl}${d.keyword ? ` · keyword: ${d.keyword}` : ""}` : `Planned link ${d.itemId}`}
-                {d.evidence.length ? ` · seen on ${d.evidence.slice(0, 2).join(", ")}` : ""}
+                {d.kind === "page-change" ? `${d.pageUrl}${d.keyword ? ` · keyword: ${d.keyword}` : ""}` : d.kind === "gbp" ? `Business profile gap${d.keyword ? ` · keyword: ${d.keyword}` : ""}` : `Planned link ${d.itemId}`}
+                {d.evidence.length ? ` · ${d.kind === "gbp" ? "given" : "seen on"} ${d.evidence.slice(0, 2).join(d.kind === "gbp" ? " · " : ", ")}` : ""}
               </p>
               <DecisionActions d={d} />
             </li>

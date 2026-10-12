@@ -20,8 +20,8 @@ import { applySitePlanDecision } from "./sitePlan.mjs";
 const BOUGHT = new Set(["ordered", "live", "verified", "wrong-target", "lost"]);
 
 async function loadDecisions(p) {
-  const [a, b] = await Promise.all([lm("GET", `results?client=${q(p.id)}&kind=score_placement`), lm("GET", `results?client=${q(p.id)}&kind=score_page`)]);
-  const all = decisionsFromResults(p.id, [...a.results, ...b.results], { domain: projectDomain(p) ?? undefined });
+  const [a, b, c] = await Promise.all([lm("GET", `results?client=${q(p.id)}&kind=score_placement`), lm("GET", `results?client=${q(p.id)}&kind=score_page`), lm("GET", `results?client=${q(p.id)}&kind=gbp_decide`)]);
+  const all = decisionsFromResults(p.id, [...a.results, ...b.results, ...c.results], { domain: projectDomain(p) ?? undefined });
   return { all, on: a.on };
 }
 
@@ -30,7 +30,7 @@ const show = (d, state, plan) => ({
   kind: d.kind,
   what: d.what,
   why: d.why || null,
-  ...(d.kind === "page-change" ? { page: d.pageUrl, keyword: d.keyword ?? null, changeType: d.changeType ?? null, evidence: d.evidence } : { itemId: d.itemId, stage: d.stage }),
+  ...(d.kind === "page-change" ? { page: d.pageUrl, keyword: d.keyword ?? null, changeType: d.changeType ?? null, evidence: d.evidence } : d.kind === "gbp" ? { keyword: d.keyword ?? null, changeType: d.changeType ?? null, answer: d.answer, given: d.evidence, ownerOnly: true, note: "A business-profile decision (Jev, via LinkMap). OWNER ONLY: show it to the user; it is added to the Work Plan or dismissed by the owner in the app. RankLens never changes a Google Business Profile." } : { itemId: d.itemId, stage: d.stage }),
   ...(d.subject ? { subject: d.subject } : {}),
   // page-role: the owner picks one of these pages (apply_linkmap_decision add with choice); nothing is preselected.
   ...(d.options ? { options: d.options } : {}),
@@ -82,6 +82,7 @@ export function registerLinkmapDecisionTools(server) {
       const { all } = await loadDecisions(p);
       const d = all.find((x) => x.key === id);
       if (!d) throw new Error(`No current LinkMap decision with id ${id} for ${p.name}. List them with linkmap_decisions (a re-score can retire one).`);
+      if (d.ownerOnly) throw new Error("This is an owner-only decision (a Google Business Profile change): only the owner adds it to the Work Plan or dismisses it, in the app. Nothing was written.");
       const c = clock();
       const decided = (t) => stateOf(d, (t.lmDecision || []).filter((r) => r.projectId === p.id), (t.workItem || []).filter((w) => w.projectId === p.id));
 

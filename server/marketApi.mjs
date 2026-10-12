@@ -19,6 +19,7 @@
 //      look for the client's listing with one Google Maps check (live queue, $0.002). Without confirm=1 only the cost. SPENDS.
 // Google Business Profile (phase L1; the paid reads only for clients whose "GBP tracking" switch is on):
 // GET  /api/market/gbp/compare?client=       the Business profiles table, "what to fix", the switch's state and cost
+// GET  /api/market/gbp/gap?client=&keyword=  the profile gap of one keyword against the map competitors chosen for it (Part G)
 // GET  /api/market/gbp/plan?client=[&reviews=0&posts=0&backfill=1]   who would be read and the monthly cost of that choice. Spends nothing.
 // GET  /api/market/gbp/reviews?client=&cid=[&unansweredOnly=1&limit=]   a business's stored reviews and their numbers
 // GET  /api/market/gbp/history?client=&cid=  a business's profile snapshots, oldest first
@@ -63,7 +64,7 @@ import { estimatePull, fetchBacklinks, pullCompetitorBacklinks, pullSources } fr
 import { groupByDay } from "../src/lib/serp/changes.ts";
 import { mapsCheckCost } from "../src/lib/serp/depth.ts";
 import { createGeocoder } from "./geocode.mjs";
-import { gbpCompare } from "./gbpTracker.mjs";
+import { gbpCompare, gbpGap, keywordsOf } from "./gbpTracker.mjs";
 import { reportData } from "./reportData.mjs";
 import { marketSnapshot, specFromQuery } from "./snapshotData.mjs";
 import { reviewStats } from "../src/lib/gbp/tracking.ts";
@@ -185,11 +186,20 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
         const q = (k) => url.searchParams.get(k);
         const project = readProject ? await readProject(client) : null;
         if (!project) return sendJson(res, 404, { ok: false, code: "no-such-client", message: "That client isn't in the vault (yet)." }), true;
-        if (req.method === "GET" && p === "/api/market/gbp/compare") return sendJson(res, 200, { ok: true, ...gbpCompare(store, project, now()) }), true;
+        // The client's tracked keywords: the map competitors chosen on the main ones are read first and compared (Part G).
+        const keywords = keywordsOf(project, readTables ? (await readTables(["trackedKeyword"])).trackedKeyword : []);
+        if (req.method === "GET" && p === "/api/market/gbp/compare") return sendJson(res, 200, { ok: true, ...gbpCompare(store, project, now(), keywords) }), true;
+        if (req.method === "GET" && p === "/api/market/gbp/gap") {
+          const kw = q("keyword");
+          if (!kw) return sendJson(res, 400, { ok: false, code: "keyword-required", message: "?keyword=<a tracked keyword> is required" }), true;
+          const g = gbpGap(store, project, keywords, kw, now());
+          if (!g) return sendJson(res, 404, { ok: false, code: "no-such-keyword", message: `"${kw}" is not an active tracked keyword for this client.` }), true;
+          return sendJson(res, 200, { ok: true, ...g }), true;
+        }
         if (req.method === "GET" && p === "/api/market/gbp/plan") {
           if (!gbp) return sendJson(res, 503, { ok: false, code: "gbp-off", message: "Business profile reads aren't set up on this server." }), true;
           const proposed = { on: true, reviews: q("reviews") !== "0", posts: q("posts") !== "0", backfill: q("backfill") === "1" };
-          const pv = gbp.preview(project, proposed);
+          const pv = gbp.preview(project, proposed, keywords);
           return sendJson(res, 200, { ok: true, ...pv, proposed }), true;
         }
         if (req.method === "GET" && p === "/api/market/gbp/reviews") {
@@ -207,10 +217,10 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
         if (req.method === "POST" && p === "/api/market/gbp/run") {
           if (!gbp) return sendJson(res, 503, { ok: false, code: "gbp-off", message: "Business profile reads aren't set up on this server." }), true;
           if (!project.gbpTracking?.on) return sendJson(res, 409, { ok: false, code: "tracking-off", message: "GBP tracking is off for this client: switch it on first (it shows its cost)." }), true;
-          const pl = gbp.plan(project, { force: true });
+          const pl = gbp.plan(project, { force: true, keywords });
           if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, costUsd: pl.runUsd, businesses: pl.businesses.length, due: { profile: pl.due.profile.length, reviews: pl.due.reviews.length, posts: pl.due.posts.length } }), true;
           const run = {};
-          await gbp.run({ project: [project] }, run, { projectId: client, force: true });
+          await gbp.run({ project: [project], trackedKeyword: keywords }, run, { projectId: client, force: true });
           if (run.gbp?.busy && !run.gbp.clients) return sendJson(res, 409, { ok: false, code: "busy", message: "A read for this client is already running." }), true;
           return sendJson(res, run.gbp?.stopped ? 429 : 200, { ok: !run.gbp?.stopped, run: run.gbp ?? null, message: run.gbp?.stopped }), true;
         }

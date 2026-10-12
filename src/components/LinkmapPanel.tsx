@@ -85,6 +85,7 @@ export function LinkmapPanel({ projectId }: { projectId: string }) {
   }
   const label = (j: LmJob) => {
     if (j.kind === "score_page") return j.subject.pageUrl ?? "";
+    if (j.kind === "gbp_decide") return `Keyword: ${j.subject.keyword ?? ""}`;
     const it = items?.find((i) => i.id === j.subject.itemId);
     return it ? `${it.anchorText || "(no anchor)"} → ${it.targetPage}${j.subject.stage ? ` (${j.subject.stage})` : ""}` : (j.subject.itemId ?? "");
   };

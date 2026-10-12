@@ -66,6 +66,10 @@ the keyword's Competitors panel → "Backlink gap" (cards), Compare's page-sprea
 `competitors/internal` (§14.2, the `comp_internal` table). As built: contract §14.5.
 
 ## Part G: business profiles (RankLens), the laptop prompt is `docs/PROMPT-COMP-GAP-GBP.md`
+**Built 2026-10-12 on branch `claude/comp-gap-gbp` (the PM tests and deploys).** What is where, and the notes on what differs, are in contract §14.3 ("[RankLens build]").
+Code: `src/lib/rank/mapCompetitors.ts`, `src/lib/gbp/{gap,compare,tracking}.ts`, `server/gbpTracker.mjs`, `server/lmQueue.mjs` / `lmEnqueue.mjs` / `lmApi.mjs`,
+`src/views/rank/MapCompetitors.tsx`, `src/views/competitors/GbpGap.tsx`; MCP `suggest_competitors` (`topMaps5`), `set_keyword_map_competitors`, `gbp_gap`.
+Tests: `gbp_gap_check.ts`, `gbp_gap_server_check.mjs`, `gbp_gap_mcp_check.mjs`.
 1. **Map competitors per main keyword.** "Main" means the keywords marked as money keywords (`tier: "money"`).
    - New, optional, on the tracked keyword: `mapCompetitors: [{cid, name, domain?, chosenBy, since}]`, at most 10.
    - Suggested from the newest good map check: the top 5 businesses, never the client. A "Use the top 5 in the map pack" button

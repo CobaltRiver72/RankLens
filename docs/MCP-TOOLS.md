@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 239 tools: 220 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 241 tools: 222 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -1796,7 +1796,7 @@ Builds (or rebuilds) a client's "Year in review" as a DRAFT from the stored base
 
 ### `suggest_competitors`
 
-Read-only. For a client's tracked keywords (or one): who ranks in the latest stored Google check (top 10; the client's own site left out; directories and social sites marked and listed last), topOrganic5 (the first 5 real businesses, as the app's Use-the-top-5-organic button picks them), which competitors are already chosen, the client's own position, and the domains already chosen for the client's other keywords. Competitors are never assumed: show these to the user and choose with set_keyword_competitors. A keyword with no check yet says so (run_serp_check, or switch its schedule on).
+Read-only. For a client's tracked keywords (or one): who ranks in the latest stored Google check (top 10; the client's own site left out; directories and social sites marked and listed last), topOrganic5 (the first 5 real businesses, as the app's Use-the-top-5-organic button picks them), topMaps5 (the first 5 businesses of the newest map pack check, the client's own listing left out, each with its Google cid: as the app's Use-the-top-5-in-the-map-pack button picks them; choose them with set_keyword_map_competitors), which competitors are already chosen, the client's own position, and the domains already chosen for the client's other keywords. Competitors are never assumed: show these to the user and choose with set_keyword_competitors. A keyword with no check yet says so (run_serp_check, or switch its schedule on).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1812,6 +1812,18 @@ Set exactly which competitor domains are tracked for one keyword (3–4 is what 
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `keyword` | string | yes |  |
 | `domains` | string[] | yes | Domains or URLs, e.g. ["rival.com", "https://other.com/"]. [] clears the list. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_keyword_map_competitors`
+
+Set exactly which map-pack businesses are compared with the client's Google Business Profile for one keyword (suggest_competitors gives topMaps5 and mapSuggestions). Replaces the keyword's list (at most 10; 5 is what the profile gap reads); a business already on it keeps its date and who chose it. Give each as {cid} (the Google listing id; its name and website are filled from the newest map check) or {cid, name, domain}. The client's own listing is refused. The OWNER picks: RankLens suggests, so agree the choice with the user first. The chosen businesses of the main (money) keywords are read first when GBP tracking is on (set_gbp_tracking shows the new monthly cost); choosing them spends nothing. dryRun first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keyword` | string | yes |  |
+| `businesses` | { cid: string, name?: string, domain?: string }[] | yes | The businesses, e.g. [{cid:"11667390703357363861"}]. [] clears the list. |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
@@ -1930,6 +1942,16 @@ Read-only. The client's Google Business Profile next to its main competitors' (t
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
+### `gbp_gap`
+
+Read-only. For a main (money) keyword, the client's Google Business Profile against the 5 map competitors the owner chose for it (set_keyword_map_competitors): the main category they use (counted: "4 of 5"), each extra category with how many list it and whether the client does, the services they list (only when GBP tracking's profile reads returned them), the attributes they have that the client lacks, the topics their customers raise, reviews (count, rating, pace a month, reply rate), photos, posts in the last 30 days and weekly hours. Every line names the businesses and the day each was read. It is EVIDENCE, never a decision: the owner and Jev decide, and RankLens never changes a profile. Pass `keyword`, or leave it out for every main keyword that has map competitors chosen. Numbers come from the stored map checks (free) and, where GBP tracking has read them, the daily profile snapshots, reviews and posts; a number the data lacks is null, never guessed.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keyword` | string |  | One tracked keyword (default: every main keyword with map competitors chosen). |
+| `full` | boolean |  | Also return each business's numbers and every category (default: the lines and the counts). |
 
 ### `gbp_reviews`
 

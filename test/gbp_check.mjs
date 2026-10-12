@@ -114,7 +114,7 @@ const identity = { domain: "sofresh.invalid", names: ["So Fresh Test Detailers"]
   assert.equal(c.backfillUsd, 0, "no backfill unless asked");
   assert.equal(trackingCost(6, { on: true, backfill: true }).backfillUsd, 0.09, "the one-off read of the last 200 reviews of each business, shown separately");
   assert.equal(trackingCost(6, { on: true, reviews: false, posts: false }).usd, 0.27);
-  assert.equal(trackingCost(99, { on: true }).businesses, 10, "at most 10 businesses");
+  assert.equal(trackingCost(99, { on: true }).businesses, 25, "at most 25 businesses (10 before the map competitors were chosen)");
   assert.equal(trackingCost(0, { on: true }).usd, 0);
   assert.equal(isDue(null, "profile", NOW), true);
   assert.equal(isDue(NOW - 23.5 * 3_600_000, "profile", NOW), true, "a daily read does not drift a day later");

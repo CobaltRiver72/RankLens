@@ -64,6 +64,13 @@ export interface GbpRow extends GbpBusiness {
   posts30?: number;
   lastPostAt?: number | null;
   topics?: { topic: string; count: number }[];
+  /** From the daily profile snapshot (the gap reads them): the services listed, and the attributes the profile has / says it lacks. */
+  services?: string[];
+  attributes?: string[];
+  unavailableAttributes?: string[];
+  /** The days the weekly reviews and posts were last read (yyyy-mm-dd). */
+  reviewsDay?: string;
+  postsDay?: string;
 }
 
 export type ColumnKey = "categories" | "rating" | "reviews" | "photos" | "hours" | "claimed" | "reviews30" | "replyRate" | "posts30";
@@ -184,24 +191,44 @@ export function ownCid(checks: readonly MapsCheckLike[], id: GbpIdentity): strin
   return collectBusinesses(checks, id).find((b) => b.isYou)?.cid ?? id.cid ?? null;
 }
 
+/** A map-pack business the owner chose for a keyword (lib/rank/mapCompetitors.ts), as far as selecting needs it. */
+export interface ChosenBusiness {
+  cid: string;
+  name: string;
+  domain?: string | null;
+}
+
+/** A business known only from the owner's choice (it is not in the newest map checks, or has no numbers there): readable by its cid. */
+const chosenStub = (c: ChosenBusiness): GbpBusiness => ({ key: `cid:${c.cid}`, cid: c.cid, name: c.name, domain: host(c.domain), isYou: false, categories: [], mapKeywords: 0, bestMaps: null, checkedAt: 0 });
+
 /**
- * Who is compared: the client; the main competitors (in both lists: `bothKeys` holds their cids and domains); then the map
- * pack's top few by keywords placed. At most `max` rows.
+ * Who is compared or read: the client; then the map competitors the owner chose for the main keywords (`chosen`, in the order
+ * given, each once); then the main competitors (in both lists: `bothKeys` holds their cids and domains); then the map pack's top
+ * few by keywords placed. At most `max` rows. With nothing chosen it is the old selection, unchanged.
  */
-export function selectBusinesses(all: readonly GbpBusiness[], bothKeys: ReadonlySet<string> = new Set(), { extra = 5, max = 10 } = {}): GbpBusiness[] {
+export function selectBusinesses(all: readonly GbpBusiness[], bothKeys: ReadonlySet<string> = new Set(), { extra = 5, max = 10, chosen = [] }: { extra?: number; max?: number; chosen?: readonly ChosenBusiness[] } = {}): GbpBusiness[] {
   const you = all.find((b) => b.isYou) ?? null;
   const rest = all.filter((b) => !b.isYou);
-  const inBoth = rest.filter((b) => (b.cid && bothKeys.has(b.cid)) || (b.domain && bothKeys.has(b.domain)));
   const order = (a: GbpBusiness, b: GbpBusiness) => b.mapKeywords - a.mapKeywords || (a.bestMaps ?? 99) - (b.bestMaps ?? 99) || a.name.localeCompare(b.name);
-  const picked = [...inBoth].sort(order);
+  const picked: GbpBusiness[] = [];
+  const has = (b: GbpBusiness) => picked.some((p) => p.key === b.key || (!!p.cid && p.cid === b.cid));
+  for (const c of chosen) {
+    if (!c?.cid || (you?.cid && you.cid === c.cid)) continue;
+    const b = rest.find((x) => x.cid === c.cid) ?? chosenStub(c);
+    if (!has(b)) picked.push(b);
+  }
+  const inBoth = rest.filter((b) => (b.cid && bothKeys.has(b.cid)) || (b.domain && bothKeys.has(b.domain)));
+  for (const b of [...inBoth].sort(order)) if (!has(b)) picked.push(b);
+  const base = picked.length;
   for (const b of [...rest].sort(order)) {
-    if (picked.length >= inBoth.length + extra) break;
-    if (!picked.includes(b) && b.mapKeywords > 0) picked.push(b);
+    if (picked.length >= base + extra) break;
+    if (!has(b) && b.mapKeywords > 0) picked.push(b);
   }
   return [...(you ? [you] : []), ...picked].slice(0, max);
 }
 
-function withPaid(b: GbpBusiness, paid: GbpPaid | undefined): GbpRow {
+/** A business's row: its map-check numbers, with the paid profile, reviews and posts laid over when tracking has read it. */
+export function withPaid(b: GbpBusiness, paid: GbpPaid | undefined): GbpRow {
   const row: GbpRow = { ...b, source: "maps" };
   if (!paid) return row;
   const p = paid.profile;
@@ -220,6 +247,9 @@ function withPaid(b: GbpBusiness, paid: GbpPaid | undefined): GbpRow {
       row.openDays = h.openDays;
     }
     if (p.topics?.length) row.topics = p.topics;
+    if (p.services?.length) row.services = [...p.services];
+    if (p.attributes?.available?.length) row.attributes = [...p.attributes.available];
+    if (p.attributes?.unavailable?.length) row.unavailableAttributes = [...p.attributes.unavailable];
   }
   const r = paid.reviews;
   if (r && r.stored > 0) {
@@ -229,8 +259,10 @@ function withPaid(b: GbpBusiness, paid: GbpPaid | undefined): GbpRow {
     row.replyRate = r.replyRate;
     row.medianReplyHours = r.medianReplyHours;
     row.unanswered = r.unanswered;
+    if (paid.reviewsDay) row.reviewsDay = paid.reviewsDay;
   }
   if (paid.posts) {
+    if (paid.postsDay) row.postsDay = paid.postsDay;
     row.posts30 = paid.posts.last30;
     row.lastPostAt = paid.posts.newestAt;
   }
@@ -273,9 +305,11 @@ export function buildGbpTable(o: {
   bothKeys?: ReadonlySet<string>;
   /** Paid data by cid, when GBP tracking has read them. */
   paid?: Readonly<Record<string, GbpPaid>>;
+  /** The map competitors chosen for the main keywords: they come first after the client. */
+  chosen?: readonly ChosenBusiness[];
 }): GbpTable {
   const all = collectBusinesses(o.checks, o.identity);
-  const rows = selectBusinesses(all, o.bothKeys).map((b) => withPaid(b, b.cid ? o.paid?.[b.cid] : undefined));
+  const rows = selectBusinesses(all, o.bothKeys, { chosen: o.chosen }).map((b) => withPaid(b, b.cid ? o.paid?.[b.cid] : undefined));
   const you = rows.find((r) => r.isYou) ?? null;
   const competitors = rows.filter((r) => !r.isYou);
   return {

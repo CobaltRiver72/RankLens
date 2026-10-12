@@ -26,6 +26,7 @@
 // ---------------------------------------------------------------------------
 
 import type { KeywordCompetitor } from "./competitors.ts";
+import type { KeywordMapCompetitor } from "./mapCompetitors.ts";
 import type { KeywordSchedule } from "./schedule.ts";
 import type { CheckFrom } from "../serp/point.ts";
 import type { Provenance } from "../provenance.ts";
@@ -93,6 +94,8 @@ export interface TrackedKeyword extends Provenance {
   tags?: string[];
   /** The competitors chosen for this keyword by the user or Claude (lib/rank/competitors.ts). */
   competitors?: KeywordCompetitor[];
+  /** The map-pack businesses chosen for this keyword (lib/rank/mapCompetitors.ts), at most 10: what GBP tracking reads first and the profile gap compares. */
+  mapCompetitors?: KeywordMapCompetitor[];
   /** This keyword's own check cadence, over its client's (lib/rank/schedule.ts). */
   schedule?: KeywordSchedule;
   updatedAt?: number;

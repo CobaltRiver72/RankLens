@@ -15,6 +15,7 @@ import { reviewsCost, usd } from "@/lib/dataforseo/prices";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/EmptyState";
 import { BusinessDrawer } from "@/views/competitors/BusinessDrawer";
+import { GbpGap } from "@/views/competitors/GbpGap";
 import { cn } from "@/lib/utils";
 
 const money = (n: number) => (n > 0 && n < 0.1 ? `$${n.toFixed(3)}` : `$${n.toFixed(2)}`);
@@ -151,7 +152,7 @@ function Tracking({ project, g, onChanged }: { project: Project; g: GbpCompareRe
   const live = normalizeTracking(project.gbpTracking);
   const [opts, setOpts] = React.useState({ reviews: live.reviews !== false, posts: live.posts !== false, backfill: !!live.backfill });
   const [plan, setPlan] = React.useState<GbpPlanResponse | null>(null);
-  const [confirm, setConfirm] = React.useState<null | "on" | "run">(null);
+  const [confirm, setConfirm] = React.useState<null | "on" | "run" | "more">(null);
   const [runCost, setRunCost] = React.useState<{ costUsd: number; businesses: number } | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [msg, setMsg] = React.useState("");
@@ -238,7 +239,7 @@ function Tracking({ project, g, onChanged }: { project: Project; g: GbpCompareRe
             {plan && cost ? (
               <>
                 Would read <strong>{plan.businesses.length} business{plan.businesses.length === 1 ? "" : "es"}</strong> ({plan.businesses.slice(0, 4).map((b) => b.name).join(", ")}
-                {plan.businesses.length > 4 ? `, +${plan.businesses.length - 4}` : ""}): about <strong>{money(cost.usd)} a month</strong> (profiles {money(cost.profilesUsd)}
+                {plan.businesses.length > 4 ? `, +${plan.businesses.length - 4}` : ""}){plan.chosen ? `, ${plan.chosen} of them map competitors you chose for main keywords (read first)` : ""}: about <strong>{money(cost.usd)} a month</strong> (profiles {money(cost.profilesUsd)}
                 {opts.reviews ? `, reviews ${money(cost.reviewsUsd)}` : ""}
                 {opts.posts ? `, posts ${money(cost.postsUsd)}` : ""}). Inside the server's daily DataForSEO limit.
               </>
@@ -266,7 +267,7 @@ function Tracking({ project, g, onChanged }: { project: Project; g: GbpCompareRe
               </>
             ) : confirm === "on" ? (
               <>
-                <Button size="sm" disabled={busy || !plan || plan.businesses.length === 0} onClick={() => void save({ on: true, ...opts, since: Date.now() })}>
+                <Button size="sm" disabled={busy || !plan || plan.businesses.length === 0} onClick={() => void save({ on: true, ...opts, since: Date.now(), businesses: plan?.businesses.length })}>
                   Yes, spend about {cost ? money(cost.usd) : "…"} a month
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Cancel</Button>
@@ -277,6 +278,23 @@ function Tracking({ project, g, onChanged }: { project: Project; g: GbpCompareRe
               </Button>
             )}
           </div>
+          {live.on && g.wouldRead && g.wouldRead.businesses > g.trackedBusinesses.length && (
+            <div className="rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-950 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100" role="status">
+              <p>
+                You chose map competitors, so reading all of them is <strong>{g.wouldRead.businesses} businesses</strong>, about <strong>{money(g.wouldRead.cost.usd)} a month</strong> (now {g.trackedBusinesses.length}, {money(g.cost.usd)}). It reads {g.trackedBusinesses.length} until you agree.
+              </p>
+              {confirm === "more" ? (
+                <div className="mt-1.5 flex flex-wrap gap-2">
+                  <Button size="sm" disabled={busy} onClick={() => void save({ ...live, ...opts, businesses: g.wouldRead!.businesses })}>
+                    Yes, read {g.wouldRead.businesses} businesses · about {money(g.wouldRead.cost.usd)} a month
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Not now</Button>
+                </div>
+              ) : (
+                <Button size="sm" variant="outline" className="mt-1.5" disabled={busy} onClick={() => setConfirm("more")}>Read all {g.wouldRead.businesses}…</Button>
+              )}
+            </div>
+          )}
           {live.on && <p className="text-xs text-muted-foreground">{lastRead ? `Last read ${new Date(lastRead).toLocaleString()}.` : "Not read yet: the first read happens within about 15 minutes, or press Read now."}</p>}
         </>
       )}
@@ -291,6 +309,7 @@ export function BusinessProfiles({ project }: { project: Project }) {
   const [error, setError] = React.useState("");
   const [open, setOpen] = React.useState<GbpRow | null>(null);
   const [n, setN] = React.useState(0);
+  const [view, setView] = React.useState<"compare" | "gap">("compare");
 
   React.useEffect(() => {
     let alive = true;
@@ -315,8 +334,27 @@ export function BusinessProfiles({ project }: { project: Project }) {
     );
   }
   const you = g.table.you;
+  const tabs = (
+    <div role="tablist" aria-label="Business profiles view" className="inline-flex rounded-md border bg-muted p-0.5 text-sm">
+      {(["compare", "gap"] as const).map((v) => (
+        <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)} className={cn("rounded px-3 py-1 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", view === v ? "bg-background shadow-sm" : "text-muted-foreground")}>
+          {v === "compare" ? "Compare" : "Gap by keyword"}
+        </button>
+      ))}
+    </div>
+  );
+  if (view === "gap") {
+    return (
+      <div className="space-y-4 pb-6">
+        {tabs}
+        <GbpGap project={project} />
+        <Tracking project={project} g={g} onChanged={() => setN((x) => x + 1)} />
+      </div>
+    );
+  }
   return (
     <div className="space-y-4 pb-6">
+      {tabs}
       <p className="text-xs text-muted-foreground">
         {g.table.rows.length - (you ? 1 : 0)} competitor{g.table.rows.length - (you ? 1 : 0) === 1 ? "" : "s"}: the businesses in both the organic and the map top 10, then the map pack's busiest. Numbers are from the map checks of {g.table.checkedAt ? day(g.table.checkedAt) : "—"}
         {g.table.hasPaid ? ", with daily profile snapshots and weekly reviews and posts where GBP tracking has read them" : ""}. Hover a number for its source.

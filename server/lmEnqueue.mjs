@@ -106,6 +106,21 @@ export function plannedJobs({ project, tables, since = 0 }) {
   return out;
 }
 
+/**
+ * The `gbp_decide` jobs for a client's main keywords (contract §14.3). `gaps` come from server/gbpTracker.mjs `gapJobs`: one per money
+ * keyword with chosen map competitors, each with a fingerprint of what the gap says. The dedupe key holds the fingerprint, so the same
+ * gap is never queued twice, and a gap that changed (a competitor chosen, a category added, a rating moved) is a new job that replaces an
+ * older queued one for the keyword.
+ */
+export function gbpDecideJobs({ project, gaps }) {
+  return (gaps || []).map((g) => ({ kind: "gbp_decide", subject: { keyword: g.keyword, gap: g.payload }, dedupeKey: `gbp|${project.id}|${String(g.keyword).toLowerCase()}|${g.fingerprint}`, contentHash: g.fingerprint, priority: 6, trigger: "gap-changed" }));
+}
+
+/** "Ask Jev again": the owner's request for one main keyword's gap, now (a new job even when the gap is unchanged). `gap` is gapJobs' entry for it. */
+export function manualGbpJob({ project, gap, nonce }) {
+  return { kind: "gbp_decide", subject: { keyword: gap.keyword, gap: gap.payload }, dedupeKey: `manual|gbp|${project.id}|${String(gap.keyword).toLowerCase()}|${nonce}`, contentHash: gap.fingerprint, priority: 2, trigger: "manual" };
+}
+
 /** One record, at the user's request: the job for a Link Plan item at a stage, or for a page. */
 export function manualJob({ project, tables, kind, subject, nonce }) {
   const mine = (rows) => (rows || []).filter((r) => r && r.projectId === project.id);

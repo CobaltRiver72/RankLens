@@ -2,6 +2,7 @@
 //   suggest_competitors       READ. Per tracked keyword: who is in the latest stored top 10 (the client left out,
 //                             directories marked), the competitors already chosen, and the client's position.
 //   set_keyword_competitors   WRITE (dryRun first). Choose a keyword's competitors (the user and Claude decide).
+//   set_keyword_map_competitors  WRITE (dryRun first). Choose the map-pack businesses compared with the client's Google Business Profile for a keyword.
 //   competitor_positions      READ. Our position and each chosen competitor's, check by check, from the market store.
 //   rank_schedule             READ. A client's schedule, its monthly cost, what is due now, the last runs.
 //   set_maps_schedule         WRITE. Switch a client's map pack top 10 (Google Maps) checks on/off. SPENDS: confirm needed.
@@ -14,6 +15,7 @@ import { positionOf, suggestCompetitors, topDomains, topOrganicPick, withCompeti
 import { CADENCE_LABEL, effectiveSchedule, monthlyCost, normalizeSchedule, unschedulable } from "../../src/lib/rank/schedule.ts";
 import { mapsMonthlyCost, normalizeMapsSchedule } from "../../src/lib/rank/mapsSchedule.ts";
 import { mapsPositionOf } from "../../src/lib/market/competitorsView.ts";
+import { MAX_MAP_COMPETITORS, suggestMapCompetitors, topMapsPick, withMapCompetitors } from "../../src/lib/rank/mapCompetitors.ts";
 import { DEFAULT_PULL_SCHEDULE, competitorsToPull, monthlyPullCost, normalizePullSchedule } from "../../src/lib/market/pullSchedule.ts";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { authedFetch } from "../vaultSource.mjs";
@@ -38,13 +40,16 @@ async function freshProject(project) {
 
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 
+/** Who the client is in a map check (its listing by cid, website or exact name): the same identity the Business profiles tab uses. */
+export const mapIdentity = (p) => ({ domain: projectDomain(p) ?? null, names: [p.business?.gmbName, p.business?.legalName, p.name].filter(Boolean), cid: p.homePoint?.cid ?? null });
+
 export function registerCompetitorTools(server) {
   server.registerTool(
     "suggest_competitors",
     {
       title: "Suggest competitors per keyword",
       description:
-        "Read-only. For a client's tracked keywords (or one): who ranks in the latest stored Google check (top 10; the client's own site left out; directories and social sites marked and listed last), topOrganic5 (the first 5 real businesses, as the app's Use-the-top-5-organic button picks them), which competitors are already chosen, the client's own position, and the domains already chosen for the client's other keywords. Competitors are never assumed: show these to the user and choose with set_keyword_competitors. A keyword with no check yet says so (run_serp_check, or switch its schedule on).",
+        "Read-only. For a client's tracked keywords (or one): who ranks in the latest stored Google check (top 10; the client's own site left out; directories and social sites marked and listed last), topOrganic5 (the first 5 real businesses, as the app's Use-the-top-5-organic button picks them), topMaps5 (the first 5 businesses of the newest map pack check, the client's own listing left out, each with its Google cid: as the app's Use-the-top-5-in-the-map-pack button picks them; choose them with set_keyword_map_competitors), which competitors are already chosen, the client's own position, and the domains already chosen for the client's other keywords. Competitors are never assumed: show these to the user and choose with set_keyword_competitors. A keyword with no check yet says so (run_serp_check, or switch its schedule on).",
       inputSchema: { project: PROJECT, keyword: z.string().optional().describe("One tracked keyword (default: all active ones).") },
     },
     guarded(async ({ project, keyword }) => {
@@ -52,10 +57,19 @@ export function registerCompetitorTools(server) {
       const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active" && (!keyword || rosterKey(k.query) === rosterKey(keyword)));
       if (!roster.length) throw new Error(keyword ? `"${keyword}" is not an active tracked keyword for ${p.name}.` : `${p.name} has no active tracked keywords.`);
       const { checks } = await market(`latest?client=${encodeURIComponent(p.id)}&items=20`);
+      // The map pack's newest good check per keyword: the top businesses to compare the client's Google Business Profile with.
+      const maps = (await market(`latest?client=${encodeURIComponent(p.id)}&items=20&kind=maps`).catch(() => ({ checks: [] }))).checks;
       const domain = projectDomain(p);
+      const mapsOf = (k) => {
+        const chosenMaps = (k.mapCompetitors ?? []).map((c) => ({ cid: c.cid, name: c.name, domain: c.domain ?? null, chosenBy: c.chosenBy }));
+        const mc = maps.filter((c) => c.keyword === rosterKey(k.query)).sort((a, b) => b.checkedAt - a.checkedAt)[0];
+        if (!mc) return { mapsChecked: false, mapsNote: "No map pack check is stored for this keyword (set_maps_schedule): no map suggestions yet.", chosenMaps };
+        const { suggestions, skippedNoCid } = suggestMapCompetitors(mc.items, mapIdentity(p));
+        return { mapsChecked: true, mapsCheckedAt: iso(mc.checkedAt), chosenMaps, mapSuggestions: suggestions, topMaps5: topMapsPick(suggestions, 5), ...(skippedNoCid ? { mapsNote: `${skippedNoCid} listing(s) in the top 10 have no Google id and can't be read.` } : {}) };
+      };
       const out = roster.map((k) => {
         const mine = checks.filter((c) => c.keyword === rosterKey(k.query)).sort((a, b) => b.checkedAt - a.checkedAt)[0];
-        if (!mine) return { keyword: k.query, checked: false, note: "No Google check stored for this keyword yet.", chosen: (k.competitors ?? []).map((c) => c.domain) };
+        if (!mine) return { keyword: k.query, checked: false, note: "No Google check stored for this keyword yet.", chosen: (k.competitors ?? []).map((c) => c.domain), ...mapsOf(k) };
         const sug = suggestCompetitors(mine.items, { clientDomain: domain, chosen: k.competitors, clientCompetitors: p.competitorDomains });
         return {
           keyword: k.query,
@@ -68,6 +82,7 @@ export function registerCompetitorTools(server) {
           suggestions: sug,
           // The app's "Use the top 5 organic" button: the first 5 real businesses (no directory or social site, not the client).
           topOrganic5: topOrganicPick(sug, 5),
+          ...mapsOf(k),
         };
       });
       return json({ project: projectRef(p), clientDomain: domain ?? null, alreadyChosenForClient: p.competitorDomains ?? [], keywords: out });
@@ -112,6 +127,49 @@ export function registerCompetitorTools(server) {
         keyword,
         competitors: out.result.competitors.map((c) => ({ domain: c.domain, chosenBy: c.chosenBy, since: iso(c.since) })),
         addedToClientList: out.result.addedToClient,
+      });
+    }),
+  );
+
+  server.registerTool(
+    "set_keyword_map_competitors",
+    {
+      title: "Choose a keyword's map-pack competitors",
+      description:
+        "Set exactly which map-pack businesses are compared with the client's Google Business Profile for one keyword (suggest_competitors gives topMaps5 and mapSuggestions). Replaces the keyword's list (at most 10; 5 is what the profile gap reads); a business already on it keeps its date and who chose it. Give each as {cid} (the Google listing id; its name and website are filled from the newest map check) or {cid, name, domain}. The client's own listing is refused. The OWNER picks: RankLens suggests, so agree the choice with the user first. The chosen businesses of the main (money) keywords are read first when GBP tracking is on (set_gbp_tracking shows the new monthly cost); choosing them spends nothing. dryRun first.",
+      inputSchema: {
+        project: PROJECT,
+        keyword: z.string(),
+        businesses: z.array(z.object({ cid: z.string().min(1).max(40), name: z.string().max(200).optional(), domain: z.string().max(300).optional() })).max(MAX_MAP_COMPETITORS).describe("The businesses, e.g. [{cid:\"11667390703357363861\"}]. [] clears the list."),
+        evidence: EVIDENCE,
+        dryRun: DRY_RUN,
+      },
+    },
+    guarded(async ({ project, keyword, businesses, evidence, dryRun }) => {
+      const p0 = await resolveProject(project);
+      const maps = (await market(`latest?client=${encodeURIComponent(p0.id)}&items=20&kind=maps`).catch(() => ({ checks: [] }))).checks.filter((c) => c.keyword === rosterKey(keyword)).sort((a, b) => b.checkedAt - a.checkedAt)[0];
+      const known = new Map((maps?.items ?? []).filter((i) => i.cid).map((i) => [String(i.cid), i]));
+      const picks = businesses.map((b) => {
+        const k = known.get(b.cid);
+        return { cid: b.cid, name: b.name ?? k?.title, domain: b.domain ?? k?.domain ?? k?.url };
+      });
+      const out = await writeTables(
+        ["trackedKeyword"],
+        (t) => {
+          const cur = (t.trackedKeyword || []).find((k) => k.projectId === p0.id && rosterKey(k.query) === rosterKey(keyword));
+          if (!cur) throw new Error(`"${keyword}" is not tracked for ${p0.name}. Use add_tracked_keyword first.`);
+          const { now } = clock();
+          const mapCompetitors = withMapCompetitors(cur.mapCompetitors, picks, "claude", now, mapIdentity(p0));
+          return { ops: [{ op: "put", table: "trackedKeyword", row: { ...cur, mapCompetitors, ...(evidence ? { evidence } : {}), updatedAt: now, updatedBy: CLAUDE } }], result: { mapCompetitors, main: cur.tier === "money" } };
+        },
+        { dryRun },
+      );
+      return json({
+        project: projectRef(p0),
+        ...writeReport(dryRun ? "Would set the keyword's map competitors." : "Map competitors set.", out),
+        keyword,
+        mapCompetitors: out.result.mapCompetitors.map((c) => ({ cid: c.cid, name: c.name, domain: c.domain ?? null, chosenBy: c.chosenBy, since: iso(c.since) })),
+        ...(out.result.main ? { note: "A main (money) keyword: GBP tracking, when on, reads these businesses first, and gbp_gap compares them with the client's profile." } : { note: "This is not a main (money) keyword: GBP tracking reads the chosen businesses of money keywords first, so these are compared by gbp_gap but not read first." }),
       });
     }),
   );

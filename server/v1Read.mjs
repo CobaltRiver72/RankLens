@@ -27,6 +27,7 @@ import crypto from "node:crypto";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { rosterKey } from "../src/lib/rank/types.ts";
 import { positionOf } from "../src/lib/rank/competitors.ts";
+import { guardPayload } from "./lmGuard.mjs";
 import { buildCompetitorView, mapsPositionOf } from "../src/lib/market/competitorsView.ts";
 import { canonicalUrlKey, lenientUrlKey } from "../src/lib/backlinks/urlKey.ts";
 import { linksWithQuarantine, anchorClassifier } from "../mcp/anchors.mjs";
@@ -259,6 +260,8 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
           location: k.location ?? null,
           device: k.device ?? null,
           competitors: (k.competitors ?? []).map((c) => c.domain),
+          // The map-pack businesses the owner chose to compare the client's Google Business Profile with (contract §14; gbp/gap reads them).
+          mapCompetitors: (k.mapCompetitors ?? []).map((c) => ({ cid: c.cid, name: c.name, domain: c.domain ?? null })),
           checkFrom: k.checkFrom ?? null,
           ...(o?.checkedFrom ? { checkedFrom: o.checkedFrom } : {}),
           organic: o ? { position: own ? positionOf(o.items, own) : null, checkedAt: iso(o.checkedAt), depth: o.depth } : null,
@@ -266,7 +269,8 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
         };
       });
     const pg = pageOf(rows, url);
-    sendJson(res, 200, { ...envelope(p), items: pg.items, nextCursor: pg.nextCursor });
+    // The names are Google's words about a business: through the hard-rule guard like every LinkMap-visible text.
+    sendJson(res, 200, { ...envelope(p), ...guardPayload({ items: pg.items }).payload, nextCursor: pg.nextCursor });
   });
 
   // --- /links ------------------------------------------------------------------------------------

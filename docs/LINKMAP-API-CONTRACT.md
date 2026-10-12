@@ -1135,6 +1135,46 @@ chosen competitor's ranking page (from the newest good Google check):
   again" (Jev's switch lives in LinkMap, so RankLens can't see it turn on). "Add to Work Plan" makes a `gmb-*` work item. Nothing changes
   on the profile without the owner's click; RankLens never writes to a profile.
 
+- **[RankLens build] (2026-10-12, branch `claude/comp-gap-gbp`; the places that differ from the text above are marked):**
+  - **Map competitors.** `keywords[].mapCompetitors` on `GET /api/v1/clients/:id/keywords` is `[{cid, name, domain|null}]`: the businesses the
+    owner chose for the keyword (at most 10; `[]` when none). Only the owner chooses them: RankLens suggests (the app's "Use the top 5 in the
+    map pack", the MCP's `topMaps5`).
+  - **The gap read** `GET /api/v1/clients/:id/gbp/gap?keyword=<query>` (scope `read`; `server/v1MoreReads.mjs`, next to §13.2). Body: the envelope, then
+    `{keyword, main, hasMaps, gbpTracking, mapCompetitors: [{cid, name, domain, chosenBy, since}], label: "evidence-not-a-decision", fingerprint, gap}`.
+    `gap` holds `asOf`, `you`, `competitors` (each `{cid, name, domain, readOn, source: "profile" | "maps"}`), `notRead` (chosen, no numbers yet),
+    `mainCategory` (counted), `extraCategories`, `services` (`known: false` when no profile snapshot listed any), `attributes` (`clientKnown`), `topics`,
+    `metrics` (reviews, rating, reviews in the last 30 days, reply rate, photos, posts in the last 30 days, hours a week; each with `you`, the competitors'
+    `median`, `behind`, and every business's value with its read day) and `lines`: plain evidence lines, each `{id, area, text, evidence, clientHas}`
+    with the businesses and the day each was read. 400 without `keyword`, 404 for a keyword that isn't an active tracked one. Any tracked keyword answers;
+    `main` says whether it is a money keyword (the jobs are queued for money keywords only). Business names, categories and services are Google's
+    words and pass the hard-rule guard. Nothing is read from Google and nothing spends. `fingerprint` changes only when the gap's content did.
+  - **The job** `gbp_decide`. Subject `{keyword, gap}`: `gap` is `{schemaVersion: 1, keyword, asOf, client, competitors, servicePages, label}`, where `client`
+    and each competitor are `{name, cid, readOn, mainCategory, extraCategories, services|null, attributes|null, reviews, rating, reviewsLast30,
+    postsLast30, photos, hoursPerWeek}` (a number the data lacks is `null`), and `servicePages` is the client's service pages `[{name, url}]`. The scan
+    (every 5 minutes, and "Check for changes now") queues one per main keyword that has map competitors chosen and whose client listing is in the map
+    checks, only while Send to LinkMap is on. The dedupe key holds the gap's fingerprint, so the same gap is never queued twice, and a changed one (a
+    competitor chosen or dropped, a category added, a rating moved, the client's own profile changed; a re-read with nothing new, or a review more or
+    less, is not a change) is a new job that replaces an older queued one. Priority 6; the owner's "Ask Jev again" is priority 2.
+  - **The result** is checked on `complete` (400 with the reason, the job stays leased): `schemaVersion: 1`; `decisions` a list of at most 60, each
+    `{type, subject, answer}` as text of 1–400 characters, `reason` / `why` text (≤ 2,000), `confidence` a number 0–1, `given` text or a list of text lines;
+    at most 256 KB. **Jev off:** `decisions: []` with `jev: "not_run"` is accepted (any other word for `jev` is refused); it is never retried.
+  - **Cards.** Each decision becomes a Decisions card marked owner only (`ownerOnly: true` on `GET /decisions`, `kind: "gbp"`, `type`, `subject`, `keyword`).
+    The key is `lmd:g:<keyword>:<hash of type + subject>`, so a changed answer or wording is the same card. A `skip`, `nothing` or `no` answer is no card.
+    "Add to Work Plan" makes a work item of kind `gmb-categories` (a category), `gmb-services` (a service, an entry only), `service-page` (a service
+    with `needs-page`) or `gmb-hours` (an attribute or anything else about the profile), with the answer, confidence and `given` in its notes. The newest
+    result of a keyword is the one read, so a later `not_run` result replaces the cards of an earlier answer. Claude's MCP lists these cards and never
+    acts on them (`apply_linkmap_decision` refuses an owner-only decision). RankLens never changes a profile.
+  - **Shows "Jev hasn't decided".** The app's Gap view shows it for a `not_run` result and offers **Ask Jev again**
+    (`POST /api/linkmap/jobs`, `{kind: "gbp_decide", subject: {keyword}}`: 404 when the keyword has no gap to send, 409 with Send to LinkMap off). The job's
+    `subject.gap` is left out of the queue panel's list.
+  - **Services.** DataForSEO's business info lists `services[]` (`category`, `title`, `snippet`, `price`) in its field list, so a profile snapshot keeps
+    the titles as `services`. **No real business has been read yet, so whether Google fills it for a car-detailing profile is unconfirmed:** a profile with
+    none leaves the field out, the gap says `services.known: false`, and LinkMap's read of the shop's website covers services until then.
+  - **What the switch reads.** At most 25 businesses (was 10): the client, then the map competitors chosen on the main keywords (each business once),
+    the main competitors, the map pack's busiest. A switch that is on keeps the number the owner agreed at its second click (`gbpTracking.businesses`;
+    10 for a switch made before this), so choosing more map competitors never raises the spend; the app shows the new count and monthly cost and the owner
+    agrees it with a second click.
+
 ### 14.4 One anchor rule (agreed 2026-10-12)
 RankLens and LinkMap classify every anchor the same way, internal links and backlinks alike. Precedence, first match wins:
 empty → naked → branded → generic → exact → partial → other.
