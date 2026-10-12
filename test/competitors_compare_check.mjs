@@ -76,7 +76,9 @@ try {
   const withText = body("2026-10-10T10:00:00Z");
   withText.keywords[0].pages[0].anchorMix = { "cheap ceramic coating": 2 };
   assert.equal((await post(withText)).status, 400, "class shares only: anchor text is refused");
-  assert.equal((await srv.v1(W, "POST", `/api/v1/clients/${P.id}/competitors/internal`, "x".repeat(1_100_000))).status >= 400, true, "over 1 MB is refused");
+  // Over 1 MB: the server answers 413 and stops reading, so the client may see the 413 or a reset connection. Either is a refusal.
+  const big = await srv.v1(W, "POST", `/api/v1/clients/${P.id}/competitors/internal`, "x".repeat(1_100_000)).then((r) => r.status, (e) => (e?.cause?.code === "ECONNRESET" || e?.cause?.code === "EPIPE" ? "reset" : Promise.reject(e)));
+  assert.ok(big === "reset" || big >= 400, "over 1 MB is refused");
   const p1 = await post(body("2026-10-10T10:00:00Z"));
   assert.equal(p1.status, 200, JSON.stringify(p1.body));
   assert.deepEqual([p1.body.keywords, p1.body.pages, p1.body.duplicate], [1, 2, false]);

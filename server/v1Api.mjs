@@ -19,9 +19,12 @@ export async function readJsonBody(req, max = MAX_BODY) {
   let n = 0;
   for await (const c of req) {
     n += c.length;
-    if (n > max) throw Object.assign(new Error("body too large"), { status: 413 });
-    chunks.push(c);
+    // Too big: keep reading (and dropping) the rest, so the 413 reaches the caller on a clean connection instead of a reset
+    // that also breaks its next request. A body far past the cap (10×) is cut off: that is no honest client.
+    if (n > max * 10) throw Object.assign(new Error("body too large"), { status: 413 });
+    if (n <= max) chunks.push(c);
   }
+  if (n > max) throw Object.assign(new Error("body too large"), { status: 413 });
   try {
     return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
   } catch {
