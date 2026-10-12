@@ -121,6 +121,20 @@ const refOf = (i: Issue, fixedOn: string | null): IssueRef => ({
 const worst = (a: IssueRef, b: IssueRef) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || a.foundOn.localeCompare(b.foundOn) || a.line.localeCompare(b.line);
 
 /**
+ * The day an issue was fixed in the month, when it still was fixed at the month's end: the last time it became fixed in the month (a re-fix
+ * counts), else null. Reopened before the month ended, it isn't reported as fixed. `fixedOn` keeps only the first fix, so the history decides
+ * when there is one; without it, the issue's own dates.
+ */
+function fixedInMonth(i: Issue, events: readonly IssueEvent[], b: { start: string; end: string }): string | null {
+  const mine = events.filter((e) => e.issueId === i.id && (e.kind === "status" || e.kind === "created"));
+  const days = mine.length ? mine.filter((e) => e.kind === "status" && e.after === "fixed").map((e) => e.day) : i.fixedOn ? [i.fixedOn] : [];
+  const inside = days.filter((d) => inMonth(d, b)).sort();
+  if (!inside.length) return null;
+  const stillFixed = mine.length ? statusOn(i, events, b.end) === "fixed" : i.status === "fixed" || (!!i.statusChangedOn && i.statusChangedOn > b.end);
+  return stillFixed ? inside[inside.length - 1] : null;
+}
+
+/**
  * One client's month. `issues` and `events` are that client's; `after` holds the "what Google did after" readings by issue id, when computed
  * (results.ts, through `issueAsWork`). Null when nothing happened to any issue in the month and none is open.
  */
@@ -140,7 +154,8 @@ export function buildIssuesMonth(o: { issues: readonly Issue[]; events: readonly
       found.push(refOf(i, null));
       bySeverity[i.severity]++;
     }
-    if (inMonth(fx, b)) fixed.push(refOf(i, fx));
+    const fxMonth = fixedInMonth(i, o.events, b);
+    if (fxMonth) fixed.push(refOf(i, fxMonth));
     if (inMonth(setAsideDay(i, o.events), b) && statusOn(i, o.events, b.end) === "wontfix") setAside++;
     const st = statusOn(i, o.events, b.end);
     if (st && OPEN.includes(st)) open.push({ issue: i, ref: refOf(i, null) });
