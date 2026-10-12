@@ -161,6 +161,32 @@ export function rankingsSnapshot(organic: readonly RankCheck[], maps: readonly R
   };
 }
 
+const rankKey = (k: SnapKeyword) => `${String(k.keyword).toLowerCase()}|${String(k.location ?? "").toLowerCase()}`;
+
+/**
+ * Page-1 and top-3 counts over the keywords BOTH snapshots read, so keywords added (or dropped) between them can't read as a rise or a fall:
+ * 30 keywords added, 12 of them already on page 1, is not "page 1: 3 → 15". Google and the map are matched apart. Null when either side has
+ * no rank checks.
+ */
+export function matchedRanks(
+  base: SnapRankings | null | undefined,
+  now: SnapRankings | null | undefined,
+): { compared: number; base: { page1: number; top3: number }; now: { page1: number; top3: number }; mapCompared: number; mapTop3: { base: number; now: number } } | null {
+  if (!base?.keywords || !now?.keywords) return null;
+  const then = new Map(base.keywords.map((k) => [rankKey(k), k]));
+  const pairs = now.keywords.flatMap((k) => (then.has(rankKey(k)) ? [[then.get(rankKey(k))!, k] as const] : []));
+  const google = pairs.filter(([a, b]) => a.google.day && b.google.day);
+  const map = pairs.filter(([a, b]) => a.map.day && b.map.day);
+  const within = (pos: number | null, max: number) => pos != null && pos <= max;
+  return {
+    compared: google.length,
+    base: { page1: google.filter(([a]) => within(a.google.pos, 10)).length, top3: google.filter(([a]) => within(a.google.pos, 3)).length },
+    now: { page1: google.filter(([, b]) => within(b.google.pos, 10)).length, top3: google.filter(([, b]) => within(b.google.pos, 3)).length },
+    mapCompared: map.length,
+    mapTop3: { base: map.filter(([a]) => within(a.map.pos, 3)).length, now: map.filter(([, b]) => within(b.map.pos, 3)).length },
+  };
+}
+
 // --- Google Business Profile (the rating and reviews on the shop's map listing) -----------------------------------------------
 
 export interface SnapGbp extends Sourced {

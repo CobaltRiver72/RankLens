@@ -284,6 +284,7 @@ function ProfileCard({
         <p className="text-xs text-muted-foreground">
           {fmtInt(profile.links)} links · {fmtInt(profile.domains)} referring domains · {fmtInt(profile.anchors)} distinct anchors
           {spamHidden > 0 ? ` · ${fmtInt(spamHidden)} spam links hidden` : ""}
+          {profile.noAnchorData ? ` · ${fmtInt(profile.noAnchorData)} Search Console links left out (no anchor text reported)` : ""}
         </p>
       </div>
       <div className="mt-3 flex h-3 w-full overflow-hidden rounded-full bg-muted" role="img" aria-label="Share of links by anchor type">

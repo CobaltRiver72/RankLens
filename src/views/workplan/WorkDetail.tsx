@@ -48,7 +48,8 @@ export function ClientLineEditor({ item, onUpdate }: { item: WorkItem; onUpdate:
   const [text, setText] = React.useState(item.clientLine ?? "");
   React.useEffect(() => setText(item.clientLine ?? ""), [item.clientLine]);
   const dirty = text !== (item.clientLine ?? "");
-  const problem = dirty ? lineProblem(text) : null;
+  // An emptied line is allowed: it goes back to the standard wording.
+  const problem = dirty && text.trim() ? lineProblem(text) : null;
   return (
     <div className="flex flex-col gap-1">
       <label htmlFor={`cl-${item.id}`} className="text-xs font-medium text-muted-foreground">
@@ -58,7 +59,7 @@ export function ClientLineEditor({ item, onUpdate }: { item: WorkItem; onUpdate:
         <input id={`cl-${item.id}`} value={text} onChange={(e) => setText(e.target.value)} placeholder="One plain sentence a shop owner understands" className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm" />
         {dirty && (
           <Button size="sm" disabled={!!problem} onClick={() => void onUpdate(item.id, { clientLine: text.trim() })}>
-            Save
+            {text.trim() ? "Save" : "Use the standard wording"}
           </Button>
         )}
       </div>

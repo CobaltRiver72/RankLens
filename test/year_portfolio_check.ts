@@ -112,4 +112,19 @@ assert.match(ph, /Title rewrite/);
 assert.match(renderPortfolioHtml(buildPortfolio({ generatedOn: "2026-12-01", rows })), /no kind of change with enough measured results/, "no patterns: it says so");
 ok("the portfolio: one line per client, totals over the clients that have both sides, what is missing named, the playbook table, internal");
 
+// --- #14: page 1 and top 3 compare the same keywords: 3 more keywords added later, already on page 1, aren't a rise ---
+{
+  const kw = (keyword: string, pos: number | null) => ({ keyword, location: null, google: { pos, day: "2026-02-01" }, map: { pos: null, day: null } });
+  const withKeywords = (s: Snapshot, keywords: ReturnType<typeof kw>[]): Snapshot => ({ ...s, rankings: { ...s.rankings!, tracked: keywords.length, googleRead: keywords.length, googlePage1: keywords.filter((k) => k.google.pos != null && k.google.pos <= 10).length, googleTop3: keywords.filter((k) => k.google.pos != null && k.google.pos <= 3).length, keywords } });
+  const start = withKeywords(base, [kw("a", 14), kw("b", 20)]);
+  const later = withKeywords(summaries(2)[1], [kw("a", 14), kw("b", 20), kw("c", 2), kw("d", 5), kw("e", 8)]);
+  const r = portfolioRow({ id: "c1", name: "Demo Shop" }, "2026-01-31", start, later);
+  assert.deepEqual(r.page1, { base: 0, now: 0, tracked: 2 }, "the two keywords read both times: neither moved");
+  assert.deepEqual(r.top3, { base: 0, now: 0 });
+  const y = buildYearReport({ client, startedOn: "2026-01-31", baseline: start, summaries: [later] });
+  assert.deepEqual([y.series[0].page1, y.series[0].tracked], [0, 2], "the month counts the keywords read at the start");
+  assert.ok(y.headline.some((h) => /page 1 of Google: 0 of 2 at the start, 0 of the same 2/.test(h)), y.headline.join(" | "));
+  ok("#14: page 1 and top 3 compare the keywords read both times; keywords added later aren't a rise");
+}
+
 console.log("year_portfolio_check: all passed");

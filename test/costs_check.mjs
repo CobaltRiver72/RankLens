@@ -124,11 +124,18 @@ assert.ok(empty.notes.some((n) => /No client is active/.test(n)));
 ok("with no active client the shared costs are left unsplit, and the report says so");
 
 // --- the savings: a range, never one figure ---
-near(rep.savings.saved.USD.low, 635.24);
-near(rep.savings.saved.USD.high, 760.24);
-assert.equal(rep.savings.text, "about $640–$760");
-assert.equal(rep.savings.rows.find((r) => r.id === "cmp_agencyanalytics").quantity, 2, "a price per client counts the active clients");
-near(rep.savings.spent.USD, 0.75);
+// read once the month is over: the tools' whole monthly prices
+const whole = buildCostReport({ month: MONTH, generatedOn: "2026-11-02", lines, overrides: [], measured, daily, clients, comparison });
+near(whole.savings.saved.USD.low, 635.24);
+near(whole.savings.saved.USD.high, 760.24);
+assert.equal(whole.savings.text, "about $640–$760");
+assert.equal(whole.savings.rows.find((r) => r.id === "cmp_agencyanalytics").quantity, 2, "a price per client counts the active clients");
+near(whole.savings.spent.USD, 0.75);
+// #58: on the 9th the month is running: the other tools are priced for 9 of 31 days, like the spending so far
+assert.ok(rep.savings.wouldCost.USD.low < whole.savings.wouldCost.USD.low / 3, "a running month isn't set against a whole month's prices");
+assert.match(rep.savings.note, /first 9 of 31 days/);
+const spentMore = computeSavings({ month: MONTH, rows: [{ ...comparison[0], id: "p", per: "flat", low: 10, high: 10, matches: ["feature:links"] }], items: rep.items, clientCount: 2 });
+assert.match(spentMore.text, /^none: about \$\d+ more than the other tools$/, "spending more than the tools isn't shown as a saving");
 const kw = computeSavings({ month: MONTH, rows: [{ ...comparison[0], id: "k", per: "keyword", quantity: null, matches: [] }], items: [], clientCount: 3, keywordCount: null });
 assert.equal(kw.rows[0].wouldCost, null);
 assert.match(kw.rows[0].left, /keyword count/);

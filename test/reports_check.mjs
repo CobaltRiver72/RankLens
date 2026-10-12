@@ -171,5 +171,56 @@ try {
 } finally {
   await srv.stop();
 }
+// --- #46: a headline saved while a rebuild runs is kept (the build re-reads it when it writes) ------------------------------
+{
+  const { store } = await openReportStore(":memory:");
+  let gate = null;
+  let started = null;
+  const svc = createReportService({
+    store,
+    vault: { read: async () => ({ tables: { project: [{ id: "c1", name: "Alpha" }] } }) },
+    buildFor: async (p, month) => {
+      if (gate) {
+        started();
+        await gate;
+      }
+      return { client: { id: p.id, name: p.name }, month, monthLabel: month, headline: ["built"], search: null, work: { total: 0, byArea: [] }, links: null, pr: null, issues: { open: 0, openHighOrCritical: 0 }, ai: null, rankings: null, workGroups: [], didItWork: [], market: [], next: { month: "x", monthLabel: "x", items: [], more: 0 }, notes: [] };
+    },
+    sendJson: () => {},
+    now: () => Date.UTC(2026, 9, 5),
+    log: { warn() {} },
+  });
+  await svc.build({ clientId: "c1", month: "2026-09" });
+  let open;
+  gate = new Promise((r) => (open = r));
+  const running = new Promise((r) => (started = r));
+  const rebuild = svc.build({ clientId: "c1", month: "2026-09" });
+  await running;
+  await svc.editHeadline({ clientId: "c1", month: "2026-09", lines: ["the owner's line"] });
+  open();
+  const after = await rebuild;
+  assert.deepEqual(after.report.headline, ["the owner's line"], "the edit saved during the rebuild is on the page");
+  assert.deepEqual(after.headlineEdit, ["the owner's line"]);
+  ok("#46: a headline saved while a rebuild runs isn't written over by the rebuild");
+}
+
+// --- #51: a private link works only while its client exists and isn't trashed ---------------------------------------------------
+{
+  const { store } = await openReportStore(":memory:");
+  const projects = [{ id: "c1", name: "Alpha" }];
+  const svc = createReportService({ store, vault: { read: async () => ({ tables: { project: projects } }) }, buildFor: async () => ({}), sendJson: () => {}, log: { warn() {} } });
+  store.saveDraft({ client: "c1", month: "2026-09", report: { headline: ["x"] }, html: "<p>ok</p>" });
+  const token = store.approve({ client: "c1", month: "2026-09" }).shareToken;
+  assert.equal((await svc.shared(token))?.html, "<p>ok</p>");
+  projects[0] = { ...projects[0], trashedAt: 1 };
+  assert.equal(await svc.shared(token), null, "a trashed client's link serves nothing");
+  projects.length = 0;
+  assert.equal(await svc.shared(token), null, "nor a deleted one's");
+  projects.push({ id: "c1", name: "Alpha" });
+  assert.equal((await svc.shared(token))?.html, "<p>ok</p>", "restored: the same link works again");
+  assert.equal(await svc.shared("x".repeat(32)), null);
+  ok("#51: a private link is served only while its client exists and isn't in the trash");
+}
+
 console.log("reports_check: all passed");
 process.exit(0);

@@ -183,14 +183,19 @@ export interface SavingsReport {
 
 const dayNumber = (d: string) => Math.floor(Date.parse(`${d}T00:00:00Z`) / 86_400_000);
 
-/** "about $400–$650" (or "about $400" when the two ends match once rounded to ten). */
+/**
+ * "about $400–$650" (or "about $400" when the two ends match once rounded to ten). Spending more than the other tools would cost is never shown as a
+ * saving: "none: about $50 more than the other tools", or "from about $50 more to $100 saved" when the range crosses zero.
+ */
 export function rangeText(r: Record<string, Saved>): string {
   const parts: string[] = [];
   for (const c of Object.keys(r).sort()) {
     const lo = Math.round(r[c].low / 10) * 10;
     const hi = Math.round(r[c].high / 10) * 10;
     const money = (n: number) => formatMoney({ [c]: n });
-    parts.push(lo === hi ? `about ${money(lo)}` : `about ${money(lo)}–${money(hi)}`);
+    if (hi < 0) parts.push(lo === hi ? `none: about ${money(-hi)} more than the other tools` : `none: about ${money(-hi)}–${money(-lo)} more than the other tools`);
+    else if (lo < 0) parts.push(`from about ${money(-lo)} more to ${money(hi)} saved`);
+    else parts.push(lo === hi ? `about ${money(lo)}` : `about ${money(lo)}–${money(hi)}`);
   }
   return parts.length ? parts.join(" + ") : "nothing to compare yet";
 }
@@ -202,6 +207,11 @@ export function rangeText(r: Record<string, Saved>): string {
  * @param keywordCount the tracked keywords, when known (prices per keyword)
  */
 export function computeSavings(o: { month: string; rows: readonly ComparisonRow[]; items: readonly CostItem[]; clientCount: number; keywordCount?: number | null; today?: string }): SavingsReport {
+  // A month still running has only some of its spending: the other tools' monthly prices are counted for the same days, not for the whole month.
+  const [y, m] = o.month.split("-").map(Number);
+  const monthDays = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const daysSoFar = o.today && o.today.slice(0, 7) === o.month ? Math.min(monthDays, Number(o.today.slice(8, 10))) : monthDays;
+  const share = daysSoFar / monthDays;
   const rows: SavingsRowOut[] = [];
   const priced: ComparisonRow[] = [];
   const would: Record<string, Saved> = {};
@@ -215,8 +225,8 @@ export function computeSavings(o: { month: string; rows: readonly ComparisonRow[
       rows.push({ ...base, quantity: quantity ?? null, wouldCost: null, left: r.per === "keyword" ? "no keyword count to price it by: set a quantity on the row" : r.quantity === 0 || quantity === 0 ? "no active clients this month" : "could not be counted" });
       continue;
     }
-    const low = round2(Math.min(r.low, r.high) * quantity);
-    const high = round2(Math.max(r.low, r.high) * quantity);
+    const low = round2(Math.min(r.low, r.high) * quantity * share);
+    const high = round2(Math.max(r.low, r.high) * quantity * share);
     rows.push({ ...base, quantity, wouldCost: { low, high }, left: null });
     priced.push(r);
     const t = (would[cur] ??= { low: 0, high: 0 });
@@ -249,6 +259,6 @@ export function computeSavings(o: { month: string; rows: readonly ComparisonRow[
     saved,
     text: rangeText(saved),
     oldestCheckDays: oldest,
-    note: "A range, not an exact figure: the other tools' prices come from review sites and change, and a row marked as left out is not counted. Our own spend is only what RankLens measured or you entered.",
+    note: `A range, not an exact figure: the other tools' prices come from review sites and change, and a row marked as left out is not counted. Our own spend is only what RankLens measured or you entered.${share < 1 ? ` The month is still running: the other tools are priced for its first ${daysSoFar} of ${monthDays} days, as our spending so far is.` : ""}`,
   };
 }

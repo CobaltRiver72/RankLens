@@ -169,7 +169,7 @@ const BASE_COLUMNS: ColumnDef<Issue, unknown>[] = [
 ];
 
 /** The base columns with the fixed day and what Google did after it, which need the issue history and the Search Console readings. */
-function columnsWith(events: readonly IssueEvent[], after: ReadonlyMap<string, WorkResult | null>): ColumnDef<Issue, unknown>[] {
+function columnsWith(events: readonly IssueEvent[], after: ReadonlyMap<string, WorkResult | null | undefined>): ColumnDef<Issue, unknown>[] {
   const at = BASE_COLUMNS.findIndex((c) => c.id === "firstSeen") + 1;
   const extra: ColumnDef<Issue, unknown>[] = [
     {
@@ -185,7 +185,7 @@ function columnsWith(events: readonly IssueEvent[], after: ReadonlyMap<string, W
       header: "Google after",
       size: 120,
       accessorFn: (r) => after.get(r.id)?.verdict ?? "",
-      cell: ({ row }) => <AfterCell issue={row.original} result={after.get(row.original.id) ?? null} fixed={!!fixedDay(row.original, events)} />,
+      cell: ({ row }) => <AfterCell issue={row.original} result={after.get(row.original.id)} fixed={!!fixedDay(row.original, events)} />,
       meta: { label: "What Google did after the fix" } satisfies ColumnMetaRL,
     },
   ];
@@ -436,8 +436,14 @@ const FLEET_COLUMNS: ColumnDef<FleetRow, unknown>[] = [
 
 export function FleetIssues() {
   const { setProjectId, setView } = useAppState();
-  const projects = useLiveQuery(() => db.project.toArray(), []);
-  const issues = useLiveQuery(() => db.issue.toArray(), []);
+  // Clients in the trash are left out, as everywhere else: their issues aren't counted either.
+  const projects = useLiveQuery(() => db.project.filter((p) => !p.trashedAt).toArray(), []);
+  const allIssues = useLiveQuery(() => db.issue.toArray(), []);
+  const issues = React.useMemo(() => {
+    if (!projects || !allIssues) return undefined;
+    const live = new Set(projects.map((p) => p.id));
+    return allIssues.filter((i) => live.has(i.projectId));
+  }, [projects, allIssues]);
   const rows = React.useMemo<FleetRow[]>(() => {
     const byProject = new Map<string, Issue[]>();
     for (const i of issues ?? []) {

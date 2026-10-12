@@ -382,12 +382,16 @@ function applyResult(
   now: number,
   incomingMetricsWin: boolean,
 ): LinkVendor {
+  // A price typed by hand (VendorPricingEditor) is the owner's word: kept, even on a forced re-check.
+  const keep = v.pricesByHand === true;
+  const priced = !keep && (r.price != null || r.avg != null || r.median != null);
   return {
     ...v,
-    // LinkDetective OWNS pricing and its own seller signals — incoming wins.
-    minPrice: r.price ?? v.minPrice,
-    avgPrice: r.avg ?? v.avgPrice,
-    medianPrice: r.median ?? v.medianPrice,
+    // LinkDetective OWNS pricing and its own seller signals — incoming wins (its prices are dollars).
+    minPrice: keep ? v.minPrice : (r.price ?? v.minPrice),
+    avgPrice: keep ? v.avgPrice : (r.avg ?? v.avgPrice),
+    medianPrice: keep ? v.medianPrice : (r.median ?? v.medianPrice),
+    ...(priced ? { priceCurrency: undefined } : {}),
     sellersCount: r.sellerCount ?? v.sellersCount,
     topTrafficCountry: r.topTrafficCountry ?? v.topTrafficCountry,
     refDomains: r.referringDomains ?? v.refDomains,

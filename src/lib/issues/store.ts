@@ -5,8 +5,10 @@
 import { db } from "@/lib/db";
 import { buildIssue, statusDates, type Issue, type IssueCategory, type IssueSeverity, type IssueStatus } from "./model";
 import type { IssueEvent } from "./history";
+import { todayIso } from "@/lib/work/store";
 
-const today = () => new Date().toISOString().slice(0, 10);
+// The local day, as work items use (src/lib/work/store.ts): 6 pm Pacific on Sept 30 is Sept 30 here too, not Oct 1.
+const today = todayIso;
 
 export function listIssues(projectId: string): Promise<Issue[]> {
   return db.issue.where("projectId").equals(projectId).toArray();

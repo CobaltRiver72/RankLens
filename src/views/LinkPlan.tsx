@@ -143,7 +143,9 @@ export function LinkPlan() {
   }, [items, month]);
 
   const inMonth = React.useMemo(() => (items ?? []).filter((i) => i.month === month), [items, month]);
-  const totals = React.useMemo(() => linkPlanTotals(inMonth), [inMonth]);
+  // In the budget's currency only (price plus fees): other currencies are named on the card, never added in.
+  const budgetCurrency = budget?.currency ?? "USD";
+  const totals = React.useMemo(() => linkPlanTotals(inMonth, budgetCurrency), [inMonth, budgetCurrency]);
   const rows = React.useMemo(
     () => inMonth.filter((i) => (showCancelled || i.status !== "cancelled") && matchesBy(i, by)).sort((a, b) => a.createdAt - b.createdAt),
     [inMonth, showCancelled, by],
@@ -357,9 +359,10 @@ export function LinkPlan() {
         projectId={projectId}
         month={month}
         amount={budget?.amount}
-        currency={budget?.currency ?? "USD"}
+        currency={budgetCurrency}
         committed={totals.committed}
         planned={totals.planned}
+        otherCurrencies={totals.otherCurrencies ?? []}
         byClaude={budget?.updatedBy === "claude"}
         highlight={isFocus(linkBudgetId(projectId, month))}
       />
@@ -375,7 +378,7 @@ export function LinkPlan() {
         </div>
       )}
 
-      {adding && <AddLinkForm projectId={projectId} month={month} onDone={() => setAdding(false)} />}
+      {adding && <AddLinkForm projectId={projectId} month={month} currency={budgetCurrency} onDone={() => setAdding(false)} />}
 
       <div className="flex flex-wrap items-center gap-3">
         <ByFilterSwitch value={by} onChange={setBy} counts={{ claude: claudeCount, total: inMonth.length }} size="sm" />
@@ -418,6 +421,7 @@ function BudgetCard({
   currency,
   committed,
   planned,
+  otherCurrencies,
   byClaude,
   highlight,
 }: {
@@ -427,6 +431,7 @@ function BudgetCard({
   currency: string;
   committed: number;
   planned: number;
+  otherCurrencies: string[];
   byClaude: boolean;
   highlight: boolean;
 }) {
@@ -463,7 +468,7 @@ function BudgetCard({
       <div className="min-w-[14rem] flex-1 space-y-1">
         <div className="flex justify-between text-xs text-muted-foreground">
           <span>
-            Committed <span className="font-semibold text-foreground">{money(committed, currency)}</span> (ordered or later)
+            Committed <span className="font-semibold text-foreground">{money(committed, currency)}</span> (ordered or later, with fees)
           </span>
           <span>
             {amount != null ? (
@@ -481,18 +486,22 @@ function BudgetCard({
         <div className={cn("text-[11px]", over ? "text-amber-700" : "text-muted-foreground")}>
           Everything planned this month: {money(planned, currency)}
           {over ? " — more than the budget" : ""}
+          {otherCurrencies.length > 0 && ` · links priced in ${otherCurrencies.join(", ")} aren't in these ${currency} totals`}
         </div>
       </div>
     </div>
   );
 }
 
-function AddLinkForm({ projectId, month, onDone }: { projectId: string; month: string; onDone: () => void }) {
+function AddLinkForm({ projectId, month, currency: defaultCurrency, onDone }: { projectId: string; month: string; currency: string; onDone: () => void }) {
   const [target, setTarget] = React.useState("");
   const [anchorType, setAnchorType] = React.useState<PlanAnchorType>("partial");
   const [anchorText, setAnchorText] = React.useState("");
   const [vendor, setVendor] = React.useState("");
   const [price, setPrice] = React.useState("");
+  const [currency, setCurrency] = React.useState(defaultCurrency);
+  // One add per click: a double click used to plan the same link twice.
+  const [saving, setSaving] = React.useState(false);
   return (
     <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-4">
       <label className="flex flex-col gap-1">
@@ -521,11 +530,20 @@ function AddLinkForm({ projectId, month, onDone }: { projectId: string; month: s
         <span className="text-xs font-medium text-muted-foreground">Price</span>
         <Input type="number" min={0} value={price} onChange={(e) => setPrice(e.target.value)} placeholder="vendor's" className="w-24" />
       </label>
+      <label className="flex flex-col gap-1">
+        <span className="text-xs font-medium text-muted-foreground">Currency</span>
+        <Input value={currency} maxLength={3} onChange={(e) => setCurrency(e.target.value.toUpperCase())} className="w-16" aria-label="Currency of the price" />
+      </label>
       <Button
-        disabled={!target.trim()}
+        disabled={saving || !target.trim() || !/^[A-Z]{3}$/.test(currency)}
         onClick={async () => {
-          await addLinkPlanItem({ projectId, month, targetPage: target, anchorType, anchorText, vendorDomain: vendor || undefined, price: price ? Number(price) : undefined });
-          onDone();
+          setSaving(true);
+          try {
+            await addLinkPlanItem({ projectId, month, targetPage: target, anchorType, anchorText, vendorDomain: vendor || undefined, price: price ? Number(price) : undefined, currency });
+            onDone();
+          } finally {
+            setSaving(false);
+          }
         }}
       >
         Add

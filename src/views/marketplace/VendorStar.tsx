@@ -14,7 +14,7 @@
 import * as React from "react";
 import { Star, StarOff } from "lucide-react";
 import { db } from "@/lib/db";
-import type { LinkVendor } from "@/lib/marketplace/types";
+import type { LinkVendor, VendorStatus } from "@/lib/marketplace/types";
 import { VENDOR_STATUS_LABEL, vendorIsStarred } from "@/lib/marketplace/types";
 import { cn } from "@/lib/utils";
 
@@ -43,6 +43,18 @@ import { cn } from "@/lib/utils";
 // the same reason and would hit the same cursor-shift foot-gun without it.
 export const KeepRowVisible = React.createContext<(vendorId: string) => void>(() => {});
 export const KeepRowVisibleProvider = KeepRowVisible.Provider;
+
+/**
+ * The vendor as the button should show it: with the status this button just wrote, until the row itself shows it. During an import the table
+ * is frozen (useVendorRows), so the row prop keeps its old status: a click looked lost, and a second click took the first one back.
+ */
+export function useShownVendor(vendor: LinkVendor): [LinkVendor, (s: VendorStatus) => void] {
+  const [written, setWritten] = React.useState<VendorStatus | null>(null);
+  React.useEffect(() => {
+    if (written && vendor.status === written) setWritten(null);
+  }, [vendor.status, written]);
+  return [written ? { ...vendor, status: written } : vendor, setWritten];
+}
 
 /**
  * Past triage ("contacted" | "purchased") the star goes visibly inert instead
@@ -90,7 +102,8 @@ function starLabel(v: LinkVendor): string {
   return `Shortlist ${v.domain}`;
 }
 
-export function VendorStarButton({ vendor, className }: { vendor: LinkVendor; className?: string }) {
+export function VendorStarButton({ vendor: row, className }: { vendor: LinkVendor; className?: string }) {
+  const [vendor, setWritten] = useShownVendor(row);
   const starred = vendorIsStarred(vendor);
   const locked = starLocked(vendor);
   const keepVisible = React.useContext(KeepRowVisible);
@@ -126,15 +139,18 @@ export function VendorStarButton({ vendor, className }: { vendor: LinkVendor; cl
       // prop is a snapshot — frozen for the whole of an import run — and
       // toggling from it wrote "shortlisted" on every click, so a star could
       // never be taken back. A row that has moved past triage since isn't touched.
+      const wrote: { status?: VendorStatus } = {};
       const updated = await db.transaction("rw", db.linkVendor, async () => {
         const cur = await db.linkVendor.get(vendor.id);
         if (!cur) return 0;
         if (starLocked(cur)) return 1;
+        wrote.status = vendorIsStarred(cur) ? "available" : "shortlisted";
         return db.linkVendor.update(vendor.id, {
-          status: vendorIsStarred(cur) ? "available" : "shortlisted",
+          status: wrote.status,
           updatedAt: Date.now(),
         });
       });
+      if (updated && wrote.status) setWritten(wrote.status);
       if (updated === 0) {
         // 0 rows matched: the vendor is no longer in the database. Silently
         // doing nothing would read as "the click missed".

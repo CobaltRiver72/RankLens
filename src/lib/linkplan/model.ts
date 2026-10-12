@@ -32,6 +32,9 @@ export type LinkPlanStatus = (typeof LINK_PLAN_STATUSES)[number];
 /** Statuses whose price counts against the month's budget. */
 export const SPENDING_STATUSES: readonly LinkPlanStatus[] = ["ordered", "live", "verified", "wrong-target", "lost"];
 
+/** Money spent on an item: ordered or later, or cancelled after it was paid (cancelling doesn't bring paid money back). */
+export const isSpent = (i: Pick<LinkPlanItem, "status" | "paidAt">) => SPENDING_STATUSES.includes(i.status) || (i.status === "cancelled" && !!i.paidAt);
+
 export interface PlacementCheck {
   checkedAt: number;
   /** HTTP status of the page. */
@@ -114,18 +117,32 @@ export interface LinkPlanTotals {
   committed: number;
   items: number;
   byStatus: Partial<Record<LinkPlanStatus, number>>;
+  /** With a currency asked for: the other currencies items are priced in, left out of the sums (never added together). */
+  otherCurrencies?: string[];
 }
 
-/** What a month's plan costs: `committed` counts ordered-or-later, `planned` counts everything not cancelled. */
-export function linkPlanTotals(items: readonly LinkPlanItem[]): LinkPlanTotals {
+/**
+ * What a month's plan costs, price plus fees (as Link spend and Costs count it): `committed` counts what is spent (ordered or later, or paid and
+ * then cancelled), `planned` everything not cancelled plus what was spent. With `currency`, only items in that currency are summed.
+ */
+export function linkPlanTotals(items: readonly LinkPlanItem[], currency?: string): LinkPlanTotals {
   let planned = 0;
   let committed = 0;
   const byStatus: Partial<Record<LinkPlanStatus, number>> = {};
+  const want = currency?.toUpperCase();
+  const others = new Set<string>();
   for (const i of items) {
     byStatus[i.status] = (byStatus[i.status] ?? 0) + 1;
-    if (i.status === "cancelled") continue;
-    planned += i.price ?? 0;
-    if (SPENDING_STATUSES.includes(i.status)) committed += i.price ?? 0;
+    const spent = isSpent(i);
+    if (i.status === "cancelled" && !spent) continue;
+    const cur = (i.currency || "USD").toUpperCase();
+    if (want && cur !== want) {
+      if (i.price || i.fees) others.add(cur);
+      continue;
+    }
+    const cost = (i.price ?? 0) + (i.fees ?? 0);
+    planned += cost;
+    if (spent) committed += cost;
   }
-  return { planned, committed, items: items.filter((i) => i.status !== "cancelled").length, byStatus };
+  return { planned, committed, items: items.filter((i) => i.status !== "cancelled").length, byStatus, ...(want ? { otherCurrencies: [...others].sort() } : {}) };
 }

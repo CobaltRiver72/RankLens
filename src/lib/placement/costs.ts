@@ -16,7 +16,7 @@
 // ---------------------------------------------------------------------------
 
 import type { LinkBudget, LinkPlanItem } from "../linkplan/model.ts";
-import { SPENDING_STATUSES } from "../linkplan/model.ts";
+import { isSpent } from "../linkplan/model.ts";
 import type { PrRelease } from "./types.ts";
 
 export type Money = Record<string, number>;
@@ -33,7 +33,8 @@ export function itemCost(i: Pick<LinkPlanItem, "price" | "fees">): number {
   return round2((i.price ?? 0) + (i.fees ?? 0));
 }
 
-export const isCommitted = (i: Pick<LinkPlanItem, "status">) => SPENDING_STATUSES.includes(i.status);
+/** Ordered or later, or paid and then cancelled: a cancelled link's paid money stays spent (lib/linkplan/model.ts isSpent). */
+export const isCommitted = (i: Pick<LinkPlanItem, "status" | "paidAt">) => isSpent(i);
 export const isVerified = (i: Pick<LinkPlanItem, "status" | "lastCheck">) => i.status === "verified" && (!i.lastCheck || i.lastCheck.outcome === undefined || i.lastCheck.outcome === "verified");
 
 export interface SpendSummary {
@@ -131,13 +132,20 @@ export function spendBy(items: readonly LinkPlanItem[], by: "vendor" | "project"
 /** For sorting only — never shown as a total across currencies. */
 const sumMoney = (m: Money) => Object.values(m).reduce((a, b) => a + b, 0);
 
-/** What a month's press releases cost to distribute (sent or later, one per release month and version chain). */
+/**
+ * What a month's press releases cost to distribute: sent or later, ONE per client and month (the version chain). Two sent versions of the same
+ * release are one distribution: the newest version with a cost counts, not both ($300, not $600).
+ */
 export function prSpend(releases: readonly PrRelease[]): Money {
   const out: Money = {};
+  const newest = new Map<string, PrRelease>();
   for (const r of releases) {
-    if (!["sent", "published"].includes(r.status)) continue;
-    add(out, r.distribution?.currency, r.distribution?.cost ?? 0);
+    if (!["sent", "published"].includes(r.status) || !r.distribution?.cost) continue;
+    const k = `${r.projectId}|${r.month}`;
+    const cur = newest.get(k);
+    if (!cur || r.version > cur.version) newest.set(k, r);
   }
+  for (const r of newest.values()) add(out, r.distribution?.currency, r.distribution?.cost ?? 0);
   return out;
 }
 

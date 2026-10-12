@@ -19,7 +19,8 @@ import { Progress } from "@/components/ui/progress";
 import { ClassificationBadge, RelBadge, ToolChips, VerificationBadge } from "./badges";
 import { BUCKET_LABEL } from "@/lib/backlinks/copy";
 import { useLinkActions } from "@/lib/useBacklinks";
-import { actionKeySet, queueLink, unqueueBySubject } from "@/lib/backlinks/actions";
+import { actionKeySet, queueLink } from "@/lib/backlinks/actions";
+import { unqueueLinkAsked } from "@/views/backlinks/QueueButton";
 import { checkCompanion, verifyLinks } from "@/lib/backlinks/verify";
 import {
   checkDomainRatingFree,
@@ -104,7 +105,7 @@ function LinkQueueControl({ link }: { link: LinkEntity }) {
       className="w-full"
       onClick={() => {
         if (!projectId) return;
-        if (queued) void unqueueBySubject(projectId, "link", link.sourceUrlKey);
+        if (queued) void unqueueLinkAsked(projectId, link.sourceUrlKey);
         else void queueLink(projectId, link);
       }}
     >

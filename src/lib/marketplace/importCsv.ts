@@ -33,7 +33,8 @@ function normalizeHeader(h: string): string {
 
 const COLUMN_ALIASES = {
   domain: ["domain", "website", "site", "url"],
-  minPrice: ["minprice", "min"],
+  // A sheet with one plain "Price" column: that is what you'd pay, so it is the min price.
+  minPrice: ["minprice", "min", "price"],
   avgPrice: ["avgprice", "averageprice", "avg", "average"],
   medianPrice: ["median", "medianprice"],
   sellerContact: ["sellercontact", "contact", "email"],
@@ -43,6 +44,7 @@ const COLUMN_ALIASES = {
   refDomains: ["refdomains", "referringdomains", "refdomainscount"],
   backlinks: ["backlinks", "backlinkscount"],
   keywords: ["keywords", "keywordscount", "organickeywords"],
+  currency: ["currency", "pricecurrency"],
 } as const;
 
 function pick(row: Record<string, string>, headerMap: Map<string, string>, aliases: readonly string[]): string | undefined {
@@ -88,6 +90,16 @@ export function parseSheetNumber(v: string | undefined): number | undefined {
   return mult === 1 ? n : Math.round(n * mult * 100) / 100;
 }
 
+/** The currency a price cell (or a Currency column) names: "€120", "120 EUR", "GBP". Undefined when it names none. */
+export function parseSheetCurrency(v: string | undefined): string | undefined {
+  const s = (v ?? "").trim();
+  if (!s) return undefined;
+  if (/€|eur/i.test(s)) return "EUR";
+  if (/£|gbp/i.test(s)) return "GBP";
+  if (/\$|usd/i.test(s)) return "USD";
+  return /^[A-Za-z]{3}$/.test(s) ? s.toUpperCase() : undefined;
+}
+
 function contactFromRaw(raw: string | undefined): VendorContact | undefined {
   const v = raw?.trim();
   if (!v) return undefined;
@@ -106,6 +118,8 @@ interface SheetEntry {
   refDomains?: number;
   backlinksCount?: number;
   keywordsCount?: number;
+  /** The prices' currency, when the sheet said (parseSheetCurrency). */
+  priceCurrency?: string;
   contacts: VendorContact[];
 }
 
@@ -156,6 +170,9 @@ export async function importVendorCsv(file: File): Promise<VendorImportResult> {
     const entry = entries.get(domain) ?? { contacts: [] };
     // A later row's number wins where it has one; a blank cell never erases an earlier row's.
     for (const k of SHEET_FIELDS) if (values[k] !== undefined) entry[k] = values[k];
+    // "€120" is 120 euros, not 120 dollars: the currency goes with the price.
+    const cur = parseSheetCurrency(pick(row, headerMap, COLUMN_ALIASES.currency)) ?? [COLUMN_ALIASES.minPrice, COLUMN_ALIASES.avgPrice, COLUMN_ALIASES.medianPrice].map((a) => parseSheetCurrency(pick(row, headerMap, a))).find(Boolean);
+    if (cur && (values.minPrice !== undefined || values.avgPrice !== undefined || values.medianPrice !== undefined)) entry.priceCurrency = cur;
     const contact = contactFromRaw(pick(row, headerMap, COLUMN_ALIASES.sellerContact));
     if (contact && !entry.contacts.some((c) => sameContact(c, contact))) entry.contacts.push(contact);
     entries.set(domain, entry);
@@ -186,6 +203,8 @@ export async function importVendorCsv(file: File): Promise<VendorImportResult> {
               for (const c of e.contacts) if (!contacts.some((x) => sameContact(x, c))) contacts.push({ ...c, id: uid() });
               const next: LinkVendor = { ...v, contacts, updatedAt: now };
               for (const k of SHEET_FIELDS) next[k] = e[k] ?? v[k];
+              // New prices bring their own currency (none named: dollars); a sheet without prices leaves the old pair alone.
+              if (e.minPrice !== undefined || e.avgPrice !== undefined || e.medianPrice !== undefined) next.priceCurrency = e.priceCurrency;
               toPut.push(next);
             }
             updated += matches.length;
@@ -200,6 +219,7 @@ export async function importVendorCsv(file: File): Promise<VendorImportResult> {
               updatedAt: now,
             };
             for (const k of SHEET_FIELDS) next[k] = e[k];
+            if (e.priceCurrency) next.priceCurrency = e.priceCurrency;
             toPut.push(next);
             added += 1;
           }

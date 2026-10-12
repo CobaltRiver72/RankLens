@@ -19,9 +19,9 @@
 import * as React from "react";
 import { ThumbsDown } from "lucide-react";
 import { db } from "@/lib/db";
-import type { LinkVendor } from "@/lib/marketplace/types";
+import type { LinkVendor, VendorStatus } from "@/lib/marketplace/types";
 import { VENDOR_STATUS_LABEL, vendorIsRejected } from "@/lib/marketplace/types";
-import { KeepRowVisible } from "@/views/marketplace/VendorStar";
+import { KeepRowVisible, useShownVendor } from "@/views/marketplace/VendorStar";
 import { cn } from "@/lib/utils";
 
 /**
@@ -39,13 +39,15 @@ import { cn } from "@/lib/utils";
  */
 function rejectLabel(v: LinkVendor): string {
   if (vendorIsRejected(v)) {
-    return `${v.domain} is Rejected — click to put it back in Available, or use the star to shortlist it`;
+    const back = (VENDOR_STATUS_LABEL as Record<string, string | undefined>)[v.statusBeforeReject ?? "available"] ?? "Available";
+    return `${v.domain} is Rejected — click to put it back in ${back}, or use the star to shortlist it`;
   }
   const from = (VENDOR_STATUS_LABEL as Record<string, string | undefined>)[v.status] ?? String(v.status);
   return `Reject ${v.domain} (currently ${from}) — hides it from every tab but Rejected and stops it ever being priced again`;
 }
 
-export function VendorRejectButton({ vendor, className }: { vendor: LinkVendor; className?: string }) {
+export function VendorRejectButton({ vendor: row, className }: { vendor: LinkVendor; className?: string }) {
+  const [vendor, setWritten] = useShownVendor(row);
   const rejected = vendorIsRejected(vendor);
   const keepVisible = React.useContext(KeepRowVisible);
   // Same reasoning as the star's: a Dexie rejection here (DatabaseClosedError
@@ -71,18 +73,21 @@ export function VendorRejectButton({ vendor, className }: { vendor: LinkVendor; 
       // Toggled from the status AS STORED, in one transaction — the row prop is
       // a snapshot (frozen during an import run), and toggling from it could
       // only ever write the same verdict again.
+      const wrote: { status?: VendorStatus } = {};
       const updated = await db.transaction("rw", db.linkVendor, async () => {
         const cur = await db.linkVendor.get(vendor.id);
         if (!cur) return 0;
+        // Rejecting records the status it had; un-rejecting puts that back (a Contacted or Purchased vendor stays so). A vendor rejected before
+        // this was kept has nothing recorded and goes back to Available, the honest neutral.
+        const was = vendorIsRejected(cur);
+        wrote.status = was ? (cur.statusBeforeReject ?? "available") : "rejected";
         return db.linkVendor.update(vendor.id, {
-          // Un-rejecting returns to "available" rather than to whatever it was
-          // before: the previous status isn't recorded anywhere, and inventing a
-          // plausible one would be a guess about the user's pipeline. Available
-          // is the honest neutral, and the star is right there to shortlist it.
-          status: vendorIsRejected(cur) ? "available" : "rejected",
+          status: wrote.status,
+          statusBeforeReject: was ? undefined : cur.status,
           updatedAt: Date.now(),
         });
       });
+      if (updated && wrote.status) setWritten(wrote.status);
       if (updated === 0) {
         setSaveError("that vendor is no longer in the database");
         return;

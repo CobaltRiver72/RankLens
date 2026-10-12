@@ -39,6 +39,10 @@ const item = (over) => ({ id: "i", projectId: "p1", month: "2026-10", targetPage
   const months = budgetByMonth([...items, item({ id: "g", month: "2026-11", status: "ordered", price: 300 })], [{ id: "b1", projectId: "p1", month: "2026-10", amount: 400, currency: "USD", createdAt: 1, updatedAt: 1 }, { id: "b2", projectId: "p1", month: "2026-11", amount: 250, currency: "USD", createdAt: 1, updatedAt: 1 }]);
   assert.deepEqual(months.map((m) => [m.month, m.remaining, m.overBudget]), [["2026-10", -70, true], ["2026-11", -50, true]]);
   assert.deepEqual(prSpend([{ status: "sent", distribution: { service: "EIN", cost: 399, currency: "USD" } }, { status: "draft", distribution: { service: "EIN", cost: 399 } }]), { USD: 399 });
+  // #59: two sent versions of one month's release are one distribution
+  const v = (version, status) => ({ id: `r${version}`, projectId: "p1", month: "2026-10", version, status, distribution: { service: "EIN", cost: 300, currency: "USD" } });
+  assert.deepEqual(prSpend([v(1, "sent"), v(2, "published")]), { USD: 300 }, "$300, not $600");
+  assert.deepEqual(prSpend([v(1, "sent"), { ...v(1, "sent"), id: "x", projectId: "p2" }]), { USD: 600 }, "two clients' releases are two");
   assert.equal(formatMoney({ USD: 1234.5, EUR: 80 }), "$1,234.5 + EUR 80");
   // Never card or bank details.
   assert.equal(looksLikePaymentDetails("4111 1111 1111 1111"), true, "Luhn-valid card");
@@ -108,6 +112,17 @@ const item = (over) => ({ id: "i", projectId: "p1", month: "2026-10", targetPage
   assert.equal(resultLabel([windowResult(series, "2026-09-20", 28, "2026-09-30")], ov), "not-ready");
   assert.equal(resultLabel(null, null), "not-live");
   ok("before/after at 28 days (ready only when settled), overlaps: Google updates, other annotations, same-page work; labelled indicative, not proof");
+}
+
+// #58: a link paid for and then cancelled stays spent; the Link Plan's totals are price + fees, one currency at a time.
+{
+  const { linkPlanTotals } = await import("../src/lib/linkplan/model.ts");
+  const paidThenCancelled = item({ status: "cancelled", price: 300, paidAt: "2026-10-02" });
+  assert.deepEqual(spendSummary([paidThenCancelled]).committed, { USD: 300 }, "cancelled after paying: still spent");
+  assert.deepEqual(spendSummary([item({ status: "cancelled", price: 300 })]).committed, {}, "cancelled before paying: nothing spent");
+  const t = linkPlanTotals([item({ status: "ordered", price: 100, fees: 10 }), item({ status: "ordered", price: 80, currency: "EUR" }), paidThenCancelled, item({ status: "planned", price: 50 })], "USD");
+  assert.deepEqual([t.committed, t.planned, t.otherCurrencies], [410, 460, ["EUR"]], "USD only, fees in, the EUR link named and not added");
+  ok("#58: paid-then-cancelled stays spent; Link Plan totals are price + fees in one currency");
 }
 
 console.log("placement_results_check: passed");

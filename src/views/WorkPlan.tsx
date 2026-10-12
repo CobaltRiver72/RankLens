@@ -30,7 +30,7 @@ import { matchesBy } from "@/components/Provenance";
 import { useFocusRecord, useOpenRecord } from "@/lib/recordNav";
 import { addMonths, isLate, isOpen, matchesFilter, monthProgress, planGroups } from "@/lib/work/board";
 import { type WorkItem } from "@/lib/work/types";
-import { doneLog, monthLabel, todayIso, updateWork } from "@/lib/work/store";
+import { doneLog, horizonMonths, monthLabel, todayIso, updateWork as saveWork } from "@/lib/work/store";
 import { AddWork } from "@/views/workplan/AddWork";
 import { Filters, NO_FILTER, filtered, type FilterState } from "@/views/workplan/Filters";
 import { LogRow } from "@/views/workplan/LogRow";
@@ -38,6 +38,24 @@ import { Group } from "@/views/workplan/parts";
 import { Progress } from "@/views/workplan/Progress";
 import { ReadyToPlan } from "@/views/workplan/ReadyToPlan";
 import { WorkHeader, WorkRow } from "@/views/workplan/WorkRow";
+
+/**
+ * Save a change to a work item. Taking a done item out of done clears its done date and its proof (src/lib/work/model.ts patchWorkItem), and
+ * "Did it work?" loses its reading, so that asks first. A dropped item brought back from a month gone by comes into this month, without a due
+ * day already past: restoring it isn't "overdue".
+ */
+async function updateWork(id: string, patch: Partial<WorkItem>): Promise<void> {
+  if (patch.status && patch.status !== "done") {
+    const cur = await db.workItem.get(id);
+    if (cur?.status === "done" && !window.confirm(`Reopen "${cur.title}"? Its done date${cur.proof ? " and the proof it was done" : ""} will be cleared.`)) return;
+    if (cur?.status === "dropped" && patch.status !== "dropped" && !("plannedFor" in patch)) {
+      const thisMonth = horizonMonths(1)[0];
+      if (cur.plannedFor && cur.plannedFor < thisMonth) patch = { ...patch, plannedFor: thisMonth };
+      if (cur.dueOn && cur.dueOn < todayIso()) patch = { ...patch, dueOn: undefined };
+    }
+  }
+  return saveWork(id, patch);
+}
 
 export function WorkPlan() {
   const { projectId, setView } = useAppState();

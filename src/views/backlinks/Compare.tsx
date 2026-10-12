@@ -348,6 +348,8 @@ export function Compare({ projectId }: { projectId: string }) {
   const injectedSet = React.useMemo(() => new Set(injected.map((d) => d.domain)), [injected]);
   const injectedLinks = injected.reduce((n, d) => n + d.links, 0);
   async function markInjected() {
+    // The mark is global: every client and competitor that has a link from these sites sees it in the Spam tab. Asked first.
+    if (!window.confirm(`Mark all ${injected.length} sites as spam? The mark applies to every client and competitor (their links move to the Spam tab everywhere). Each one can be taken back on the Spam tab.`)) return;
     setMarking(true);
     try {
       for (const d of injected) await setDomainFlag(d.domain, "spam", "links to pages the client's site doesn't have (Compare)");
@@ -400,7 +402,8 @@ export function Compare({ projectId }: { projectId: string }) {
   async function plan(d: CompetitorDomain) {
     if (!project) return;
     const month = new Date().toISOString().slice(0, 7);
-    await addLinkPlanItem({ projectId, month, targetPage: homePage(project.client, own), anchorType: "branded", vendorDomain: d.domain });
+    // Keyed by month and site: a second click (or a visit later this month) finds the planned link instead of adding another.
+    await addLinkPlanItem({ projectId, month, targetPage: homePage(project.client, own), anchorType: "branded", vendorDomain: d.domain, dedupeKey: `compare:${month}:${d.domain}` });
     setPlanned((p) => new Set(p).add(d.domain));
   }
 

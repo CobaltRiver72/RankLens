@@ -9,6 +9,7 @@ import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Check, Copy, FileText, Loader2, Lock, Printer } from "lucide-react";
 import { db } from "@/lib/db";
+import { flushSync } from "@/lib/vault";
 import { isoDay } from "@/lib/placement/results";
 import { lineProblem } from "@/lib/report/evidence";
 import { monthLabel, prevMonth } from "@/lib/report/monthly";
@@ -184,6 +185,8 @@ function ReportPanel({ row, month, preparedBy, onChanged }: { row: ReportListRow
   const [error, setError] = React.useState<string | null>(null);
   const [asking, setAsking] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
+  // Edits still in the editor (headline or a work line): Approve would lock the page without them, so it waits until they are saved or undone.
+  const [unsaved, setUnsaved] = React.useState(false);
   const frame = React.useRef<HTMLIFrameElement>(null);
   React.useEffect(() => {
     let live = true;
@@ -255,13 +258,14 @@ function ReportPanel({ row, month, preparedBy, onChanged }: { row: ReportListRow
             <Printer className="mr-1 h-4 w-4" /> Print / save as PDF
           </Button>
           {!approved && (
-            <Button size="sm" disabled={!!busy} onClick={() => setAsking((a) => !a)}>
+            <Button size="sm" disabled={!!busy || unsaved} onClick={() => setAsking((a) => !a)} title={unsaved ? "Save or undo your edits first: approving locks the page as it is now" : undefined}>
               <Check className="mr-1 h-4 w-4" /> Approve
             </Button>
           )}
         </div>
       </div>
-      {asking && !approved && (
+      {unsaved && !approved && <p className="text-xs text-amber-700 dark:text-amber-300">You have edits that aren't saved. Save or undo them before you approve: approving locks the page as it is now.</p>}
+      {asking && !approved && !unsaved && (
         <div className="space-y-1.5 rounded-lg border bg-background p-3 text-sm">
           <p className="font-medium">Approve this report?</p>
           <p className="text-xs text-muted-foreground">It is locked for good: no rebuild, no edit. It gets a private link you can copy. RankLens never sends it to anyone: sending stays your action.</p>
@@ -309,14 +313,14 @@ function ReportPanel({ row, month, preparedBy, onChanged }: { row: ReportListRow
           )}
         </div>
       )}
-      {!approved && rep.report && <Editor rep={rep} onSaved={(r) => (setRep(r), void onChanged())} onRebuild={() => void act("build", () => reportBuild(row.client, month, preparedBy))} />}
+      {!approved && rep.report && <Editor rep={rep} locked={!!busy} onUnsaved={setUnsaved} onSaved={(r) => (setRep(r), void onChanged())} onRebuild={() => void act("build", () => reportBuild(row.client, month, preparedBy))} />}
       <iframe ref={frame} title={`${row.name} — ${monthLabel(month)}`} srcDoc={rep.html} sandbox="allow-same-origin allow-modals" className="min-h-[30rem] w-full flex-1 rounded-lg border bg-white" />
     </>
   );
 }
 
 /** The headline and the work lines of a draft: edit either; every text passes the hard rules before it is saved. */
-function Editor({ rep, onSaved, onRebuild }: { rep: StoredReport; onSaved: (r: StoredReport) => void; onRebuild: () => void }) {
+function Editor({ rep, locked, onUnsaved, onSaved, onRebuild }: { rep: StoredReport; locked: boolean; onUnsaved: (v: boolean) => void; onSaved: (r: StoredReport) => void; onRebuild: () => void }) {
   const report = rep.report!;
   const [lines, setLines] = React.useState<string[]>(report.headline);
   const [busy, setBusy] = React.useState(false);
@@ -325,6 +329,8 @@ function Editor({ rep, onSaved, onRebuild }: { rep: StoredReport; onSaved: (r: S
   React.useEffect(() => setLines(report.headline), [report.headline]);
   const problems = lines.map((l) => (l.trim() ? lineProblem(l) : null));
   const dirty = JSON.stringify(lines) !== JSON.stringify(report.headline);
+  const workDirty = workLinesDirty(report, workEdits);
+  React.useEffect(() => onUnsaved(dirty || workDirty), [dirty, workDirty, onUnsaved]);
   async function save(next: string[]) {
     setBusy(true);
     setErr(null);
@@ -339,13 +345,16 @@ function Editor({ rep, onSaved, onRebuild }: { rep: StoredReport; onSaved: (r: S
   const workLines = report.workGroups.flatMap((g) => g.items.map((i) => ({ ...i, group: g.label })));
   async function saveWork(id: string) {
     const text = (workEdits[id] ?? "").trim();
-    const bad = lineProblem(text);
+    // An emptied line goes back to the standard wording.
+    const bad = text ? lineProblem(text) : null;
     if (bad) return setErr(bad);
     await db.workItem.update(id, { clientLine: text, updatedAt: Date.now() });
     setWorkEdits((w) => {
       const { [id]: _gone, ...rest } = w;
       return rest;
     });
+    // The server builds from its own copy: send this change there first, or the rebuild reads the old line.
+    if (!(await flushSync())) return setErr("Saved on this device, but it hasn't reached the server yet. Rebuild the draft once it has (a few seconds).");
     onRebuild();
   }
   return (
@@ -371,11 +380,16 @@ function Editor({ rep, onSaved, onRebuild }: { rep: StoredReport; onSaved: (r: S
                 Add a line
               </Button>
             )}
-            <Button size="sm" disabled={busy || !dirty || problems.some(Boolean) || lines.every((l) => !l.trim())} onClick={() => void save(lines.map((l) => l.trim()).filter(Boolean))}>
+            <Button size="sm" disabled={busy || locked || !dirty || problems.some(Boolean) || lines.every((l) => !l.trim())} onClick={() => void save(lines.map((l) => l.trim()).filter(Boolean))}>
               Save headline
             </Button>
+            {(dirty || workDirty) && (
+              <Button size="sm" variant="ghost" onClick={() => (setLines(report.headline), setWorkEdits({}))}>
+                Undo my edits
+              </Button>
+            )}
             {rep.headlineEdited && (
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => void save([])}>
+              <Button size="sm" variant="ghost" disabled={busy || locked} onClick={() => void save([])}>
                 Back to the built headline
               </Button>
             )}
@@ -386,13 +400,13 @@ function Editor({ rep, onSaved, onRebuild }: { rep: StoredReport; onSaved: (r: S
             <p className="text-xs font-medium text-muted-foreground">Work lines. A change here is saved on the work item itself, then the draft is rebuilt.</p>
             {workLines.map((w) => {
               const text = workEdits[w.id] ?? w.line;
-              const bad = workEdits[w.id] !== undefined ? lineProblem(text) : null;
+              const bad = workEdits[w.id] !== undefined && text.trim() ? lineProblem(text) : null;
               return (
                 <div key={w.id} className="space-y-0.5">
                   <div className="flex gap-1.5">
                     <input value={text} onChange={(e) => setWorkEdits((x) => ({ ...x, [w.id]: e.target.value }))} aria-label={`Line for ${w.group}, ${w.doneOn}`} className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm" />
                     {workEdits[w.id] !== undefined && workEdits[w.id] !== w.line && (
-                      <Button size="sm" disabled={!!bad} onClick={() => void saveWork(w.id)}>
+                      <Button size="sm" disabled={!!bad || locked} onClick={() => void saveWork(w.id)}>
                         Save
                       </Button>
                     )}
@@ -408,4 +422,10 @@ function Editor({ rep, onSaved, onRebuild }: { rep: StoredReport; onSaved: (r: S
       </div>
     </details>
   );
+}
+
+/** True when a work line in the editor differs from what the report shows. */
+function workLinesDirty(report: NonNullable<StoredReport["report"]>, edits: Record<string, string>): boolean {
+  const shown = new Map(report.workGroups.flatMap((g) => g.items.map((i) => [i.id, i.line] as const)));
+  return Object.entries(edits).some(([id, text]) => shown.has(id) && shown.get(id) !== text);
 }

@@ -11,7 +11,7 @@
 
 import { esc, REPORT_CSS, monthLabel } from "./monthly.ts";
 import { trendRow, type PlaybookPattern } from "./year.ts";
-import type { Snapshot } from "./snapshot.ts";
+import { matchedRanks, type Snapshot } from "./snapshot.ts";
 import { formatMoney, type Money } from "../costs/model.ts";
 import type { CostsSection } from "../costs/report.ts";
 
@@ -49,7 +49,9 @@ export function portfolioRow(client: { id: string; name: string }, startedOn: st
   if (!newest) missing.push("no monthly summary yet");
   const bits: string[] = [];
   if (b?.clicksPerDay != null && n?.clicksPerDay != null) bits.push(`clicks a day ${b.clicksPerDay} → ${n.clicksPerDay}`);
-  if (b?.page1 != null && n?.page1 != null) bits.push(`page 1: ${b.page1} → ${n.page1} of ${n.tracked ?? b.tracked ?? "?"}`);
+  // Page 1 and top 3 over the keywords checked both at the start and in the newest month: keywords added since aren't a rise.
+  const ranks = matchedRanks(baseline?.rankings, newest?.rankings);
+  if (ranks?.compared) bits.push(`page 1: ${ranks.base.page1} → ${ranks.now.page1} of ${ranks.compared}`);
   if (b?.mapTop3Share != null && n?.mapTop3Share != null) bits.push(`map top 3: ${b.mapTop3Share}% → ${n.mapTop3Share}%`);
   if (b?.reviews != null && n?.reviews != null) bits.push(`reviews ${b.reviews} → ${n.reviews}`);
   return {
@@ -57,8 +59,8 @@ export function portfolioRow(client: { id: string; name: string }, startedOn: st
     startedOn,
     nowMonth: newest?.month ?? null,
     clicksPerDay: { base: b?.clicksPerDay ?? null, now: n?.clicksPerDay ?? null },
-    page1: { base: b?.page1 ?? null, now: n?.page1 ?? null, tracked: n?.tracked ?? b?.tracked ?? null },
-    top3: { base: b?.top3 ?? null, now: n?.top3 ?? null },
+    page1: ranks?.compared ? { base: ranks.base.page1, now: ranks.now.page1, tracked: ranks.compared } : { base: null, now: null, tracked: null },
+    top3: ranks?.compared ? { base: ranks.base.top3, now: ranks.now.top3 } : { base: null, now: null },
     mapTop3: { base: b?.mapTop3Share ?? null, now: n?.mapTop3Share ?? null },
     aiNamed: { base: b?.aiNamedPct ?? null, now: n?.aiNamedPct ?? null },
     reviews: { base: b?.reviews ?? null, now: n?.reviews ?? null },

@@ -98,9 +98,9 @@ const base = {
   assert.ok(r.notes.some((n) => /per day/.test(n)), "says the comparison is per day");
   assert.equal(r.search.vsPrevious.position, -0.6, "position moved up 0.6 places");
   assert.equal(r.search.vsLastYear.clicks, 100);
-  assert.deepEqual(r.search.wins.pages.map((p) => [pageKeyOf(p.page), p.gained]), [["/ceramic/", 100], ["/new/", 60]], "pages that gained 10+ clicks and 20%+; the steady one is left out");
+  assert.deepEqual(r.search.wins.pages.map((p) => [pageKeyOf(p.page), p.gained]), [["/ceramic/", 110], ["/new/", 60]], "pages that gained 10+ clicks and 20%+ (August's clicks per day: 300 in 31 days is 290 for 30); the steady one is left out");
   assert.deepEqual(r.search.wins.reachedPageOne.map((k) => [k.query, k.before]), [["ppf test city", 13.5]], "keywords newly on page 1 (brand left out; one that was already there isn't a win; position 14 isn't page 1)");
-  assert.deepEqual(r.search.watch.pages.map((p) => [pageKeyOf(p.page), p.lost]), [["/old/", 70]]);
+  assert.deepEqual(r.search.watch.pages.map((p) => [pageKeyOf(p.page), p.lost]), [["/old/", 67]], "lost per day too: 90 in 31 days is 87 for 30");
   assert.equal(r.search.topQueries[0].query, "ceramic coating test city");
   assert.equal(r.search.topQueries.find((q) => q.branded).query, "test detailer");
   assert.equal(r.search.partial, false);
@@ -151,6 +151,16 @@ function pageKeyOf(u) { return new URL(u).pathname; }
   assert.equal(noPrev.search.vsPrevious, null);
   assert.ok(noPrev.notes.some((n) => /No Search Console data is stored for August 2026/.test(n)));
   assert.doesNotMatch(noPrev.headline[0], /vs|on August/);
+  // #48: a first month (nothing usable before it) is not a month of wins
+  const firstMonth = buildReport({ ...base, gsc: { ...base.gsc, prevTotals: null } });
+  assert.deepEqual([firstMonth.search.wins.pages.length, firstMonth.search.wins.reachedPageOne.length], [0, 0], "no month before: no page 'gained', no keyword 'reached page 1'");
+  assert.ok(!firstMonth.headline.some((h) => /reached page 1/.test(h)));
+  // #48: last month's keyword list was cut at the limit, so a keyword missing from it may have been ranking: not claimed as new
+  const filler = Array.from({ length: 1000 }, (_, n) => ({ query: `filler ${n}`, clicks: 2, impressions: 40, position: 30 }));
+  const cut = buildReport({ ...base, gsc: { ...base.gsc, queriesNow: [...base.gsc.queriesNow, { query: "tint test city", clicks: 1, impressions: 90, position: 7 }], queriesPrev: [...base.gsc.queriesPrev, ...filler] } });
+  assert.deepEqual(cut.search.wins.reachedPageOne.map((k) => k.query), ["ppf test city"], "only the keyword seen below page 1 last month; the one missing from a cut list isn't 'not ranking'");
+  const cutPages = buildReport({ ...base, gsc: { ...base.gsc, pagesPrev: [...base.gsc.pagesPrev, ...Array.from({ length: 500 }, (_, n) => ({ page: `${C}/f${n}/`, clicks: 3, impressions: 50, position: 20 }))] } });
+  assert.deepEqual(cutPages.search.wins.pages.map((p) => pageKeyOf(p.page)), ["/ceramic/"], "a page missing from a cut list isn't 'new'");
   const none = buildReport({ ...base, gsc: null, gscNote: "This client isn't connected to Search Console (the user connects it on Imports).", work: [], links: [], issues: [] });
   assert.equal(none.search, null);
   assert.ok(none.notes[0].includes("isn't connected"));

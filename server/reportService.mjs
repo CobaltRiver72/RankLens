@@ -130,7 +130,9 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     const t = now();
     const day = new Date(t).getUTCDate();
     const out = { written: 0, failed: 0, skipped: 0 };
-    if (!force && day < 4) return { ...out, note: "before the 4th: Search Console hasn't settled" };
+    // A summary is frozen for good, so it waits for the month's last day to be final in the store: a day is marked final once it is 4 days
+    // old (server/gscIngest.mjs FINAL_AFTER_DAYS), by a sync that may run hours into the 4th. The draft reports still build from the 4th.
+    if (!force && day < 5) return { ...out, note: "before the 5th: the month's last day isn't final in the Search Console store yet" };
     const last = prevMonth(ym(t));
     const projects = (await vault.read(["project"]))?.tables.project ?? [];
     const have = store.summaryMonths();
@@ -288,7 +290,8 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
       }
       const prepared = typeof preparedBy === "string" ? preparedBy.trim().slice(0, 120) || null : (cur?.preparedBy ?? null);
       const built = await make(p, month, { preparedBy: prepared ?? undefined });
-      const edit = cur?.headlineEdit ?? null;
+      // The owner's headline as it is NOW, not as it was before the build: one saved while this build ran would otherwise be written over.
+      const edit = store.get(clientId, month, { body: true })?.headlineEdit ?? null;
       const report = withEdit(built, edit);
       return store.saveDraft({ client: clientId, month, report, html: guardedHtml(report, prepared), preparedBy: prepared, headlineEdit: edit, now: now() });
     })().finally(() => building.delete(key));
@@ -364,6 +367,17 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     state.lastRunAt = now();
     state.last = out;
     return out;
+  }
+
+  /**
+   * The page behind a private link, for the public /r/<token> route: only while its client still exists and isn't in the trash. A deleted or
+   * trashed client's links stop working (a restored client's work again); the stored report itself is kept.
+   */
+  async function shared(token) {
+    const hit = store.byToken(token);
+    if (!hit) return null;
+    const snap = await vault.read(["project"]);
+    return (snap?.tables.project ?? []).some((p) => p && p.id === hit.client && !p.trashedAt && !p.deletedAt) ? hit : null;
   }
 
   const shareOf = (r) => (r?.shareToken ? { token: r.shareToken, path: `/r/${r.shareToken}` } : null);
@@ -471,6 +485,7 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
   return {
     build,
     editHeadline,
+    shared,
     list,
     autoBuild,
     writeBaseline,

@@ -84,7 +84,9 @@ export function LinkSpend() {
   const items = useLiveQuery(() => db.linkPlanItem.toArray(), []);
 
   const from = range === "all" ? "0000-00" : monthsBack(range === "month" ? 1 : range === "3m" ? 3 : 12);
-  const inRange = React.useMemo(() => (items ?? []).filter((i: LinkPlanItem) => i.month >= from), [items, from]);
+  // A range ends with this month: links planned for later months aren't "this month's" (or the last 3 or 12 months') spend.
+  const to = range === "all" ? "9999-99" : monthsBack(1);
+  const inRange = React.useMemo(() => (items ?? []).filter((i: LinkPlanItem) => i.month >= from && i.month <= to), [items, from, to]);
   const names = React.useMemo(() => new Map((projects ?? []).map((p) => [p.id, p.name])), [projects]);
   const rows = React.useMemo<Row[]>(() => spendBy(inRange, by).map((r) => ({ ...r, name: by === "vendor" ? r.key : (names.get(r.key) ?? r.key) })), [inRange, by, names]);
   const total = React.useMemo(() => spendSummary(inRange), [inRange]);

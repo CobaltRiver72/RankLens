@@ -174,6 +174,11 @@ export interface WorkResult {
 }
 
 const hasOverlap = (o: WorkOverlaps | null) => !!o && (o.googleUpdates.length > 0 || o.annotations.length > 0 || o.otherWork.length > 0);
+/** What else happened in the window, in counts (the note can reach a client's report, where nothing else lists them; labels and titles are internal). */
+const overlapSummary = (o: WorkOverlaps) => {
+  const n = (k: number, one: string, many: string) => (k ? `${k === 1 ? "a" : k} ${k === 1 ? one : many}` : "");
+  return [n(o.googleUpdates.length, "Google update", "Google updates"), n(o.annotations.length, "change on record", "changes on record"), n(o.otherWork.length, "other piece of work", "other pieces of work")].filter(Boolean).join(", ");
+};
 
 /**
  * One finished item's result.
@@ -228,7 +233,7 @@ export function workResult(
   const note =
     verdict === "too-soon" || verdict === "incomplete-data"
       ? VERDICT_TEXT[verdict]
-      : `${VERDICT_TEXT[verdict]} (${RESULT_WINDOWS[at]} days${versusSite[at].site !== null ? `; the rest of the site moved ${versusSite[at].site! > 0 ? "+" : ""}${versusSite[at].site}% in the same days` : ""}). ${label === "indicative-not-proof" ? "Indicative, not proof: other changes happened in the window (listed)." : "No other recorded change in the window — still a correlation, not proof."}`;
+      : `${VERDICT_TEXT[verdict]} (${RESULT_WINDOWS[at]} days${versusSite[at].site !== null ? `; the rest of the site moved ${versusSite[at].site! > 0 ? "+" : ""}${versusSite[at].site}% in the same days` : ""}).${m.subject === "site" ? " Work on the whole site has nothing to compare it with: a season or a Google change would read the same." : ""} ${label === "indicative-not-proof" ? `Indicative, not proof: other changes happened in the window (${overlapSummary(overlaps!)}).` : "No other recorded change in the window — still a correlation, not proof."}`;
   return { ...base, subject: m.subject, verdict, basis: at === -1 ? null : RESULT_WINDOWS[at], windows, siteWindows, versusSite, overlaps, label, note };
 }
 

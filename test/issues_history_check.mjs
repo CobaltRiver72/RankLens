@@ -111,6 +111,11 @@ assert.match(html, /What Google did after earlier fixes/);
 for (const bad of ["Canonical missing", "Slow hero image", "Thin tag pages", "internal:", "linkmap", "ShopPositioner", "live curl"]) assert.ok(!html.toLowerCase().includes(bad.toLowerCase()), `the client page does not show "${bad}"`);
 ok("the month: found by severity, fixed with its day and how it was checked, still open at month end, a set-aside count; plain lines only, no titles, tools, notes or methods");
 
+// #50: fixed on the 20th, reopened on the 25th, fixed again on 2 Oct. September doesn't report it fixed; October counts the re-fix.
+assert.equal(buildIssuesMonth({ issues: [issueNow], events: hist, month: "2026-09" }).fixed.total, 0, "reopened before the month ended: not fixed in September");
+assert.deepEqual(buildIssuesMonth({ issues: [issueNow], events: hist, month: "2026-10" }).fixed.items.map((x) => x.fixedOn), ["2026-10-02"], "the re-fix is counted in October");
+ok("#50: a reopened issue isn't reported as fixed; a re-fix is counted in its own month");
+
 // --- the report page ----------------------------------------------------------------------------------------------------------------------------
 const input = { client: { id: "p1", name: "Test Detailer", domain: "c.example" }, month: "2026-09", today: "2026-10-10", gsc: null, work: [], links: [], prReleases: [], syndication: [], issues: all.map((i) => ({ status: i.status, severity: i.severity, firstSeen: i.firstSeen })), issuesMonth: m };
 const report = buildReport(input);

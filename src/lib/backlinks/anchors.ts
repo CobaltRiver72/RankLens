@@ -185,6 +185,8 @@ export interface TargetRow {
 
 export interface AnchorProfile {
   links: number;
+  /** Links left out because no tool reported their anchor (a Search Console link): not counted as "Empty / image". */
+  noAnchorData?: number;
   domains: number;
   anchors: number;
   byType: Record<AnchorType, { anchors: number; links: number; domains: number }>;
@@ -211,8 +213,15 @@ function commonest(spellings: Map<string, number>): string {
   return best;
 }
 
+/**
+ * Whether a link's anchor is known. A link only Search Console reports has no anchor at all (its exports don't carry one): that is "no data",
+ * not an empty or image anchor. A crawler's link with no text IS an empty / image anchor.
+ */
+export const hasAnchorData = (l: AnchorLink) => !!anchorKey(l.anchor) || !!(l.inAhrefs || l.inSemrush || l.inMangools || l.inDataforseo);
+
 /** One row per anchor (grouped by anchorKey), most referring domains first. */
-export function aggregateAnchors(links: AnchorLink[], classify: AnchorClassifier): AnchorRow[] {
+export function aggregateAnchors(all: AnchorLink[], classify: AnchorClassifier): AnchorRow[] {
+  const links = all.filter(hasAnchorData);
   type Acc = AnchorRow & {
     spellings: Map<string, number>;
     domainSet: Set<string>;
@@ -282,7 +291,8 @@ export function aggregateAnchors(links: AnchorLink[], classify: AnchorClassifier
 }
 
 /** The anchor profile: how links, domains and distinct anchors split across types. */
-export function anchorProfile(links: AnchorLink[], classify: AnchorClassifier): AnchorProfile {
+export function anchorProfile(all: AnchorLink[], classify: AnchorClassifier): AnchorProfile {
+  const links = all.filter(hasAnchorData);
   const byType = Object.fromEntries(
     ANCHOR_TYPES.map((t) => [t.type, { anchors: new Set<string>(), links: 0, domains: new Set<string>() }]),
   ) as Record<AnchorType, { anchors: Set<string>; links: number; domains: Set<string> }>;
@@ -299,6 +309,7 @@ export function anchorProfile(links: AnchorLink[], classify: AnchorClassifier): 
   }
   return {
     links: links.length,
+    ...(all.length > links.length ? { noAnchorData: all.length - links.length } : {}),
     domains: allDomains.size,
     anchors: allAnchors.size,
     byType: Object.fromEntries(
@@ -308,7 +319,8 @@ export function anchorProfile(links: AnchorLink[], classify: AnchorClassifier): 
 }
 
 /** One row per target page: its anchor mix. Most-linked pages first. */
-export function aggregateTargets(links: AnchorLink[], classify: AnchorClassifier): TargetRow[] {
+export function aggregateTargets(all: AnchorLink[], classify: AnchorClassifier): TargetRow[] {
+  const links = all.filter(hasAnchorData);
   const by = new Map<
     string,
     { links: number; shown: Map<string, number>; domains: Set<string>; anchors: Map<string, { anchor: string; type: AnchorType; links: number }>; mix: Record<AnchorType, number> }

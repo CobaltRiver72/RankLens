@@ -9,6 +9,8 @@ import type {
   BacklinkTool,
 } from "@/lib/backlinks/types";
 import * as React from "react";
+import { domainFlagMap, isQuarantined } from "@/lib/backlinks/quarantine";
+import { verdictMap } from "@/lib/backlinks/verdict";
 
 /** A project's backlink imports, newest first. */
 export function useBacklinkImports(projectId: string | null): BacklinkImport[] {
@@ -84,6 +86,8 @@ export interface BacklinkStats {
   domainBucketCounts: Record<string, number>;
   /** Whether any individual link entities were reconciled. */
   hasLinkData: boolean;
+  /** Referring domains in quarantine (the Spam tab), left out of every count above. */
+  spamDomains: number;
 }
 
 /**
@@ -91,11 +95,19 @@ export interface BacklinkStats {
  * Pure: memoized over the live-queried inputs, no writes.
  */
 export function useBacklinkStats(projectId: string | null): BacklinkStats {
-  const links = useLinkEntities(projectId);
-  const domains = useDomainEntities(projectId);
+  const allLinks = useLinkEntities(projectId);
+  const allDomains = useDomainEntities(projectId);
   const imports = useBacklinkImports(projectId);
+  const flags = useLiveQuery(() => domainFlagMap(), []);
+  const domainVerdicts = useLiveQuery(() => (projectId ? verdictMap(projectId, "domain") : undefined), [projectId]);
 
   return React.useMemo(() => {
+    // Quarantined spam domains (the Spam tab's rule, quarantine.ts) are left out of the tiles and the report, as the Domains tab leaves them out.
+    const spamByDomain = new Map<string, number>();
+    for (const l of allLinks) if (l.isSpam) spamByDomain.set(l.sourceDomainKey, (spamByDomain.get(l.sourceDomainKey) ?? 0) + 1);
+    const quarantined = (dk: string) => isQuarantined({ spamLinks: spamByDomain.get(dk), verdict: domainVerdicts?.get(dk)?.verdict, flag: flags?.get(dk)?.flag });
+    const links = allLinks.filter((l) => !quarantined(l.sourceDomainKey));
+    const domains = allDomains.filter((d) => !quarantined(d.domainKey));
     const toolCounts: Record<BacklinkTool, number> = { gsc: 0, ahrefs: 0, semrush: 0, mangools: 0, dataforseo: 0, manual: 0 };
     const bucketCounts: Record<string, number> = {};
     let matchedMultiTool = 0;
@@ -179,7 +191,8 @@ export function useBacklinkStats(projectId: string | null): BacklinkStats {
       domainsMultiTool,
       gscDomainCoverage: domainsInAhrefs > 0 ? domainsInGscAndAhrefs / domainsInAhrefs : null,
       domainBucketCounts,
-      hasLinkData: links.length > 0,
+      hasLinkData: allLinks.length > 0,
+      spamDomains: allDomains.length - domains.length,
     };
-  }, [links, domains, imports]);
+  }, [allLinks, allDomains, imports, flags, domainVerdicts]);
 }

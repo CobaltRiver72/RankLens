@@ -68,7 +68,8 @@ const links: AnchorLink[] = [
   L("So Fresh & So Clean Detailers", "b.com", { domainRating: 12, inSemrush: true, firstSeen: "2025-01-02", lastSeen: "2026-09-01" }),
   L("ceramic coating naples fl", "c.com", { targetDisplayUrl: "https://sofreshsocleandetailers.com/ceramic-coating/", inMangools: true, linkLive: "lost" }),
   L("ceramic coating naples fl", "d.com", { targetDisplayUrl: "https://sofreshsocleandetailers.com/ceramic-coating/", firstSeen: "2024-05-05" }),
-  L("", "e.com"),
+  L("", "e.com", { inAhrefs: true }), // a crawler's link with no text: an image link
+  L("", "f.com", { gsc: "url" }), // Search Console only: no anchor data at all, left out (#57)
 ];
 const rows = aggregateAnchors(links, classify);
 const brand = rows.find((r) => r.type === "branded")!;
@@ -91,7 +92,9 @@ assert.equal(profile.domains, 5);
 assert.equal(profile.anchors, 3);
 assert.equal(profile.byType.branded.links, 3);
 assert.equal(profile.byType.exact.domains, 2);
-assert.equal(profile.byType.empty.links, 1);
+assert.equal(profile.byType.empty.links, 1, "only the crawler's empty anchor; the Search Console link has no anchor data");
+assert.equal(profile.noAnchorData, 1);
+assert.ok(!rows.some((r) => r.key === "" && r.domains > 1), "the no-data link isn't in the empty anchor's row");
 
 const targets = aggregateTargets(links, classify);
 const cc = targets.find((t) => t.url.endsWith("/ceramic-coating/"))!;

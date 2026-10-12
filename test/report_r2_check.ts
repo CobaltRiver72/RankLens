@@ -93,6 +93,8 @@ const ID = { domain: "shop.example", cids: ["c-you"], names: ["The Shop"] };
   const r = buildDidItWork(done, notes, "2026-10-31");
   assert.deepEqual(r.map((x) => [x.line.slice(0, 7), x.after, x.verdict]), [["On-page", 28, "improved"], ["On-page", 56, "flat"], ["On-page", 90, "declined"]], "28, 56 and 90 days; 10 days, 41 days and a 'too soon' reading are left out");
   assert.deepEqual(buildDidItWork(done, undefined, "2026-10-31"), [], "no readings: no section");
+  const read28 = buildDidItWork(done, { b: { verdict: "improved" as const, note: "Up after the work (28 days; the rest of the site moved +2% in the same days)." } }, "2026-10-31");
+  assert.deepEqual(read28.map((x) => x.after), [28], "#49: 'Read after' is the window the verdict was read at, not the item's age (55 days)");
   const pick = pickForResults([{ id: "1", status: "done", doneOn: "2026-10-03" }, { id: "2", status: "done", doneOn: "2026-10-20" }, { id: "3", status: "done", doneOn: "2026-05-01" }, { id: "4", status: "planned" }], "2026-10-31", "2026-10", 5, () => true).map((x) => x.id);
   assert.deepEqual(pick, ["1", "2"], "the 28-day item first, then the month's own; nothing older than 100 days, nothing open");
   ok("did it work: items about 28 / 56 / 90 days old with a real verdict; too soon, between windows and unmeasurable are left out; the readings are picked window first");

@@ -12,7 +12,7 @@
 import { esc, REPORT_CSS, monthLabel } from "./monthly.ts";
 import { LOCAL_CSS } from "./local.ts";
 import { buildWorkGroups, SIDE_LABEL, type GroupWork, type WorkGroup } from "./workGroups.ts";
-import type { Snapshot, SnapGridScan } from "./snapshot.ts";
+import { matchedRanks, type Snapshot, type SnapGridScan } from "./snapshot.ts";
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -33,9 +33,12 @@ export interface SinceFigures {
   ctr: Pair;
   position: Pair;
   tracked: Pair;
+  /** Page 1, top 3 and the map pack's top 3 count only the keywords checked both times (snapshot.ts matchedRanks): keywords added later aren't a rise. */
   googlePage1: Pair;
   googleTop3: Pair;
   mapTop3: Pair;
+  /** How many keywords Google's figures compare (checked at the start and now). */
+  rankCompared?: number;
   /** Average share of grid spots in the top 3, over the keywords scanned both times (0–100). */
   gridTop3: Pair & { keywords: number };
   /** Share of AI answers naming the client (0–100). */
@@ -69,15 +72,17 @@ export function sinceFigures(base: Snapshot, now: Snapshot): SinceFigures {
   const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : null);
   const bAi = base.ai?.named;
   const nAi = now.ai?.named;
+  const ranks = matchedRanks(base.rankings, now.rankings);
   return {
     clicks: pair((s) => s.search?.clicks),
     impressions: pair((s) => s.search?.impressions),
     ctr: pair((s) => s.search?.ctr),
     position: pair((s) => s.search?.position),
     tracked: pair((s) => s.rankings?.tracked),
-    googlePage1: pair((s) => s.rankings?.googlePage1),
-    googleTop3: pair((s) => s.rankings?.googleTop3),
-    mapTop3: pair((s) => s.rankings?.mapTop3),
+    googlePage1: ranks?.compared ? { base: ranks.base.page1, now: ranks.now.page1 } : { base: null, now: null },
+    googleTop3: ranks?.compared ? { base: ranks.base.top3, now: ranks.now.top3 } : { base: null, now: null },
+    mapTop3: ranks?.mapCompared ? { base: ranks.mapTop3.base, now: ranks.mapTop3.now } : { base: null, now: null },
+    rankCompared: ranks?.compared ?? 0,
     gridTop3: { base: avg(paired.map((s) => s.shareTop3 as number)), now: avg(paired.map((s) => ng.get(s.keyword)!.shareTop3 as number)), keywords: paired.length },
     aiNamed: {
       base: bAi?.of ? Math.round((bAi.hits / bAi.of) * 100) : null,
@@ -106,7 +111,7 @@ export function sinceHeadline(f: SinceFigures, name: string): string[] {
     const c = pctChange(f.clicks.now!, f.clicks.base!);
     out.push(`Clicks from Google: ${fmt(f.clicks.base!)} in the 28 days before we started, ${fmt(f.clicks.now!)} in the latest 28 days${c !== null ? ` (${sgn(c)})` : ""}.`);
   }
-  if (both(f.googlePage1) && f.tracked.now) out.push(`Keywords on page 1 of Google: ${f.googlePage1.base} of ${f.tracked.base ?? f.tracked.now} at the start, ${f.googlePage1.now} of ${f.tracked.now} now.`);
+  if (both(f.googlePage1) && f.rankCompared) out.push(`Keywords on page 1 of Google: ${f.googlePage1.base} of ${f.rankCompared} at the start, ${f.googlePage1.now} of the same ${f.rankCompared} now.`);
   if (both(f.googleTop3) && (f.googleTop3.now! > f.googleTop3.base! || f.googleTop3.now! > 0)) out.push(`Keywords in Google's top 3: ${f.googleTop3.base} at the start, ${f.googleTop3.now} now.`);
   if (f.gridTop3.base != null && f.gridTop3.now != null) out.push(`On the map, the shop is in the top 3 at ${f.gridTop3.base}% of the spots scanned around it at the start, ${f.gridTop3.now}% now (${f.gridTop3.keywords} keyword${f.gridTop3.keywords === 1 ? "" : "s"}).`);
   if (f.aiNamed.baseOf && f.aiNamed.nowOf) out.push(`AI answers naming ${name}: ${f.aiNamed.baseHits} of ${f.aiNamed.baseOf} in the first round, ${f.aiNamed.nowHits} of ${f.aiNamed.nowOf} now.`);
@@ -216,8 +221,9 @@ export function renderSinceHtml(r: SinceReport): string {
     const rows = b.rankings.keywords.map((k) => ({ k, now: nk.get(`${k.keyword}|${k.location ?? ""}`) ?? null }));
     const move = (a: number | null, c: number | null) => (a == null || c == null ? "" : a === c ? "no change" : `${a > c ? "up" : "down"} ${Math.abs(a - c)}`);
     const mcls = (a: number | null, c: number | null) => (a == null || c == null || a === c ? "" : a > c ? "good" : "bad");
+    const m = matchedRanks(b.rankings, n.rankings);
     sections.push(`<section><h2>Keywords on Google</h2><p class="src">Source: ${esc(b.rankings.source)}. At the start: ${esc(span(b.rankings.day, b.rankings.dayTo))}. Now: ${esc(span(n.rankings.day, n.rankings.dayTo))}. #1 is the top.</p>
-<div class="cmp">${kpi("On page 1 of Google", `${n.rankings.googlePage1} of ${n.rankings.tracked}`, `was ${b.rankings.googlePage1} of ${b.rankings.tracked}`, "", "")}${kpi("In Google's top 3", String(n.rankings.googleTop3), `was ${b.rankings.googleTop3}`)}${kpi("In the map pack's top 3", String(n.rankings.mapTop3), `was ${b.rankings.mapTop3}`)}</div>
+${m && m.compared ? `<div class="cmp">${kpi("On page 1 of Google", `${m.now.page1} of ${m.compared}`, `was ${m.base.page1} of ${m.compared}`, "", "")}${kpi("In Google's top 3", String(m.now.top3), `was ${m.base.top3}`)}${m.mapCompared ? kpi("In the map pack's top 3", String(m.mapTop3.now), `was ${m.mapTop3.base}`) : ""}</div><p class="src">These counts are the keywords checked both at the start and now.</p>` : ""}
 <div class="table-wrap"><table><thead><tr><th>Keyword</th><th>Google, start → now</th><th>Map pack, start → now</th></tr></thead><tbody>${rows
       .map(({ k, now }) => `<tr><td>${esc(k.keyword)}</td><td>${esc(pos(k.google.pos))} → <strong>${esc(now ? pos(now.google.pos) : "not checked")}</strong> ${now && move(k.google.pos, now.google.pos) ? `<span class="${mcls(k.google.pos, now.google.pos)}">${esc(move(k.google.pos, now.google.pos))}</span>` : ""}</td><td>${esc(pos(k.map.pos))} → <strong>${esc(now ? pos(now.map.pos) : "not checked")}</strong> ${now && move(k.map.pos, now.map.pos) ? `<span class="${mcls(k.map.pos, now.map.pos)}">${esc(move(k.map.pos, now.map.pos))}</span>` : ""}</td></tr>`)
       .join("")}</tbody></table></div></section>`);

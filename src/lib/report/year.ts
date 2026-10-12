@@ -10,7 +10,7 @@
 // ---------------------------------------------------------------------------
 
 import { esc, REPORT_CSS, monthLabel } from "./monthly.ts";
-import type { Snapshot } from "./snapshot.ts";
+import { matchedRanks, type Snapshot } from "./snapshot.ts";
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -39,17 +39,21 @@ export interface TrendRow {
   issuesOpen?: number | null;
 }
 
-export function trendRow(s: Snapshot, key: string, label: string): TrendRow {
+/**
+ * One snapshot's figures. With `against` (the snapshot the keywords were first read in), page 1 and top 3 count only the keywords read in both,
+ * and `tracked` is how many that is: keywords added later don't read as a rise.
+ */
+export function trendRow(s: Snapshot, key: string, label: string, against?: Snapshot | null): TrendRow {
   const grid = (s.mapGrid?.scans ?? []).filter((x) => x.shareTop3 != null);
   const days = s.search ? daysIn(s.search.period.start, s.search.period.end) : 0;
+  const m = against === undefined ? undefined : matchedRanks(against?.rankings, s.rankings);
+  const ranks = m === undefined ? { tracked: s.rankings?.tracked ?? null, page1: s.rankings?.googlePage1 ?? null, top3: s.rankings?.googleTop3 ?? null } : m?.compared ? { tracked: m.compared, page1: m.now.page1, top3: m.now.top3 } : { tracked: null, page1: null, top3: null };
   return {
     key,
     label,
     clicksPerDay: s.search && days ? r1(s.search.clicks / days) : null,
     impressionsPerDay: s.search && days ? r1(s.search.impressions / days) : null,
-    tracked: s.rankings?.tracked ?? null,
-    page1: s.rankings?.googlePage1 ?? null,
-    top3: s.rankings?.googleTop3 ?? null,
+    ...ranks,
     mapTop3Share: grid.length ? Math.round(grid.reduce((n, x) => n + (x.shareTop3 as number), 0) / grid.length) : null,
     aiNamedPct: s.ai?.named.of ? Math.round((s.ai.named.hits / s.ai.named.of) * 100) : null,
     reviews: s.gbp?.reviews ?? null,
@@ -158,8 +162,10 @@ export function buildYearReport(o: {
   preparedBy?: string;
 }): YearReport {
   const months = [...o.summaries].filter((s) => s.month).sort((a, b) => (a.month as string).localeCompare(b.month as string)).slice(-12);
-  const series = months.map((s) => trendRow(s, s.month as string, monthLabel(s.month as string)));
-  const base = o.baseline ? trendRow(o.baseline, "start", `Start, ${longDay(o.baseline.asOf)}`) : null;
+  // Keyword counts follow the keywords read at the start (or in the first month that has rank checks): adding keywords isn't a rise.
+  const ref = o.baseline?.rankings ? o.baseline : (months.find((s) => s.rankings) ?? null);
+  const series = months.map((s) => trendRow(s, s.month as string, monthLabel(s.month as string), ref));
+  const base = o.baseline ? trendRow(o.baseline, "start", `Start, ${longDay(o.baseline.asOf)}`, ref) : null;
   const newest = months[months.length - 1] ?? null;
   const first = o.baseline ?? months[0] ?? null;
   const bestRow = [...months].filter((s) => s.search).sort((a, b) => (trendRow(b, "", "").clicksPerDay ?? 0) - (trendRow(a, "", "").clicksPerDay ?? 0))[0];
@@ -169,13 +175,15 @@ export function buildYearReport(o: {
   if (!complete) notes.push(`This review covers ${months.length} month${months.length === 1 ? "" : "s"}${months.length ? ` (${monthLabel(months[0].month as string)} to ${monthLabel(newest!.month as string)})` : ""}. A full year in review needs 12 months of stored summaries.`);
   if (months.some((m) => m.backfilled)) notes.push("Some monthly figures were written after their month, from what was stored then (the monthly summaries began after the work did).");
   notes.push("Each month's figures are frozen when they are written, so they do not move when a matching rule later changes.");
+  if (ref) notes.push(`Keywords on page 1 and in the top 3 count the keywords checked ${ref === o.baseline ? "at the start" : "in the first month"} and again that month, so keywords added later don't read as a rise.`);
   if (months.some((m) => m.ai?.platforms.some((p) => p.apiAnswer))) notes.push("Claude and Perplexity answers come from the providers' APIs: they may differ from what the apps show a person.");
   const patterns = o.patterns && o.patterns.length ? [...o.patterns] : null;
   const head: string[] = [];
   if (base && series.length) {
     const last = series[series.length - 1];
     if (base.clicksPerDay != null && last.clicksPerDay != null) head.push(`Clicks from Google a day: ${base.clicksPerDay} before the start, ${last.clicksPerDay} in ${last.label}.`);
-    if (base.page1 != null && last.page1 != null && last.tracked) head.push(`Keywords on page 1 of Google: ${base.page1} of ${base.tracked ?? last.tracked} at the start, ${last.page1} of ${last.tracked} in ${last.label}.`);
+    const ranks = matchedRanks(o.baseline?.rankings, newest?.rankings);
+    if (ranks?.compared) head.push(`Keywords on page 1 of Google: ${ranks.base.page1} of ${ranks.compared} at the start, ${ranks.now.page1} of the same ${ranks.compared} in ${last.label}.`);
     if (last.issuesFound && last.issuesFixed != null) head.push(`Site issues: ${last.issuesFound} found and ${last.issuesFixed} fixed by ${last.label}${last.issuesOpen != null ? `, ${last.issuesOpen} still open` : ""}.`);
     if (base.reviews != null && last.reviews != null) head.push(`Google reviews: ${base.reviews} at the start, ${last.reviews} in ${last.label}.`);
   }

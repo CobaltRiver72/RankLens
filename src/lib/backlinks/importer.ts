@@ -346,7 +346,7 @@ export async function commitParsedBacklinks(
 // --- Recompute --------------------------------------------------------------
 
 /** Latest import per (tool + reportType + targetScope), ordered by asOf then importedAt. */
-function currentSet(imports: BacklinkImport[]): BacklinkImport[] {
+export function currentSet(imports: BacklinkImport[]): BacklinkImport[] {
   const best = new Map<string, BacklinkImport>();
   const manual: BacklinkImport[] = [];
   for (const imp of imports) {

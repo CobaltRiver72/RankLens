@@ -96,7 +96,7 @@ const DAY = 86_400_000;
 const READ = new Set<WorkVerdict>(["improved", "declined", "flat", "mixed"]);
 
 /** Finished work whose age at the end of the month is about 28, 56 or 90 days (within ten), with the verdict the Work Log computed. Indicative only. */
-export function buildDidItWork(done: readonly GroupWork[], notes: Record<string, { verdict: WorkVerdict; note: string }> | undefined, monthEnd: string): DidItWork[] {
+export function buildDidItWork(done: readonly GroupWork[], notes: Record<string, { verdict: WorkVerdict; note: string; basis?: number | null }> | undefined, monthEnd: string): DidItWork[] {
   if (!notes) return [];
   const end = Date.parse(`${monthEnd}T00:00:00Z`);
   const out: DidItWork[] = [];
@@ -106,7 +106,11 @@ export function buildDidItWork(done: readonly GroupWork[], notes: Record<string,
     const age = Math.round((end - Date.parse(`${w.doneOn}T00:00:00Z`)) / DAY);
     const win = ([28, 56, 90] as const).find((d) => Math.abs(age - d) <= 10);
     if (!win) continue;
-    out.push({ line: safeLine(w.clientLine || defaultLine(w), defaultLine(w)), doneOn: w.doneOn, after: win, verdict: n.verdict, verdictText: VERDICT_TEXT[n.verdict], note: n.note });
+    // "Read after" is the window the verdict was read at (the shortest one ready, src/lib/work/results.ts), not the item's age: an item 56 days old
+    // is still judged on its first 28 days. The note opens with it ("Up after the work (28 days; …").
+    const basis = n.basis ?? Number(/\((\d+) days/.exec(n.note)?.[1]);
+    const after = ([28, 56, 90] as const).find((d) => d === basis) ?? win;
+    out.push({ line: safeLine(w.clientLine || defaultLine(w), defaultLine(w)), doneOn: w.doneOn, after, verdict: n.verdict, verdictText: VERDICT_TEXT[n.verdict], note: n.note });
   }
   return out.sort((a, b) => a.after - b.after || a.doneOn.localeCompare(b.doneOn)).slice(0, 12);
 }

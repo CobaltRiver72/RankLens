@@ -202,7 +202,15 @@ export interface MonthSyndicationReport {
  */
 export function monthSyndicationReport(releases: readonly PrRelease[], rows: readonly SyndicationRecord[]): MonthSyndicationReport {
   const byRelease = new Map(releases.map((r) => [r.id, r]));
-  const mine = rows.filter((r) => byRelease.has(r.prReleaseId));
+  // The same page recorded on two versions of the month's release is ONE pickup (a row's id includes its release's): the newest version's row stands.
+  const byPage = new Map<string, SyndicationRecord>();
+  for (const r of rows) {
+    if (!byRelease.has(r.prReleaseId)) continue;
+    const k = dedupeKey(r.url);
+    const cur = byPage.get(k);
+    if (!cur || byRelease.get(r.prReleaseId)!.version > byRelease.get(cur.prReleaseId)!.version) byPage.set(k, r);
+  }
+  const mine = [...byPage.values()];
   const reportRows = mine.map((r) => toReportRow(r));
   const summary = summarizeSyndication(reportRows);
   const g = groupIntoNetworks(reportRows);
