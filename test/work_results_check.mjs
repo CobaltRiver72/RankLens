@@ -133,9 +133,13 @@ ok("which items can be read: done, with a page, keyword or the site");
   const r = workResult(item(), { series: series(20, 40), siteSeries: withRest(series(20, 40), series(100, 100)), today: TODAY, overlaps: o });
   assert.equal(r.label, "indicative-not-proof");
   assert.match(r.note, /Indicative, not proof/);
+  assert.match(r.note, /\(a Google update, a change on record, 2 other pieces of work\)/, "#49: the note says what else happened (a report lists nothing beside it); no internal labels or titles");
+  assert.doesNotMatch(r.note, /listed|newsy|Whole site/);
   const clean = workResult(item(), { series: series(20, 40), siteSeries: withRest(series(20, 40), series(100, 100)), today: TODAY, overlaps: { googleUpdates: [], annotations: [], otherWork: [] } });
   assert.equal(clean.label, "no-overlap-found");
   assert.match(clean.note, /correlation, not proof/);
+  const site = workResult(item({ subjectKind: "site", subjectValue: undefined }), { series: series(20, 40), today: TODAY, overlaps: { googleUpdates: [], annotations: [], otherWork: [] } });
+  assert.match(site.note, /nothing to compare it with/, "#49: site-wide work says it has no control: a seasonal rise reads the same");
   ok("Google updates, annotations and other work on the same subject are listed; the label is never stronger than 'indicative'");
 }
 

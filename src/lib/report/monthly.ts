@@ -97,7 +97,7 @@ export interface ReportInput {
   gscNote?: string;
   work: readonly ReportWork[];
   /** "Did it work?" readings by work item id, when computed (src/lib/work/results.ts). */
-  workNotes?: Record<string, { verdict: WorkVerdict; note: string }>;
+  workNotes?: Record<string, { verdict: WorkVerdict; note: string; basis?: number | null }>;
   links: readonly LinkPlanItem[];
   prReleases: readonly PrRelease[];
   syndication: readonly SyndicationRecord[];
