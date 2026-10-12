@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { computeOpp, scoreMatch, makeExcluder, reconcileBacklinks, BUCKET_LABEL } from "./engine.mjs";
+import { opportunityEngine, scoreMatch, makeExcluder, reconcileBacklinks, BUCKET_LABEL } from "./engine.mjs";
 import { loadFromVault, vaultConfigured, invalidateVaultCache, vaultCacheAge } from "./vaultSource.mjs";
 import { gscStoreAvailable, gscClients, resolveGscClient, gsc, makeEnricher, excluderFor, excludedQueriesFor } from "./gscSource.mjs";
 import { CURSOR, PAGE_SIZE, json, matchProject, paginate, resolveProject as resolveProjectRow } from "./toolkit.mjs";
@@ -176,6 +176,12 @@ async function liveQueries(client, start, end) {
   return { res, rows: res.rows.filter((r) => !excluded.has(r.query)).map(enrich) };
 }
 
+/** What scales a range's totals to one month, as the app's monthlyFactor does. */
+function perMonthOf(start, end) {
+  const days = start && end ? Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000) + 1 : NaN;
+  return days > 0 ? 30 / days : 1;
+}
+
 const rangeOf = (r) => ({ range: `${r.range.start} → ${r.range.end}`, storedHistory: r.stored.firstDay ? `${r.stored.firstDay} → ${r.stored.lastDay}` : "nothing fetched yet" });
 
 server.registerTool(
@@ -248,20 +254,24 @@ server.registerTool(
     inputSchema: { query: z.string(), project: z.string().optional(), limit: z.number().int().min(1).max(5000).optional(), ...RANGE },
   },
   async ({ query, project, limit = 25, start, end }) => {
+    const { computeOpp } = await opportunityEngine();
     const c = await liveClient(project);
     if (c) {
       const { res, rows } = await liveQueries(c, start, end);
+      const perMonth = perMonthOf(res.range.start, res.range.end);
       const results = rows
         .map((r) => ({ r, score: scoreMatch(query, r.query) }))
         .filter((x) => x.score > 0)
         .sort((a, b) => b.score - a.score)
         .slice(0, limit)
-        .map(({ r }) => fmtQuery(r));
+        .map(({ r }) => fmtQuery({ ...r, ...computeOpp(r, perMonth) }));
       return json({ project: c.name, ...rangeOf(res), query, results });
     }
     const p = await resolveProject(project);
     const ex = makeExcluder(p.project);
     const snapId = latestSnapshotId(p);
+    const snap = p.snapshots.find((s) => s.id === snapId);
+    const perMonth = perMonthOf(snap?.rangeStart, snap?.rangeEnd);
     const excludedQ = excludedQueries(p, snapId, ex);
     const rows = rowsFor(p.queryRows, snapId).filter((r) => !excludedQ.has(r.query));
     const ranked = rows
@@ -269,7 +279,7 @@ server.registerTool(
       .filter((x) => x.score > 0)
       .sort((a, b) => b.score - a.score)
       .slice(0, limit)
-      .map(({ r }) => fmtQuery(r));
+      .map(({ r }) => fmtQuery({ ...r, ...computeOpp(r, perMonth) }));
     return json({ project: p.project.name, query, results: ranked });
   },
 );
@@ -288,36 +298,36 @@ server.registerTool(
     },
   },
   async ({ project, preset = "quickwins", limit = 25, start, end }) => {
+    const { computeOpp, PRESETS } = await opportunityEngine();
     const c = await liveClient(project);
     let scored, name, rangeInfo = {};
     if (c) {
       const { res, rows } = await liveQueries(c, start, end);
-      scored = rows.map((r) => ({ ...r, ...computeOpp(r) }));
+      const perMonth = perMonthOf(res.range.start, res.range.end);
+      scored = rows.map((r) => ({ ...r, ...computeOpp(r, perMonth) }));
       name = c.name;
       rangeInfo = rangeOf(res);
     } else {
       const p = await resolveProject(project);
       const ex = makeExcluder(p.project);
       const snapId = latestSnapshotId(p);
+      const snap = p.snapshots.find((s) => s.id === snapId);
+      const perMonth = perMonthOf(snap?.rangeStart, snap?.rangeEnd);
       const excludedQ = excludedQueries(p, snapId, ex);
       scored = rowsFor(p.queryRows, snapId)
         .filter((r) => !excludedQ.has(r.query))
-        .map((r) => ({ ...r, ...computeOpp(r) }));
+        .map((r) => ({ ...r, ...computeOpp(r, perMonth) }));
       name = p.project.name;
     }
-    const pred = {
-      quickwins: (r) => r.striking && r.opportunityScore >= 5,
-      lowctr: (r) => r.position <= 10 && r.impressions >= 100 && r.ctr < r.expectedCtr * 0.6,
-      zeroclick: (r) => r.impressions >= 100 && (r.clicks === 0 || r.ctr < 0.003),
-      branded: (r) => r.branded,
-      local: (r) => r.intent === "local" || !!r.geo,
-      all: () => true,
-    }[preset];
+    // The app's presets, each with its own sort ("local" is the app's "nearme"); "all" sorts by score.
+    const app = PRESETS[preset === "local" ? "nearme" : preset];
+    const pred = app ? app.predicate : () => true;
+    const sortBy = app ? app.sortBy : (r) => -r.opportunityScore;
     const result = scored
       .filter(pred)
-      .sort((a, b) => b.opportunityScore - a.opportunityScore)
+      .sort((a, b) => sortBy(a) - sortBy(b))
       .slice(0, limit)
-      .map(fmtQuery);
+      .map((r) => fmtQuery(r));
     return json({ project: name, ...rangeInfo, preset, count: result.length, results: result });
   },
 );
@@ -483,8 +493,8 @@ function excludedQueries(p, snapId, ex) {
   return set;
 }
 
+/** One scored keyword row (scored by the app's computeOpp, per month). */
 function fmtQuery(r) {
-  const o = computeOpp(r);
   return {
     query: r.query,
     clicks: r.clicks,
@@ -494,7 +504,7 @@ function fmtQuery(r) {
     intent: r.intent,
     geo: r.geo ?? null,
     branded: !!r.branded,
-    opportunityScore: o.opportunityScore,
+    opportunityScore: Math.round(r.opportunityScore),
   };
 }
 
