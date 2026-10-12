@@ -120,6 +120,9 @@ export interface GbpPaid {
   profileDay?: string;
   reviews?: ReviewStats;
   posts?: GbpPostSummary;
+  /** The days the weekly reviews and posts were last read (yyyy-mm-dd). */
+  reviewsDay?: string;
+  postsDay?: string;
 }
 
 /** The client's GBP tracking switch (project.gbpTracking). Absent = off: nothing spends until it is switched on. */
@@ -133,4 +136,9 @@ export interface GbpTracking {
   backfill?: boolean;
   /** When it was switched on (ms). */
   since?: number;
+  /**
+   * The most businesses the switch reads: set at the second click, with the monthly cost shown. Absent on a switch made before the map
+   * competitors existed: 10, what it was agreed at. Choosing more map competitors never raises it; the owner agrees the new cost first.
+   */
+  businesses?: number;
 }

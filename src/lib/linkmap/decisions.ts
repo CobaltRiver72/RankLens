@@ -55,7 +55,7 @@ export interface RedirectFacts {
 export interface Decision {
   /** Stable: the same suggestion on the same record is always the same key, so adding twice adds nothing. */
   key: string;
-  kind: "suggestion" | "page-change";
+  kind: "suggestion" | "page-change" | "gbp";
   projectId: string;
   what: string;
   why: string;
@@ -76,6 +76,12 @@ export interface Decision {
   redirect?: RedirectFacts;
   /** An AI draft of the fix (§13.6). */
   draft?: Draft;
+  /** gbp (§14.3): Jev's one typed answer for one gap item: add | maybe | skip (category, service, attribute), needs-page | gbp-entry-only | nothing (a service with no page). RankLens only records it. */
+  answer?: string;
+  /** gbp: how sure the answer is, 0–1 (an estimate). */
+  confidence?: number;
+  /** gbp: only the owner decides. Claude (the MCP) lists these and never acts on them; nothing changes on the profile without the owner's click, and RankLens never writes to a profile. */
+  ownerOnly?: boolean;
   /** The kit / Link Plan fields it maps to, when it maps to any. Empty: "Add to Work Plan" only. */
   apply: ApplyChange[];
   scoredAt: number;
@@ -196,6 +202,20 @@ export function applyOf(s: Record<string, unknown>, domain?: string): ApplyChang
   return out;
 }
 
+/**
+ * The Work Plan kind of a business-profile decision (§14.3): a category, a service (a GBP service entry, or a new page for it when Jev
+ * answered needs-page), an attribute, and the rest of the profile's information (posts, photos, reviews, hours).
+ */
+export function gmbKindOf(type: string | undefined, answer?: string): string {
+  const t = (type ?? "").toLowerCase();
+  if (/categor/.test(t)) return "gmb-categories";
+  if (/service/.test(t)) return /needs?-?\s?page/i.test(answer ?? "") ? "service-page" : "gmb-services";
+  if (/post/.test(t)) return "gmb-post";
+  if (/photo|image/.test(t)) return "gmb-photos";
+  if (/review/.test(t)) return "gmb-reviews";
+  return "gmb-hours"; // hours, attributes, anything else about the profile's information
+}
+
 /** Work Plan kind for a page change type. */
 export function workKindOfChange(type: string | undefined): string {
   switch ((type ?? "").toLowerCase()) {
@@ -276,6 +296,40 @@ export function decisionsFromResults(projectId: string, results: readonly Result
         if (!what || withheld(what) || withheld(str(s0.why))) continue;
         out.push({ key: `lmd:s:${itemId}:${textHash(what)}`, kind: "suggestion", projectId, what, why: str(s0.why), itemId, stage, evidence: [], apply: applyOf(s0, opts.domain), scoredAt: r.scoredAt, stale, current });
       }
+    } else if (r.kind === "gbp_decide") {
+      // Business-profile decisions by Jev (§14.3), one subject per main keyword. OWNER ONLY: a card the owner reads and adds to the Work Plan
+      // (a `gmb-*` item) or dismisses; RankLens never changes a profile. The key comes from the type and subject, so a changed answer or
+      // wording is still the same card.
+      const keyword = parts[2] ?? "";
+      for (const x0 of arr(r.payload.decisions)) {
+        if (!isRec(x0)) continue;
+        const type = str(x0.type, 40).toLowerCase();
+        const subject = str(x0.subject, 400);
+        const answer = str(x0.answer, 400);
+        // `reason` (a fixed list) is the contract's word; `why` is accepted too.
+        const why = str(x0.reason, 600) || str(x0.why, 2000);
+        const conf = typeof x0.confidence === "number" && Number.isFinite(x0.confidence) ? Math.min(1, Math.max(0, x0.confidence)) : undefined;
+        if (!type || !subject || !answer || withheld(subject) || withheld(answer) || withheld(why) || NO_ANSWER.test(answer)) continue;
+        const given = (typeof x0.given === "string" ? [x0.given] : arr(x0.given)).map((g) => str(g, 1000)).filter((g) => g && !withheld(g)).slice(0, 20);
+        out.push({
+          key: `lmd:g:${keyword}:${textHash(`${type} ${subject}`)}`,
+          kind: "gbp",
+          projectId,
+          what: `Google Business Profile, ${type}: ${subject} (${answer})`,
+          why,
+          changeType: type,
+          subject,
+          answer,
+          ...(conf != null ? { confidence: conf } : {}),
+          keyword: keyword || undefined,
+          evidence: given,
+          ownerOnly: true,
+          apply: [],
+          scoredAt: r.scoredAt,
+          stale,
+          current,
+        });
+      }
     } else if (r.kind === "score_page") {
       const pageKey = parts[2];
       const keyword = parts[3] ?? "";
@@ -312,6 +366,9 @@ export function decisionsFromResults(projectId: string, results: readonly Result
   }
   return out.sort((a, b) => b.scoredAt - a.scoredAt || a.key.localeCompare(b.key));
 }
+
+/** A plain "no" is an answer, not work: no card. */
+const NO_ANSWER = /^(no|nothing|skip|none)\b/i;
 
 export type DecisionState = "pending" | "added" | "applied" | "dismissed" | "approved" | "rejected";
 
@@ -385,7 +442,7 @@ export function workInputOf(d: Decision, target?: { pageUrl?: string }, o: { cho
 } {
   const chosen = d.changeType === "page-role" && o.choice && d.options?.some((x) => x.page === o.choice) ? o.choice : undefined;
   const page = chosen ?? (d.kind === "page-change" ? d.pageUrl : target?.pageUrl);
-  const kind = d.kind === "page-change" ? workKindOfChange(d.changeType) : "link-purchase";
+  const kind = d.kind === "page-change" ? workKindOfChange(d.changeType) : d.kind === "gbp" ? gmbKindOf(d.changeType, d.answer) : "link-purchase";
   const title = (chosen ? `LinkMap: ${d.what} (chosen: ${pageLabel(chosen)})` : `LinkMap: ${d.what}`).slice(0, 280);
   const r = d.redirect;
   const lines = [
@@ -393,7 +450,10 @@ export function workInputOf(d: Decision, target?: { pageUrl?: string }, o: { cho
     d.keyword ? `Keyword: ${d.keyword}` : "",
     chosen ? `The owner chose this page to rank: ${chosen} (of ${d.options!.map((x) => x.page).join(", ")})` : page ? `Page: ${page}` : "",
     r ? `Redirect: ${r.from}${r.hops != null ? `, ${r.hops} hop${r.hops === 1 ? "" : "s"}` : ""}${r.finalStatus != null ? `, ends in ${r.finalStatus}` : ""}${r.referringDomains != null ? `, ${r.referringDomains} linking site${r.referringDomains === 1 ? "" : "s"}` : ""}${r.target ? `; proposed one-hop target: ${r.target}` : ""}` : "",
-    d.evidence.length ? `Seen on: ${d.evidence.join(", ")}` : "",
+    d.evidence.length && d.kind !== "gbp" ? `Seen on: ${d.evidence.join(", ")}` : "",
+    d.kind === "gbp" ? "Owner only: an answer from LinkMap's business-profile check. RankLens never changes a Google Business Profile: make the change yourself in Google." : "",
+    d.kind === "gbp" && d.answer ? `Answer: ${d.answer}${d.confidence != null ? ` (confidence ${Math.round(d.confidence * 100)}%, an estimate)` : ""}` : "",
+    d.kind === "gbp" && d.evidence.length ? `Given: ${d.evidence.join(" · ")}` : "",
     "From LinkMap (a suggestion and an estimate until \"Did it work?\" calibrates it).",
   ].filter(Boolean);
   const notes = lines.join("\n").slice(0, 3900);
@@ -403,18 +463,19 @@ export function workInputOf(d: Decision, target?: { pageUrl?: string }, o: { cho
     subjectKind: page ? "page" : "site",
     subjectValue: page || undefined,
     notes: d.draft ? `${notes}\n\n${draftNotes(d.draft)}` : notes,
-    evidence: d.evidence.length ? d.evidence.join(" ").slice(0, 900) : `LinkMap ${d.kind === "page-change" ? "page changes" : "score"}, scored ${new Date(d.scoredAt).toISOString().slice(0, 10)}`,
+    evidence: d.evidence.length ? d.evidence.join(" ").slice(0, 900) : `LinkMap ${d.kind === "page-change" ? "page changes" : d.kind === "gbp" ? "business profile check" : "score"}, scored ${new Date(d.scoredAt).toISOString().slice(0, 10)}`,
     dedupeKey: d.key,
     source: "linkmap",
     keyword: d.keyword,
     reason: d.why,
-    evidenceUrls: d.evidence,
+    evidenceUrls: d.kind === "gbp" ? [] : d.evidence,
     clientLine: clientLineOf(d, page),
   };
 }
 
 /** The plain line a client reads once this is done ("Improved the ceramic coating page: …"). Checked by the hard-rule guard; the owner can edit it. */
 export function clientLineOf(d: Decision, page?: string): string {
+  if (d.kind === "gbp") return safeLine(`Updated your Google Business Profile (${d.changeType ?? "listing"}).`, "Updated your Google Business Profile.");
   const where = page ? (pageLabel(page) === "home" ? "your home page" : `your ${pageLabel(page)} page`) : "your site";
   const what = d.what.replace(/[.\s]+$/, "");
   const fallback = d.kind === "page-change" ? `Improved ${where}.` : `Improved how ${where} is linked to.`;

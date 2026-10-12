@@ -1008,7 +1008,15 @@ async function mountLinkmapQueue(store) {
   const sitePlan = createSitePlan({ queue, db: store.db, vault: lmVault, obs: obsStore, facts: { gsc: () => gscAccess, backlinkFacts: (p, keys) => (pageFactsFn ? pageFactsFn.backlinkFacts(p, keys) : Promise.resolve(new Map())) } });
   // LinkMap's crawl findings into the Issues register (findings.mjs): the issue history's store keeps the crawls and each issue's pages, and opens a moment later.
   const { createFindings } = await import("./findings.mjs");
-  lmApi = createLmApi({ queue, vault: lmVault, sendJson: json, sitePlan, observations: createObservations({ obs: obsStore, sitePlan, vault: lmVault }), findings: createFindings({ vault: lmVault, history: () => historyStore }) });
+  // The business-profile gap of each main keyword becomes a gbp_decide job when it changes (contract §14.3). An optional part: if it can't load, the rest of the queue still runs.
+  let gbpGaps = null;
+  try {
+    const G = await import("./gbpTracker.mjs");
+    gbpGaps = async (p, tables) => G.gapJobs(store, p, G.keywordsOf(p, tables.trackedKeyword), { servicePages: (tables.servicePage || []).filter((x) => x && x.projectId === p.id && x.url).map((x) => ({ name: String(x.name ?? ""), url: x.url })) });
+  } catch (e) {
+    console.warn(`[ranklens] linkmap: the business-profile gap jobs are off: ${e?.message || e}`);
+  }
+  lmApi = createLmApi({ queue, vault: lmVault, sendJson: json, sitePlan, observations: createObservations({ obs: obsStore, sitePlan, vault: lmVault }), findings: createFindings({ vault: lmVault, history: () => historyStore }), gbpGaps });
   v1Api.add(...lmApi.v1Routes);
   if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_LINKMAP_SCAN ?? "").trim())) {
     const tick = () => void lmApi.scan().catch((e) => console.warn(`[ranklens] linkmap scan: ${e?.message || e}`));

@@ -965,6 +965,12 @@ export function parseBusinessInfo(it) {
   if (topics.length) out.topics = topics;
   const av = flat(it.attributes?.available_attributes), un = flat(it.attributes?.unavailable_attributes);
   if (av.length || un.length) out.attributes = { available: av.slice(0, 60), unavailable: un.slice(0, 60) };
+  // The services the profile lists (`services[]`: category, title, snippet, price in DataForSEO's field list; not yet seen on a real
+  // response: the tracker has not read a real business). Titles only, each once; a profile with none leaves the field out.
+  if (Array.isArray(it.services)) {
+    const titles = [...new Set(it.services.map((x) => (typeof x === "string" ? x : x?.title)).filter((t) => typeof t === "string" && t.trim()).map((t) => t.trim().slice(0, 120)))];
+    if (titles.length) out.services = titles.slice(0, 60);
+  }
   return out;
 }
 

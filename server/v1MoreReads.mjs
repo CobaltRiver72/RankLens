@@ -3,6 +3,7 @@
 //
 //   GET /api/v1/clients/:id/work-results[?since=&workItemId=&limit=]        "Did it work?" for finished work, and the rank / map / AI outcomes (§13.1)
 //   GET /api/v1/clients/:id/gbp/reviews[?since=&competitor=<domain>]        the stored Google reviews: words, rating, dates, the owner's reply (§13.2)
+//   GET /api/v1/clients/:id/gbp/gap?keyword=<query>                         the business profile gap of one keyword against its chosen map competitors (§14.2)
 //   GET /api/v1/clients/:id/competitors/links?domain=<competitor>[&gap=1&includeSpam=1]   a competitor's stored backlinks, or the gap (§13.3)
 //   GET /api/v1/clients/:id/indexing                                        Google's URL Inspection answer per known page (§13.7)
 //
@@ -23,7 +24,7 @@ import { spamReasons } from "../mcp/tools/competitorBacklinks.mjs";
 import { doneWorkItems, workResultsOf } from "../mcp/tools/workResults.mjs";
 import { outcomeView } from "../mcp/tools/timeline.mjs";
 import { clearTableCache, readTables } from "../mcp/vaultWrite.mjs";
-import { gbpCompare } from "./gbpTracker.mjs";
+import { gbpCompare, gbpGap } from "./gbpTracker.mjs";
 import { guardPayload } from "./lmGuard.mjs";
 import { pageOf } from "./v1Paging.mjs";
 
@@ -105,7 +106,8 @@ export function createV1MoreReads({ base, store, sendJson, gsc = () => null, lea
     needStore();
     const since = sinceOf(url);
     const tracking = normalizeTracking(p.gbpTracking).on;
-    const g = gbpCompare(store, p, now());
+    const kws = base.forClient((await base.tablesOf(["trackedKeyword"])).trackedKeyword, p);
+    const g = gbpCompare(store, p, now(), kws);
     const competitor = url.searchParams.get("competitor");
     let biz = g.table.you ?? null;
     if (competitor) {
@@ -131,6 +133,26 @@ export function createV1MoreReads({ base, store, sendJson, gsc = () => null, lea
       total: pg.total,
       ...guardPayload({ items: pg.items }).payload,
       nextCursor: pg.nextCursor,
+    });
+  });
+
+  // --- §14.2 gbp/gap -----------------------------------------------------------------------------------------------------------------------
+  // The pure gap (src/lib/gbp/gap.ts) over the stored map checks and, where GBP tracking has read them, the daily profiles, reviews and
+  // posts. EVIDENCE only: which businesses, read on which day. Jev decides, the owner changes the profile; RankLens never writes to one.
+  // Spends nothing and reads nothing from Google. Business names, categories and services are Google's words about a business: guarded.
+  route(/^\/api\/v1\/clients\/([^/]+)\/gbp\/gap$/, async ({ res, url, params }) => {
+    const p = await base.projectOf(params[0]);
+    needStore();
+    const keyword = (url.searchParams.get("keyword") ?? "").trim();
+    if (!keyword) throw fail(400, "bad-request", "keyword (a tracked keyword of the client) is required");
+    const kws = base.forClient((await base.tablesOf(["trackedKeyword"])).trackedKeyword, p);
+    const g = gbpGap(store, p, kws, keyword, now());
+    if (!g) throw fail(404, "not-found", "That isn't an active tracked keyword of this client.");
+    const { fingerprint, ...rest } = g;
+    sendJson(res, 200, {
+      ...base.envelope(p),
+      ...guardPayload({ ...rest, label: "evidence-not-a-decision", ...(g.mapCompetitors.length ? {} : { note: "No map competitors are chosen for this keyword yet: the owner chooses them in RankLens (Rank Tracker → the keyword → Competitors → Use the top 5 in the map pack)." }) }).payload,
+      fingerprint,
     });
   });
 

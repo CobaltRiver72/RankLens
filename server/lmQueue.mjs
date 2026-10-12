@@ -29,7 +29,7 @@ import { foldKey } from "../src/lib/gsc/pageWindows.ts";
 export const LEASE_MS = 10 * 60_000;
 export const MAX_ATTEMPTS = 3;
 export const BACKOFF_MS = 5 * 60_000;
-export const KINDS = ["score_placement", "score_page", "compare_options", "site_plan"];
+export const KINDS = ["score_placement", "score_page", "compare_options", "site_plan", "gbp_decide"];
 const MAX_PAYLOAD_BYTES = 256 * 1024;
 // A page's changes may carry AI drafts of up to 20,000 characters each (contract §13.6): a score_page result may be up to 1 MB.
 const MAX_PAGE_PAYLOAD_BYTES = 1024 * 1024;
@@ -110,6 +110,8 @@ export function subjectKeyOf(kind, client, subject) {
   if (kind === "compare_options") return `${kind}|${client}|${s.itemId}`;
   // A site plan's subject is the SET of pages (and/or the pattern): the same set, in any order or spelling, is the same subject.
   if (kind === "site_plan") return `${kind}|${client}|${siteSetHash(s)}`;
+  // A business-profile gap is one subject per main keyword: a newer gap for the keyword replaces an older queued one (§14.3).
+  if (kind === "gbp_decide") return `${kind}|${client}|${String(s.keyword ?? "").trim().toLowerCase()}`;
   throw E(400, "bad-request", `unknown job kind "${kind}"`);
 }
 
@@ -136,6 +138,13 @@ export function checkSubject(kind, subject) {
     if (pattern !== undefined && !(str(pattern, 200) && pattern.startsWith("/") && !/[\s\u0000-\u001f]/.test(pattern))) throw E(400, "bad-request", 'site_plan subject.pattern must be a path starting with "/" (e.g. /area-we-serve/*/*/), at most 200 characters, with no spaces');
     if (pages === undefined && pattern === undefined) throw E(400, "bad-request", "site_plan needs subject.pages (a list of page addresses) or subject.pattern");
     if (s.reason !== undefined && !(typeof s.reason === "string" && s.reason.length <= 500)) throw E(400, "bad-request", "site_plan subject.reason must be text of at most 500 characters");
+  } else if (kind === "gbp_decide") {
+    // The keyword and the gap RankLens computed (src/lib/gbp/gap.ts gapJobPayload): numbers and names, no decision (contract §14.3).
+    if (!str(s.keyword, 200)) throw E(400, "bad-request", "gbp_decide needs subject.keyword");
+    if (s.gap !== undefined) {
+      if (!s.gap || typeof s.gap !== "object" || Array.isArray(s.gap)) throw E(400, "bad-request", "gbp_decide subject.gap must be an object");
+      if (Buffer.byteLength(JSON.stringify(s.gap)) > 128 * 1024) throw E(400, "bad-request", "gbp_decide subject.gap is over 128 KB");
+    }
   } else if (kind === "compare_options") {
     if (!str(s.itemId, 200)) throw E(400, "bad-request", "compare_options needs subject.itemId");
     if (!Array.isArray(s.options) || s.options.length < 2 || s.options.length > 3) throw E(400, "bad-request", "compare_options needs 2–3 options");
@@ -164,7 +173,10 @@ export function checkPayload(kind, payload) {
   };
   bool(payload.estimate, "estimate");
   bool(payload.upperBound, "upperBound");
-  if (payload.jev !== undefined) {
+  // gbp_decide with Jev off in LinkMap completes with `jev: "not_run"` and no decisions (§14.3): a word, not the object the other kinds send.
+  if (kind === "gbp_decide" && typeof payload.jev === "string") {
+    if (payload.jev !== "not_run") throw E(400, "bad-request", 'jev must be "not_run" (or an object { run, reason })');
+  } else if (payload.jev !== undefined) {
     if (!isObj(payload.jev)) throw E(400, "bad-request", "jev must be an object");
     bool(payload.jev.run, "jev.run");
     str(payload.jev.reason, "jev.reason");
@@ -230,6 +242,21 @@ export function checkPayload(kind, payload) {
   } else if (kind === "compare_options") {
     if (!Array.isArray(payload.options) || !Array.isArray(payload.ranking)) throw E(400, "bad-request", "compare_options result needs options and ranking");
     strs(payload.ranking, "ranking");
+  } else if (kind === "gbp_decide") {
+    // Jev off: `decisions: []` and `jev: "not_run"` is accepted (shown as "Jev hasn't decided"; never retried; asked again when the gap changes or the owner presses it).
+    // Contract §14.3: decisions: [{type: category | service | attribute | service-page, subject, answer, reason, confidence, given}]. `answer` is one typed
+    // choice (add | maybe | skip, or needs-page | gbp-entry-only | nothing); `given` names the data Jev saw (text, or a list of lines).
+    if (!Array.isArray(payload.decisions) || payload.decisions.length > 60) throw E(400, "bad-request", "a gbp_decide result needs decisions: a list of at most 60");
+    payload.decisions.forEach((x, i) => {
+      if (!isObj(x)) throw E(400, "bad-request", `decisions[${i}] must be { type, subject, answer, reason, confidence, given }`);
+      for (const k of ["type", "subject", "answer"]) if (typeof x[k] !== "string" || !x[k].trim() || x[k].length > 400) throw E(400, "bad-request", `decisions[${i}].${k} must be text (1–400 characters)`);
+      for (const k of ["reason", "why"]) {
+        str(x[k], `decisions[${i}].${k}`);
+        if (typeof x[k] === "string" && x[k].length > 2000) throw E(400, "bad-request", `decisions[${i}].${k} is over 2,000 characters`);
+      }
+      if (x.confidence !== undefined && x.confidence !== null && !(typeof x.confidence === "number" && x.confidence >= 0 && x.confidence <= 1)) throw E(400, "bad-request", `decisions[${i}].confidence must be a number from 0 to 1`);
+      if (x.given !== undefined && x.given !== null && typeof x.given !== "string" && !(Array.isArray(x.given) && x.given.every((g) => typeof g === "string"))) throw E(400, "bad-request", `decisions[${i}].given must be text or a list of text lines`);
+    });
   } else if (kind === "site_plan") {
     // The rules that need the client's own domain run in server/lmApi.mjs before this (422); here only the shape, so a direct caller can't store a non-plan.
     if (!Array.isArray(payload.pages)) throw E(422, "invalid-plan", "A site plan needs a list of pages.");
@@ -467,7 +494,8 @@ export function createLmQueue({ db, now = Date.now }) {
       const rows = prep("SELECT * FROM lm_job WHERE (? IS NULL OR client = ?) AND (? IS NULL OR status = ?) ORDER BY created_at DESC, id DESC LIMIT ?").all(client, client, status, status, Math.min(500, limit));
       const counts = { queued: 0, claimed: 0, done: 0, failed: 0, cancelled: 0 };
       for (const r of prep("SELECT status, COUNT(*) AS n FROM lm_job WHERE (? IS NULL OR client = ?) GROUP BY status").all(client, client)) counts[r.status] = r.n;
-      return { counts, jobs: rows.map(rowOut) };
+      // A gbp_decide job carries the whole gap for the worker; the panel's list doesn't need it (GET gbp/gap has it).
+      return { counts, jobs: rows.map(rowOut).map((j) => (j.subject?.gap ? { ...j, subject: { ...j.subject, gap: undefined } } : j)) };
     },
 
     job(id) {

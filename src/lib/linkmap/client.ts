@@ -1,14 +1,14 @@
 // The app's side of the LinkMap queue (server/lmApi.mjs): the panel's queue, one result, cancel / retry / scan.
 // docs/LINKMAP-API-CONTRACT.md §4, §5.
 
-export type JobKind = "score_placement" | "score_page" | "compare_options" | "site_plan";
+export type JobKind = "score_placement" | "score_page" | "compare_options" | "site_plan" | "gbp_decide";
 export type JobStatus = "queued" | "claimed" | "done" | "failed" | "cancelled";
 
 export interface LmJob {
   id: string;
   client: string;
   kind: JobKind;
-  subject: { itemId?: string; stage?: "draft" | "live"; pageUrl?: string; keyword?: string; options?: unknown[]; pages?: string[]; pattern?: string; reason?: string };
+  subject: { itemId?: string; stage?: "draft" | "live"; pageUrl?: string; keyword?: string; options?: unknown[]; pages?: string[]; pattern?: string; reason?: string; gap?: unknown };
   status: JobStatus;
   priority: number;
   attempts: number;
@@ -94,9 +94,19 @@ export interface SubjectState<P> {
 }
 export const lmPlacementResult = (client: string, itemId: string, stage: "draft" | "live") => call<SubjectState<PlacementScore>>("GET", `result?client=${q(client)}&kind=score_placement&subject=${q(itemId)}&stage=${stage}`);
 export const lmPageResult = (client: string, pageUrl: string, keyword?: string) => call<SubjectState<PageScore>>("GET", `result?client=${q(client)}&kind=score_page&subject=${q(pageUrl)}${keyword ? `&keyword=${q(keyword)}` : ""}`);
+/** A main keyword's business-profile gap as Jev last answered it (the newest gbp_decide result), what is queued, a newer failure. */
+export interface GbpDecideResult {
+  schemaVersion: 1;
+  /** "not_run": Jev was off in LinkMap, so nothing was decided. */
+  jev?: "not_run";
+  decisions?: { type: string; subject: string; answer: string; reason?: string; confidence?: number }[];
+}
+export const lmGbpResult = (client: string, keyword: string) => call<SubjectState<GbpDecideResult>>("GET", `result?client=${q(client)}&kind=gbp_decide&subject=${q(keyword)}`);
+/** Queue the keyword's gap for Jev again, now. The owner's button: Jev's switch lives in LinkMap, so RankLens can't see it turn on. */
+export const lmAskJevAgain = (client: string, keyword: string) => lmRequest(client, "gbp_decide", { keyword });
 export const lmResults = <P>(client: string, kind: JobKind) => call<{ on: boolean; results: LmResult<P>[]; pending: { subjectKey: string; status: JobStatus }[] }>("GET", `results?client=${q(client)}&kind=${kind}`);
 
-export const JOB_LABEL: Record<JobKind, string> = { score_placement: "Score a link", score_page: "Page changes", compare_options: "Compare options", site_plan: "Site plan" };
+export const JOB_LABEL: Record<JobKind, string> = { score_placement: "Score a link", score_page: "Page changes", compare_options: "Compare options", site_plan: "Site plan", gbp_decide: "Business profile gap" };
 export const STATUS_LABEL: Record<JobStatus, string> = { queued: "Waiting", claimed: "Running", done: "Done", failed: "Failed", cancelled: "Cancelled" };
 
 // --- the site plan (docs/LINKMAP-API-CONTRACT.md §10) ---------------------------------------------------------------------------------

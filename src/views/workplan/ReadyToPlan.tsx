@@ -39,8 +39,10 @@ function LinkmapList({ projectId, months }: { projectId: string; months: string[
               {d.why && <p className="mt-0.5 text-muted-foreground">{d.why}</p>}
               <p className="mt-0.5 text-[11px] text-muted-foreground">
                 LinkMap · {ago(d.scoredAt)}
+                {d.ownerOnly ? " · owner only" : ""}
+                {d.kind === "gbp" && d.keyword ? ` · keyword: ${d.keyword}` : ""}
                 {d.kind === "page-change" && d.pageUrl ? ` · ${d.pageUrl}${d.keyword ? ` · keyword: ${d.keyword}` : ""}` : ""}
-                {d.evidence.length ? ` · seen on ${d.evidence.slice(0, 2).join(", ")}` : ""}
+                {d.evidence.length && d.kind !== "gbp" ? ` · seen on ${d.evidence.slice(0, 2).join(", ")}` : ""}
               </p>
               {d.stale && <p className="text-[11px] text-amber-700">Out of date: score it again before acting on it.</p>}
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">

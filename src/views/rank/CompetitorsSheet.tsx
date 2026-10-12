@@ -20,6 +20,7 @@ import { ResultLink } from "@/components/ResultLink";
 import { WhatItTakesPanel } from "@/views/rank/WhatItTakes";
 import { PageChangesCard } from "@/components/LinkmapScore";
 import { CheckedFromEditor } from "@/views/rank/CheckedFrom";
+import { MapCompetitorsSection } from "@/views/rank/MapCompetitors";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -183,6 +184,10 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
               </Button>
             </div>
             {error && <p className="mt-1 text-xs text-rose-600">{error}</p>}
+          </Section>
+
+          <Section title="Map pack competitors (business profile)">
+            <MapCompetitorsSection project={project} keyword={keyword} open={open} />
           </Section>
 
           <Section title="What it takes">

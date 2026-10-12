@@ -3,6 +3,7 @@
 import type { GbpTable, FixItem } from "./compare";
 import type { GbpProfile, GbpReview, GbpTracking, ReviewStats } from "./types";
 import type { TrackingCost } from "./tracking";
+import type { BusinessGap } from "./gap";
 
 export interface GbpCompareResponse {
   asOf: number;
@@ -13,10 +14,16 @@ export interface GbpCompareResponse {
   trackedBusinesses: { cid: string; name: string; isYou: boolean; domain: string | null }[];
   cost: TrackingCost;
   runs: Record<string, { okAt: number | null; failAt: number | null; failReason: string | null }>;
+  /** Map competitors chosen on the main keywords. */
+  mapCompetitorsChosen?: number;
+  /** What the switch would read and cost a month if the owner agreed to read every chosen business (the switch reads what was agreed). */
+  wouldRead?: { businesses: number; cost: TrackingCost };
 }
 
 export interface GbpPlanResponse {
   hasMaps: boolean;
+  /** How many of the businesses are map competitors the owner chose for main keywords (read first). */
+  chosen?: number;
   businesses: { cid: string; name: string; isYou: boolean; domain: string | null }[];
   cost: TrackingCost;
 }
@@ -35,6 +42,18 @@ export const gbpCompare = (projectId: string) => call<GbpCompareResponse & { ok:
 /** Who a switch would read and what it would cost a month, for a choice of options. Spends nothing. */
 export const gbpPlan = (projectId: string, o: { reviews: boolean; posts: boolean; backfill: boolean }) =>
   call<GbpPlanResponse & { ok: true }>("GET", `plan?client=${c(projectId)}&reviews=${o.reviews ? 1 : 0}&posts=${o.posts ? 1 : 0}&backfill=${o.backfill ? 1 : 0}`);
+
+/** The profile gap of one keyword against the map competitors chosen for it. Spends nothing. */
+export interface GbpGapResponse {
+  keyword: string;
+  main: boolean;
+  hasMaps: boolean;
+  gbpTracking: boolean;
+  mapCompetitors: { cid: string; name: string; domain: string | null; chosenBy: "user" | "claude"; since: number }[];
+  fingerprint: string;
+  gap: BusinessGap;
+}
+export const gbpGap = (projectId: string, keyword: string) => call<GbpGapResponse & { ok: true }>("GET", `gap?client=${c(projectId)}&keyword=${encodeURIComponent(keyword)}`);
 
 export const gbpReviews = (projectId: string, cid: string, unansweredOnly = false) =>
   call<{ ok: true; stats: ReviewStats; reviews: GbpReview[] }>("GET", `reviews?client=${c(projectId)}&cid=${c(cid)}${unansweredOnly ? "&unansweredOnly=1" : ""}&limit=40`);

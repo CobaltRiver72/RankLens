@@ -26,8 +26,8 @@ export function useDecisions(projectId: string) {
   const items = useLiveQuery(() => db.linkPlanItem.where("projectId").equals(projectId).toArray(), [projectId]) ?? [];
   const load = React.useCallback(async () => {
     try {
-      const [a, b] = await Promise.all([lmResults<unknown>(projectId, "score_placement"), lmResults<unknown>(projectId, "score_page")]);
-      setAll(decisionsFromResults(projectId, [...a.results, ...b.results], { domain }));
+      const [a, b, c] = await Promise.all([lmResults<unknown>(projectId, "score_placement"), lmResults<unknown>(projectId, "score_page"), lmResults<unknown>(projectId, "gbp_decide")]);
+      setAll(decisionsFromResults(projectId, [...a.results, ...b.results, ...c.results], { domain }));
       setOn(a.on);
       setError(null);
     } catch (e) {
