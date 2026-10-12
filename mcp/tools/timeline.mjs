@@ -13,6 +13,19 @@ async function learn(pathAndQuery) {
   return body;
 }
 
+/**
+ * One change's outcome (server/learnData.mjs outcome()) as change_outcome shows it; the LinkMap work-results read (contract §13.1) shows
+ * the same, so the two cannot differ.
+ */
+export const outcomeView = (o) => ({
+  day: o.day,
+  scope: o.scope,
+  readFor: o.subjectKeywords,
+  untouchedKeywords: o.controlKeywords,
+  results: o.results.map((r) => ({ measure: r.measure, source: r.source, verdict: r.outcome.verdict, note: r.outcome.note, basisDays: r.outcome.basis, windows: r.outcome.windows, control: r.outcome.control, label: r.outcome.label2 })),
+  alsoNearThisDay: o.overlaps.map((e) => ({ day: e.day, source: e.source, title: e.title })),
+});
+
 export function registerTimelineTools(server) {
   server.registerTool(
     "client_timeline",
@@ -63,7 +76,7 @@ export function registerTimelineTools(server) {
       if (scope !== "site" && !value) throw new Error("A page or keyword scope needs a value.");
       const p = await resolveProject(project);
       const o = await learn(`outcome?client=${encodeURIComponent(p.id)}&kind=${scope}${scope === "site" ? "" : `&value=${encodeURIComponent(value)}`}&day=${day}${event ? `&event=${encodeURIComponent(event)}` : ""}`);
-      return json({ project: projectRef(p), day: o.day, scope: o.scope, readFor: o.subjectKeywords, untouchedKeywords: o.controlKeywords, results: o.results.map((r) => ({ measure: r.measure, source: r.source, verdict: r.outcome.verdict, note: r.outcome.note, basisDays: r.outcome.basis, windows: r.outcome.windows, control: r.outcome.control, label: r.outcome.label2 })), alsoNearThisDay: o.overlaps.map((e) => ({ day: e.day, source: e.source, title: e.title })) });
+      return json({ project: projectRef(p), ...outcomeView(o) });
     }),
   );
 

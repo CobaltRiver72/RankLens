@@ -968,6 +968,8 @@ async function startPlacementMonitor() {
  */
 /** The GSC store as the LinkMap read API uses it ({ read, info }); set by openGsc once the store is open, null until then or without one. */
 let gscAccess = null;
+/** What the URL Inspection timer needs from the GSC store (the store and the "Google is connected" check); set by openGsc. */
+let gscInspection = null;
 /** The read API's page facts (Search Console clicks, backlinks), for the site plan's safety checks; set by mountV1Read. */
 let pageFactsFn = null;
 
@@ -981,6 +983,9 @@ async function mountV1Read(store) {
   setTransport(createInProcessFetch(handleRequest, () => ({ cookie: issueCookie(SESSION_SECRET, SESSION_EPOCH).split(";")[0], "x-ranklens-internal": INTERNAL_SECRET })));
   const read = createV1Read({ vault: M.createInProcessVault(vault.handle, "linkmap-api"), store, sendJson: json, gsc: () => gscAccess });
   v1Api.add(...read.routes);
+  // The reads LinkMap asked for in contract §13 (work results, reviews, competitor links, indexing), built on the same helpers.
+  const { createV1MoreReads } = await import("./v1MoreReads.mjs");
+  v1Api.add(...createV1MoreReads({ base: read, store, sendJson: json, gsc: () => gscAccess, learn: () => getLearnData() }).routes);
   pageFactsFn = { backlinkFacts: read.backlinkFacts, usableGsc: read.usableGsc };
 }
 
@@ -1412,7 +1417,31 @@ async function main() {
     void startPageWatch();
     void startCosts();
     void startHistory();
+    void startUrlInspection();
   });
+}
+
+/**
+ * Google's indexed pages (contract §13.7, urlInspection.mjs): URL Inspection for the known pages of clients the owner connected to
+ * Search Console, weekly, paced, at most 2,000 a day per property. Free and read-only; nothing runs without a Google connection.
+ * RANKLENS_URL_INSPECTION=0 turns it off.
+ */
+async function startUrlInspection() {
+  if (!gscInspection) return;
+  if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_URL_INSPECTION ?? "").trim())) return console.log("[ranklens] indexing   URL Inspection off (RANKLENS_URL_INSPECTION=0)");
+  try {
+    const { createUrlInspector } = await import("./urlInspection.mjs");
+    const M = await import("./placementMonitor.mjs");
+    createUrlInspector({
+      gsc: gscInspection.store,
+      vault: M.createInProcessVault(vault.handle, "url-inspection"),
+      canSync: gscInspection.canSync,
+      inspect: async (site, url) => (await import("../companion/gsc.mjs")).inspectUrl(site, url),
+    }).start();
+    console.log("[ranklens] indexing   URL Inspection weekly for connected clients (free, paced, at most 2,000 a day per property)");
+  } catch (e) {
+    console.error("[ranklens] URL Inspection failed to start:", e);
+  }
 }
 
 /**
@@ -1464,7 +1493,10 @@ async function openGsc() {
   gscAccess = {
     read: reader ? reader.read : async (fn, ...args) => store[fn](...args),
     info: (site) => ({ tracked: store.trackedSites().includes(site), history: historyOf(store, site) }),
+    // Google's URL Inspection answers, newest per page (contract §13.7): small reads on this connection.
+    inspections: (site) => store.latestInspections(site),
   };
+  gscInspection = { store, canSync: googleConnected };
   const selfTest = createSelfTestRunner({ dir: path.join(STATE_DIR, "gsc-selftest") });
   gscApi = createGscApi({
     store,

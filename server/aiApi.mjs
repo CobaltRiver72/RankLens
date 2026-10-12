@@ -36,6 +36,7 @@ import { DEFAULT_TRACKING } from "../src/lib/ai/types.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { isSandbox } from "./aiProviders.mjs";
 import { readJsonBody } from "./v1Api.mjs";
+import { pageOf } from "./v1Paging.mjs";
 
 const bad = (status, code, message) => Object.assign(new Error(message), { status, code });
 const DAY = 86_400_000;
@@ -126,6 +127,42 @@ export function createAiApi({ store, scheduler, vault, sendJson, env = process.e
     const disc = t.mentions ? store.mentions(p.id) : null;
     if (disc?.pulledAt) out.discovery = discoveryOut(disc);
     return guardPayload(out).payload;
+  }
+  /**
+   * The answer text of the newest cycle's runs (contract §13.4, `?answers=1`): who each answer names, in order, and the stored markdown,
+   * capped at 20,000 characters. Brand checks are included and flagged: "what AI says about competitors but not us" is the runs where a
+   * competitor is named and the client isn't, outside brand checks. Every text passes the hard-rule guard.
+   */
+  function v1Answers(p, url, { promptId = null, platform = null } = {}) {
+    const allRows = store.rows(p.id, { from: now() - SOURCE_WINDOW });
+    const cyc = latestCycle(allRows);
+    const brand = brandIds(p);
+    const prompts = new Map((p.aiPrompts ?? []).map((x) => [x.id, x]));
+    const CAP = 20_000;
+    const runs = cyc.rows
+      .filter((r) => (!promptId || r.promptId === promptId) && (!platform || r.platform === platform))
+      .sort((a, b) => String(a.promptId).localeCompare(String(b.promptId)) || String(a.platform).localeCompare(String(b.platform)) || (a.sample ?? 0) - (b.sample ?? 0));
+    // Paged like every list (an answer can be 20,000 characters): `cursor` and `limit` page the answers.
+    const pg = pageOf(runs, url);
+    const out = pg.items.map((r) => {
+      const one = store.answer(r.id);
+      const md = one?.answer?.markdown ?? "";
+      const named = (r.named ?? []).map((n) => ({ name: n.name, who: n.who ?? null }));
+      return {
+        runId: r.id,
+        promptId: r.promptId,
+        prompt: prompts.get(r.promptId)?.text ?? one?.promptText ?? null,
+        platform: r.platform,
+        sample: r.sample ?? 1,
+        answeredAt: r.at ? new Date(r.at).toISOString() : null,
+        brandCheck: brand.has(r.promptId),
+        named,
+        clientNamed: named.some((n) => n.who === "client") || !!r.mentioned,
+        text: md.slice(0, CAP),
+        truncated: md.length > CAP,
+      };
+    });
+    return { ...guardPayload({ answersCycleAt: cyc.cycleAt ? new Date(cyc.cycleAt).toISOString() : null, answersTotal: pg.total, answers: out }).payload, nextCursor: pg.nextCursor };
   }
   const enabled = (p) => trackingOf(p).platforms.map(platformOf).filter(Boolean);
 
@@ -301,11 +338,14 @@ export function createAiApi({ store, scheduler, vault, sendJson, env = process.e
       method: "GET",
       path: /^\/api\/v1\/clients\/([^/]+)\/ai$/,
       scope: "read",
-      handler: async ({ res, params }) => {
+      handler: async ({ res, url, params }) => {
         const snap = await vault.read(["project"]);
         const p = snap?.tables.project?.find((x) => x && (x.id === params[0] || x.apiClientId === params[0]) && !x.trashedAt && !x.deletedAt);
         if (!p) throw bad(404, "not-found", "No such client.");
-        sendJson(res, 200, { ok: true, schemaVersion: 1, client: { id: p.id, name: p.name, domain: projectDomain(p) ?? null }, asOf: new Date(now()).toISOString(), ...v1Payload(p) });
+        // Without answers=1 the body is exactly as before (§9); with it, the newest cycle's answers are added (§13.4).
+        const q = (k) => url?.searchParams.get(k) || null;
+        const answers = q("answers") === "1" ? v1Answers(p, url, { promptId: q("promptId"), platform: q("platform") }) : null;
+        sendJson(res, 200, { ok: true, schemaVersion: 1, client: { id: p.id, name: p.name, domain: projectDomain(p) ?? null }, asOf: new Date(now()).toISOString(), ...v1Payload(p), ...(answers ?? {}) });
       },
     },
   ];

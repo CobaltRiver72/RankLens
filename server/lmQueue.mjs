@@ -31,6 +31,8 @@ export const MAX_ATTEMPTS = 3;
 export const BACKOFF_MS = 5 * 60_000;
 export const KINDS = ["score_placement", "score_page", "compare_options", "site_plan"];
 const MAX_PAYLOAD_BYTES = 256 * 1024;
+// A page's changes may carry AI drafts of up to 20,000 characters each (contract §13.6): a score_page result may be up to 1 MB.
+const MAX_PAGE_PAYLOAD_BYTES = 1024 * 1024;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS lm_job (
@@ -145,7 +147,8 @@ export function checkSubject(kind, subject) {
 export function checkPayload(kind, payload) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw E(400, "bad-request", "result must be an object");
   if (payload.schemaVersion !== 1) throw E(400, "bad-request", "result.schemaVersion must be 1");
-  if (Buffer.byteLength(JSON.stringify(payload)) > MAX_PAYLOAD_BYTES) throw E(413, "too-large", "result is over 256 KB");
+  const cap = kind === "score_page" ? MAX_PAGE_PAYLOAD_BYTES : MAX_PAYLOAD_BYTES;
+  if (Buffer.byteLength(JSON.stringify(payload)) > cap) throw E(413, "too-large", `result is over ${cap === MAX_PAYLOAD_BYTES ? "256 KB" : "1 MB"}`);
   const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
   const num = (v, name) => {
     if (v !== null && v !== undefined && !(typeof v === "number" && Number.isFinite(v))) throw E(400, "bad-request", `${name} must be a number or null`);
@@ -194,6 +197,26 @@ export function checkPayload(kind, payload) {
         str(x.type, `changes[${i}].type`);
         str(x.why, `changes[${i}].why`);
         if (x.evidence !== undefined) strs(x.evidence, `changes[${i}].evidence`);
+        // Contract §13.5: a stable subject (the key is made from it), page-role options, backlink-redirect facts.
+        str(x.subject, `changes[${i}].subject`);
+        str(x.from, `changes[${i}].from`);
+        str(x.target, `changes[${i}].target`);
+        num(x.hops, `changes[${i}].hops`);
+        num(x.finalStatus, `changes[${i}].finalStatus`);
+        num(x.referringDomains, `changes[${i}].referringDomains`);
+        if (x.options !== undefined && !(Array.isArray(x.options) && x.options.every((o) => isObj(o) && typeof o.page === "string" && (o.label === undefined || typeof o.label === "string")))) throw E(400, "bad-request", `changes[${i}].options must be a list of { page, label }`);
+        // §13.6: an AI draft of the fix. An unknown `for` is kept as text.
+        if (x.draft !== undefined && x.draft !== null) {
+          const d = x.draft;
+          if (!isObj(d) || typeof d.text !== "string") throw E(400, "bad-request", `changes[${i}].draft must be { text, format, for }`);
+          if (d.text.length > 20_000) throw E(400, "bad-request", `changes[${i}].draft.text is over 20,000 characters`);
+          if (d.format !== undefined && !["html", "markdown", "plain"].includes(d.format)) throw E(400, "bad-request", `changes[${i}].draft.format must be html, markdown or plain`);
+          str(d.for, `changes[${i}].draft.for`);
+          str(d.before, `changes[${i}].draft.before`);
+          if (typeof d.before === "string" && d.before.length > 20_000) throw E(400, "bad-request", `changes[${i}].draft.before is over 20,000 characters`);
+          if (d.gate !== undefined && d.gate !== null && !["PASS", "WARN"].includes(d.gate)) throw E(400, "bad-request", `changes[${i}].draft.gate must be PASS or WARN`);
+          if (d.factsUsed !== undefined && !(Array.isArray(d.factsUsed) && d.factsUsed.every((f) => isObj(f) && ["label", "value", "from"].every((k) => f[k] === undefined || typeof f[k] === "string")))) throw E(400, "bad-request", `changes[${i}].draft.factsUsed must be a list of { label, value, from }`);
+        }
       });
     }
     if (payload.entityGaps !== undefined) {

@@ -43,11 +43,10 @@ import { clearTableCache, readTables } from "../mcp/vaultWrite.mjs";
 import { coverageOf, pageDetail, pagesReport } from "./gscPages.mjs";
 import { foldKey } from "../src/lib/gsc/pageWindows.ts";
 import { web2Kind } from "../src/lib/backlinks/web2Hosts.ts";
+import { pageOf } from "./v1Paging.mjs";
 
 const SCHEMA_VERSION = 1;
 const TEXT_CAP = 200 * 1024;
-const MAX_LIMIT = 1000;
-const DEFAULT_LIMIT = 200;
 
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 const sha256 = (s) => crypto.createHash("sha256").update(s).digest("hex");
@@ -75,20 +74,8 @@ export function capText(text) {
   return { text: cut, truncated: true };
 }
 
-/** A page of a list: `cursor` is an opaque offset. */
-export function pageOf(rows, url) {
-  const limit = Math.min(MAX_LIMIT, Math.max(1, Number(url.searchParams.get("limit")) || DEFAULT_LIMIT));
-  let offset = 0;
-  const c = url.searchParams.get("cursor");
-  if (c) {
-    const n = Number(Buffer.from(c, "base64url").toString("utf8"));
-    if (!Number.isInteger(n) || n < 0) throw fail(400, "bad-request", "bad cursor");
-    offset = n;
-  }
-  const items = rows.slice(offset, offset + limit);
-  const next = offset + limit < rows.length ? Buffer.from(String(offset + limit)).toString("base64url") : null;
-  return { items, nextCursor: next, total: rows.length };
-}
+/** A page of a list (server/v1Paging.mjs): `cursor` is an opaque offset. */
+export { pageOf };
 
 const urlKeyOf = (u) => (u ? canonicalUrlKey(u) : null);
 const sameKey = (a, b) => {
@@ -646,5 +633,5 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
     });
   });
 
-  return { routes: R, passRateLimit, backlinkFacts, usableGsc };
+  return { routes: R, passRateLimit, backlinkFacts, usableGsc, projectOf, envelope, expFor, tablesOf, forClient };
 }

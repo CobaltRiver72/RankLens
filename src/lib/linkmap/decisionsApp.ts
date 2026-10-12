@@ -5,7 +5,7 @@ import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, type LinkPlanItem } from "@/lib/db";
 import { lmResults } from "@/lib/linkmap/client";
-import { applyPlan, decisionRowId, decisionsFromResults, stateOf, valueProblem, workInputOf, workItemIdOf, type Decision } from "@/lib/linkmap/decisions";
+import { addProblem, applyPlan, decisionRowId, decisionsFromResults, stateOf, valueProblem, workInputOf, workItemIdOf, type Decision } from "@/lib/linkmap/decisions";
 import { projectDomain } from "@/lib/projectDomain";
 import { buildWorkItem } from "@/lib/work/model";
 import { monthKey, todayIso } from "@/lib/work/store";
@@ -45,14 +45,23 @@ export function useDecisions(projectId: string) {
   return { states, on, error, reload: load, itemById };
 }
 
-/** Add to the Work Plan: one item, the same id and dedupe key whoever adds it, so twice adds nothing. */
-export async function addDecisionToWorkPlan(d: Decision, item?: Pick<LinkPlanItem, "targetPage">): Promise<{ added: boolean; id: string }> {
+/**
+ * Add to the Work Plan: one item, the same id and dedupe key whoever adds it, so twice adds nothing. A page-role card needs the owner's
+ * `choice` (one of its pages); a backlink-redirect the site plan already covers adds nothing (one redirect, one work item).
+ */
+export async function addDecisionToWorkPlan(d: Decision, item?: Pick<LinkPlanItem, "targetPage">, choice?: string): Promise<{ added: boolean; id: string }> {
   if (d.stale) throw new Error("This was scored on content that has since changed. Score it again first.");
+  const need = addProblem(d, choice);
+  if (need) throw new Error(need);
   const id = workItemIdOf(d.projectId, d.key);
-  const existing = (await db.workItem.where("projectId").equals(d.projectId).toArray()).find((w) => w.dedupeKey === d.key);
+  const work = await db.workItem.where("projectId").equals(d.projectId).toArray();
+  const existing = work.find((w) => w.dedupeKey === d.key);
   if (existing) return { added: false, id: existing.id };
+  const rows = await db.lmDecision.where("projectId").equals(d.projectId).toArray();
+  const st = stateOf(d, rows, work);
+  if (st.coveredBy === "site-plan") return { added: false, id: st.workItemId ?? "" };
   if (await db.lmDecision.get(decisionRowId(d.projectId, d.key))) throw new Error("This was dismissed or applied already.");
-  const row = buildWorkItem({ ...workInputOf(d, { pageUrl: item?.targetPage }), projectId: d.projectId }, id, { now: Date.now(), today: todayIso(), month: monthKey(new Date()) });
+  const row = buildWorkItem({ ...workInputOf(d, { pageUrl: item?.targetPage }, { choice }), projectId: d.projectId }, id, { now: Date.now(), today: todayIso(), month: monthKey(new Date()) });
   await db.workItem.put(row);
   return { added: true, id };
 }

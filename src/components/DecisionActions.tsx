@@ -5,7 +5,7 @@ import * as React from "react";
 import { Loader2 } from "lucide-react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db";
-import { applyPlan, stateOf, workInputOf, type Decision } from "@/lib/linkmap/decisions";
+import { addProblem, applyPlan, stateOf, workInputOf, type Decision } from "@/lib/linkmap/decisions";
 import { addDecisionToWorkPlan, applyBlock, applyDecision, dismissDecision } from "@/lib/linkmap/decisionsApp";
 import { kindLabel } from "@/lib/work/types";
 import { projectDomain } from "@/lib/projectDomain";
@@ -22,10 +22,14 @@ export function DecisionActions({ d }: { d: Decision }) {
   const [ask, setAsk] = React.useState<"apply" | "add" | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const st = stateOf(d, rows, work).state;
+  // page-role: the page the owner picks (no default).
+  const [choice, setChoice] = React.useState<string | undefined>(undefined);
+  const where = stateOf(d, rows, work);
+  const st = where.state;
   const block = applyBlock(d, item, kit?.status === "sent", project ? (projectDomain(project) ?? undefined) : undefined);
   const plan = applyPlan(d, item);
-  const w = workInputOf(d, { pageUrl: item?.targetPage });
+  const w = workInputOf(d, { pageUrl: item?.targetPage }, { choice });
+  const needs = addProblem(d, choice);
 
   async function run(f: () => Promise<{ refused?: string[] } | void>) {
     setBusy(true);
@@ -41,18 +45,34 @@ export function DecisionActions({ d }: { d: Decision }) {
     }
   }
 
+  if (where.coveredBy === "site-plan") return <p className="mt-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">Covered by the site plan's redirect for this address: one redirect, one work item.</p>;
   if (st !== "pending") return <p className="mt-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">{SAY[st]}.</p>;
   return (
     <div className="mt-1.5 space-y-1.5">
       {d.stale && <p className="text-[11px] text-amber-700">Out of date: the record changed since this was scored. Score again before acting on it.</p>}
       {!d.stale && !d.current && d.apply.length > 0 && <p className="text-[11px] text-muted-foreground">Can't tell if it is still current, so it can be added but not applied: score again to apply it.</p>}
+      {d.changeType === "page-role" && (
+        <fieldset className="space-y-0.5 text-[11px]">
+          <legend className="text-muted-foreground">Which page should rank first? (your choice; nothing is preselected)</legend>
+          {(d.options ?? []).map((o) => (
+            <label key={o.page} className="flex items-start gap-1.5 [overflow-wrap:anywhere]">
+              <input type="radio" name={`role-${d.key}`} className="mt-0.5" checked={choice === o.page} onChange={() => setChoice(o.page)} />
+              <span>
+                {o.label}
+                {o.label !== o.page && <span className="block text-muted-foreground">{o.page}</span>}
+              </span>
+            </label>
+          ))}
+          {!d.options?.length && <p className="text-muted-foreground">LinkMap gave no pages of this site to choose from.</p>}
+        </fieldset>
+      )}
       <div className="flex flex-wrap gap-1.5">
         {d.apply.length > 0 && (
           <Button size="sm" variant="outline" disabled={busy || !!block} title={block ?? ""} onClick={() => setAsk(ask === "apply" ? null : "apply")}>
             Apply
           </Button>
         )}
-        <Button size="sm" variant="outline" disabled={busy || d.stale} onClick={() => setAsk(ask === "add" ? null : "add")}>
+        <Button size="sm" variant="outline" disabled={busy || d.stale || !!needs} title={needs ?? ""} onClick={() => setAsk(ask === "add" ? null : "add")}>
           Add to Work Plan
         </Button>
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run(() => dismissDecision(d))}>
@@ -83,7 +103,7 @@ export function DecisionActions({ d }: { d: Decision }) {
       )}
       {ask === "add" && (
         <div className="space-y-1 rounded-md border bg-background p-2 text-xs">
-          <p className="font-medium">This adds one item to the Work Plan (this month, planned):</p>
+          <p className="font-medium">This adds one item to the Work Plan (this month, planned){d.draft ? ", with LinkMap's draft in its notes" : ""}:</p>
           <p className="[overflow-wrap:anywhere]">
             {w.title}
             <span className="block text-muted-foreground">
@@ -93,7 +113,7 @@ export function DecisionActions({ d }: { d: Decision }) {
             </span>
           </p>
           <div className="flex gap-1.5">
-            <Button size="sm" disabled={busy} onClick={() => void run(() => addDecisionToWorkPlan(d, item).then(() => undefined))}>
+            <Button size="sm" disabled={busy} onClick={() => void run(() => addDecisionToWorkPlan(d, item, choice).then(() => undefined))}>
               {busy && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Yes, add it
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setAsk(null)}>

@@ -19,6 +19,7 @@
 //   GET  /api/v1/clients/:id/site-plan                 the newest plan(s) with each page's state back (§10.4)
 //   POST /api/v1/clients/:id/findings                  scope results: a crawl's findings, one group per rule, into the Issues register (§12)
 //   GET  /api/v1/clients/:id/findings                  scope read: {ok, schemaVersion, items: [{rule, status, fixedOn, wontFix}], nextCursor} (§12.3)
+//   GET  /api/v1/clients/:id/decisions                 scope read: every decision on LinkMap's suggestions and page changes, and where it stands (§13.5)
 //
 // Nothing is queued for a client whose "Send to LinkMap" switch is off, and a job already queued for a client that is switched
 // off is not handed to a worker. The switch is `project.linkmapSync = { on, since }` (a vault field the browser sets).
@@ -31,6 +32,8 @@ import { readJsonBody } from "./v1Api.mjs";
 import { guardJob, guardResult } from "./lmGuard.mjs";
 import { PlanError, checkSitePlanPayload } from "../src/lib/siteplan/plan.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
+import { decisionsFromResults, stateOf } from "../src/lib/linkmap/decisions.ts";
+import { pageOf } from "./v1Paging.mjs";
 
 const MAX_NEW_PER_SCAN = 50;
 const bad = (status, code, message) => Object.assign(new Error(message), { status, code });
@@ -191,6 +194,53 @@ export function createLmApi({ queue, vault, sendJson, sitePlan = null, observati
       },
     },
   );
+
+  // Every decision RankLens holds on LinkMap's suggestions and page changes, and where each stands (contract §13.5): the same rules as the
+  // app's cards and the MCP (src/lib/linkmap/decisions.ts), read from the newest result of each record. LinkMap shows each card's state from it.
+  v1Routes.push({
+    method: "GET",
+    path: /^\/api\/v1\/clients\/([^/]+)\/decisions$/,
+    scope: "read",
+    handler: async ({ res, url, params }) => {
+      const pr = await projectOf(params[0]);
+      const tables = (await vault.read([...SCAN_TABLES, "workItem", "lmDecision"]))?.tables ?? {};
+      const hashes = currentHashes({ project: pr, tables });
+      const results = ["score_placement", "score_page"].flatMap((k) => queue.latestResults(pr.id, k, hashes)).map(guardResult);
+      const mine = (rows) => (rows || []).filter((r) => r && r.projectId === pr.id);
+      const rows = mine(tables.lmDecision);
+      const work = mine(tables.workItem);
+      const items = new Map(mine(tables.linkPlanItem).map((i) => [i.id, i]));
+      const iso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
+      const list = decisionsFromResults(pr.id, results, { domain: projectDomain(pr) ?? undefined }).map((d) => {
+        const st = stateOf(d, rows, work);
+        const w = st.workItemId ? work.find((x) => x.id === st.workItemId) : null;
+        // open: nothing decided yet; stale: nothing decided and the record changed since it was scored (score it again first).
+        const state = st.state === "pending" ? (d.stale ? "stale" : "open") : st.state;
+        return {
+          key: d.key,
+          kind: d.kind,
+          type: d.changeType ?? null,
+          subject: d.subject ?? null,
+          page: d.kind === "page-change" ? (d.pageUrl ?? null) : (items.get(d.itemId)?.targetPage ?? null),
+          keyword: d.keyword ?? null,
+          ...(d.kind === "suggestion" ? { itemId: d.itemId, stage: d.stage ?? null } : {}),
+          what: d.what,
+          state,
+          decidedAt: iso(st.at ?? w?.createdAt),
+          workItemId: st.workItemId ?? null,
+          workItemStatus: w?.status ?? null,
+          ...(st.coveredBy ? { coveredBy: st.coveredBy } : {}),
+          // page-role: the page the owner chose, as the work item names it.
+          ...(d.changeType === "page-role" ? { options: d.options ?? [], choice: w?.subjectValue ?? null } : {}),
+          ...(d.redirect ? { redirect: d.redirect } : {}),
+          hasDraft: !!d.draft,
+          scoredAt: iso(d.scoredAt),
+        };
+      });
+      const pg = pageOf(list, url);
+      sendJson(res, 200, { ok: true, schemaVersion: 1, client: { id: pr.id, name: pr.name, domain: projectDomain(pr) ?? null }, asOf: new Date(now()).toISOString(), sendToLinkmap: switchedOn(pr), items: pg.items, nextCursor: pg.nextCursor });
+    },
+  });
 
   // The newest plan(s) with each page's state, for LinkMap to show (it never asks for approval itself).
   v1Routes.push({

@@ -73,6 +73,47 @@ export async function computeWorkResults({ client, picked, tables, all, today })
   return { raw, results };
 }
 
+/** A client's finished work items (done, with a done day), newest first, narrowed by day, kind or one id. */
+export function doneWorkItems(all, { since, until, kind, workItemId } = {}) {
+  return all
+    .filter((w) => w.status === "done" && w.doneOn && (!since || w.doneOn >= since) && (!until || w.doneOn <= until) && (!kind || w.kind === kind) && (!workItemId || w.id === workItemId))
+    .sort((a, b) => b.doneOn.localeCompare(a.doneOn));
+}
+
+/**
+ * The work_results answer for one client: the MCP tool and the LinkMap read (GET /api/v1/clients/:id/work-results, contract §13.1) both
+ * return this, so the two cannot differ. `workItemId` narrows it to one finished item.
+ * @param {{ id: string, name: string }} p  the project row
+ */
+export async function workResultsOf(p, { since, until, kind, limit = 40, workItemId } = {}) {
+  const client = await gscClientForProject(p.id);
+  const { tables } = await readTables(["workItem", "annotation", "googleUpdate"]);
+  const all = (tables.workItem || []).filter((w) => w.projectId === p.id);
+  const done = doneWorkItems(all, { since, until, kind, workItemId });
+  const readable = done.filter((w) => measurable(w).ok);
+  const picked = readable.slice(0, limit);
+  if (!client) {
+    return {
+      project: projectRef(p),
+      searchConsole: { connected: false, note: "This client isn't connected to Search Console (the user connects it on Imports), so there is no history to compare." },
+      doneItems: done.length,
+      results: [],
+    };
+  }
+  const today = isoDay(Date.now());
+  const { results } = await computeWorkResults({ client, picked, tables, all, today });
+  return {
+    project: projectRef(p),
+    searchConsole: { connected: true },
+    doneItems: done.length,
+    notMeasurable: done.length - readable.length,
+    read: results.length,
+    skippedByLimit: Math.max(0, readable.length - picked.length),
+    results,
+    note: "Correlation, not proof: read each result with the overlaps listed beside it. Verdicts are judged against the whole site's move in the same days. Which kinds of work tend to move things: what_works (the app's What Worked).",
+  };
+}
+
 export function registerWorkResultsTools(server) {
   server.registerTool(
     "work_results",
@@ -88,36 +129,6 @@ export function registerWorkResultsTools(server) {
         limit: z.number().int().min(1).max(100).optional().describe("Most items to read (default 40, newest first): each one reads the store."),
       },
     },
-    guarded(async ({ project, since, until, kind, limit = 40 }) => {
-      const p = await resolveProject(project);
-      const client = await gscClientForProject(p.id);
-      const { tables } = await readTables(["workItem", "annotation", "googleUpdate"]);
-      const all = (tables.workItem || []).filter((w) => w.projectId === p.id);
-      const done = all
-        .filter((w) => w.status === "done" && w.doneOn && (!since || w.doneOn >= since) && (!until || w.doneOn <= until) && (!kind || w.kind === kind))
-        .sort((a, b) => b.doneOn.localeCompare(a.doneOn));
-      const readable = done.filter((w) => measurable(w).ok);
-      const picked = readable.slice(0, limit);
-      if (!client) {
-        return json({
-          project: projectRef(p),
-          searchConsole: { connected: false, note: "This client isn't connected to Search Console (the user connects it on Imports), so there is no history to compare." },
-          doneItems: done.length,
-          results: [],
-        });
-      }
-      const today = isoDay(Date.now());
-      const { results } = await computeWorkResults({ client, picked, tables, all, today });
-      return json({
-        project: projectRef(p),
-        searchConsole: { connected: true },
-        doneItems: done.length,
-        notMeasurable: done.length - readable.length,
-        read: results.length,
-        skippedByLimit: Math.max(0, readable.length - picked.length),
-        results,
-        note: "Correlation, not proof: read each result with the overlaps listed beside it. Verdicts are judged against the whole site's move in the same days. Which kinds of work tend to move things: what_works (the app's What Worked).",
-      });
-    }),
+    guarded(async ({ project, since, until, kind, limit = 40 }) => json(await workResultsOf(await resolveProject(project), { since, until, kind, limit }))),
   );
 }

@@ -185,6 +185,52 @@ export function PlacementScoreResult({ p, withheld, failed, decisions }: { p: Pl
   );
 }
 
+/** A backlink-redirect card's facts: the old address, the hops, where it ends, how many sites link to it, the one-hop target proposed. */
+function RedirectLine({ r }: { r: NonNullable<Decision["redirect"]> }) {
+  return (
+    <span className="mt-0.5 block text-[11px] text-muted-foreground">
+      Redirect from {r.from}
+      {r.hops != null ? ` · ${r.hops} hop${r.hops === 1 ? "" : "s"}` : ""}
+      {r.finalStatus != null ? ` · ends in ${r.finalStatus}` : ""}
+      {r.referringDomains != null ? ` · ${r.referringDomains} linking site${r.referringDomains === 1 ? "" : "s"}` : ""}
+      {r.target ? ` · proposed: one hop to ${r.target}` : ""}
+    </span>
+  );
+}
+
+/** LinkMap's draft of the fix (contract §13.6), shown as plain text: never rendered as HTML and never applied to the site by RankLens. */
+function DraftBlock({ x }: { x: NonNullable<Decision["draft"]> }) {
+  return (
+    <details className="mt-1 rounded border bg-background p-1.5 text-[11px]">
+      <summary className="cursor-pointer font-medium">
+        Draft: {x.for.replace(/_/g, " ")} ({x.format}){x.gate ? ` · ${x.gate}` : ""}
+      </summary>
+      {x.before && (
+        <div className="mt-1">
+          <span className="text-muted-foreground">Now on the page:</span>
+          <pre className="max-h-40 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] font-sans">{x.before}</pre>
+        </div>
+      )}
+      <div className="mt-1">
+        <span className="text-muted-foreground">Draft:</span>
+        <pre className="max-h-60 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] font-sans">{x.text}</pre>
+        {x.truncated && <span className="text-muted-foreground">Cut at 20,000 characters.</span>}
+      </div>
+      {x.factsUsed?.length ? (
+        <ul className="mt-1 list-disc pl-4 text-muted-foreground">
+          {x.factsUsed.map((f, i) => (
+            <li key={i} className="[overflow-wrap:anywhere]">
+              {f.label}: {f.value}
+              {f.from ? ` (${f.from})` : ""}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <p className="mt-1 text-muted-foreground">RankLens never puts this on the site. "Add to Work Plan" copies it into the work item's notes.</p>
+    </details>
+  );
+}
+
 /** The page changes of a target page, on its own for the same reason. */
 export function PageChangesResult({ p, withheld, decisions }: { p: PageScore; withheld: number; decisions?: Decision[] }) {
   return (
@@ -198,13 +244,17 @@ export function PageChangesResult({ p, withheld, decisions }: { p: PageScore; wi
               {list(p.changes).map((c0, i) => {
                 const c = rec(c0);
                 const ev = list(c.evidence).map(text).filter(Boolean);
+                const same = (decisions ?? []).filter((d) => d.what === text(c.what).trim() && (d.changeType ?? "") === text(c.type).trim().toLowerCase());
+                const dec = same.find((d) => (d.subject ?? "") === text(c.subject).trim()) ?? same[0];
                 return (
                   <li key={i} className="rounded-md border bg-muted/30 p-2 [overflow-wrap:anywhere]">
                     {text(c.type) && <span className="mr-1.5 rounded bg-background px-1.5 py-0.5 text-[10px] font-medium uppercase text-muted-foreground">{text(c.type)}</span>}
                     <span className="font-medium">{text(c.what)}</span>
                     {text(c.why) ? <span className="text-muted-foreground"> — {text(c.why)}</span> : null}
                     {ev.length > 0 && <span className="mt-0.5 block text-[11px] text-muted-foreground">Seen on: {ev.slice(0, 3).join(", ")}</span>}
-                    {decisions?.find((d) => d.what === text(c.what).trim() && (d.changeType ?? "") === text(c.type).trim().toLowerCase()) && <DecisionActions d={decisions.find((d) => d.what === text(c.what).trim() && (d.changeType ?? "") === text(c.type).trim().toLowerCase())!} />}
+                    {dec?.redirect && <RedirectLine r={dec.redirect} />}
+                    {dec?.draft && <DraftBlock x={dec.draft} />}
+                    {dec && <DecisionActions d={dec} />}
                   </li>
                 );
               })}

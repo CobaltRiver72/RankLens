@@ -1285,8 +1285,8 @@ function createMarketStore(db, file) {
     const ids = currentImports(project, competitor).filter((i) => i.report === "backlinks").map((i) => i.id);
     const out = [];
     for (const id of ids) {
-      for (const r of prep("SELECT source_domain, source_url, target_url, anchor, nofollow, link_type, dr, first_seen, lost FROM bl_link WHERE import_id = ? LIMIT ?").all(id, limit)) {
-        out.push({ sourceDomain: r.source_domain, sourceUrl: r.source_url, targetUrl: r.target_url, anchor: r.anchor ?? "", nofollow: r.nofollow == null ? undefined : !!r.nofollow, linkType: r.link_type, dr: r.dr, firstSeen: r.first_seen, lost: !!r.lost });
+      for (const r of prep("SELECT source_domain, source_url, target_url, anchor, nofollow, link_type, dr, first_seen, last_seen, lost FROM bl_link WHERE import_id = ? LIMIT ?").all(id, limit)) {
+        out.push({ sourceDomain: r.source_domain, sourceUrl: r.source_url, targetUrl: r.target_url, anchor: r.anchor ?? "", nofollow: r.nofollow == null ? undefined : !!r.nofollow, linkType: r.link_type, dr: r.dr, firstSeen: r.first_seen, lastSeen: r.last_seen ?? null, lost: !!r.lost });
         if (out.length >= limit) return out;
       }
     }

@@ -1030,3 +1030,42 @@ LinkMap-visible text. Reuse the functions the MCP tools already use; never a sec
 - **[LinkMap]** The body says whether Search Console is connected. `connected: false` gives an empty list, never "every page is
   unknown". It also gives `checked` / `total` known pages. LinkMap's T2 check reads `verdict` and `coverageState`.
 - Until it is built, the owner imports the list by hand, as now. It replaces the import for a connected client.
+
+### 13.8 As built in RankLens (2026-10-12; the places marked **[RankLens build]** differ from 13.1–13.7 above, tell RankLens if one should change)
+- **Where:** `server/v1MoreReads.mjs` (work-results, gbp/reviews, competitors/links, indexing), `server/aiApi.mjs` (`?answers=1`), `server/lmApi.mjs`
+  (`GET /decisions`), rules in `src/lib/linkmap/decisions.ts`, `src/lib/market/linkGap.ts`, `src/lib/gsc/indexing.ts`; URL Inspection in
+  `server/urlInspection.mjs`, stored in the GSC store's `url_inspection` table. Test: `test/linkmap_reads_check.mjs`.
+- **13.1 work-results:** the body is `work_results`' own (`searchConsole`, `doneItems`, `notMeasurable`, `read`, `skippedByLimit`, `results[]`
+  with `id` = the work item id, `note`), plus `outcomes[]`: one row per finished item with a reading, `{id, title, kind, day, scope, readFor,
+  untouchedKeywords, results: [{measure: rank | coverage | ai, source, verdict, note, basisDays, windows, control, label}], alsoNearThisDay}`
+  (change_outcome's words).
+  - **[RankLens build]** No `byKind`: the tool dropped it (audit fix #67) because it measured differently from What Worked. Which kinds of
+    work tend to move things is What Worked (MCP `what_works`).
+  - **[RankLens build]** Not cursor-paged (each item reads the store): `limit` (default 40, at most 100, newest first), `nextCursor: null`,
+    `skippedByLimit` says how many were left out. `?workItemId=` of an item that isn't finished is 404.
+- **13.2 gbp/reviews:** items `{reviewId, rating, text, truncated, postedAt, ownerReply, ownerReplyAt}`; the body adds `gbpTracking` and
+  `business: {cid, name, domain, isYou}`. **[RankLens build]** `?competitor=` must be one of the businesses GBP tracking reads for the client
+  (the Business profiles table), else 404.
+- **13.3 competitors/links:** body `{competitor, pulledAt, sources, imports: [{source, tool, report, rows, asOf, at}], gap, includeSpam, total,
+  items, nextCursor}`. Link items `{sourceUrl, sourceDomain, targetUrl, anchor, rel: dofollow | nofollow | null, linkType, dr, firstSeen,
+  lastSeen, lost, clientHasLink, spam?}` (a referring-domains export gives domain-only rows: `sourceUrl: null`). `?gap=1` items `{rank, domain,
+  dr, dataforseoRank?, firstSeen, linksTo: [{domain, links, dofollow, anchors, targets}], spam?}`. Spam is the Compare tab's competitor spam
+  rule (with `includeSpam=1` shown, marked `spam: <reason>`).
+- **13.4 ai?answers=1:** each answer also has `runId` and `answeredAt`; the body adds `answersCycleAt` and `answersTotal`. **[RankLens build]**
+  The answers are paged like every list (`cursor`, `limit`, `nextCursor`): a cycle's answers can run to megabytes.
+- **13.5 decisions:** items `{key, kind, type, subject, page, keyword, itemId?, stage?, what, state, decidedAt, workItemId, workItemStatus,
+  coveredBy?, options?, choice?, redirect?, hasDraft, scoredAt}`; `state` is `open | stale | added | applied | dismissed` (`stale`: nothing
+  decided and the record changed since it was scored). The body has `sendToLinkmap`.
+  - `page-role`'s `choice` is the page the work item names (the owner picks one of `options`, own-site pages only; no new stored field).
+  - **[RankLens build]** A `backlink-redirect` whose `from` a site plan card covers (approved, or its work item exists) reads `state: "added"`,
+    `coveredBy: "site-plan"` and the site plan's `workItemId`; "Add to Work Plan" adds nothing for it.
+- **13.6 drafts:** **[RankLens build]** a draft's `text` or `before` over 20,000 characters is refused (400, the job stays leased: post again),
+  never cut on arrival; a `score_page` result may be up to **1 MB** (others stay 256 KB). `factsUsed` items are `{label, value, from}`, `gate`
+  PASS or WARN. The card shows the draft as plain text, never rendered as HTML.
+- **13.7 indexing:** body `{connected, property, checked, total, items, nextCursor}`; items `{url, verdict, coverageState, lastCrawled,
+  googleCanonical, checkedAt, error?}`. `connected` = the owner set the client's property and the GSC store keeps it in sync.
+  - Pages: the page inventory (read from the sitemap), the service pages and the active keywords' target pages, once each, on the property only.
+  - Google's verdict PASS / PARTIAL is `indexed`, FAIL / NEUTRAL `not-indexed`, anything else `unknown`.
+  - Pacing: every hour at most 120 inspections across all clients, one every 1.5 s, at most 2,000 a day per property, each page again after
+    7 days. A 429 / 403 / 5xx stops that property until the next hour.
+  - **[RankLens build]** A page Google refuses (a 400) is kept with `error` and stays `unknown`; it is asked again after the week.

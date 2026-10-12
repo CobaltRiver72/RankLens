@@ -16,6 +16,7 @@ import { positionOf } from "../../src/lib/rank/competitors.ts";
 import { mapsPositionOf } from "../../src/lib/market/competitorsView.ts";
 import { rosterKey } from "../../src/lib/rank/types.ts";
 import { projectDomain } from "../../src/lib/projectDomain.ts";
+import { clientDomainSet, linkGap } from "../../src/lib/market/linkGap.ts";
 
 async function market(pathAndQuery) {
   const res = await authedFetch(`/api/market/backlinks/${pathAndQuery}`);
@@ -39,7 +40,7 @@ function brandOf(domain) {
  * Why each competitor referring domain is spam (lib/market/spam.ts): the operator's global flags, this client's
  * toxic verdicts and Ahrefs' marks on its own links, plus the competitor data's own signals.
  */
-async function spamReasons(exp, mine, domains) {
+export async function spamReasons(exp, mine, domains) {
   const { tables } = await readTables(["domainFlag"]);
   const flags = new Map((tables.domainFlag || []).map((f) => [String(f.id).toLowerCase(), f.flag]));
   const toxic = (exp.linkVerdicts || []).filter((v) => v.subjectKind === "domain" && v.verdict === "toxic").map((v) => String(v.subjectKey).toLowerCase());
@@ -199,9 +200,9 @@ export function registerCompetitorBacklinkTools(server, h) {
       const id = p.project.id;
       const [{ domains }, { competitors }, mine] = await Promise.all([market(`domains?client=${encodeURIComponent(id)}&limit=20000`), market(`summary?client=${encodeURIComponent(id)}`), h.quarantinedLinks(p)]);
       if (!competitors.length) return json({ project: p.project.name, gap: [], note: NO_DATA });
-      const ours = new Set(mine.domains.flatMap((d) => [d.domainKey, d.regDomain].filter(Boolean)));
+      const ours = clientDomainSet(mine.domains);
       const reasons = await spamReasons(p, mine, domains);
-      const all = domains.filter((d) => d.competitors.length >= min && !ours.has(d.domain) && !ours.has(d.domain.replace(/^www\./, "")));
+      const all = linkGap(domains, ours, { min });
       const gap = includeSpam ? all : all.filter((d) => !reasons.has(d.domain));
       return json({
         project: p.project.name,

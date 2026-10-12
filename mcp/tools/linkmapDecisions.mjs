@@ -5,7 +5,7 @@
 //                            target page on the planned link and its kit, after the kit's checks), or dismiss it for good.
 // The rules are src/lib/linkmap/decisions.ts, the same file the app uses.
 import { z } from "zod";
-import { applyPlan, decisionRowId, decisionsFromResults, pendingDecisions, stateOf, valueProblem, workInputOf, workItemIdOf } from "../../src/lib/linkmap/decisions.ts";
+import { addProblem, applyPlan, decisionRowId, decisionsFromResults, pendingDecisions, stateOf, valueProblem, workInputOf, workItemIdOf } from "../../src/lib/linkmap/decisions.ts";
 import { projectDomain } from "../../src/lib/projectDomain.ts";
 import { buildWorkItem } from "../../src/lib/work/model.ts";
 import { patchKit, withChecks } from "../../src/lib/placement/kit.ts";
@@ -31,6 +31,13 @@ const show = (d, state, plan) => ({
   what: d.what,
   why: d.why || null,
   ...(d.kind === "page-change" ? { page: d.pageUrl, keyword: d.keyword ?? null, changeType: d.changeType ?? null, evidence: d.evidence } : { itemId: d.itemId, stage: d.stage }),
+  ...(d.subject ? { subject: d.subject } : {}),
+  // page-role: the owner picks one of these pages (apply_linkmap_decision add with choice); nothing is preselected.
+  ...(d.options ? { options: d.options } : {}),
+  ...(d.redirect ? { redirect: d.redirect } : {}),
+  // An AI draft of the fix: shown, copied into the work item's notes on add, never applied to the site.
+  ...(d.draft ? { draft: d.draft } : {}),
+  ...(state.coveredBy ? { coveredBy: state.coveredBy } : {}),
   scored: new Date(d.scoredAt).toISOString(),
   outOfDate: d.stale,
   // Unknown whether the record changed since it was scored (no hash was stored): can be added, never applied.
@@ -67,9 +74,9 @@ export function registerLinkmapDecisionTools(server) {
       title: "Act on one LinkMap decision",
       description:
         "Write (dryRun: true first, show the user, then run it only on their yes). One decision from linkmap_decisions: 'add' puts it in the client's Work Plan (one work item with the reason, evidence pages, page and keyword, marked from LinkMap; adding twice adds nothing); 'apply' (suggestions that map to a field) sets the planned link's anchor text / anchor type / target page and the same on its kit, after the kit's checks; any hard block, a link already ordered or later, or a kit already sent refuses it, and nothing is written; 'dismiss' hides it for good. An out-of-date result can't be added or applied. Suggestions are estimates.",
-      inputSchema: { project: PROJECT, id: z.string().describe("The decision id from linkmap_decisions, or a site plan page's id from linkmap_site_plan (starts with siteplan|): 'add' approves it (one Work Plan item), 'dismiss' rejects it."), action: z.enum(["add", "apply", "dismiss"]), acknowledgeRisk: z.boolean().optional().describe("Site plan pages only: true, after the owner has seen why it is red (clicks or backlinks to lose), to approve a red page."), dryRun: DRY_RUN },
+      inputSchema: { project: PROJECT, id: z.string().describe("The decision id from linkmap_decisions, or a site plan page's id from linkmap_site_plan (starts with siteplan|): 'add' approves it (one Work Plan item), 'dismiss' rejects it."), action: z.enum(["add", "apply", "dismiss"]), choice: z.string().max(2000).optional().describe("A page-role decision only: the page the OWNER chose to rank (one of its options). Ask the user; never pick it yourself."), acknowledgeRisk: z.boolean().optional().describe("Site plan pages only: true, after the owner has seen why it is red (clicks or backlinks to lose), to approve a red page."), dryRun: DRY_RUN },
     },
-    guarded(async ({ project, id, action, acknowledgeRisk, dryRun }) => {
+    guarded(async ({ project, id, action, choice, acknowledgeRisk, dryRun }) => {
       const p = await resolveProject(project);
       if (id.startsWith("siteplan|")) return applySitePlanDecision({ p, id, action, dryRun, acknowledgeRisk });
       const { all } = await loadDecisions(p);
@@ -96,6 +103,8 @@ export function registerLinkmapDecisionTools(server) {
       if (d.stale) throw new Error("This result is out of date: the record changed since LinkMap scored it. Ask for a fresh score (request_linkmap_score) first.");
 
       if (action === "add") {
+        const need = addProblem(d, choice);
+        if (need) throw new Error(`${need} Nothing was written.`);
         const out = await writeTables(
           ["workItem", "lmDecision", "linkPlanItem"],
           (t) => {
@@ -104,13 +113,14 @@ export function registerLinkmapDecisionTools(server) {
             if (st.state === "applied") throw new Error("This was already applied to the planned link. Nothing was written.");
             if (st.state === "added") return { ops: [] , result: { workItemId: st.workItemId } };
             const item = (t.linkPlanItem || []).find((i) => i.id === d.itemId);
-            const input = workInputOf(d, { pageUrl: item?.targetPage });
+            const input = workInputOf(d, { pageUrl: item?.targetPage }, { choice });
             const row = buildWorkItem({ ...input, projectId: p.id, createdBy: CLAUDE }, workItemIdOf(p.id, d.key), c);
             return { ops: [{ op: "insert", table: "workItem", row }] };
           },
           { dryRun },
         );
         const ch = out.changes[0];
+        if (!ch && decided((await readTables(["workItem", "lmDecision"])).tables).coveredBy) return json({ project: projectRef(p), summary: "The site plan's redirect for this address already covers it: one redirect, one work item. Nothing was written." });
         return json({ project: projectRef(p), ...writeReport(!ch ? "Already in the Work Plan." : ch.status === "exists" ? "Already in the Work Plan." : dryRun ? "Would add 1 work item." : "Added 1 work item to the Work Plan.", out), item: ch?.after ? { id: ch.after.id, title: ch.after.title, kind: ch.after.kind, page: ch.after.subjectValue ?? null, keyword: ch.after.keyword ?? null, reason: ch.after.reason ?? null, evidenceUrls: ch.after.evidenceUrls ?? [], source: ch.after.source } : null });
       }
 

@@ -11,6 +11,7 @@
 
 import { ruleBrokenBy } from "../placement/guards.ts";
 import { pageLabel, safeLine } from "../report/evidence.ts";
+import { foldKey } from "../gsc/pageWindows.ts";
 import type { WorkItem } from "../work/types.ts";
 
 export const PLAN_ANCHOR_TYPE_LIST = ["branded", "partial", "exact", "naked", "generic"] as const;
@@ -21,6 +22,34 @@ export type ApplyField = "anchorText" | "anchorType" | "targetPage";
 export interface ApplyChange {
   field: ApplyField;
   value: string;
+}
+
+/** What a draft is for (contract §13.6). An unknown `for` is kept as text. */
+export const DRAFT_FOR = ["title", "meta", "h1", "section", "faq", "schema", "heading", "first_line", "mention", "alt", "image_filename"] as const;
+export const DRAFT_TEXT_CAP = 20_000;
+
+/** An AI draft of a page change (§13.6): shown on the card and copied into the work item's notes. RankLens never applies it to the site. */
+export interface Draft {
+  text: string;
+  format: "html" | "markdown" | "plain";
+  for: string;
+  /** The current text on the page, when LinkMap read it. */
+  before?: string;
+  /** The facts the draft is built on, and where each came from. */
+  factsUsed?: { label: string; value: string; from: string }[];
+  gate?: "PASS" | "WARN";
+  /** The text was longer than 20,000 characters and was cut. */
+  truncated?: boolean;
+}
+
+/** backlink-redirect (§13.5): a link that reaches the page through a redirect. */
+export interface RedirectFacts {
+  from: string;
+  hops: number | null;
+  finalStatus: number | null;
+  referringDomains: number | null;
+  /** The proposed one-hop https target. */
+  target: string | null;
 }
 
 export interface Decision {
@@ -39,6 +68,14 @@ export interface Decision {
   pageUrl?: string;
   keyword?: string;
   evidence: string[];
+  /** Page changes (§13.5): a stable subject LinkMap sends when its wording carries live counts; the key is made from it instead of the words. */
+  subject?: string;
+  /** page-role: the pages the owner chooses between. No default, so it is never applied: "Add to Work Plan" records the choice. */
+  options?: { page: string; label: string }[];
+  /** backlink-redirect: the redirect the links go through. */
+  redirect?: RedirectFacts;
+  /** An AI draft of the fix (§13.6). */
+  draft?: Draft;
   /** The kit / Link Plan fields it maps to, when it maps to any. Empty: "Add to Work Plan" only. */
   apply: ApplyChange[];
   scoredAt: number;
@@ -162,6 +199,12 @@ export function applyOf(s: Record<string, unknown>, domain?: string): ApplyChang
 /** Work Plan kind for a page change type. */
 export function workKindOfChange(type: string | undefined): string {
   switch ((type ?? "").toLowerCase()) {
+    case "backlink-redirect":
+      return "redirect";
+    case "technical":
+      return "indexing";
+    case "page-role":
+      return "copy";
     case "internal-link":
       return "internal-links";
     case "title":
@@ -174,6 +217,41 @@ export function workKindOfChange(type: string | undefined): string {
       return "copy"; // section, mention, anything LinkMap adds later
   }
 }
+
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+/** A change's draft as stored with the decision, or undefined when it has none (or none with text). */
+export function draftOf(v: unknown): Draft | undefined {
+  if (!isRec(v) || typeof v.text !== "string" || !v.text.trim()) return undefined;
+  const text = v.text.trim();
+  const f = v.format;
+  const format: Draft["format"] = f === "html" || f === "markdown" || f === "plain" ? f : "plain";
+  const gate = v.gate;
+  const facts = arr(v.factsUsed)
+    .filter(isRec)
+    .map((f) => ({ label: str(f.label, 200), value: str(f.value, 600), from: str(f.from, 600) }))
+    .filter((f) => f.label || f.value)
+    .slice(0, 30);
+  const before = typeof v.before === "string" && v.before.trim() ? v.before.trim().slice(0, DRAFT_TEXT_CAP) : undefined;
+  return {
+    text: text.slice(0, DRAFT_TEXT_CAP),
+    format,
+    for: str(v.for, 40) || "section",
+    ...(before ? { before } : {}),
+    ...(facts.length ? { factsUsed: facts } : {}),
+    ...(gate === "PASS" || gate === "WARN" ? { gate } : {}),
+    ...(text.length > DRAFT_TEXT_CAP ? { truncated: true } : {}),
+  };
+}
+
+/** A page change's key (§8, §13.5): from its stable `subject` when LinkMap sends one, else from its words. */
+export const pageChangeKey = (pageKey: string, keyword: string, type: string | undefined, what: string, subject?: string) => `lmd:p:${pageKey}:${keyword}:${textHash(`${type ?? ""} ${subject || what}`)}`;
+
+/** The site plan card (§10) that covers an old address: its key, the dedupe key of the work item its approval makes. */
+export const sitePlanKeyOf = (url: string): string | null => {
+  const k = foldKey(url);
+  return k ? `siteplan|${k}` : null;
+};
 
 /** The decisions in a client's latest results, newest first. Only the newest result of each record counts. */
 export function decisionsFromResults(projectId: string, results: readonly ResultLike[], opts: { domain?: string } = {}): Decision[] {
@@ -209,7 +287,26 @@ export function decisionsFromResults(projectId: string, results: readonly Result
         if (!what || withheld(what) || withheld(str(c0.why))) continue;
         const type = str(c0.type, 40).toLowerCase() || undefined;
         const evidence = arr(c0.evidence).map((e) => str(e, 2000)).filter(Boolean).slice(0, 10);
-        out.push({ key: `lmd:p:${pageKey}:${keyword}:${textHash(`${type ?? ""} ${what}`)}`, kind: "page-change", projectId, what, why: str(c0.why), changeType: type, pageUrl, keyword: keyword || undefined, evidence, apply: [], scoredAt: r.scoredAt, stale, current });
+        const subject = str(c0.subject, 2000) || undefined;
+        const extra: Partial<Decision> = {};
+        if (subject && !withheld(subject)) extra.subject = subject;
+        if (type === "page-role") {
+          // Only pages on the client's own site can be chosen; none is preselected.
+          const seen = new Set<string>();
+          extra.options = arr(c0.options)
+            .filter(isRec)
+            .map((o) => ({ page: ownPage(str(o.page, 2000), opts.domain) ?? "", label: str(o.label, 200) }))
+            .filter((o) => o.page && !withheld(o.label) && !seen.has(o.page) && !!seen.add(o.page))
+            .map((o) => ({ page: o.page, label: o.label || o.page }))
+            .slice(0, 10);
+        }
+        if (type === "backlink-redirect") {
+          const from = str(c0.from, 2000) || subject || "";
+          if (from && !withheld(from)) extra.redirect = { from, hops: num(c0.hops), finalStatus: num(c0.finalStatus), referringDomains: num(c0.referringDomains), target: str(c0.target, 2000) || null };
+        }
+        const draft = draftOf(c0.draft);
+        if (draft && !withheld(draft.text)) extra.draft = draft;
+        out.push({ key: pageChangeKey(pageKey, keyword, type, what, extra.subject), kind: "page-change", projectId, what, why: str(c0.why), changeType: type, pageUrl, keyword: keyword || undefined, evidence, ...extra, apply: [], scoredAt: r.scoredAt, stale, current });
       }
     }
   }
@@ -218,20 +315,61 @@ export function decisionsFromResults(projectId: string, results: readonly Result
 
 export type DecisionState = "pending" | "added" | "applied" | "dismissed" | "approved" | "rejected";
 
-/** Where each decision stands: dismissed/applied from the stored rows, added from the Work Plan (by dedupeKey). */
-export function stateOf(d: Decision, rows: readonly DecisionRow[], work: readonly Pick<WorkItem, "projectId" | "dedupeKey" | "id">[]): { state: DecisionState; workItemId?: string } {
+/**
+ * Where each decision stands: dismissed/applied from the stored rows, added from the Work Plan (by dedupeKey). A backlink-redirect whose old
+ * address a site plan card already covers (§10: approved, or in the Work Plan) counts as added there (`coveredBy: "site-plan"`), so the
+ * same redirect never becomes a second work item.
+ */
+export function stateOf(
+  d: Decision,
+  rows: readonly DecisionRow[],
+  work: readonly Pick<WorkItem, "projectId" | "dedupeKey" | "id">[],
+): { state: DecisionState; workItemId?: string; coveredBy?: "site-plan"; at?: number } {
   const row = rows.find((r) => r.projectId === d.projectId && r.key === d.key);
-  if (row) return { state: row.state };
+  if (row) return { state: row.state, at: row.at };
   const w = work.find((x) => x.projectId === d.projectId && x.dedupeKey === d.key);
-  return w ? { state: "added", workItemId: w.id } : { state: "pending" };
+  if (w) return { state: "added", workItemId: w.id };
+  const ck = d.changeType === "backlink-redirect" && d.redirect ? sitePlanKeyOf(d.redirect.from) : null;
+  if (ck) {
+    const sw = work.find((x) => x.projectId === d.projectId && x.dedupeKey === ck);
+    if (sw) return { state: "added", workItemId: sw.id, coveredBy: "site-plan" };
+    const sr = rows.find((r) => r.projectId === d.projectId && r.key === ck && r.state === "approved");
+    if (sr) return { state: "added", coveredBy: "site-plan", at: sr.at };
+  }
+  return { state: "pending" };
 }
 
 export function pendingDecisions(all: readonly Decision[], rows: readonly DecisionRow[], work: readonly Pick<WorkItem, "projectId" | "dedupeKey" | "id">[]): Decision[] {
   return all.filter((d) => stateOf(d, rows, work).state === "pending");
 }
 
-/** The Work Plan item adding a decision creates: its reason, evidence, page, keyword, the LinkMap mark and the dedupe key. */
-export function workInputOf(d: Decision, target?: { pageUrl?: string }): {
+/** Why "Add to Work Plan" needs something first (a page-role choice), or null. */
+export function addProblem(d: Decision, choice?: string): string | null {
+  if (d.changeType !== "page-role") return null;
+  if (!d.options?.length) return "LinkMap gave no pages of this site to choose from. Dismiss it, or ask LinkMap again.";
+  if (!choice) return "Choose which page should rank first.";
+  if (!d.options.some((o) => o.page === choice)) return "That page isn't one of the choices LinkMap gave.";
+  return null;
+}
+
+/** A draft as work item notes: what it is for, the text, what it replaces and the facts it used. */
+function draftNotes(x: Draft): string {
+  const facts = x.factsUsed?.length ? `Facts used: ${x.factsUsed.map((f) => `${f.label}: ${f.value}${f.from ? ` (${f.from})` : ""}`).join("; ")}` : "";
+  return [
+    `Draft from LinkMap (${x.for.replace(/_/g, " ")}, ${x.format}${x.gate ? `, ${x.gate}` : ""}). Never applied to the site by RankLens: review it, then make the change yourself.`,
+    x.before ? `Now on the page:\n${x.before}` : "",
+    `Draft:\n${x.text}${x.truncated ? "\n[cut at 20,000 characters]" : ""}`,
+    facts,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/**
+ * The Work Plan item adding a decision creates: its reason, evidence, page, keyword, the LinkMap mark and the dedupe key. A page-role
+ * decision names the page the owner chose (`choice`, one of its options: addProblem says why not); a draft is copied into the notes.
+ */
+export function workInputOf(d: Decision, target?: { pageUrl?: string }, o: { choice?: string } = {}): {
   kind: string;
   title: string;
   subjectKind: "page" | "keyword" | "site";
@@ -245,16 +383,26 @@ export function workInputOf(d: Decision, target?: { pageUrl?: string }): {
   evidenceUrls: string[];
   clientLine: string;
 } {
-  const page = d.kind === "page-change" ? d.pageUrl : target?.pageUrl;
+  const chosen = d.changeType === "page-role" && o.choice && d.options?.some((x) => x.page === o.choice) ? o.choice : undefined;
+  const page = chosen ?? (d.kind === "page-change" ? d.pageUrl : target?.pageUrl);
   const kind = d.kind === "page-change" ? workKindOfChange(d.changeType) : "link-purchase";
-  const title = `LinkMap: ${d.what}`.slice(0, 280);
-  const lines = [d.why ? `Why: ${d.why}` : "", d.keyword ? `Keyword: ${d.keyword}` : "", page ? `Page: ${page}` : "", d.evidence.length ? `Seen on: ${d.evidence.join(", ")}` : "", "From LinkMap (a suggestion and an estimate until \"Did it work?\" calibrates it)."].filter(Boolean);
+  const title = (chosen ? `LinkMap: ${d.what} (chosen: ${pageLabel(chosen)})` : `LinkMap: ${d.what}`).slice(0, 280);
+  const r = d.redirect;
+  const lines = [
+    d.why ? `Why: ${d.why}` : "",
+    d.keyword ? `Keyword: ${d.keyword}` : "",
+    chosen ? `The owner chose this page to rank: ${chosen} (of ${d.options!.map((x) => x.page).join(", ")})` : page ? `Page: ${page}` : "",
+    r ? `Redirect: ${r.from}${r.hops != null ? `, ${r.hops} hop${r.hops === 1 ? "" : "s"}` : ""}${r.finalStatus != null ? `, ends in ${r.finalStatus}` : ""}${r.referringDomains != null ? `, ${r.referringDomains} linking site${r.referringDomains === 1 ? "" : "s"}` : ""}${r.target ? `; proposed one-hop target: ${r.target}` : ""}` : "",
+    d.evidence.length ? `Seen on: ${d.evidence.join(", ")}` : "",
+    "From LinkMap (a suggestion and an estimate until \"Did it work?\" calibrates it).",
+  ].filter(Boolean);
+  const notes = lines.join("\n").slice(0, 3900);
   return {
     kind,
     title,
     subjectKind: page ? "page" : "site",
     subjectValue: page || undefined,
-    notes: lines.join("\n").slice(0, 3900),
+    notes: d.draft ? `${notes}\n\n${draftNotes(d.draft)}` : notes,
     evidence: d.evidence.length ? d.evidence.join(" ").slice(0, 900) : `LinkMap ${d.kind === "page-change" ? "page changes" : "score"}, scored ${new Date(d.scoredAt).toISOString().slice(0, 10)}`,
     dedupeKey: d.key,
     source: "linkmap",

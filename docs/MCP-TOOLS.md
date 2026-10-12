@@ -2068,6 +2068,7 @@ Write (dryRun: true first, show the user, then run it only on their yes). One de
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `id` | string | yes | The decision id from linkmap_decisions, or a site plan page's id from linkmap_site_plan (starts with siteplan\|): 'add' approves it (one Work Plan item), 'dismiss' rejects it. |
 | `action` | `add` \| `apply` \| `dismiss` | yes |  |
+| `choice` | string |  | A page-role decision only: the page the OWNER chose to rank (one of its options). Ask the user; never pick it yourself. |
 | `acknowledgeRisk` | boolean |  | Site plan pages only: true, after the owner has seen why it is red (clicks or backlinks to lose), to approve a red page. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 

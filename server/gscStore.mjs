@@ -100,6 +100,14 @@ CREATE TABLE IF NOT EXISTS tracked (url TEXT PRIMARY KEY, since INTEGER NOT NULL
 -- Properties whose history was deleted on purpose with a client (its permanent delete). Background sync never picks
 -- that client's property up again on its own; a deliberate connect, sync or track by the user clears the mark.
 CREATE TABLE IF NOT EXISTS deleted_site (url TEXT NOT NULL, client TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (url, client)) WITHOUT ROWID;
+-- Google's URL Inspection answer for one page of a property (docs/LINKMAP-API-CONTRACT.md §13.7, server/urlInspection.mjs): every
+-- inspection kept for good, so "when did Google drop this page" can be read later. verdict is Google's own (PASS, PARTIAL, FAIL,
+-- NEUTRAL); error holds why an inspection failed (then the other fields are empty).
+CREATE TABLE IF NOT EXISTS url_inspection (site TEXT NOT NULL, url TEXT NOT NULL, checked_at INTEGER NOT NULL,
+  verdict TEXT, coverage_state TEXT, indexing_state TEXT, robots_state TEXT, page_fetch_state TEXT,
+  last_crawled TEXT, google_canonical TEXT, user_canonical TEXT, error TEXT,
+  PRIMARY KEY (site, url, checked_at)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS url_inspection_at ON url_inspection (site, checked_at);
 `;
 
 /**
@@ -468,6 +476,30 @@ function createStore(db, file, DatabaseSync) {
     return prep("SELECT url FROM tracked ORDER BY since").all().map((r) => r.url);
   }
 
+  // --- URL Inspection (contract §13.7) ---------------------------------------
+
+  /** Keep one inspection of a page (its answer, or why it failed). */
+  function addInspection(siteUrl, r) {
+    prep(
+      `INSERT OR REPLACE INTO url_inspection (site, url, checked_at, verdict, coverage_state, indexing_state, robots_state, page_fetch_state, last_crawled, google_canonical, user_canonical, error)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(siteUrl, r.url, r.checkedAt, r.verdict ?? null, r.coverageState ?? null, r.indexingState ?? null, r.robotsState ?? null, r.pageFetchState ?? null, r.lastCrawled ?? null, r.googleCanonical ?? null, r.userCanonical ?? null, r.error ?? null);
+  }
+
+  /** The newest inspection of each page of a property. */
+  function latestInspections(siteUrl) {
+    return prep(
+      `SELECT i.* FROM url_inspection i JOIN (SELECT url, MAX(checked_at) AS at FROM url_inspection WHERE site = ? GROUP BY url) m ON m.url = i.url AND m.at = i.checked_at WHERE i.site = ?`,
+    )
+      .all(siteUrl, siteUrl)
+      .map((r) => ({ url: r.url, checkedAt: r.checked_at, verdict: r.verdict, coverageState: r.coverage_state, indexingState: r.indexing_state, robotsState: r.robots_state, pageFetchState: r.page_fetch_state, lastCrawled: r.last_crawled, googleCanonical: r.google_canonical, userCanonical: r.user_canonical, error: r.error }));
+  }
+
+  /** How many inspections of a property were made since `sinceMs` (Google allows 2,000 a day per property). */
+  function inspectionsSince(siteUrl, sinceMs) {
+    return prep("SELECT COUNT(*) AS n FROM url_inspection WHERE site = ? AND checked_at >= ?").get(siteUrl, sinceMs).n;
+  }
+
   /** Every tracked property with when it started being tracked (ms). */
   function trackedRows() {
     return prep("SELECT url, since FROM tracked ORDER BY since").all();
@@ -719,6 +751,9 @@ function createStore(db, file, DatabaseSync) {
     fleetSummary,
     trackedSites,
     trackedRows,
+    addInspection,
+    latestInspections,
+    inspectionsSince,
     setTracked,
     setDeleted,
     deletedSites,

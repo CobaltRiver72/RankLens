@@ -299,6 +299,27 @@ async function gscRequest(path, init) {
   return json;
 }
 
+/**
+ * Google's URL Inspection for one page of a property (docs/LINKMAP-API-CONTRACT.md §13.7): read-only and free, but Google allows 2,000 a
+ * day and 600 a minute per property, so the caller (server/urlInspection.mjs) paces it. Works with the read-only scope RankLens already
+ * holds. Returns Google's indexStatusResult (verdict, coverageState, lastCrawlTime, googleCanonical …), or {} when it has none.
+ */
+export async function inspectUrl(siteUrl, inspectionUrl) {
+  const token = await getAccessToken();
+  const res = await fetch("https://searchconsole.googleapis.com/v1/urlInspection/index:inspect", {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ inspectionUrl, siteUrl, languageCode: "en-US" }),
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) {
+    const err = new Error(json?.error?.message || `URL Inspection API ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  return json?.inspectionResult?.indexStatusResult ?? {};
+}
+
 export async function listSites() {
   const data = await gscRequest("/sites", { method: "GET" });
   return (data?.siteEntry ?? []).slice().sort((a, b) => a.siteUrl.localeCompare(b.siteUrl));
