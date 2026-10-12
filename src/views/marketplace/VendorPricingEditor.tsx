@@ -84,6 +84,11 @@ export function VendorPricingEditor({ vendor }: { vendor: LinkVendor }) {
       // string index signature, which then collides with its own `tags.${n}`
       // path-update typing. Same write either way.
       const patch: Partial<LinkVendor> = { [key]: parsed.value, updatedAt: Date.now() };
+      // A price typed here is kept: a LinkDetective re-check (even forced) won't write over it. Cleared back to no price at all, it can be priced again.
+      if (key !== "sellersCount") {
+        const prices = { minPrice: vendor.minPrice, avgPrice: vendor.avgPrice, medianPrice: vendor.medianPrice, [key]: parsed.value };
+        patch.pricesByHand = Object.values(prices).some((n) => n != null);
+      }
       const updated = await db.linkVendor.update(vendor.id, patch);
       if (updated === 0) {
         setErrors((e) => ({ ...e, [key]: "Vendor no longer in the database" }));

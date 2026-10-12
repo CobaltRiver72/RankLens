@@ -103,6 +103,10 @@ export interface LinkVendor {
   tags?: string[];
   contacts: VendorContact[];
   status: VendorStatus;
+  /** The status a vendor had when it was rejected, so un-rejecting puts it back (Contacted stays Contacted), not always to Available. */
+  statusBeforeReject?: VendorStatus;
+  /** The prices were typed by hand (the detail sheet): a LinkDetective re-check, even forced, doesn't overwrite them. */
+  pricesByHand?: boolean;
   notes?: string;
   /** How this row entered the library: "manual" or "import:<filename>". Informational only. */
   source: string;
