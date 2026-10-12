@@ -20,6 +20,9 @@ import { db } from "@/lib/db";
 import { ANCHOR_TYPES, type AnchorType } from "@/lib/backlinks/anchors";
 import { competitorClassifier } from "@/lib/market/competitorAnchors";
 import { useCompetitorSpam } from "@/lib/market/useCompetitorSpam";
+import { measureBacklinkSite, type BgSite } from "@/lib/market/backlinkGap";
+import { lenientUrlKey } from "@/lib/backlinks/urlKey";
+import type { PageKind } from "@/lib/schema/pageKinds";
 import { competitorDomains, competitorLinks, competitorSummaries, linkGap, pullEstimate, pullNow, pullSources, type CompetitorDomain, type CompetitorSummary, type PullEstimate, type PullSource } from "@/lib/market/backlinks";
 import { addLinkPlanItem } from "@/lib/linkplan/store";
 import { SPAM_REASON_LABEL, type CompetitorSpamReason } from "@/lib/market/spam";
@@ -45,6 +48,8 @@ interface SiteRow {
   mix: Mix | null;
   source: string;
 }
+
+const spreadText = (m: BgSite | null) => (m?.pagesWithBacklinks ? `Home ${m.pagesWithBacklinks.home} · service ${m.pagesWithBacklinks.service} · city ${m.pagesWithBacklinks.city} · blog ${m.pagesWithBacklinks.blog} · other ${m.pagesWithBacklinks.other}` : undefined);
 
 const emptyMix = (): Mix => ({ branded: 0, naked: 0, exact: 0, partial: 0, generic: 0, empty: 0, other: 0 });
 
@@ -394,6 +399,28 @@ export function Compare({ projectId }: { projectId: string }) {
       };
     }),
   ];
+  // The page spread and the weight (lib/market/backlinkGap.ts, External Authority v0): each site's links, spam and lost counted 0.
+  // Site-wide here; a keyword's Competitors panel → Backlink gap compares one page against one page.
+  const measures = React.useMemo(() => {
+    const out = new Map<string, BgSite>();
+    if (!ready) return out;
+    const byDomain = new Map((domains ?? []).map((d) => [d.domain, d]));
+    if (ourLinks) {
+      const kinds = new Map<string, PageKind>();
+      for (const sp of sitePages ?? []) {
+        const k = sp.url ? lenientUrlKey(sp.url) : null;
+        if (k && sp.kind) kinds.set(k, sp.kind);
+      }
+      out.set("\u0000you", measureBacklinkSite({ domain: own ?? "this client", hasLinkData: true, classify: ourClassify, kinds, links: ourLinks.map((l) => ({ sourceDomain: l.sourceDomainKey, targetUrl: l.targetDisplayUrl ?? (l.targetUrlKey ? `https://${l.targetUrlKey}` : null), anchor: l.anchor, nofollow: l.nofollow ?? null, firstSeen: l.firstSeen ?? null, dr: l.domainRating ?? null, lost: l.linkLive === "lost", spam: !!l.quarantined || (hideSpam && injectedSet.has(l.sourceDomainKey)) })) }));
+    }
+    for (const [competitor, links] of compLinks) {
+      out.set(competitor, measureBacklinkSite({ domain: competitor, hasLinkData: true, classify: competitorClassifier(competitor, ourClassify), links: links.map((l) => ({ sourceDomain: l.sourceDomain, targetUrl: l.targetUrl, anchor: l.anchor, nofollow: l.nofollow === undefined ? null : l.nofollow, firstSeen: l.firstSeen, dr: l.dr, rank: byDomain.get(l.sourceDomain)?.rank ?? null, pageRank: l.pageRank ?? null, placement: l.placement ?? null, lost: l.lost, spam: isSpam(l.sourceDomain) })) }));
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [compLinks, domains, ourLinks, ready, ourClassify, sitePages, spamOf, hideSpam, injectedSet, own]);
+  const measureOf = (r: SiteRow) => measures.get(r.you ? "\u0000you" : r.site) ?? null;
+
   const fullGap = domains ? linkGap(domains, ours, min) : null;
   const gap = fullGap ? fullGap.filter((d) => !isSpam(d.domain)) : null;
   const spamTotal = domains ? domains.filter((d) => spamOf.has(d.domain)).length : 0;
@@ -439,7 +466,27 @@ export function Compare({ projectId }: { projectId: string }) {
           </p>
         )}
         {rows.length > 0 && (
-          <div className="overflow-x-auto rounded-md border">
+          <>
+          <div className="space-y-2 sm:hidden">
+            {rows.map((r) => {
+              const m = measureOf(r);
+              return (
+                <div key={r.site} className={cn("space-y-1.5 rounded-md border p-3 text-xs", r.you && "bg-emerald-50/50 dark:bg-emerald-950/20")}>
+                  <div className={cn("font-medium [overflow-wrap:anywhere]", r.you && "text-emerald-700 dark:text-emerald-300")}>{r.you ? `You (${r.site})` : r.site}</div>
+                  <div className="text-[10px] text-muted-foreground [overflow-wrap:anywhere]">{r.source}</div>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+                    <span>Referring domains <strong className="tabular-nums">{fmtInt(r.referringDomains)}</strong></span>
+                    <span>Links <strong className="tabular-nums">{r.links ? fmtInt(r.links) : "—"}</strong></span>
+                    <span>Dofollow <strong className="tabular-nums">{r.dofollowShare == null ? "—" : `${Math.round(r.dofollowShare * 100)}%`}</strong></span>
+                    <span>Pages with links <strong className="tabular-nums">{m?.pagesWithBacklinks ? `${fmtInt(m.pagesWithBacklinks.count)} (${m.pagesWithBacklinks.home} home)` : "—"}</strong></span>
+                    <span>Weight (est.) <strong className="tabular-nums">{m ? fmtInt(Math.round(m.weight.site)) : "—"}</strong></span>
+                  </div>
+                  <MixBar mix={r.mix} />
+                </div>
+              );
+            })}
+          </div>
+          <div className="hidden overflow-x-auto rounded-md border sm:block">
             <table className="w-full min-w-[40rem] text-xs">
               <thead className="bg-muted/40 text-muted-foreground">
                 <tr>
@@ -447,7 +494,9 @@ export function Compare({ projectId }: { projectId: string }) {
                   <th className="px-2 py-1.5 text-right font-medium">Referring domains</th>
                   <th className="px-2 py-1.5 text-right font-medium">Links</th>
                   <th className="px-2 py-1.5 text-right font-medium">Dofollow</th>
-                  <th className="w-[38%] px-2 py-1.5 text-left font-medium">Anchor mix</th>
+                  <th className="px-2 py-1.5 text-right font-medium" title="Pages that get at least one link, and how many of them are the home page">Pages with links</th>
+                  <th className="px-2 py-1.5 text-right font-medium" title="External Authority v0 for the whole site, an estimate: per linking domain its best link × (1 + log10 of its links), spam and lost links 0">Weight (est.)</th>
+                  <th className="w-[34%] px-2 py-1.5 text-left font-medium">Anchor mix</th>
                 </tr>
               </thead>
               <tbody>
@@ -464,6 +513,10 @@ export function Compare({ projectId }: { projectId: string }) {
                     <td className="px-2 py-1.5 text-right tabular-nums">{fmtInt(r.referringDomains)}</td>
                     <td className="px-2 py-1.5 text-right tabular-nums">{r.links ? fmtInt(r.links) : "—"}</td>
                     <td className="px-2 py-1.5 text-right tabular-nums">{r.dofollowShare == null ? "—" : `${Math.round(r.dofollowShare * 100)}%`}</td>
+                    <td className="px-2 py-1.5 text-right tabular-nums" title={spreadText(measureOf(r))}>
+                      {measureOf(r)?.pagesWithBacklinks ? `${fmtInt(measureOf(r)!.pagesWithBacklinks!.count)} (${measureOf(r)!.pagesWithBacklinks!.home} home)` : "—"}
+                    </td>
+                    <td className="px-2 py-1.5 text-right tabular-nums">{measureOf(r) ? fmtInt(Math.round(measureOf(r)!.weight.site)) : "—"}</td>
                     <td className="px-2 py-1.5">
                       <MixBar mix={r.mix} />
                     </td>
@@ -472,7 +525,9 @@ export function Compare({ projectId }: { projectId: string }) {
               </tbody>
             </table>
           </div>
+          </>
         )}
+        <p className="text-[11px] text-muted-foreground">Weight is External Authority v0 (ea-v0), our estimate: per linking domain its best link × (1 + log10 of its links), dofollow 1 and nofollow 0.15, spam and lost links 0. Pages with links counts the pages that get at least one link. For one page against one page, open a keyword's Competitors panel → Backlink gap.</p>
         <p className="text-[11px] text-muted-foreground">Anchors are sorted by the Anchors tab's rules with this client's keywords; "branded" is each site's own name. A referring-domains export has no anchors, so its mix is empty.</p>
         {injected.length > 0 && (
           <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100">

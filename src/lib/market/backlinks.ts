@@ -85,6 +85,9 @@ export interface CompetitorLink {
   dr: number | null;
   firstSeen: string | null;
   lost: boolean;
+  /** DataForSEO's 0–1000 rank of the linking page, and where the link sits on it; null = not judged (contract §13.3). */
+  pageRank?: number | null;
+  placement?: "article" | "sidebar" | "footer" | "menu" | "other" | null;
 }
 
 export const competitorSummaries = (projectId: string) => get<{ competitors: CompetitorSummary[] }>(`summary?client=${encodeURIComponent(projectId)}`).then((b) => b.competitors);
@@ -92,6 +95,10 @@ export const competitorDomains = (projectId: string, competitor?: string) =>
   get<{ domains: CompetitorDomain[] }>(`domains?client=${encodeURIComponent(projectId)}${competitor ? `&competitor=${encodeURIComponent(competitor)}` : ""}`).then((b) => b.domains);
 export const competitorLinks = (projectId: string, competitor: string) =>
   get<{ links: CompetitorLink[] }>(`links?client=${encodeURIComponent(projectId)}&competitor=${encodeURIComponent(competitor)}`).then((b) => b.links);
+
+/** The newest internal-link summary LinkMap sent (contract §14.2), for one keyword or any; null when none. */
+export const competitorInternal = (projectId: string, keyword?: string) =>
+  get<{ summary: { crawledAt: number; body: import("@/lib/market/internalLinks").InternalSummary } | null }>(`internal?client=${encodeURIComponent(projectId)}${keyword ? `&keyword=${encodeURIComponent(keyword)}` : ""}`).then((b) => b.summary);
 
 /**
  * The link gap: referring domains that link to at least `min` of the competitors and not to the client

@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ResultLink } from "@/components/ResultLink";
 import { WhatItTakesPanel } from "@/views/rank/WhatItTakes";
+import { BacklinkGapPanel } from "@/views/rank/BacklinkGap";
 import { PageChangesCard } from "@/components/LinkmapScore";
 import { CheckedFromEditor } from "@/views/rank/CheckedFrom";
 
@@ -187,6 +188,10 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
 
           <Section title="What it takes">
             <WhatItTakesPanel project={project} keyword={keyword} check={check} />
+          </Section>
+
+          <Section title="Backlink gap">
+            <BacklinkGapPanel project={project} keyword={keyword} check={check} />
           </Section>
 
           {keyword.pageUrl && (

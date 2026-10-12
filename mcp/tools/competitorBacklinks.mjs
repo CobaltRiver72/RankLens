@@ -10,13 +10,17 @@ import { json } from "../toolkit.mjs";
 import { authedFetch } from "../vaultSource.mjs";
 import { readTables } from "../vaultWrite.mjs";
 import { SPAM_REASON_LABEL, buildSpamContext, competitorSpamReason } from "../../src/lib/market/spam.ts";
-import { whatItTakes } from "../../src/lib/market/whatItTakes.ts";
+import { rankingPageOf, whatItTakes } from "../../src/lib/market/whatItTakes.ts";
 import { competitorClassifier } from "../../src/lib/market/competitorAnchors.ts";
 import { positionOf } from "../../src/lib/rank/competitors.ts";
 import { mapsPositionOf } from "../../src/lib/market/competitorsView.ts";
 import { rosterKey } from "../../src/lib/rank/types.ts";
 import { projectDomain } from "../../src/lib/projectDomain.ts";
 import { clientDomainSet, linkGap } from "../../src/lib/market/linkGap.ts";
+import { guardPayload } from "../../server/lmGuard.mjs";
+import { backlinkGap } from "../../src/lib/market/backlinkGap.ts";
+import { internalSide } from "../../src/lib/market/internalLinks.ts";
+import { lenientUrlKey } from "../../src/lib/backlinks/urlKey.ts";
 
 async function market(pathAndQuery) {
   const res = await authedFetch(`/api/market/backlinks/${pathAndQuery}`);
@@ -86,10 +90,7 @@ export async function computeWhatItTakes(h, project, keyword) {
   const [mine, cls, { domains }, { competitors: summaries }] = await Promise.all([h.quarantinedLinks(p), h.anchorClassifier(p), market(`domains?client=${encodeURIComponent(id)}&limit=20000`), market(`summary?client=${encodeURIComponent(id)}`)]);
   const reasons = await spamReasons(p, mine, domains);
   const withData = new Set(summaries.map((s) => s.competitor));
-  const rankingUrl = (d) => {
-    const bare = d.replace(/^www\./, "");
-    return check.items.filter((i) => i.type === "organic" && i.url && String(i.domain ?? "").replace(/^www\./, "").endsWith(bare)).sort((a, b) => (a.rankGroup ?? 99) - (b.rankGroup ?? 99))[0]?.url ?? null;
-  };
+  const rankingUrl = (d) => rankingPageOf(check.items, d);
   const competitors = [];
   for (const d of k.competitors.map((c) => c.domain)) {
     const raw = withData.has(d) ? (await market(`links?client=${encodeURIComponent(id)}&competitor=${encodeURIComponent(d)}`)).links : [];
@@ -99,6 +100,133 @@ export async function computeWhatItTakes(h, project, keyword) {
   const clientLinks = mine.links.filter((l) => !l.quarantined).map((l) => ({ sourceDomain: l.sourceDomainKey, targetUrl: l.targetUrlKey ? `https://${l.targetUrlKey}` : null, anchor: l.anchor, nofollow: l.nofollow, firstSeen: l.firstSeen ?? null, dr: l.domainRating ?? null }));
   const r = whatItTakes({ keyword: k.query, today: new Date().toISOString().slice(0, 10), mapsChecked: !!mapsCheck, client: { domain: own, position: own ? positionOf(check.items, own) : null, mapsPosition: mapsCheck && own ? mapsPositionOf(mapsCheck.items, own, [p.project.name]) : null, page: k.pageUrl ?? (own ? rankingUrl(own) : null), hasLinkData: true, classify: cls.classify, links: clientLinks }, competitors });
   return { project: p.project.name, keyword: k.query, check: { checkedAt: new Date(check.checkedAt).toISOString(), location: check.location, device: check.device }, ...(mapsCheck ? { mapCheck: { checkedAt: new Date(mapsCheck.checkedAt).toISOString() } } : { mapCheck: null }), ...r };
+}
+
+const enc = encodeURIComponent;
+
+/** The stored data the gap reads, through the market routes (the MCP's way). Nothing here spends. */
+export function httpMarketData(id) {
+  const checks = async (extra = "") => {
+    const res = await authedFetch(`/api/market/latest?client=${enc(id)}&items=100${extra}`);
+    const body = await res.json().catch(() => null);
+    if (!res.ok || !body?.ok) throw new Error(`The Google checks could not be read (market store: HTTP ${res.status}${body?.message ? ` — ${body.message}` : ""}). Try again in a minute.`);
+    return body.checks ?? [];
+  };
+  return {
+    domains: async () => (await market(`domains?client=${enc(id)}&limit=20000`)).domains,
+    summaries: async () => (await market(`summary?client=${enc(id)}`)).competitors,
+    links: async (competitor) => (await market(`links?client=${enc(id)}&competitor=${enc(competitor)}`)).links,
+    checks,
+    internal: async (keyword) => (await market(`internal?client=${enc(id)}${keyword ? `&keyword=${enc(keyword)}` : ""}`)).summary ?? null,
+  };
+}
+
+/** The same reads straight from the market store (the server's way: no request to itself). */
+export function storeMarketData(store, id) {
+  return {
+    domains: async () => store.competitorDomains(id, { limit: 20000 }),
+    summaries: async () => store.competitorSummaries(id),
+    links: async (competitor) => store.competitorLinks(id, competitor),
+    checks: async () => store.latest(id, { items: 100 }),
+    internal: async (keyword) => store.internalOf(id, { keyword: keyword || null, limit: 1 })[0] ?? null,
+  };
+}
+
+const isoDay = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : null);
+const NEWEST_FIRST = (a, b) => b.checkedAt - a.checkedAt;
+
+/**
+ * The competitor backlink gap (docs/COMP-GAP-PLAN.md Part B, contract §14.1): one function behind the MCP's backlink_gap and the
+ * /api/v1 `competitors/compare` read, so both answer the same. Reads only what is stored; nothing is pulled or spent.
+ *   keyword given:  the client's target page against each chosen competitor's ranking page (src/lib/market/backlinkGap.ts).
+ *   keyword absent: the site-level gap against every competitor chosen on an active keyword, and one line per keyword.
+ * `h` supplies the project's export (resolveExp) and the app's backlink reading (quarantinedLinks, anchorClassifier); `data` the stored
+ * reads (default: the market routes).
+ * @returns {Promise<object>} JSON-ready
+ */
+export async function computeBacklinkGap(h, project, { keyword, data, maxGapSites = 25 } = {}) {
+  const p = await h.resolveExp(project);
+  const id = p.project.id;
+  const d = data ?? httpMarketData(id);
+  const { tables } = await readTables(["trackedKeyword", "sitePage"]);
+  const tracked = (tables.trackedKeyword || []).filter((x) => x.projectId === id && x.status === "active");
+  let chosen;
+  if (keyword) {
+    const k = (tables.trackedKeyword || []).find((x) => x.projectId === id && rosterKey(x.query) === rosterKey(keyword));
+    if (!k) throw new Error(`"${keyword}" is not tracked for ${p.project.name}.`);
+    if (!(k.competitors ?? []).length) throw new Error(`No competitors chosen for "${keyword}": suggest_competitors, then set_keyword_competitors.`);
+    chosen = [k];
+  } else {
+    chosen = tracked.filter((x) => (x.competitors ?? []).length);
+    if (!chosen.length) throw new Error(`No active keyword of ${p.project.name} has competitors chosen: suggest_competitors, then set_keyword_competitors.`);
+  }
+  const [mine, cls, domains, summaries, checks] = await Promise.all([h.quarantinedLinks(p), h.anchorClassifier(p), d.domains(), d.summaries(), d.checks()]);
+  const reasons = await spamReasons(p, mine, domains);
+  const byDomain = new Map(domains.map((x) => [x.domain, x]));
+  const summaryOf = new Map(summaries.map((s) => [s.competitor, s]));
+  const ours = clientDomainSet(mine.domains);
+  const own = projectDomain(p.project) ?? "";
+
+  // A competitor's links as the gap reads them: every stored link with its domain's DataForSEO rank, spam marked; the domains a
+  // referring-domains export knows (no URL, anchor or rel) as domain-only rows. Read once per competitor.
+  const linkCache = new Map();
+  const linksOf = async (dom) => {
+    if (linkCache.has(dom)) return linkCache.get(dom);
+    const s = summaryOf.get(dom);
+    let rows = [];
+    if (s) {
+      const raw = s.links ? await d.links(dom) : [];
+      const seen = new Set(raw.map((l) => l.sourceDomain));
+      rows = raw.map((l) => ({ sourceDomain: l.sourceDomain, targetUrl: l.targetUrl, anchor: l.anchor, nofollow: l.nofollow === undefined ? null : l.nofollow, firstSeen: l.firstSeen, dr: l.dr, rank: byDomain.get(l.sourceDomain)?.rank ?? null, pageRank: l.pageRank ?? null, placement: l.placement ?? null, lost: l.lost, spam: reasons.has(l.sourceDomain) }));
+      for (const x of domains) if (!seen.has(x.domain) && x.competitors.some((c) => c.domain === dom)) rows.push({ sourceDomain: x.domain, domainOnly: true, dr: x.dr, rank: x.rank ?? null, spam: reasons.has(x.domain) });
+    }
+    linkCache.set(dom, rows);
+    return rows;
+  };
+  const asOfOf = (dom) => {
+    const s = summaryOf.get(dom);
+    return { asOf: isoDay(Math.max(0, ...(s?.imports ?? []).map((i) => i.at ?? 0))), source: [...new Set((s?.imports ?? []).map((i) => (i.source === "api" ? i.tool : "import")))].join(", ") || null };
+  };
+  const clientLinks = mine.links.map((l) => ({ sourceDomain: l.sourceDomainKey, targetUrl: l.targetUrlKey ? `https://${l.targetUrlKey}` : null, anchor: l.anchor, nofollow: l.nofollow === undefined ? null : l.nofollow, firstSeen: l.firstSeen ?? null, dr: l.domainRating ?? null, lost: l.linkLive === "lost", spam: !!l.quarantined }));
+  const clientImported = Math.max(0, ...(p.backlinkImports ?? []).map((i) => i.importedAt ?? 0));
+  const kinds = new Map((tables.sitePage || []).filter((s) => s.projectId === id && s.url && s.kind).map((s) => [lenientUrlKey(s.url), s.kind]));
+
+  const sides = async (k, dom, { siteLevel = false } = {}) => {
+    const check = siteLevel ? null : checks.filter((c) => c.keyword === rosterKey(k.query)).sort(NEWEST_FIRST)[0] ?? null;
+    const competitors = [];
+    for (const c of siteLevel ? k : k.competitors.map((x) => x.domain)) {
+      const links = await linksOf(c);
+      competitors.push({ domain: c, position: check ? positionOf(check.items, c) : null, page: check ? rankingPageOf(check.items, c) : null, hasLinkData: !!summaryOf.get(c), links, classify: competitorClassifier(c, cls.classify), ...asOfOf(c) });
+    }
+    const page = siteLevel ? null : (k.pageUrl ?? (check && own ? rankingPageOf(check.items, own) : null));
+    const client = { domain: own, position: check && own ? positionOf(check.items, own) : null, page, hasLinkData: mine.links.length > 0, links: clientLinks, classify: cls.classify, kinds, asOf: isoDay(clientImported), source: "vault" };
+    return { check, client, competitors };
+  };
+  const withInternal = async (g, keywordText) => {
+    const row = await d.internal(keywordText);
+    const sum = row ? { crawledAt: row.crawledAt, body: row.body } : null;
+    return { ...g, client: { ...g.client, internal: internalSide(sum, { client: true }) }, competitors: g.competitors.map((c) => ({ ...c, internal: internalSide(sum, { domain: c.domain }) })), internalCrawledAt: sum ? new Date(sum.crawledAt).toISOString() : null };
+  };
+
+  if (keyword) {
+    const k = chosen[0];
+    const { check, client, competitors } = await sides(k);
+    const g = await withInternal(backlinkGap({ keyword: k.query, client, competitors, ours, maxGapSites }), k.query);
+    if (!check) g.notes.unshift(`"${k.query}" has no Google check yet (run_serp_check, or switch its schedule on): no ranking pages, so only whole-site numbers count.`);
+    return { project: p.project.name, mode: "keyword", check: check ? { checkedAt: new Date(check.checkedAt).toISOString(), location: check.location, device: check.device } : null, ...g };
+  }
+
+  // The whole client: every competitor chosen on an active keyword, measured site-wide, and one line per keyword.
+  const union = [...new Set(chosen.flatMap((k) => k.competitors.map((c) => c.domain)))];
+  const site = await sides(union, null, { siteLevel: true });
+  const whole = await withInternal(backlinkGap({ keyword: "(whole site)", client: site.client, competitors: site.competitors, ours, maxGapSites }), null);
+  const keywords = [];
+  for (const k of chosen.slice(0, 40)) {
+    const { check, client, competitors } = await sides(k);
+    const g = backlinkGap({ keyword: k.query, client, competitors, ours, maxGapSites: 0 });
+    keywords.push({ keyword: k.query, hasCheck: !!check, page: g.client.page, position: g.client.position, competitors: g.competitors.map((c) => c.domain), basis: g.median.basis, client: { pageLinkingDomains: g.client.pageLinkingDomains, weightPage: g.client.weight.page }, median: { pageLinkingDomains: g.median.pageLinkingDomains, weightPage: g.median.weightPage }, behind: g.behind, notes: g.notes.slice(0, 3) });
+  }
+  return { project: p.project.name, mode: "client", competitorsChosen: union, ...whole, keywords, ...(chosen.length > 40 ? { keywordsSkipped: chosen.length - 40 } : {}) };
 }
 
 /**
@@ -115,6 +243,17 @@ export function registerCompetitorBacklinkTools(server, h) {
       inputSchema: { project: z.string(), keyword: z.string() },
     },
     async ({ project, keyword }) => json(await computeWhatItTakes(h, project, keyword)),
+  );
+
+  server.registerTool(
+    "backlink_gap",
+    {
+      title: "Competitor backlink gap",
+      description:
+        "Read-only, nothing is pulled or spent. For one tracked keyword (`keyword`): the client's target page against each chosen competitor's ranking page, counted by referring domain, from the stored links, spam and lost links left out: linking domains (site and page), strong ones (DR 40+ or DataForSEO rank 400+), dofollow share, the anchor mix (one anchor per linking domain; RankLens's classes plus method 8.6's four), the page spread (pages with links by kind: home / service / city / blog / other, the 10 most-linked pages), and the weight (External Authority v0, `weightVersion: \"ea-v0\"`, an ESTIMATE: best link × (1 + log10 links) per domain, both sides at confirmation 0.7, with the inputs that built it). Then the median of the competitors, how far the client is behind it, and `gapSites`: the sites linking to the competitors' pages and not to the client, ranked by weight (with their share of the missing weight). `pageRank` and `placement` are shown beside the weight, not in it; null = not judged. LinkMap's internal-link summary (contract §14.2) rides along as `internal` on each side when it has been sent. Without `keyword`: the site-level gap against every competitor chosen on an active keyword, plus one line per keyword. Patterns, not proof: links are one input. To act: create_link_plan_item for sites the user picks.",
+      inputSchema: { project: z.string(), keyword: z.string().optional().describe("A tracked keyword with competitors chosen. Omit for the whole client."), maxGapSites: z.number().int().min(0).max(200).optional().describe("How many gap sites to list (default 25).") },
+    },
+    async ({ project, keyword, maxGapSites }) => json(guardPayload(await computeBacklinkGap(h, project, { keyword, maxGapSites })).payload),
   );
 
   server.registerTool(

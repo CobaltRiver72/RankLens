@@ -307,6 +307,18 @@ CREATE TABLE IF NOT EXISTS bl_link (
 );
 CREATE INDEX IF NOT EXISTS bl_link_import ON bl_link (import_id, source_domain);
 CREATE INDEX IF NOT EXISTS bl_link_domain ON bl_link (source_domain, import_id);
+
+-- LinkMap's internal-link summaries of the client and the chosen competitors (contract §14.2). Every summary is kept as posted, dated;
+-- a newer one never replaces an older one.
+CREATE TABLE IF NOT EXISTS comp_internal (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project TEXT NOT NULL,
+  keyword TEXT NOT NULL,
+  crawled_at INTEGER NOT NULL,
+  received_at INTEGER NOT NULL,
+  body TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS comp_internal_project ON comp_internal (project, keyword, crawled_at);
 `;
 
 /** Where a link sits on its page (contract §13.3). */
@@ -1298,11 +1310,24 @@ function createMarketStore(db, file) {
     return out;
   }
 
+  /** Keep one internal-link summary (contract §14.2) as posted; never overwrites. Returns its id. */
+  function addInternal(project, { keyword, crawledAt, receivedAt = Date.now(), body }) {
+    const r = prep("INSERT INTO comp_internal (project, keyword, crawled_at, received_at, body) VALUES (?, ?, ?, ?, ?)").run(String(project), kwKey(keyword), Number(crawledAt), Number(receivedAt), JSON.stringify(body));
+    return Number(r.lastInsertRowid);
+  }
+
+  /** The summaries kept for a client, newest crawl first; `keyword` narrows to one. */
+  function internalOf(project, { keyword = null, limit = 20 } = {}) {
+    return prep("SELECT id, keyword, crawled_at, received_at, body FROM comp_internal WHERE project = ? AND (? IS NULL OR keyword = ?) ORDER BY crawled_at DESC, id DESC LIMIT ?")
+      .all(String(project), keyword == null ? null : kwKey(keyword), keyword == null ? null : kwKey(keyword), limit)
+      .map((r) => ({ id: r.id, keyword: r.keyword, crawledAt: r.crawled_at, receivedAt: r.received_at, body: JSON.parse(r.body) }));
+  }
+
   /** When a competitor was last pulled from a tool (a committed import, file or API), or null. */
   function lastImportAt(project, competitor, tool) {
     const r = prep("SELECT MAX(started_at) AS at FROM bl_import WHERE project = ? AND competitor = ? AND tool = ? AND complete = 1").get(String(project), host(competitor), String(tool));
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, finishScan, markGridBaselines, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, close: () => db.close() };
+  return { file, db, addCheck, has, latest, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, finishScan, markGridBaselines, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
 }

@@ -50,6 +50,7 @@
 // GET  /api/market/backlinks/summary?client=        per competitor: referring domains, links, dofollow share, imports
 // GET  /api/market/backlinks/domains?client=[&competitor=&limit=]   referring domains, which competitors each links to
 // GET  /api/market/backlinks/links?client=&competitor=[&limit=]     one competitor's links (anchors)
+// GET  /api/market/backlinks/internal?client=[&keyword=]   the newest internal-link summary LinkMap sent (contract §14.2), or null
 // GET  /api/market/backlinks/sources               which APIs this server has keys for
 // POST /api/market/backlinks/pull?client=&competitor=&source=[&perDomain=1&limit=][&confirm=1]
 //      pull from DataForSEO / Ahrefs / Semrush (Phase 3). Without confirm=1 only the estimate. SPENDS.
@@ -426,6 +427,10 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
         if (req.method === "GET" && p === "/api/market/backlinks/domains") {
           if (!needClient()) return true;
           return sendJson(res, 200, { ok: true, domains: store.competitorDomains(client, { competitor: q("competitor"), limit: Math.min(Number(q("limit")) || 5000, 20000) }) }), true;
+        }
+        if (req.method === "GET" && p === "/api/market/backlinks/internal") {
+          if (!needClient()) return true;
+          return sendJson(res, 200, { ok: true, summary: store.internalOf(client, { keyword: q("keyword") || null, limit: 1 })[0] ?? null }), true;
         }
         if (req.method === "GET" && p === "/api/market/backlinks/links") {
           if (!needClient()) return true;

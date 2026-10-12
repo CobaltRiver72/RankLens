@@ -116,6 +116,12 @@ const addMonths = (month: string, n: number) => {
   return d.toISOString().slice(0, 7);
 };
 
+/** The page of `domain` that ranks best in a check's organic results (null: it isn't in them). One rule for What it takes and the backlink gap. */
+export function rankingPageOf(items: readonly { type?: string; url?: string | null; domain?: string | null; rankGroup?: number | null }[], domain: string): string | null {
+  const bare = domain.replace(/^www\./, "");
+  return items.filter((i) => i.type === "organic" && i.url && String(i.domain ?? "").replace(/^www\./, "").endsWith(bare)).sort((a, b) => (a.rankGroup ?? 99) - (b.rankGroup ?? 99))[0]?.url ?? null;
+}
+
 export function measureSite(s: WitSiteInput, today: string): WitSite {
   const page = keys(s.page);
   const onPage = page

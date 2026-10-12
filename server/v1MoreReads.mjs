@@ -4,6 +4,8 @@
 //   GET /api/v1/clients/:id/work-results[?since=&workItemId=&limit=]        "Did it work?" for finished work, and the rank / map / AI outcomes (§13.1)
 //   GET /api/v1/clients/:id/gbp/reviews[?since=&competitor=<domain>]        the stored Google reviews: words, rating, dates, the owner's reply (§13.2)
 //   GET /api/v1/clients/:id/competitors/links?domain=<competitor>[&gap=1&includeSpam=1]   a competitor's stored backlinks, or the gap (§13.3)
+//   GET /api/v1/clients/:id/competitors/compare?keyword=<query>[&maxGapSites=]   the backlink comparison: client vs each chosen competitor, the median, the gap sites (§14.1)
+//   POST /api/v1/clients/:id/competitors/internal                           scope results: LinkMap's internal-link summary of the client and the competitors (§14.2)
 //   GET /api/v1/clients/:id/indexing                                        Google's URL Inspection answer per known page (§13.7)
 //
 // (§13.4 is aiApi.mjs's `?answers=1`; §13.5's decisions read is lmApi.mjs.)
@@ -18,14 +20,17 @@ import { normalizeTracking } from "../src/lib/gbp/tracking.ts";
 import { clientDomainSet, clientLinksFrom, linkGap } from "../src/lib/market/linkGap.ts";
 import { SPAM_REASON_LABEL } from "../src/lib/market/spam.ts";
 import { indexingView, knownPages } from "../src/lib/gsc/indexing.ts";
-import { linksWithQuarantine } from "../mcp/anchors.mjs";
-import { spamReasons } from "../mcp/tools/competitorBacklinks.mjs";
+import { InternalError, checkInternalPayload } from "../src/lib/market/internalLinks.ts";
+import { rosterKey } from "../src/lib/rank/types.ts";
+import { anchorClassifier, linksWithQuarantine } from "../mcp/anchors.mjs";
+import { computeBacklinkGap, spamReasons, storeMarketData } from "../mcp/tools/competitorBacklinks.mjs";
 import { doneWorkItems, workResultsOf } from "../mcp/tools/workResults.mjs";
 import { outcomeView } from "../mcp/tools/timeline.mjs";
 import { clearTableCache, readTables } from "../mcp/vaultWrite.mjs";
 import { gbpCompare } from "./gbpTracker.mjs";
 import { guardPayload } from "./lmGuard.mjs";
 import { pageOf } from "./v1Paging.mjs";
+import { readJsonBody } from "./v1Api.mjs";
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const REVIEW_CAP = 5000;
@@ -183,6 +188,57 @@ export function createV1MoreReads({ base, store, sendJson, gsc = () => null, lea
     } finally {
       clearTableCache();
     }
+  });
+
+  // --- §14.1 competitors/compare ---------------------------------------------------------------------------------------------------------
+  // The backlink gap for one keyword (mcp/tools/competitorBacklinks.mjs computeBacklinkGap: the MCP's backlink_gap is the same function),
+  // read straight from the market store: nothing is pulled, nothing is spent.
+  route(/^\/api\/v1\/clients\/([^/]+)\/competitors\/compare$/, async ({ res, url, params }) => {
+    const p = await base.projectOf(params[0]);
+    needStore();
+    const keyword = url.searchParams.get("keyword");
+    if (!keyword) throw fail(400, "bad-request", "keyword is required");
+    const maxGapSites = Math.min(200, Math.max(0, Number(url.searchParams.get("maxGapSites") ?? 25) || 0));
+    try {
+      const h = { resolveExp: async () => base.expFor(p), quarantinedLinks: (exp) => linksWithQuarantine(exp), anchorClassifier: (exp) => anchorClassifier(exp) };
+      let result;
+      try {
+        result = await base.passRateLimit(() => computeBacklinkGap(h, p.id, { keyword, data: storeMarketData(store, p.id), maxGapSites }));
+      } catch (e) {
+        // The tool's own refusals (not tracked, no competitors chosen) are plain statements, not server errors.
+        const m = String(e?.message || e);
+        if (/is not tracked|No competitors chosen/.test(m)) throw fail(404, "not-ready", m.replace(/: (suggest_competitors).*$/, ""));
+        throw e;
+      }
+      // The result's `client` is the client's side of the comparison: the envelope keeps {id, name, domain}, so the comparison sits under `result`.
+      const { project: _name, mode: _mode, ...rest } = result;
+      sendJson(res, 200, { ...base.envelope(p), pageRankScale: PAGE_RANK_SCALE, result: guardPayload(rest).payload });
+    } finally {
+      clearTableCache();
+    }
+  });
+
+  // --- §14.2 competitors/internal (LinkMap → RankLens) -------------------------------------------------------------------------------------
+  R.push({
+    method: "POST",
+    path: /^\/api\/v1\/clients\/([^/]+)\/competitors\/internal$/,
+    // The same scope as the other things LinkMap posts (findings, observations). **[RankLens build]** The contract says `write`; there is no such scope.
+    scope: "results",
+    handler: async ({ req, res, params }) => {
+      const p = await base.projectOf(params[0]);
+      needStore();
+      if (!p.linkmapSync?.on) throw fail(403, "sync-off", "Send to LinkMap is off for this client: internal-link summaries aren't taken.");
+      let summary;
+      try {
+        summary = checkInternalPayload(await readJsonBody(req, 1_000_000));
+      } catch (e) {
+        if (e instanceof InternalError) throw fail(400, "bad-request", e.message);
+        throw e;
+      }
+      // Kept as posted, dated; a newer one never replaces an older one.
+      const id = store.addInternal(p.id, { keyword: rosterKey(summary.keyword), crawledAt: summary.crawledAt, receivedAt: now(), body: summary });
+      sendJson(res, 200, { ok: true, schemaVersion: 1, id, keyword: summary.keyword, crawledAt: iso(summary.crawledAt), sites: summary.sites.length, pages: summary.sites.reduce((n, s) => n + s.pages.length, 0) });
+    },
   });
 
   // --- §13.7 indexing ------------------------------------------------------------------------------------------------------------------------
