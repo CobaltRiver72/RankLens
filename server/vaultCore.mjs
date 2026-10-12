@@ -696,6 +696,9 @@ export function createVaultRoutes(opts) {
     const fh = await fs.open(p, "r+");
     try {
       await fh.sync();
+    } catch (e) {
+      // A filesystem that cannot flush on request: the write goes on as it did before.
+      if (e?.code !== "EINVAL" && e?.code !== "ENOTSUP" && e?.code !== "EPERM") throw e;
     } finally {
       await fh.close();
     }
