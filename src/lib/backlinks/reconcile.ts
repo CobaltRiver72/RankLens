@@ -622,9 +622,14 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
     let domainTraffic: number | undefined = m?.refDomainTraffic;
     let firstSeen: string | undefined = m?.firstSeen;
     let lastSeen: string | undefined = m?.lastSeen;
-    for (const e of ents) {
-      if (e.nofollow) nofollowLinkCount++;
+    // A lost link isn't one the site has: it doesn't count in the followed / nofollow totals, nor decide the bucket while a live one is
+    // there. ugc and sponsored pass no more value than nofollow (as on the Links-to-a-page view), so they aren't "followed".
+    const current = ents.filter((e) => e.linkLive !== "lost");
+    for (const e of current) {
+      if (e.nofollow || e.ugc || e.sponsored) nofollowLinkCount++;
       else followedLinkCount++;
+    }
+    for (const e of ents) {
       bestDomainRating = maxNum(bestDomainRating, e.domainRating);
       bestAscore = maxNum(bestAscore, e.pageAscore);
       bestTrustFlow = maxNum(bestTrustFlow, e.trustFlow);
@@ -636,8 +641,9 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
     let bucket: LinkBucket;
     let confidence: Confidence;
     if (ents.length) {
-      let best = ents[0];
-      for (const e of ents) {
+      const pool = current.length ? current : ents;
+      let best = pool[0];
+      for (const e of pool) {
         if (BUCKET_RANK[e.bucket] < BUCKET_RANK[best.bucket]) best = e;
       }
       bucket = best.bucket;
@@ -659,16 +665,16 @@ export function reconcile(input: ReconcileInput): ReconcileOutput {
       confidence = res.confidence;
     }
 
-    const ahrefsLinkCount = m?.ahrefsRefLinkCount ?? (inAhrefs ? ents.filter((e) => e.inAhrefs).length || undefined : undefined);
-    const semrushLinkCount = m?.semrushRefLinkCount ?? (inSemrush ? ents.filter((e) => e.inSemrush).length || undefined : undefined);
-    const mangoolsLinkCount = inMangools ? ents.filter((e) => e.inMangools).length || undefined : undefined;
+    const ahrefsLinkCount = m?.ahrefsRefLinkCount ?? (inAhrefs ? current.filter((e) => e.inAhrefs).length || undefined : undefined);
+    const semrushLinkCount = m?.semrushRefLinkCount ?? (inSemrush ? current.filter((e) => e.inSemrush).length || undefined : undefined);
+    const mangoolsLinkCount = inMangools ? current.filter((e) => e.inMangools).length || undefined : undefined;
     const dataforseoLinkCount =
-      m?.dataforseoRefLinkCount ?? (inDataforseo ? ents.filter((e) => e.inDataforseo).length || undefined : undefined);
+      m?.dataforseoRefLinkCount ?? (inDataforseo ? current.filter((e) => e.inDataforseo).length || undefined : undefined);
 
     // Links count: reconciled link entities OR, for domain-only reports
     // (GSC top-linking-sites / refdomains with no link rows), the tool-reported count.
     const linkCount = Math.max(
-      ents.length,
+      current.length,
       m?.gscLinkCount ?? 0,
       ahrefsLinkCount ?? 0,
       semrushLinkCount ?? 0,
