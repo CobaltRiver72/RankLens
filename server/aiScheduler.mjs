@@ -350,11 +350,25 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
     await Promise.all([worker(), worker(), worker()]);
   }
 
+  // "Run now" requests that are waiting for (or running behind) the tick in progress, by what they ask for. A second identical click joins the
+  // first instead of queueing another: both used to wait on the same tick, both then started their own run at once, and every run not yet
+  // marked posted was bought twice.
+  const forced = new Map();
+
   async function tick(opts = {}) {
-    if (running) {
-      if (!Object.keys(opts).length) return running;
-      await running.catch(() => {}); // a "run now" waits for the tick in progress, then runs
-    }
+    if (!Object.keys(opts).length) return running ?? execute(opts);
+    const key = JSON.stringify(opts);
+    const joined = forced.get(key);
+    if (joined) return joined;
+    const mine = (async () => {
+      while (running) await running.catch(() => {}); // a "run now" waits for the tick in progress, then runs
+      return execute(opts);
+    })().finally(() => forced.delete(key));
+    forced.set(key, mine);
+    return mine;
+  }
+
+  function execute(opts) {
     running = (async () => {
       ctxCache = new Map();
       const run = { at: now(), ingested: 0, queued: 0, posted: 0, errors: 0, costUsd: 0 };

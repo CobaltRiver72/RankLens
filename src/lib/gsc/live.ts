@@ -29,6 +29,8 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db, type QueryRow, type PageRow, type DateRow, type QueryPageRow, type DeviceRow, type CountryRow } from "@/lib/db";
 import { rulesFor } from "@/lib/rules";
 import { makeBrandMatcher, enrichQuery } from "@/lib/engine/enrich";
+import { gscToday } from "./range";
+import { SETTLED_LAG_DAYS } from "./coverage";
 
 export const RANGE_PREFIX = "range:";
 
@@ -75,13 +77,19 @@ export function resolveRange(id: string, firstDay?: string | null): ResolvedRang
   if (!isRangeId(id)) return null;
   const parts = id.slice(RANGE_PREFIX.length).split(":");
   const projectId = parts[0];
-  const today = isoLocal(new Date());
+  // A range that runs to "now" ends at the last day Google has SETTLED, not at today. Search Console has not finished
+  // reporting the last ~3 days: counting them put two or three half-empty days at the end of "Last 28 days" against a
+  // fully settled period before it, so a steady client read as falling (about -10% on 28 days, -40% on 7) in the KPIs,
+  // Decaying and every delta column — and disagreed with the reports, which already end at today minus 3. Pacific time,
+  // because that is the day Google counts.
+  const today = gscToday();
+  const settled = addDays(today, -SETTLED_LAG_DAYS);
   if (parts[1] === "last") {
     const days = Math.max(1, Number(parts[2]) || 28);
-    return { projectId, spec: { kind: "last", days }, start: addDays(today, -(days - 1)), end: today };
+    return { projectId, spec: { kind: "last", days }, start: addDays(settled, -(days - 1)), end: settled };
   }
   if (parts[1] === "all") {
-    return { projectId, spec: { kind: "all" }, start: firstDay ?? addDays(today, -485), end: today };
+    return { projectId, spec: { kind: "all" }, start: firstDay ?? addDays(settled, -485), end: settled };
   }
   if (parts.length === 3) return { projectId, spec: { kind: "fixed", start: parts[1], end: parts[2] }, start: parts[1], end: parts[2] };
   return null;
@@ -232,6 +240,32 @@ export function invalidateLive(projectId?: string): void {
   for (const l of cacheListeners) l();
 }
 
+// A range read that failed (the server store starting, a network drop, a timeout), by range id. A failed read used to
+// come back as an EMPTY list, which every view then showed as "no data" — or, for the compare period, as "nothing is
+// decaying". The rows still come back empty (callers keep their shape); this is how a view finds out it must say so.
+const readErrors = new Map<string, string>();
+const errorListeners = new Set<() => void>();
+function setReadError(id: string, message: string | null): void {
+  if (message === null ? !readErrors.delete(id) : readErrors.get(id) === message) return;
+  if (message !== null) readErrors.set(id, message);
+  for (const l of errorListeners) l();
+}
+const subscribeErrors = (l: () => void) => {
+  errorListeners.add(l);
+  return () => void errorListeners.delete(l);
+};
+
+/** The reason a read of this range failed (after one automatic retry), or null. Pair with invalidateLive() for a Retry button. */
+export function useGscReadError(...ids: (string | null | undefined)[]): string | null {
+  return React.useSyncExternalStore(subscribeErrors, () => {
+    for (const id of ids) {
+      const m = id ? readErrors.get(id) : undefined;
+      if (m) return m;
+    }
+    return null;
+  });
+}
+
 type ServerRow = { clicks: number; impressions: number; ctr: number; position: number } & Record<string, string | number>;
 
 async function getJson<T>(path: string): Promise<T> {
@@ -292,14 +326,25 @@ function shape<K extends RangeKind>(kind: K, id: string, projectId: string, r: S
 }
 
 /** Classify keywords with the client's current rules, as a sync used to at import time. */
+// Classifying every keyword is a pass over the whole list (100k+ rows for a big client), and it used to run on EVERY read:
+// each list mount, the compare period, and each detail-drawer open (which loads the full list to pick out one keyword).
+// The cached fetch hands back the same array while it is fresh, so the classified copy is kept against that array, for as
+// long as the client's rules are unchanged.
+const enrichedFor = new WeakMap<object, { fingerprint: string; out: QueryRow[] }>();
+
 async function enrich(projectId: string, rows: QueryRow[]): Promise<QueryRow[]> {
   const project = await db.project.get(projectId);
   const rules = rulesFor(project);
+  const fingerprint = JSON.stringify([rules.brandTerms, rules.cities, rules.services]);
+  const kept = enrichedFor.get(rows);
+  if (kept && kept.fingerprint === fingerprint) return kept.out;
   const isBranded = makeBrandMatcher(rules.brandTerms);
-  return rows.map((r) => {
+  const out = rows.map((r) => {
     const e = enrichQuery(r.query, isBranded(r.query), { cities: rules.cities, services: rules.services });
     return { ...r, branded: e.branded, intent: e.intent, geo: e.geo, modifier: e.modifier };
   });
+  enrichedFor.set(rows, { fingerprint, out });
+  return out;
 }
 
 async function fetchRange<K extends RangeKind>(kind: K, id: string, f: RowFilter = {}): Promise<KindRow[K][]> {
@@ -398,16 +443,34 @@ export function useRows<K extends RangeKind>(kind: K, id: string | null, f: RowF
     return () => void cacheListeners.delete(l);
   }, []);
   const key = `${kind}|${id}|${fq ?? ""}|${fp ?? ""}|${version}`;
+  // One automatic second try for a read that failed, a couple of seconds later: most failures are a store that was still
+  // starting or a dropped connection. Only then is the failure reported (useGscReadError).
+  const [retry, setRetry] = React.useState<{ key: string; n: number }>({ key: "", n: 0 });
+  const attempt = retry.key === key ? retry.n : 0;
   React.useEffect(() => {
-    if (!range) return;
+    if (!range || !id) return;
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     rowsFor(kind, id, { query: fq, pageExact: fp })
-      .then((rows) => !cancelled && setLive({ key, rows }))
-      .catch(() => !cancelled && setLive({ key, rows: [] }));
+      .then((rows) => {
+        if (cancelled) return;
+        setReadError(id, null);
+        setLive({ key, rows });
+      })
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        if (attempt === 0) {
+          timer = setTimeout(() => !cancelled && setRetry({ key, n: 1 }), 2000);
+          return;
+        }
+        setReadError(id, e instanceof Error && e.message ? e.message : "The Search Console data could not be loaded.");
+        setLive({ key, rows: [] });
+      });
     return () => {
       cancelled = true;
+      if (timer) clearTimeout(timer);
     };
-  }, [key, range, kind, id, fq, fp]);
+  }, [key, range, kind, id, fq, fp, attempt]);
   if (!id) return NO_ROWS as unknown as KindRow[K][];
   if (!range) return stored;
   return live?.key === key ? live.rows : undefined;

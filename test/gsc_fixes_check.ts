@@ -102,6 +102,16 @@ console.log("X1 — .xlsx files are read as workbooks, not as ZIP archives");
   assert(renamed.queries.length === 1, "a workbook saved under another extension is still read as one");
 }
 
+console.log("X1b — the same table picked twice (Queries.csv beside the ZIP it came from) is counted once, not summed into itself");
+{
+  const twice = await parse([csv("Queries.csv", QUERIES), csv("Queries (1).csv", QUERIES)]);
+  const kw = twice.queries.find((q) => q.query === "brake repair");
+  assert(kw?.clicks === 12, `an exact copy is skipped, not added (12 clicks, got ${kw?.clicks})`);
+  assert(twice.detected.some((d) => d.duplicateOf === "Queries.csv"), "and the copy is reported as such");
+  const different = await parse([csv("Queries.csv", QUERIES), csv("Other.csv", "Top queries,Clicks,Impressions,CTR,Position\nbrake repair,5,100,5%,3\n")]);
+  assert(different.queries.find((q) => q.query === "brake repair")?.clicks === 17, "two DIFFERENT tables of the same kind are still combined");
+}
+
 console.log("X12 — dates: US order, day-first columns, Excel date cells, junk skipped");
 {
   const { coerceDate, isDayFirstColumn } = await import("@/lib/import/normalize");

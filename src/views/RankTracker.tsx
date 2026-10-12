@@ -116,6 +116,15 @@ export function RankTracker() {
   const [progress, setProgress] = React.useState<{ projectId: string; pct: number; msg: string } | null>(null);
   const [error, setError] = React.useState<{ projectId: string; msg: string } | null>(null);
   const stopRef = React.useRef(false);
+  // Leaving the page (or switching client) stops a running pull instead of leaving it going unseen: its progress, its Stop
+  // button and its "busy" flag all live in this component, and it holds back saving to the vault while it runs. What it
+  // already stored is kept, and the next run carries on from there.
+  React.useEffect(
+    () => () => {
+      stopRef.current = true;
+    },
+    [],
+  );
 
   // The pivot belongs to one client as well. Reset during render, not in an
   // effect, so the adopt-effect below never sees the old client's date: left
@@ -205,6 +214,12 @@ export function RankTracker() {
         // return nothing for them and look like missing history.
         start = floor && floor > wanted ? floor : wanted;
       }
+      // Already stored back to the start of the window: only the newest days need pulling (the last few are still being
+      // revised by Google, hence the overlap). Pulling the whole year again every time was minutes of requests for nothing.
+      if (coverage?.firstDate && coverage.lastDate && coverage.firstDate <= start) {
+        const from = shiftDays(coverage.lastDate, -3);
+        if (from > start) start = from;
+      }
       const res = await backfillRange({
         projectId: pid,
         siteUrl,
@@ -226,7 +241,7 @@ export function RankTracker() {
     } finally {
       setBusyFor(null);
     }
-  }, [projectId, project?.id, project?.gscProperty, backfillDays]);
+  }, [projectId, project?.id, project?.gscProperty, backfillDays, coverage?.firstDate, coverage?.lastDate]);
 
   const saveLaunch = React.useCallback(async () => {
     if (!projectId || !pivot) return;

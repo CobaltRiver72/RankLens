@@ -24,11 +24,19 @@ export function KpiCard({
   const pct = hasPrev ? (delta / (prev as number)) * 100 : 0;
   const improved = lowerIsBetter ? delta < 0 : delta > 0;
   const flat = !hasPrev || Math.abs(pct) < 0.05;
+  // 0 → something is a real change, just not a percentage. (A position of 0 means "no data", so it never counts.)
+  const fromZero = !lowerIsBetter && prev === 0 && Number.isFinite(value) && value > 0;
 
   return (
     <Card className="p-5">
       <div className="flex items-start justify-between">
         <span className="text-sm font-medium text-muted-foreground">{label}</span>
+        {fromZero && (
+          <span className="flex items-center gap-0.5 rounded-full bg-emerald-50 px-1.5 py-0.5 text-xs font-medium text-emerald-700">
+            <ArrowUpRight className="h-3 w-3" />
+            new
+          </span>
+        )}
         {!flat && (
           <span
             className={cn(
@@ -42,7 +50,7 @@ export function KpiCard({
         )}
       </div>
       <div className="mt-1 text-2xl font-semibold tabular-nums">{format(value)}</div>
-      {hasPrev && (
+      {(hasPrev || fromZero) && (
         <div className="mt-0.5 text-xs text-muted-foreground">
           was {format(prev as number)}
         </div>

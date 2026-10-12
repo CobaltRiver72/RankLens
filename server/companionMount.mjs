@@ -55,16 +55,35 @@ export function createSpendGuard(stateDir) {
   const today = () => new Date().toISOString().slice(0, 10);
   const file = () => path.join(dir, `${today()}.json`);
 
+  /**
+   * Today's totals. Only "no file yet" means nothing has been spent: ANY other failure (a file that will not parse, a
+   * permissions or disk error) throws, because answering "0 spent" there reset the ceiling for the day and let every
+   * paid call through uncounted — a failure that costs money and says nothing.
+   */
   async function read() {
+    let raw;
     try {
-      const rec = JSON.parse(await fs.readFile(file(), "utf8"));
-      // Coerced: a record missing a field read as undefined + n = NaN, and a
-      // NaN total never exceeds anything.
-      return { ahrefsUnits: num(rec?.ahrefsUnits), dataforseoUsd: num(rec?.dataforseoUsd), semrushUnits: num(rec?.semrushUnits), aiUsd: num(rec?.aiUsd) };
-    } catch {
-      return { ahrefsUnits: 0, dataforseoUsd: 0, semrushUnits: 0, aiUsd: 0 };
+      raw = await fs.readFile(file(), "utf8");
+    } catch (e) {
+      if (e?.code === "ENOENT") return { ahrefsUnits: 0, dataforseoUsd: 0, semrushUnits: 0, aiUsd: 0 };
+      throw new Error(`today's spend file cannot be read (${e?.code || e?.message || e})`);
     }
+    let rec;
+    try {
+      rec = JSON.parse(raw);
+    } catch {
+      throw new Error(`today's spend file is damaged (${file()})`);
+    }
+    // Coerced: a record missing a field read as undefined + n = NaN, and a
+    // NaN total never exceeds anything.
+    return { ahrefsUnits: num(rec?.ahrefsUnits), dataforseoUsd: num(rec?.dataforseoUsd), semrushUnits: num(rec?.semrushUnits), aiUsd: num(rec?.aiUsd) };
   }
+
+  /** What a refused call says when the count cannot be trusted: nothing is spent until it can. */
+  const cannotCount = (e) => {
+    console.error(`[ranklens] spend guard: ${e?.message || e} — paid calls are refused until it can be read and written`);
+    return { ok: false, reason: `the daily spend count cannot be read or saved (${e?.message || e}), so paid calls are paused rather than left uncounted` };
+  };
 
   // The daily spend log (server/costStore.mjs): told the day's totals after every write, so each day is kept for good and not only until midnight.
   let dayLog = null;
@@ -119,40 +138,71 @@ export function createSpendGuard(stateDir) {
   return {
     /** @returns {Promise<{ok:true}|{ok:false,reason:string}>} */
     async check({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0, aiUsd = 0 }) {
-      return serial(async () => verdictFor(await read(), num(ahrefsUnits), num(dataforseoUsd), num(semrushUnits), num(aiUsd)));
+      return serial(async () => {
+        try {
+          return verdictFor(await read(), num(ahrefsUnits), num(dataforseoUsd), num(semrushUnits), num(aiUsd));
+        } catch (e) {
+          return cannotCount(e);
+        }
+      });
     },
     async record({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0, aiUsd = 0 }) {
       return serial(async () => {
-        const rec = await read();
-        rec.ahrefsUnits += num(ahrefsUnits);
-        rec.dataforseoUsd += num(dataforseoUsd);
-        rec.semrushUnits += num(semrushUnits);
-        rec.aiUsd += num(aiUsd);
-        await write(rec).catch(() => {});
+        // Already spent, so there is nothing to refuse: but a count that could not be kept is said out loud.
+        try {
+          const rec = await read();
+          rec.ahrefsUnits += num(ahrefsUnits);
+          rec.dataforseoUsd += num(dataforseoUsd);
+          rec.semrushUnits += num(semrushUnits);
+          rec.aiUsd += num(aiUsd);
+          await write(rec);
+        } catch (e) {
+          console.error(`[ranklens] spend guard: a spend could not be recorded (${e?.message || e})`);
+        }
       });
     },
     /** Check and, when allowed, record — atomically. What the mount uses. */
     async reserve({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0, aiUsd = 0 }) {
       return serial(async () => {
-        const rec = await read();
-        const verdict = verdictFor(rec, num(ahrefsUnits), num(dataforseoUsd), num(semrushUnits), num(aiUsd));
-        if (!verdict.ok) return verdict;
-        rec.ahrefsUnits += num(ahrefsUnits);
-        rec.dataforseoUsd += num(dataforseoUsd);
-        rec.semrushUnits += num(semrushUnits);
-        rec.aiUsd += num(aiUsd);
-        await write(rec).catch(() => {});
-        return verdict;
+        try {
+          const rec = await read();
+          const verdict = verdictFor(rec, num(ahrefsUnits), num(dataforseoUsd), num(semrushUnits), num(aiUsd));
+          if (!verdict.ok) return verdict;
+          rec.ahrefsUnits += num(ahrefsUnits);
+          rec.dataforseoUsd += num(dataforseoUsd);
+          rec.semrushUnits += num(semrushUnits);
+          rec.aiUsd += num(aiUsd);
+          // Not saved means not reserved: approving a call whose cost was never written down is how a full disk turned the
+          // ceiling off.
+          await write(rec);
+          return verdict;
+        } catch (e) {
+          return cannotCount(e);
+        }
       });
     },
     async status() {
-      const rec = await read();
-      return { ...rec, maxUnits, maxUsd, maxSemrush, maxAi, day: today() };
+      // The status page must still answer when the count is the thing that is broken: it says so.
+      let rec;
+      let error;
+      try {
+        rec = await read();
+      } catch (e) {
+        rec = { ahrefsUnits: 0, dataforseoUsd: 0, semrushUnits: 0, aiUsd: 0 };
+        error = String(e?.message || e);
+      }
+      return { ...rec, maxUnits, maxUsd, maxSemrush, maxAi, day: today(), ...(error ? { error } : {}) };
     },
     /** Send every day's totals to `fn(day, record)` from now on, starting with today's as they stand. Used by the cost log. */
     attachLog(fn) {
       dayLog = fn;
-      return serial(async () => logDay(today(), await read()));
+      return serial(async () => {
+        try {
+          logDay(today(), await read());
+        } catch (e) {
+          console.error(`[ranklens] spend guard: today's totals could not be sent to the cost log (${e?.message || e})`);
+        }
+      });
     },
     /** The folder the guard keeps one file per day in (the cost log reads the earlier days from it once). */
     dir,

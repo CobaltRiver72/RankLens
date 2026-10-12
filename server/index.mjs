@@ -46,6 +46,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createVaultRoutes } from "./vaultCore.mjs";
+import { activityFilesIn } from "./activityLog.mjs";
 import { clientIp as ipOf } from "./clientIp.mjs";
 import { createStatic } from "./static.mjs";
 import { CSP_HEADER } from "./csp.mjs";
@@ -315,7 +316,8 @@ const offsite = createOffsiteBackup({
         ...(history ? [{ name: "history.sqlite", path: history, sqlite: true }] : []),
         ...staged,
         { name: "vault.json", path: path.join(VAULT_DIR, "ranklens-vault.json") },
-        { name: "activity.jsonl", path: path.join(VAULT_DIR, "activity.jsonl") },
+        // The live file, the previous one and every archive: history is kept for good, so none of it may be left out of the set.
+        ...activityFilesIn(VAULT_DIR).map((f) => ({ name: path.basename(f), path: f })),
         { name: "clients.json", path: path.join(process.env.RANKLENS_DATA_DIR, "clients.json") },
         ...(fileKeys ? [{ name: "files-keys.json", path: fileKeys }] : []),
       ],
@@ -330,7 +332,7 @@ const clientArchiver = createClientArchiver({
   offsite,
   scratchRoot: path.join(OFFSITE_DIR, "scratch"),
   stores: () => ({ gsc: GSC_FILE, market: MARKET_FILE, ai: AI_FILE, reports: REPORTS_FILE, watch: WATCH_FILE, history: HISTORY_FILE }),
-  activityFiles: () => [path.join(VAULT_DIR, "activity.jsonl"), path.join(VAULT_DIR, "activity.1.jsonl")],
+  activityFiles: () => activityFilesIn(VAULT_DIR),
   backlinksFile: (clientId) => path.join(process.env.RANKLENS_DATA_DIR, "backlinks", `${clientId}.json`),
   // Every vault table's rows for one project (the project row itself for the table "project"), a few tables at a time.
   vaultRows: async (projectId) => {

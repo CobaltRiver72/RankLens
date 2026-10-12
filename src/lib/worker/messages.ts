@@ -51,6 +51,8 @@ export interface DetectedTable {
   fileName: string;
   type: GscTableType;
   rows: number;
+  /** An exact copy of a table already read in this import (e.g. Queries.csv beside the ZIP it came from): skipped, not added twice. */
+  duplicateOf?: string;
 }
 
 export interface ImportMeta {

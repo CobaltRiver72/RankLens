@@ -6,15 +6,29 @@
 // before/after rows it already holds, so the log cannot disagree with what was
 // written. Kept beside the vault as JSON lines rather than inside it: the
 // vault is synced whole to every browser, and a history of every change would
-// grow it without bound. One file, rotated once at ROTATE_BYTES (the previous
-// file is kept as .1), read newest first.
+// grow it without bound. One file, rotated at ROTATE_BYTES (the previous file is kept as .1, and the one before it
+// is set aside as activity.archive-<time>.jsonl, never overwritten: history is kept for good), read newest first.
 // ---------------------------------------------------------------------------
 
 import fs from "node:fs/promises";
+import { readdirSync } from "node:fs";
 import path from "node:path";
 
 const ROTATE_BYTES = 16 * 1024 * 1024;
 const ACTOR_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+const ARCHIVE_RE = /^activity\.archive-[0-9TZ-]+\.jsonl$/;
+
+/** Every activity file in a folder, newest first: the live file, the previous one, then the archives by age. Synchronous, for the callers that build lists. */
+export function activityFilesIn(dir) {
+  let archives = [];
+  try {
+    archives = readdirSync(dir).filter((f) => ARCHIVE_RE.test(f)).sort().reverse();
+  } catch {
+    /* no folder yet */
+  }
+  return [path.join(dir, "activity.jsonl"), path.join(dir, "activity.1.jsonl"), ...archives.map((f) => path.join(dir, f))];
+}
 
 /** A safe actor name from a request header, or null (browser saves are not logged). */
 export function actorOf(header) {
@@ -22,7 +36,7 @@ export function actorOf(header) {
   return ACTOR_RE.test(a) ? a : null;
 }
 
-export function createActivityLog(dir) {
+export function createActivityLog(dir, { rotateBytes = ROTATE_BYTES } = {}) {
   const file = path.join(dir, "activity.jsonl");
   const older = path.join(dir, "activity.1.jsonl");
   let chain = Promise.resolve();
@@ -58,7 +72,14 @@ export function createActivityLog(dir) {
       .then(async () => {
         await fs.mkdir(dir, { recursive: true });
         const st = await fs.stat(file).catch(() => null);
-        if (st && st.size > ROTATE_BYTES) await fs.rename(file, older).catch(() => {});
+        if (st && st.size > rotateBytes) {
+          // The previous file used to be renamed over, so everything older than the last two files was gone: set it aside first.
+          if (await fs.stat(older).then(() => true, () => false)) {
+            const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+            await fs.rename(older, path.join(dir, `activity.archive-${stamp}.jsonl`)).catch(() => {});
+          }
+          await fs.rename(file, older).catch(() => {});
+        }
         await fs.appendFile(file, `${lines.join("\n")}\n`, "utf8");
       })
       .catch((e) => console.warn(`[activity] could not append: ${e?.message || e}`));
@@ -75,7 +96,7 @@ export function createActivityLog(dir) {
     const limit = Math.min(Math.max(1, o.limit ?? 200), 2000);
     const cursor = parseCursor(o.before);
     const out = [];
-    for (const f of [file, older]) {
+    for (const f of activityFilesIn(dir)) {
       const text = await fs.readFile(f, "utf8").catch(() => "");
       const lines = text.split("\n");
       for (let i = lines.length - 1; i >= 0 && out.length < limit; i--) {
@@ -107,7 +128,7 @@ export function createActivityLog(dir) {
   function purgeProject(projectId) {
     let removed = 0;
     const run = chain.then(async () => {
-      for (const f of [file, older]) {
+      for (const f of activityFilesIn(dir)) {
         const text = await fs.readFile(f, "utf8").catch(() => null);
         if (text === null) continue;
         const keep = [];

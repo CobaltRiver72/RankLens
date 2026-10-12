@@ -868,9 +868,21 @@ export async function serpScreenshot(taskId, opts = {}) {
   if (!res.ok) throw new Error(`The picture could not be downloaded (HTTP ${res.status})`);
   const len = Number(res.headers.get("content-length") || 0);
   if (len > MAX_SHOT_BYTES) throw new Error("The picture is larger than 10 MB; it was not stored");
-  const bytes = Buffer.from(await res.arrayBuffer());
-  if (bytes.length > MAX_SHOT_BYTES) throw new Error("The picture is larger than 10 MB; it was not stored");
-  return { bytes, contentType: res.headers.get("content-type") || "" };
+  // Read to the cap and stop: Content-Length is only the sender's word (a chunked reply has none), and arrayBuffer() would
+  // have taken the whole body into memory before the size was ever looked at.
+  const chunks = [];
+  let got = 0;
+  if (res.body) {
+    for await (const chunk of res.body) {
+      got += chunk.length;
+      if (got > MAX_SHOT_BYTES) {
+        await res.body.cancel?.().catch?.(() => {});
+        throw new Error("The picture is larger than 10 MB; it was not stored");
+      }
+      chunks.push(chunk);
+    }
+  }
+  return { bytes: Buffer.concat(chunks), contentType: res.headers.get("content-type") || "" };
 }
 
 // --- the free Google locations list ----------------------------------------------------------------

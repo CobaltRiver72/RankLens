@@ -73,6 +73,10 @@ export function createAreaTracker({ store, spend, provider, now = Date.now }) {
     const pl = await plan(project);
     if (pl.blocked) return { ok: false, ...pl.blocked };
     if (!force && !pl.due) return { ok: true, skipped: "not due", lastPullAt: pl.lastPullAt };
+    // A pull that FAILED stores nothing, so the client stayed due and was tried again at every pass (each try reserves its most-it-can-cost,
+    // about $0.066, and a few stuck clients used up the day's shared ceiling). The failure is written down, and the next try waits a day.
+    const failAt = store.gbpRuns(project.id)["-|area"]?.failAt ?? 0;
+    if (!force && failAt && now() - failAt < DAY && failAt > (pl.lastPullAt ?? 0)) return { ok: true, skipped: "waiting after a failed pull", lastPullAt: pl.lastPullAt };
     if (provider.available?.() === false) return { ok: false, code: "no-key", reason: "No DataForSEO key on this server." };
     const verdict = await spend.reserve({ dataforseoUsd: pl.costMaxUsd });
     if (!verdict.ok) return { ok: false, code: "spend-ceiling", reason: verdict.reason || "the daily DataForSEO spend ceiling" };
@@ -82,8 +86,10 @@ export function createAreaTracker({ store, spend, provider, now = Date.now }) {
     try {
       r = await provider.search({ categories: pl.categories.ids, lat: pl.home.lat, lng: pl.home.lng, radiusKm: pl.cfg.radiusKm, limit: AREA_LIMIT });
     } catch (e) {
+      store.markGbpRun(project.id, "-", "area", false, at, String(e?.message || e));
       return { ok: false, code: "failed", reason: String(e?.message || e), costUsd: pl.costMaxUsd };
     }
+    store.markGbpRun(project.id, "-", "area", true, at);
     const costUsd = areaCostFor(r.shops.length);
     const fresh = store.putArea(project.id, at, r.shops, { total: r.total, cost: costUsd, radiusKm: pl.cfg.radiusKm, categories: pl.categories.names });
     // New since the first pull: one dated change-log event each (the first pull is the baseline, so it makes none).

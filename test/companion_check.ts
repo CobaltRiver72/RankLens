@@ -311,6 +311,28 @@ async function main() {
     delete process.env.MAX_AHREFS_UNITS_PER_DAY;
   }
 
+  console.log("spend: a count that cannot be read or saved refuses the call instead of resetting the ceiling");
+  {
+    const { createSpendGuard } = await import("../server/companionMount.mjs");
+    const stateDir = path.join(dataDir, "state-broken");
+    const guard = createSpendGuard(stateDir);
+    const first = await guard.reserve({ dataforseoUsd: 1 });
+    assert(first.ok, "a fresh day (no file yet) starts at zero and allows the call");
+    const day = new Date().toISOString().slice(0, 10);
+    const file = path.join(stateDir, "spend", `${day}.json`);
+    fs.writeFileSync(file, "{ not json");
+    const damaged = await guard.reserve({ dataforseoUsd: 1 });
+    assert(!damaged.ok, "a damaged spend file refuses the call (it used to read as $0 and approve it)");
+    assert((await guard.check({ dataforseoUsd: 1 })).ok === false, "check refuses too");
+    const st = await guard.status();
+    assert(typeof st.error === "string", "status still answers, and says what is wrong");
+    fs.rmSync(file);
+    fs.mkdirSync(file); // a directory where the file belongs: reading and writing both fail
+    const unwritable = await guard.reserve({ dataforseoUsd: 1 });
+    assert(!unwritable.ok, "a spend that cannot be saved is not approved");
+    fs.rmdirSync(file);
+  }
+
   console.log("gsc: the OAuth state is single-use, expiring, and not burned by a wrong guess");
   {
     process.env.GOOGLE_OAUTH_CLIENT_ID = "cid";

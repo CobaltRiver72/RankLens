@@ -208,6 +208,31 @@ function fakeVault(tables) {
   assert.equal(r4.vault, undefined, "written after the retry");
   vault.patch = realPatch;
 
+  // A check that ERRORED (a timed-out standard task is already paid for) is not a check: it used to leave the keyword due on
+  // every pass, bought again each time. It waits a day, and a week after three in a row, until one works or "check now" is used.
+  {
+    const failStore = (await openMarketStore(path.join(dir, "failed.sqlite"))).store;
+    const failVault = fakeVault({
+      project: [{ id: "fp", name: "F Co", client: "https://f.example/", rankSchedule: { cadence: "daily", depth: 20 } }],
+      trackedKeyword: [kw("fp", "slow keyword")],
+    });
+    let failClock = Date.parse("2026-10-03T06:00:00Z");
+    const failSched = createRankScheduler({ vault: failVault, store: failStore, spend: { async reserve() { return { ok: true }; } }, serp: async () => [], stateFile: path.join(dir, "failed.json"), now: () => failClock });
+    const base = { projectId: "fp", keyword: "slow keyword", locationName: "Naples,Florida,United States", device: "desktop", depth: 20 };
+    failStore.addCheck({ ...base, id: "f1", checkedAt: failClock - 5 * 3_600_000, error: "timed out" }, "schedule");
+    assert.equal((await failSched.preview()).due, 0, "a check that failed hours ago is not bought again on the next pass");
+    failClock += DAY + 3_600_000;
+    assert.equal((await failSched.preview()).due, 1, "after a day it is tried again");
+    failStore.addCheck({ ...base, id: "f2", checkedAt: failClock - 3_600_000, error: "timed out" }, "schedule");
+    failStore.addCheck({ ...base, id: "f3", checkedAt: failClock - 1_800_000, error: "timed out" }, "schedule");
+    failClock += 2 * DAY;
+    assert.equal((await failSched.preview()).due, 0, "after three failures in a row it waits a week, not a day");
+    failClock += 6 * DAY;
+    assert.equal((await failSched.preview()).due, 1, "and is tried again once the week is up");
+    assert.equal((await failSched.preview({ force: true })).due, 1, "and \"check now\" always goes ahead");
+    failStore.close?.();
+  }
+
   // The API over the same store.
   const sendJson = (res, code, body) => Object.assign(res, { code, body });
   const api = createMarketApi({ store, scheduler: sched, sendJson, now: () => clock });
