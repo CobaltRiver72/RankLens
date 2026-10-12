@@ -110,4 +110,15 @@ const item = (over) => ({ id: "i", projectId: "p1", month: "2026-10", targetPage
   ok("before/after at 28 days (ready only when settled), overlaps: Google updates, other annotations, same-page work; labelled indicative, not proof");
 }
 
+// #58: a link paid for and then cancelled stays spent; the Link Plan's totals are price + fees, one currency at a time.
+{
+  const { linkPlanTotals } = await import("../src/lib/linkplan/model.ts");
+  const paidThenCancelled = item({ status: "cancelled", price: 300, paidAt: "2026-10-02" });
+  assert.deepEqual(spendSummary([paidThenCancelled]).committed, { USD: 300 }, "cancelled after paying: still spent");
+  assert.deepEqual(spendSummary([item({ status: "cancelled", price: 300 })]).committed, {}, "cancelled before paying: nothing spent");
+  const t = linkPlanTotals([item({ status: "ordered", price: 100, fees: 10 }), item({ status: "ordered", price: 80, currency: "EUR" }), paidThenCancelled, item({ status: "planned", price: 50 })], "USD");
+  assert.deepEqual([t.committed, t.planned, t.otherCurrencies], [410, 460, ["EUR"]], "USD only, fees in, the EUR link named and not added");
+  ok("#58: paid-then-cancelled stays spent; Link Plan totals are price + fees in one currency");
+}
+
 console.log("placement_results_check: passed");
