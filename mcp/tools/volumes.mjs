@@ -5,7 +5,7 @@
 //                         without confirm: true it only shows the cost.
 import { z } from "zod";
 import { monthlyVolumesCost, normalizeVolumes, volumesCost } from "../../src/lib/volumes/volumes.ts";
-import { clock, readTables, writeTables } from "../vaultWrite.mjs";
+import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { market } from "./competitors.mjs";
 
@@ -65,8 +65,8 @@ export function registerVolumeTools(server) {
       const out = await writeTables(["project"], (t) => {
         const cur = (t.project || []).find((x) => x.id === p.id);
         if (!cur) throw new Error(`${p.name} was not found.`);
-        return { ops: [{ op: "put", table: "project", row: { ...cur, keywordVolumes: on ? { on: true, since: cur.keywordVolumes?.on ? cur.keywordVolumes.since ?? clock().now : clock().now } : { ...normalizeVolumes(cur.keywordVolumes), on: false }, updatedAt: clock().now } }] };
-      });
+        return { ops: [{ op: "put", table: "project", row: { ...cur, keywordVolumes: on ? { on: true, since: cur.keywordVolumes?.on ? cur.keywordVolumes.since ?? clock().now : clock().now } : { ...normalizeVolumes(cur.keywordVolumes), on: false }, updatedAt: clock().now, updatedBy: CLAUDE } }] };
+      }, { dryRun });
       return json({ project: projectRef(p), ...writeReport(on ? `Keyword volumes on (${cost.tasks} task(s), about $${cost.usd} a month).` : "Keyword volumes off.", out), cost, taskCost: volumesCost(1) });
     }),
   );

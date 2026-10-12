@@ -7,7 +7,7 @@
 // The free half of the comparison comes from the map checks already stored; the paid half exists only once tracking is on.
 import { z } from "zod";
 import { normalizeTracking } from "../../src/lib/gbp/tracking.ts";
-import { clock, readTables, writeTables } from "../vaultWrite.mjs";
+import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { market } from "./competitors.mjs";
 
@@ -152,8 +152,8 @@ export function registerGbpTools(server) {
         const cur = (t.project || []).find((x) => x.id === p.id);
         if (!cur) throw new Error(`${p.name} was not found.`);
         const next = on ? { ...cfg, since: cur.gbpTracking?.on ? cur.gbpTracking.since ?? clock().now : clock().now } : { ...normalizeTracking(cur.gbpTracking), on: false };
-        return { ops: [{ op: "put", table: "project", row: { ...cur, gbpTracking: next, updatedAt: clock().now } }] };
-      });
+        return { ops: [{ op: "put", table: "project", row: { ...cur, gbpTracking: next, updatedAt: clock().now, updatedBy: CLAUDE } }] };
+      }, { dryRun });
       return json({ project: projectRef(p), ...writeReport(on ? `GBP tracking on: ${plan.businesses.length} business(es), about $${cost.usd} a month.` : "GBP tracking off.", out), costOver30Days: cost });
     }),
   );
