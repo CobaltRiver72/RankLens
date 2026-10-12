@@ -86,11 +86,14 @@ export const SHRINK_GUARDED_TABLES = ["linkVendor", "domainMetricsResult", "doma
 /**
  * Tables a browser keeps to itself and never uploads (see UNSYNCED_TABLES in
  * src/lib/vault.ts): per-browser UI state, run checkpoints, the local rank
- * history, and the sync log. A vault file that ever held one — an older
- * client once uploaded some of these — must not make every later save look
- * like a writer that "does not know the table", or no save could ever land.
+ * history, a Search Console file import's rows, and the sync log. A vault file
+ * that ever held one — an older client once uploaded some of these, and every
+ * client uploaded the file-import rows until 2026-10 — must not make every
+ * later save look like a writer that "does not know the table", or no save
+ * could ever land.
  */
-const LOCAL_ONLY_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFact", "vaultLog"]);
+const FILE_IMPORT_TABLES = new Set(["queryRow", "pageRow", "queryPageRow", "dateRow", "deviceRow", "countryRow"]);
+const LOCAL_ONLY_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFact", ...FILE_IMPORT_TABLES, "vaultLog"]);
 
 /**
  * Top-level keys that are sync bookkeeping, not tables — today only
@@ -413,7 +416,8 @@ export function createVaultRoutes(opts) {
    */
   function shrunkTables(prev, next) {
     if (!prev || !next) return [];
-    const names = new Set([...Object.keys(prev), ...Object.keys(next)].filter(countsRows));
+    // The file-import rows still count here, so the save that first leaves them out of the file snapshots the copy that had them.
+    const names = new Set([...Object.keys(prev), ...Object.keys(next)].filter((k) => countsRows(k) || FILE_IMPORT_TABLES.has(k)));
     const out = [];
     for (const t of names) {
       const a = prev[t] ?? 0;
