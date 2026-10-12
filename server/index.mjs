@@ -238,6 +238,8 @@ const offsite = createOffsiteBackup({
     // The GSC store is copied from today's verified local backup, never read live; while that is still being made, wait (and copy nothing else yet).
     if (gscStoreOpen && !gscReady) return { waiting: "today's local GSC backup is not made yet", files: [] };
     const problems = [];
+    // The GSC store failed to open: its file still holds the history, but no local copy is made, so it was left out of the set saying nothing.
+    if (!gscStoreOpen && !gscReady && (await fs.stat(GSC_FILE).then(() => true, () => false))) problems.push("gsc.sqlite is not in this set: the Search Console store did not open on this server");
     // The stored client reports (approved ones can't be rebuilt the same): a verified copy taken from the live store, one file kept per day.
     let reports = null;
     if (reportStore) {
