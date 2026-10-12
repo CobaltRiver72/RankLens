@@ -125,8 +125,9 @@ export function createR2Client(cfg) {
   }
 
   /** A GET URL anyone holding it can use for `expiresS` seconds: how a signed-in page gets a private file without the server streaming it. */
-  function presignGet(key, { expiresS = 300, now = new Date(), responseContentType } = {}) {
-    const q = presignQuery({ method: "GET", host, path: `/${cfg.bucket}/${key}`, accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey, expiresS, now, extra: responseContentType ? { "response-content-type": responseContentType } : {} });
+  function presignGet(key, { expiresS = 300, now = new Date(), responseContentType, responseContentDisposition } = {}) {
+    const extra = { ...(responseContentType ? { "response-content-type": responseContentType } : {}), ...(responseContentDisposition ? { "response-content-disposition": responseContentDisposition } : {}) };
+    const q = presignQuery({ method: "GET", host, path: `/${cfg.bucket}/${key}`, accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey, expiresS, now, extra });
     return `${base}${uriEncode(`/${cfg.bucket}/${key}`, true)}?${q}`;
   }
 
@@ -196,7 +197,7 @@ export function createR2Client(cfg) {
       await ok(res, `head ${key}`);
       const meta = {};
       for (const [k, v] of res.headers) if (k.startsWith("x-amz-meta-")) meta[k.slice(11)] = v;
-      return { size: Number(res.headers.get("content-length")), meta };
+      return { size: Number(res.headers.get("content-length")), contentType: res.headers.get("content-type") || "", meta };
     },
 
     /** The object's body as a web stream (for restore). */

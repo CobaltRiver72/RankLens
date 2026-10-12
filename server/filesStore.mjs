@@ -130,8 +130,12 @@ export function createFilesStore({ config = filesConfigFromEnv(), client, now = 
       if (!r2) throw new FileRefused("not-configured", `The file store is ${config.reason}.`, 503);
       if (!SHA_RE.test(String(sha256))) throw new FileRefused("bad-id", "A file id is its sha256: 64 hex characters.");
       const key = keyOf(sha256);
-      if (!(await r2.head(key))) return null;
-      return { url: r2.presignGet(key, { expiresS }), expiresAt: now() + expiresS * 1000 };
+      const head = await r2.head(key);
+      if (!head) return null;
+      // A saved placement page is someone else's HTML (often a spam page): opened from the link it ran as a live page, scripts and
+      // all, on R2's origin. It is handed over as a download instead.
+      const html = /^text\/html\b/i.test(head.contentType ?? "");
+      return { url: r2.presignGet(key, { expiresS, ...(html ? { responseContentDisposition: "attachment" } : {}) }), expiresAt: now() + expiresS * 1000 };
     },
   };
 }
