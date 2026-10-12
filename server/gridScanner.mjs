@@ -110,6 +110,10 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
     const businesses = new Map();
     if (!r || r.error) {
       point = { ...p, rank: null, top: [], suspect: r?.error ? `the check failed: ${r.error}` : "no answer came back for this point" };
+    } else if (!(r.items ?? []).some((it) => it.type === "maps")) {
+      // An answer with no Maps businesses at all is not "the client isn't ranking here": it read that way on the map and in the change
+      // since the last scan. Kept, marked, and counted as a point with no usable answer.
+      point = { ...p, rank: null, top: [], suspect: "Google Maps listed no businesses for this point" };
     } else {
       const items = (r.items ?? []).filter((it) => it.type === "maps" && it.rankGroup != null && it.rankGroup <= GRID_DEPTH).sort((a, b) => a.rankGroup - b.rankGroup);
       // top[rank - 1] is the business at that rank, so a rank read from this list is the rank Google gave (a gap or a duplicate

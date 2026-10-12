@@ -305,11 +305,16 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
         if (!project) return sendJson(res, 404, { ok: false, code: "no-such-client", message: "That client isn't in the vault (yet)." }), true;
         const overrides = { ...(q("size") ? { size: Number(q("size")) } : {}), ...(q("spacing") ? { spacingMiles: Number(q("spacing")) } : {}), ...(q("zoom") ? { zoom: Number(q("zoom")) } : {}) };
         const keywords = (q("keywords") || "").split("|").map((k) => k.trim()).filter(Boolean).slice(0, 20);
+        // "The scan before" is the last one of the same keyword over the SAME grid: center, size, spacing and device. Points are matched by
+        // row and column, so a 9×9 against a 7×7, another spacing, a moved pin or the other device compared different places.
+        const sameGrid = (a, b) =>
+          a.size === b.size && a.spacingMiles === b.spacingMiles && a.device === b.device && Math.abs(a.center.lat - b.center.lat) < 1e-5 && Math.abs(a.center.lng - b.center.lng) < 1e-5;
+        const scanBefore = (list, sc) => list.find((x) => x.keyword === sc.keyword && x.startedAt < sc.startedAt && (x.status === "done" || x.status === "partial") && sameGrid(x, sc));
         // The client's four numbers for a scan, and how they moved since the scan of the same keyword before it.
         const withMetrics = (list) =>
           list.map((sc) => {
             const m = sc.status === "running" ? null : clientMetrics(store.scanPoints(sc.id).points);
-            const before = list.find((x) => x.keyword === sc.keyword && x.startedAt < sc.startedAt && (x.status === "done" || x.status === "partial"));
+            const before = scanBefore(list, sc);
             const bm = before && m ? clientMetrics(store.scanPoints(before.id).points) : null;
             return { ...sc, metrics: m, ...(m && bm ? { previousId: before.id, change: deltaOf(bm, m) } : {}) };
           });
@@ -336,7 +341,7 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
           const sc = store.scanById(client, q("id") || "");
           if (!sc) return sendJson(res, 404, { ok: false, code: "no-such-scan" }), true;
           const sum = scanSummary(store, sc, { leaders: 12 });
-          const before = store.scansOf(client, { keyword: sc.keyword }).find((x) => x.startedAt < sc.startedAt && (x.status === "done" || x.status === "partial"));
+          const before = scanBefore(store.scansOf(client, { keyword: sc.keyword }), sc);
           const prev = before ? { scan: before, ...store.scanPoints(before.id) } : null;
           return sendJson(res, 200, { ok: true, ...sum, ...(prev ? { previous: { scan: prev.scan, metrics: clientMetrics(prev.points), points: prev.points }, change: deltaOf(clientMetrics(prev.points), sum.metrics) } : {}) }), true;
         }
