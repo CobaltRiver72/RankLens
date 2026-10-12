@@ -106,5 +106,5 @@ export async function anchorClassifier(exp) {
     keywordFrom = "newest snapshot";
   }
   const keywords = A.keywordsForAnchors(queries, isBranded, pr.serviceTerms ?? []);
-  return { A, classify: A.makeAnchorClassifier({ isBranded, keywords }), brandTerms, keywordFrom, keywords };
+  return { A, classify: A.makeAnchorClassifier({ isBranded, keywords, cities: pr.cities ?? [] }), brandTerms, keywordFrom, keywords };
 }

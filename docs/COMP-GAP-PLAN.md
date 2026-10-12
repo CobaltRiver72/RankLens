@@ -92,34 +92,16 @@ LinkMap and RankLens read each other's results. Jev's decisions come back as Dec
    - "Add to Work Plan" makes a `gmb-*` work item.
    - RankLens never changes a profile.
 
-## Part D: the CloudPush drip after a profile change (needs the CloudPush side)
-Kalraj's flow:
-1. He makes a GBP change and marks its work item (area `gmb`) done.
-2. RankLens offers **"Start CloudPush drip"**.
-3. CloudPush drip-feeds blog posts to the client's cloud sites on the 17 providers. Each post carries the Google Map embed of the
-   client's listing and local relevance: the city, the service, the changed category or service, nearby places.
-   This sends more signals to the profile.
-
-**RankLens side** (small, built after the CloudPush side agrees the shape):
-- On a done `gmb-*` work item, a "Start CloudPush drip" button (the owner's click, never automatic).
-- It writes a drip request with:
-  - the client;
-  - the listing's CID and Maps URL;
-  - what changed (the work item and its kind);
-  - the services and cities;
-  - the target pages;
-  - the request date.
-- CloudPush reads open requests. The proposed read is `GET /api/v1/cloudpush/drip-requests`, contract §15. CloudPush says when
-  it accepted and when the drip started.
-- RankLens shows that on the work item and in the change timeline, so "what Google did after" is measured against the drip.
-
-**CloudPush side:** CloudPush owns the drip itself:
-- the posts;
-- the map embed;
-- the schedule across providers;
-- the owner's approval in CloudPush (approving, recording a release and publishing stay separate steps there).
-
-RankLens never publishes and never spends on CloudPush.
+## Part D: after a profile change: the cloud-blog drip and the G-Stack (notes only, no connection)
+Decided 2026-10-12: **nothing is connected.** RankLens, LinkMap and CloudPush stay apart; RankLens only keeps the notes.
+1. Kalraj makes a GBP change and marks its `gmb-*` work item done.
+2. Two follow-ups are then due for that client:
+   - **Cloud-blog drip (CloudPush):** done by Claude through the CloudPush MCP (client facts, pages, content). See
+     `docs/GBP-BOOST-NOTES.md`.
+   - **G-Stack / entity stack:** done by the VAs.
+3. RankLens's part, when built: on a done `gmb-*` item, offer "Add the follow-ups". The owner clicks; it is never automatic. That
+   adds two Work Plan items (`cloud-drip`, owner Claude; `g-stack`, owner VA) with what changed, so the dates sit on the timeline
+   and "what Google did after" can be read. Nothing is sent anywhere.
 
 ## Contract §14 (proposed, for the LinkMap PM)
 - **14.1** `competitors/backlink-gap` (Part B).

@@ -124,7 +124,7 @@ export function useClassifier(projectId: string) {
     const isBranded = makeBrandMatcher(rules.brandTerms);
     const keywords = keywordsForAnchors(queries ?? [], isBranded, rules.services);
     return {
-      classify: makeAnchorClassifier({ isBranded, keywords }),
+      classify: makeAnchorClassifier({ isBranded, keywords, cities: rules.cities }),
       keywordSource: {
         queries: (queries ?? []).length ? keywords.length - rules.services.length : 0,
         services: rules.services.length,
