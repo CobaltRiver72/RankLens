@@ -51,6 +51,9 @@ function readCursor(raw: unknown): { preset: string | null; search: string; scop
   };
 }
 
+// One empty list while "all" is still being read, so the memos below keep their identity.
+const NO_ROWS: never[] = [];
+
 export function Pages() {
   const { projectId, activeSnapshotId, compareSnapshotId, setView, consumeNavPayload, filters, setFilter } =
     useAppState();
@@ -66,20 +69,22 @@ export function Pages() {
   }, [preset, search, scopePref, setFilter]);
 
   const snapshots = useProjectSnapshots(projectId);
-  // A saved "all" does not apply below two snapshots, where the toggle is disabled (see Keywords).
-  const scope: Scope = snapshots.length < 2 ? "active" : scopePref;
+  // A saved "all" does not apply below two snapshots, where the toggle is disabled (see Keywords), except for a live client,
+  // whose "all" is every stored day.
+  const liveAll = useLiveGsc(projectId).mode === "live";
+  const canAll = liveAll || snapshots.length >= 2;
+  const scope: Scope = canAll ? scopePref : "active";
   const compareId = resolveCompareId(snapshots, activeSnapshotId, compareSnapshotId);
   const activeScored = useScoredPages(activeSnapshotId, compareId, { withLost: preset === "decaying" });
   const allScored = useAllProjectPages(scope === "all" ? projectId : null, activeSnapshotId);
-  const rawScored = scope === "all" ? allScored : activeScored;
+  const allLoading = scope === "all" && allScored === undefined;
+  const rawScored = scope === "all" ? allScored ?? NO_ROWS : activeScored;
   // URL exclusions only: this view never asks which keywords they hide.
   const { isExcluded } = useExclusion(projectId, activeSnapshotId, false);
   const scored = React.useMemo(() => rawScored.filter((p) => !isExcluded(p.page)), [rawScored, isExcluded]);
   const hidden = rawScored.length - scored.length;
   const inSnapshot = React.useMemo(() => scored.reduce((n, r) => (r.lost ? n : n + 1), 0), [scored]);
   const merged = React.useMemo(() => unionSnapshots(snapshots, activeSnapshotId).length, [snapshots, activeSnapshotId]);
-  // For a live client, "all" is every stored day summed by the server.
-  const liveAll = useLiveGsc(projectId).mode === "live";
   // Built once per row set, not on every render: the dialog scans it per keystroke.
   const allPageUrls = React.useMemo(() => rawScored.filter((p) => !p.lost).map((p) => p.page), [rawScored]);
 
@@ -127,7 +132,9 @@ export function Pages() {
         title="Pages"
         subtitle={
           (scope === "all"
-            ? liveAll
+            ? allLoading
+              ? "Reading every page across the stored history…"
+              : liveAll
               ? `${scored.length.toLocaleString()} unique pages across all stored history.`
               : `${scored.length.toLocaleString()} unique pages across ${merged} snapshot${merged === 1 ? "" : "s"}${merged < snapshots.length ? " of this one's length" : ""}.`
             : `${inSnapshot.toLocaleString()} pages in this ${isRangeId(activeSnapshotId) ? "date range" : "snapshot"}.`) +
@@ -138,7 +145,7 @@ export function Pages() {
             <Button variant="outline" onClick={() => setExcludeOpen(true)}>
               <Ban className="h-4 w-4" /> Exclude{hidden > 0 ? ` (${fmtInt(hidden)})` : ""}
             </Button>
-            <ScopeToggle value={scope} onChange={setScope} disabled={snapshots.length < 2} />
+            <ScopeToggle value={scope} onChange={setScope} disabled={!canAll} />
           </>
         }
       />

@@ -411,7 +411,7 @@ function useActiveSnapshot(activeId: string | null): Snapshot | null | undefined
  * queryRow in the project in one go, and with a stored window per day that is
  * millions of rows held at once; now only the running result stays in memory.
  */
-export function useAllProjectQueries(projectId: string | null, anchorId: string | null = null): ScoredQuery[] {
+export function useAllProjectQueries(projectId: string | null, anchorId: string | null = null): ScoredQuery[] | undefined {
   // Live: every keyword across every stored day, summed once by the server.
   const allId = useAllRangeId(projectId);
   const liveRows = useRows("queries", allId);
@@ -431,15 +431,16 @@ export function useAllProjectQueries(projectId: string | null, anchorId: string 
       }
       return [...byQuery.values()];
     }, [projectId, anchorId, allId]);
+  // undefined while it is still being read: an empty list read as "0 unique … across all stored history".
   return React.useMemo(() => {
-    if (!allId) return stored ?? EMPTY_QUERIES;
+    if (!allId) return projectId ? stored : EMPTY_QUERIES;
     const perMonth = liveFactor(allId, firstDay);
-    return (liveRows ?? []).map((r) => ({ ...r, ...computeOpp(r, perMonth), seenIn: 1 }));
-  }, [allId, liveRows, stored, firstDay]);
+    return liveRows?.map((r) => ({ ...r, ...computeOpp(r, perMonth), seenIn: 1 }));
+  }, [allId, liveRows, stored, firstDay, projectId]);
 }
 
 /** Every UNIQUE page across the project's snapshots of the anchor's kind (newest metrics + count). */
-export function useAllProjectPages(projectId: string | null, anchorId: string | null = null): ScoredPage[] {
+export function useAllProjectPages(projectId: string | null, anchorId: string | null = null): ScoredPage[] | undefined {
   const allId = useAllRangeId(projectId);
   const liveRows = useRows("pages", allId);
   const { client } = useLiveGsc(allId ? projectId : null);
@@ -458,11 +459,12 @@ export function useAllProjectPages(projectId: string | null, anchorId: string | 
       }
       return [...byPage.values()];
     }, [projectId, anchorId, allId]);
+  // undefined while it is still being read: an empty list read as "0 unique … across all stored history".
   return React.useMemo(() => {
-    if (!allId) return stored ?? EMPTY_PAGES;
+    if (!allId) return projectId ? stored : EMPTY_PAGES;
     const perMonth = liveFactor(allId, firstDay);
-    return (liveRows ?? []).map((r) => ({ ...r, ...computeOpp(r, perMonth), seenIn: 1 }));
-  }, [allId, liveRows, stored, firstDay]);
+    return liveRows?.map((r) => ({ ...r, ...computeOpp(r, perMonth), seenIn: 1 }));
+  }, [allId, liveRows, stored, firstDay, projectId]);
 }
 
 export interface TrendPoint {

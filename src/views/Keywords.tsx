@@ -52,6 +52,9 @@ function readCursor(raw: unknown): { preset: string | null; search: string; scop
   };
 }
 
+// One empty list while "all" is still being read, so the memos below keep their identity.
+const NO_ROWS: never[] = [];
+
 export function Keywords() {
   const { projectId, activeSnapshotId, compareSnapshotId, setView, consumeNavPayload, filters, setFilter } =
     useAppState();
@@ -69,15 +72,19 @@ export function Keywords() {
   // "All snapshots" needs two to mean anything, and the toggle is disabled
   // below that — so a saved "all" must not apply, or a one-snapshot project is
   // stuck in a mode it cannot switch out of. The preference itself is kept.
-  const scope: Scope = snapshots.length < 2 ? "active" : scopePref;
+  // For a live client "All snapshots" is every stored day (one range, no snapshots), so it is always there to pick: below two
+  // snapshots it used to be disabled, which left it unreachable for exactly the clients with the most history.
+  const liveAll = useLiveGsc(projectId).mode === "live";
+  const canAll = liveAll || snapshots.length >= 2;
+  const scope: Scope = canAll ? scopePref : "active";
   const compareId = resolveCompareId(snapshots, activeSnapshotId, compareSnapshotId);
   // Keywords that vanished entirely are only wanted where decay is the question.
   const activeScored = useScoredQueries(activeSnapshotId, compareId, { withLost: preset === "decaying" });
   const allScored = useAllProjectQueries(scope === "all" ? projectId : null, activeSnapshotId);
-  const rawScored = scope === "all" ? allScored : activeScored;
+  const allLoading = scope === "all" && allScored === undefined;
+  const rawScored = scope === "all" ? allScored ?? NO_ROWS : activeScored;
   // For a live client "All snapshots" is every stored day, so which keywords an exclusion hides has to be worked out over
   // that same span — over the active range alone, a keyword that ranks only through an excluded page in older days showed.
-  const liveAll = useLiveGsc(projectId).mode === "live";
   const liveAllScope = scope === "all" && liveAll && !!projectId;
   const { isExcludedQuery } = useExclusion(projectId, liveAllScope && projectId ? rangeId(projectId, { kind: "all" }) : activeSnapshotId);
   const scored = React.useMemo(() => rawScored.filter((q) => !isExcludedQuery(q.query)), [rawScored, isExcludedQuery]);
@@ -132,12 +139,14 @@ export function Keywords() {
         title="Keywords"
         subtitle={
           scope === "all"
-            ? liveAll
+            ? allLoading
+              ? "Reading every keyword across the stored history…"
+              : liveAll
               ? `${scored.length.toLocaleString()} unique keywords across all stored history.`
               : `${scored.length.toLocaleString()} unique keywords across ${merged} snapshot${merged === 1 ? "" : "s"}${merged < snapshots.length ? " of this one's length" : ""} — newest metrics shown.`
             : `${inSnapshot.toLocaleString()} keywords in this ${isRangeId(activeSnapshotId) ? "date range" : "snapshot"}. Ranked by opportunity — presets, search, regex, filters. Click a row for detail.`
         }
-        actions={<ScopeToggle value={scope} onChange={setScope} disabled={snapshots.length < 2} />}
+        actions={<ScopeToggle value={scope} onChange={setScope} disabled={!canAll} />}
       />
       {scope === "active" && activeSnap?.queriesCapped && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
