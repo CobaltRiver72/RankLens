@@ -85,7 +85,8 @@ export function registerActivityTools(server) {
       if (type) q.set("table", type);
       if (sinceMs) q.set("since", String(sinceMs));
       const res = await authedFetch(`/__vault/activity?${q}`);
-      const logged = res.ok ? ((await res.json()).entries ?? []) : null;
+      // The log holds every actor's patches (the server's placement monitor writes as "monitor"): only Claude's are Claude's activity.
+      const logged = res.ok ? ((await res.json()).entries ?? []).filter((e) => e.actor === "claude") : null;
 
       // Records marked as Claude's that the log has no entry for (made before it existed).
       const inLog = new Set((logged ?? []).map((e) => `${e.table}|${e.key}`));
