@@ -191,6 +191,10 @@ function projectChildren(): Set<string> {
   );
   return projectChildrenMemo;
 }
+/** The synced tables a client's rows live in by projectId (projectChildren), for the local cascade of a permanent delete (projects.ts). */
+export function projectChildTables(): string[] {
+  return [...projectChildren()];
+}
 function childrenOf(parent: string): { table: string; via: string }[] {
   if (parent === "project") {
     return [...projectChildren()].map((table) => ({ table, via: "projectId" })).concat({ table: "backlinkMeta", via: "id" });
