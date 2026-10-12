@@ -123,18 +123,8 @@ const LOCK_NAME = "ranklens-vault-sync";
  *
  * `vaultLog` is this file's own bookkeeping, and means nothing to another
  * browser.
- *
- * The rows of a Search Console FILE import (queryRow, pageRow, queryPageRow,
- * dateRow, deviceRow, countryRow) are excluded for rankFact's reason: size. A
- * 100k-row query×page CSV went straight into the whole-vault save, the thing
- * that once took the server down at 184 MB, and live clients' numbers come from
- * the server's own store anyway. The snapshot record itself still syncs. A
- * stored copy that already holds these rows still loads: a pull applies only
- * synced tables, and the server counts these as local-only
- * (server/vaultCore.mjs LOCAL_ONLY_TABLES), so the next save simply leaves them
- * out.
  */
-const UNSYNCED_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFact", "queryRow", "pageRow", "queryPageRow", "dateRow", "deviceRow", "countryRow", LOG]);
+const UNSYNCED_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFact", LOG]);
 function syncTables(): Table[] {
   return db.tables.filter((t) => !UNSYNCED_TABLES.has(t.name));
 }
@@ -207,8 +197,7 @@ export function projectChildTables(): string[] {
 }
 function childrenOf(parent: string): { table: string; via: string }[] {
   if (parent === "project") {
-    // A snapshot's rows are kept in each browser (UNSYNCED_TABLES), but a client deleted elsewhere still takes them with it here.
-    return [...new Set([...projectChildren(), ...SNAPSHOT_CHILDREN])].map((table) => ({ table, via: "projectId" })).concat({ table: "backlinkMeta", via: "id" });
+    return [...projectChildren()].map((table) => ({ table, via: "projectId" })).concat({ table: "backlinkMeta", via: "id" });
   }
   if (parent === "snapshot") return [...SNAPSHOT_CHILDREN].map((table) => ({ table, via: "snapshotId" }));
   if (parent === "backlinkImport") return [{ table: "backlinkRow", via: "importId" }];

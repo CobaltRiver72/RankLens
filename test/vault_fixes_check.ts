@@ -453,11 +453,10 @@ async function v5WriteDuringRestore(): Promise<void> {
   fresh().write({ project: [P("P", "c")] });
   const a = await openTab(new Device("A"));
   await a.vault.initVault();
-  // A big synced table (the file-import rows stay in each browser since 2026-10, so they are no longer the bulk of a pull).
-  const bl = Array.from({ length: 12000 }, (_, i) => ({ id: `bl${i}`, importId: "i1", projectId: "P", sourceDomainKey: `d${i}.example`, sourceUrl: `https://d${i}.example/`, targetUrl: "https://c.example/" }));
-  server.write({ project: [P("P", "c")], backlinkRow: bl });
+  const qp = Array.from({ length: 12000 }, (_, i) => ({ id: `qp${i}`, snapshotId: "s1", projectId: "P", query: `q${i}`, page: "/", clicks: 1, impressions: 1, ctr: 1, position: 1 }));
+  server.write({ project: [P("P", "c")], snapshot: [{ id: "s1", projectId: "P", label: "x", importedAt: 1, sourceType: "api", tables: {} }], queryPageRow: qp });
   let fired = false;
-  a.db.backlinkRow.hook("creating", () => {
+  a.db.queryPageRow.hook("creating", () => {
     if (fired) return;
     fired = true;
     setTimeout(() => void a.db.annotation.add({ id: "note1", projectId: "P", date: "2026-09-24", label: "Title tag changed", kind: "title" }), 0);
@@ -465,7 +464,7 @@ async function v5WriteDuringRestore(): Promise<void> {
   await waitFor(() => fired, 5000);
   await settle(a);
   check(fired, "(the note was written while the pull was restoring)");
-  check((await a.db.backlinkRow.count()) === 12000, "the pull completed");
+  check((await a.db.queryPageRow.count()) === 12000, "the pull completed");
   check(server.rows("annotation").some((n) => n.id === "note1"), "the note reached the server");
   closeTab(a);
 }
@@ -789,7 +788,9 @@ async function realServerWire(): Promise<void> {
   // two project rows, deleting one is a 50% drop, which the server's shrink
   // guard refuses outright (a tombstone is bookkeeping, not a row, so it does
   // not offset the drop) — the confirm-to-shrink path, not this one.
-  await a.db.annotation.bulkPut(Array.from({ length: 12 }, (_, i) => ({ id: `kn${i}`, projectId: "Q", date: "2026-09-01", label: `kept ${i}`, kind: "note" })));
+  await a.db.queryRow.bulkPut(
+    Array.from({ length: 12 }, (_, i) => ({ id: `kq${i}`, snapshotId: "sq", projectId: "Q", query: `kept ${i}`, clicks: 1, impressions: 1, ctr: 1, position: 1, branded: false, intent: "unknown" })),
+  );
   await a.vault.initVault();
   await settle(a);
   const onDisk = () => JSON.parse(fs.readFileSync(path.join(dir, "ranklens-vault.json"), "utf8"));
