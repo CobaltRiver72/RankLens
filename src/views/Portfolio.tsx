@@ -440,8 +440,11 @@ export function Portfolio() {
         // stored days end where it stopped, and its "last 28 days" would read
         // as a fall that never happened. Its data is kept, just not shown as current.
         const current = !!ps?.tracked;
-        const s = current ? (c?.summary ?? null) : null;
-        const p = current ? (prev.get(project.id)?.summary ?? null) : null;
+        // While the history is still downloading, a period counts only when every one of its 28 days is stored (`days`): a half-stored
+        // previous 28 days would read as "+300%" and count in "Clients up 10%+".
+        const whole = (t: Totals | null | undefined) => (t && (history === "complete" || t.days >= 28) ? t : null);
+        const s = current ? whole(c?.summary) : null;
+        const p = current ? whole(prev.get(project.id)?.summary) : null;
         return {
           project,
           property,
