@@ -111,6 +111,14 @@ function Position({ s }: { s: TrackedSummary | null }) {
   );
 }
 
+// The positions as found (null: not in the results read, or not checked). The sort keys below put those last with 999 / 1000, and
+// the CSV used to export those stand-ins as if they were positions; it now gets the real value, or a blank.
+const googlePos = (r: Row) => (r.g && r.own ? positionOf(r.g.items, r.own) ?? null : null);
+const finderPos = (r: Row) =>
+  r.f && (r.own || r.project)
+    ? finderPositionOf(r.f.items, r.own ?? "", r.project?.business?.gmbName ? [r.project.business.gmbName] : [r.project?.name ?? ""], r.project ? confirmedHome(r.project)?.cid : null) ?? null
+    : null;
+
 function makeColumns(onCompetitors: (k: TrackedKeyword) => void): ColumnDef<Row, unknown>[] {
   return [
   ...COLUMNS.slice(0, 2),
@@ -118,7 +126,7 @@ function makeColumns(onCompetitors: (k: TrackedKeyword) => void): ColumnDef<Row,
     id: "google",
     header: "Google",
     size: 110,
-    accessorFn: (r) => (r.g && r.own ? positionOf(r.g.items, r.own) ?? 999 : 1000),
+    accessorFn: (r) => (r.g && r.own ? googlePos(r) ?? 999 : 1000),
     cell: ({ row }) => {
       const { g, own } = row.original;
       if (!g) return <span className="text-[11px] text-muted-foreground">not checked</span>;
@@ -140,13 +148,13 @@ function makeColumns(onCompetitors: (k: TrackedKeyword) => void): ColumnDef<Row,
         </div>
       );
     },
-    meta: { label: "Google position (latest check)", align: "right" } satisfies ColumnMetaRL,
+    meta: { label: "Google position (latest check)", align: "right", exportValue: (r: Row) => googlePos(r) ?? undefined } satisfies ColumnMetaRL,
   },
   {
     id: "finder",
     header: "Local Finder",
     size: 110,
-    accessorFn: (r) => (r.f && (r.own || r.project) ? finderPositionOf(r.f.items, r.own ?? "", r.project?.business?.gmbName ? [r.project.business.gmbName] : [r.project?.name ?? ""], r.project ? confirmedHome(r.project)?.cid : null) ?? 999 : 1000),
+    accessorFn: (r) => (r.f && (r.own || r.project) ? finderPos(r) ?? 999 : 1000),
     cell: ({ row }) => {
       const { f, own, project } = row.original;
       if (!f) return <span className="text-[11px] text-muted-foreground" title="Local Finder checks are off, or have not run yet">—</span>;
@@ -161,7 +169,7 @@ function makeColumns(onCompetitors: (k: TrackedKeyword) => void): ColumnDef<Row,
         </div>
       );
     },
-    meta: { label: "Local Finder rank (\"More places\")", align: "right" } satisfies ColumnMetaRL,
+    meta: { label: "Local Finder rank (\"More places\")", align: "right", exportValue: (r: Row) => finderPos(r) ?? undefined } satisfies ColumnMetaRL,
   },
   {
     id: "competitors",
@@ -205,7 +213,7 @@ function makeColumns(onCompetitors: (k: TrackedKeyword) => void): ColumnDef<Row,
         </div>
       );
     },
-    meta: { label: "Searches a month (in the keyword's own city)", align: "right" } satisfies ColumnMetaRL,
+    meta: { label: "Searches a month (in the keyword's own city)", align: "right", exportValue: (r: Row) => r.vol?.volume ?? undefined } satisfies ColumnMetaRL,
   },
   {
     id: "worth",
@@ -222,7 +230,7 @@ function makeColumns(onCompetitors: (k: TrackedKeyword) => void): ColumnDef<Row,
         </div>
       );
     },
-    meta: { label: "Worth a month at #1 (estimate)", align: "right" } satisfies ColumnMetaRL,
+    meta: { label: "Worth a month at #1 (estimate)", align: "right", exportValue: (r: Row) => r.vol?.worth ?? undefined } satisfies ColumnMetaRL,
   },
   ...COLUMNS.slice(2),
   ];
@@ -276,7 +284,7 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
     size: 120,
     accessorFn: (r) => r.s?.latestPosition ?? 999,
     cell: ({ row }) => <Position s={row.original.s} />,
-    meta: { label: "Position (last 7 days)", align: "right" } satisfies ColumnMetaRL,
+    meta: { label: "Position (last 7 days)", align: "right", exportValue: (r: Row) => r.s?.latestPosition ?? undefined } satisfies ColumnMetaRL,
   },
   {
     id: "avg",
@@ -284,7 +292,7 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
     size: 100,
     accessorFn: (r) => r.s?.avgPosition ?? 999,
     cell: ({ row }) => (row.original.s?.avgPosition != null ? fmtPos(row.original.s.avgPosition) : "—"),
-    meta: { label: "28-day average", align: "right" } satisfies ColumnMetaRL,
+    meta: { label: "28-day average", align: "right", exportValue: (r: Row) => r.s?.avgPosition ?? undefined } satisfies ColumnMetaRL,
   },
   {
     id: "clicks",

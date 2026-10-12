@@ -112,7 +112,11 @@ export const serpCheckColumns: ColumnDef<SerpCheckRow, unknown>[] = [
     header: "Local pack",
     size: 140,
     sortUndefined: "last",
-    meta: { label: "Local pack" } satisfies ColumnMetaRL,
+    meta: {
+      label: "Local pack",
+      // The 99 above is a sort key for "shown, not you", not a position: the CSV says what it means.
+      exportValue: (r: SerpCheckRow) => (r.error ? "check failed" : r.domainMatch.localPackPosition ?? (r.itemTypes.includes("local_pack") ? "not in pack" : "no pack shown")),
+    } satisfies ColumnMetaRL,
     cell: ({ row }) => {
       if (row.original.error) return <CheckFailed error={row.original.error} />;
       const mine = row.original.domainMatch.localPackPosition;
