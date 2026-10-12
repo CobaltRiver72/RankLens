@@ -15,7 +15,7 @@ export function KpiCard({
   label: string;
   value: number;
   prev?: number | null;
-  spark?: number[];
+  spark?: (number | null)[];
   lowerIsBetter?: boolean;
   format: (n: number) => string;
 }) {
@@ -23,7 +23,8 @@ export function KpiCard({
   const delta = hasPrev ? value - (prev as number) : 0;
   const pct = hasPrev ? (delta / (prev as number)) * 100 : 0;
   const improved = lowerIsBetter ? delta < 0 : delta > 0;
-  const flat = !hasPrev || Math.abs(pct) < 0.05;
+  // A position moves in places, not in percent: 10 → 8 is "2 places", where it read as "20%", a number nobody uses for a rank.
+  const flat = !hasPrev || (lowerIsBetter ? Math.abs(delta) < 0.05 : Math.abs(pct) < 0.05);
   // 0 → something is a real change, just not a percentage. (A position of 0 means "no data", so it never counts.)
   const fromZero = !lowerIsBetter && prev === 0 && Number.isFinite(value) && value > 0;
 
@@ -45,7 +46,7 @@ export function KpiCard({
             )}
           >
             {improved ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
-            {Math.abs(pct).toFixed(1)}%
+            {lowerIsBetter ? `${Math.abs(delta).toFixed(1)} place${Math.abs(delta).toFixed(1) === "1.0" ? "" : "s"}` : `${Math.abs(pct).toFixed(1)}%`}
           </span>
         )}
       </div>

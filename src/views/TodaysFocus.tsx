@@ -58,7 +58,8 @@ export function TodaysFocus() {
       clicks: sorted.map((d) => d.clicks),
       impressions: sorted.map((d) => d.impressions),
       ctr: sorted.map((d) => (d.impressions ? d.clicks / d.impressions : 0)),
-      position: sorted.map((d) => d.position),
+      // A day with no impressions has no position (stored as 0): a gap in the line, not a plunge to "#0".
+      position: sorted.map((d) => (d.impressions > 0 && d.position >= 1 ? d.position : null)),
     };
   }, [dates]);
 

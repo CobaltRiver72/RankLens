@@ -5,7 +5,8 @@ export function Sparkline({
   color = "hsl(var(--primary))",
   height = 36,
 }: {
-  data: number[];
+  /** null is a gap (a day with no value), drawn as a break in the line rather than as 0. */
+  data: (number | null)[];
   color?: string;
   height?: number;
 }) {
