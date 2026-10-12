@@ -58,7 +58,8 @@ function paidMap(store, project, at) {
     paid[cid] = {
       ...(profiles[cid] ? { profile: profiles[cid].profile, profileDay: profiles[cid].day } : {}),
       reviews: reviewStats(store.reviewsOf(project.id, cid, { limit: 1000 }), at),
-      posts: postSummary(store.postsOf(project.id, cid, { limit: 200 }), at),
+      // Posts never read for this business are unknown, not "0 posts": only a posts read (or posts stored) says how many.
+      ...(runs[`${cid}|posts`]?.okAt || store.postCids(project.id).includes(cid) ? { posts: postSummary(store.postsOf(project.id, cid, { limit: 200 }), at) } : {}),
       reviewsDay: day(runs[`${cid}|reviews`]?.okAt),
       postsDay: day(runs[`${cid}|posts`]?.okAt),
     };
