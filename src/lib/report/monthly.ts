@@ -115,6 +115,9 @@ export interface ReportInput {
 }
 
 const pct = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 1000) / 10 : null);
+/** What the report's Search Console readers ask for (mcp/tools/clientReport.mjs, lib/gsc/clientSearchData.ts): the top 500 pages and 1,000 keywords by clicks. */
+const PAGE_LIST_LIMIT = 500;
+const QUERY_LIST_LIMIT = 1000;
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const fmt = (n: number) => n.toLocaleString("en-US");
 
@@ -262,23 +265,35 @@ export function buildReport(i: ReportInput): ClientReport {
   if (i.gsc) {
     const g = i.gsc;
     const periods = reportPeriods(i.month, i.today);
+    // No usable month before (a first month, or one only half stored): nothing to compare with, so no page "gained" and no keyword "reached page 1".
+    // Every page and keyword would otherwise read as new.
+    const hasPrev = !!g.prevTotals;
+    // The lists are the top pages and keywords by clicks, cut at a limit. Missing from last month's list means "none last month" only when the list
+    // wasn't cut: it is short, or it reaches down to pages with no clicks (pages) / keywords seen once with no click (keywords).
+    const prevPagesWhole = g.pagesPrev.length < PAGE_LIST_LIMIT / 2 || g.pagesPrev.some((p) => p.clicks === 0);
+    const prevQueriesWhole = g.queriesPrev.length < QUERY_LIST_LIMIT / 2 || g.queriesPrev.some((q) => q.clicks === 0 && q.impressions <= 1);
+    // Last month's clicks scaled to this month's days, as the totals are: 31 days against 30 (or a month still settling) isn't a gain or a loss.
+    const k = daysOf(g.period) / daysOf(g.prevPeriod);
     const prevByPage = new Map(g.pagesPrev.map((p) => [pageKey(p.page), p]));
     const nowByPage = new Map(g.pagesNow.map((p) => [pageKey(p.page), p]));
-    const gains = g.pagesNow
-      .map((p) => ({ page: p.page, clicks: p.clicks, before: prevByPage.get(pageKey(p.page))?.clicks ?? 0 }))
-      .map((p) => ({ ...p, gained: p.clicks - p.before, changePct: pct(p.clicks, p.before) }))
+    const gains = (hasPrev ? g.pagesNow : [])
+      .map((p) => ({ page: p.page, clicks: p.clicks, prev: prevByPage.get(pageKey(p.page)) }))
+      .filter((p) => p.prev || prevPagesWhole)
+      .map(({ prev, ...p }) => ({ ...p, before: prev?.clicks ?? 0 }))
+      .map((p) => ({ ...p, gained: Math.round(p.clicks - p.before * k), changePct: pct(p.clicks, p.before * k) }))
       .filter((p) => p.gained >= 10 && (p.before === 0 || (p.changePct ?? 0) >= 20))
       .sort((a, b) => b.gained - a.gained)
       .slice(0, 5);
     const losses = g.pagesPrev
       .map((p) => ({ page: p.page, before: p.clicks, clicks: nowByPage.get(pageKey(p.page))?.clicks ?? 0 }))
-      .map((p) => ({ ...p, lost: p.before - p.clicks, changePct: pct(p.clicks, p.before) }))
+      .map((p) => ({ ...p, lost: Math.round(p.before * k - p.clicks), changePct: pct(p.clicks, p.before * k) }))
       .filter((p) => p.before >= 30 && p.lost >= 10 && (p.changePct ?? 0) <= -25)
       .sort((a, b) => b.lost - a.lost)
       .slice(0, 3);
     const prevQ = new Map(g.queriesPrev.map((q) => [q.query, q]));
-    const reached = g.queriesNow
+    const reached = (hasPrev ? g.queriesNow : [])
       .filter((q) => !q.branded && q.position <= 10 && q.impressions >= 50)
+      .filter((q) => prevQ.has(q.query) || prevQueriesWhole)
       .map((q) => ({ query: q.query, position: r1(q.position), before: prevQ.get(q.query) ? r1(prevQ.get(q.query)!.position) : null, impressions: q.impressions }))
       .filter((q) => q.before === null || q.before > 10)
       .sort((a, b) => b.impressions - a.impressions)
