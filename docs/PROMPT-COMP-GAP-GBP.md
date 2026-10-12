@@ -22,7 +22,8 @@ profiles read, and the gap (categories, services, attributes, reviews, photos, p
   - MCP: `topMaps5` in `suggest_competitors`, new `set_keyword_map_competitors` (dryRun first) and `gbp_gap`;
   - the route `GET /api/v1/clients/:id/gbp/gap?keyword=` (in `server/v1MoreReads.mjs`, next to §13.2);
   - the job kind `gbp_decide` (contract §14.3): queued in `server/lmQueue.mjs` when a money keyword's gap changes, with its payload
-    check, and its result turned into Decisions cards marked owner only (`src/lib/linkmap/decisions.ts`);
+    check, and its result turned into Decisions cards marked owner only (`src/lib/linkmap/decisions.ts`); a result with
+    `decisions: []` and `jev: "not_run"` is accepted and shown as "Jev hasn't decided" (§14.3);
   - contract §14.3: mark anything you change as **[RankLens build]**.
 - **Rules:**
   - "Main keyword" = `tier: "money"`.

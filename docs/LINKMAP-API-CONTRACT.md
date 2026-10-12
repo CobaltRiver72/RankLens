@@ -1075,7 +1075,7 @@ LinkMap-visible text. Reuse the functions the MCP tools already use; never a sec
     7 days. A 429 / 403 / 5xx stops that property until the next hour.
   - **[RankLens build]** A page Google refuses (a 400) is kept with `error` and stays `unknown`; it is asked again after the week.
 
-## 14. Competitor gap (v1.11, 2026-10-12; proposed by the LinkMap PM, written down by the RankLens PM with the notes marked **[RankLens PM]**; the LinkMap PM agrees or changes them)
+## 14. Competitor gap (v1.11, 2026-10-12; proposed by the LinkMap PM, written down by the RankLens PM with the notes marked **[RankLens PM]**; **agreed by the LinkMap PM as written, 2026-10-12**)
 
 The owner's split: **LinkMap computes internal links** (the client's and the chosen competitors'); **RankLens computes
 backlinks** (the client's and the competitors') **and business profiles** (5 map competitors per main keyword). Each reads the
@@ -1129,7 +1129,10 @@ chosen competitor's ranking page (from the newest good Google check):
   Each answer comes with a reason from a fixed list, a `confidence` (0–1), and `given` (the names and sizes of the data Jev saw).
   Jev runs inside the worker's Jev gate and spend limits, and stays callable from LinkMap only.
 - **The result.** It comes back on the job (`complete`, `result.schemaVersion: 1`, `decisions: [{type: category | service | attribute | service-page, subject, answer, reason, confidence, given}]`).
-  RankLens turns each into a Decisions card marked **owner only**. "Add to Work Plan" makes a `gmb-*` work item. Nothing changes
+  RankLens turns each into a Decisions card marked **owner only**.
+- **Jev off for a client (agreed 2026-10-12):** the job completes with `decisions: []` and `jev: "not_run"`, never retried. RankLens
+  shows the keyword's gap as "Jev hasn't decided" and queues it again when the gap changes. The gap changes when Jev's switch
+  for that client turns on, since the switch state is part of what RankLens compares. "Add to Work Plan" makes a `gmb-*` work item. Nothing changes
   on the profile without the owner's click; RankLens never writes to a profile.
 
 ### 14.4 One anchor rule (agreed 2026-10-12)
