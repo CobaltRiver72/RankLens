@@ -56,6 +56,7 @@ import { TrackedSerpPanel } from "@/views/serp/TrackedSerpPanel";
 import { toSerpLocation } from "@/lib/serp/location";
 import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
+import { latestChecks } from "@/lib/market/client";
 
 const selectClass =
   "h-9 w-full rounded-md border border-input bg-card px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -637,6 +638,23 @@ export function SerpTracker() {
     [checks, projectDomain, identity],
   );
 
+  // Scheduled checks are written on the server and reach this table through the vault, a little later. With none here yet,
+  // the server is asked, so "No checks yet" is never said of a client whose checks are already running.
+  const [onServer, setOnServer] = React.useState<{ projectId: string; n: number } | null>(null);
+  const empty = checks !== undefined && checks.length === 0;
+  React.useEffect(() => {
+    if (!projectId || !empty) return;
+    let alive = true;
+    latestChecks(projectId).then(
+      (c) => alive && setOnServer({ projectId, n: c.length }),
+      () => alive && setOnServer(null),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [projectId, empty]);
+  const serverChecks = onServer?.projectId === projectId ? onServer.n : 0;
+
   // Resolve the sidebar's row LIVE, not from a stale click-time snapshot.
   const selectedLive = React.useMemo(
     () => (selected ? rows.find((r) => r.id === selected.id) ?? null : null),
@@ -696,7 +714,9 @@ export function SerpTracker() {
         <h2 className="text-sm font-semibold">Check history</h2>
         {rows.length === 0 ? (
           <p className="rounded-xl border bg-card p-4 text-sm text-muted-foreground shadow-soft">
-            No checks yet. Check the tracked keywords above, or any other list.
+            {serverChecks > 0
+              ? `The server holds scheduled checks for ${serverChecks} keyword${serverChecks === 1 ? "" : "s"}; they appear here after the next sync (Rank Tracker reads them now).`
+              : "No checks yet. Check the tracked keywords above, or any other list."}
           </p>
         ) : (
           <div style={{ height: tableHeight }}>
