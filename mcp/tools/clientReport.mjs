@@ -20,7 +20,7 @@ import { fileLink } from "../filesSource.mjs";
 import { market } from "./competitors.mjs";
 import { buildReport, isReportableWork, prevMonth } from "../../src/lib/report/monthly.ts";
 import { usableRange } from "../../src/lib/gsc/coverage.ts";
-import { gsc, gscClientForProject, makeEnricher, excluderFor, excludedQueriesFor } from "../gscSource.mjs";
+import { gsc, gscClientForProject, makeEnricher, excluderFor, excludedQueriesFor, summaryWithoutExcluded } from "../gscSource.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, resolveProjects } from "../toolkit.mjs";
 import { computeWorkResults } from "./workResults.mjs";
 import { issueAfterForMonth, readIssueEvents } from "./issues.mjs";
@@ -73,7 +73,8 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
     const ex = excluderFor(gscClient);
     const enrich = await makeEnricher(gscClient);
     readers = {
-      summary: async (s, e) => (await gsc.summary(gscClient, s, e)).summary ?? {},
+      // Excluded pages leave the totals too (audit #11), not only the lists.
+      summary: async (s, e) => (await summaryWithoutExcluded(gscClient, s, e)).summary ?? {},
       pages: async (s, e) => ((await gsc.pages(gscClient, s, e, { limit: 500 })).rows || []).filter((r) => !(ex && ex(r.page))),
       queries: async (s, e) => {
         // A keyword whose every ranking page is excluded is hidden, as in the app (lib/gsc/clientSearchData.ts).

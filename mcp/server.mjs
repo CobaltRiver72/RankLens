@@ -12,7 +12,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { opportunityEngine, scoreMatch, makeExcluder, reconcileBacklinks, BUCKET_LABEL } from "./engine.mjs";
 import { loadFromVault, vaultConfigured, invalidateVaultCache, vaultCacheAge } from "./vaultSource.mjs";
-import { gscStoreAvailable, gscClients, resolveGscClient, gsc, makeEnricher, excluderFor, excludedQueriesFor } from "./gscSource.mjs";
+import { gscStoreAvailable, gscClients, resolveGscClient, gsc, makeEnricher, excluderFor, excludedQueriesFor, summaryWithoutExcluded, withoutExcluded } from "./gscSource.mjs";
 import { CURSOR, PAGE_SIZE, json, matchProject, paginate, resolveProject as resolveProjectRow } from "./toolkit.mjs";
 import { anchorClassifier, linksWithQuarantine } from "./anchors.mjs";
 import { readTables } from "./vaultWrite.mjs";
@@ -435,7 +435,8 @@ server.registerTool(
     const c = await liveClient(project);
     if (c) {
       const [s, q, pg] = await Promise.all([
-        gsc.summary(c, start, end),
+        // Without the excluded pages, as the keyword and page lists leave them out (audit #11).
+        summaryWithoutExcluded(c, start, end),
         gsc.queries(c, start, end, { limit: 1 }),
         gsc.pages(c, start, end, { limit: 1 }),
       ]);
@@ -445,7 +446,7 @@ server.registerTool(
         clicks: s.summary.clicks,
         impressions: s.summary.impressions,
         ctr: +s.summary.ctr.toFixed(4),
-        avgPosition: +s.summary.position.toFixed(1),
+        avgPosition: s.summary.position == null ? null : +s.summary.position.toFixed(1),
         keywords: q.total,
         pages: pg.total,
       });
@@ -454,7 +455,10 @@ server.registerTool(
     const snapId = latestSnapshotId(p);
     const snap = p.snapshots.find((s) => s.id === snapId);
     const dates = rowsFor(p.dateRows, snapId);
-    const base = dates.length ? dates : rowsFor(p.queryRows, snapId);
+    // Excluded pages leave the totals as they leave the lists (audit #11): out of the daily totals by page, or as hidden keywords.
+    const ex = makeExcluder(p.project);
+    const hiddenQ = dates.length ? new Set() : excludedQueries(p, snapId, ex);
+    const base = dates.length ? dates : rowsFor(p.queryRows, snapId).filter((r) => !hiddenQ.has(r.query));
     let clicks = 0, impressions = 0, posW = 0, w = 0;
     for (const r of base) {
       clicks += r.clicks;
@@ -463,14 +467,15 @@ server.registerTool(
       posW += r.position * ww;
       w += ww;
     }
+    const t = dates.length ? withoutExcluded({ clicks, impressions, position: w ? posW / w : 0 }, rowsFor(p.pageRows, snapId), ex) : { clicks, impressions, position: w ? posW / w : 0 };
     return json({
       project: p.project.name,
       snapshot: snap?.label,
       range: snap ? `${snap.rangeStart} → ${snap.rangeEnd}` : null,
-      clicks,
-      impressions,
-      ctr: impressions ? +(clicks / impressions).toFixed(4) : 0,
-      avgPosition: w ? +(posW / w).toFixed(1) : 0,
+      clicks: t.clicks,
+      impressions: t.impressions,
+      ctr: t.impressions ? +(t.clicks / t.impressions).toFixed(4) : 0,
+      avgPosition: t.position ? +t.position.toFixed(1) : 0,
       keywords: rowsFor(p.queryRows, snapId).length,
       pages: rowsFor(p.pageRows, snapId).length,
     });
