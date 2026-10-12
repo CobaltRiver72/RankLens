@@ -437,7 +437,9 @@ export function DataTable<T>({
         value: (r) => (exportValue ? exportValue(r.original as never) : r.getValue(c.id)),
       };
     });
-    downloadCsv(exportName ?? "ranklens-export", cols, rows);
+    // Every filtered row, not the on-screen collapse (one representative per group): a grouped view (All Links by page or domain)
+    // exported one row per group and dropped the rest (audit #57).
+    downloadCsv(exportName ?? "ranklens-export", cols, modelRows);
   }
 
   return (
