@@ -1571,7 +1571,7 @@ A client's planned and bought links for a month (or every month), with the month
 
 ### `anchor_plan_check`
 
-For a target page: its current anchor mix (live, non-spam backlinks, the app's classifier) plus the links planned for it, and the mix after they land. Warns when exact-match would exceed the threshold (default 20% of referring domains).
+For a target page: its current anchor mix (live, non-spam backlinks, the app's classifier) plus the links planned for it, and the mix after they land. Warns as the kit check does: exact-match over the threshold (default 20%) of the page's referring domains, or, while it has fewer than 5, more than one exact-match link planned in a month.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1599,6 +1599,7 @@ Fetch the page a placement is live on and record what it says: the article text 
 | `snapshot` | boolean |  | Store the HTML snapshot (default true). |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dedupeKey` | string |  | Idempotency key. Calling again with the same key returns the existing record instead of creating a duplicate. |
+| `confirm` | boolean |  | true: when the link is verified, also ask Google whether the page is indexed (one paid query, about $0.002, inside the daily ceiling). Without it nothing is spent. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `list_google_updates`
@@ -1652,6 +1653,7 @@ Read-only. For one dated change (a page, a keyword, or the whole client) the out
 | `day` | string | yes | yyyy-mm-dd |
 | `scope` | `site` \| `page` \| `keyword` |  |  |
 | `value` | string |  | The page address or the keyword. |
+| `event` | string |  | The change's id from client_timeline: it is then not listed as 'also near this day' (which would make every result 'indicative, not proof'). |
 
 ### `what_works`
 
@@ -1677,7 +1679,7 @@ What a client's links and press releases cost and did, for a month or a range of
 
 ### `work_results`
 
-For a client's finished work items: the page's (or keyword's, or the whole site's) clicks, impressions and average position 28, 56 and 90 days before vs after the day the work was done, from the stored Search Console history, judged against what the WHOLE SITE did in the same days (a page that rose with the site did not 'work'). Beside each result: the Google updates, annotations and other finished work on the same subject in that window, and the label 'indicative, not proof' whenever anything overlaps. A window that isn't settled yet (3-day lag) is 'too soon', never a result; fewer than 30 clicks is 'too few to tell'. Also a table of which KINDS of work tend to move things (fewer than 5 measured is 'too few to say'). Read-only; the client must be connected to Search Console (the user does that on Imports).
+For a client's finished work items: the page's (or keyword's, or the whole site's) clicks, impressions and average position 28, 56 and 90 days before vs after the day the work was done, from the stored Search Console history, judged against what the WHOLE SITE did in the same days (a page that rose with the site did not 'work'). Beside each result: the Google updates, annotations and other finished work on the same subject in that window, and the label 'indicative, not proof' whenever anything overlaps. A window that isn't settled yet (3-day lag) is 'too soon', never a result; fewer than 30 clicks is 'too few to tell'. Which KINDS of work tend to move things is what_works (the app's What Worked table), not this tool. Read-only; the client must be connected to Search Console (the user does that on Imports).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2476,7 +2478,7 @@ Every client on one page: 28-day clicks / impressions / position vs the previous
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `end` | string |  | Last day of the 28-day window. Default: 2 days ago (Search Console lags). |
+| `end` | string |  | Last day of the 28-day window. Default: 3 days ago, as the Portfolio page (Search Console lags). |
 | `sort` | `attention` \| `clicks` \| `change` \| `name` |  |  |
 
 ### `list_activity`
