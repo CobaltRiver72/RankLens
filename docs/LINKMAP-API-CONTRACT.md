@@ -1098,21 +1098,19 @@ chosen competitor's ranking page (from the newest good Google check):
   every competitor link, which GSC can never confirm. In a comparison both sides use 0.7 (like with like); the client's own EA
   outside a comparison keeps the method's rule. Redirect decay is "not judged" (1.0) for competitor links: RankLens has no hops for them.
 - **[RankLens PM]** `pageRank` and `placement` (13.3) are shown beside the weight, not in it, until the method folds them in.
-- **[RankLens PM]** Anchor classes: RankLens's rule (`src/lib/backlinks/anchors.ts`) and LinkMap's `classify_anchor` differ:
-  - brand + service is branded in RankLens and partial in LinkMap;
-  - partial is whole-phrase in RankLens and any shared content word in LinkMap;
-  - the generic lists differ.
+- Anchor classes: the one rule in 14.4.
 
-  One rule must win before 14.1 ships, so internal and backlink mixes read alike. **The LinkMap PM chooses.**
-
-### 14.2 LinkMap → RankLens: the internal-link summary
-`POST /api/v1/clients/:id/competitors/internal` (scope `write`), sent after each competitor crawl, like findings (§12). Only
-while the client's Send to LinkMap is on (403 `sync-off` otherwise).
-- Body: `{schemaVersion: 1, crawledAt, keyword, sites: [{domain, isClient, pagesCrawled, crawlCap, pages: [{url, isRankingPage,
-  inContent, menuFooter, anchorMix, clickDepth}], topPages: [{url, inContent}]}]}`.
-- Numbers and anchor text only, never page text. At most 300 pages a site, 1 MB a body.
-- RankLens keeps every summary (dated, never overwritten) and shows it beside the backlink comparison. 14.1 adds the newest one
-  as `internal` per side, so one read gives LinkMap and Jev both halves.
+### 14.2 LinkMap → RankLens: the internal-link summary (agreed 2026-10-12)
+`POST /api/v1/clients/:id/competitors/internal`, scope `results`. LinkMap pushes because RankLens can't reach LinkMap.
+- **When:** after each competitor crawl, like findings (§12), only while the client's Send to LinkMap is on (403 `sync-off`
+  otherwise). A retry sends the same bytes.
+- **Body:** `{schemaVersion: 1, crawledAt, keywords: [{keyword, pages: [{domain, url, isClient, crawledAt, pagesCrawled, inContent,
+  inMenuFooter, linkingPages, anchorMix: {exact, partial, branded, generic}, clickDepth}], topPages: {<domain>: [{url, inContent}]}}]}`.
+- **What it holds:** numbers and anchor-class shares only, never page text or anchor text. At most 300 pages a site and 1 MB a body.
+- **What RankLens does with it:**
+  - A newer post replaces the older one as the client's current summary.
+  - **[RankLens PM]** RankLens still keeps every post, dated, for the history (`docs/DATA-PLAN.md`: all data kept a year or more).
+  - 14.1 adds the current one as `internal` for each side, so one read gives LinkMap and Jev both halves.
 
 ### 14.3 GBP decisions by Jev: job kind `gbp_decide`
 - **When.** RankLens queues one per client and main keyword when its business-profile gap (`GET /api/v1/clients/:id/gbp/gap?keyword=`)
@@ -1124,12 +1122,31 @@ while the client's Send to LinkMap is on (403 `sync-off` otherwise).
     30 days, and hours.
   - Which of the client's pages exist for each service.
   - The read day of each.
-- **The worker.** LinkMap's worker asks Jev typed questions, for example:
-  - "add this category: yes / maybe / no";
-  - "this service needs a page / a GBP service entry / nothing".
+- **The worker.** LinkMap's worker asks Jev one typed choice per gap item (agreed 2026-10-12):
+  - a category, service or attribute: `add | maybe | skip`;
+  - a service with no page: `needs-page | gbp-entry-only | nothing`.
 
-  Jev runs inside the worker's Jev gate and spend limits. Every answer names the data it was given. Jev stays callable from
-  LinkMap only.
-- **The result.** It comes back on the job (`complete`, `result.schemaVersion: 1`, `decisions: [{type, subject, answer, why, given}]`).
+  Each answer comes with a reason from a fixed list, a `confidence` (0–1), and `given` (the names and sizes of the data Jev saw).
+  Jev runs inside the worker's Jev gate and spend limits, and stays callable from LinkMap only.
+- **The result.** It comes back on the job (`complete`, `result.schemaVersion: 1`, `decisions: [{type: category | service | attribute | service-page, subject, answer, reason, confidence, given}]`).
   RankLens turns each into a Decisions card marked **owner only**. "Add to Work Plan" makes a `gmb-*` work item. Nothing changes
   on the profile without the owner's click; RankLens never writes to a profile.
+
+### 14.4 One anchor rule (agreed 2026-10-12)
+RankLens and LinkMap classify every anchor the same way, internal links and backlinks alike. Precedence, first match wins:
+empty → naked → branded → generic → exact → partial → other.
+
+| Class | Rule |
+|---|---|
+| empty | no text (an image link without alt text) |
+| naked | a URL or a domain |
+| branded | contains the brand (the brand terms, the name, or the domain label), with or without service words |
+| generic | names nothing: RankLens's list (`src/lib/backlinks/anchors.ts` `GENERIC_EXACT`), plus an anchor of 6 words or fewer holding "click here", "visit website", "visit site", "read more", "learn more", "view site", "go to this website" or "view publisher site" |
+| exact | the same words as one of the keywords, punctuation and case ignored |
+| partial | every word of a keyword's SERVICE phrase appears, with plurals folded, in any order, and the anchor isn't exact. The service phrase is the keyword without its place (the client's cities, a state, a ZIP), "near me", and modifiers such as best, top, cheap, cost, price or reviews. A phrase under 4 letters is left out |
+| other | everything else |
+
+- **Examples.** The shared list is `docs/anchor-examples.json` in RankLens: 41 anchor → class pairs for one client. Both sides test
+  against it: RankLens with `test/anchor_rule_check.ts`, LinkMap with its copy. A change to the rule changes the list first.
+- **[RankLens build]** Live on RankLens 2026-10-12. Partial was whole-phrase before, so some anchors that read "other" now read
+  "partial", on every screen and in every MCP read that shows an anchor mix.

@@ -17,6 +17,8 @@
 // looks, from the link entities that already exist.
 // ---------------------------------------------------------------------------
 
+import { coreService } from "../engine/enrich.ts";
+
 export type AnchorType = "branded" | "naked" | "exact" | "partial" | "generic" | "empty" | "other";
 
 /** Display order and labels — the conventional anchor-profile buckets. */
@@ -76,10 +78,24 @@ export interface AnchorContext {
    * of these; partial = it contains one.
    */
   keywords: string[];
+  /**
+   * The client's cities (`project.cities`): a keyword's place is optional for partial match, so "ceramic coating" is partial for
+   * "ceramic coating naples" (contract §14.4, the rule RankLens and LinkMap share).
+   */
+  cities?: string[];
 }
 
 export interface AnchorClassifier {
   (anchor: string | undefined | null): AnchorType;
+}
+
+/** A word with its plural folded ("coatings" → "coating", "services" → "service", "batteries" → "battery"). */
+export function foldPlural(w: string): string {
+  if (w.length <= 3 || /(ss|us|is)$/.test(w)) return w;
+  if (w.endsWith("ies") && w.length > 4) return `${w.slice(0, -3)}y`;
+  if (/(ches|shes|xes|zes|sses)$/.test(w)) return w.slice(0, -2);
+  if (w.endsWith("s")) return w.slice(0, -1);
+  return w;
 }
 
 /**
@@ -87,14 +103,38 @@ export interface AnchorClassifier {
  * empty → naked URL → branded → generic → exact → partial → other.
  * Branded comes before keywords because "So Fresh ceramic coating" is the
  * brand speaking, and before generic because the brand is the signal.
+ *
+ * Partial (contract §14.4, agreed with LinkMap 2026-10-12): every word of a keyword's SERVICE phrase (the keyword without its
+ * place, "near me" and modifiers such as "best" or "cost") appears in the anchor, plurals folded, in any order, and the anchor is
+ * not exact. "ceramic coating" is partial for "ceramic coating naples"; "naples dentist" is not.
  */
 export function makeAnchorClassifier(ctx: AnchorContext): AnchorClassifier {
   // Compared punctuation-free on both sides, so "ceramic coating naples, fl"
   // and "Ceramic Coating Naples FL" are the same phrase.
   const exact = new Set(ctx.keywords.map((k) => words(anchorKey(k)).join(" ")).filter(Boolean));
-  // Longest first, and only phrases that can mean something inside a longer
-  // anchor: a two-letter keyword would "partially match" half the internet.
-  const partial = [...exact].filter((k) => k.length >= 4).sort((a, b) => b.length - a.length);
+  // Each keyword's service phrase as a set of plural-folded words, once each. A phrase under 4 letters would "partially match"
+  // half the internet, so it is left out.
+  const services: string[][] = [];
+  const seen = new Set<string>();
+  for (const k of ctx.keywords) {
+    const core = coreService(words(anchorKey(k)).join(" "), ctx.cities ?? []);
+    if (core === "(other)") continue;
+    const ws = [...new Set(words(core).map(foldPlural))].sort();
+    const key = ws.join(" ");
+    if (key.replace(/ /g, "").length < 4 || seen.has(key)) continue;
+    seen.add(key);
+    services.push(ws);
+  }
+  // Word → the phrases holding it, so an anchor only checks the phrases it could complete.
+  const byWord = new Map<string, number[]>();
+  services.forEach((ws, i) => ws.forEach((w) => byWord.set(w, [...(byWord.get(w) ?? []), i])));
+  const isPartial = (bare: string) => {
+    const have = new Set(words(bare).map(foldPlural));
+    const hits = new Map<number, number>();
+    for (const w of have) for (const i of byWord.get(w) ?? []) hits.set(i, (hits.get(i) ?? 0) + 1);
+    for (const [i, n] of hits) if (n === services[i].length) return true;
+    return false;
+  };
   const cache = new Map<string, AnchorType>();
 
   return (anchor) => {
@@ -108,23 +148,11 @@ export function makeAnchorClassifier(ctx: AnchorContext): AnchorClassifier {
     else if (ctx.isBranded(key)) t = "branded";
     else if (GENERIC_EXACT.has(bare) || (words(key).length <= 6 && GENERIC_PHRASES.some((p) => bare.includes(p)))) t = "generic";
     else if (exact.has(bare)) t = "exact";
-    else if (partial.some((k) => containsPhrase(bare, k))) t = "partial";
+    else if (isPartial(bare)) t = "partial";
     else t = "other";
     cache.set(key, t);
     return t;
   };
-}
-
-/** Whole-word containment: "tint" is in "window tint naples", not in "tinted". */
-function containsPhrase(haystack: string, phrase: string): boolean {
-  let i = haystack.indexOf(phrase);
-  while (i >= 0) {
-    const before = i === 0 || haystack[i - 1] === " ";
-    const after = i + phrase.length === haystack.length || haystack[i + phrase.length] === " ";
-    if (before && after) return true;
-    i = haystack.indexOf(phrase, i + 1);
-  }
-  return false;
 }
 
 // --- aggregation -------------------------------------------------------------
