@@ -22,9 +22,9 @@ const HEADER_TOKENS: Record<FieldKind, string[]> = {
   page: ["top page", "landing page", "page", "url", "address", "página", "pagina", "pagine", "seite", "页面", "ページ"],
   date: ["date", "day", "datum", "fecha", "data", "日付", "日期"],
   country: ["countr", "land", "país", "pais", "paes", "pays", "国"],
-  device: ["device", "gerät", "gerat", "dispositivo", "appareil", "デバイス"],
-  clicks: ["click", "clic", "klick", "クリック", "点击"],
-  impressions: ["impression", "impr", "impresion", "impresión", "表示回数", "展示"],
+  device: ["device", "gerät", "gerat", "dispositivo", "appareil", "apparaat", "デバイス"],
+  clicks: ["click", "clic", "klick", "klik", "クリック", "点击"],
+  impressions: ["impression", "impr", "impresion", "impresión", "vertoning", "表示回数", "展示"],
   ctr: ["ctr", "click through", "click-through", "クリック率", "点击率"],
   position: ["position", "posición", "posicion", "pos", "掲載順位", "排名"],
 };
@@ -32,13 +32,22 @@ const HEADER_TOKENS: Record<FieldKind, string[]> = {
 /** Classify a single normalized header into a known field kind. */
 export function classifyHeader(header: string): FieldKind | null {
   const h = normHeader(header);
-  // CTR before clicks (clicks token would otherwise win on "click-through rate").
-  const order: FieldKind[] = ["ctr", "clicks", "impressions", "position", "date", "query", "page", "country", "device"];
+  // CTR before clicks (clicks token would otherwise win on "click-through rate"). Device before position: the
+  // Spanish/Italian/Portuguese "Dispositivo" contains "pos", so the Devices table was read as a second position
+  // column and dropped.
+  const order: FieldKind[] = ["ctr", "clicks", "impressions", "device", "position", "date", "query", "page", "country"];
   for (const kind of order) {
     if (HEADER_TOKENS[kind].some((t) => h.includes(t))) return kind;
   }
   return null;
 }
+
+/**
+ * The "Search type" line of GSC's Filters.csv, in the export's language. Only the English one was read, so an Image,
+ * Video or Discover export in another language was stored as if it were web search.
+ */
+const SEARCH_TYPE_KEYS = new Set(["search type", "suchtyp", "type de recherche", "tipo de búsqueda", "tipo de busqueda", "tipo di ricerca", "tipo de pesquisa", "zoektype", "検索タイプ"]);
+export const isSearchTypeKey = (key: string) => SEARCH_TYPE_KEYS.has(normHeader(key));
 
 /** Parse an integer metric: strips thousands separators, NBSP, currency-ish noise. */
 export function coerceInt(raw: unknown): number {

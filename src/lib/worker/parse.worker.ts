@@ -3,7 +3,7 @@ import Papa from "papaparse";
 import * as XLSX from "xlsx";
 import JSZip from "jszip";
 import { detectTable, type GscTableType } from "@/lib/import/detect";
-import { classifyHeader, coerceInt, coercePosition, coerceDate, isDayFirstColumn, normHeader, normalizeUrl } from "@/lib/import/normalize";
+import { classifyHeader, coerceInt, coercePosition, coerceDate, isDayFirstColumn, isSearchTypeKey, normHeader, normalizeUrl } from "@/lib/import/normalize";
 import { enrichQuery, makeBrandMatcher } from "@/lib/engine/enrich";
 import type {
   InputFile,
@@ -22,7 +22,8 @@ function post(msg: WorkerResponse) {
   ctx.postMessage(msg);
 }
 
-const decoder = new TextDecoder("utf-8");
+// Fatal, so text that is not UTF-8 is noticed rather than turned into "�".
+const decoder = new TextDecoder("utf-8", { fatal: true });
 
 /**
  * Bytes → text, honouring UTF-16.
@@ -38,7 +39,13 @@ function decodeText(bytes: Uint8Array): string {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
   if (bytes.length >= 4 && bytes[0] !== 0 && bytes[1] === 0 && bytes[3] === 0) return new TextDecoder("utf-16le").decode(bytes);
-  return decoder.decode(bytes);
+  try {
+    return decoder.decode(bytes);
+  } catch {
+    // Not UTF-8: a CSV saved by Excel on Windows is Windows-1252, and read as UTF-8 every "é", "ñ" and "ü" in a
+    // query or URL became "�" (and a header such as "Posición" stopped matching).
+    return new TextDecoder("windows-1252").decode(bytes);
+  }
 }
 
 /** A loose table = the rows from one CSV/sheet, plus a name hint. */
@@ -206,7 +213,7 @@ async function run(req: WorkerRequest): Promise<ParsedImport> {
         const v = String(row[1] ?? "").trim();
         if (!k) continue;
         filters.push(v ? `${k}: ${v}` : k);
-        if (normHeader(k) === "search type") meta.searchType = v;
+        if (isSearchTypeKey(k)) meta.searchType = v;
       }
       if (filters.length) meta.filters = filters;
       detected.push({ fileName: table.name, type: "unknown", rows: filters.length });
