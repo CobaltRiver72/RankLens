@@ -170,6 +170,7 @@ async function run(req: WorkerRequest): Promise<ParsedImport> {
   const countryMap = new Map<string, Agg>();
   const detected: ParsedImport["detected"] = [];
   const meta: ParsedImport["meta"] = {};
+  const seenTables = new Map<string, string>();
 
   // Flatten every file into raw tables first (for progress accounting).
   post({ type: "progress", pct: 5, message: "Reading files…" });
@@ -212,6 +213,25 @@ async function run(req: WorkerRequest): Promise<ParsedImport> {
     const body = table.rows.slice(headerIdx + 1);
 
     const { type, columns } = detectTable(headers, table.name);
+
+    // The same table twice — Queries.csv picked beside the ZIP it came from, or a file chosen twice — would be SUMMED into itself
+    // and double every click and impression, with nothing to say so. An exact copy (same kind, same rows, same totals) is skipped.
+    if (columns && type !== "unknown") {
+      let c = 0;
+      let im = 0;
+      for (const row of body) {
+        c += coerceInt(row[columns.clicks]);
+        im += coerceInt(row[columns.impressions]);
+      }
+      const fp = `${type}|${body.length}|${c}|${im}|${String(body[0]?.[columns.dimension] ?? "")}|${String(body[body.length - 1]?.[columns.dimension] ?? "")}`;
+      const twin = seenTables.get(fp);
+      if (twin) {
+        detected.push({ fileName: table.name, type, rows: 0, duplicateOf: twin });
+        done++;
+        continue;
+      }
+      seenTables.set(fp, table.name);
+    }
 
     let count = 0;
     if (columns && type !== "unknown") {

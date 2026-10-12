@@ -4,7 +4,7 @@ import * as React from "react";
 import { MapPin, Upload, AlertTriangle, Plus } from "lucide-react";
 import { useAppState, useScreenTab } from "@/store/appState";
 import { useLocalGrid } from "@/lib/local/useLocalGrid";
-import { setLocalPlaces } from "@/lib/local/localRules";
+import { addLocalPlace } from "@/lib/local/localRules";
 import type { LocalCell } from "@/lib/local/grid";
 import { LocalCellDrawer } from "@/views/local/LocalCellDrawer";
 import { PageHeader } from "@/components/PageHeader";
@@ -14,7 +14,6 @@ import { Card } from "@/components/ui/card";
 import { PositionBadge } from "@/components/PositionBadge";
 import { ScrollView } from "@/components/ViewContainer";
 import { fmtInt } from "@/lib/utils";
-import { db } from "@/lib/db";
 
 const FLAG_ICON_LABEL: Record<string, string> = {
   "demand-no-page": "Demand, no page",
@@ -112,11 +111,10 @@ function LocalDemand() {
             {report.outsideServiceArea.slice(0, 12).map((o) => (
               <button
                 key={`${o.place}|${o.region ?? ""}`}
-                onClick={async () => {
+                onClick={() => {
                   if (!projectId) return;
-                  const project = await db.project.get(projectId);
-                  const existing = project?.localPlaces ?? [];
-                  await setLocalPlaces(projectId, [...existing, { name: o.place, region: o.region ?? "", source: "manual", addedAt: Date.now() }]);
+                  // From the list the grid is really using (it may be the older `cities` list), once, in one transaction.
+                  void addLocalPlace(projectId, { name: o.place, region: o.region ?? "" });
                 }}
                 title="Add to your curated service area"
                 className="flex items-center gap-1 rounded-full border bg-card px-2.5 py-1 text-xs hover:bg-accent"

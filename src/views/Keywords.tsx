@@ -11,7 +11,8 @@ import {
   unionSnapshots,
 } from "@/lib/useData";
 import { useAppState } from "@/store/appState";
-import { isRangeId, useLiveGsc } from "@/lib/gsc/live";
+import { isRangeId, rangeId, useLiveGsc } from "@/lib/gsc/live";
+import { GscReadError } from "@/components/GscReadError";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -74,13 +75,15 @@ export function Keywords() {
   const activeScored = useScoredQueries(activeSnapshotId, compareId, { withLost: preset === "decaying" });
   const allScored = useAllProjectQueries(scope === "all" ? projectId : null, activeSnapshotId);
   const rawScored = scope === "all" ? allScored : activeScored;
-  const { isExcludedQuery } = useExclusion(projectId, activeSnapshotId);
+  // For a live client "All snapshots" is every stored day, so which keywords an exclusion hides has to be worked out over
+  // that same span — over the active range alone, a keyword that ranks only through an excluded page in older days showed.
+  const liveAll = useLiveGsc(projectId).mode === "live";
+  const liveAllScope = scope === "all" && liveAll && !!projectId;
+  const { isExcludedQuery } = useExclusion(projectId, liveAllScope && projectId ? rangeId(projectId, { kind: "all" }) : activeSnapshotId);
   const scored = React.useMemo(() => rawScored.filter((q) => !isExcludedQuery(q.query)), [rawScored, isExcludedQuery]);
   const inSnapshot = React.useMemo(() => scored.reduce((n, r) => (r.lost ? n : n + 1), 0), [scored]);
   const merged = React.useMemo(() => unionSnapshots(snapshots, activeSnapshotId).length, [snapshots, activeSnapshotId]);
   const activeSnap = snapshots.find((s) => s.id === activeSnapshotId);
-  // For a live client, "all" is every stored day summed by the server.
-  const liveAll = useLiveGsc(projectId).mode === "live";
 
   React.useEffect(() => {
     const p = consumeNavPayload();
@@ -143,6 +146,7 @@ export function Keywords() {
           connect the GSC API (v2) for the full set.
         </div>
       )}
+      <GscReadError projectId={projectId} ids={[activeSnapshotId, compareId]} />
       <div className="min-h-0 flex-1">
         <DataTable<ScoredQuery>
           data={data}

@@ -95,4 +95,17 @@ assert.equal(isBusinessProfileUrl("https://x.com/?utm_source=newsletter"), false
 assert.equal(isBusinessProfileUrl("https://x.com/roadmaps/?utm_source=bitmaps"), false);
 assert.equal(isBusinessProfileUrl("https://x.com/"), false);
 assert.equal(cannibalIssueKey("  Ceramic Coating Naples "), "cannibal:ceramic coating naples");
+// The profile link must not dilute the split between two real pages: 900 profile / 80 page A / 20 page B is an 80/20 split of the
+// ORGANIC impressions, not 8% / 2%.
+{
+  const gbp = (query, impressions, position) => ({ query, page: `${S}/?utm_source=GBP&utm_medium=Click`, impressions, position, clicks: 0 });
+  const diluted = findCannibalisation(
+    [gbp("local tint", 900, 2), row("local tint", "/tint-a/", 80, 6), row("local tint", "/tint-b/", 20, 9)],
+    {},
+  );
+  const k = diluted.keywords.find((x) => x.query === "local tint");
+  assert.ok(k, "the split is found even though the profile link takes most of the impressions");
+  assert.ok(Math.abs(k.pages[0].share - 0.8) < 1e-9, `page A's share is of the organic impressions (${k?.pages[0].share})`);
+  assert.ok(Math.abs(k.mapPackShare - 0.9) < 1e-9, "and the map pack's share is still reported against everything");
+}
 console.log("business profile links ok");

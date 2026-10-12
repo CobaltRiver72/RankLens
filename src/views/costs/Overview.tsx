@@ -9,6 +9,8 @@ import { costSettings, costSettingsSave, type CostClient } from "@/lib/costs/cli
 import { Section, SourceChip, Stat, TableBox, monthLong, monthShort, td, tdn, th, thn } from "./ui";
 
 function againstLast(r: CostReport): { text: string; sub: string } {
+  // A month that is not over, set against a whole one, read as a big saving ("-78% on September" on the 9th). Not a comparison until it is complete.
+  if (r.partial) return { text: "so far", sub: `a month still running: not comparable with ${monthLong(r.previous.month)} yet` };
   const ch = r.previous.change;
   const cur = Object.keys(ch).filter((c) => ch[c].amount !== 0);
   if (!cur.length) return { text: "the same", sub: `as ${monthLong(r.previous.month)}` };

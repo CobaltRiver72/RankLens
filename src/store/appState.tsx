@@ -543,6 +543,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       if (sweeping.current) return;
       sweeping.current = true;
       try {
+        // Only once this browser holds the workspace as the server has it. `ready` can be set from the local copy alone, before the
+        // first pull: a laptop opened after the purge date with a stale copy (where a client is still in trash, though another device has
+        // since restored it) would archive it, delete its server history, and then win the next sync with its own delete.
+        const verdict = await vaultSettled(60_000);
+        if (verdict !== "hydrated" && verdict !== "seeded" && verdict !== "off") return;
         const now = Date.now();
         const due = (await db.project.toArray()).filter((p) => p.trashedAt && p.purgeAt && p.purgeAt <= now);
         for (const p of due) {

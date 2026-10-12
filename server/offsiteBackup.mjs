@@ -507,6 +507,21 @@ export function createOffsiteBackup({ config, stateFile, sources, startDays = as
     return { ok: true, date, rawBytes, gzBytes, usedBytes: after.used, sets: state.sets.length, ...(problems.length ? { problems } : {}) };
   }
 
+  /**
+   * The newest set is more than a day behind. A run that is "waiting" (today's local GSC copy is not made) or "skipped" returns ok, so it never
+   * raised anything, and the Backups card kept showing the last success in green whatever its age. Two days without a set (neither
+   * yesterday's nor today's) is raised as a failed backup, with the reason the runs gave.
+   */
+  async function staleCheck(result) {
+    const last = state.lastSetDate;
+    if (!last || !DATE_RE.test(String(last))) return;
+    const yesterday = new Date(now().getTime() - 86_400_000).toISOString().slice(0, 10);
+    if (last >= yesterday) return;
+    const why = result?.reason || result?.message || result?.skipped || "no reason given";
+    raise("backup-failed", `No backup set since ${last}. The last tries said: ${why}.`);
+    await saveState().catch(() => {});
+  }
+
   async function fail(date, t0, code, message, { alerted = false } = {}) {
     if (code === "over-cap") {
       if (!alerted) raise("cap-blocked", `The ${date} backup stopped part-way: it would pass the ${+(capBytes() / 1e9).toFixed(1)} GB cap. Nothing was deleted.`);
@@ -533,6 +548,10 @@ export function createOffsiteBackup({ config, stateFile, sources, startDays = as
       if (!r2) return { ok: false, code: "not-configured", message: config.reason };
       running ??= run(opts)
         .catch((e) => fail(now().toISOString().slice(0, 10), Date.now(), "error", e?.message || String(e)))
+        .then(async (result) => {
+          await staleCheck(result).catch(() => {});
+          return result;
+        })
         .finally(() => {
           running = null;
         });

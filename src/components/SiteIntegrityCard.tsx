@@ -108,15 +108,21 @@ export function SiteIntegrityCard({
   const report = mine.report;
   const pages = report?.flagged.filter((f) => f.severity === "alarm") ?? [];
   const families = [...new Set(gate.hits.map((h) => h.family).filter(Boolean))].join(", ");
+  // An UNNAMED cluster judged against a thin client record is as likely to be a record with few services filled in as an
+  // injected page. The check still fires (a real one must not go quiet), but it says what it is — a prompt to fill the
+  // record in and look — in amber, not the red "compromised" panel. A named spam family is red whatever the record holds.
+  const thin = gate.unnamedCluster && gate.vocabulary < 40;
 
   return (
-    <div className="rounded-lg border-2 border-destructive/60 bg-destructive/5 p-4">
+    <div className={thin ? "rounded-lg border-2 border-amber-400/70 bg-amber-50 p-4" : "rounded-lg border-2 border-destructive/60 bg-destructive/5 p-4"}>
       <div className="flex items-start gap-3">
-        <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-destructive" />
+        <ShieldAlert className={thin ? "mt-0.5 h-5 w-5 shrink-0 text-amber-600" : "mt-0.5 h-5 w-5 shrink-0 text-destructive"} />
         <div className="min-w-0 flex-1 space-y-2">
           <div>
-            <h3 className="text-sm font-semibold text-destructive">
-              {gate.unnamedCluster
+            <h3 className={thin ? "text-sm font-semibold text-amber-800" : "text-sm font-semibold text-destructive"}>
+              {thin
+                ? "Much of this site's traffic is on words RankLens doesn't recognise yet"
+                : gate.unnamedCluster
                 ? "Most of this site's traffic is on words it has nothing to do with"
                 : `This site is ranking for ${families} terms`}
             </h3>

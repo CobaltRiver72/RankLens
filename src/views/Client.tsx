@@ -16,6 +16,7 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
+import { normalizeDomain, projectDomain } from "@/lib/projectDomain";
 import * as Tabs from "@radix-ui/react-tabs";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Building2, Plus, Trash2, ListChecks, Upload, Check } from "lucide-react";
@@ -333,7 +334,7 @@ export function Client() {
 
           <Tabs.Content value="business" className="outline-none">
             <StartDate project={project} />
-            <BusinessForm key={formKey} b={current.business} onPatch={editBusiness} />
+            <BusinessForm key={formKey} b={current.business} onPatch={editBusiness} matchedDomain={projectDomain(project)} />
           </Tabs.Content>
 
           <Tabs.Content value="location" className="outline-none">
@@ -743,7 +744,8 @@ function TextField({
   );
 }
 
-function BusinessForm({ b, onPatch }: { b: BusinessFacts; onPatch: (p: Partial<BusinessFacts>) => void }) {
+function BusinessForm({ b, onPatch, matchedDomain }: { b: BusinessFacts; onPatch: (p: Partial<BusinessFacts>) => void; matchedDomain?: string }) {
+  const typed = normalizeDomain(b.website);
   return (
     <div className="space-y-4 rounded-xl border bg-card p-4 shadow-soft">
       <h3 className="text-sm font-semibold">Identity</h3>
@@ -762,7 +764,16 @@ function BusinessForm({ b, onPatch }: { b: BusinessFacts; onPatch: (p: Partial<B
             ))}
           </select>
         </Field>
-        <TextField label="Website" value={b.website} onCommit={(v) => onPatch({ website: v || undefined })} placeholder="https://example.com" />
+        <TextField
+          label="Website"
+          value={b.website}
+          onCommit={(v) => onPatch({ website: v || undefined })}
+          // Anything that is not a web address is refused and the box goes back, rather than saving text no page can use.
+          accept={(v) => !v.trim() || !!normalizeDomain(v)}
+          placeholder="https://example.com"
+          // The website is shown on schema and reports; every check, rank and link match uses the DOMAIN below, which this box does not change.
+          hint={matchedDomain && typed && typed !== matchedDomain ? `RankLens still matches this client on ${matchedDomain} (set on the project). Changing this box doesn't change that.` : undefined}
+        />
       </div>
 
       <h3 className="pt-1 text-sm font-semibold">Contact</h3>

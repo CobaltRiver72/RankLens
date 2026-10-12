@@ -12,6 +12,7 @@ import {
 } from "@/lib/useData";
 import { useAppState } from "@/store/appState";
 import { isRangeId, useLiveGsc } from "@/lib/gsc/live";
+import { GscReadError } from "@/components/GscReadError";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -141,6 +142,7 @@ export function Pages() {
           </>
         }
       />
+      <GscReadError projectId={projectId} ids={[activeSnapshotId, compareId]} />
       <div className="min-h-0 flex-1">
         <DataTable<ScoredPage>
           data={data}

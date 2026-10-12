@@ -160,4 +160,15 @@ ok("which items can be read: done, with a page, keyword or the site");
   ok("by kind: counts, the median change, and 'too few to say' under 5");
 }
 
+// A page that had no clicks and now has plenty is a win, not "too few clicks to tell".
+{
+  const totals = (clicks) => ({ start: "a", end: "b", clicks, impressions: clicks * 20, position: clicks ? 8 : null, days: 28 });
+  const win = (before, after) => ({ days: 28, ready: true, before: totals(before), after: totals(after), change: { clicks: before ? Math.round(((after - before) / before) * 1000) / 10 : null, impressions: null, position: null } });
+  const side = (w) => againstSite(w, null);
+  assert.equal(verdictOf(win(0, 150), side(win(0, 150))), "improved", "0 → 150 clicks is an improvement");
+  assert.equal(verdictOf(win(0, 5), side(win(0, 5))), "too-little-data", "0 → 5 is still too few to say");
+  assert.equal(verdictOf(win(0, 0), side(win(0, 0))), "too-little-data", "0 → 0 is nothing");
+  ok("a page that went from no clicks to many is an improvement, not 'too few clicks'");
+}
+
 console.log("work results checks passed");

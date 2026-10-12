@@ -209,4 +209,27 @@ const shop = (cid, title, extra = {}) => ({ cid, title, category: "Window tintin
   ok("routes: refused while off; the cost first; confirm reserves the most it can cost and pulls; the shops listed; no pin refused");
 }
 
+// --- a failed pull is not tried again at every pass ---------------------------------------------------------------------------
+{
+  const store = (await openMarketStore(path.join(dir, "fail.sqlite"))).store;
+  let clock = Date.parse("2026-10-07T12:00:00Z");
+  const reserved = [];
+  const spend = { async reserve({ dataforseoUsd }) { reserved.push(dataforseoUsd); return { ok: true }; } };
+  let works = false;
+  const provider = { available: () => true, categories: async () => ({ car_detailer: "Car detailer" }), search: async () => { if (!works) throw new Error("DataForSEO is down"); return { total: 1, shops: [shop("1", "Acme Tint")] }; } };
+  const tracker = createAreaTracker({ store, spend, provider, now: () => clock });
+  const project = { id: "f", name: "F", client: "https://f.invalid/", areaShops: { on: true }, homePoint: { ...HOME, source: "gbp", confirmedAt: 1 } };
+  const r1 = await tracker.pull(project);
+  assert.equal(r1.code, "failed");
+  clock += 15 * 60_000;
+  const r2 = await tracker.pull(project);
+  assert.equal(r2.skipped, "waiting after a failed pull", "a quarter of an hour later it is NOT tried (and reserved) again");
+  assert.equal(reserved.length, 1, "so only the first try reserved money");
+  clock += 25 * 3_600_000;
+  works = true;
+  const r3 = await tracker.pull(project);
+  assert.equal(r3.ok && !r3.skipped, true, "a day on, it is tried again and works");
+  ok("a failed shops-nearby pull waits a day instead of reserving its cost every 15 minutes");
+}
+
 console.log("area_check: all passed");

@@ -6,7 +6,7 @@
 import * as React from "react";
 import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
 import { db, uid, type Project } from "@/lib/db";
-import { startPatch, startedDay } from "@/lib/report/startDate";
+import { isStartDay, startPatch, startedDay } from "@/lib/report/startDate";
 import { changeLog, saveChangeNote, type ChangeDay, type ChangeEventRow, type ChangeReview } from "@/lib/market/client";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -186,6 +186,11 @@ export function ChangeLog({ project }: { project: Project }) {
   }, [log, startDay, keyword, only]);
 
   async function setStart(v: string) {
+    // The same rules as the Client page's start date. This date is the baseline Since, Year, Portfolio and the Timeline are measured
+    // from, and it used to change with a keystroke here — clearing the box wiped it, a future date was accepted.
+    if (v && !isStartDay(v)) return;
+    const had = startedDay(project);
+    if (had && v !== had && !window.confirm(v ? "Changing the project start date moves the starting point every report is measured from. Change it?" : "Clearing the project start date removes the starting point reports are measured from. Clear it?")) return;
     await db.project.update(project.id, startPatch(v));
   }
 
@@ -197,7 +202,7 @@ export function ChangeLog({ project }: { project: Project }) {
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2 rounded-xl border bg-card p-4 text-xs shadow-soft">
         <label className="flex flex-col gap-1">
           <span className="font-medium">Project started</span>
-          <input type="date" value={startedDay(project)} placeholder={startDay} onChange={(e) => void setStart(e.target.value)} className="h-8 rounded-md border bg-background px-2" aria-label="Project start date" />
+          <input type="date" max={new Date().toISOString().slice(0, 10)} value={startedDay(project)} placeholder={startDay} onChange={(e) => void setStart(e.target.value)} className="h-8 rounded-md border bg-background px-2" aria-label="Project start date" />
         </label>
         <label className="flex flex-col gap-1">
           <span className="font-medium">Keyword</span>

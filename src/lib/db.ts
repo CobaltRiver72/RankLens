@@ -211,6 +211,8 @@ export interface Snapshot {
   queriesCapped?: boolean;
   urlsNormalized?: boolean;
   gscProperty?: string; // for API snapshots: the synced property
+  /** File imports: a digest of what was read (table sizes and totals), so the same export imported twice is noticed. */
+  importFingerprint?: string;
 }
 
 export interface DeviceRow {

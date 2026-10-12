@@ -1,7 +1,7 @@
 import * as React from "react";
 import { X, MapPin, Sparkles } from "lucide-react";
 import type { Project, LocalPlace } from "@/lib/db";
-import { setLocalPlaces } from "@/lib/local/localRules";
+import { effectiveLocalPlaces, setLocalPlaces } from "@/lib/local/localRules";
 import { suggestPlaces } from "@/lib/local/suggestPlaces";
 import {
   Dialog,
@@ -45,7 +45,7 @@ export function LocalPlacesDialog({
 
   React.useEffect(() => {
     if (open && project) {
-      setPlaces(project.localPlaces ?? []);
+      setPlaces(effectiveLocalPlaces(project));
       setName("");
       setRegion("");
       setStatus("");

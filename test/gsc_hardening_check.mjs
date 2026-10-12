@@ -297,6 +297,37 @@ fill(store, BIG, { days: 250, kw: 1200, pages: 8 }); // 300,000 day-rows per tab
   console.log(`self-test runner: a child process, ${st.report.checks.length} checks passed, only report.json left`);
 }
 
+// A row that Google repeats across a page boundary (the day in progress moves while the pages are read) is kept once, not
+// added to itself: the store sums a repeated key, and a doubled day that turned final was never fetched again.
+{
+  const { createGscIngest } = await import("../server/gscIngest.mjs");
+  const day = "2026-09-20";
+  const first = Array.from({ length: 25000 }, (_, i) => ({ keys: [day, `kw ${i}`], clicks: 1, impressions: 2, position: 3 }));
+  const repeat = { ...first[24999] }; // the boundary row, seen again on page two
+  const query = async (_site, body) => {
+    const dims = body.dimensions.join(",");
+    if (dims !== "date,query") return body.startRow ? [] : [{ keys: [day, ...body.dimensions.slice(1).map(() => "x")], clicks: 1, impressions: 2, position: 3 }];
+    return body.startRow ? [repeat, { keys: [day, "kw tail"], clicks: 5, impressions: 9, position: 2 }] : first;
+  };
+  let written = null;
+  const ing = createGscIngest({
+    store: { daysToFetch: () => [toDay(day)], trackedSites: () => [], coverage: () => ({}) },
+    write: async (_site, _from, _to, rows) => {
+      written = rows;
+    },
+    query,
+    listSites: async () => ["https://dup.example/"],
+    pauseMs: 0,
+    log: quiet,
+    now: () => Date.parse("2026-09-24T12:00:00Z"),
+  });
+  await ing.syncSite("https://dup.example/");
+  const q = written?.query ?? [];
+  assert.equal(q.filter((r) => r.keys[0] === "kw 24999").length, 1, "a row repeated across a page boundary is kept once");
+  assert.equal(q.length, 25001, "and the row that came after it is still there");
+  console.log("gsc ingest: a repeated boundary row is not doubled");
+}
+
 store.close();
 fs.rmSync(dir, { recursive: true, force: true });
 console.log("gsc hardening: ok");

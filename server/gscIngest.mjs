@@ -136,6 +136,12 @@ export function createGscIngest({ store, query, listSites, log = console, chunk 
 
   async function fetchAll(siteUrl, dims, fromDay, toDayN) {
     const out = [];
+    // dataState "all" includes the day in progress, whose numbers move while the pages are being read, so Google's
+    // clicks-descending order can shift between one page and the next: a row at a page boundary can come back twice (and
+    // its neighbour not at all). The store ADDS a repeated key, so the repeat doubled the row — and when the day turned
+    // final in the same request, the doubled figure was frozen and never fetched again. The first sighting wins (the
+    // browser's own pull, src/lib/gsc/api.ts queryAll, has always done this).
+    const seen = new Set();
     for (let startRow = 0; ; startRow += ROW_LIMIT) {
       const rows = await queryWithRetry(siteUrl, {
         startDate: fromDay,
@@ -144,7 +150,12 @@ export function createGscIngest({ store, query, listSites, log = console, chunk 
         rowLimit: ROW_LIMIT,
         startRow,
       });
-      out.push(...rows);
+      for (const r of rows) {
+        const key = (r.keys ?? []).join("\u0000");
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(r);
+      }
       if (rows.length < ROW_LIMIT) return out;
       await pause();
     }

@@ -117,7 +117,11 @@ export function Imports() {
       const stored = new Set(["queries", "pages", "dates", "queryPages"]);
       const recognized = res.detected.filter((d) => stored.has(d.type) && d.rows > 0);
       if (!mounted.current) return;
-      setSummary(recognized.map((d) => `${d.type} (${fmtInt(d.rows)})`).join(" · "));
+      const copies = res.detected.filter((d) => d.duplicateOf);
+      setSummary(
+        recognized.map((d) => `${d.type} (${fmtInt(d.rows)})`).join(" · ") +
+          (copies.length ? ` — skipped ${copies.length} exact cop${copies.length === 1 ? "y" : "ies"} (${copies.map((d) => d.fileName).join(", ")}) so nothing was counted twice` : ""),
+      );
       if (stillOn(forProject)) setActiveSnapshotId(res.snapshotId);
       setPhase("done");
       resetForm();

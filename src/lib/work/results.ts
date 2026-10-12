@@ -94,6 +94,13 @@ export function againstSite(own: WindowResult, site: WindowResult | null): SideB
 export function verdictOf(own: WindowResult, vs: SideBySide): WorkVerdict {
   if (!own.ready) return "too-soon";
   const clicks = own.before.clicks + (own.after?.clicks ?? 0);
+  // From nothing to something. A percentage can't be taken of zero, so `adjusted` is null and this used to be filed as "too few clicks
+  // to tell" — which hid the biggest wins there are, a page that had no clicks and now has plenty. The window is settled and the data
+  // covers it (the callers check), so a zero before is a real zero, and enough clicks after it is a result.
+  if (own.before.clicks === 0 && (own.after?.clicks ?? 0) >= MIN_CLICKS_FOR_VERDICT) {
+    const pos = vs.positionAdjusted;
+    return pos !== null && pos >= POSITION_MOVE ? "mixed" : "improved";
+  }
   if (clicks < MIN_CLICKS_FOR_VERDICT || vs.adjusted === null) return "too-little-data";
   const pos = vs.positionAdjusted; // negative = moved up, against the site's own position move
   const clicksUp = vs.adjusted >= FLAT_BELOW_PCT;

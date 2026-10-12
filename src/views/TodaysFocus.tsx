@@ -23,6 +23,7 @@ import { ActionCard, type ActionItem } from "@/components/ActionCard";
 import { PerformanceChart } from "@/components/PerformanceChart";
 import { Card } from "@/components/ui/card";
 import { ScrollView } from "@/components/ViewContainer";
+import { GscReadError } from "@/components/GscReadError";
 import { SiteIntegrityCard } from "@/components/SiteIntegrityCard";
 import { PlacementAlertsCard } from "@/components/PlacementAlertsCard";
 import { AiAlertsCard } from "@/components/AiAlertsCard";
@@ -115,10 +116,12 @@ export function TodaysFocus() {
         />
         {/* A client with no Search Console data yet can still have AI answers that changed. */}
         {projectId && <AiAlertsCard projectId={projectId} />}
+        {/* A read that failed is not "no data yet": say so, with a Retry, instead of asking for an import. */}
+        <GscReadError projectId={projectId} ids={[activeSnapshotId, compareId]} />
         <EmptyState
           icon={LayoutDashboard}
           title="No data yet"
-          description="Import a Google Search Console export (or load the sample) to see your KPIs and prioritized opportunities."
+          description="Connect Search Console or import an export to see your KPIs and prioritized opportunities."
           action={
             <Button onClick={() => setView("imports")}>
               <Upload className="h-4 w-4" /> Import data
@@ -142,6 +145,8 @@ export function TodaysFocus() {
         }
         actions={<SyncGscButton />}
       />
+
+      <GscReadError projectId={projectId} ids={[activeSnapshotId, compareId]} />
 
       {/* Above the KPIs, because a compromised site makes every number below
           it meaningless — and because the last one went unnoticed for eight

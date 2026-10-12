@@ -218,6 +218,22 @@ try {
     await s3.stop();
     await f3.close();
   }
+  // Two quick "Run all now" clicks are ONE run: both used to wait on the same tick and then each start a run of its own, so every
+  // run not yet marked posted was bought twice.
+  const f4 = await startFakeDataforseo({ answer });
+  const s4 = await startThrowawayServer({ env: { DATAFORSEO_BASE_URL: f4.base, DATAFORSEO_LOGIN: "l@e.invalid", DATAFORSEO_PASSWORD: "p" } });
+  try {
+    await s4.putVault(vaultOf(ON));
+    const go = () => s4.app("POST", `/api/ai/run?client=${P0.id}`, { confirm: true });
+    const [a, b] = await Promise.all([go(), go()]);
+    assert.equal(a.status, 200);
+    assert.equal(b.status, 200);
+    assert.equal(f4.log.posts.length, CORE.length, `one cycle was posted, one batch per platform (${f4.log.posts.length})`);
+    ok("a double-clicked Run all now buys one cycle, not two");
+  } finally {
+    await s4.stop();
+    await f4.close();
+  }
 }
 console.log("ai_server_check: all passed");
 process.exit(0);

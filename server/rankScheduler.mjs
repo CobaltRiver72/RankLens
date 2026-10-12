@@ -188,6 +188,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
     for (const p of projects) {
       if (!p.rankSchedule || p.rankSchedule.cadence === "off") continue;
       const last = store.lastChecked(p.id);
+      const failed = store.failedChecks(p.id);
       for (const k of (tables.trackedKeyword || []).filter((x) => x.projectId === p.id && x.status === "active")) {
         const e = effectiveSchedule(p, k);
         if (!e) continue;
@@ -199,6 +200,12 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
         const loc = toSerpLocation(k.location);
         const prev = last.get(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}|${e.device}`);
         if (!force && prev && prev.depth >= e.depth && !isDue(prev.at, e.everyDays, at)) continue;
+        // A check that ERRORED (a refusal, a standard task that timed out after it was already paid for) is kept but is not a check, and
+        // `last` only sees good ones — so without this the keyword was due again on EVERY pass and bought again each time, until the
+        // daily ceiling stopped everything else too. The same wait the map and Local Finder checks have: a day after a failure, a week
+        // after three in a row (until one works, or the owner presses "check now").
+        const bad = failed.get(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}|${e.device}`);
+        if (!force && bad && (!prev || bad.at > prev.at) && at - bad.at < (bad.n >= LIST_FAILS_BEFORE_WEEK ? 7 * DAY_MS : DAY_MS)) continue;
         // A check since the last good one looked wrong and was set aside: wait an hour, re-try once; if the re-try was
         // set aside too, wait for the next normal slot (the third is accepted whatever it shows).
         if (!force && prev?.suspectAt && prev.suspectAt > prev.at) {

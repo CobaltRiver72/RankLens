@@ -191,9 +191,14 @@ export function findCannibalisation(rows: readonly QueryPageInput[], opts: Canni
     const targetKey = targetUrl ? pageKey(targetUrl) : null;
     const profile = all.filter((p) => p.key.startsWith("gbp:"));
     const mapPackImpr = profile.reduce((n, p) => n + p.impressions, 0);
+    // Shares are of the ORGANIC impressions when the profile link is left out of the competing pages. Measured against everything, a local
+    // keyword whose profile link takes most of the impressions (900 profile, 80 page A, 20 page B) made page A 8% — under the bar — so a
+    // real split between two pages was never flagged, on exactly the local keywords that matter.
+    const base = opts.includeBusinessProfile ? impressions : impressions - mapPackImpr;
+    if (!(base > 0)) continue;
     const competing = all
       .filter((p) => opts.includeBusinessProfile || !p.key.startsWith("gbp:"))
-      .filter((p) => p.impressions >= minPageImpr && p.impressions / impressions >= minShare && p.position <= maxPos)
+      .filter((p) => p.impressions >= minPageImpr && p.impressions / base >= minShare && p.position <= maxPos)
       .sort((a, b) => b.impressions - a.impressions || a.position - b.position);
     if (competing.length < 2) continue;
 
@@ -208,7 +213,7 @@ export function findCannibalisation(rows: readonly QueryPageInput[], opts: Canni
       clicks: p.clicks,
       impressions: p.impressions,
       position: p.position,
-      share: p.impressions / impressions,
+      share: p.impressions / base,
       isTarget: !!targetKey && p.key === targetKey,
     }));
     const targetLeads = targetKey ? leader.key === targetKey : undefined;
