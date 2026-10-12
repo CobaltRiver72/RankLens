@@ -221,7 +221,9 @@ export function registerCompetitorTools(server) {
       const { p: p0, tables } = await freshProject(project);
       if (cadence === "inherit" && !keyword) throw new Error('cadence "inherit" resets one keyword to the client\'s schedule: pass keyword.');
       const inherit = cadence === "inherit";
-      const sched = normalizeSchedule({ cadence: inherit ? "off" : cadence, everyDays, depth, device });
+      // What isn't passed keeps the client's saved value (a cadence change alone used to reset depth and device to the defaults).
+      const was = keyword ? {} : p0.rankSchedule ?? {};
+      const sched = normalizeSchedule({ cadence: inherit ? "off" : cadence, everyDays: everyDays ?? was.everyDays, depth: depth ?? was.depth, device: device ?? was.device });
       const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p0.id && k.status === "active");
       const beforeCost = monthlyCost(p0, roster);
       let after;
@@ -259,7 +261,7 @@ export function registerCompetitorTools(server) {
           }
           const cur = (t.project || []).find((x) => x.id === p0.id);
           if (!cur) throw new Error(`${p0.name} was not found.`);
-          return { ops: [{ op: "put", table: "project", row: { ...cur, rankSchedule: sched, updatedAt: now } }] };
+          return { ops: [{ op: "put", table: "project", row: { ...cur, rankSchedule: sched, updatedAt: now, updatedBy: CLAUDE } }] };
         },
         {},
       );
