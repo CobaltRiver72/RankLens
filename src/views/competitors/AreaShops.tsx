@@ -6,7 +6,7 @@ import * as React from "react";
 import { Loader2, MapPin, Store } from "lucide-react";
 import { db, type Project } from "@/lib/db";
 import { areaPlan, areaPullEstimate, areaPullNow, areaShops, type AreaPlanResponse, type AreaShopsResponse } from "@/lib/area/client";
-import { areaCostMax, areaCostPerMonth, normalizeArea } from "@/lib/area/area";
+import { areaCostMax, areaCostPerMonth, newlyInRange, normalizeArea } from "@/lib/area/area";
 import { confirmedHome } from "@/lib/serp/point";
 import { PinMap, type PinMarker } from "@/components/PinMap";
 import { EmptyState } from "@/components/EmptyState";
@@ -87,8 +87,10 @@ export function AreaShops({ project }: { project: Project }) {
     setN((x) => x + 1);
   }
 
-  const shops = (data?.shops ?? []).filter((s) => !onlyNew || s.isNew);
-  const newCount = (data?.shops ?? []).filter((s) => s.isNew).length;
+  // A shop that only came into range because the radius was widened is not a new shop (see newlyInRange).
+  const all = React.useMemo(() => (data?.shops ?? []).map((s) => (s.isNew && newlyInRange(s, data?.pulls ?? []) ? { ...s, isNew: false } : s)), [data]);
+  const shops = all.filter((s) => !onlyNew || s.isNew);
+  const newCount = all.filter((s) => s.isNew).length;
   const markers: PinMarker[] = [
     ...(home ? [{ id: "home", lat: home.lat, lng: home.lng, kind: "shop" as const, label: "Your shop" }] : []),
     ...shops
@@ -107,11 +109,10 @@ export function AreaShops({ project }: { project: Project }) {
           <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", cfg.on ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-200" : "bg-muted text-muted-foreground")}>{cfg.on ? "On" : "Off"}</span>
         </h3>
         <p className="text-xs text-muted-foreground">
-          Once a month, every business in your categories (car detailing, window tinting, paint protection film, auto restyling) within {cfg.radiusKm} km of the shop: how far, how well rated, and which of them already rank in the map pack. A shop that is not in the first list and shows up later is flagged <strong>new</strong>. Paid; off until you switch it on.
+          Once a month, every business in the searched categories{plan?.categories.names.length ? ` (${plan.categories.names.slice(0, 6).join(", ")})` : ""} within {cfg.radiusKm} km of the shop: how far, how well rated, and which of them already rank in the map pack. A shop that is not in the first list and shows up later is flagged <strong>new</strong>. Paid; off until you switch it on.
         </p>
         <p className="text-sm">
           A pull costs <strong>at most {money(areaCostMax())}</strong> ($0.012 for the search, $0.00036 for each of up to 150 shops), about {money(areaCostPerMonth())} a month.
-          {plan?.categories.names.length ? ` Searches: ${plan.categories.names.slice(0, 6).join(", ")}.` : ""}
         </p>
         {!home || blocked?.code === "no-pin" ? <p className="text-sm text-muted-foreground">Needs the shop's pin: confirm it in Client → Location first; the search is centered on it.</p> : null}
         <div className="flex flex-wrap items-center gap-2">

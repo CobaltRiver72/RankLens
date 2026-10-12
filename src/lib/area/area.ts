@@ -112,6 +112,16 @@ export function isNewShop(s: Pick<AreaShop, "firstSeen">, firstPullAt: number | 
   return s.firstSeen > firstPullAt && now - s.firstSeen <= NEW_FOR_DAYS * 86_400_000;
 }
 
+/**
+ * Stored first by a pull that searched further out than every pull before it, and beyond what those pulls reached: the radius
+ * was widened, so the shop is newly IN RANGE, not newly opened. Widening 25 → 50 km used to flag every shop in the new ring "new".
+ */
+export function newlyInRange(s: Pick<AreaRow, "firstSeen" | "km">, pulls: readonly { at: number; radiusKm: number | null }[]): boolean {
+  if (s.km == null) return false;
+  const reach = pulls.filter((p) => p.at < s.firstSeen && p.radiusKm != null).map((p) => p.radiusKm as number);
+  return reach.length > 0 && s.km > Math.max(...reach);
+}
+
 /** "New tint shop opened 4 km away: Acme Tint". */
 export function newShopSummary(s: Pick<AreaShop, "title" | "category">, km: number | null): string {
   const kind = (s.category ?? "shop").toLowerCase().replace(/ service$/, "");
