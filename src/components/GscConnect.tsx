@@ -16,6 +16,7 @@ import { syncGsc, type Coverage } from "@/lib/gsc/sync";
 import { gscDaysAgo } from "@/lib/gsc/range";
 import { rangeId, syncClient, useLiveGsc } from "@/lib/gsc/live";
 import { setGscProperty } from "@/lib/projects";
+import { normalizeDomain, projectDomain } from "@/lib/projectDomain";
 import { useAppState } from "@/store/appState";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,6 +37,14 @@ type SyncPhase = "idle" | "syncing" | "done" | "error";
  * in-browser implicit-flow token (gone every reload, dead after ~1hr) is what
  * used to force reconnecting constantly; that flow is retired entirely.
  */
+/** The property's site and the client's, when they differ (the client's from its other fields, not the property being replaced). */
+function propertyMismatch(project: Parameters<typeof projectDomain>[0], property: string): { property: string; client: string } | null {
+  const prop = normalizeDomain(property);
+  const client = projectDomain({ ...project, gscProperty: undefined });
+  if (!prop || !client || prop === client || prop.endsWith(`.${client}`) || client.endsWith(`.${prop}`)) return null;
+  return { property: prop, client };
+}
+
 export function GscConnect() {
   const { projectId, setActiveSnapshotId } = useAppState();
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
@@ -243,6 +252,17 @@ export function GscConnect() {
 
   async function doSync() {
     if (!project || !site || syncing) return;
+    // The property is saved here, on Sync, not when it is picked: a mis-pick in the list used to be saved (and vault-synced) at
+    // once, and auto-sync could then pull 16 months of another client's site. A change of property, or one on another site than
+    // the client's, is confirmed first.
+    if (site !== project.gscProperty) {
+      const mismatch = propertyMismatch(project, site);
+      const lines = [
+        project.gscProperty ? `${project.name} is connected to ${project.gscProperty}. Switch it to ${site}?` : `Connect ${project.name} to ${site}?`,
+        ...(mismatch ? [`This property is on ${mismatch.property}, but the client's site is ${mismatch.client}.`] : []),
+      ];
+      if ((project.gscProperty || mismatch) && !window.confirm(lines.join("\n\n"))) return;
+    }
     const forProject = project.id;
     // Everything below is about forProject. The user may be looking at another
     // client by the time it finishes, and must not see it under that one.
@@ -304,6 +324,8 @@ export function GscConnect() {
       if (mounted.current) setSyncing(null);
     }
   }
+
+  const pickedMismatch = project && site ? propertyMismatch(project, site) : null;
 
   // tokenValid is undefined when NO token is configured at all (not "ok, unknown") —
   // treating that as ok caused a blank render: this component would fall through
@@ -491,11 +513,15 @@ export function GscConnect() {
               <PropertyPicker
                 value={site}
                 options={sites}
-                onChange={(v) => {
-                  setSite(v);
-                  if (project) void setGscProperty(project.id, v);
-                }}
+                onChange={setSite}
               />
+              {project && site && site !== project.gscProperty && (
+                <span className={`text-[11px] ${pickedMismatch ? "text-amber-700" : "text-muted-foreground"}`}>
+                  {pickedMismatch
+                    ? `This property is on ${pickedMismatch.property}, not ${pickedMismatch.client} (the client's site). Check it's the right client before Sync now.`
+                    : "Saved for this client when you press Sync now."}
+                </span>
+              )}
               {sites.some((s) => s.siteUrl.startsWith("sc-domain:")) && site !== "" && !site.startsWith("sc-domain:") && (
                 <span className="text-[11px] text-amber-700">
                   Tip: a <span className="font-medium">Domain property (sc-domain:…)</span> includes www/http variants
