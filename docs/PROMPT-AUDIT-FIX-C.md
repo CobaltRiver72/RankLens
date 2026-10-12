@@ -10,6 +10,15 @@ GSC core), **B** (search, local, rank and import pages), **D** (the MCP).
 
 **Branch:** `claude/audit-fix-c-reports-money`
 
+## Already fixed (read first, 2026-10-12)
+About 25 findings were fixed on 2026-10-09 by the Bug Fixer session and are live (commit `b9131db`). Among them:
+- 1–4, 9, 10, 12, 13, 16–19, 23–26, 36, 38, 41, 42;
+- the import duplicates;
+- the Costs partial month.
+
+The numbering in the audit doc repeats across its passes, so don't trust the list: **check every finding against the current code
+first, and skip it when it's already fixed.** In your report, list what you skipped as already fixed.
+
 ## Rules (binding)
 - Read `docs/PROMPT-NEW-LAPTOP-2026-10-06.md` and `docs/memory/*.md` first: my standing rules.
 - The findings are in **`docs/PAGE-AUDIT-2026-10-09.md`**, numbered 1–67. Each one gives file:line, the failure and a suggested fix.
