@@ -72,8 +72,11 @@ export async function computeWhatItTakes(h, project, keyword) {
   const k = (tables.trackedKeyword || []).find((x) => x.projectId === id && rosterKey(x.query) === rosterKey(keyword));
   if (!k) throw new Error(`"${keyword}" is not tracked for ${p.project.name}.`);
   if (!(k.competitors ?? []).length) throw new Error(`No competitors chosen for "${keyword}": suggest_competitors, then set_keyword_competitors.`);
+  // A store that can't answer (503 while it starts) is an error, never "no check yet — run a paid check".
   const latestRes = await authedFetch(`/api/market/latest?client=${encodeURIComponent(id)}&items=100`);
-  const latest = (await latestRes.json().catch(() => null))?.checks ?? [];
+  const latestBody = await latestRes.json().catch(() => null);
+  if (!latestRes.ok || !latestBody?.ok) throw new Error(`The Google checks could not be read (market store: HTTP ${latestRes.status}${latestBody?.message ? ` — ${latestBody.message}` : ""}). Try again in a minute.`);
+  const latest = latestBody.checks ?? [];
   const check = latest.filter((c) => c.keyword === rosterKey(keyword)).sort((a, b) => b.checkedAt - a.checkedAt)[0];
   if (!check) throw new Error(`"${keyword}" has no Google check yet (run_serp_check, or switch its schedule on).`);
   // The map pack's latest check for the keyword, when the client tracks it: its positions count too.
