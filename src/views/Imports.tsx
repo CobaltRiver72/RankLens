@@ -3,6 +3,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Upload, FileSpreadsheet, FileArchive, FileText, Trash2, Sparkles, CheckCircle2, AlertCircle, Database } from "lucide-react";
 import { db, type SourceType } from "@/lib/db";
 import { rulesFor } from "@/lib/rules";
+import { projectDomain } from "@/lib/projectDomain";
 import { importFiles, deleteSnapshot } from "@/lib/import/importer";
 import { loadSampleData } from "@/lib/import/sampleData";
 import { useAppState } from "@/store/appState";
@@ -34,7 +35,7 @@ function detectSource(files: File[]): SourceType {
 }
 
 export function Imports() {
-  const { projectId, activeSnapshotId, setActiveSnapshotId, createProject, setView } = useAppState();
+  const { projectId, activeSnapshotId, setActiveSnapshotId, setProjectId, createProject, setView } = useAppState();
   const snapshots =
     useLiveQuery(
       () => (projectId ? db.snapshot.where("projectId").equals(projectId).toArray() : []),
@@ -54,6 +55,9 @@ export function Imports() {
   const [error, setError] = React.useState("");
   const [summary, setSummary] = React.useState<string>("");
   const fileInput = React.useRef<HTMLInputElement>(null);
+  // Cancel for a running file import, and a guard so a double-click on Load sample data can't start two.
+  const abortRef = React.useRef<AbortController | null>(null);
+  const sampleBusy = React.useRef(false);
 
   // An import finishes after its own await; by then the user may have switched
   // client. Its snapshot belongs to the client it started on, and selecting it
@@ -90,6 +94,8 @@ export function Imports() {
   async function runImport() {
     if (!projectId || files.length === 0) return;
     const forProject = projectId;
+    const abort = new AbortController();
+    abortRef.current = abort;
     setPhase("running");
     setPct(0);
     setError("");
@@ -97,6 +103,9 @@ export function Imports() {
       const project = await db.project.get(forProject);
       const rules = rulesFor(project);
       const res = await importFiles({
+        signal: abort.signal,
+        domain: project ? projectDomain(project) : undefined,
+        confirmOtherDomain: (m) => window.confirm(m),
         projectId: forProject,
         files,
         brandTerms: rules.brandTerms,
@@ -129,6 +138,8 @@ export function Imports() {
       if (!mounted.current) return;
       setError(e instanceof Error ? e.message : String(e));
       setPhase("error");
+    } finally {
+      if (abortRef.current === abort) abortRef.current = null;
     }
   }
 
@@ -156,10 +167,23 @@ export function Imports() {
   }
 
   async function handleLoadSample() {
+    if (sampleBusy.current) return;
+    sampleBusy.current = true;
     setPhase("running");
     setPct(0);
     setProgressMsg("Preparing sample…");
     try {
+      // Each click used to make another "Acme Plumbing (Sample)" client. The one already here (not in trash) is opened instead.
+      const projects = await db.project.toArray();
+      const samples = new Set((await db.snapshot.filter((x) => x.sourceType === "sample").toArray()).map((x) => x.projectId));
+      const existing = projects.find((p) => !p.trashedAt && samples.has(p.id));
+      if (existing) {
+        if (!mounted.current) return;
+        setProjectId(existing.id);
+        setSummary(`The sample client is already here (“${existing.name}”): opened it instead of making another.`);
+        setPhase("done");
+        return;
+      }
       const pid = await createProject("Acme Plumbing (Sample)", "acmeplumbing.com");
       const snapId = await loadSampleData(pid, (p, m) => {
         setPct(p);
@@ -173,6 +197,8 @@ export function Imports() {
       if (!mounted.current) return;
       setError(e instanceof Error ? e.message : String(e));
       setPhase("error");
+    } finally {
+      sampleBusy.current = false;
     }
   }
 
@@ -281,9 +307,17 @@ export function Imports() {
       {/* Progress */}
       {phase === "running" && (
         <div className="rounded-xl border bg-card p-5 shadow-soft">
-          <div className="mb-2 flex items-center justify-between text-sm">
+          <div className="mb-2 flex items-center justify-between gap-3 text-sm">
             <span className="font-medium">Importing…</span>
-            <span className="text-muted-foreground">{pct}%</span>
+            <span className="flex items-center gap-2 text-muted-foreground">
+              {pct}%
+              {/* File imports only: the sample loads from memory in a moment. */}
+              {abortRef.current && (
+                <Button size="sm" variant="ghost" onClick={() => abortRef.current?.abort()}>
+                  Cancel
+                </Button>
+              )}
+            </span>
           </div>
           <Progress value={pct} />
           <p className="mt-2 text-xs text-muted-foreground">{progressMsg}</p>

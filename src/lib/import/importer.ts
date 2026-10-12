@@ -1,5 +1,6 @@
 import { db, uid, type Snapshot, type SourceType, type QueryRow, type PageRow, type DateRow, type QueryPageRow, type DeviceRow, type CountryRow } from "@/lib/db";
 import type { ParsedImport, WorkerRequest, WorkerResponse, InputFile } from "@/lib/worker/messages";
+import { normalizeDomain } from "@/lib/projectDomain";
 
 export interface ImportOptions {
   projectId: string;
@@ -14,7 +15,21 @@ export interface ImportOptions {
   /** Consolidate www/non-www + strip tracking params so the same page merges. */
   normalizeUrls?: boolean;
   onProgress?: (pct: number, message: string) => void;
+  /** Cancels the import: the parse worker is stopped and nothing is saved. */
+  signal?: AbortSignal;
+  /** The client's matched domain (projectDomain). When most of the file's page URLs are on another site, confirmOtherDomain is asked first. */
+  domain?: string;
+  /** Asked when the export looks like another site's; false = nothing is saved. Without it such an import is refused. */
+  confirmOtherDomain?: (message: string) => boolean;
 }
+
+/**
+ * Far more than any Search Console export (a full bulk export is a few MB). Past this the tab can run out of memory half-way
+ * through, which left "Importing…" on screen for good.
+ */
+export const MAX_IMPORT_BYTES = 200 * 1024 * 1024;
+
+const cancelled = () => new Error("Import cancelled. Nothing was saved.");
 
 export interface ImportResult {
   snapshotId: string;
@@ -23,6 +38,12 @@ export interface ImportResult {
 }
 
 async function toInputFiles(files: File[] | InputFile[]): Promise<InputFile[]> {
+  const size = (files as (File | InputFile)[]).reduce((n, f) => n + (f instanceof File ? f.size : f.buffer.byteLength), 0);
+  if (size > MAX_IMPORT_BYTES) {
+    throw new Error(
+      `These files are ${Math.round(size / 1048576)} MB together, more than the ${Math.round(MAX_IMPORT_BYTES / 1048576)} MB an import can take. A Search Console export is a few MB: is this the right file? Nothing was saved.`,
+    );
+  }
   const out: InputFile[] = [];
   for (const f of files) {
     if (f instanceof File) {
@@ -39,22 +60,34 @@ function parseInWorker(
   rules: { brandTerms: string[]; cities: string[]; services: string[] },
   normalizeUrls: boolean,
   onProgress?: (pct: number, m: string) => void,
+  signal?: AbortSignal,
 ): Promise<ParsedImport> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(cancelled());
     const worker = new Worker(new URL("../worker/parse.worker.ts", import.meta.url), { type: "module" });
+    // Cancel stops the worker where it is, so a file that is too much for the tab doesn't leave the import stuck.
+    const onAbort = () => {
+      worker.terminate();
+      reject(cancelled());
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const finish = () => {
+      signal?.removeEventListener("abort", onAbort);
+      worker.terminate();
+    };
     worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
       const msg = e.data;
       if (msg.type === "progress") onProgress?.(msg.pct, msg.message);
       else if (msg.type === "done") {
-        worker.terminate();
+        finish();
         resolve(msg.result);
       } else if (msg.type === "error") {
-        worker.terminate();
+        finish();
         reject(new Error(msg.message));
       }
     };
     worker.onerror = (e) => {
-      worker.terminate();
+      finish();
       reject(new Error(e.message || "Worker failed"));
     };
     const req: WorkerRequest = {
@@ -96,6 +129,42 @@ export function assertImportable(parsed: ParsedImport): void {
   );
 }
 
+/**
+ * The share of the export's page URLs that are on the client's own site (its domain or a subdomain of it), or null when the
+ * file has no page URLs to judge by.
+ */
+export function onDomainShare(parsed: Pick<ParsedImport, "pages" | "queryPages">, domain: string): number | null {
+  let on = 0;
+  let all = 0;
+  for (const r of [...parsed.pages, ...parsed.queryPages]) {
+    const host = normalizeDomain(r.page);
+    if (!host) continue;
+    all++;
+    if (host === domain || host.endsWith(`.${domain}`)) on++;
+  }
+  return all ? on / all : null;
+}
+
+/**
+ * An export of another client's property, picked by mistake, used to be saved under this client with nothing said: their
+ * numbers on this client's dashboards and reports. When most page URLs are on another site it has to be confirmed first.
+ */
+export function assertOnDomain(parsed: Pick<ParsedImport, "pages" | "queryPages">, domain: string | undefined, confirm?: (message: string) => boolean): void {
+  const own = normalizeDomain(domain);
+  if (!own) return;
+  const share = onDomainShare(parsed, own);
+  if (share === null || share >= 0.5) return;
+  const counts = new Map<string, number>();
+  for (const r of [...parsed.pages, ...parsed.queryPages]) {
+    const host = normalizeDomain(r.page);
+    if (host) counts.set(host, (counts.get(host) ?? 0) + 1);
+  }
+  const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "another site";
+  const message = `Only ${Math.round(share * 100)}% of the page URLs in this export are on ${own}; most are on ${top}. Is this the right client's export?`;
+  if (confirm?.(`${message}\n\nOK imports it into this client anyway.`)) return;
+  throw new Error(`${message} Nothing was saved.`);
+}
+
 export async function importFiles(opts: ImportOptions): Promise<ImportResult> {
   const inputs = await toInputFiles(opts.files);
   const normalizeUrls = opts.normalizeUrls ?? true;
@@ -104,8 +173,10 @@ export async function importFiles(opts: ImportOptions): Promise<ImportResult> {
     { brandTerms: opts.brandTerms, cities: opts.cities ?? [], services: opts.services ?? [] },
     normalizeUrls,
     opts.onProgress,
+    opts.signal,
   );
   assertImportable(parsed);
+  assertOnDomain(parsed, opts.domain, opts.confirmOtherDomain);
 
   // The same export imported again used to become another full snapshot, made active, with nothing to say so: every list then
   // read the same data twice over (All snapshots), and a dated trend gained a second point. Said instead, before anything is saved.
@@ -121,6 +192,7 @@ export async function importFiles(opts: ImportOptions): Promise<ImportResult> {
     );
   }
 
+  if (opts.signal?.aborted) throw cancelled();
   opts.onProgress?.(96, "Saving to local database…");
   const result = await writeParsedSnapshot(
     {

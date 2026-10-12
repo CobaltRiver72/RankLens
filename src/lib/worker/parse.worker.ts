@@ -47,6 +47,12 @@ interface RawTable {
   rows: string[][];
 }
 
+/**
+ * What a ZIP may unpack to. A Search Console bulk export unpacks to a few MB; a ZIP that expands to far more would run the tab
+ * out of memory half-way through and leave the import stuck, so it is refused before anything is unpacked.
+ */
+const MAX_UNZIPPED_BYTES = 500 * 1024 * 1024;
+
 function isZip(buffer: ArrayBuffer): boolean {
   const b = new Uint8Array(buffer.slice(0, 2));
   return b[0] === 0x50 && b[1] === 0x4b; // "PK"
@@ -74,6 +80,11 @@ async function extractTables(file: InputFile): Promise<RawTable[]> {
     if (zip.file("[Content_Types].xml") && zip.file("xl/workbook.xml")) return readXlsx(file.buffer);
     const tables: RawTable[] = [];
     const entries = Object.values(zip.files).filter((f) => !f.dir);
+    // JSZip reads each entry's unpacked size from the archive's directory (not public API, hence the guard).
+    const unzipped = entries.reduce((n, e) => n + ((e as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0), 0);
+    if (unzipped > MAX_UNZIPPED_BYTES) {
+      throw new Error(`${file.name} unpacks to ${Math.round(unzipped / 1048576)} MB, more than an import can take. A Search Console export is a few MB: is this the right file?`);
+    }
     for (const entry of entries) {
       const name = entry.name.split("/").pop() ?? entry.name;
       // macOS Finder's "Compress" adds __MACOSX/._<name> resource forks. They
