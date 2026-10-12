@@ -232,7 +232,9 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
         startedOn: base.startedOn,
         baseline: base.snapshot,
         summaries,
-        patterns: await patternsOrNull(),
+        // The agency-wide playbook table stays out of a client's review (2026-10-12: it counts other shops' work). The CEO portfolio
+        // keeps it; a per-client "what worked" can come later.
+        patterns: null,
         ...(prepared ? { preparedBy: prepared } : {}),
       });
       const html = guardedPage(renderYearHtml(report), prepared);

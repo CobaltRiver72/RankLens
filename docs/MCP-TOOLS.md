@@ -1759,7 +1759,7 @@ Read-only. The stored "Since we started": the locked starting point against toda
 
 ### `client_year_review`
 
-Read-only. The stored "Year in review": the twelve monthly summaries as trends, the biggest wins, what worked best (patterns, not proof) and room for next year's plan; it says how many months it covers until a full year is stored. Status draft = waiting for the owner's review, approved = locked. Nothing is composed here: if none has been built, it says so (build a draft with build_year_review). Drafts are the owner's to review: do not describe a draft as final, and never send a report anywhere. Approving is the owner's click, never yours.
+Read-only. The stored "Year in review": the twelve monthly summaries as trends, the biggest wins and room for next year's plan; it says how many months it covers until a full year is stored. Status draft = waiting for the owner's review, approved = locked. Nothing is composed here: if none has been built, it says so (build a draft with build_year_review). Drafts are the owner's to review: do not describe a draft as final, and never send a report anywhere. Approving is the owner's click, never yours.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

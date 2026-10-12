@@ -61,7 +61,7 @@ export function registerReportSnapshotTools(server) {
 
   for (const [tool, kind, what] of [
     ["client_since_report", "since", "\"Since we started\": the locked starting point against today's numbers on one page, every number with its source and day"],
-    ["client_year_review", "year", "\"Year in review\": the twelve monthly summaries as trends, the biggest wins, what worked best (patterns, not proof) and room for next year's plan; it says how many months it covers until a full year is stored"],
+    ["client_year_review", "year", "\"Year in review\": the twelve monthly summaries as trends, the biggest wins and room for next year's plan; it says how many months it covers until a full year is stored"],
   ]) {
     server.registerTool(
       tool,
