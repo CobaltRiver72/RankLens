@@ -147,7 +147,6 @@ export function RankTracker() {
   const progressHere = progress?.projectId === projectId ? progress : null;
   const errorHere = error?.projectId === projectId ? error.msg : null;
 
-  const before = React.useMemo(() => (pivot ? windowBefore(pivot, windowLen) : null), [pivot, windowLen]);
   const after = React.useMemo(() => {
     if (!pivot) return null;
     // The after-window ends at the newest day we actually hold, not today —
@@ -159,6 +158,14 @@ export function RankTracker() {
     // Never let the after-window reach back across the pivot.
     return { start: w.start < from ? from : w.start, end: w.end };
   }, [pivot, windowLen, coverage?.lastDate]);
+  // The before-window is as long as the after-window really is. The after one is clipped at the pivot and at the newest stored
+  // day, so with the pivot 10 days back a 28-day "before" was set against 10 days "after": "2,800 → 1,000" clicks, and every
+  // keyword not seen in those 10 days counted as lost.
+  const before = React.useMemo(() => {
+    if (!pivot) return null;
+    const afterLen = after ? windowDays(after) : 0;
+    return windowBefore(pivot, afterLen > 0 ? Math.min(windowLen, afterLen) : windowLen);
+  }, [pivot, windowLen, after]);
 
   const comparison = useLiveQuery(async () => {
     if (!projectId || !before || !after) return undefined;
@@ -497,7 +504,7 @@ export function RankTracker() {
 
               <DataTable
                 data={rows}
-                columns={rankColumns(windowLen, afterDays, (q, n) => void onToggleTrack(q, n))}
+                columns={rankColumns(before ? windowDays(before) : windowLen, afterDays, (q, n) => void onToggleTrack(q, n))}
                 getRowId={(r) => r.query}
                 searchText={(r) => r.query}
                 searchPlaceholder="Filter keywords…"
