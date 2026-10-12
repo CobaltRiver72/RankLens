@@ -288,7 +288,8 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
       }
       const prepared = typeof preparedBy === "string" ? preparedBy.trim().slice(0, 120) || null : (cur?.preparedBy ?? null);
       const built = await make(p, month, { preparedBy: prepared ?? undefined });
-      const edit = cur?.headlineEdit ?? null;
+      // The owner's headline as it is NOW, not as it was before the build: one saved while this build ran would otherwise be written over.
+      const edit = store.get(clientId, month, { body: true })?.headlineEdit ?? null;
       const report = withEdit(built, edit);
       return store.saveDraft({ client: clientId, month, report, html: guardedHtml(report, prepared), preparedBy: prepared, headlineEdit: edit, now: now() });
     })().finally(() => building.delete(key));

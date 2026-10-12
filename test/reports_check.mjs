@@ -171,5 +171,38 @@ try {
 } finally {
   await srv.stop();
 }
+// --- #46: a headline saved while a rebuild runs is kept (the build re-reads it when it writes) ------------------------------
+{
+  const { store } = await openReportStore(":memory:");
+  let gate = null;
+  let started = null;
+  const svc = createReportService({
+    store,
+    vault: { read: async () => ({ tables: { project: [{ id: "c1", name: "Alpha" }] } }) },
+    buildFor: async (p, month) => {
+      if (gate) {
+        started();
+        await gate;
+      }
+      return { client: { id: p.id, name: p.name }, month, monthLabel: month, headline: ["built"], search: null, work: { total: 0, byArea: [] }, links: null, pr: null, issues: { open: 0, openHighOrCritical: 0 }, ai: null, rankings: null, workGroups: [], didItWork: [], market: [], next: { month: "x", monthLabel: "x", items: [], more: 0 }, notes: [] };
+    },
+    sendJson: () => {},
+    now: () => Date.UTC(2026, 9, 5),
+    log: { warn() {} },
+  });
+  await svc.build({ clientId: "c1", month: "2026-09" });
+  let open;
+  gate = new Promise((r) => (open = r));
+  const running = new Promise((r) => (started = r));
+  const rebuild = svc.build({ clientId: "c1", month: "2026-09" });
+  await running;
+  await svc.editHeadline({ clientId: "c1", month: "2026-09", lines: ["the owner's line"] });
+  open();
+  const after = await rebuild;
+  assert.deepEqual(after.report.headline, ["the owner's line"], "the edit saved during the rebuild is on the page");
+  assert.deepEqual(after.headlineEdit, ["the owner's line"]);
+  ok("#46: a headline saved while a rebuild runs isn't written over by the rebuild");
+}
+
 console.log("reports_check: all passed");
 process.exit(0);
