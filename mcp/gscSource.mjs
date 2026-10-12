@@ -173,7 +173,8 @@ export async function summaryWithoutExcluded(client, start, end) {
 export async function excludedQueriesFor(client, start, end) {
   const ex = excluderFor(client);
   if (!ex) return new Set();
-  const { rows } = await gsc.queryPages(client, start, end);
+  // The app reads up to 1,000,000 keyword-by-page rows for this (lib/gsc/live.ts); the server's default is 50,000.
+  const { rows } = await gsc.queryPages(client, start, end, { limit: 1000000 });
   const byQ = new Map();
   for (const r of rows) {
     const e = byQ.get(r.query) ?? { total: 0, excl: 0 };
