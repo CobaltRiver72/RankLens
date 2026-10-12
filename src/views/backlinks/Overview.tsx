@@ -237,6 +237,7 @@ export function Overview({ projectId }: { projectId: string }) {
           hint="of Ahrefs domains"
         />
       </div>
+      {stats.spamDomains > 0 && <p className="-mt-2 text-xs text-muted-foreground">{fmtInt(stats.spamDomains)} spam domain{stats.spamDomains === 1 ? "" : "s"} in quarantine (the Spam tab) left out of these counts.</p>}
 
       {stats.hasLinkData && (
         <p className="text-sm text-muted-foreground">

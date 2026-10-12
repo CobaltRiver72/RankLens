@@ -195,13 +195,18 @@ export async function pushBacklinksSnapshot(projectId: string): Promise<void> {
     await pushClientRegistry(allProjects);
     const apiClientId = await ensureApiClientId((await db.project.get(projectId)) ?? project, await db.project.toArray());
 
-    const [rawRows, entities, domainEntities, ownMetrics] = await Promise.all([
+    // Only the rows of the imports in use: an export replaced by a newer one of the same kind is kept in the database, but its rows are not
+    // this client's backlinks any more (the same set recomputeBacklinks reconciles).
+    const { currentSet } = await import("@/lib/backlinks/importer");
+    const inUse = new Set(currentSet(await db.backlinkImport.where("projectId").equals(projectId).toArray()).map((i) => i.id));
+    const [allRows, entities, domainEntities, ownMetrics] = await Promise.all([
       db.backlinkRow.where("projectId").equals(projectId).toArray(),
       db.linkEntity.where("projectId").equals(projectId).toArray(),
       db.domainEntity.where("projectId").equals(projectId).toArray(),
       db.domainMetricsResult.where("projectId").equals(projectId).toArray(),
     ]);
 
+    const rawRows = allRows.filter((r) => inUse.has(r.importId));
     const bySourceUrlKey = new Map<string, LinkEntity>();
     for (const e of entities) bySourceUrlKey.set(e.sourceUrlKey, e);
 
