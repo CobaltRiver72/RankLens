@@ -128,7 +128,7 @@ export function createCostMeasurer({ market: marketOf = null, ai: aiOf = null, v
           cur.own += own;
           acc.set(k, cur);
         };
-        for (const r of db.prepare(`SELECT client, ${MONTH_SQL("COALESCE(posted_at, created_at)")} AS m, SUM(cost_usd) AS usd, COUNT(*) AS n, SUM(cost_measured) AS own FROM ai_run WHERE COALESCE(posted_at, created_at) >= ? AND COALESCE(posted_at, created_at) < ? AND status IN ('posted','done') AND cost_usd > 0 GROUP BY client, m`).all(lo, hi)) {
+        for (const r of db.prepare(`SELECT client, ${MONTH_SQL("COALESCE(posted_at, created_at)")} AS m, SUM(cost_usd) AS usd, COUNT(*) AS n, SUM(cost_measured) AS own FROM ai_run WHERE COALESCE(posted_at, created_at) >= ? AND COALESCE(posted_at, created_at) < ? AND status IN ('posted','done','no-answer') AND cost_usd > 0 GROUP BY client, m`).all(lo, hi)) {
           bump(r.client, r.m, r.usd, r.n, r.own);
         }
         for (const r of db.prepare(`SELECT client, ${MONTH_SQL("pulled_at")} AS m, SUM(cost_usd) AS usd, COUNT(*) AS n FROM ai_mention WHERE pulled_at >= ? AND pulled_at < ? AND cost_usd > 0 GROUP BY client, m`).all(lo, hi)) {

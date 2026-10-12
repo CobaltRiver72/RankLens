@@ -109,7 +109,6 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
         continue;
       }
       const parsed = parseAiResult(r.platform, out.result);
-      const analysis = analyzeAnswer(parsed, ctx.client, ctx.competitors);
       const spent = moneySpent(out.result);
       // The ceiling counted the estimate reserved at posting; a provider's real charge above it is added to the day's count, so the
       // ceiling sees what was really spent.
@@ -119,6 +118,14 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
         const extra = +(real - reserved).toFixed(6);
         await spend.record?.({ dataforseoUsd: extra, aiUsd: extra });
       }
+      // An empty or unreadable reply is not an answer that leaves the client out: analysed, it counted as "not mentioned" and added to
+      // the "of N", so a provider changing its format would have read as visibility falling to zero. Kept as "no answer" instead.
+      if (!out.result || (!String(parsed.text ?? "").trim() && !(parsed.sources?.length) && !(parsed.entities?.length))) {
+        store.markNoAnswer(r.id, out.result ? "no answer: the reply had nothing the parser could read" : "no answer: the platform returned no result", { costUsd: spent ?? out.costUsd ?? null });
+        run.noAnswer = (run.noAnswer ?? 0) + 1;
+        continue;
+      }
+      const analysis = analyzeAnswer(parsed, ctx.client, ctx.competitors);
       store.complete(r.id, { analysis, parsed, costUsd: spent ?? out.costUsd ?? r.costUsd, costMeasured: spent != null, checkUrl: parsed.checkUrl ?? null, model: parsed.model ?? null }, now());
       run.ingested++;
     }
