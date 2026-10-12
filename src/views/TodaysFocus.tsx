@@ -43,8 +43,8 @@ export function TodaysFocus() {
   // card while the Keywords list it links to had already hidden it.
   const { isExcludedQuery } = useExclusion(projectId, activeSnapshotId);
   const scored = React.useMemo(() => rawScored.filter((q) => !isExcludedQuery(q.query)), [rawScored, isExcludedQuery]);
-  const totals = useSnapshotTotals(activeSnapshotId);
-  const prevTotals = useSnapshotTotals(compareId);
+  const totals = useSnapshotTotals(activeSnapshotId, projectId);
+  const prevTotals = useSnapshotTotals(compareId, projectId);
 
   const compareLabel = isRangeId(compareId) ? rangeLabel(compareId) : snapshots.find((s) => s.id === compareId)?.label;
   const activeLabel = isRangeId(activeSnapshotId) ? rangeLabel(activeSnapshotId) : "Active snapshot";

@@ -643,16 +643,35 @@ export function useRelatedKeywords(snapshotId: string | null, page: string | nul
  * Snapshot KPI totals, preferring the Dates table (true site totals) and
  * falling back to summing query rows when no Dates table was imported.
  */
-export function useSnapshotTotals(snapshotId: string | null): Totals | null {
+export function useSnapshotTotals(snapshotId: string | null, projectId: string | null = null): Totals | null {
   const dates = useRows("dates", snapshotId);
   // Only needed when there is no Dates table (some file imports).
   const queries = useRows("queries", dates && dates.length === 0 ? snapshotId : null);
+  // Excluded pages are "hidden from every view", and the lists beside these KPIs leave them out. The totals counted them, so on a
+  // hacked site with its spam pages excluded the Impressions card still said +300% with nothing in the tables behind it. Their
+  // clicks and impressions come off the totals (page rows count a search once per page shown, so this is the closest the
+  // data allows; never below zero).
+  const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  const sig = `${(project?.excludedPatterns ?? []).join("|")}__${(project?.excludedPages ?? []).join("|")}`;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const ex = React.useMemo(() => makeExcluder(project), [sig]);
+  const pages = useRows("pages", ex.active ? snapshotId : null);
   return React.useMemo(() => {
     if (!snapshotId || !dates) return null;
-    if (dates.length > 0) return totalsFrom(dates);
-    if (!queries) return null;
-    return queries.length ? totalsFrom(queries) : null;
-  }, [snapshotId, dates, queries]);
+    let base: Totals | null;
+    if (dates.length > 0) base = totalsFrom(dates);
+    else if (!queries) return null;
+    else base = queries.length ? totalsFrom(queries) : null;
+    if (!base || !ex.active) return base;
+    if (!pages) return null;
+    const excluded = totalsFrom(pages.filter((p) => ex.isExcluded(p.page)));
+    if (excluded.impressions === 0 && excluded.clicks === 0) return base;
+    const clicks = Math.max(0, base.clicks - excluded.clicks);
+    const impressions = Math.max(0, base.impressions - excluded.impressions);
+    const posWeight = base.position * base.impressions - excluded.position * excluded.impressions;
+    const position = impressions > 0 && posWeight / impressions >= 1 ? posWeight / impressions : base.position;
+    return { clicks, impressions, ctr: impressions > 0 ? clicks / impressions : 0, position };
+  }, [snapshotId, dates, queries, pages, ex]);
 }
 
 /**
