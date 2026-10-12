@@ -11,6 +11,9 @@ import { CLAUDE, clock, randomId, readTables, writeTables } from "../vaultWrite.
 import { CURSOR, DEDUPE, DRY_RUN, EVIDENCE, MONTH, PAGE_SIZE, PROJECT, allProjects, guarded, json, matchProject, paginate, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { pageKey } from "./rank.mjs";
 import { anchorMatch, checkPlacement, decodeEntities, extractLinks } from "../../src/lib/placement/checkPlacement.ts";
+import { MAX_EXACT_PER_MONTH, MAX_EXACT_SHARE, SHARE_RULE_FROM } from "../../src/lib/placement/checks.ts";
+import { planPressure } from "../../src/lib/placement/kit.ts";
+import { pageAnchorStats } from "./placement.mjs";
 
 const VENDOR_STATUS = z.enum(["available", "shortlisted", "contacted", "purchased", "rejected"]);
 const PLAN_STATUS = z.enum(LINK_PLAN_STATUSES);
@@ -468,7 +471,7 @@ export function registerMarketplaceTools(server) {
     {
       title: "Anchor plan check",
       description:
-        "For a target page: its current anchor mix (live, non-spam backlinks, the app's classifier) plus the links planned for it, and the mix after they land. Warns when exact-match would exceed the threshold (default 20% of referring domains).",
+        "For a target page: its current anchor mix (live, non-spam backlinks, the app's classifier) plus the links planned for it, and the mix after they land. Warns as the kit check does: exact-match over the threshold (default 20%) of the page's referring domains, or, while it has fewer than 5, more than one exact-match link planned in a month.",
       inputSchema: { project: PROJECT, targetPage: z.string(), maxExactPct: z.number().min(0).max(100).optional() },
     },
     guarded(async ({ project, targetPage, maxExactPct }) => {
@@ -487,7 +490,6 @@ export function registerMarketplaceTools(server) {
         seen.add(k);
         byType[ty] = (byType[ty] ?? 0) + 1;
       }
-      const domainsNow = new Set(current.map((l) => l.sourceDomainKey)).size;
       // Every plan item still on its way to this page counts — planned,
       // ordered, live and verified alike — until a backlink import picks the
       // link up; from then on it is in `current` and is not counted twice.
@@ -497,20 +499,38 @@ export function registerMarketplaceTools(server) {
       const alreadyImported = forPage.filter((i) => i.liveUrl && imported.has(pageKey(i.liveUrl)));
       const after = { ...byType };
       for (const i of planned) after[i.anchorType] = (after[i.anchorType] ?? 0) + 1;
-      const totalNow = Object.values(byType).reduce((a, b) => a + b, 0);
-      const totalAfter = Object.values(after).reduce((a, b) => a + b, 0);
       const pct = (n, d) => (d ? +((n / d) * 100).toFixed(1) : 0);
-      const limit = maxExactPct ?? 20;
-      const exactAfter = pct(after.exact ?? 0, totalAfter);
+      const limit = maxExactPct ?? MAX_EXACT_SHARE * 100;
+      // The share is the kit check's (lib/placement/checks.ts): referring domains linking exact over referring domains, where a
+      // planned link adds a domain only when its vendor isn't linking yet and two from one vendor count once.
+      const stats = await pageAnchorStats(p, targetPage);
+      const pressure = planPressure(tables.linkPlanItem || [], { id: "", projectId: p.id, month: "", targetPage }, stats ?? {});
+      const domainsNowK = stats?.referringDomains ?? 0;
+      const exactNow = stats?.exactDomains ?? 0;
+      const domainsAfter = domainsNowK + pressure.plannedNewDomains;
+      const exactAfterDomains = exactNow + pressure.plannedNewExact;
+      const exactAfter = pct(exactAfterDomains, domainsAfter);
+      // Below SHARE_RULE_FROM referring domains the kit check counts exact-match links per month instead.
+      const exactByMonth = {};
+      for (const i of forPage) if (i.anchorType === "exact") exactByMonth[i.month] = (exactByMonth[i.month] ?? 0) + 1;
+      const crowded = Object.entries(exactByMonth).filter(([, n]) => n > MAX_EXACT_PER_MONTH).map(([m, n]) => `${m}: ${n}`);
+      const shareRule = domainsNowK >= SHARE_RULE_FROM;
       return json({
         project: projectRef(p),
         targetPage,
-        current: { referringDomains: domainsNow, byType, exactPct: pct(byType.exact ?? 0, totalNow) },
+        current: { referringDomains: domainsNowK, exactDomains: exactNow, byType, exactPct: pct(exactNow, domainsNowK) },
         planned: planned.map(showPlanItem),
         ...(alreadyImported.length ? { plannedAlreadyInBacklinks: alreadyImported.map((i) => i.id) } : {}),
-        afterPlan: { byType: after, exactPct: exactAfter },
-        warning: exactAfter > limit ? `Exact-match would be ${exactAfter}% of this page's anchors (over ${limit}%). Plan branded, naked or partial anchors instead.` : null,
-        note: "Counted per referring domain and anchor type; quarantined (spam) domains and lost links excluded.",
+        afterPlan: { byType: after, referringDomains: domainsAfter, exactDomains: exactAfterDomains, exactPct: exactAfter },
+        rule: shareRule ? `exact-match at most ${limit}% of referring domains` : `${domainsNowK} referring domains (under ${SHARE_RULE_FROM}): at most ${MAX_EXACT_PER_MONTH} exact-match link a month`,
+        warning: shareRule
+          ? exactAfter > limit
+            ? `Exact-match would be ${exactAfter}% of this page's referring domains (${exactAfterDomains} of ${domainsAfter}, over ${limit}%). Plan branded, naked or partial anchors instead.`
+            : null
+          : crowded.length
+            ? `More than ${MAX_EXACT_PER_MONTH} exact-match link a month planned for this page (${crowded.join(", ")}) while it has under ${SHARE_RULE_FROM} referring domains.`
+            : null,
+        note: "Shares are per referring domain, as the kit check counts them; byType is per referring domain and anchor type. Quarantined (spam) domains and lost links excluded.",
       });
     }),
   );
