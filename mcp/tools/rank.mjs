@@ -20,6 +20,7 @@ import { annotationsInRange } from "./annotations.mjs";
 import { toSerpLocation } from "../../src/lib/serp/location.ts";
 import { authedFetch } from "../vaultSource.mjs";
 import { moversExtras, trackedWithPositions } from "./rankTable.mjs";
+import { market } from "./competitors.mjs";
 import { organicCoordinate, resolveCheckPoint, checkedFromLabel } from "../../src/lib/serp/point.ts";
 
 import { lsaOf } from "../../src/lib/serp/lsa.ts";
@@ -101,6 +102,21 @@ const serpMatches = (c, keyword, o = {}) =>
   !c.error &&
   (!o.device || c.device === o.device) &&
   (!o.location || (c.locationName || "").toLowerCase().includes(o.location.toLowerCase()));
+
+/**
+ * Every good Google check of one keyword since `fromDay`, from the history the Rank Tracker reads: the server's market store
+ * (scheduled, by hand and Claude's, up to 100 result rows each), plus any check still only in the vault because the server has
+ * not copied it into the store yet. The vault alone holds just the newest scheduled check per keyword.
+ */
+async function storedChecks(p, keyword, fromDay, vaultChecks) {
+  const days = Math.max(1, Math.ceil((Date.now() - Date.parse(`${fromDay}T00:00:00Z`)) / 86_400_000) + 1);
+  const r = await market(`checks?client=${encodeURIComponent(p.id)}&kind=organic&keyword=${encodeURIComponent(rosterKey(keyword))}&days=${days}&items=100`);
+  const out = (r.checks || []).map((c) => ({ ...c, projectId: p.id, locationName: c.location }));
+  const have = new Set(out.map((c) => c.id));
+  for (const c of vaultChecks || []) if (c.projectId === p.id && !have.has(c.id) && !String(c.id).startsWith("sched|")) out.push(c);
+  return out;
+}
+const placeOf = (c) => (c.locationScope ? `${c.locationName} (${c.locationScope})` : c.locationName);
 
 export function registerRankTools(server) {
   server.registerTool(
@@ -187,7 +203,7 @@ export function registerRankTools(server) {
 
       if (keyword) {
         const domain = projectDomain(p);
-        for (const c of (tables.serpCheck || []).filter((c) => c.projectId === p.id && serpMatches(c, keyword, { device, location }))) {
+        for (const c of (await storedChecks(p, keyword, range.start, tables.serpCheck)).filter((c) => serpMatches(c, keyword, { device, location }))) {
           const day = new Date(c.checkedAt).toISOString().slice(0, 10);
           if (day < range.start || day > range.end) continue;
           const pos = positionInSerp(c, domain);
@@ -197,7 +213,7 @@ export function registerRankTools(server) {
             position: pos.position,
             rankingUrl: pos.url,
             localPack: pos.localPack,
-            location: `${c.locationName} (${c.locationScope})`,
+            location: placeOf(c),
             device: c.device,
             fetchedAt: iso(c.checkedAt),
           });
@@ -328,7 +344,9 @@ export function registerRankTools(server) {
       const p = await resolveProject(project);
       const { tables } = await readTables(["serpCheck"]);
       const cut = date ? Date.parse(`${date}T23:59:59Z`) : Infinity;
-      const checks = (tables.serpCheck || []).filter((c) => c.projectId === p.id && serpMatches(c, keyword, { device, location }) && c.checkedAt <= cut).sort((a, b) => b.checkedAt - a.checkedAt);
+      // The whole stored history (the store answers up to ten years back), so a dated snapshot finds the check of that day.
+      const all = await storedChecks(p, keyword, "2016-01-01", tables.serpCheck);
+      const checks = all.filter((c) => serpMatches(c, keyword, { device, location }) && c.checkedAt <= cut).sort((a, b) => b.checkedAt - a.checkedAt);
       const check = checks[0];
       if (!check) {
         return json({ project: projectRef(p), keyword, found: false, note: "No SERP check for this keyword (and location/device) yet. Run one in RankLens → SERP Tracker." });
@@ -345,7 +363,7 @@ export function registerRankTools(server) {
         project: projectRef(p),
         keyword: check.keyword,
         checkedAt: iso(check.checkedAt),
-        location: `${check.locationName} (${check.locationScope})`,
+        location: placeOf(check),
         // Where it was really run from and how to see the same search yourself (L0): open checkUrl in a private window.
         checkedFrom: check.checkedFrom ?? { kind: "city-center", label: checkedFromLabel(null, check.locationName) },
         ...(check.checkUrl ? { checkUrl: check.checkUrl } : {}),
