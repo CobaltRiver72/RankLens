@@ -9,6 +9,7 @@
 import crypto from "node:crypto";
 import { z } from "zod";
 import { normalizeDomain, projectDomain } from "../../src/lib/projectDomain.ts";
+import { isStartDay, startPatch, startedDay } from "../../src/lib/report/startDate.ts";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DEDUPE, DRY_RUN, EVIDENCE, PROJECT, forgetProjects, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { gsc, gscClientForProject } from "../gscSource.mjs";
@@ -193,7 +194,6 @@ const list = (path, a) => {
   return out;
 };
 
-const toMs = (day) => Date.parse(`${day}T00:00:00Z`);
 const toDay = (ms) => (typeof ms === "number" ? new Date(ms).toISOString().slice(0, 10) : null);
 
 /**
@@ -227,12 +227,18 @@ function applyFields(cur, args, now) {
   }
   if (args.industry) set("industry", list("industry", args.industry));
   if (args.startedAt !== undefined) {
-    if (args.startedAt !== null && Number.isNaN(toMs(args.startedAt))) throw new Error(`startedAt: "${args.startedAt}" is not a date.`);
-    const before = toDay(cur.startedAt);
-    const after = args.startedAt;
+    if (args.startedAt !== null && !isStartDay(args.startedAt)) throw new Error(`startedAt: "${args.startedAt}" is not a date.`);
+    // The app's start day: `startedOn` (what the baseline, backups and cost months read) and `startedAt` kept in step.
+    const before = startedDay(cur) || null;
+    const after = args.startedAt || null;
     if (before !== after) changes.push({ field: "startedAt", before, after });
-    if (after) next.startedAt = toMs(after);
-    else delete next.startedAt;
+    else if ((cur.startedOn ?? null) !== after) changes.push({ field: "startedOn", before: cur.startedOn ?? null, after });
+    const { startedOn, startedAt } = startPatch(after ?? "");
+    if (startedOn) Object.assign(next, { startedOn, startedAt });
+    else {
+      delete next.startedOn;
+      delete next.startedAt;
+    }
   }
   for (const f of ["brandTerms", "serviceTerms", "cities", "competitorNames"]) if (args[f]) set(f, list(f, args[f]));
   if (args.localPlaces) {
@@ -309,7 +315,7 @@ function describe(p) {
     status: p.trashedAt ? `in the trash since ${toDay(p.trashedAt)} (purged ${toDay(p.purgeAt)}); restore it in the app` : "active",
     notes: p.notes ?? null,
     industry: p.industry ?? [],
-    startedAt: toDay(p.startedAt),
+    startedAt: startedDay(p) || null,
     searchConsole: p.gscProperty ? { property: p.gscProperty, note: "Connected by the user." } : { property: null, note: "Not connected. Only the user connects Search Console." },
     business: p.business ?? null,
     owner: publicOwner(p.owner),
