@@ -116,7 +116,8 @@ async function enrichModule() {
 export async function makeEnricher(client) {
   const { makeBrandMatcher, deriveBrandTerms, enrichQuery } = await enrichModule();
   const rules = client.rules ?? {};
-  const brandTerms = rules.brandTerms?.length ? rules.brandTerms : deriveBrandTerms(client.name, client.domain);
+  // The pushed rules come from the app's rulesFor (an emptied list stays empty); only a registry without rules falls back to the name.
+  const brandTerms = rules.brandTerms !== undefined ? rules.brandTerms : deriveBrandTerms(client.name, client.domain);
   const isBranded = makeBrandMatcher(brandTerms);
   const opts = { cities: rules.cities ?? [], services: rules.services ?? [] };
   return (row) => ({ ...row, ...enrichQuery(row.query, isBranded(row.query), opts) });

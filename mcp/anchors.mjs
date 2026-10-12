@@ -90,7 +90,8 @@ export async function anchorClassifier(exp) {
   const A = await import("../src/lib/backlinks/anchors.ts");
   const { makeBrandMatcher, deriveBrandTerms } = await import("../src/lib/engine/enrich.ts");
   const pr = exp.project;
-  const brandTerms = pr.brandTerms?.length ? pr.brandTerms : deriveBrandTerms(pr.name, pr.client);
+  // As the app's rulesFor: a list the user emptied stays empty; only a client that never had one gets terms from its name.
+  const brandTerms = pr.brandTerms !== undefined ? pr.brandTerms : deriveBrandTerms(pr.name, pr.client);
   const isBranded = makeBrandMatcher(brandTerms);
   let queries = [];
   let keywordFrom = "none";
