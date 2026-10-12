@@ -460,11 +460,26 @@ async function readForm(req) {
  * and should be restarted by a supervisor — assumes a supervisor that restarts
  * promptly and loses nothing. Neither holds: the restart is the platform's, and
  * whatever was in flight is gone either way.
+ *
+ * But a process that keeps throwing is in a state nobody chose: both are
+ * counted (shown on /healthz), and after CRASH_LIMIT uncaught exceptions inside
+ * CRASH_WINDOW_MS the process exits, so the host starts it again clean.
  */
+const CRASH_LIMIT = 5;
+const CRASH_WINDOW_MS = 10 * 60_000;
+const crashes = { uncaught: 0, rejections: 0, recent: [] };
 process.on("unhandledRejection", (err) => {
+  crashes.rejections++;
   console.error("[ranklens] unhandled rejection (kept alive):", err);
 });
 process.on("uncaughtException", (err) => {
+  crashes.uncaught++;
+  const at = Date.now();
+  crashes.recent = [...crashes.recent.filter((t) => at - t < CRASH_WINDOW_MS), at];
+  if (crashes.recent.length >= CRASH_LIMIT) {
+    console.error(`[ranklens] uncaught exception, the ${CRASH_LIMIT}th in ${CRASH_WINDOW_MS / 60_000} minutes: exiting so the host restarts the process clean:`, err);
+    process.exit(1);
+  }
   console.error("[ranklens] uncaught exception (kept alive):", err);
 });
 
@@ -486,7 +501,8 @@ async function handleRequest(req, res) {
     if (pathname === "/healthz") {
       // `market`: the market store ("starting", "on", "unavailable"). `up`: which other optional parts came up (booleans only, no detail), so a deploy
       // can be checked from outside: a part that failed to start (a missing package) used to leave only a log line.
-      return json(res, 200, { app: "ranklens", startedAt: STARTED_AT, uptimeS: Math.round((Date.now() - STARTED_AT) / 1000), market: marketState, up: { ...marketUp } });
+      // `errors`: uncaught exceptions and unhandled rejections since start (the process exits after 5 exceptions in 10 minutes).
+      return json(res, 200, { app: "ranklens", startedAt: STARTED_AT, uptimeS: Math.round((Date.now() - STARTED_AT) / 1000), market: marketState, up: { ...marketUp }, errors: { uncaught: crashes.uncaught, rejections: crashes.rejections } });
     }
 
     if (pathname === "/auth/me") {
