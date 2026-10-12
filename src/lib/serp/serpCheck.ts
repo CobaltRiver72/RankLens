@@ -537,9 +537,11 @@ function nameKey(raw: string | undefined): string {
 }
 
 /**
- * Does one SERP item belong to the project's own domain? Exact-host match
- * only (no subdomain leniency) to match the precision the rest of the app's
- * domain matching already uses (see dataforseo.mjs's matchResult/normalizeUrl).
+ * Does one SERP item belong to the project's own domain? The host, or a
+ * subdomain of it (shop.acme.com is acme.com's), the same rule as the Rank
+ * Tracker's positionOf (lib/rank/competitors.ts). This used to be exact-host
+ * only, so the same check read "#4" on Rank Tracker and "Not in top 20" here
+ * when the result was on a subdomain.
  * A local-pack listing may also match on the client's phone number or its
  * exact Business Profile name — see ListingIdentity.
  * Exported so both the summary lookup below and the detail-sheet UI (which
@@ -553,7 +555,7 @@ export function isDomainMatch(
   const target = projectDomain ? normalizeHost(projectDomain) : "";
   if (target) {
     const host = item.domain ? normalizeHost(item.domain) : item.url ? normalizeHost(item.url) : undefined;
-    if (host === target) return true;
+    if (host && (host === target || host.endsWith(`.${target}`))) return true;
   }
   if ((item.type === "local_pack" || item.type === "local_services") && identity) {
     const phone = phoneKey(identity.phone);

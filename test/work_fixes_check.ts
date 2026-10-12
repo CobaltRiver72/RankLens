@@ -265,6 +265,9 @@ async function main(): Promise<void> {
     );
     assert(snippet.featuredSnippet === true, "holding the featured snippet is reported, not read as unranked");
     assert(!serp.isDomainMatch(items[0], "rivertontint.example", { phone: "+13305550142" }), "a competitor's listing still does not match");
+    // The same rule as the Rank Tracker's positionOf: a subdomain is the client's; a look-alike domain is not.
+    assert(serp.isDomainMatch({ type: "organic", rankGroup: 3, rankAbsolute: 3, domain: "shop.rivertontint.example" }, "rivertontint.example"), "a subdomain of the client's site matches");
+    assert(!serp.isDomainMatch({ type: "organic", rankGroup: 3, rankAbsolute: 3, domain: "notrivertontint.example" }, "rivertontint.example"), "a look-alike domain does not");
   }
 
   console.log("\nTables: a missing value or a failed check sorts last, never above #1 (F6/F13)");
