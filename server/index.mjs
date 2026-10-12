@@ -576,7 +576,8 @@ async function handleRequest(req, res) {
     }
 
     // /r/<token>: an APPROVED client report by its private link, for the person the owner shared it with (no sign-in; the token is the key).
-    // Only an approved report with that exact token is served; anything else is the same plain 404. Never indexed, never cached.
+    // Only an approved report with that exact token, of a client that exists and isn't in the trash, is served; anything else is the same
+    // plain 404. Never indexed, never cached.
     if (pathname.startsWith("/r/") && req.method === "GET") {
       const retryS = overLimit(`${ip}:rshare`, 60, 60 * 1000);
       if (retryS) return rateLimited(res, retryS);
@@ -586,7 +587,9 @@ async function handleRequest(req, res) {
       } catch {
         token = "";
       }
-      const hit = reportStore?.byToken(token);
+      // Through the report service: a deleted or trashed client's links stop working (a restored client's work again). A build without
+      // shared() (session C's side not merged yet) reads the store as before.
+      const hit = reportsApi?.shared ? await reportsApi.shared(token).catch(() => null) : reportStore?.byToken(token);
       if (!hit) {
         res.statusCode = 404;
         res.setHeader("Content-Type", "text/plain; charset=utf-8");
