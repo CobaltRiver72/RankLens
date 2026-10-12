@@ -1470,7 +1470,7 @@ async function openGsc() {
   if (process.env.RANKLENS_GSC_INGEST !== "0") {
     ingest.start();
     // A client the user connected (Imports, or the MCP after asking) syncs in the background.
-    createAutoSync({ store, getClients, canSync: googleConnected, ingest }).start();
+    createAutoSync({ store, getClients, canSync: googleConnected, ingest, writer }).start();
   }
 
   // A daily copy, seven kept. This store keeps days Google itself has deleted,

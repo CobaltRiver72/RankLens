@@ -234,8 +234,17 @@ export function createGscIngest({ store, query, listSites, log = console, chunk 
     return written;
   }
 
+  // A full sweep asked for while a one-client refresh (a Sync click) was running used to be dropped: the timer only fires every six
+  // hours, so every other client then waited twelve. It runs as soon as the refresh is done.
+  let sweeping = false;
+  let sweepWanted = false;
+
   async function runAll() {
-    if (running) return running;
+    if (running) {
+      if (!sweeping) sweepWanted = true;
+      return running;
+    }
+    sweeping = true;
     running = (async () => {
       if (!(await allowed())) return;
       const started = now();
@@ -257,6 +266,7 @@ export function createGscIngest({ store, query, listSites, log = console, chunk 
       log.log(`[gsc] run finished: ${sites.length} properties, ${total} day(s) written, ${Math.round((now() - started) / 1000)}s`);
     })().finally(() => {
       running = null;
+      sweeping = false;
     });
     return running;
   }
@@ -273,6 +283,10 @@ export function createGscIngest({ store, query, listSites, log = console, chunk 
       while (priority.length) await syncSite(priority.shift());
     })().finally(() => {
       running = null;
+      if (sweepWanted) {
+        sweepWanted = false;
+        void runAll();
+      }
     });
     return running;
   }

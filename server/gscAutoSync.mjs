@@ -19,10 +19,11 @@
  *   getClients: () => Promise<Array<{ name: string, clientId?: string, gscProperty?: string | null }>>,
  *   canSync: () => Promise<{ ok: boolean, reason?: string }>,
  *   ingest: { refresh(url: string): unknown } | null,
+ *   writer?: { setTracked(url: string, on: boolean): Promise<unknown> } | null,
  *   log?: Pick<Console, "log" | "warn">,
  * }} o
  */
-export function createAutoSync({ store, getClients, canSync, ingest, log = console }) {
+export function createAutoSync({ store, getClients, canSync, ingest, writer = null, log = console }) {
   let timer = null;
 
   async function tick() {
@@ -36,7 +37,8 @@ export function createAutoSync({ store, getClients, canSync, ingest, log = conso
     for (const c of await getClients()) {
       const url = c.gscProperty;
       if (!url || tracked.has(url) || deleted.has(`${url}\u0000${c.clientId ?? ""}`)) continue;
-      store.setTracked(url, true);
+      // Through the write worker when there is one: the main thread waits for a big write otherwise.
+      await (writer ?? store).setTracked(url, true);
       tracked.add(url);
       started.push(url);
       log.log(`[gsc] ${c.name} is connected (${url}): syncing in the background`);

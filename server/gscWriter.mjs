@@ -15,7 +15,9 @@
 
 import { Worker } from "node:worker_threads";
 
-export const GSC_WRITES = ["replaceDays", "deleteSiteInSlices", "compactInSlices"];
+// setTracked / setDeleted are tiny, but on the main thread they waited (busy_timeout, up to 15 s) behind a big write transaction with
+// the event loop held: they go through the same queue.
+export const GSC_WRITES = ["replaceDays", "deleteSiteInSlices", "compactInSlices", "setTracked", "setDeleted"];
 
 /**
  * @param {import("./gscStore.mjs").GscStore} store
@@ -34,6 +36,8 @@ export async function createGscWriter(store, { restartPauseMs = 5_000, log = con
     replaceDays: (site, from, to, rows, finalUpTo) => store.replaceDays(site, from, to, rows, (d) => d <= finalUpTo),
     deleteSiteInSlices: (site, o) => store.deleteSiteInSlices(site, o),
     compactInSlices: (o) => store.compactInSlices(o),
+    setTracked: (site, on) => store.setTracked(site, on),
+    setDeleted: (site, on, client) => store.setDeleted(site, on, client),
   };
 
   function failAll(err) {
@@ -127,6 +131,8 @@ export async function createGscWriter(store, { restartPauseMs = 5_000, log = con
     replaceDays: (...a) => enqueue("replaceDays", a),
     deleteSiteInSlices: (...a) => enqueue("deleteSiteInSlices", a),
     compactInSlices: (...a) => enqueue("compactInSlices", a),
+    setTracked: (...a) => enqueue("setTracked", a),
+    setDeleted: (...a) => enqueue("setDeleted", a),
     status: () => ({ running: !!worker, ...stats }),
     close: async () => {
       failAll(new Error("writer closed"));
