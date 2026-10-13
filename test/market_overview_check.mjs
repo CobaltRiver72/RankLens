@@ -1,0 +1,163 @@
+// The Market overview behind the routes (docs/MARKET-PLAN.md): the collector on a REAL market store (throwaway file) with a fake vault and a
+// fake AI store, the app's GET /api/market/overview and /fleet, and LinkMap's GET /api/v1/clients/:id/market. SFSC's 13 Oct state: depth-20
+// organic from Naples, the map pack, the grid and volumes off, AI tracking off with one cycle stored, two chosen competitors not in the top 10.
+// Nothing here can spend: no spend ceiling, no provider, no key.
+// Run: node test/market_overview_check.mjs
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { openMarketStore } from "../server/marketStore.mjs";
+import { createMarketApi } from "../server/marketApi.mjs";
+import { createMarketOverview } from "../server/marketOverview.mjs";
+import { createV1Market } from "../server/v1Market.mjs";
+
+const ok = (m) => console.log(`  ✓ ${m}`);
+const DAY = 86_400_000;
+const NOW = Date.parse("2026-10-13T14:00:00Z");
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ranklens-market-overview-"));
+const store = (await openMarketStore(path.join(dir, "m.sqlite"))).store;
+
+const org = (id, keyword, at, items) => store.addCheck({ id, projectId: "sfsc", keyword, checkedAt: at, locationName: "Naples,Florida,United States", depth: 20, device: "desktop", checkedFrom: "Naples, Florida", items }, "schedule");
+const item = (rankGroup, domain) => ({ type: "organic", rankGroup, domain, url: `https://${domain}/`, title: domain });
+// Today's checks and last week's (a week ago ceramic Naples was #6; now #2: it became won this week).
+org("c-ppf-now", "ppf naples", NOW - 4 * 3_600_000, [item(1, "xpel-naples.example"), item(2, "yelp.com"), item(4, "sfsc.example")]);
+org("c-cc-now", "ceramic coating naples", NOW - 4 * 3_600_000, [item(1, "xpel-naples.example"), item(2, "sfsc.example")]);
+org("c-cc-old", "ceramic coating naples", NOW - 8 * DAY, [item(1, "xpel-naples.example"), item(6, "sfsc.example")]);
+org("c-ppf-old", "ppf naples", NOW - 8 * DAY, [item(1, "xpel-naples.example"), item(7, "sfsc.example")]);
+
+const project = { id: "sfsc", name: "SFSC", domain: "sfsc.example", cities: ["Naples"], rankSchedule: { cadence: "daily", depth: 20 }, aiTracking: { on: false }, aiPrompts: [
+  { id: "p1", text: "best ppf in naples", kind: "commercial", keyword: "ppf naples", starred: false, active: true, createdAt: 1 },
+  { id: "p2", text: "best ceramic coating in naples", kind: "commercial", keyword: "ceramic coating naples", starred: false, active: true, createdAt: 1 },
+  { id: "p3", text: "is SFSC any good", kind: "brand", starred: false, active: true, createdAt: 1 },
+] };
+const tables = {
+  project: [project, { id: "gone", name: "Trashed", domain: "t.example", trashedAt: 1 }],
+  trackedKeyword: [
+    { id: "sfsc|ppf naples", projectId: "sfsc", query: "ppf naples", status: "active", tier: "money", location: "Naples, Florida", pageUrl: "https://sfsc.example/ppf", competitors: [{ domain: "ppfnaples.com", chosenBy: "user", since: 1 }, { domain: "ceramicpronaples.com", chosenBy: "user", since: 1 }] },
+    { id: "sfsc|ceramic coating naples", projectId: "sfsc", query: "ceramic coating naples", status: "active", tier: "money", location: "Naples, Florida", pageUrl: "https://sfsc.example/ceramic-coating" },
+    { id: "sfsc|old", projectId: "sfsc", query: "old thing", status: "retired" },
+  ],
+  issue: [
+    { id: "lm|sfsc|redirect-chain", projectId: "sfsc", title: "Redirect chains on internal links", category: "technical", severity: "high", status: "open", sourceTool: "linkmap", evidence: "3 chains", linkedWorkItemIds: [] },
+    { id: "iss|sfsc|cannibal:ppf naples", projectId: "sfsc", title: "ppf naples is split", category: "content", severity: "medium", status: "open", sourceTool: "manual", evidence: "/ppf and /paint-protection-film both rank", linkedWorkItemIds: [] },
+    { id: "iss|sfsc|done", projectId: "sfsc", title: "Fixed thing", category: "technical", severity: "low", status: "fixed", sourceTool: "manual", linkedWorkItemIds: [] },
+  ],
+  workItem: [],
+  linkVendor: [{ id: "v1", status: "active", avgPrice: 40 }, { id: "v2", status: "active", minPrice: 20 }, { id: "v3", status: "rejected", avgPrice: 1 }],
+};
+const run = (id, promptId, platform, mentioned, named) => ({ id, promptId, platform, sample: 1, at: NOW - 6 * DAY, cycleAt: NOW - 6 * DAY, kind: "cycle", mentioned, rank: mentioned ? 2 : null, cited: false, citedUrls: [], competitors: [], sources: [{ domain: "yelp.com", rank: 1 }], named });
+const aiRows = [
+  ...[0, 1, 2].map((i) => run(`a${i}`, "p1", "chatgpt", false, [{ name: "Ceramic Pro Naples", who: "ceramicpronaples.com" }])),
+  ...[0, 1, 2].map((i) => run(`b${i}`, "p2", "chatgpt", i === 0, [{ name: "Ceramic Pro Naples", who: "ceramicpronaples.com" }])),
+  run("brand1", "p3", "chatgpt", true, []),
+];
+const aiStore = { rows: (_c, { from, to }) => aiRows.filter((r) => r.at >= from && r.at < to), measuredPrices: () => ({}) };
+let calls = 0;
+const mo = createMarketOverview({ store, ai: () => aiStore, readTables: async (names) => (calls++, Object.fromEntries(names.map((n) => [n, tables[n] ?? []]))), learn: async () => ({ playbook: async () => ({ rows: [] }), events: async () => ({ events: [{ id: "e1", day: "2026-10-05", source: "work", kind: "title", title: "PPF title rewritten", keywords: ["ppf naples"], ref: { workItemId: "w1" } }] }) }), now: () => NOW });
+
+const sent = [];
+const api = createMarketApi({ store, sendJson: (res, status, body) => (sent.push({ status, body }), undefined), overview: async () => mo, now: () => NOW });
+const call = async (method, url) => {
+  sent.length = 0;
+  await api({ method, headers: {}, [Symbol.asyncIterator]: async function* () {} }, {}, new URL(`http://x${url}`));
+  return sent[0];
+};
+
+// --- the app's overview -----------------------------------------------------------------------------------------------
+{
+  assert.equal((await call("GET", "/api/market/overview")).status, 400, "?client= is required");
+  assert.equal((await call("GET", "/api/market/overview?client=nope")).status, 404, "no such client");
+  assert.equal((await call("GET", "/api/market/overview?client=gone")).status, 404, "a trashed client is not read");
+  const r = await call("GET", "/api/market/overview?client=sfsc");
+  assert.equal(r.status, 200);
+  const o = r.body;
+  assert.equal(o.ok, true);
+  assert.equal(o.client.id, "sfsc");
+  assert.deepEqual(o.markets.map((m) => m.id).sort(), ["ceramic coating|naples", "ppf|naples"], "the retired keyword makes no market");
+  const ppf = o.markets.find((m) => m.id === "ppf|naples");
+  assert.equal(ppf.cells.organic.state, "close");
+  assert.equal(ppf.cells.organic.label, "#4");
+  assert.equal(ppf.cells.organic.proof.kind, "serp");
+  assert.equal(ppf.cells.organic.proof.id, "c-ppf-now", "the proof is the newest check, not last week's");
+  assert.match(ppf.cells.organic.place, /Naples/, "every cell says where its check was made from");
+  for (const place of ["mapPack", "grid", "aiOverview"]) {
+    assert.equal(ppf.cells[place].state, "off", `${place} off`);
+    assert.equal(ppf.cells[place].value, null, `${place}: not measured is never 0`);
+  }
+  assert.equal(ppf.cells.ai.label, "named in 0 of 3 answers", "brand checks are not counted");
+  assert.equal(o.markets.find((m) => m.id === "ceramic coating|naples").cells.ai.label, "named in 1 of 3 answers");
+  const cov = Object.fromEntries(o.coverage.map((c) => [c.place, c]));
+  assert.equal(cov.organic.state, "measured");
+  assert.equal(cov.mapPack.state, "off");
+  assert.equal(cov.grid.state, "off");
+  assert.equal(cov.ai.state, "partial", "AI off with one cycle stored");
+  assert.equal(cov.demand.state, "off");
+  assert.ok(cov.mapPack.costPerMonthUsd > 0 && cov.mapPack.switch.tool === "set_maps_schedule");
+  const ceramic = o.competitors.find((c) => c.entityId === "ceramicpronaples.com");
+  assert.equal(ceramic.chosen, true);
+  assert.equal(ceramic.ranks.organic, false, "chosen and an AI favourite, but not in Google's top 10");
+  assert.equal(ceramic.ranks.ai, true);
+  assert.deepEqual(ceramic.places.ai, { named: 6, of: 6 });
+  assert.ok(o.chosenCheck.some((c) => c.market === "ppf|naples" && c.notRanking.includes("ppfnaples.com") && c.suggested.includes("xpel-naples.example")));
+  assert.ok(o.causes.some((c) => c.source === "linkmap" && c.issueId === "lm|sfsc|redirect-chain"), "LinkMap's finding reaches the market");
+  assert.ok(o.causes.some((c) => c.source === "cannibalisation" && c.markets[0] === "ppf|naples"), "the cannibalisation issue reaches its market");
+  assert.ok(o.causes.some((c) => c.source === "aiSources" && /0 of 6/.test(c.evidence)), "AI cites the client 0 of 6 times");
+  assert.ok(!o.causes.some((c) => c.source === "issue" && /Fixed thing/.test(c.title)), "a fixed issue is not a cause");
+  assert.ok(o.moves.length > 0 && o.moves.every((m) => m.gain.basis === "estimate"), "no measured changes: estimates");
+  for (let i = 1; i < o.moves.length; i++) assert.ok(o.moves[i - 1].score >= o.moves[i].score);
+  assert.ok(o.moves.every((m) => !/disavow/i.test(`${m.title} ${m.why}`)));
+  assert.ok(o.timeline.markets["ppf|naples"].series.organic.length >= 2, "the timeline reads the stored checks");
+  assert.ok(o.timeline.markets["ppf|naples"].changes.some((c) => c.title === "PPF title rewritten"));
+  assert.ok(o.notes.some((n) => /every market weighs the same/.test(n)));
+  const before = calls;
+  await call("GET", "/api/market/overview?client=sfsc");
+  assert.equal(calls, before, "a repeat within a minute is served from the cache");
+  ok("GET /api/market/overview: off is off (never 0), proof is the newest check, brand checks left out, chosen-but-unranked per place, causes from LinkMap / cannibalisation / AI sources, moves are estimates, repeats are cached");
+}
+
+// --- the fleet ---------------------------------------------------------------------------------------------------------
+{
+  const r = await call("GET", "/api/market/fleet");
+  assert.equal(r.status, 200);
+  assert.equal(r.body.clients.length, 1, "a trashed client is left out");
+  const row = r.body.clients[0];
+  assert.equal(row.client.id, "sfsc");
+  assert.equal(row.markets, 2);
+  const cc = row.services.find((s) => s.service === "ceramic coating");
+  assert.equal(cc.won, 1);
+  assert.equal(cc.gainedThisWeek, 1, "ceramic Naples was #6 a week ago and is #2 now");
+  assert.equal(row.coverage.off, 3);
+  ok("GET /api/market/fleet: one row per client, a market won this week is counted from the checks of a week ago");
+}
+
+// --- no overview on this server ------------------------------------------------------------------------------------------
+{
+  const bare = createMarketApi({ store, sendJson: (res, status, body) => (sent.push({ status, body }), undefined), overview: null });
+  sent.length = 0;
+  await bare({ method: "GET", headers: {}, [Symbol.asyncIterator]: async function* () {} }, {}, new URL("http://x/api/market/overview?client=sfsc"));
+  assert.equal(sent[0].status, 503);
+  ok("without the overview the route says 503, not a guess");
+}
+
+// --- LinkMap's read ------------------------------------------------------------------------------------------------------
+{
+  const out = [];
+  const base = { projectOf: async (id) => ({ ...project, id }), passRateLimit: (fn) => fn(), envelope: (p) => ({ ok: true, schemaVersion: 1, client: { id: p.id, name: p.name, domain: p.domain }, asOf: new Date(NOW).toISOString() }) };
+  const { routes } = createV1Market({ base, overview: async () => mo, sendJson: (res, status, body) => out.push({ status, body }) });
+  assert.equal(routes.length, 1);
+  assert.equal(routes[0].scope, "read");
+  const m = routes[0].path.exec("/api/v1/clients/sfsc/market");
+  assert.ok(m && routes[0].path.exec("/api/v1/clients/sfsc/market/x") === null);
+  await routes[0].handler({ res: {}, params: [m[1]] });
+  assert.equal(out[0].status, 200);
+  assert.equal(out[0].body.schemaVersion, 1);
+  assert.equal(out[0].body.markets.length, 2, "the same shape as the app's");
+  const dead = createV1Market({ base, overview: async () => null, sendJson: () => {} });
+  await assert.rejects(() => dead.routes[0].handler({ res: {}, params: ["sfsc"] }), (e) => e.status === 503);
+  ok("GET /api/v1/clients/:id/market: scope read, the app's shape, 503 when there is no store");
+}
+
+store.close();
+fs.rmSync(dir, { recursive: true, force: true });
+console.log("market overview: all good");
