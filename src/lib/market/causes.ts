@@ -21,6 +21,9 @@ export interface IssueIn {
   subject?: string;
   sourceTool: string;
   evidence?: string;
+  /** How many pages the finding is on (LinkMap's count), and examples of them: each page and, for a link finding, the page it links to. */
+  count?: number;
+  pages?: readonly { url: string; target: string | null }[];
 }
 
 export interface CauseInputs {
@@ -29,7 +32,7 @@ export interface CauseInputs {
   /** Open issues of the client (open | verified | in-progress). */
   issues: readonly IssueIn[];
   /** Keywords where two or more of the client's pages compete (the cannibalisation report). */
-  cannibalisation: readonly { keyword: string; pages: string[]; marketId: string | null; evidence?: string }[];
+  cannibalisation: readonly { keyword: string; pages: string[]; marketId: string | null; evidence?: string; issueId?: string }[];
   /** The AI sources read: counted runs, how many cited one of the client's pages, and the sources AI uses that the client is not. */
   aiSources: { runs: number; clientCitedRuns: number; uncited: { domain: string; citations: number }[] } | null;
   /** Ready-made lines from the backlink gap (§14.1) and the GBP gap (§14.2): the collector reads them, this places them. */
@@ -39,7 +42,7 @@ export interface CauseInputs {
 
 const OPEN = new Set(["open", "verified", "in-progress"]);
 const SEVERITY_ORDER = { critical: 0, high: 1, medium: 2, low: 3 } as const;
-const MAX_ISSUE_CAUSES = 8;
+const MAX_ISSUE_CAUSES = 14;
 
 /** Markets whose cell for the place is not a win (a market already winning there is not hurt by the cause). */
 const hurt = (markets: readonly Market[], place: Place) => markets.filter((m) => m.cells[place].state === "losing" || m.cells[place].state === "close").map((m) => m.id);
@@ -47,36 +50,53 @@ const hurt = (markets: readonly Market[], place: Place) => markets.filter((m) =>
 export function buildCauses(i: CauseInputs): Cause[] {
   const out: Cause[] = [];
 
-  // 1. Issues from the register (LinkMap's findings first): tied to the market whose target page they are on; sitewide ones to every market
-  //    that is not winning on Google.
+  // 1. Issues from the register (LinkMap's findings first). A finding names the markets it hurts: its pages are matched to each market's target
+  //    page, and so are the pages that link to it (a finding's `target`). A finding on no market's page is a whole-site fault: `scope: "site"`.
   const byPage = new Map<string, Market[]>();
   for (const m of i.markets) if (m.targetPage) byPage.set(pageKey(m.targetPage), [...(byPage.get(pageKey(m.targetPage)) ?? []), m]);
-  const orgHurt = hurt(i.markets, "organic");
   const issues = i.issues
     .filter((x) => OPEN.has(x.status))
     .sort((a, b) => Number(b.sourceTool === "linkmap") - Number(a.sourceTool === "linkmap") || SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || a.title.localeCompare(b.title));
   let n = 0;
   for (const x of issues) {
     if (n >= MAX_ISSUE_CAUSES) break;
-    const onPage = x.url ? byPage.get(pageKey(x.url)) : undefined;
-    const sitewide = !x.url || /sitewide|whole site/i.test(x.subject ?? "");
-    const markets = onPage ? onPage.filter((m) => m.cells.organic.state !== "win").map((m) => m.id) : sitewide ? orgHurt : [];
-    if (!markets.length) continue;
+    const pages = x.pages?.length ? x.pages : x.url ? [{ url: x.url, target: null }] : [];
+    const hit = new Set<string>();
+    let onTargets = 0;
+    for (const pg of pages) {
+      const here = [...(byPage.get(pageKey(pg.url)) ?? []), ...(pg.target ? byPage.get(pageKey(pg.target)) ?? [] : [])];
+      if (here.length) onTargets++;
+      for (const m of here) if (m.cells.organic.state !== "win") hit.add(m.id);
+    }
+    const total = Math.max(x.count ?? 0, pages.length);
     n++;
-    out.push({ id: `cause-issue-${x.id}`, place: "organic", markets, title: x.title, evidence: x.evidence ? x.evidence.slice(0, 300) : `${x.severity} ${x.category} issue${x.url ? ` on ${x.url}` : ""}`, source: x.sourceTool === "linkmap" ? "linkmap" : "issue", issueId: x.id });
+    out.push({
+      id: `cause-issue-${x.id}`,
+      place: "organic",
+      markets: [...hit],
+      scope: hit.size ? "markets" : "site",
+      pages: { total, onTargets },
+      title: x.title,
+      evidence: hit.size ? `${x.evidence ? x.evidence.slice(0, 200) : `${x.severity} ${x.category} issue`}; ${onTargets} of the pages named ${onTargets === 1 ? "is" : "are"} a market's target page or link to one` : x.evidence ? x.evidence.slice(0, 300) : `${x.severity} ${x.category} issue${x.url ? ` on ${x.url}` : ""}`,
+      source: x.sourceTool === "linkmap" ? "linkmap" : "issue",
+      issueId: x.id,
+      severity: x.severity,
+    });
   }
 
   // 2. Cannibalisation.
   for (const c of i.cannibalisation) {
     if (!c.marketId || !i.markets.some((m) => m.id === c.marketId)) continue;
-    out.push({ id: `cause-cannibal-${c.marketId}-${c.keyword}`.replace(/\s+/g, "-"), place: "organic", markets: [c.marketId], title: `Two or more pages compete for "${c.keyword}"`, evidence: (c.evidence ?? c.pages.slice(0, 4).join(", ")).slice(0, 300) || "recorded as a cannibalisation issue", source: "cannibalisation" });
+    out.push({ id: `cause-cannibal-${c.marketId}-${c.keyword}`.replace(/\s+/g, "-"), place: "organic", markets: [c.marketId], title: `Two or more pages compete for "${c.keyword}"`, evidence: (c.evidence ?? c.pages.slice(0, 4).join(", ")).slice(0, 300) || "recorded as a cannibalisation issue", source: "cannibalisation", ...(c.issueId ? { issueId: c.issueId } : {}) });
   }
 
   // 3. AI sources the client isn't on.
   const s = i.aiSources;
   if (s && s.runs > 0 && s.clientCitedRuns / s.runs < 0.1) {
     const top = s.uncited.slice(0, 4).map((x) => x.domain);
-    const markets = hurt(i.markets, "ai");
+    // Not gated on the AI cells: a market whose AI is not measured is still a market AI never cites the client for.
+    const measuredHurt = hurt(i.markets, "ai");
+    const markets = measuredHurt.length ? measuredHurt : i.markets.filter((m) => m.status !== "won").map((m) => m.id);
     if (markets.length) out.push({ id: "cause-ai-sources", place: "ai", markets, title: "AI answers don't cite the client's pages", evidence: `${s.clientCitedRuns} of ${s.runs} answers cite the client's pages${top.length ? `; the sources AI uses: ${top.join(", ")}` : ""}`, source: "aiSources" });
   }
 

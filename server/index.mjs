@@ -1275,6 +1275,8 @@ async function getMarketOverview() {
     readTables: async (names) => (await vaultRead.read(names))?.tables ?? {},
     learn: () => getLearnData(),
     base: () => v1ReadRef,
+    history: () => historyStore,
+    costs: () => costStore,
     gapTools,
   });
   return marketOverviewRef;

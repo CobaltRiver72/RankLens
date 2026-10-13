@@ -163,3 +163,20 @@ Routes and tools (nothing spends, nothing writes):
 - MCP `market_overview` (`sections`, `market` to narrow) and `market_fleet` (`mcp/tools/market.mjs`).
 - Pure logic in `src/lib/market/`: `markets`, `visibility`, `entities`, `coverage`, `causes`, `moves`, `overview` (the assembler). Tests:
   `test/market_lib_check.ts`, `test/market_overview_check.mjs`, `test/market_mcp_check.mjs`.
+
+### Changed by MK-DATA-2 (docs/MARKET-FIXES.md)
+- **Markets:** `markets.ts` holds `DEFAULT_SERVICE_RULES` (fillers, brand modifiers, a synonym table, question words). A service is the
+  `coreService` with fillers and brands stripped and synonyms folded to a label ("PPF", "Window tinting", "Ceramic coating", "Auto detailing",
+  "Boat detailing"); the market id is the lowercase label plus the city. `buildOverview` takes `serviceRules` for a client's own table.
+- **AI prompts** map to a market by their own text (`marketForText`: the service found in the words, the town named, else the home town);
+  a prompt that carries a `keyword` still uses it.
+- **`checkedFrom`** is the label of where the checks ran ("Naples (city center); the shop's pin is not confirmed"). The pin counts as the
+  shop's only when the checks' own `from.kind` says `home` or `point`. A cell's `place` is a plain string.
+- **Status:** `unmeasured` when fewer than 2 of a market's five cells are measured.
+- **Causes:** a LinkMap finding names the markets whose target page its pages are on or link to (`pages: {total, onTargets}`); one on no
+  market's page is `scope: "site"` with no markets. The AI-sources cause no longer waits for AI cells. A cannibalisation issue lands on a market
+  by its page, else by its keyword read as text.
+- **Moves:** a fix's gain is weighed by the markets touched, its severity and its pages; the links-to-redirect, missing-"/" and wrong-scheme
+  findings are one "Fix internal links" move; site-wide fixes worth little are one "Small fixes (N)" move (`group: "small"`, `items`). Cost is
+  the web team's hours (`hours`) at `webTeamHourlyUsd` (the cost setting of that name) when set, else "unpriced: web team hours (about N h)".
+  `ahead[].why` is the short form ("Google #1", "AI 11 of 16") with `rank`, `named`, `of`.

@@ -99,10 +99,13 @@ export function aiCell(o: { hits: number; of: number; checkedAt: number | null; 
   };
 }
 
+/** Fewer measured places than this and a market is "unmeasured": one Google position is not a verdict on a market. */
+export const MIN_MEASURED_PLACES = 2;
+
 /** A market's status from its cells. Cells that are off or hard to win do not count either way. */
 export function marketStatus(cells: Record<Place, Cell>): Market["status"] {
   const measured = PLACES.map((p) => cells[p]).filter((c) => c.state === "win" || c.state === "close" || c.state === "losing");
-  if (!measured.length) return "unmeasured";
+  if (measured.length < MIN_MEASURED_PLACES) return "unmeasured";
   const wins = measured.filter((c) => c.state === "win").length;
   if (wins * 2 >= measured.length) return "won";
   return measured.some((c) => c.state === "win" || c.state === "close") ? "close" : "lost";

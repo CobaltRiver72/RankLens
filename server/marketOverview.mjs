@@ -41,15 +41,22 @@ const miles = (a, b) => {
  *   readTables: (names: string[]) => Promise<Record<string, any[]>>,
  *   learn?: () => Promise<any>,
  *   base?: () => any,
+ *   history?: () => any,
+ *   costs?: () => any,
  *   gapTools?: { computeBacklinkGap: Function, storeMarketData: Function, linksWithQuarantine: Function, anchorClassifier: Function, clearTableCache: Function, gbpGap: Function } | null,
  *   now?: () => number,
  * }} o
  */
-export function createMarketOverview({ store, ai = () => null, readTables, learn = async () => null, base = () => null, gapTools = null, now = Date.now }) {
+export function createMarketOverview({ store, ai = () => null, readTables, learn = async () => null, base = () => null, gapTools = null, history = () => null, costs = () => null, now = Date.now }) {
   const cache = new Map();
   const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
-  const toCheck = (r) => ({ id: r.id, keyword: r.keyword, location: r.location, checkedAt: r.checkedAt, depth: r.depth, from: r.checkedFrom ?? null, items: r.items ?? [] });
+  /** `checkedFrom` is { kind, label } ("city-center", "Naples (city center)"), or an older plain string: the label is the words, the kind says whether it was the shop's pin. */
+  const fromOf = (f) => (f && typeof f === "object" ? { label: typeof f.label === "string" ? f.label : null, kind: typeof f.kind === "string" ? f.kind : null } : { label: typeof f === "string" && f ? f : null, kind: null });
+  const toCheck = (r) => {
+    const f = fromOf(r.checkedFrom);
+    return { id: r.id, keyword: r.keyword, location: r.location, checkedAt: r.checkedAt, depth: r.depth, from: f.label, fromKind: f.kind, items: r.items ?? [] };
+  };
 
   /** The newest good check of each tracked keyword as of `at` (null: now). */
   function newestChecks(clientId, kind, queries, at) {
@@ -208,8 +215,20 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
     // --- issues, cannibalisation, who is chosen, what the AIs cite ---
     const myIssues = (t.issue ?? []).filter((i) => i && i.projectId === clientId && ["open", "verified", "in-progress"].includes(i.status));
     const isCannibal = (i) => String(i.id).includes("|cannibal:");
-    inputs.issues = myIssues.filter((i) => !isCannibal(i)).map((i) => ({ id: i.id, title: i.title, category: i.category, severity: i.severity, status: i.status, url: i.url, subject: i.subject, sourceTool: i.sourceTool, evidence: i.evidence }));
-    inputs.cannibalisation = myIssues.filter(isCannibal).map((i) => ({ keyword: String(i.id).split("|cannibal:")[1] ?? i.subject ?? "", pages: i.url ? [i.url] : [], evidence: i.evidence }));
+    // A crawl-found issue's affected pages (the history store keeps LinkMap's examples: each page and, for a link finding, the page it links to).
+    const pagesOf = (i) => {
+      try {
+        const r = i.rule ? history()?.pages(i.id) : null;
+        return r ? { count: r.total, pages: (r.items ?? []).map((x) => ({ url: x.url, target: x.target ?? null })) } : null;
+      } catch {
+        return null;
+      }
+    };
+    inputs.issues = myIssues.filter((i) => !isCannibal(i)).map((i) => {
+      const pg = pagesOf(i);
+      return { id: i.id, title: i.title, category: i.category, severity: i.severity, status: i.status, url: i.url, subject: i.subject, sourceTool: i.sourceTool, evidence: i.evidence, ...(i.count != null ? { count: i.count } : {}), ...(pg ? { count: pg.count, pages: pg.pages } : {}) };
+    });
+    inputs.cannibalisation = myIssues.filter(isCannibal).map((i) => ({ keyword: String(i.id).split("|cannibal:")[1] ?? i.subject ?? "", pages: i.url ? [i.url] : [], url: i.url, subject: i.subject, evidence: i.evidence, issueId: i.id }));
     const items = new Map((t.workItem ?? []).filter((w) => w && w.projectId === clientId).map((w) => [w.id, w]));
     inputs.plannedIssueIds = new Set(myIssues.filter((i) => (i.linkedWorkItemIds ?? []).some((id) => items.get(id) && items.get(id).status !== "done" && items.get(id).status !== "dropped")).map((i) => i.id));
     const sources = sourceLeaderboard(aiRows, domain);
@@ -221,6 +240,13 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
     // --- vendors' prices (a placement's cost), what_works, and the dated changes ---
     const prices = (t.linkVendor ?? []).filter((v) => v && v.status !== "rejected" && (!v.priceCurrency || v.priceCurrency === "USD")).map((v) => v.avgPrice ?? v.minPrice).filter((n) => Number.isFinite(n) && n > 0);
     inputs.citationUnitUsd = median(prices);
+    // The web team's hourly rate: a cost setting the owner enters; none means the fixes are priced in hours, never in made-up dollars.
+    try {
+      const rate = Number(costs()?.setting?.("webTeamHourlyUsd", null));
+      inputs.webTeamHourlyUsd = Number.isFinite(rate) && rate > 0 ? rate : null;
+    } catch {
+      inputs.webTeamHourlyUsd = null;
+    }
     const l = await learn().catch(() => null);
     if (l) {
       try {

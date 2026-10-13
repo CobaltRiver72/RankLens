@@ -71,8 +71,9 @@ export interface Market {
   demand: Demand | null;
   cells: Record<Place, Cell>;
   /** Who beats the client here, per place (entityId from `competitors`). */
-  ahead: { entityId: string; why: string; place: Place }[];
-  /** won: at least half of the measured places are wins; lost: none win or are close; unmeasured: nothing measured. */
+  /** `why` is the short form the page prints: "Google #1", "Map pack #2", "Grid 38% of points", "AI 11 of 16". `rank`, `named` and `of` are the same facts structured. */
+  ahead: { entityId: string; why: string; place: Place; rank?: number | null; named?: number; of?: number }[];
+  /** unmeasured: fewer than 2 of the five places are measured (not a verdict); won: at least half of the measured places are wins; close: none wins but one is close; lost: none win or are close. */
   status: "won" | "close" | "lost" | "unmeasured";
 }
 
@@ -130,6 +131,12 @@ export interface Cause {
   /** "linkmap" | "cannibalisation" | "aiSources" | "backlinkGap" | "gbpGap" | "grid" | "coverage" | "issue". */
   source: string;
   issueId?: string;
+  /** The issue's severity, for weighing its move. */
+  severity?: "critical" | "high" | "medium" | "low";
+  /** "site": it touches no market's target page (a whole-site fault); `markets` is then empty. */
+  scope?: "markets" | "site";
+  /** How many pages the finding is on, and how many of them are a market's target page or link to one. */
+  pages?: { total: number; onTargets: number };
 }
 
 export interface Move {
@@ -142,9 +149,14 @@ export interface Move {
   /** The real cost in USD, or null when nothing prices it (then `costNote` says what it costs in kind). */
   costUsd: number | null;
   costNote: string | null;
+  /** The web team's hours when the move is unpriced (an estimate); null when it is priced in dollars or is not work for the team. */
+  hours: number | null;
+  /** "small": a bundle of low-value fixes ("small fixes (4)"); `items` names them. */
+  group?: "small";
+  items?: string[];
   /** `value` is an expected lift in markets won (0..1 per market helped); "estimate" until what_works has 5 measured changes of that kind. */
   gain: { value: number; basis: "estimate" | "evidence"; note: string };
-  /** Ranking key: gain / max(costUsd, 1). */
+  /** Ranking key: gain per dollar, or per hour when unpriced (gain / max(cost or hours, 1)). */
   score: number;
   action: { kind: "workItem" | "queueCitations" | "askLinkMap" | "switchOn" | "fixIssue" | "answerReviews"; target: string | null };
   evidence: string[];

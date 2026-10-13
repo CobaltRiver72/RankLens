@@ -22,8 +22,10 @@ export interface CheckIn {
   location: string;
   checkedAt: number;
   depth: number;
-  /** Where it was asked to run from, when the check says ("Naples, Florida (city centre)"). */
+  /** Where it was asked to run from, when the check says ("Naples (city center)"). */
   from?: string | null;
+  /** What kind of point that was: "home" | "point" (the shop's pin) | "city-center" | ... */
+  fromKind?: string | null;
   items: readonly RankedItem[];
 }
 
