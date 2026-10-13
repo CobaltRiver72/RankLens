@@ -75,6 +75,13 @@ export interface ServicePage {
    */
   turnaround?: string;
   notes?: string;
+  /**
+   * A CORE service: one the client most wants to win (ceramic coating, PPF, window tinting…). Picked by the owner here or through the
+   * MCP; LinkMap reads it (contract §16) to know which pages are core. Absent = not core.
+   */
+  core?: boolean;
+  /** The service's main (money) keyword: a tracked keyword's query, the one its competitors are chosen on. Absent = none picked. */
+  mainKeyword?: string;
   sortOrder?: number;
   createdAt: number;
   updatedAt: number;

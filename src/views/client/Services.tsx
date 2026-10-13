@@ -217,6 +217,7 @@ function ServiceCard({
             <span className="font-semibold text-foreground">{kws.length}</span> kw
             {money > 0 && <span className="ml-1 text-primary">· {money} money</span>}
           </span>
+          {service.core && <Badge title={service.mainKeyword ? `Main keyword: ${service.mainKeyword}` : "Core service"}>Core</Badge>}
           {(service.tiers?.length ?? 0) > 0 && <Badge variant="muted">{service.tiers!.length} tiers</Badge>}
         </span>
       </button>
@@ -262,6 +263,36 @@ function ServiceCard({
               catalogue={brandCatalogue}
               onChange={(v) => save({ brands: v })}
             />
+          </div>
+
+          <div className="flex flex-wrap items-end gap-4 rounded-md border bg-muted/20 px-3 py-2">
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" className="h-4 w-4" checked={!!service.core} onChange={(e) => save({ core: e.target.checked || undefined })} />
+              <span>
+                <span className="font-medium">Core service</span>
+                <span className="block text-[11px] text-muted-foreground">One the client most wants to win. LinkMap and Market read it.</span>
+              </span>
+            </label>
+            <label className="min-w-0 flex-1 space-y-1">
+              <span className="text-xs font-medium text-muted-foreground">Main keyword</span>
+              <select
+                className="h-9 w-full min-w-0 rounded-md border bg-background px-2 text-sm"
+                value={service.mainKeyword ?? ""}
+                onChange={(e) => save({ mainKeyword: e.target.value || undefined })}
+              >
+                <option value="">None picked</option>
+                {[...trackedByQuery.values()]
+                  .filter((k) => k.status === "active")
+                  .sort((a, b) => Number(!kws.some((x) => x.toLowerCase() === a.query.toLowerCase())) - Number(!kws.some((x) => x.toLowerCase() === b.query.toLowerCase())) || a.query.localeCompare(b.query))
+                  .map((k) => (
+                    <option key={k.id} value={k.query}>
+                      {k.query}
+                      {k.tier === "money" ? " · money" : ""}
+                    </option>
+                  ))}
+              </select>
+              <span className="block text-[11px] text-muted-foreground">The tracked keyword this service's competitors are chosen on.</span>
+            </label>
           </div>
 
           <KeywordField

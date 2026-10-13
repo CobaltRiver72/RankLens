@@ -22,7 +22,7 @@ const srv = await startThrowawayServer({ password: PASSWORD });
 try {
   const A = { id: "p-a", name: "Alpha Detailing", client: "alpha.invalid", domain: "alpha.invalid", createdAt: 1, updatedAt: 1, owner: { firstName: "Ann", birthDate: "1980-01-02" } };
   const intake = (fieldId, answer, extra = {}) => ({ id: `p-a|${fieldId}`, projectId: "p-a", clientSlug: "alpha", section: "Business", fieldId, fieldLabel: `Question ${fieldId}`, answer, importedAt: 1, ...extra });
-  const empty = { trackedKeyword: [], linkPlanItem: [], placementKit: [], placementVersion: [], authorProfile: [], workItem: [], annotation: [], issue: [], "~tombstones": [] };
+  const empty = { trackedKeyword: [{ id: "p-a|ceramic coating naples", projectId: "p-a", query: "ceramic coating naples", status: "active", addedAt: 1, updatedAt: 1 }], linkPlanItem: [], placementKit: [], placementVersion: [], authorProfile: [], workItem: [], annotation: [], issue: [], "~tombstones": [] };
   const existingService = { id: "p-a|ceramic-coating", projectId: "p-a", name: "Ceramic Coating", nameConfirmed: false, url: "https://alpha.invalid/ceramic/", urlKey: "alpha.invalid/ceramic", keywords: ["ceramic coating naples"], createdAt: 1, updatedAt: 1 };
   const put = await srv.putVault({
     project: [A],
@@ -79,6 +79,18 @@ try {
   assert.deepEqual(cc.keywords, ["ceramic coating naples"], "what was not passed is untouched");
   const ren = await call("upsert_service", { project: "p-a", serviceId: "p-a|ceramic-coating", name: "Ceramic Coatings" });
   assert.equal((await table("servicePage")).find((s) => s.id === "p-a|ceramic-coating").name, "Ceramic Coatings", "renamed, id kept");
+  // Contract §16: the owner's Core tick and the service's main keyword (a tracked keyword only).
+  await call("upsert_service", { project: "p-a", serviceId: "p-a|ceramic-coating", mainKeyword: "ppf naples" }, true);
+  await call("upsert_service", { project: "p-a", serviceId: "p-a|ceramic-coating", core: true, mainKeyword: "Ceramic Coating Naples" });
+  const core = (await table("servicePage")).find((s) => s.id === "p-a|ceramic-coating");
+  assert.deepEqual([core.core, core.mainKeyword], [true, "ceramic coating naples"], "the tick, and the tracked keyword's own spelling");
+  const listed = (await call("list_services", { project: "p-a" })).services.find((s) => s.id === "p-a|ceramic-coating");
+  assert.deepEqual([listed.core, listed.mainKeyword], [true, "ceramic coating naples"]);
+  await call("upsert_service", { project: "p-a", serviceId: "p-a|ceramic-coating", core: false, mainKeyword: null });
+  const off = (await table("servicePage")).find((s) => s.id === "p-a|ceramic-coating");
+  assert.deepEqual([off.core, off.mainKeyword], [undefined, undefined], "untick and clear: the fields go");
+  assert.equal((await call("list_services", { project: "p-a" })).services.find((s) => s.id === "p-a|ceramic-coating").core, false);
+  ok("core services: the tick and the main keyword (tracked keywords only), listed, cleared");
   await call("upsert_service", { project: "p-a", serviceId: "p-a|ceramic-coating", name: "Window Tinting" }, true);
   await call("upsert_service", { project: "p-a", serviceId: "nope", notes: "x" }, true);
   await call("upsert_service", { project: "p-a" }, true);

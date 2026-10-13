@@ -48,7 +48,7 @@ try {
       { id: "sp2", projectId: P.id, url: "https://client.invalid/blog/how-long/", urlKey: "client.invalid/blog/how-long", kind: "blogpost" },
       { id: "sp3", projectId: P2.id, url: "https://other-client.invalid/", urlKey: "other-client.invalid", kind: "home" },
     ],
-    servicePage: [{ id: "sv1", projectId: P.id, name: "Ceramic coating", url: "https://client.invalid/ceramic-coating/", urlKey: "client.invalid/ceramic-coating", keywords: [KW] }],
+    servicePage: [{ id: "sv1", projectId: P.id, name: "Ceramic coating", url: "https://client.invalid/ceramic-coating/", urlKey: "client.invalid/ceramic-coating", keywords: [KW], core: true, mainKeyword: KW }],
     linkPlanItem: [
       { id: "lp1", projectId: P.id, month: "2026-10", targetPage: "https://client.invalid/ceramic-coating/", anchorType: "partial", anchorText: "ceramic coating in Naples", vendorDomain: "gazette.example", price: 160, currency: "USD", fees: 10, status: "verified", liveUrl: "https://gazette.example/a-story", verifiedAt: now - DAY, lastCheck: { checkedAt: now - DAY, statusCode: 200, found: true, outcome: "verified", rel: "dofollow" }, createdAt: now - 5 * DAY, updatedAt: now - DAY },
       { id: "lp2", projectId: P.id, month: "2026-10", targetPage: "https://client.invalid/", anchorType: "branded", status: "planned", createdAt: now - 4 * DAY, updatedAt: now - 4 * DAY },
@@ -126,6 +126,8 @@ try {
   assert.equal(cc.pageKey, "client.invalid/ceramic-coating");
   assert.deepEqual(cc.keywords, [{ query: KW, tier: "money", location: "Naples, FL" }], "the keywords that target the page");
   assert.equal(cc.service.name, "Ceramic coating");
+  // Contract §16: each service says whether it is core and its main keyword.
+  assert.deepEqual(pages.body.services.map((s) => [s.id, s.name, s.core, s.mainKeyword]), [["sv1", "Ceramic coating", true, KW]]);
   const one = await get(`/api/v1/clients/${P.id}/pages?url=${encodeURIComponent("https://www.client.invalid/ceramic-coating")}`);
   assert.equal(one.body.item.url, "https://client.invalid/ceramic-coating/", "a differently written address folds to the same page");
   assert.equal((await get(`/api/v1/clients/${P.id}/pages?url=${encodeURIComponent("https://client.invalid/nothing/")}`)).status, 404);

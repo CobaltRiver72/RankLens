@@ -51,6 +51,8 @@ const serviceOut = (s, kindByKey) => ({
   synonyms: s.synonyms ?? [],
   turnaround: s.turnaround ?? null,
   notes: s.notes ?? null,
+  core: !!s.core,
+  mainKeyword: s.mainKeyword ?? null,
   updatedAt: iso(s.updatedAt),
 });
 
@@ -107,7 +109,7 @@ export function registerServicesTools(server) {
     {
       title: "A client's services",
       description:
-        "Read-only. Every service on the client's Services screen: id, name (and whether the name is confirmed: an unconfirmed one was proposed from a page's address and is never published), the page that sells it and that page's kind, target keywords, brands, tiers with prices and warranties, the Local grid's synonyms, turnaround and notes. Source: the servicePage rows in the hosted vault.",
+        "Read-only. Every service on the client's Services screen: id, name (and whether the name is confirmed: an unconfirmed one was proposed from a page's address and is never published), the page that sells it and that page's kind, target keywords, brands, tiers with prices and warranties, the Local grid's synonyms, turnaround and notes, whether it is a core service and its main keyword. Source: the servicePage rows in the hosted vault.",
       inputSchema: { project: PROJECT },
     },
     guarded(async ({ project }) => {
@@ -137,11 +139,13 @@ export function registerServicesTools(server) {
         synonyms: z.array(z.string().min(1).max(80)).max(30).optional(),
         turnaround: z.string().max(120).nullable().optional().describe('How long the job takes ("1 to 2 days"). Recorded, never published.'),
         notes: z.string().max(2000).nullable().optional(),
+        core: z.boolean().optional().describe("A core service: one the client most wants to win (LinkMap and Market read it). The owner picks these: set it when they say so."),
+        mainKeyword: z.string().max(160).nullable().optional().describe("The service's main keyword: one of the client's tracked keywords (exactly as list_tracked_keywords has it). null clears."),
         dryRun: DRY_RUN,
         evidence: EVIDENCE,
       },
     },
-    guarded(async ({ project, serviceId, name, nameConfirmed, page, keywords, brands, tiers, synonyms, turnaround, notes, dryRun, evidence }) => {
+    guarded(async ({ project, serviceId, name, nameConfirmed, page, keywords, brands, tiers, synonyms, turnaround, notes, core, mainKeyword, dryRun, evidence }) => {
       const p = await resolveProject(project);
       const c = clock();
       const patch = { page, keywords, brands, tiers, synonyms, turnaround, notes };
@@ -152,7 +156,7 @@ export function registerServicesTools(server) {
       let changes = [];
       let after;
       const out = await writeTables(
-        ["project", "servicePage"],
+        ["project", "servicePage", "trackedKeyword"],
         (t) => {
           const proj = (t.project || []).find((x) => x.id === p.id);
           if (!proj || proj.trashedAt) throw new Error(`${p.name} is gone or in the trash.`);
@@ -216,6 +220,15 @@ export function registerServicesTools(server) {
           if (tiers) set("tiers", tiers.map((x) => Object.fromEntries(Object.entries({ name: x.name.trim(), price: x.price?.trim(), warranty: x.warranty?.trim(), notes: x.notes?.trim() }).filter(([, v]) => v))));
           if (turnaround !== undefined) set("turnaround", turnaround ? turnaround.trim() : undefined);
           if (notes !== undefined) set("notes", notes ? notes.trim() : undefined);
+          if (core !== undefined) set("core", core ? true : undefined);
+          if (mainKeyword !== undefined) {
+            if (mainKeyword) {
+              const tracked = (t.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status !== "retired");
+              const hit = tracked.find((k) => k.query.trim().toLowerCase() === mainKeyword.trim().toLowerCase());
+              if (!hit) throw new Error(`"${mainKeyword}" is not one of ${p.name}'s tracked keywords. Track it first (add_tracked_keyword), or pick one of: ${tracked.slice(0, 12).map((k) => k.query).join(", ") || "none"}.`);
+              set("mainKeyword", hit.query);
+            } else set("mainKeyword", undefined);
+          }
           changes = log.filter((x) => x.field !== "warning");
           after = next;
           const warnings = log.filter((x) => x.field === "warning").map((x) => x.after);

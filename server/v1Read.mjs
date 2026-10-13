@@ -235,7 +235,8 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
       ...envelope(p),
       items: pg.items,
       nextCursor: pg.nextCursor,
-      services: services.map((s) => ({ name: s.name, url: s.url ?? null, keywords: s.keywords ?? [], brands: s.brands ?? [] })),
+      // Contract §16: `core` (the owner's tick) and `mainKeyword` (the service's money keyword, a tracked keyword's query, or null).
+      services: services.map((s) => ({ id: s.id, name: s.name, url: s.url ?? null, keywords: s.keywords ?? [], brands: s.brands ?? [], core: !!s.core, mainKeyword: s.mainKeyword ?? null })),
     });
   });
 

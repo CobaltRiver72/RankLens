@@ -1347,3 +1347,19 @@ changes: [{type, what}], scores: {content: {before, after}, links: {before, afte
     (`rank-checks`, `map-pack` with the Google checks on, `gbp`, `ai`, `competitor-pulls`, `url-inspection`: Search Console connected; `page-watch` and `reports`: every client with a site / every client).
     `lastRunAt` and `lastError` come from each scheduler's own store; `nextRunAt` is by its own rule (a time in the past means "due at the next tick"), and null when it is off or its timer is
     switched off on this server (`timerOff: true`). `competitor-pulls` has no error record, so its `lastError` is always null.
+
+## 16. Core services (v1.13, 2026-10-14; asked by the LinkMap PM for the owner, built by the RankLens PM)
+The owner picks each client's **core services** in ONE place: RankLens's Services screen (a "Core service" tick and a "Main keyword"
+picker on each service), or the MCP (`upsert_service` with `core` and `mainKeyword`). LinkMap only reads them.
+
+- **The read:** `GET /api/v1/clients/:id/pages` (scope `read`, as today). Its `services` items are now
+  `{id, name, url, keywords, brands, core, mainKeyword}`:
+  - `core`: `true | false` (false when never ticked; existing services are false);
+  - `mainKeyword`: the service's money keyword, exactly as the tracked keyword's query is written, or `null`. Only a tracked keyword
+    of the client can be picked.
+- No separate `/services` route: the services already sit on `/pages`, next to the pages they sell.
+- **The MCP:**
+  - `list_services` returns `core` and `mainKeyword`;
+  - `upsert_service` takes `core` (true or false) and `mainKeyword` (a tracked keyword's query, or null to clear). An untracked
+    keyword is refused with the list of tracked ones.
+- **Rules:** the usual envelope, a tolerant read, and 404 means "not offered yet".

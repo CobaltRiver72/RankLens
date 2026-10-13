@@ -1181,6 +1181,8 @@ Write (dryRun: true first). With serviceId it changes that service; without, it 
 | `synonyms` | string[] |  |  |
 | `turnaround` | string \| null |  | How long the job takes ("1 to 2 days"). Recorded, never published. |
 | `notes` | string \| null |  |  |
+| `core` | boolean |  | A core service: one the client most wants to win (LinkMap and Market read it). The owner picks these: set it when they say so. |
+| `mainKeyword` | string \| null |  | The service's main keyword: one of the client's tracked keywords (exactly as list_tracked_keywords has it). null clears. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 
@@ -2632,7 +2634,7 @@ _No input._
 
 ### `list_services`
 
-Read-only. Every service on the client's Services screen: id, name (and whether the name is confirmed: an unconfirmed one was proposed from a page's address and is never published), the page that sells it and that page's kind, target keywords, brands, tiers with prices and warranties, the Local grid's synonyms, turnaround and notes. Source: the servicePage rows in the hosted vault.
+Read-only. Every service on the client's Services screen: id, name (and whether the name is confirmed: an unconfirmed one was proposed from a page's address and is never published), the page that sells it and that page's kind, target keywords, brands, tiers with prices and warranties, the Local grid's synonyms, turnaround and notes, whether it is a core service and its main keyword. Source: the servicePage rows in the hosted vault.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
