@@ -31,6 +31,12 @@ function costText(m: Move): string {
 /** How many markets a move helps: MK-DATA-2's `marketsHelped` when the data sends it, else the markets it names. */
 const helped = (m: Move): number => (m as Move & { marketsHelped?: number }).marketsHelped ?? m.markets.length;
 
+/** A bundle of low-value fixes ("small fixes (4)") names what is in it (MK-DATA-2: `group: "small"`, `items`). */
+const bundled = (m: Move): string[] => ((m as Move & { group?: string; items?: string[] }).group === "small" ? ((m as Move & { items?: string[] }).items ?? []) : []);
+
+/** "Helps 3 markets", or "Site-wide" when the fix touches no market's own page. */
+const helpsText = (m: Move): string => (helped(m) === 0 ? "Site-wide: no market's own page" : `Helps ${helped(m)} market${helped(m) === 1 ? "" : "s"}`);
+
 function AddToWorkPlan({ move, project, sample }: { move: Move; project: Project | null; sample: boolean }) {
   const key = `market:${move.id}`;
   const projectId = project?.id ?? null;
@@ -112,12 +118,19 @@ function MoveCard({ move, rank, data, project, sample, nav }: { move: Move; rank
           <div>
             <h3 className="text-sm font-semibold">{move.title}</h3>
             <p className="text-xs text-muted-foreground">{move.why}</p>
+            {bundled(move).length > 0 && (
+              <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
+                {bundled(move).map((i) => (
+                  <li key={i}>{i}</li>
+                ))}
+              </ul>
+            )}
           </div>
           <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-xs sm:grid-cols-3">
             <div>
               <dt className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Gain</dt>
               <dd>
-                Helps {helped(move)} market{helped(move) === 1 ? "" : "s"}{" "}
+                {helpsText(move)}{" "}
                 <Badge variant={move.gain.basis === "estimate" ? "warning" : "success"} title={move.gain.note}>
                   {move.gain.basis === "estimate" ? "Estimate" : "From your own results"}
                 </Badge>

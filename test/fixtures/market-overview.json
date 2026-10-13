@@ -828,7 +828,8 @@
       },
       "evidence": [
         "linkmap: 34 redirecting links, 8 broken"
-      ]
+      ],
+      "hours": null
     },
     {
       "id": "move-merge-ceramic",
@@ -857,7 +858,8 @@
       },
       "evidence": [
         "cannibalisation: /ceramic-coating and /ceramic-coating-guide"
-      ]
+      ],
+      "hours": null
     },
     {
       "id": "move-ai-directories",
@@ -886,7 +888,8 @@
       },
       "evidence": [
         "ai_sources: 0 of 54 answers cite the shop"
-      ]
+      ],
+      "hours": null
     },
     {
       "id": "move-rework-tint",
@@ -914,7 +917,8 @@
       },
       "evidence": [
         "checks: not in the top 20 on the two Naples tint searches"
-      ]
+      ],
+      "hours": null
     },
     {
       "id": "move-switch-measurement",
@@ -948,7 +952,8 @@
       },
       "evidence": [
         "coverage: map pack, grid and demand off"
-      ]
+      ],
+      "hours": null
     }
   ],
   "timeline": {

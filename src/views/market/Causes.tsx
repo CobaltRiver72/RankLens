@@ -23,6 +23,7 @@ function CauseRow({ cause, data, nav }: { cause: Cause; data: MarketOverview; na
     const m = marketById(data, id);
     return m ? marketTitle(m) : id;
   });
+  const pages = (cause as Cause & { pages?: { total: number; onTargets: number } }).pages;
   return (
     <li className="space-y-1.5 border-b p-4 last:border-b-0">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -32,6 +33,16 @@ function CauseRow({ cause, data, nav }: { cause: Cause; data: MarketOverview; na
       <p className="text-xs text-muted-foreground">{cause.evidence}</p>
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-[11px] text-muted-foreground">Hurts</span>
+        {names.length === 0 && (
+          <Badge variant="outline" className="text-[11px] font-normal">
+            Whole site, no market's own page
+          </Badge>
+        )}
+        {pages && (
+          <span className="text-[11px] text-muted-foreground">
+            on {pages.total} page{pages.total === 1 ? "" : "s"}, {pages.onTargets} of them market pages or linking to one
+          </span>
+        )}
         {names.map((n) => (
           <Badge key={n} variant="outline" className="text-[11px] font-normal">
             {n}
