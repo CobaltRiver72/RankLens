@@ -381,10 +381,10 @@ const run = (id: string, promptId: string, platform: any, mentioned: boolean, na
   const row = fleetRow(o, before);
   assert.equal(row.markets, 2);
   assert.equal(row.won, 1);
-  const svc = row.services.find((s) => s.service === "ceramic coating")!;
+  const svc = row.services.find((s) => s.service === "Ceramic coating")!;
   assert.equal(svc.won, 1);
   assert.equal(svc.gainedThisWeek, 1, "ceramic Naples went from close to won this week");
-  assert.equal(row.services.find((s) => s.service === "ppf")!.lostThisWeek, 0);
+  assert.equal(row.services.find((s) => s.service === "PPF")!.lostThisWeek, 0);
   assert.deepEqual(row.coverage, { measured: 1, partial: 1, off: 3 }, "organic measured; AI partial; map pack, grid and AI Overview off");
   ok("overview on SFSC's state: map pack and grid 'off' not 0, AI partial with its sample, chosen-but-not-ranking flagged per place, the AI-sources cause says 0 of 6, the fleet counts a market won this week");
 }

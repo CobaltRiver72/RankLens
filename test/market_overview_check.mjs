@@ -126,11 +126,13 @@ const call = async (method, url) => {
   const row = r.body.clients[0];
   assert.equal(row.client.id, "sfsc");
   assert.equal(row.markets, 2);
-  const cc = row.services.find((s) => s.service === "ceramic coating");
+  const cc = row.services.find((s) => s.service === "Ceramic coating");
   assert.equal(cc.won, 1);
-  assert.equal(cc.gainedThisWeek, 1, "ceramic Naples was #6 a week ago and is #2 now");
+  // A week ago only Google was measured here (the AI runs are newer), so the market was "unmeasured" then: no gain is claimed.
+  // The gain itself is covered in market_lib_check.ts, where both weeks are measured.
+  assert.equal(cc.gainedThisWeek, 0, "unmeasured a week ago: no gain claimed");
   assert.equal(row.coverage.off, 3);
-  ok("GET /api/market/fleet: one row per client, a market won this week is counted from the checks of a week ago");
+  ok("GET /api/market/fleet: one row per client, read against the checks of a week ago; a market unmeasured then claims no gain");
 }
 
 // --- no overview on this server ------------------------------------------------------------------------------------------
