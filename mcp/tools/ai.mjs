@@ -3,7 +3,9 @@
 //   suggest_ai_prompts    READ. Prompts generated from the tracked keywords (writes nothing; the user reviews and saves).
 //   set_ai_prompts        WRITE (dryRun first). Replace the saved prompt list. Never switches tracking on; with tracking ON, more prompts cost more (confirm).
 //   ai_visibility         READ. Scores per platform, trend, share of voice, what changed, and the prompts × platforms matrix.
-//   ai_answer             READ. One prompt on one platform: every run's answer, who was named, the sources.
+//   ai_answer             READ. One prompt on one platform: every run's answer, who was named, the sources. A keyword run too (the keyword as typed).
+//   ai_keyword_visibility READ. Each tracked keyword as typed across Google's AI Overview (from the Google check), AI Mode and the chat assistants.
+//   run_ai_keyword_check  COSTS MONEY (dry run first). Ask every tracked keyword of AI Mode and the chat assistants now.
 // Numbers are "named in N of M runs", never a percentage without its sample; Claude and Perplexity answers (when on) are API answers
 // that may differ from the app. Nothing here sends anything by itself: the switch is the user's, in the app.
 import { z } from "zod";
@@ -11,6 +13,7 @@ import { promptId, promptProblem } from "../../src/lib/ai/prompts.ts";
 import { MAX_PROMPTS, MAX_STARRED, DEFAULT_TRACKING } from "../../src/lib/ai/types.ts";
 import { aiCost, trackingForTier } from "../../src/lib/ai/cost.ts";
 import { isPlatformId, platformOf } from "../../src/lib/ai/platforms.ts";
+import { KEYWORD_PLATFORMS, isKeywordId, keywordCost, keywordPlatformsOf, keywordLine, keywordOfId } from "../../src/lib/ai/keywords.ts";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { authedFetch } from "../vaultSource.mjs";
@@ -163,14 +166,16 @@ export function registerAiTools(server) {
     {
       title: "One AI answer in full",
       description:
-        "Read-only. One prompt on one platform: every run for the newest cycles with the answer text, whether the client was named, at what rank, cited or not, which competitors were named, the sources, the model and where it was asked from, and the provider's check link. Platform ids: chatgpt, gemini, ai_overview, ai_mode, copilot (and claude, perplexity when on).",
-      inputSchema: { project: PROJECT, prompt: z.string().describe("The prompt's id (from ai_prompts) or its exact text."), platform: z.string() },
+        "Read-only. One prompt on one platform: every run for the newest cycles with the answer text, whether the client was named, at what rank, cited or not, which competitors were named, the sources, the model and where it was asked from, and the provider's check link. Platform ids: chatgpt, gemini, ai_overview, ai_mode, copilot (and claude, perplexity when on). It also reads a KEYWORD run (the keyword exactly as typed, asked of a platform): pass keyword: true and the keyword as `prompt` (or its id, which starts 'kw:'). Google's AI Overview on a keyword is read from the Google check, not run: see ai_keyword_visibility.",
+      inputSchema: { project: PROJECT, prompt: z.string().describe("The prompt's id (from ai_prompts) or its exact text; with keyword: true, the tracked keyword."), platform: z.string(), keyword: z.boolean().optional().describe("true: `prompt` is a tracked keyword (a keyword run), not a saved prompt.") },
     },
-    guarded(async ({ project, prompt, platform }) => {
+    guarded(async ({ project, prompt, platform, keyword }) => {
       const p = await resolveProject(project);
       const hit = (await savedPrompts(p.id)).find((x) => x.id === prompt || x.text.trim().toLowerCase() === String(prompt).trim().toLowerCase());
-      const out = await ai("GET", `cell?client=${q(p.id)}&prompt=${q(hit?.id ?? prompt)}&platform=${q(platform)}`);
-      return json({ project: projectRef(p), platform: out.platform, prompt: out.prompt, runs: out.runs.map((r) => ({ ...r, cycleAt: iso(r.cycleAt), doneAt: iso(r.doneAt) })) });
+      // A keyword run: its id is "kw:" + the keyword, or the keyword itself with `keyword: true`.
+      const id = hit?.id ?? (keyword && !isKeywordId(prompt) ? `kw:${String(prompt).trim().replace(/\s+/g, " ").toLowerCase()}` : prompt);
+      const out = await ai("GET", `cell?client=${q(p.id)}&prompt=${q(id)}&platform=${q(platform)}`);
+      return json({ project: projectRef(p), platform: out.platform, prompt: out.prompt, ...(isKeywordId(id) ? { keyword: keywordOfId(id) } : {}), runs: out.runs.map((r) => ({ ...r, cycleAt: iso(r.cycleAt), doneAt: iso(r.doneAt) })) });
     }),
   );
 
@@ -248,18 +253,22 @@ export function registerAiTools(server) {
         apiPromptLimit: z.number().int().min(1).max(100).optional(),
         mentions: z.boolean().optional().describe("Monthly LLM Mentions discovery (about $0.62 a month). Switching it ON costs money: confirm."),
         sentiment: z.boolean().optional().describe("Read the sentiment of each sentence that names the client (about $0.001 each). Switching it ON costs money: confirm."),
+        keywords: z.boolean().optional().describe("Ask each tracked keyword, exactly as typed, of AI Mode and the chat assistants (its own cost per keyword per platform; independent of `on`). Switching it ON costs money: confirm. Google's AI Overview on each keyword is read from the Google check for free whether or not this is on."),
+        keywordPlatforms: z.array(z.string()).optional().describe("Which platforms the keywords go to: any of ai_mode, chatgpt, gemini, copilot, claude, perplexity (default all six; claude and perplexity wait for run_ai_pilot)."),
         samples: z.record(z.string(), z.number().int().min(1).max(5)).optional().describe('Answers collected per prompt each cycle, by platform, e.g. { "chatgpt": 3 } (1-5; more samples = a steadier number and a higher cost: confirm when tracking is ON). Platforms not named keep theirs.'),
         confirm: z.boolean().optional(),
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, on, tier, platforms, cadence, starredDaily, apiPromptLimit, mentions, sentiment, samples, confirm, dryRun }) => {
+    guarded(async ({ project, on, tier, platforms, cadence, starredDaily, apiPromptLimit, mentions, sentiment, keywords, keywordPlatforms, samples, confirm, dryRun }) => {
       const p = await resolveProject(project);
       const settings = await ai("GET", `settings?client=${q(p.id)}`);
       const prompts = await savedPrompts(p.id);
       const cur = { ...DEFAULT_TRACKING, ...(settings.tracking ?? {}) };
       let next = tier ? trackingForTier(tier, { ...cur, ...(platforms ? { platforms } : {}) }) : { ...cur, ...(platforms ? { platforms, tier: "custom" } : {}) };
-      next = { ...next, ...(on !== undefined ? { on } : {}), ...(cadence ? { cadence } : {}), ...(starredDaily !== undefined ? { starredDaily } : {}), ...(apiPromptLimit ? { apiPromptLimit } : {}), ...(mentions !== undefined ? { mentions } : {}), ...(sentiment !== undefined ? { sentiment } : {}) };
+      next = { ...next, ...(on !== undefined ? { on } : {}), ...(cadence ? { cadence } : {}), ...(starredDaily !== undefined ? { starredDaily } : {}), ...(apiPromptLimit ? { apiPromptLimit } : {}), ...(mentions !== undefined ? { mentions } : {}), ...(sentiment !== undefined ? { sentiment } : {}), ...(keywords !== undefined ? { keywords } : {}), ...(keywordPlatforms ? { keywordPlatforms } : {}) };
+      const badK = (keywordPlatforms ?? []).filter((x) => !KEYWORD_PLATFORMS.includes(x));
+      if (badK.length) throw new Error(`${badK.join(", ")} can't take keywords (use: ${KEYWORD_PLATFORMS.join(", ")}).`);
       if (samples) {
         const badS = Object.keys(samples).filter((x) => !isPlatformId(x));
         if (badS.length) throw new Error(`Unknown platform ${badS.join(", ")} in samples.`);
@@ -272,8 +281,14 @@ export function registerAiTools(server) {
       const measured = Object.fromEntries(Object.entries(settings.measured ?? {}).map(([k, v]) => [k, v.usd]));
       const cost = aiCost(next, prompts, measured);
       const before = aiCost(cur, prompts, measured);
-      const spendsMore = (next.on && !cur.on) || ((next.on || next.mentions) && cost.monthlyUsd > before.monthlyUsd + 0.004);
-      const summary = `${next.on ? "ON" : "OFF"}${next.mentions ? ", monthly discovery ON" : ""}${next.sentiment ? ", sentiment ON" : ""}: ${cost.cycleRuns} runs per ${next.cadence === "weekly" ? "week" : "month"}${next.starredDaily ? " plus the starred prompts daily" : ""}, about $${cost.monthlyUsd.toFixed(2)} a month${cost.estimate ? " (an estimate)" : ""}.`;
+      // The keyword runs: priced with the platforms that will actually run (Claude and Perplexity wait for their price).
+      const trackedKw = ((await readTables(["trackedKeyword"])).tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active");
+      const kwOf = (t) => keywordCost({ ...t, keywords: true, keywordPlatforms: keywordPlatformsOf(t).filter((id) => !platformOf(id)?.needsPilot || settings.measured?.[id]) }, trackedKw, measured);
+      const kwNext = next.keywords ? kwOf(next) : null;
+      const kwBefore = cur.keywords ? kwOf(cur) : null;
+      const kwSpendsMore = !!kwNext && (!kwBefore || kwNext.monthlyUsd > kwBefore.monthlyUsd + 0.004);
+      const spendsMore = (next.on && !cur.on) || ((next.on || next.mentions) && cost.monthlyUsd > before.monthlyUsd + 0.004) || kwSpendsMore;
+      const summary = `${next.on ? "ON" : "OFF"}${next.mentions ? ", monthly discovery ON" : ""}${next.sentiment ? ", sentiment ON" : ""}${kwNext ? `, keyword AI ON (${kwNext.cycleRuns} runs per ${next.cadence === "weekly" ? "week" : "month"}, about $${kwNext.monthlyUsd.toFixed(2)} a month${kwNext.estimate ? ", an estimate" : ""})` : ""}: ${cost.cycleRuns} runs per ${next.cadence === "weekly" ? "week" : "month"}${next.starredDaily ? " plus the starred prompts daily" : ""}, about $${cost.monthlyUsd.toFixed(2)} a month${cost.estimate ? " (an estimate)" : ""}.`;
       if (spendsMore && confirm !== true) return json({ project: projectRef(p), dryRun: true, wouldBe: next, costAsSet: cost, summary: `Would switch tracking ${summary} Nothing was changed: pass confirm: true after the user's yes.` });
       const c = clock();
       const out = await writeTables(
@@ -285,7 +300,55 @@ export function registerAiTools(server) {
         },
         { dryRun },
       );
-      return json({ project: projectRef(p), ...writeReport(dryRun ? `Would set AI tracking to ${summary}` : `AI tracking is now ${summary}`, out), costAsSet: cost });
+      return json({ project: projectRef(p), ...writeReport(dryRun ? `Would set AI tracking to ${summary}` : `AI tracking is now ${summary}`, out), costAsSet: cost, ...(kwNext ? { keywordCostAsSet: kwNext } : {}) });
+    }),
+  );
+
+  server.registerTool(
+    "ai_keyword_visibility",
+    {
+      title: "How visible a client is in AI answers to its keywords",
+      description:
+        "Read-only. Each tracked keyword exactly as typed (\"ppf naples\"), across the places that answer it: Google's AI Overview on that search (read from the Google check: free, no run), AI Mode and the chat assistants (ChatGPT, Gemini, Copilot, Claude, Perplexity: the keyword switch, off until the user turns it on). Per keyword and platform: named or not, the position among the businesses named, whether the client's site is cited, when. 'named on 3 of 5' counts the platforms read, never a bare percentage. A keyword that names the client is a brand check and is not counted. googleAiOverview says 'shown', 'none' (Google showed no AI Overview on that search) or 'unread' (shown, but it loads late and the check did not read it); checks made before the box was kept say nothing. Different from ai_visibility, which is about the saved prompts (questions).",
+      inputSchema: { project: PROJECT },
+    },
+    guarded(async ({ project }) => {
+      const p = await resolveProject(project);
+      const k = await ai("GET", `keywords?client=${q(p.id)}`);
+      return json({
+        project: projectRef(p),
+        keywordSwitchOn: k.on,
+        keywordsCounted: k.board.rows.filter((r) => !r.brand).length,
+        namedOverall: k.board.named,
+        googleAiOverviewKeptFrom: k.overviewKeptFrom,
+        keywords: k.board.rows.map((r) => ({
+          keyword: r.keyword,
+          ...(r.brand ? { brandCheck: true } : {}),
+          summary: keywordLine(r),
+          named: r.named,
+          cited: r.cited,
+          googleAiOverview: r.overview ? { state: r.overview.state, at: iso(r.overview.at), checkId: r.overview.checkId } : null,
+          platforms: Object.fromEntries(Object.entries(r.reads).map(([id, x]) => [id, { named: x.mentioned, rank: x.rank, siteCited: x.cited, at: iso(x.at), fromGoogleCheck: x.fromGoogleCheck, namedBusinesses: x.named.map((n) => n.name), sources: x.sources.slice(0, 8).map((s) => s.domain) }])),
+        })),
+        ...(k.on ? {} : { note: `Only Google's AI Overview is read (free). AI Mode and the chat assistants are off: switching them on costs about $${k.preview.cost.monthlyUsd.toFixed(2)} a month for ${k.preview.keywords} keywords${k.preview.cost.estimate ? " (an estimate)" : ""}; set_ai_tracking with keywords: true, after the user's yes.` }),
+        status: k.status,
+      });
+    }),
+  );
+
+  server.registerTool(
+    "run_ai_keyword_check",
+    {
+      title: "Ask every tracked keyword of AI Mode and the chat assistants now",
+      description:
+        "Costs money (DataForSEO, and the model providers for Claude and Perplexity): a dry run until confirm: true, so always call it first without confirm, show the user the number of runs and the cost, and run it only on their yes. Needs the client's keyword switch ON (set_ai_tracking with keywords: true, after the user's yes). A new cycle: every tracked keyword exactly as typed on every keyword platform. Answers arrive within minutes to an hour; read them with ai_keyword_visibility. The server's daily AI spend limit still applies. Google's AI Overview is not run here: it comes free with each Google check.",
+      inputSchema: { project: PROJECT, confirm: z.boolean().optional().describe("true: send the runs. Omit: only say what it would cost.") },
+    },
+    guarded(async ({ project, confirm }) => {
+      const p = await resolveProject(project);
+      const out = await ai("POST", `keywords/run?client=${q(p.id)}`, { confirm: confirm === true });
+      if (out.dryRun) return json({ project: projectRef(p), dryRun: true, wouldSend: out.runs, keywords: out.keywords, platforms: out.platforms, costUsd: out.costUsd, estimate: out.estimate, needsPilot: out.needsPilot, summary: `Would send ${out.runs} runs (${out.keywords} keywords on ${out.platforms.length} platforms) for about $${out.costUsd}${out.estimate ? " (an estimate)" : ""}. Nothing was sent: pass confirm: true after the user's yes.` });
+      return json({ project: projectRef(p), sent: out.run.posted, queued: out.run.queued, costUsd: out.run.costUsd, stopped: out.run.stopped ?? null, error: out.run.error ?? null, note: "The answers arrive within minutes to an hour. Read them with ai_keyword_visibility." });
     }),
   );
 

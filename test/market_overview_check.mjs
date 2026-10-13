@@ -137,7 +137,7 @@ const call = async (method, url) => {
   // A week ago only Google was measured here (the AI runs are newer), so the market was "unmeasured" then: no gain is claimed.
   // The gain itself is covered in market_lib_check.ts, where both weeks are measured.
   assert.equal(cc.gainedThisWeek, 0, "unmeasured a week ago: no gain claimed");
-  assert.equal(row.coverage.off, 3);
+  assert.equal(row.coverage.off, 4);
   ok("GET /api/market/fleet: one row per client, read against the checks of a week ago; a market unmeasured then claims no gain");
 }
 

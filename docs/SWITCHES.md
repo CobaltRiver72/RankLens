@@ -22,6 +22,8 @@ their first real request runs the first time you switch them on, and costs cents
 | AI visibility "Core" (ChatGPT, Gemini, AI Overviews, AI Mode, Copilot; weekly) | AI Visibility → Settings | ~$1.30 | No |
 | AI visibility: Claude and Perplexity | AI Visibility → Settings, after the price check | unknown until the 10-call price check (your yes) | No |
 | AI: LLM Mentions monthly discovery | AI Visibility → Settings | ~$0.62 | No |
+| AI: each keyword as typed (AI Mode, ChatGPT, Gemini, Copilot; Claude and Perplexity after their price check; weekly) | AI Visibility → Settings → "Ask each keyword of the AIs" | ~$0.4 for 16 keywords on the four cheap platforms; ~$3 with Claude and Perplexity (estimate) | No |
+| Google's AI Overview on each keyword | nothing to switch: read from the daily Google check | $0 (only what the check already shows; the check does not wait for a late-loading box) | No |
 | AI: sentiment | AI Visibility → Settings | a fraction of a cent per answer | No |
 | Send to LinkMap | Link Plan → LinkMap panel | $0 in RankLens (LinkMap caps its own: $0.05 a job, $1 a day) | Yes. SFSC is on; Jev off. |
 | Monthly client reports | automatic (drafts on the 4th) → Reports → Approve | $0 | Built; the first drafts arrive on the next 4th |

@@ -302,7 +302,7 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
     }
   }
   // The keyword runs (the keyword as typed, in the assistants and Google's AI Overview): AI-KW's input, kept as it comes.
-  const aiKeywordRuns = (i as { aiKeywordRuns?: readonly (RunRow & { keyword: string })[] }).aiKeywordRuns ?? [];
+  const aiKeywordRuns = i.aiKeywordRuns ?? [];
   const entities = buildEntities({
     marketOfKeyword,
     organic,

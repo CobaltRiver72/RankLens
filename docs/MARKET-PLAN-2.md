@@ -115,3 +115,16 @@ Not run (no tests, tsc, dev server or browser on the laptop). The PM merges, tes
   (`src/views/rank/CompetitorsSheet.tsx`). SERP Explorer sheet: chips on each Google and map result (`SerpDetailSheet.tsx`). Map grid "Who owns the
   map" and AI Visibility → Competitors carry the chips too. Shared: `src/views/market/Chips.tsx`, `src/lib/market/useCompetitorMap.ts` (one read a minute).
 - **Test:** `test/competitor_map_check.ts` (written, not run).
+
+## Built: part 2, AI-KW (2026-10-13, branch claude/ai-kw)
+- **Keyword runs** are ordinary AI runs (`ai_run`) with prompt id `kw:<keyword>` and prompt kind `keyword`. `AiStore.rows()` leaves them out, so no
+  question number changed; `keywordRows()` reads them. Switch: `aiTracking.keywords` (+ `keywordPlatforms`), off by default, independent of `on`; its own
+  weekly/monthly cycle, one sample per platform (`src/lib/ai/keywords.ts`: ids, plan, price, board). Cost is shown in Settings and the MCP before the switch.
+- **Google AI Overview** is kept from the Google check: `companion/providers/dataforseo.mjs` keeps the `ai_overview` item (text ≤1,200 chars as `description`, ≤10
+  `references`), the market store keeps it in `serp_item` (`ai_overview`, text and references in `extra`), `overviewRead()` reads who it names with the AI store's own
+  matching. A check made before `OVERVIEW_KEPT_FROM` (set it to the deploy day) says nothing; a check without the box after it reads "none shown".
+  The check does not send `load_async_ai_overview`, so a box Google loads late is "shown, not read" (not counted). Asking for it costs extra per check: not done.
+- **AI Visibility** gets a Keywords tab (Prompts is now labelled Questions). `GET /api/ai/keywords`, `POST /api/ai/keywords/run`; MCP `ai_keyword_visibility`,
+  `run_ai_keyword_check`, `ai_answer` with `keyword: true`, `set_ai_tracking` with `keywords` / `keywordPlatforms`.
+- **Market**: new place `aiKeyword` ("AI · keyword"), a cell per market, a coverage row (switch kind `aiKeywords`), "who is ahead", a timeline series, a Scoreboard
+  column. `OverviewInputs.aiKeywordRuns` / `aiKeywordOverviews` are filled in `server/marketOverview.mjs` (brand keywords left out).

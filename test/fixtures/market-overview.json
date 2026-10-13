@@ -37,7 +37,7 @@
       "costPerMonthUsd": 0.52,
       "switch": {
         "kind": "gridSchedule",
-        "label": "Weekly 7×7 map grid",
+        "label": "Weekly 7\u00d77 map grid",
         "tool": "set_grid_schedule"
       },
       "note": "not measured"
@@ -54,6 +54,19 @@
         "tool": "set_ai_tracking"
       },
       "note": "one reading (7 Oct), 54 answers"
+    },
+    {
+      "place": "aiKeyword",
+      "state": "off",
+      "cadence": "off",
+      "lastAt": null,
+      "costPerMonthUsd": 0.66,
+      "switch": {
+        "kind": "aiKeywords",
+        "label": "AI for each keyword (AI Mode + chat assistants, weekly)",
+        "tool": "set_ai_tracking"
+      },
+      "note": "not measured"
     },
     {
       "place": "aiOverview",
@@ -128,13 +141,22 @@
           "state": "losing",
           "value": 0.125,
           "label": "named in 2 of 16 answers",
-          "detail": "16 prompts × 1 sample; ChatGPT, Gemini, AI Mode, Copilot; its pages cited in 0",
+          "detail": "16 prompts \u00d7 1 sample; ChatGPT, Gemini, AI Mode, Copilot; its pages cited in 0",
           "checkedAt": "2026-10-07T09:00:00.000Z",
           "place": "Naples, Florida",
           "proof": {
             "kind": "ai",
             "id": "ai|cc-naples|chatgpt"
           }
+        },
+        "aiKeyword": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
         },
         "aiOverview": {
           "state": "close",
@@ -216,13 +238,22 @@
           "state": "losing",
           "value": 0.0625,
           "label": "named in 1 of 16 answers",
-          "detail": "16 prompts × 1 sample; ChatGPT, Gemini, AI Mode, Copilot",
+          "detail": "16 prompts \u00d7 1 sample; ChatGPT, Gemini, AI Mode, Copilot",
           "checkedAt": "2026-10-07T09:00:00.000Z",
           "place": "Naples, Florida",
           "proof": {
             "kind": "ai",
             "id": "ai|ppf-naples|chatgpt"
           }
+        },
+        "aiKeyword": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
         },
         "aiOverview": {
           "state": "off",
@@ -296,13 +327,22 @@
           "state": "losing",
           "value": 0,
           "label": "named in 0 of 8 answers",
-          "detail": "8 prompts × 1 sample; ChatGPT, Gemini",
+          "detail": "8 prompts \u00d7 1 sample; ChatGPT, Gemini",
           "checkedAt": "2026-10-07T09:00:00.000Z",
           "place": "Naples, Florida",
           "proof": {
             "kind": "ai",
             "id": "ai|wt-naples|chatgpt"
           }
+        },
+        "aiKeyword": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
         },
         "aiOverview": {
           "state": "off",
@@ -375,13 +415,22 @@
           "state": "losing",
           "value": 0.25,
           "label": "named in 2 of 8 answers",
-          "detail": "8 prompts × 1 sample; ChatGPT, Gemini",
+          "detail": "8 prompts \u00d7 1 sample; ChatGPT, Gemini",
           "checkedAt": "2026-10-07T09:00:00.000Z",
           "place": "Naples, Florida",
           "proof": {
             "kind": "ai",
             "id": "ai|boat-naples|chatgpt"
           }
+        },
+        "aiKeyword": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
         },
         "aiOverview": {
           "state": "off",
@@ -454,6 +503,15 @@
           "place": null,
           "proof": null
         },
+        "aiKeyword": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
+        },
         "aiOverview": {
           "state": "off",
           "value": null,
@@ -516,6 +574,15 @@
           "proof": null
         },
         "ai": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
+        },
+        "aiKeyword": {
           "state": "off",
           "value": null,
           "label": "not measured",
