@@ -5,8 +5,6 @@
 // no chart library, so it draws the same inside a sheet at any width.
 // ---------------------------------------------------------------------------
 
-import * as React from "react";
-
 export interface ChartPoint {
   /** Milliseconds. */
   at: number;
