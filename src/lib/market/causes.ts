@@ -41,6 +41,8 @@ export interface CauseInputs {
 }
 
 const OPEN = new Set(["open", "verified", "in-progress"]);
+/** Sources AI cites that no business can be listed on (Google's own pages and image servers, the data provider). */
+const NOT_LISTABLE = /(^|\.)(google\.com|googleusercontent\.com|gstatic\.com|googleapis\.com|dataforseo\.com)$/;
 const SEVERITY_ORDER = { critical: 0, high: 1, medium: 2, low: 3 } as const;
 const MAX_ISSUE_CAUSES = 14;
 
@@ -93,11 +95,16 @@ export function buildCauses(i: CauseInputs): Cause[] {
   // 3. AI sources the client isn't on.
   const s = i.aiSources;
   if (s && s.runs > 0 && s.clientCitedRuns / s.runs < 0.1) {
-    const top = s.uncited.slice(0, 4).map((x) => x.domain);
+    // Only places a business can be listed on: not Google's own servers, not a competitor's site, not the client's.
+    const rivals = new Set(i.markets.flatMap((m) => m.ahead.map((a) => a.entityId.toLowerCase())));
+    const top = s.uncited
+      .map((x) => x.domain.toLowerCase().replace(/^www\./, ""))
+      .filter((d) => !NOT_LISTABLE.test(d) && !rivals.has(d))
+      .slice(0, 5);
     // Not gated on the AI cells: a market whose AI is not measured is still a market AI never cites the client for.
     const measuredHurt = hurt(i.markets, "ai");
     const markets = measuredHurt.length ? measuredHurt : i.markets.filter((m) => m.status !== "won").map((m) => m.id);
-    if (markets.length) out.push({ id: "cause-ai-sources", place: "ai", markets, title: "AI answers don't cite the client's pages", evidence: `${s.clientCitedRuns} of ${s.runs} answers cite the client's pages${top.length ? `; the sources AI uses: ${top.join(", ")}` : ""}`, source: "aiSources" });
+    if (markets.length) out.push({ id: "cause-ai-sources", place: "ai", markets, title: "AI answers don't cite the client's pages", evidence: `${s.clientCitedRuns} of ${s.runs} answers cite the client's pages${top.length ? `; places AI reads that could list you: ${top.join(", ")}` : ""}`, source: "aiSources" });
   }
 
   // 4. The backlink gap and the GBP gap.

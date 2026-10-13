@@ -261,7 +261,13 @@ const run = (id: string, promptId: string, platform: any, mentioned: boolean, na
   assert.ok(moves.length > 0);
   assert.ok(moves.every((x) => x.gain.basis === "estimate"), "no playbook evidence: every gain is an estimate");
   assert.ok(!moves.some((x) => /disavow/i.test(`${x.title} ${x.why}`)), "never a disavow");
-  for (let i = 1; i < moves.length; i++) assert.ok(moves[i - 1].score >= moves[i].score, "ranked by gain / cost, best first");
+  {
+    // Ranked moves first, best gain per hour first; switching a place on comes after them.
+    const ranked = moves.filter((m) => m.action.kind !== "switchOn");
+    for (let i = 1; i < ranked.length; i++) assert.ok(ranked[i - 1].score >= ranked[i].score, "ranked by gain per hour, best first");
+    const firstSwitch = moves.findIndex((m) => m.action.kind === "switchOn");
+    if (firstSwitch >= 0) assert.ok(moves.slice(firstSwitch).every((m) => m.action.kind === "switchOn"), "switch-ons come after the ranked moves");
+  }
   const sw = moves.find((x) => x.id === "move-switch-mapPack")!;
   assert.equal(sw.costUsd, coverage.find((c) => c.place === "mapPack")!.costPerMonthUsd, "the switch's cost is the cost helper's");
   assert.equal(sw.action.kind, "switchOn");
@@ -360,7 +366,13 @@ const run = (id: string, promptId: string, platform: any, mentioned: boolean, na
   assert.ok(o.chosenCheck.some((c) => c.market === "ppf|naples" && c.notRanking.includes("ppfnaples.com")));
   assert.ok(o.causes.some((c) => c.source === "aiSources" && /0 of 6/.test(c.evidence)), "AI never cites the client: the cause says 0 of 6 answers");
   assert.ok(o.moves.every((m) => m.gain.basis === "estimate"));
-  for (let i = 1; i < o.moves.length; i++) assert.ok(o.moves[i - 1].score >= o.moves[i].score);
+  {
+    // Ranked moves first, best gain per hour first; switching a place on comes after them.
+    const ranked = o.moves.filter((m) => m.action.kind !== "switchOn");
+    for (let i = 1; i < ranked.length; i++) assert.ok(ranked[i - 1].score >= ranked[i].score, "ranked by gain per hour, best first");
+    const firstSwitch = o.moves.findIndex((m) => m.action.kind === "switchOn");
+    if (firstSwitch >= 0) assert.ok(o.moves.slice(firstSwitch).every((m) => m.action.kind === "switchOn"), "switch-ons come after the ranked moves");
+  }
   const tl = o.timeline.markets["ppf|naples"];
   assert.equal(tl.series.organic?.length, 2);
   assert.ok(tl.series.organic![1].value > tl.series.organic![0].value, "#6 → #4 reads as a higher share of #1's clicks");

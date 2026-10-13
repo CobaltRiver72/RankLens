@@ -80,7 +80,19 @@ export function gainOf(kind: string, n: number, playbook: readonly PlaybookRowIn
   return { value: cap(estimate ?? (ESTIMATE_PER_MARKET[kind] ?? ESTIMATE_PER_MARKET.other) * n), basis: "estimate", note: measured ? `an estimate: only ${measured} measured change${measured === 1 ? "" : "s"} of this kind (5 are needed)` : "an estimate: no measured changes of this kind yet" };
 }
 
-const score = (gain: number, costUsd: number | null, hours: number | null) => Math.round((gain / Math.max(costUsd ?? hours ?? 0, 1)) * 1000) / 1000;
+/** Hours a move takes when nothing priced or estimated it, by its effort. */
+const EFFORT_HOURS: Record<Move["effort"], number> = { low: 2, medium: 6, high: 20 };
+/** Dollars are turned into hours at the web team's rate, or this nominal one, so a $ cost and an hours estimate rank on one scale. */
+const NOMINAL_RATE_USD = 50;
+/**
+ * Gain per hour-equivalent. A cost in dollars counts as hours at the team's rate (or the nominal one); an unpriced move with no
+ * estimate counts its effort's hours, so "unpriced" never means "free" and never jumps the queue.
+ */
+const score = (gain: number, costUsd: number | null, hours: number | null, effort: Move["effort"], rate?: number | null) => {
+  const known = costUsd != null || hours != null;
+  const eq = known ? (costUsd != null ? costUsd / (rate && rate > 0 ? rate : NOMINAL_RATE_USD) : 0) + (hours ?? 0) : EFFORT_HOURS[effort];
+  return Math.round((gain / Math.max(eq, 0.5)) * 1000) / 1000;
+};
 
 /** The cost fields of a piece of web-team work: dollars at the rate, else the hours. */
 function teamCost(hours: number, rate: number | null | undefined): Pick<Move, "costUsd" | "costNote" | "hours"> {
@@ -120,13 +132,15 @@ export function buildMoves(i: MoveInputs): Move[] {
   }
   const fixMove = (id: string, title: string, why: string, group: Fix[], extra: Partial<Move> = {}): Move => {
     const markets = [...new Set(group.flatMap((f) => f.markets))];
-    const hours = halfHours(group.reduce((n, f) => n + f.hours, 0));
+    // One job: the biggest part, plus a quarter of each further one (the same pages are opened once), never the plain sum.
+    const parts = group.map((f) => f.hours).sort((a, b) => b - a);
+    const hours = halfHours(parts[0] + parts.slice(1).reduce((n, h) => n + h * 0.25, 0));
     const kind = group[0].kind;
     // One job: the best part's gain, a little more for each further finding (the markets are counted once).
     const estimate = Math.max(...group.map((f) => f.gain.value)) + 0.02 * (group.length - 1);
     const gain = group.every((f) => f.gain.basis === "evidence") ? { ...group[0].gain, value: cap(Math.max(...group.map((f) => f.gain.value))) } : { ...gainOf(kind, weight(markets), i.playbook, estimate), value: cap(estimate) };
     const cost = teamCost(hours, i.webTeamHourlyUsd);
-    return { id, title, why, markets, places: ["organic"], effort: EFFORT[kind] ?? "medium", ...cost, gain, score: score(gain.value, cost.costUsd, cost.hours), action: { kind: "fixIssue", target: group[0].cause.issueId ?? null }, evidence: group.map((f) => `${f.cause.source}: ${f.cause.title}`.slice(0, 200)).slice(0, 8), ...extra };
+    return { id, title, why, markets, places: ["organic"], effort: EFFORT[kind] ?? "medium", ...cost, gain, score: score(gain.value, cost.costUsd, cost.hours, EFFORT[kind] ?? "medium", i.webTeamHourlyUsd), action: { kind: "fixIssue", target: group[0].cause.issueId ?? null }, evidence: group.map((f) => `${f.cause.source}: ${f.cause.title}`.slice(0, 200)).slice(0, 8), ...extra };
   };
 
   const internal = fixes.filter((f) => f.kind === "internal-links");
@@ -157,9 +171,9 @@ export function buildMoves(i: MoveInputs): Move[] {
       kind = "citations";
       title = "Get listed on the directories and lists AI cites";
       action = { kind: "queueCitations", target: null };
+      // Directory and installer listings are mostly free: the cost is time (about half an hour each), never a paid link's price.
       const n = i.citationBatch ?? 5;
-      const usd = i.citationUnitUsd != null ? Math.round(i.citationUnitUsd * n * 100) / 100 : null;
-      cost = { costUsd: usd, costNote: usd == null ? "unpriced: citation orders cost a vendor's price once one is picked" : `${n} citations at $${(i.citationUnitUsd as number).toFixed(2)} each`, hours: null };
+      cost = { costUsd: null, costNote: `mostly free listings: about ${n / 2} h for ${n} (an installer locator needs the brand account)`, hours: n / 2 };
     } else if (c.source === "backlinkGap") {
       kind = "links";
       title = "Close the backlink gap";
@@ -175,7 +189,7 @@ export function buildMoves(i: MoveInputs): Move[] {
       cost = { costUsd: null, costNote: "the owner's and the web team's time", hours: null };
     }
     const gain = gainOf(kind, weight(markets), i.playbook);
-    out.push({ id: `move-${c.id}`, title, why: c.evidence || c.title, markets, places, effort: EFFORT[kind] ?? "medium", ...cost, gain, score: score(gain.value, cost.costUsd, cost.hours), action, evidence: [`${c.source}: ${c.evidence}`.slice(0, 300)] });
+    out.push({ id: `move-${c.id}`, title, why: c.evidence || c.title, markets, places, effort: EFFORT[kind] ?? "medium", ...cost, gain, score: score(gain.value, cost.costUsd, cost.hours, EFFORT[kind] ?? "medium", i.webTeamHourlyUsd), action, evidence: [`${c.source}: ${c.evidence}`.slice(0, 300)] });
   }
 
   // 3. Switch on a place that is not measured: a coverage gain, never labelled a ranking gain.
@@ -194,7 +208,7 @@ export function buildMoves(i: MoveInputs): Move[] {
       costNote: row.costPerMonthUsd == null ? "the switch shows its cost" : null,
       hours: null,
       gain: { ...gain, basis: "estimate", note: "coverage, not a ranking gain" },
-      score: score(gain.value, row.costPerMonthUsd, null),
+      score: score(gain.value, row.costPerMonthUsd, null, "low", i.webTeamHourlyUsd),
       action: { kind: "switchOn", target: row.switch.kind },
       evidence: [`coverage: ${PLACE_LABEL[row.place]} off`],
     });
@@ -202,6 +216,8 @@ export function buildMoves(i: MoveInputs): Move[] {
 
   return out
     .filter((m) => !NEVER.test(`${m.title} ${m.why}`))
-    .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
+    // Switching a place on is shown after the ranked moves: it unlocks measuring, it is not a ranking move (the coverage strip
+    // carries the same switches at the top of the page).
+    .sort((a, b) => Number(a.action.kind === "switchOn") - Number(b.action.kind === "switchOn") || b.score - a.score || a.id.localeCompare(b.id))
     .slice(0, 14);
 }

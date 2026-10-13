@@ -107,7 +107,13 @@ const call = async (method, url) => {
   assert.ok(o.causes.some((c) => c.source === "aiSources" && /0 of 6/.test(c.evidence)), "AI cites the client 0 of 6 times");
   assert.ok(!o.causes.some((c) => c.source === "issue" && /Fixed thing/.test(c.title)), "a fixed issue is not a cause");
   assert.ok(o.moves.length > 0 && o.moves.every((m) => m.gain.basis === "estimate"), "no measured changes: estimates");
-  for (let i = 1; i < o.moves.length; i++) assert.ok(o.moves[i - 1].score >= o.moves[i].score);
+  {
+    // Ranked moves first, best gain per hour first; switching a place on comes after them.
+    const ranked = o.moves.filter((m) => m.action.kind !== "switchOn");
+    for (let i = 1; i < ranked.length; i++) assert.ok(ranked[i - 1].score >= ranked[i].score, "ranked by gain per hour, best first");
+    const firstSwitch = o.moves.findIndex((m) => m.action.kind === "switchOn");
+    if (firstSwitch >= 0) assert.ok(o.moves.slice(firstSwitch).every((m) => m.action.kind === "switchOn"), "switch-ons come after the ranked moves");
+  }
   assert.ok(o.moves.every((m) => !/disavow/i.test(`${m.title} ${m.why}`)));
   assert.ok(o.timeline.markets["ppf|naples"].series.organic.length >= 2, "the timeline reads the stored checks");
   assert.ok(o.timeline.markets["ppf|naples"].changes.some((c) => c.title === "PPF title rewritten"));
