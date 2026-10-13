@@ -234,7 +234,7 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
     const items = new Map((t.workItem ?? []).filter((w) => w && w.projectId === clientId).map((w) => [w.id, w]));
     inputs.plannedIssueIds = new Set(myIssues.filter((i) => (i.linkedWorkItemIds ?? []).some((id) => items.get(id) && items.get(id).status !== "done" && items.get(id).status !== "dropped")).map((i) => i.id));
     const sources = sourceLeaderboard(aiRows, domain);
-    inputs.aiSources = aiRows.length ? { runs: aiRows.filter((r) => r.platform !== "ai_overview").length, clientCitedRuns: aiRows.filter((r) => r.platform !== "ai_overview" && r.cited).length, uncited: sources.filter((s) => !s.clientCited).slice(0, 8).map((s) => ({ domain: s.domain, citations: s.citations })) } : null;
+    inputs.aiSources = aiRows.length ? { runs: aiRows.filter((r) => r.platform !== "ai_overview").length, clientCitedRuns: aiRows.filter((r) => r.platform !== "ai_overview" && r.cited).length, uncited: sources.filter((s) => !s.clientCited).slice(0, 40).map((s) => ({ domain: s.domain, citations: s.citations })) } : null;
     inputs.refDomains = Object.fromEntries(store.competitorSummaries(clientId).map((s) => [normalizeDomain(s.competitor) ?? s.competitor, s.referringDomains]));
     inputs.backlinkGap = await backlinkDigest(p, marketOf);
     inputs.gbpGap = gbpDigest(p, tracked, marketOf);
