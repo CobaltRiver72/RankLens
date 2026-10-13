@@ -6,8 +6,12 @@
 // Pure types and constants only.
 // ---------------------------------------------------------------------------
 
-/** The five places a customer finds a shop. */
-export const PLACES = ["organic", "mapPack", "grid", "ai", "aiOverview"] as const;
+/**
+ * The places a customer finds a shop. "ai" = the AI answers to the client's PROMPTS (questions people ask a chatbot); "aiKeyword" = the AI
+ * answers to the tracked KEYWORD as typed ("ppf naples"): Google's AI Overview on that search (read from the Google check), AI Mode and the
+ * chat assistants given the keyword (docs/MARKET-PLAN-2.md §2).
+ */
+export const PLACES = ["organic", "mapPack", "grid", "ai", "aiKeyword", "aiOverview"] as const;
 export type Place = (typeof PLACES)[number];
 /** Coverage also says whether demand (search volumes) is measured. */
 export type CoveragePlace = Place | "demand";
@@ -16,7 +20,8 @@ export const PLACE_LABEL: Record<CoveragePlace, string> = {
   organic: "Google results",
   mapPack: "Map pack",
   grid: "Map grid",
-  ai: "AI answers",
+  ai: "AI · questions",
+  aiKeyword: "AI · keyword",
   aiOverview: "AI Overview",
   demand: "Demand",
 };
@@ -26,7 +31,7 @@ export type CellState = "win" | "close" | "losing" | "off" | "hardToWin";
 export type CoverageState = "measured" | "partial" | "off";
 export type MarketTier = "money" | "supporting" | "unsorted";
 
-/** What a cell opens: the SERP Explorer check, the grid heat map, or the AI answer. `id` is the check id, the scan id, or `${promptId}|${platform}`. */
+/** What a cell opens: the SERP Explorer check, the grid heat map, or the AI answer. `id` is the check id, the scan id, or `${promptId}|${platform}` (a keyword run's promptId starts "kw:"; Google's AI Overview on a keyword opens its Google check, kind "serp"). */
 export interface Proof {
   kind: "serp" | "map" | "grid" | "ai";
   id: string;
@@ -86,7 +91,7 @@ export interface CoverageRow {
   /** What switching it on costs a month (from the existing cost helpers); null when it is on, or cannot be priced. */
   costPerMonthUsd: number | null;
   /** The switch: the page shows it, the MCP names the tool. */
-  switch: { kind: "rankSchedule" | "mapsSchedule" | "gridSchedule" | "aiTracking" | "volumes" | "none"; label: string; tool: string | null } | null;
+  switch: { kind: "rankSchedule" | "mapsSchedule" | "gridSchedule" | "aiTracking" | "aiKeywords" | "volumes" | "none"; label: string; tool: string | null } | null;
   /** Plain words: "5 of 16 keywords read", "one reading (7 Oct)", "off". */
   note: string;
 }

@@ -39,6 +39,8 @@ export interface SerpResultItem {
   description?: string;
   /** people_also_ask only: the questions Google showed (up to 12). Kept from 2026-10-13; older checks have none. */
   questions?: string[];
+  /** ai_overview only: the pages the overview cites (up to 10); its text is `description` (up to 1200 characters). Kept from 2026-10-13. */
+  references?: { url?: string; domain?: string; title?: string }[];
   /** local_pack only. */
   phone?: string;
   /** local_pack only — DataForSEO's rating.value / rating.votes_count. */

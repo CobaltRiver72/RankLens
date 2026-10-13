@@ -451,6 +451,30 @@ export function lsaAdvertisers(box) {
   return out;
 }
 
+/** What is kept of one Google AI Overview (docs/MARKET-PLAN-2.md §2): its text (capped) and the pages it cites (capped), both read defensively. */
+export const AI_OVERVIEW_TEXT_MAX = 1200;
+export const AI_OVERVIEW_REFS_MAX = 10;
+export function aiOverviewItem(it) {
+  const parts = Array.isArray(it?.items) ? it.items.filter((x) => x && typeof x === "object") : [];
+  const own = typeof it?.markdown === "string" && it.markdown.trim() ? it.markdown : parts.map((p) => (typeof p.markdown === "string" && p.markdown.trim() ? p.markdown : typeof p.text === "string" ? p.text : "")).filter(Boolean).join("\n\n");
+  const text = own.replace(/\s+\n/g, "\n").trim().slice(0, AI_OVERVIEW_TEXT_MAX);
+  const refs = [];
+  const seen = new Set();
+  for (const r of [...(Array.isArray(it?.references) ? it.references : []), ...parts.flatMap((p) => (Array.isArray(p.references) ? p.references : []))]) {
+    if (!r || typeof r !== "object") continue;
+    const url = typeof r.url === "string" ? r.url.slice(0, 300) : "";
+    const domain = typeof r.domain === "string" ? r.domain.slice(0, 80) : "";
+    if (!url && !domain) continue;
+    const key = url || domain;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    // A Google place card ("searchviewer" links) is titled with the business: that title is how the overview's list of businesses is read.
+    refs.push({ ...(url ? { url } : {}), ...(domain ? { domain } : {}), ...(typeof r.title === "string" && r.title ? { title: r.title.slice(0, 80) } : {}) });
+    if (refs.length >= AI_OVERVIEW_REFS_MAX) break;
+  }
+  return { text, refs };
+}
+
 /** Trim a raw DataForSEO items array to what the SERP Tracker UI needs. Keeps
  *  the full SERP module structure (organic + local_pack + whatever else
  *  Google showed — never collapsed to a single number) but drops SERP-layout
@@ -477,6 +501,15 @@ function trimSerpItems(rawItems) {
         .filter(Boolean)
         .slice(0, 12);
       if (qs.length) row.questions = qs;
+      out.push(row);
+      continue;
+    }
+    // Google's AI Overview on the keyword (free in the answer): its text and the pages it cites, so "was the client named in it" can be read later.
+    // A box with nothing readable is still one item (Google showed it; it loads late and the check did not wait).
+    if (it.type === "ai_overview") {
+      const { text, refs } = aiOverviewItem(it);
+      if (text) row.description = text;
+      if (refs.length) row.references = refs;
       out.push(row);
       continue;
     }

@@ -471,6 +471,7 @@ function createMarketStore(db, file) {
       let lsa = 0;
       let paa = 0;
       let snippet = false;
+      let overview = false;
       // A maps check's businesses are `maps` items; a Local Finder check's are `finder` items (never mixed with the maps pack).
       const itemKind = kindOf(c.kind);
       const insMaps = prep("INSERT INTO serp_item (check_id, type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
@@ -506,6 +507,13 @@ function createMarketStore(db, file) {
             paa++;
             insMaps.run(String(c.id), "people_also_ask", paa, null, null, t(q.trim(), 300), null, null, null, null, null, null, null, null, null, null);
           }
+        } else if (it?.type === "ai_overview" && !overview) {
+          // Google's AI Overview on the keyword (docs/MARKET-PLAN-2.md §2): its text (tx) and the pages it cites (rf), both already capped by the check.
+          // A box with nothing readable is still one row (Google showed it), so "no AI Overview" and "one we could not read" differ.
+          overview = true;
+          const refs = (Array.isArray(it.references) ? it.references : []).slice(0, 10).map((r) => ({ ...(r?.url ? { u: String(r.url).slice(0, 300) } : {}), ...(r?.domain ? { d: String(r.domain).slice(0, 80) } : {}), ...(r?.title ? { t: String(r.title).slice(0, 80) } : {}) }));
+          const x = { ...(it.description ? { tx: String(it.description).slice(0, 1200) } : {}), ...(refs.length ? { rf: refs } : {}) };
+          insMaps.run(String(c.id), "ai_overview", 1, null, null, null, null, null, null, null, null, null, null, null, null, Object.keys(x).length ? JSON.stringify(x) : null);
         } else if (it?.type === "featured_snippet" && !snippet) {
           // The featured snippet's page and its text (contract §15.1): the text rides in `extra` (tx).
           snippet = true;
@@ -540,19 +548,22 @@ function createMarketStore(db, file) {
         ...(x.pl ? { priceLevel: x.pl } : {}),
         ...(x.ph1 ? { placeholder: true } : {}),
         ...(x.tx ? { description: x.tx } : {}),
+        ...(x.rf ? { references: x.rf.map((r) => ({ ...(r.u ? { url: r.u } : {}), ...(r.d ? { domain: r.d } : {}), ...(r.t ? { title: r.t } : {}) })) } : {}),
       };
     } catch {
       return {};
     }
   };
 
-  // Local Services Ads advertisers, People Also Ask questions and the featured snippet are read apart from the limit: they are few, and must never push organic results out.
+  // Local Services Ads advertisers, People Also Ask questions, the featured snippet and the AI Overview are read apart from the limit: they are few, and must never push organic results out.
   const itemsOf = (checkId, limit = 100) => {
     const asked = prep("SELECT pos, title FROM serp_item WHERE check_id = ? AND type = 'people_also_ask' ORDER BY pos LIMIT 12").all(String(checkId));
     return [
-      ...prep("SELECT type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng, extra FROM serp_item WHERE check_id = ? AND type NOT IN ('local_services', 'people_also_ask', 'featured_snippet') ORDER BY type, pos LIMIT ?").all(String(checkId), limit),
+      ...prep("SELECT type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng, extra FROM serp_item WHERE check_id = ? AND type NOT IN ('local_services', 'people_also_ask', 'featured_snippet', 'ai_overview') ORDER BY type, pos LIMIT ?").all(String(checkId), limit),
       ...prep("SELECT type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng, extra FROM serp_item WHERE check_id = ? AND type = 'local_services' ORDER BY pos LIMIT 12").all(String(checkId)),
       ...prep("SELECT type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng, extra FROM serp_item WHERE check_id = ? AND type = 'featured_snippet' ORDER BY pos LIMIT 1").all(String(checkId)),
+      // Google's AI Overview, read apart from the limit too: one row, never pushed out by organic results.
+      ...prep("SELECT type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng, extra FROM serp_item WHERE check_id = ? AND type = 'ai_overview' ORDER BY pos LIMIT 1").all(String(checkId)),
       // The questions come back as the one item they went in as.
       ...(asked.length ? [{ type: "people_also_ask", pos: 1, questions: asked.map((r) => r.title) }] : []),
     ]

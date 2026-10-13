@@ -1102,7 +1102,7 @@ async function startAi(marketStore) {
       return out;
     };
     const scheduler = createAiScheduler({ vault: vaultReader, store: opened.store, spend: companion.spend, competitorNames: names });
-    aiApi = createAiApi({ store: opened.store, scheduler, vault: vaultReader, sendJson: json });
+    aiApi = createAiApi({ store: opened.store, scheduler, vault: vaultReader, sendJson: json, marketStore, competitorNames: names });
     v1Api.add(...aiApi.v1Routes);
     marketUp.ai = true;
     if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_AI ?? "").trim())) console.log("[ranklens] ai         store on; runs off (RANKLENS_AI=0)");
