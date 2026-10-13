@@ -33,6 +33,10 @@ import { addDays, keywordHistory, useLiveGsc } from "@/lib/gsc/live";
 import { matchDomainInItems } from "@/lib/serp/serpCheck";
 import { groupKey } from "@/lib/serp/groups";
 import { rosterKey } from "@/lib/rank/types";
+import { footprintFor, serviceOfKeyword } from "@/lib/market/competitorMap";
+import { useCompetitorMap } from "@/lib/market/useCompetitorMap";
+import { CompetitorChips } from "@/views/market/Chips";
+import { serviceLabel } from "@/views/market/format";
 import { useAppState } from "@/store/appState";
 import { tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
 
@@ -47,6 +51,38 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 const fmtDate = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 const posText = (p: number | null | undefined, depth?: number) => (p == null ? (depth ? `>${depth}` : "—") : `#${p}`);
+
+/** The competitors of this keyword's service, the biggest threat first, with their chips; a click ticks one for this keyword (saved with "Save competitors"). */
+function ServiceCompetitors({ group, map, picked, onAdd }: { group: NonNullable<ReturnType<typeof serviceOfKeyword>>; map: NonNullable<ReturnType<typeof useCompetitorMap>["map"]>; picked: string[]; onAdd: (domain: string) => void }) {
+  const byId = new Map(map.competitors.map((c) => [c.entityId, c]));
+  const rows = group.competitors.map((id) => byId.get(id)).filter((c): c is NonNullable<typeof c> => !!c).slice(0, 8);
+  if (rows.length === 0) return null;
+  return (
+    <div className="mb-3 rounded-md border bg-muted/20 p-2">
+      <p className="text-xs font-medium">Who competes in {serviceLabel(group.service)} (the biggest threat first)</p>
+      <ul className="mt-1.5 space-y-1.5">
+        {rows.map((c) => {
+          const domain = c.domains[0];
+          const taken = c.domains.some((d) => picked.includes(d));
+          return (
+            <li key={c.entityId} className="min-w-0">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
+                <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{c.name}</span>
+                {taken ? <span className="text-xs text-muted-foreground">· chosen for this keyword</span> : c.chosen ? <span className="text-xs text-muted-foreground">· chosen for the client</span> : null}
+                {domain && !taken && (
+                  <button type="button" className="text-xs text-primary hover:underline" onClick={() => onAdd(domain)} aria-label={`Choose ${domain} for this keyword`}>
+                    Choose
+                  </button>
+                )}
+              </div>
+              <CompetitorChips tags={c.tags} service={group.service} className="mt-0.5" />
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
 
 export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, volume }: { open: boolean; onOpenChange: (v: boolean) => void; project: Project; keyword: TrackedKeyword | null; check: MarketCheck | null; volume?: { volume: number | null; cpc: number | null; area: string; level: string; worth: number | null } | null }) {
   const own = projectDomain(project);
@@ -76,6 +112,10 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
       live = false;
     };
   }, [open, keyword?.id, chosenKey, own, project.id]);
+
+  // Competitors by service (docs/MARKET-PLAN-2.md §1): who competes for this keyword's service, with chips for where they beat the client.
+  const { map } = useCompetitorMap(project.id, open);
+  const serviceGroup = React.useMemo(() => (keyword ? serviceOfKeyword(map, keyword.query, rosterKey) : null), [map, keyword]);
 
   // ---- tabs, and what the Overview and Checks tabs read ----
   type PanelTab = "overview" | "competitors" | "ittakes" | "gap" | "changes" | "checks";
@@ -219,6 +259,9 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
                     Use the top {top5.length} Google results
                   </Button>
                 )}
+                {serviceGroup && map && (
+                  <ServiceCompetitors group={serviceGroup} map={map} picked={picked} onAdd={(d) => setPicked((p) => (p.includes(d) ? p : [...p, d]))} />
+                )}
                 {offered.length === 0 && <p className="text-xs text-muted-foreground">No suggestions yet. Add a domain below.</p>}
                 <ul className="space-y-1">
                   {offered.map((d) => {
@@ -235,6 +278,7 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
                             {by ? ` · chosen by ${by.chosenBy === "claude" ? "Claude" : "you"}` : ""}
                           </span>
                         </label>
+                        <CompetitorChips tags={footprintFor(map, { domain: d })?.tags} service={serviceGroup?.service} className="ml-6 mt-0.5" />
                       </li>
                     );
                   })}
