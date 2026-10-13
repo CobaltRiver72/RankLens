@@ -87,7 +87,6 @@ export interface OverviewInputs {
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
-const DAY = 86_400_000;
 const newestPerKeyword = (checks: readonly CheckIn[]): CheckIn[] => {
   const by = new Map<string, CheckIn>();
   for (const c of checks) {
