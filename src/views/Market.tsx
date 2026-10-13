@@ -43,6 +43,7 @@ export function Market() {
         <EmptyState icon={Target} title="Pick a client" description="Markets are read per client, from its checks, grid scans and AI answers." />
       ) : error && !data ? (
         <Card className="space-y-3 p-6">
+          <p className="text-sm font-medium">The Market page could not read {project.name}.</p>
           <p className="text-sm text-red-700">{error}</p>
           <Button size="sm" variant="outline" onClick={reload}>
             Try again
@@ -57,6 +58,14 @@ export function Market() {
           {sample && (
             <Card className="border-dashed bg-muted/30 p-3 text-sm text-muted-foreground">
               Sample data (a developer's aid): {data.client.name}'s markets on {fmtDay(data.asOf)}, and some of the numbers are illustrative. Nothing on this page is written to {project.name}.
+            </Card>
+          )}
+          {error && (
+            <Card className="flex flex-wrap items-center justify-between gap-2 border-red-200 bg-red-50 p-3 text-sm text-red-800">
+              <span>The refresh failed: {error}. These numbers are from the last good read.</span>
+              <Button size="sm" variant="outline" onClick={reload}>
+                Try again
+              </Button>
             </Card>
           )}
           <p className="text-xs text-muted-foreground">

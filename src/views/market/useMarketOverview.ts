@@ -35,7 +35,8 @@ export interface MarketOverviewState {
 }
 
 export function useMarketOverview(clientId: string | null): MarketOverviewState {
-  const [data, setData] = React.useState<MarketOverview | null>(null);
+  // Kept with the client it was read for, so switching client never shows the previous client's markets while the new ones load.
+  const [read, setData] = React.useState<{ clientId: string; overview: MarketOverview } | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [tick, setTick] = React.useState(0);
@@ -49,7 +50,7 @@ export function useMarketOverview(clientId: string | null): MarketOverviewState 
     load(clientId, sample).then(
       (d) => {
         if (!live) return;
-        setData(d);
+        setData({ clientId, overview: d });
         setLoading(false);
       },
       (e) => {
@@ -64,5 +65,6 @@ export function useMarketOverview(clientId: string | null): MarketOverviewState 
   }, [clientId, tick, sample]);
 
   const reload = React.useCallback(() => setTick((n) => n + 1), []);
+  const data = read && read.clientId === clientId ? read.overview : null;
   return { data, error, loading, sample, reload };
 }

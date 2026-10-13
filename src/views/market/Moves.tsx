@@ -28,6 +28,9 @@ function costText(m: Move): string {
   return m.costNote ?? "Not priced yet";
 }
 
+/** How many markets a move helps: MK-DATA-2's `marketsHelped` when the data sends it, else the markets it names. */
+const helped = (m: Move): number => (m as Move & { marketsHelped?: number }).marketsHelped ?? m.markets.length;
+
 function AddToWorkPlan({ move, project, sample }: { move: Move; project: Project | null; sample: boolean }) {
   const key = `market:${move.id}`;
   const projectId = project?.id ?? null;
@@ -114,7 +117,7 @@ function MoveCard({ move, rank, data, project, sample, nav }: { move: Move; rank
             <div>
               <dt className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Gain</dt>
               <dd>
-                Helps {move.markets.length} market{move.markets.length === 1 ? "" : "s"}{" "}
+                Helps {helped(move)} market{helped(move) === 1 ? "" : "s"}{" "}
                 <Badge variant={move.gain.basis === "estimate" ? "warning" : "success"} title={move.gain.note}>
                   {move.gain.basis === "estimate" ? "Estimate" : "From your own results"}
                 </Badge>
