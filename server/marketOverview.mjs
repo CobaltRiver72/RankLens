@@ -256,7 +256,8 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
       const clients = [];
       for (const p of projects) {
         try {
-          const o = await overview(p.id);
+          // Statuses and coverage need none of the causes, moves, timelines or gaps: the slim read is a few queries per client.
+          const o = buildOverview(await collect(p.id, { slim: true }));
           if (!o.markets.length) continue;
           const before = statusMap(buildOverview(await collect(p.id, { at: now() - 7 * DAY, slim: true })));
           clients.push(fleetRow(o, before));
