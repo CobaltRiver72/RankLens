@@ -21,6 +21,9 @@ import { BAND_COLOR, changeBetween, deltaOf, metricsOver, rankBand, rankIn, same
 import { confirmedHome } from "@/lib/serp/point";
 import { rosterKey } from "@/lib/rank/types";
 import { cn } from "@/lib/utils";
+import { footprintFor } from "@/lib/market/competitorMap";
+import { useCompetitorMap } from "@/lib/market/useCompetitorMap";
+import { CompetitorChips } from "@/views/market/Chips";
 
 const money = (n: number) => (n > 0 && n < 0.1 ? `$${n.toFixed(3)}` : `$${n.toFixed(2)}`);
 const when = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
@@ -100,6 +103,8 @@ export function MapGrid() {
   const { projectId, setView } = useAppState();
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
   const tracked = useLiveQuery(() => (projectId ? db.trackedKeyword.where("projectId").equals(projectId).filter((k) => k.status === "active").toArray() : []), [projectId]);
+  // Who each business is across services (docs/MARKET-PLAN-2.md §1): the same entity Market and Competitors use, with its chips.
+  const { map: competitorMap } = useCompetitorMap(projectId);
   const [keyword, setKeyword] = React.useState("");
   const [scans, setScans] = React.useState<GridScanRow[] | null>(null);
   const [sel, setSel] = React.useState("");
@@ -481,7 +486,7 @@ export function MapGrid() {
                   <tbody>
                     {leaders.slice(0, 8).map((l) => (
                       <tr key={l.key} className={cn("border-t", showKey === l.key && "bg-primary/5")}>
-                        <td className="px-2 py-1.5"><button type="button" onClick={() => setViewKey(l.key)} className="rounded text-left [overflow-wrap:anywhere] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{l.name}</button></td>
+                        <td className="px-2 py-1.5"><button type="button" onClick={() => setViewKey(l.key)} className="rounded text-left [overflow-wrap:anywhere] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{l.name}</button><CompetitorChips tags={footprintFor(competitorMap, { domain: l.domain ?? detail.businesses[l.key]?.domain, cid: l.key, name: l.name })?.tags} max={3} className="mt-0.5" /></td>
                         <td className="px-2 py-1.5 text-right tabular-nums">{l.shareTop3}%</td>
                         <td className="px-2 py-1.5 text-right tabular-nums">{l.foundAt}%</td>
                         <td className="px-2 py-1.5 text-right tabular-nums">{l.avgTotalRank}</td>

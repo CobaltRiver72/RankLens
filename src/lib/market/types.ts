@@ -102,6 +102,8 @@ export interface PlaceStrength {
   mapPack: { markets: number; best: number | null } | null;
   grid: { shareTop3: number | null } | null;
   ai: { named: number; of: number } | null;
+  /** The keyword typed as-is into the AI assistants and Google's AI Overview (docs/MARKET-PLAN-2.md §2); absent until those runs exist. */
+  aiKeyword?: { named: number; of: number } | null;
 }
 
 export interface Competitor {
@@ -117,6 +119,12 @@ export interface Competitor {
   chosen: boolean;
   /** Per place: does it rank there at all (a chosen competitor may rank in AI but not in Google). */
   ranks: Record<Place, boolean>;
+  /** What it shows in each market, per place: the input of the service × place map (competitorMap.ts). */
+  byMarket?: Record<string, MarketReading>;
+  /** The services it competes in (the markets it shows in, by service), the number of service × place cells where it beats the client, and its chips. */
+  services?: string[];
+  threat?: number;
+  tags?: CompetitorTag[];
 }
 
 export interface ChosenCheckRow {
@@ -190,6 +198,8 @@ export interface MarketOverview {
   chosenCheck: ChosenCheckRow[];
   causes: Cause[];
   moves: Move[];
+  /** Competitors by service: every competitor's footprint over service × place, with chips and the threat (docs/MARKET-PLAN-2.md §1). */
+  competitorMap?: CompetitorMap;
   timeline: { markets: Record<string, { series: Partial<Record<Place, TimelinePoint[]>>; changes: TimelineChange[] }> };
   /** Honest notes the page prints once: "Without volumes every market weighs the same". */
   notes: string[];
@@ -219,4 +229,129 @@ export interface FleetRow {
 export interface MarketFleet {
   asOf: string;
   clients: FleetRow[];
+}
+
+// ---------------------------------------------------------------------------
+// Competitors by service (docs/MARKET-PLAN-2.md §1), CMP-SVC's block. A competitor is ONE entity; its footprint is a grid of
+// service × place. Built by src/lib/market/competitorMap.ts; read by Market's "Who owns what" tabs, the Competitors page, the SERP
+// Tracker's keyword panel, the SERP Explorer sheet, the MCP's competitor_map and LinkMap's GET /api/v1/clients/:id/competitor-map.
+// ---------------------------------------------------------------------------
+
+/** The places a footprint is read in: the five of `Place` and the keyword AI (a place of its own once AI-KW adds it to `Place`). */
+export type FootPlace = Place | "aiKeyword";
+export const FOOT_PLACES: readonly FootPlace[] = ["organic", "mapPack", "grid", "ai", "aiKeyword", "aiOverview"];
+export const FOOT_LABEL: Record<FootPlace, string> = {
+  organic: "Google results",
+  mapPack: "Map pack",
+  grid: "Map grid",
+  ai: "AI · questions",
+  aiKeyword: "AI · keyword",
+  aiOverview: "AI Overview",
+};
+
+/** The three places a chip names: Google results, the map (pack and grid), AI (questions, keyword, Overview). */
+export type TagGroup = "google" | "map" | "ai";
+export const TAG_GROUP_LABEL: Record<TagGroup, string> = { google: "Google", map: "Map", ai: "AI" };
+export const TAG_GROUP_OF: Record<FootPlace, TagGroup> = { organic: "google", mapPack: "map", grid: "map", ai: "ai", aiKeyword: "ai", aiOverview: "ai" };
+
+/** What one competitor shows in one market. A key that is absent: not seen there. */
+export interface MarketReading {
+  /** Its best Google position over the market's checks, and its best map pack position. */
+  organic?: number;
+  mapPack?: number;
+  /** Its share of grid points in the top 3 (0..100). */
+  grid?: number;
+  /** Answers that named it, of the answers read for the market: questions, the keyword as typed, Google's AI Overview. */
+  ai?: { named: number; of: number };
+  aiKeyword?: { named: number; of: number };
+  aiOverview?: { named: number; of: number };
+  /** The page of its own that ranks best on Google here. */
+  page?: string;
+  /** The sites AI answers (that named it here) cite most. */
+  aiFrom?: string[];
+}
+
+/** A chip: "Ceramic coating · Google #1". `beats`: does it beat the client there (null: the client is not measured there). */
+export interface CompetitorTag {
+  service: string;
+  group: TagGroup;
+  /** "Google #1", "Map 35%", "Map pack #2", "AI 6/16", "AI 6/16 · kw 1/3". */
+  text: string;
+  beats: boolean | null;
+}
+
+/** One place of one service for one competitor. Numbers are over the service's markets. */
+export interface FootprintCell {
+  /** Markets of the service where it shows up here, and where the place is measured at all. */
+  markets: number;
+  of: number;
+  /** Google results and map pack: its best position. Grid: its best share of points in the top 3 (0..100). */
+  best: number | null;
+  /** AI places: answers that named it, of the answers read, summed over the service's markets. */
+  named: number | null;
+  read: number | null;
+  /** Markets where it beats the client here, of the markets where both are measured. */
+  beatsIn: number;
+  compared: number;
+  /** It beats the client in at least one of the service's markets; null when the client is not measured here. */
+  beats: boolean | null;
+  /** "#1 in 2 of 3 markets", "top 3 at 41% of points", "named in 4 of 16 answers". */
+  label: string;
+}
+
+export interface WhyTheyWin {
+  /** Sites linking to it (whole site, from the stored backlink imports); the pages of its own that rank for this service. */
+  refDomains: number | null;
+  linkWeight: number | null;
+  pages: string[];
+  gbpCategories: string[];
+  gbpReviews: number | null;
+  gbpRating: number | null;
+  /** The sites AI cites it from, for this service. */
+  aiFrom: string[];
+  /** The same facts as short lines the page prints. */
+  lines: string[];
+}
+
+export interface ServiceFootprint {
+  service: string;
+  markets: string[];
+  cells: Partial<Record<FootPlace, FootprintCell>>;
+  /** The places where it beats the client in this service. */
+  beats: FootPlace[];
+  tags: CompetitorTag[];
+  why: WhyTheyWin;
+}
+
+export interface CompetitorFootprint {
+  entityId: string;
+  name: string;
+  domains: string[];
+  cids: string[];
+  chosen: boolean;
+  services: ServiceFootprint[];
+  /** The number of service × place cells where it beats the client: the biggest threat sorts first. */
+  threat: number;
+  /** Markets (service × area) where it beats the client in at least one place. */
+  beatsMarkets: number;
+  tags: CompetitorTag[];
+}
+
+/** How the client stands in one place of a service: the best cell over the service's markets. */
+export interface ClientServiceCell {
+  state: CellState;
+  label: string;
+}
+
+export interface ServiceGroup {
+  service: string;
+  markets: { id: string; area: string; keywords: string[] }[];
+  client: Partial<Record<FootPlace, ClientServiceCell>>;
+  /** entityIds of the competitors that show in this service, the biggest threat in it first. */
+  competitors: string[];
+}
+
+export interface CompetitorMap {
+  services: ServiceGroup[];
+  competitors: CompetitorFootprint[];
 }

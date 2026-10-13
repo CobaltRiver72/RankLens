@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 244 tools: 225 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 245 tools: 226 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -2457,6 +2457,17 @@ Read-only, nothing is called or spent. A market is one intent in one area ("ppf 
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `sections` | `coverage` \| `markets` \| `competitors` \| `causes` \| `moves` \| `timeline`[] |  | Which parts to return (default: coverage, markets, competitors, causes, moves). |
 | `market` | string |  | One market's id ("ppf\|naples"): only its row, its timeline, and the causes and moves that touch it. |
+
+### `competitor_map`
+
+Read-only, nothing is called or spent. Competitors grouped by SERVICE (Ceramic coating, PPF, Window tinting...): a competitor in all three shows in all three. Each competitor is one entity (its domain, its map listing and its name in AI answers merged) with a footprint over service × place: Google results, map pack, map grid, AI answers to the questions, AI answers to the keyword typed as-is, and Google's AI Overview. A cell says whether it BEATS the client there (an organic or map position above the client's, a bigger share of grid points, a higher rate of AI answers), or says nothing (null) when the client is not measured in that place. `threat` is the number of service × place cells where it beats the client; the list is sorted by it, the biggest first. `tags` are the chips ("PPF · AI 6/16", "Window tinting · Map 35%", "Ceramic coating · Google #1"). `why` says, per service, why it wins: sites linking to it, the pages of its own that rank, its Business Profile (categories, reviews), the sites AI cites it from. `services` lists each service's markets, the client's own best cell per place, and the competitors in it in threat order. `service` narrows to one service, `competitor` to one (name or domain). Patterns, not proof.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `service` | string |  | One service ("PPF", "Ceramic coating"): only its group and the competitors that show in it. |
+| `competitor` | string |  | One competitor's name or domain. |
+| `limit` | integer |  | The most competitors to return (default 25, the biggest threat first). |
 
 ### `market_fleet`
 

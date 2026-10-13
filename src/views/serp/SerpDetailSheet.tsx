@@ -21,6 +21,9 @@ import { Button } from "@/components/ui/button";
 import { shotStatus, storeCheckId, takeShot, type ShotView } from "@/lib/shots/client";
 import { CheckAgain } from "@/views/serp/CheckAgain";
 import { checkCost, fmtUsd } from "@/lib/serp/balance";
+import { footprintFor } from "@/lib/market/competitorMap";
+import { useCompetitorMap } from "@/lib/market/useCompetitorMap";
+import { CompetitorChips } from "@/views/market/Chips";
 
 /** The kinds of result Google shows, in plain words (DataForSEO's own names are the fallback, spaced). */
 const ITEM_WORDS: Record<string, string> = { organic: "Google result", local_pack: "Map pack", featured_snippet: "Featured snippet", people_also_ask: "People also ask", paid: "Ad", images: "Images", video: "Video", knowledge_graph: "Knowledge panel", top_stories: "Top stories", local_services: "Local Services Ads" };
@@ -134,6 +137,8 @@ export function SerpDetailSheet({
       live = false;
     };
   }, [open, pid, kw, loc, check?.device]);
+  // Who each result is, across services (docs/MARKET-PLAN-2.md §1): a chip per service the business competes in.
+  const { map } = useCompetitorMap(pid, open);
   const lsa = React.useMemo(() => lsaOf(check?.items, projectDomain, identity, check?.itemTypes), [check, projectDomain, identity]);
   if (!check) return null;
 
@@ -305,6 +310,9 @@ export function SerpDetailSheet({
                         </div>
                       )}
                       {mine && <div className="mt-1 text-xs font-medium text-emerald-700">This is you</div>}
+                      {!mine && (it.type === "organic" || it.type === "local_pack" || it.type === "maps") && (
+                        <CompetitorChips tags={footprintFor(map, { domain: it.domain ?? it.url, cid: it.cid, name: it.title })?.tags} max={5} className="mt-1" />
+                      )}
                     </li>
                   );
                 })}

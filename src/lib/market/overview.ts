@@ -12,6 +12,7 @@ import { aiCell, gridCell, hardToWin, isFarFromShop, mapPackCell, marketStatus, 
 import { DEFAULT_SERVICE_RULES, groupMarkets, marketForText, marketIdOf, type MarketKeyword, type ServiceRules, type StoredVolumeIn } from "./markets.ts";
 import { aheadMap, aheadOrganic, buildEntities, type CheckIn, type GridIn } from "./entities.ts";
 import { coverageRows, type CoverageKeyword } from "./coverage.ts";
+import { annotateCompetitors, buildCompetitorMap, readClient } from "./competitorMap.ts";
 import { buildCauses, type IssueIn } from "./causes.ts";
 import { buildMoves, type PlaybookRowIn } from "./moves.ts";
 import { positionOf, type KeywordCompetitor } from "../rank/competitors.ts";
@@ -300,12 +301,16 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
       chosenAll.add(c.domain);
     }
   }
-  const { competitors, chosenCheck } = buildEntities({
+  // The keyword runs (the keyword as typed, in the assistants and Google's AI Overview): AI-KW's input, kept as it comes.
+  const aiKeywordRuns = (i as { aiKeywordRuns?: readonly (RunRow & { keyword: string })[] }).aiKeywordRuns ?? [];
+  const entities = buildEntities({
     marketOfKeyword,
     organic,
     maps,
     grid: i.grid,
     aiRuns: aiRows,
+    marketOfPrompt: promptMarket,
+    aiKeywordRuns,
     ownDomain: own,
     ownNames: p.names,
     chosenByMarket,
@@ -313,6 +318,25 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
     refDomains: i.refDomains,
     rosterKey,
   });
+  const chosenCheck = entities.chosenCheck;
+  // Competitors by service (docs/MARKET-PLAN-2.md §1): the same entities over service × place, with the threat and the chips.
+  const clientReadings = readClient(
+    markets.map((m) => {
+      const ks = kwOfMarket(m.id);
+      return {
+        id: m.id,
+        organic: organic.filter((c) => ks.includes(rosterKey(c.keyword))),
+        maps: maps.filter((c) => ks.includes(rosterKey(c.keyword))),
+        grid: i.grid.filter((g) => ks.includes(rosterKey(g.keyword))),
+        ai: aiRunsOf(m.id, false),
+        aiKeyword: aiKeywordRuns.filter((r) => marketOfKeyword[rosterKey(r.keyword)] === m.id),
+        aiOverview: aiRunsOf(m.id, true),
+      };
+    }),
+    { own, names: p.names, ownCid },
+  );
+  const competitorMap = buildCompetitorMap({ markets, competitors: entities.competitors, client: clientReadings });
+  const competitors = annotateCompetitors(entities.competitors, competitorMap);
 
   // --- causes, moves ---
   const rivalDomains = new Set(competitors.flatMap((c) => c.domains.map((d) => d.toLowerCase().replace(/^www\./, ""))));
@@ -384,7 +408,7 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
   if (countCycles === 1) notes.push("AI has one reading: a single cycle can swing; the cell shows how many answers it is made of.");
   if (kwNewest.size) notes.push("AI · keyword counts each tracked keyword as typed, brand keywords left out; Google's AI Overview comes from the Google check, the other platforms from the keyword switch.");
 
-  return { client: { id: p.id, name: p.name, domain: p.domain }, asOf: iso(i.now), checkedFrom, coverage, markets, competitors, chosenCheck, causes, moves, timeline, notes };
+  return { client: { id: p.id, name: p.name, domain: p.domain }, asOf: iso(i.now), checkedFrom, coverage, markets, competitors, chosenCheck, causes, moves, competitorMap, timeline, notes };
 }
 
 const ctr = (pos: number) => Math.round((expectedCtr(pos) / expectedCtr(1)) * 1000) / 1000;
