@@ -1231,3 +1231,62 @@ empty → naked → branded → generic → exact → partial → other.
     A post with the same bytes (a retry) is kept once and answers `duplicate: true` with the first id.
   - 14.1 shows the current one as `internal` per side: `{crawledAt, pagesCrawled, pages (that site's rows), rankingPage (the row whose URL is the side's page, or null), topPages}`.
   - **[RankLens build]** Without a Send-to-LinkMap switch the post is 403 `sync-off`, like findings (§12); nothing else is read or written.
+
+## 15. The Planning workspace (v1.12, 2026-10-13; asked by the LinkMap PM, written down by the RankLens PM with route names; the LinkMap PM agrees or changes them)
+
+Background: LinkMap's `docs/WORKSPACE-PLAN.md`. Page work happens in LinkMap's Planning workspace, a full copy of the site that
+Claude edits through LinkMap's MCP. Each page is rewritten from data and handed to the web team as a patch.
+
+Same rules as §13 and §14: the envelope, paging, the hard-rule guard (`server/lmGuard.mjs`), 404 = "not offered yet", and LinkMap
+reads tolerantly. **Nothing paid runs without the owner's click.**
+
+### 15.1 A Google check for any search
+- **Running it (owner only).** The owner runs it in RankLens: SERP Tracker's "Check a search", or the MCP's `run_serp_check` with
+  any keyword and `confirm: true`, after the estimate (about $0.002–0.006 a search). LinkMap can't start a paid check.
+- **LinkMap asking for one.** `POST /api/v1/clients/:id/serp/requests` (scope `results`) with
+  `{searches: [{query, location?, device?, why}]}`, at most 50 per post and only open ones kept.
+  - RankLens lists them as "LinkMap asks for these checks", with the total price and one "Run" for the owner.
+  - `GET /api/v1/clients/:id/serp/requests` gives each request's state: `asked | run | declined`.
+- **Reading it.** `GET /api/v1/clients/:id/serp/search?q=&location=&device=` (scope `read`) returns the newest stored check for that
+  search, tracked or not, with its date:
+  - `organic`: the top 10 `{position, url, domain, title}`;
+  - `peopleAlsoAsk`: the questions, as Google showed them;
+  - `featuredSnippet`: `{url, title, text}` or null;
+  - `mapPack`: `[{position, name, cid, domain}]` or null.
+
+  The answer is 404 `not-checked` when that search was never checked. `/serp?keyword=` keeps working as today.
+- **What changes in storage.** RankLens keeps the People Also Ask questions and the featured snippet text from the check; it
+  dropped them until now.
+
+### 15.2 The backlink article read
+`GET /api/v1/clients/:id/placements?itemId=` (§13, extended). Each Link Plan item already carries:
+- `kit.title` and `articleText` (capped, with `truncated`) and `articleSha`;
+- `targetPage`, `anchor` and `anchorType`.
+
+New:
+- `plannedPlacement`: `article | sidebar | footer | author-bio | other | null`, set by the owner or Claude on the Link Plan item.
+- The cap stays at 200 KB, which is far above any article.
+
+The owner uploads articles through the MCP as today (`upload_file`, `create_placement_kit` / `update_placement_kit`).
+
+### 15.3 An edited article written back (optional)
+`POST /api/v1/clients/:id/placements/:itemId/revisions` (scope `results`) with `{schemaVersion: 1, title, text, anchor, note,
+scores?: {before, after}}`.
+- RankLens stores it as a new revision marked "from LinkMap". It **never overwrites** the owner's article.
+- The kit shows "LinkMap's edit, use it?" for the owner to accept. When accepted, the revision becomes the kit's text and the old
+  text stays in its history.
+- At most 100 KB.
+
+### 15.4 Page patches
+`POST /api/v1/clients/:id/page-patches` (scope `results`) with `{schemaVersion: 1, patchId, page, handedOverAt, summary (plain words),
+changes: [{type, what}], scores: {content: {before, after}, links: {before, after}}}`.
+- Kept for good, never overwritten. The same `patchId` posted twice is stored once.
+- Each patch becomes a dated event on the client's change timeline, beside the page's Google positions. RankLens's "Did it work?"
+  reads it like a finished work item.
+- `GET /api/v1/clients/:id/page-patches?page=` reads them back, with the outcome once there is one.
+
+### 15.5 The job queue and the schedules
+- `GET /api/v1/jobs?status=&kind=&client=` (scope `read`, all clients): `{id, kind, client, subject (summary, not the payload),
+  priority, status, createdAt, claimedAt, finishedAt, attempts, error}`, paged.
+- `GET /api/v1/schedules` (scope `read`): RankLens's own scheduled work, `{client, what (rank-checks | map-pack | gbp | ai | competitor-pulls
+  | page-watch | url-inspection | reports), on, cadence, lastRunAt, nextRunAt, lastError}`. Read only.
