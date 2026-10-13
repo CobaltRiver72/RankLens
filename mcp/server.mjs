@@ -65,6 +65,7 @@ import { registerActionQueueTools } from "./tools/actionQueue.mjs";
 import { registerVendorTools } from "./tools/vendors.mjs";
 import { registerLinkSpendTools } from "./tools/linkSpend.mjs";
 import { registerCostTools } from "./tools/costs.mjs";
+import { registerMarketTools } from "./tools/market.mjs";
 import { DOMAIN_FILTER_SHAPE, LINK_FILTER_SHAPE, filterDomains, filterLinks, indexationOf, registerBacklinkTriageTools, sortDomains, sortLinks, usedFilters } from "./tools/backlinkTriage.mjs";
 
 const DATA_DIR = process.argv[2] || process.env.RANKLENS_DATA_DIR;
@@ -1118,6 +1119,7 @@ registerCitationTools(server, { resolveExp: resolveProject, quarantinedLinks });
 registerActionQueueTools(server, { resolveExp: resolveProject, quarantinedLinks });
 registerLinkSpendTools(server);
 registerCostTools(server);
+registerMarketTools(server);
 registerSiteTools(server);
 registerActivityTools(server);
 registerPrTools(server);
