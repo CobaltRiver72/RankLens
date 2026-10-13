@@ -4,9 +4,12 @@
 //   request_linkmap_score   WRITE (dryRun first). Queue one score for one record. Refused while the client's "Send to LinkMap"
 //                           switch is off; RankLens spends nothing; LinkMap prices and caps its own steps.
 //   linkmap_results         READ. The newest result for one record, or for every record of a kind, with what is waiting.
+//   linkmap_workspace       READ. What LinkMap's Planning workspace has handed to RankLens (contract §15): the Google checks it asks the owner for
+//                           (with the price), the page patches it handed to the web team, and the edited articles waiting for the owner.
 import { z } from "zod";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject } from "../toolkit.mjs";
 import { authedFetch } from "../vaultSource.mjs";
+import { serpCheckCost } from "../../src/lib/serp/depth.ts";
 
 export async function lm(method, pathAndQuery, body) {
   const res = await authedFetch(`/api/linkmap/${pathAndQuery}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
@@ -107,6 +110,42 @@ export function registerLinkmapTools(server) {
         counts: queue.counts,
         results: res.results.map((r) => ({ subject: r.subjectKey.split("|").slice(2).join("|"), ...result(r) })),
         waiting: res.pending.map((x) => ({ subject: x.subjectKey.split("|").slice(2).join("|"), status: x.status })),
+      });
+    }),
+  );
+  server.registerTool(
+    "linkmap_workspace",
+    {
+      title: "What LinkMap's Planning workspace has handed over",
+      description:
+        "Read-only. `what: requests` (default): the Google checks LinkMap asks the owner for (a search, its place, why, the page it is for), with the total price at the depth LinkMap reads (the top 10) and the ones already run or declined. The owner runs them in SERP Tracker (\"LinkMap asks for these checks\"), or you run them with run_serp_check (keywords: the searches, location, depth 10) after showing the estimate and getting the owner's yes: LinkMap can't start a paid check, and neither can this tool. `what: patches`: the page patches LinkMap handed to the web team (page, summary, what changed, content and link scores before and after, the keyword, the Planning version, the layer), newest first; each is also a dated event on the client's timeline (client_timeline, source patch) that change_outcome / \"Did it work?\" reads; pass `page` for one page's. `what: revisions`: the edited backlink articles LinkMap wrote back, waiting for the owner to use or dismiss (pass `itemId` for one Link Plan item's, with the text); the owner's article is never overwritten. Text already passed RankLens's hard rules.",
+      inputSchema: {
+        project: PROJECT,
+        what: z.enum(["requests", "patches", "revisions"]).optional().describe("Default requests."),
+        page: z.string().optional().describe("patches: one page's address."),
+        itemId: z.string().optional().describe("revisions: one Link Plan item's, with the text of each."),
+      },
+    },
+    guarded(async ({ project, what = "requests", page, itemId }) => {
+      const p = await resolveProject(project);
+      if (what === "patches") {
+        const out = await lm("GET", `patches?client=${q(p.id)}${page ? `&page=${q(page)}` : ""}`);
+        return json({ project: projectRef(p), total: out.patches.length, patches: out.patches, note: "Each patch is a change on its page on the day it was handed over; read what happened after with change_outcome or client_timeline. Correlation, not proof." });
+      }
+      if (what === "revisions") {
+        const out = await lm("GET", `revisions?client=${q(p.id)}${itemId ? `&item=${q(itemId)}` : ""}`);
+        return json({ project: projectRef(p), total: out.revisions.length, revisions: out.revisions, note: "The owner uses or dismisses a revision in the Link Plan's kit; the kit's own article is never overwritten." });
+      }
+      const out = await lm("GET", `serp-requests?client=${q(p.id)}`);
+      const per = serpCheckCost(10);
+      return json({
+        project: projectRef(p),
+        sendToLinkmap: out.on,
+        open: out.open.length,
+        estimate: { checks: out.open.length, depth: 10, perCheckUsd: per, totalUsd: +(out.open.length * per).toFixed(4), queue: "standard", note: "DataForSEO's standard queue; live mode costs more." },
+        requests: out.open.map((r) => ({ query: r.query, location: r.location, device: r.device, why: r.why, page: r.page, askedAt: r.askedAt })),
+        recent: out.recent.map((r) => ({ query: r.query, location: r.location, device: r.device, state: r.state, decidedAt: r.decidedAt })),
+        note: out.open.length ? "Nothing has been spent. The owner runs these in SERP Tracker, or run_serp_check with confirm: true after the owner says yes to the price." : "No open requests.",
       });
     }),
   );

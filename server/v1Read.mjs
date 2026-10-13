@@ -4,7 +4,7 @@
 //   GET /api/v1/clients
 //   GET /api/v1/clients/:id/pages[?url=]          GET /api/v1/clients/:id/keywords
 //   GET /api/v1/clients/:id/links[?page=&includeSpam=1]
-//   GET /api/v1/clients/:id/placements[?status=&since=&itemId=]
+//   GET /api/v1/clients/:id/placements[?status=&since=&itemId=]   (itemId: one Link Plan item with its article, §15.2)
 //   GET /api/v1/clients/:id/prs                   GET /api/v1/clients/:id/serp[?keyword=&kind=&from=&to=]
 //   GET /api/v1/clients/:id/competitors           GET /api/v1/clients/:id/what-it-takes?keyword=
 //   GET /api/v1/clients/:id/gbp                   GET /api/v1/clients/:id/gbp/changes[?from=&to=]
@@ -353,6 +353,8 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
         targetPage: it.targetPage,
         anchor: it.anchorText ?? kit?.link?.anchorText ?? null,
         anchorType: it.anchorType,
+        // Where on the page the link is planned to sit (contract §15.2): article | sidebar | footer | author-bio | other, or null when not decided.
+        plannedPlacement: it.plannedPlacement ?? null,
         vendorDomain: it.vendorDomain ?? null,
         priceUsd: it.currency && it.currency !== "USD" ? null : (it.price ?? null),
         ...(it.currency && it.currency !== "USD" ? { price: it.price ?? null, currency: it.currency } : {}),

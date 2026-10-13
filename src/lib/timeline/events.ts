@@ -12,7 +12,7 @@
 import { pageKey } from "../rank/trackedPositions.ts";
 import { changeKindLabel } from "./changeKinds.ts";
 
-export type EventSource = "logged" | "page-watch" | "work" | "link" | "gbp" | "google-update" | "issue";
+export type EventSource = "logged" | "page-watch" | "work" | "link" | "gbp" | "google-update" | "issue" | "patch";
 
 export const SOURCE_LABEL: Record<EventSource, string> = {
   logged: "Logged change",
@@ -22,6 +22,7 @@ export const SOURCE_LABEL: Record<EventSource, string> = {
   gbp: "Google Business Profile",
   "google-update": "Google update",
   issue: "Site issue",
+  patch: "Page patch handed over",
 };
 
 export type Subject = { kind: "site" } | { kind: "page"; value: string } | { kind: "keyword"; value: string };
@@ -44,7 +45,7 @@ export interface TimelineEvent {
   /** up = something good happened (a link went live), down = something bad (a link was lost); neutral otherwise. */
   tone: "up" | "down" | "neutral";
   /** The record behind it, to open it. */
-  ref?: { annotationId?: string; workItemId?: string; linkId?: string; changeId?: string; updateName?: string };
+  ref?: { annotationId?: string; workItemId?: string; linkId?: string; changeId?: string; updateName?: string; patchId?: string };
 }
 
 // --- inputs: only the fields read, so the app's rows, the vault's rows and a test's rows all fit ------------------------------------
@@ -109,6 +110,20 @@ export interface GbpEventIn {
   detail?: { you?: boolean } | null;
 }
 
+/** A page patch LinkMap handed to the web team (contract §15.4), as the market store keeps it. */
+export interface PatchIn {
+  patchId: string;
+  page: string;
+  /** ISO time the patch was handed over. */
+  handedOverAt: string;
+  summary: string;
+  changes?: readonly { type: string; what: string }[];
+  scores?: { content?: { before: number | null; after: number | null }; links?: { before: number | null; after: number | null } } | null;
+  keyword?: string | null;
+  version?: string | null;
+  layer?: string | null;
+}
+
 export interface EventSources {
   projectId: string;
   annotations?: readonly AnnotationIn[];
@@ -117,6 +132,7 @@ export interface EventSources {
   googleUpdates?: readonly GoogleUpdateIn[];
   pageChanges?: readonly PageChangeIn[];
   gbpEvents?: readonly GbpEventIn[];
+  patches?: readonly PatchIn[];
 }
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -200,6 +216,35 @@ export function buildEvents(s: EventSources): TimelineEvent[] {
     push({ id: `gb|${g.id}`, day: g.day, source: "gbp", kind: g.kind, title: g.summary, subject: { kind: "site" }, tone: "neutral", ref: {} });
   }
 
+  // A page patch handed to the web team is a change made to that page on that day: it reads like finished work ("Did it work?", the playbook).
+  for (const pt of s.patches ?? []) {
+    const day = String(pt.handedOverAt ?? "").slice(0, 10);
+    const fmt = (which: "before" | "after"): string | null => {
+      const parts: string[] = [];
+      for (const k of ["content", "links"] as const) {
+        const s = pt.scores?.[k];
+        if (s && s[which] != null) parts.push(`${k} ${s[which]}`);
+      }
+      return parts.length ? parts.join(" · ") : null;
+    };
+    const kinds = [...new Set((pt.changes ?? []).map((c) => c.type))];
+    push({
+      id: `pp|${pt.patchId}`,
+      day,
+      source: "patch",
+      kind: "page-patch",
+      title: `Page patch handed over: ${pt.summary.length > 200 ? `${pt.summary.slice(0, 200)}…` : pt.summary}`,
+      detail: [kinds.length ? `Changes: ${kinds.join(", ")}` : "", pt.version ? `Version: ${pt.version}` : "", pt.layer ? `Layer: ${pt.layer}` : ""].filter(Boolean).join(" · ") || undefined,
+      before: fmt("before"),
+      after: fmt("after"),
+      url: pt.page,
+      ...(pt.keyword ? { keywords: [pt.keyword] } : {}),
+      subject: { kind: "page", value: pt.page },
+      tone: "neutral",
+      ref: { patchId: pt.patchId },
+    });
+  }
+
   for (const u of s.googleUpdates ?? []) {
     push({ id: `gu|${u.id ?? u.name}`, day: u.date, source: "google-update", kind: "algorithm-update", title: u.name, detail: u.endDate ? `Rollout ${u.date} to ${u.endDate}` : "Still rolling out", subject: { kind: "site" }, tone: "neutral", ref: { updateName: u.name }, ...(u.sourceUrl ? { url: u.sourceUrl } : {}) });
   }
@@ -265,7 +310,7 @@ export interface Marker {
   source: EventSource;
 }
 
-const PRIORITY: EventSource[] = ["logged", "work", "page-watch", "link", "issue", "gbp", "google-update"];
+const PRIORITY: EventSource[] = ["logged", "work", "patch", "page-watch", "link", "issue", "gbp", "google-update"];
 export function markersByDay(events: readonly TimelineEvent[]): Marker[] {
   const days = new Map<string, TimelineEvent[]>();
   for (const e of events) days.set(e.day, [...(days.get(e.day) ?? []), e]);

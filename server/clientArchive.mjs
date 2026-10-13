@@ -99,6 +99,7 @@ export const SPEC = {
       ["serp_check", "project"], ["serp_event", "project"], ["serp_event_note", "project"], ["list_task", "project"], ["bl_import", "project"],
       ["gbp_profile", "client"], ["gbp_review", "client"], ["gbp_post", "client"], ["gbp_run", "client"], ["grid_scan", "client"], ["market_business", "client"],
       ["area_pull", "client"], ["kw_task", "client"], ["kw_volume2", "client"], ["kw_volume", "client"], ["serp_shot", "client"],
+      ["serp_request", "client"], ["page_patch", "client"], ["kit_revision", "client"],
     ].map(([t, col]) => [t, `SELECT * FROM ${t} WHERE ${col} IN ({ids})`]),
     ["serp_item", "SELECT * FROM serp_item WHERE check_id IN (SELECT id FROM serp_check WHERE project IN ({ids}))"],
     ["grid_point", "SELECT * FROM grid_point WHERE scan_id IN (SELECT id FROM grid_scan WHERE client IN ({ids}))"],

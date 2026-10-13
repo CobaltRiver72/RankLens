@@ -19,6 +19,7 @@ import { clientMetrics } from "../src/lib/grid/metrics.ts";
 import { clientIdentity, isBrandPrompt } from "../src/lib/ai/identity.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { toSerpLocation } from "../src/lib/serp/location.ts";
+import { guardPayload } from "./lmGuard.mjs";
 
 const DAY = 86_400_000;
 const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -53,6 +54,8 @@ export function createLearnData(deps) {
   const w = () => deps.watch ?? null;
   // The issue history (historyStore.mjs): "issue found" and "issue fixed" markers (docs/ISSUES-HISTORY-PLAN.md §4).
   const hist = () => deps.history ?? null;
+  // The page patches LinkMap handed over (server/lmWorkspaceStore.mjs, contract §15.4): each is a dated change on its page.
+  const patchStore = () => deps.patches ?? null;
   const g = () => deps.gsc ?? null;
   const cache = new Map();
   /** Vault tables, kept 15 seconds (one screen asks for several things at once). */
@@ -90,8 +93,16 @@ export function createLearnData(deps) {
     const toMs = to === "9999-12-31" ? now() + DAY : endOfDay(to);
     const pageChanges = w() ? w().changes(clientId, { from: fromMs, to: toMs, limit: 2000 }) : [];
     const gbpEvents = m() ? m().events(clientId, { from: fromMs, to: toMs, limit: 5000, kindPrefix: "gbp_" }) : [];
+    // LinkMap's words (a summary, what changed) are shown on the timeline: through the hard-rule guard first.
+    let patches = [];
+    try {
+      patches = patchStore() ? guardPayload(patchStore().patchesOf(clientId)).payload : [];
+    } catch {
+      patches = [];
+    }
     const all = buildEvents({
       projectId: clientId,
+      patches,
       annotations: t.annotation ?? [],
       workItems: t.workItem ?? [],
       linkItems: t.linkPlanItem ?? [],
@@ -351,7 +362,7 @@ export function createLearnData(deps) {
         if (!ev) continue;
         // A link LOST is not a change that was made: only links going live are tallied (judged on the kind, never on the id, which holds
         // the page's address: a page called /lost-car-keys/ lost every change).
-        const own = ev.events.filter((e) => ["work", "logged", "page-watch", "link"].includes(e.source) && e.kind !== "algorithm-update" && e.kind !== "link-lost" && e.day >= dayOf(now() - 540 * DAY)).slice(-200);
+        const own = ev.events.filter((e) => ["work", "logged", "page-watch", "link", "patch"].includes(e.source) && e.kind !== "algorithm-update" && e.kind !== "link-lost" && e.day >= dayOf(now() - 540 * DAY)).slice(-200);
         const scopeOf = (e) => (e.subject.kind === "page" ? { kind: "page", value: e.subject.value } : e.subject.kind === "keyword" ? { kind: "keyword", value: e.subject.value } : e.keywords?.length === 1 ? { kind: "keyword", value: e.keywords[0] } : null);
         // One edit the page watch sees as a new title, meta, content and schema on the same day is ONE change measured once: credited
         // to "several changes at once", not the same gain counted in four rows. Same for anything else on one subject on one day.

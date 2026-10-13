@@ -12,6 +12,7 @@ import { db, type LinkPlanItem } from "@/lib/db";
 import { pageId, runPlacementChecks, storageBlocks, type PlacementCheckInput, type PlacementCheckResult } from "@/lib/placement/checks";
 import { copyBoth, copyFields, kitId, patchKit, planPressure } from "@/lib/placement/kit";
 import { PLAN_ANCHOR_TYPES } from "@/lib/linkplan/model";
+import { lmDecideRevision, type LmRevision } from "@/lib/linkmap/client";
 import type { PlacementKit } from "@/lib/placement/types";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
@@ -19,10 +20,12 @@ import { Input } from "@/components/ui/input";
 import { useClassifier, useReportLinks } from "@/views/backlinks/Anchors";
 import { ChecksList } from "./ChecksList";
 import { LinkCosts } from "./LinkCosts";
+import { PlannedPlacementField } from "./PlannedPlacementField";
 import { LinkResults } from "./LinkResults";
 import { PlacementScoreCard } from "@/components/LinkmapScore";
 import { KitAuthors, AuthorForm, useAuthors } from "./KitAuthors";
 import { KitCopyFields } from "./KitCopy";
+import { LinkmapRevisions } from "./LinkmapRevisions";
 import { advanceKit, blankKit, fileUrl, loadCheckInput, pendingImage, saveKit, type DraftImage } from "./KitData";
 
 export function KitPanel({ item, onClose }: { item: LinkPlanItem; onClose: () => void }) {
@@ -32,6 +35,7 @@ export function KitPanel({ item, onClose }: { item: LinkPlanItem; onClose: () =>
         <div className="flex-1 overflow-y-auto p-5">
           <KitEditor item={item} />
           <div className="mt-6 space-y-6 border-t pr-4 pt-5">
+            <PlannedPlacementField item={item} />
             <LinkCosts item={item} />
             <PlacementScoreCard projectId={item.projectId} itemId={item.id} live={item.status === "live" || item.status === "verified"} />
             <LinkResults item={item} />
@@ -149,6 +153,26 @@ function KitEditor({ item }: { item: LinkPlanItem }) {
     }
   };
 
+  // LinkMap's edit of the article (contract §15.3): saved like any edit, with the kit's checks; the draft on screen follows it.
+  const applyRevision = async (rev: LmRevision, nextHtml: string): Promise<string | null> => {
+    const nextTitle = rev.title.trim() || title;
+    const nextAnchor = rev.anchor?.trim() || anchor;
+    const out = await saveKit(
+      stored,
+      { projectId: item.projectId, linkPlanItemId: item.id, title: nextTitle, copyHtml: nextHtml, anchorText: nextAnchor, anchorType, targetUrl: target, authorProfileId: authorId || undefined, byline: byline || undefined, images },
+      { title: nextTitle, copyHtml: nextHtml, anchorText: nextAnchor, anchorType, targetUrl: target, images, authorProfileId: authorId || null, byline: byline || null },
+      ctxFor,
+    );
+    if (out.refused) return `Not used: ${out.refused.join(" ")}`;
+    if (out.kit) setImages(out.kit.images);
+    setTitle(nextTitle);
+    setHtml(nextHtml);
+    setAnchor(nextAnchor);
+    // What it replaced stays in the revision's history on the server.
+    await lmDecideRevision(item.projectId, rev.id, "accepted", { title: stored?.title ?? "", text: stored?.copyText ?? "" });
+    return null;
+  };
+
   const advance = async (status: "ready" | "sent") => {
     setMsg(null);
     if (!stored) return setMsg({ tone: "bad", text: "Save the kit first." });
@@ -174,6 +198,8 @@ function KitEditor({ item }: { item: LinkPlanItem }) {
         </p>
         {locked && <p className="mt-1 text-xs text-amber-700">This kit was sent. What was sent is a record and can't be edited; make a new kit for a changed version.</p>}
       </header>
+
+      <LinkmapRevisions projectId={item.projectId} itemId={item.id} targetUrl={target} currentAnchor={anchor} currentWords={draft.wordCount} locked={locked} onUse={applyRevision} />
 
       <div className="space-y-3">
         <label className="block space-y-1">

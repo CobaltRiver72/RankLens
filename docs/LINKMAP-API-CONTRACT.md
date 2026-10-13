@@ -1295,3 +1295,55 @@ changes: [{type, what}], scores: {content: {before, after}, links: {before, afte
   and `lastError` let the Jobs page show a stuck job.
 - `GET /api/v1/schedules` (scope `read`): RankLens's own scheduled work, `{client, what (rank-checks | map-pack | gbp | ai | competitor-pulls
   | page-watch | url-inspection | reports), on, cadence, lastRunAt, nextRunAt, lastError}`. Read only.
+
+### 15.6 As built in RankLens (2026-10-13; the places marked **[RankLens build]** are what the code does, tell RankLens if one should change)
+- **Where:** `server/lmWorkspace.mjs` (the routes, 15.1, 15.3, 15.4), `server/lmWorkspaceStore.mjs` (the tables `serp_request`, `page_patch`, `kit_revision` in
+  `market.sqlite`, so the daily off-server backup carries them and a client's archive includes them), `server/lmSchedules.mjs` and `server/lmApi.mjs` (15.5),
+  `server/v1Read.mjs` and `src/lib/linkplan/model.ts` (15.2). Tests: `test/lm_ws_serp_check.mjs`, `lm_ws_placement_check.mjs`, `lm_ws_revisions_check.mjs`,
+  `lm_ws_patches_check.mjs`, `lm_ws_jobs_check.mjs`, `lm_ws_mcp_check.mjs`. Nothing here spends and nothing is ever deleted.
+- **[RankLens build] The sync switch.** Every POST in §15 (requests, revisions, patches) is 409 `switch-off` while the client's "Send to LinkMap" switch is off, like
+  observations and findings (§11, §12); nothing is stored. Every GET works whatever the switch says. Other refusals: 401, 403 (the token lacks `results`), 404 (unknown
+  client, or an item that isn't that client's), 400 (the reason in `message`), 413 (a patch over 256 KB, an edited article over 100 KB).
+- **15.1 the check of any search.**
+  - `GET serp/search?q=&location=&device=`: `q` is required (at most 200 characters). `location` is read the way the tracker reads it ("Naples, FL" → "Naples,Florida,United States");
+    without `location` or `device` the newest check of any place or device answers. Only good checks answer: a set-aside (suspect) check never does. The words match the way
+    the tracker matches them (case and spaces folded).
+  - Answer: the envelope plus `{query, keyword, location (as stored), device, checkedAt, depth, organic[{position, url, domain, title}] (positions 1–10), peopleAlsoAsk[], featuredSnippet{url, title, text}|null, mapPack[{position, name, cid, domain}]|null}`.
+    `mapPack` is null when the check showed no local pack. 404 `not-checked` when there is no such check.
+  - **[RankLens build]** `peopleAlsoAsk` is `null` (not `[]`) for a check stored before RankLens kept the questions that still lists the box in its item types: unknown, not "none". The
+    answer then carries a `note`. A check that showed no box says `[]`.
+  - **What is stored now:** the provider's trim (`companion/providers/dataforseo.mjs`) keeps the People Also Ask questions (up to 12) and the snippet's title (its own heading when the
+    page's is missing), url and text; the market store (`serp_item`) keeps them as rows of type `people_also_ask` / `featured_snippet`, and the local pack's cid, rating and phone.
+    Old checks stay as they are.
+  - **[RankLens build]** A check the owner ran in the app lives in the vault until the scheduler's hourly copy; a read of `serp/search` or `serp/requests` copies the client's own
+    checks into the market store first (at most every 15 seconds per client), so a check is readable within seconds of the app syncing.
+  - `POST serp/requests` `{searches: [{query, location?, device?, why, page?}]}`: 1–50 per post (`why` is required, at most 500 characters). Answer `{kept[], skipped[{query, reason, id?}], open}`.
+    **[RankLens build]** "Only open ones kept" is read as: a search that already has an `asked` request is not added again (`reason: "already-asked"`), and a search with a good check
+    from the last 12 hours is not asked for (`reason: "checked-recently"`: read that check with `serp/search`). `device` defaults to `desktop`.
+  - `GET serp/requests[?state=asked|run|declined]` (paged, oldest first): `{id, query, location, device, why, page, state, askedAt, decidedAt, checkId}`.
+    **[RankLens build]** A request becomes `run` when a good check of that search (that place and device, any place when it named none) exists from after it was asked, whoever made it
+    (the owner in SERP Tracker, a schedule, Claude's `run_serp_check`); the owner can set it `declined`. Nothing LinkMap sends can start a paid check.
+  - **The owner's side:** SERP Tracker's "LinkMap asks for these checks" lists the open requests with the total price and one "Estimate & run" → confirm → run, through the same
+    companion job and spend guard as "Check a search". **[RankLens build]** Each search is read to the top 10 (all LinkMap uses): $0.0006 a search on the standard queue. A request with
+    no place uses the client's own place; with none saved it is left out and said so. MCP `linkmap_workspace` (`what: requests`) lists them with the price.
+- **15.2 the article read.** `GET placements?itemId=` adds `plannedPlacement` (`article | sidebar | footer | author-bio | other | null`). Set in the Link Plan (the add form, and the kit sheet's "Where on
+  the page"), or by Claude: `create_link_plan_item` and `update_link_plan_item` take `plannedPlacement` (`null` clears it). Everything else was already in the route (`kit.title`, `articleText`, `truncated`, `articleSha`, `targetPage`, `anchor`, `anchorType`).
+- **15.3 an edited article.** `POST placements/:itemId/revisions` `{schemaVersion: 1, title, text, anchor?, note?, scores?: {before, after}}` → `{id, duplicate, itemId, state: "open"}`.
+  **[RankLens build]** The same title and text for the item again is kept once (`duplicate: true`). `anchor` is the text the link sits on in the edited article. The kit sheet shows the newest open
+  edit as "LinkMap's edit, use it?" with LinkMap's note, its score before → after and the text; "Use LinkMap's edit" makes it the kit's text (as any save, with the kit's checks) and "Not now"
+  dismisses it. The text is plain, so the kit's HTML is made from it the way the kit does it, with the planned link on the first mention of `anchor`; an edit whose text has no `anchor` can't be used
+  as it is, and says so. A sent kit can't take an edit. The owner's article is never touched by the post, and a used revision keeps the title and text it replaced (`replaced`). MCP `linkmap_workspace` (`what: revisions`) reads them.
+- **15.4 page patches.** `POST page-patches` → `{patchId, id, duplicate}`; the same `patchId` is stored once and the first stands (never overwritten). `handedOverAt` is a date or a full time;
+  `scores` and its parts are optional; `layer` is `core | inner | outer` (400 otherwise). `GET page-patches[?page=]` (newest hand-over first, paged; `page` in any spelling) gives each patch as posted with
+  `outcome`: **[RankLens build]** the "Did it work?" reading for a finished change on that page that day (`change_outcome`'s computation and words, plus `label: "indicative-not-proof"`), or `null`
+  until there is one; computed for the newest 40 of a read.
+  - **The timeline:** each patch is an event (`source: "patch"`, `kind: "page-patch"`, id `pp|<patchId>`) on its day, on its page, with the keyword when given and the content / links scores as before → after, beside the
+    page's Google positions. The playbook counts it ("Page patches handed to the web team"). MCP `client_timeline` (`source: patch`) and `linkmap_workspace` (`what: patches`) read them.
+- **15.5 jobs and schedules.**
+  - `GET jobs[?status=&kind=&client=]`: the fields in 15.5 with times as ISO strings; the body adds `counts` (by status, for the same kind and client) and `total`. **[RankLens build]** `status=running` means
+    `claimed`; `leaseUntil` is null unless the job is running; `subject` is a summary (text and number fields as they are, a list as `<name>Count`, never a payload such as a gap or a page set); `lastError`
+    is the job's error text, guarded like every LinkMap-visible text.
+  - `GET schedules[?client=&what=]`: one row per client per kind, `{client, clientName, what, on, cadence, lastRunAt, nextRunAt, lastError, lastErrorAt?, timerOff?}`. `on` is the client's switch
+    (`rank-checks`, `map-pack` with the Google checks on, `gbp`, `ai`, `competitor-pulls`, `url-inspection`: Search Console connected; `page-watch` and `reports`: every client with a site / every client).
+    `lastRunAt` and `lastError` come from each scheduler's own store; `nextRunAt` is by its own rule (a time in the past means "due at the next tick"), and null when it is off or its timer is
+    switched off on this server (`timerOff: true`). `competitor-pulls` has no error record, so its `lastError` is always null.

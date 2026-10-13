@@ -20,6 +20,8 @@
 //   POST /api/v1/clients/:id/findings                  scope results: a crawl's findings, one group per rule, into the Issues register (§12)
 //   GET  /api/v1/clients/:id/findings                  scope read: {ok, schemaVersion, items: [{rule, status, fixedOn, wontFix}], nextCursor} (§12.3)
 //   GET  /api/v1/clients/:id/decisions                 scope read: every decision on LinkMap's suggestions and page changes, and where it stands (§13.5)
+//   GET  /api/v1/jobs[?status=&kind=&client=]          scope read: the queue across all clients, a summary of each subject, paged (§15.5)
+//   GET  /api/v1/schedules                             scope read: RankLens's own scheduled work, per client and kind (§15.5)
 //
 // Nothing is queued for a client whose "Send to LinkMap" switch is off, and a job already queued for a client that is switched
 // off is not handed to a worker. The switch is `project.linkmapSync = { on, since }` (a vault field the browser sets).
@@ -29,7 +31,7 @@ import crypto from "node:crypto";
 import { KINDS, subjectKeyOf } from "./lmQueue.mjs";
 import { currentHashes, gbpDecideJobs, manualGbpJob, manualJob, plannedJobs } from "./lmEnqueue.mjs";
 import { readJsonBody } from "./v1Api.mjs";
-import { guardJob, guardResult } from "./lmGuard.mjs";
+import { guardJob, guardPayload, guardResult } from "./lmGuard.mjs";
 import { PlanError, checkSitePlanPayload } from "../src/lib/siteplan/plan.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { decisionsFromResults, stateOf } from "../src/lib/linkmap/decisions.ts";
@@ -46,7 +48,7 @@ const bad = (status, code, message) => Object.assign(new Error(message), { statu
  *   now?: () => number,
  * }} o
  */
-export function createLmApi({ queue, vault, sendJson, sitePlan = null, observations = null, findings = null, gbpGaps = null, now = Date.now }) {
+export function createLmApi({ queue, vault, sendJson, sitePlan = null, observations = null, findings = null, gbpGaps = null, schedules = null, now = Date.now }) {
   const SCAN_TABLES = ["project", "linkPlanItem", "placementKit", "placementVersion", "trackedKeyword", "servicePage"];
   const live = (p) => p && !p.trashedAt && !p.deletedAt;
   const switchedOn = (p) => live(p) && !!p.linkmapSync?.on;
@@ -156,6 +158,64 @@ export function createLmApi({ queue, vault, sendJson, sitePlan = null, observati
       },
     },
   ];
+
+  // The queue across all clients and RankLens's own schedules, for LinkMap's Jobs page (contract §15.5). Read only; the payloads stay out.
+  const STATUSES = { queued: "queued", claimed: "claimed", running: "claimed", done: "done", failed: "failed", cancelled: "cancelled" };
+  /** What a subject is, in a few plain fields: ids, addresses and counts, never the payload a job carries (a gap, a page set). */
+  const subjectSummary = (subject) => {
+    const out = {};
+    for (const [k, v] of Object.entries(subject ?? {})) {
+      if (typeof v === "string") out[k] = v.length > 200 ? `${v.slice(0, 200)}…` : v;
+      else if (typeof v === "number" || typeof v === "boolean") out[k] = v;
+      else if (Array.isArray(v)) out[`${k}Count`] = v.length;
+    }
+    return out;
+  };
+  const isoOrNull = (ms) => (Number.isFinite(ms) && ms ? new Date(ms).toISOString() : null);
+  v1Routes.push({
+    method: "GET",
+    path: /^\/api\/v1\/jobs$/,
+    scope: "read",
+    handler: async ({ res, url }) => {
+      const st = url.searchParams.get("status");
+      const kind = url.searchParams.get("kind");
+      const client = url.searchParams.get("client");
+      if (st && !STATUSES[st]) throw bad(400, "bad-request", `status must be among ${Object.keys(STATUSES).join(", ")}`);
+      if (kind && !KINDS.includes(kind)) throw bad(400, "bad-request", `kind must be among ${KINDS.join(", ")}`);
+      const { jobs, counts } = queue.listAll({ status: st ? STATUSES[st] : null, kind: kind || null, client: client || null });
+      const pg = pageOf(jobs, url);
+      const items = pg.items.map((j) => ({
+        id: j.id,
+        kind: j.kind,
+        client: j.client,
+        subject: guardPayload(subjectSummary(j.subject)).payload,
+        priority: j.priority,
+        status: j.status,
+        createdAt: isoOrNull(j.createdAt),
+        claimedAt: isoOrNull(j.claimedAt),
+        finishedAt: isoOrNull(j.finishedAt),
+        attempts: j.attempts,
+        leaseUntil: j.status === "claimed" ? isoOrNull(j.leaseUntil) : null,
+        lastError: guardJob(j).error ?? null,
+      }));
+      sendJson(res, 200, { ok: true, schemaVersion: 1, asOf: new Date(now()).toISOString(), counts, total: pg.total, items, nextCursor: pg.nextCursor });
+    },
+  });
+  v1Routes.push({
+    method: "GET",
+    path: /^\/api\/v1\/schedules$/,
+    scope: "read",
+    handler: async ({ res, url }) => {
+      if (!schedules) throw bad(503, "schedules-off", "The schedules read isn't set up on this server.");
+      const client = url.searchParams.get("client");
+      const what = url.searchParams.get("what");
+      let rows = await schedules.rows();
+      if (client) rows = rows.filter((r) => r.client === client);
+      if (what) rows = rows.filter((r) => r.what === what);
+      const pg = pageOf(rows, url);
+      sendJson(res, 200, { ok: true, schemaVersion: 1, asOf: new Date(now()).toISOString(), total: pg.total, items: pg.items, nextCursor: pg.nextCursor });
+    },
+  });
 
   // The watch list and the crawl's observations (contract §11).
   v1Routes.push(

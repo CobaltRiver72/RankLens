@@ -3,7 +3,7 @@
 // deletes: a planned link that is not going ahead is "cancelled".
 
 import { db, uid } from "@/lib/db";
-import { linkBudgetId, linkPlanItemId, type LinkPlanItem, type LinkPlanStatus, type PlanAnchorType } from "./model";
+import { linkBudgetId, linkPlanItemId, type LinkPlanItem, type LinkPlanStatus, type PlanAnchorType, type PlannedPlacement } from "./model";
 import { isoDay, liveAtPatch, linkLiveAnnotation } from "@/lib/placement/results";
 import type { Annotation } from "@/lib/db";
 
@@ -40,6 +40,8 @@ export interface NewPlanInput {
   targetPage: string;
   anchorType: PlanAnchorType;
   anchorText?: string;
+  /** Where on the page the link is planned to sit (contract §15.2). */
+  plannedPlacement?: PlannedPlacement;
   vendorDomain?: string;
   price?: number;
   /** The price's currency (3 letters). Default USD. */
@@ -67,6 +69,7 @@ export async function addLinkPlanItem(input: NewPlanInput): Promise<string> {
     targetPage: input.targetPage.trim(),
     anchorType: input.anchorType,
     anchorText: input.anchorText?.trim() || undefined,
+    ...(input.plannedPlacement ? { plannedPlacement: input.plannedPlacement } : {}),
     vendorId: vendor?.id,
     vendorDomain: input.vendorDomain?.trim().toLowerCase() || undefined,
     price: input.price ?? vendor?.minPrice ?? vendor?.avgPrice,

@@ -498,6 +498,15 @@ export function createLmQueue({ db, now = Date.now }) {
       return { counts, jobs: rows.map(rowOut).map((j) => (j.subject?.gap ? { ...j, subject: { ...j.subject, gap: undefined } } : j)) };
     },
 
+    /** Jobs of every client (contract §15.5), newest first, filtered; with the counts by status for the same filter minus the status. */
+    listAll({ status = null, kind = null, client = null, limit = 5000 } = {}) {
+      tx(sweep);
+      const rows = prep("SELECT * FROM lm_job WHERE (? IS NULL OR status = ?) AND (? IS NULL OR kind = ?) AND (? IS NULL OR client = ?) ORDER BY created_at DESC, id DESC LIMIT ?").all(status, status, kind, kind, client, client, Math.min(20000, limit));
+      const counts = { queued: 0, claimed: 0, done: 0, failed: 0, cancelled: 0 };
+      for (const r of prep("SELECT status, COUNT(*) AS n FROM lm_job WHERE (? IS NULL OR kind = ?) AND (? IS NULL OR client = ?) GROUP BY status").all(kind, kind, client, client)) counts[r.status] = r.n;
+      return { counts, jobs: rows.map(rowOut) };
+    },
+
     job(id) {
       return rowOut(prep("SELECT * FROM lm_job WHERE id = ?").get(String(id)));
     },

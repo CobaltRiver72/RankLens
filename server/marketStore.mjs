@@ -21,6 +21,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { WORKSPACE_SCHEMA } from "./lmWorkspaceStore.mjs";
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -346,6 +347,8 @@ export async function openMarketStore(file) {
     const db = new DatabaseSync(file);
     db.exec("PRAGMA busy_timeout = 5000");
     db.exec(SCHEMA);
+    // The Planning workspace's tables (requests for checks, page patches, edited articles; contract §15): in this database so the daily backup carries them.
+    db.exec(WORKSPACE_SCHEMA);
     // Phase 3: DataForSEO's own 0–1000 rank, kept apart from Ahrefs DR (0–100).
     // Columns added after the first deploy: DataForSEO's 0–1000 rank (kept apart from Ahrefs DR) and a
     // 0–100 spam score from the export / API (Ahrefs "Is spam" = 100, DataForSEO's spam score as given).
@@ -466,6 +469,8 @@ function createMarketStore(db, file) {
       const ins = prep("INSERT INTO serp_item (check_id, type, pos, domain, url, title) VALUES (?, ?, ?, ?, ?, ?)");
       let pack = 0;
       let lsa = 0;
+      let paa = 0;
+      let snippet = false;
       // A maps check's businesses are `maps` items; a Local Finder check's are `finder` items (never mixed with the maps pack).
       const itemKind = kindOf(c.kind);
       const insMaps = prep("INSERT INTO serp_item (check_id, type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
@@ -492,7 +497,19 @@ function createMarketStore(db, file) {
           ins.run(String(c.id), "organic", Math.floor(it.rankGroup), host(it.domain || it.url), it.url ? String(it.url).slice(0, 2000) : null, it.title ? String(it.title).slice(0, 300) : null);
         } else if (it?.type === "local_pack") {
           pack++;
-          ins.run(String(c.id), "local_pack", pack, host(it.domain || it.url), it.url ? String(it.url).slice(0, 2000) : null, it.title ? String(it.title).slice(0, 300) : null);
+          // The listing's Google id too (contract §15.1: the map pack as LinkMap reads it), with its rating and phone when Google gave them.
+          insMaps.run(String(c.id), "local_pack", pack, host(it.domain || it.url), t(it.url, 2000), t(it.title, 300), t(it.cid, 40), null, num(it.ratingValue), num(it.ratingVotes), null, null, t(it.phone, 40), null, null, null);
+        } else if (it?.type === "people_also_ask") {
+          // The questions Google showed (contract §15.1), one row each in the order shown; a check made before they were kept has none.
+          for (const q of Array.isArray(it.questions) ? it.questions.slice(0, 12) : []) {
+            if (typeof q !== "string" || !q.trim()) continue;
+            paa++;
+            insMaps.run(String(c.id), "people_also_ask", paa, null, null, t(q.trim(), 300), null, null, null, null, null, null, null, null, null, null);
+          }
+        } else if (it?.type === "featured_snippet" && !snippet) {
+          // The featured snippet's page and its text (contract §15.1): the text rides in `extra` (tx).
+          snippet = true;
+          insMaps.run(String(c.id), "featured_snippet", 1, host(it.domain || it.url), t(it.url, 2000), t(it.title, 300), null, null, null, null, null, null, null, null, null, it.description ? JSON.stringify({ tx: String(it.description).slice(0, 1200) }) : null);
         } else if (it?.type === "local_services") {
           // A Local Services Ads advertiser (free, from the organic answer): who pays for the "Google guaranteed" box here.
           lsa++;
@@ -522,21 +539,27 @@ function createMarketStore(db, file) {
         ...(x.wh ? { workHours: x.wh } : {}),
         ...(x.pl ? { priceLevel: x.pl } : {}),
         ...(x.ph1 ? { placeholder: true } : {}),
+        ...(x.tx ? { description: x.tx } : {}),
       };
     } catch {
       return {};
     }
   };
 
-  // Local Services Ads advertisers are read apart from the limit: they are few, and must never push organic results out.
-  const itemsOf = (checkId, limit = 100) =>
-    [
-      ...prep("SELECT type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng, extra FROM serp_item WHERE check_id = ? AND type != 'local_services' ORDER BY type, pos LIMIT ?").all(String(checkId), limit),
+  // Local Services Ads advertisers, People Also Ask questions and the featured snippet are read apart from the limit: they are few, and must never push organic results out.
+  const itemsOf = (checkId, limit = 100) => {
+    const asked = prep("SELECT pos, title FROM serp_item WHERE check_id = ? AND type = 'people_also_ask' ORDER BY pos LIMIT 12").all(String(checkId));
+    return [
+      ...prep("SELECT type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng, extra FROM serp_item WHERE check_id = ? AND type NOT IN ('local_services', 'people_also_ask', 'featured_snippet') ORDER BY type, pos LIMIT ?").all(String(checkId), limit),
       ...prep("SELECT type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng, extra FROM serp_item WHERE check_id = ? AND type = 'local_services' ORDER BY pos LIMIT 12").all(String(checkId)),
+      ...prep("SELECT type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng, extra FROM serp_item WHERE check_id = ? AND type = 'featured_snippet' ORDER BY pos LIMIT 1").all(String(checkId)),
+      // The questions come back as the one item they went in as.
+      ...(asked.length ? [{ type: "people_also_ask", pos: 1, questions: asked.map((r) => r.title) }] : []),
     ]
       .map((r) => ({
         type: r.type,
         rankGroup: r.pos,
+        ...(r.questions ? { questions: r.questions } : {}),
         ...(r.domain ? { domain: r.domain } : {}),
         ...(r.url ? { url: r.url } : {}),
         ...(r.title ? { title: r.title } : {}),
@@ -550,6 +573,7 @@ function createMarketStore(db, file) {
         ...(r.lat != null && r.lng != null ? { lat: r.lat, lng: r.lng } : {}),
         ...extraIn(r.extra),
       }));
+  };
 
   const json = (t) => {
     try {
@@ -626,6 +650,20 @@ function createMarketStore(db, file) {
     ).all(String(project), kind, kwKey(keyword), from, to, location, location, device, device, limit);
     const later = prep("SELECT 1 FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND checked_at > ? AND error IS NULL AND suspect IS NULL LIMIT 1");
     return rows.map((r) => ({ ...rowOut(r, items), ...(r.suspect ? { rechecked: !!later.get(r.project, r.kind, r.keyword, r.location, r.device, r.checked_at) } : {}) }));
+  }
+
+  /**
+   * The newest good check of a search, tracked or not (contract §15.1): the newest of the keyword at that location (DataForSEO's name for it, any
+   * case) and device when they are given, else of any. With every item and its `itemTypes` (what Google showed, so a check made before People Also
+   * Ask and the featured snippet were kept can be told from one that showed none).
+   */
+  function newestCheck(project, keyword, { location = null, device = null, kind = "organic" } = {}) {
+    const loc = location ? String(location).toLowerCase() : null;
+    const r = prep(
+      `SELECT * FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND error IS NULL AND suspect IS NULL
+         AND (? IS NULL OR lower(location) = ?) AND (? IS NULL OR device = ?) ORDER BY checked_at DESC LIMIT 1`,
+    ).get(String(project), kind, kwKey(keyword), loc, loc, device, device);
+    return r ? { ...rowOut(r, 100), itemTypes: r.item_types ? String(r.item_types).split(",") : [] } : null;
   }
 
   /** Each named domain's best organic position in every check of a keyword (null = not in the results read). */
@@ -1338,5 +1376,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, finishScan, markGridBaselines, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
+  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, finishScan, markGridBaselines, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
 }

@@ -2,7 +2,7 @@
 // month, against a budget), plus checking that a bought link is really there.
 import { z } from "zod";
 import { liveAtPatch, linkLiveAnnotation, isoDay } from "../../src/lib/placement/results.ts";
-import { LINK_PLAN_STATUSES, PLAN_ANCHOR_TYPES, linkBudgetId, linkPlanItemId, linkPlanTotals } from "../../src/lib/linkplan/model.ts";
+import { LINK_PLAN_STATUSES, PLANNED_PLACEMENTS, PLAN_ANCHOR_TYPES, linkBudgetId, linkPlanItemId, linkPlanTotals } from "../../src/lib/linkplan/model.ts";
 import { normalizeDomain, projectDomain } from "../../src/lib/projectDomain.ts";
 import { vendorIsUntagged, vendorNeedsData } from "../../src/lib/marketplace/types.ts";
 import { loadFromVault } from "../vaultSource.mjs";
@@ -18,6 +18,7 @@ import { pageAnchorStats } from "./placement.mjs";
 const VENDOR_STATUS = z.enum(["available", "shortlisted", "contacted", "purchased", "rejected"]);
 const PLAN_STATUS = z.enum(LINK_PLAN_STATUSES);
 const ANCHOR_TYPE = z.enum(PLAN_ANCHOR_TYPES);
+const PLANNED_PLACEMENT = z.enum(PLANNED_PLACEMENTS).describe("Where on the page the link is planned to sit (contract §15.2): article, sidebar, footer, author-bio or other. LinkMap reads it with the article.");
 const DAY_MS = 86_400_000;
 /** Plan statuses whose link is (or will be) on the page, for anchor-mix purposes. */
 const COUNTING = ["planned", "ordered", "live", "verified"];
@@ -96,6 +97,7 @@ export const showPlanItem = (i) => ({
   targetPage: i.targetPage,
   anchorType: i.anchorType,
   anchorText: i.anchorText ?? null,
+  plannedPlacement: i.plannedPlacement ?? null,
   vendor: i.vendorDomain ?? null,
   vendorId: i.vendorId ?? null,
   price: i.price ?? null,
@@ -225,6 +227,7 @@ export function registerMarketplaceTools(server) {
     targetPage: z.string().min(1).max(2000),
     anchorType: ANCHOR_TYPE,
     anchorText: z.string().max(300).optional(),
+    plannedPlacement: PLANNED_PLACEMENT.optional(),
     vendor: z.string().optional().describe("A Link Marketplace vendor (id or domain), or any site's domain (e.g. a link_gap site): kept as the domain, with no vendor price."),
     price: z.number().min(0).optional().describe("Default: the vendor's price on file."),
     currency: z.string().max(8).optional().describe("Default USD."),
@@ -274,6 +277,7 @@ export function registerMarketplaceTools(server) {
             targetPage: a.targetPage,
             anchorType: a.anchorType,
             anchorText: a.anchorText,
+            ...(a.plannedPlacement ? { plannedPlacement: a.plannedPlacement } : {}),
             vendorId: site?.vendorId,
             vendorDomain: site?.vendorDomain,
             price: a.price ?? (v ? (v.minPrice ?? v.avgPrice) : undefined),
@@ -310,7 +314,7 @@ export function registerMarketplaceTools(server) {
     "update_link_plan_item",
     {
       title: "Update a planned link",
-      description: "Change a planned link's status (planned, ordered, live, verified, lost, cancelled), live URL, price, anchor, vendor (a Marketplace vendor or any site's domain) or notes. Never deleted: cancel instead.",
+      description: "Change a planned link's status (planned, ordered, live, verified, lost, cancelled), live URL, price, anchor, planned placement (article, sidebar, footer, author-bio, other), vendor (a Marketplace vendor or any site's domain) or notes. Never deleted: cancel instead.",
       inputSchema: {
         id: z.string(),
         vendor: z.string().max(300).optional().describe("A Marketplace vendor (id or domain), or any site's domain (kept as the domain, like the app)."),
@@ -319,6 +323,7 @@ export function registerMarketplaceTools(server) {
         price: z.number().min(0).optional(),
         anchorType: ANCHOR_TYPE.optional(),
         anchorText: z.string().max(300).optional(),
+        plannedPlacement: PLANNED_PLACEMENT.nullable().optional().describe("null clears it (not decided)."),
         targetPage: z.string().max(2000).optional(),
         notes: z.string().max(4000).optional(),
         liveAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("The day it went live, when known and not today (a link recorded after the fact). Otherwise set the first time the status becomes live or verified."),
@@ -336,6 +341,7 @@ export function registerMarketplaceTools(server) {
           const { now } = clock();
           const site = vendor ? planVendor(t.linkVendor || [], vendor) : null;
           const row = { ...cur, ...clean, ...(site ? { vendorId: site.vendorId, vendorDomain: site.vendorDomain } : {}), updatedBy: CLAUDE, updatedAt: now };
+          if (row.plannedPlacement === null) delete row.plannedPlacement;
           // Its live date the first time it goes live (or the day given), and that date on the client's timeline.
           if (!clean.liveAt) Object.assign(row, liveAtPatch(cur, row, isoDay(now)));
           return { ops: withLiveAnnotation([{ op: "put", table: "linkPlanItem", row }], row, now, { replace: !!clean.liveAt }) };

@@ -32,12 +32,12 @@ export function registerTimelineTools(server) {
     {
       title: "A client's timeline",
       description:
-        "Read-only. Everything dated on a client, oldest first: links that went live or were lost, changes the page watch saw on its pages (before → after; seen within a week of being made), work marked done, the client's own Google Business Profile changes, Google updates, and changes logged by hand (with the page and keywords). Also the day the work started. With `metric` (rank = daily Google rank checks, gsc-position, clicks, coverage = map grid share in the top 3, ai = share of AI answers naming the client) and a scope it also returns the daily points the timeline chart draws. Correlation, not proof: an event beside a move is what to look at, not what caused it.",
+        "Read-only. Everything dated on a client, oldest first: links that went live or were lost, page patches LinkMap handed to the web team, changes the page watch saw on its pages (before → after; seen within a week of being made), work marked done, the client's own Google Business Profile changes, Google updates, and changes logged by hand (with the page and keywords). Also the day the work started. With `metric` (rank = daily Google rank checks, gsc-position, clicks, coverage = map grid share in the top 3, ai = share of AI answers naming the client) and a scope it also returns the daily points the timeline chart draws. Correlation, not proof: an event beside a move is what to look at, not what caused it.",
       inputSchema: {
         project: PROJECT,
         since: DAY.optional(),
         until: DAY.optional(),
-        source: z.enum(["logged", "page-watch", "work", "link", "gbp", "google-update"]).optional(),
+        source: z.enum(["logged", "page-watch", "work", "link", "gbp", "google-update", "issue", "patch"]).optional(),
         metric: z.enum(["rank", "gsc-position", "clicks", "coverage", "ai"]).optional(),
         scope: z.enum(["site", "page", "keyword"]).optional().describe("What the series is for (default the whole client)."),
         value: z.string().max(2000).optional().describe("The page address or the keyword, for scope page or keyword."),

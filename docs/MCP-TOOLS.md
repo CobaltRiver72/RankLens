@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 241 tools: 222 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 242 tools: 223 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -320,6 +320,7 @@ Plan a link for a client and month: target page, anchor type and text, vendor, p
 | `targetPage` | string | yes |  |
 | `anchorType` | `branded` \| `partial` \| `exact` \| `naked` \| `generic` | yes |  |
 | `anchorText` | string |  |  |
+| `plannedPlacement` | `article` \| `sidebar` \| `footer` \| `author-bio` \| `other` |  | Where on the page the link is planned to sit (contract §15.2): article, sidebar, footer, author-bio or other. LinkMap reads it with the article. |
 | `vendor` | string |  | A Link Marketplace vendor (id or domain), or any site's domain (e.g. a link_gap site): kept as the domain, with no vendor price. |
 | `price` | number |  | Default: the vendor's price on file. |
 | `currency` | string |  | Default USD. |
@@ -334,7 +335,7 @@ Plan a link for a client and month: target page, anchor type and text, vendor, p
 
 ### `update_link_plan_item`
 
-Change a planned link's status (planned, ordered, live, verified, lost, cancelled), live URL, price, anchor, vendor (a Marketplace vendor or any site's domain) or notes. Never deleted: cancel instead.
+Change a planned link's status (planned, ordered, live, verified, lost, cancelled), live URL, price, anchor, planned placement (article, sidebar, footer, author-bio, other), vendor (a Marketplace vendor or any site's domain) or notes. Never deleted: cancel instead.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -345,6 +346,7 @@ Change a planned link's status (planned, ordered, live, verified, lost, cancelle
 | `price` | number |  |  |
 | `anchorType` | `branded` \| `partial` \| `exact` \| `naked` \| `generic` |  |  |
 | `anchorText` | string |  |  |
+| `plannedPlacement` | `article` \| `sidebar` \| `footer` \| `author-bio` \| `other` \| null |  | null clears it (not decided). |
 | `targetPage` | string |  |  |
 | `notes` | string |  |  |
 | `liveAt` | string |  | The day it went live, when known and not today (a link recorded after the fact). Otherwise set the first time the status becomes live or verified. |
@@ -1631,14 +1633,14 @@ Read-only. Changes the page watch found on a client's tracked pages (its target 
 
 ### `client_timeline`
 
-Read-only. Everything dated on a client, oldest first: links that went live or were lost, changes the page watch saw on its pages (before → after; seen within a week of being made), work marked done, the client's own Google Business Profile changes, Google updates, and changes logged by hand (with the page and keywords). Also the day the work started. With `metric` (rank = daily Google rank checks, gsc-position, clicks, coverage = map grid share in the top 3, ai = share of AI answers naming the client) and a scope it also returns the daily points the timeline chart draws. Correlation, not proof: an event beside a move is what to look at, not what caused it.
+Read-only. Everything dated on a client, oldest first: links that went live or were lost, page patches LinkMap handed to the web team, changes the page watch saw on its pages (before → after; seen within a week of being made), work marked done, the client's own Google Business Profile changes, Google updates, and changes logged by hand (with the page and keywords). Also the day the work started. With `metric` (rank = daily Google rank checks, gsc-position, clicks, coverage = map grid share in the top 3, ai = share of AI answers naming the client) and a scope it also returns the daily points the timeline chart draws. Correlation, not proof: an event beside a move is what to look at, not what caused it.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `since` | string |  | yyyy-mm-dd |
 | `until` | string |  | yyyy-mm-dd |
-| `source` | `logged` \| `page-watch` \| `work` \| `link` \| `gbp` \| `google-update` |  |  |
+| `source` | `logged` \| `page-watch` \| `work` \| `link` \| `gbp` \| `google-update` \| `issue` \| `patch` |  |  |
 | `metric` | `rank` \| `gsc-position` \| `clicks` \| `coverage` \| `ai` |  |  |
 | `scope` | `site` \| `page` \| `keyword` |  | What the series is for (default the whole client). |
 | `value` | string |  | The page address or the keyword, for scope page or keyword. |
@@ -2071,6 +2073,17 @@ Read-only. LinkMap's stored results for a client: with itemId (score_placement, 
 | `stage` | `draft` \| `live` |  |  |
 | `pageUrl` | string |  |  |
 | `keyword` | string |  |  |
+
+### `linkmap_workspace`
+
+Read-only. `what: requests` (default): the Google checks LinkMap asks the owner for (a search, its place, why, the page it is for), with the total price at the depth LinkMap reads (the top 10) and the ones already run or declined. The owner runs them in SERP Tracker ("LinkMap asks for these checks"), or you run them with run_serp_check (keywords: the searches, location, depth 10) after showing the estimate and getting the owner's yes: LinkMap can't start a paid check, and neither can this tool. `what: patches`: the page patches LinkMap handed to the web team (page, summary, what changed, content and link scores before and after, the keyword, the Planning version, the layer), newest first; each is also a dated event on the client's timeline (client_timeline, source patch) that change_outcome / "Did it work?" reads; pass `page` for one page's. `what: revisions`: the edited backlink articles LinkMap wrote back, waiting for the owner to use or dismiss (pass `itemId` for one Link Plan item's, with the text); the owner's article is never overwritten. Text already passed RankLens's hard rules.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `what` | `requests` \| `patches` \| `revisions` |  | Default requests. |
+| `page` | string |  | patches: one page's address. |
+| `itemId` | string |  | revisions: one Link Plan item's, with the text of each. |
 
 ### `linkmap_decisions`
 

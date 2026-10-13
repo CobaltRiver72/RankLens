@@ -17,11 +17,14 @@ import { Coins, ExternalLink, Plus } from "lucide-react";
 import { db, type LinkPlanItem } from "@/lib/db";
 import {
   LINK_PLAN_STATUSES,
+  PLACEMENT_LABEL,
+  PLANNED_PLACEMENTS,
   PLAN_ANCHOR_TYPES,
   linkBudgetId,
   linkPlanTotals,
   type LinkPlanStatus,
   type PlanAnchorType,
+  type PlannedPlacement,
 } from "@/lib/linkplan/model";
 import { addLinkPlanItem, setLinkBudget, updateLinkPlanItem } from "@/lib/linkplan/store";
 import { horizonMonths, monthKey, monthLabel } from "@/lib/work/store";
@@ -497,6 +500,7 @@ function AddLinkForm({ projectId, month, currency: defaultCurrency, onDone }: { 
   const [target, setTarget] = React.useState("");
   const [anchorType, setAnchorType] = React.useState<PlanAnchorType>("partial");
   const [anchorText, setAnchorText] = React.useState("");
+  const [placement, setPlacement] = React.useState<PlannedPlacement | "">("");
   const [vendor, setVendor] = React.useState("");
   const [price, setPrice] = React.useState("");
   const [currency, setCurrency] = React.useState(defaultCurrency);
@@ -523,6 +527,17 @@ function AddLinkForm({ projectId, month, currency: defaultCurrency, onDone }: { 
         <Input value={anchorText} onChange={(e) => setAnchorText(e.target.value)} className="w-56" />
       </label>
       <label className="flex flex-col gap-1">
+        <span className="text-xs font-medium text-muted-foreground">Planned placement</span>
+        <select value={placement} onChange={(e) => setPlacement(e.target.value as PlannedPlacement | "")} className="h-9 rounded-md border bg-background px-2 text-sm" aria-label="Where on the page the link is planned">
+          <option value="">Not decided</option>
+          {PLANNED_PLACEMENTS.map((t) => (
+            <option key={t} value={t}>
+              {PLACEMENT_LABEL[t]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="flex flex-col gap-1">
         <span className="text-xs font-medium text-muted-foreground">Vendor domain</span>
         <Input value={vendor} onChange={(e) => setVendor(e.target.value)} placeholder="blog.example.com" className="w-48" />
       </label>
@@ -539,7 +554,7 @@ function AddLinkForm({ projectId, month, currency: defaultCurrency, onDone }: { 
         onClick={async () => {
           setSaving(true);
           try {
-            await addLinkPlanItem({ projectId, month, targetPage: target, anchorType, anchorText, vendorDomain: vendor || undefined, price: price ? Number(price) : undefined, currency });
+            await addLinkPlanItem({ projectId, month, targetPage: target, anchorType, anchorText, plannedPlacement: placement || undefined, vendorDomain: vendor || undefined, price: price ? Number(price) : undefined, currency });
             onDone();
           } finally {
             setSaving(false);

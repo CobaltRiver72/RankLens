@@ -43,6 +43,7 @@ const COLOR: Record<EventSource, string> = {
   gbp: "#0284c7",
   "google-update": "#7c3aed",
   issue: "#e11d48",
+  patch: "#ca8a04",
 };
 const dayMs = (d: string) => Date.parse(`${d}T00:00:00Z`);
 const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);

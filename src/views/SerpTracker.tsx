@@ -53,6 +53,7 @@ import { VerifySettings } from "@/views/backlinks/VerifySettings";
 import { serpCheckColumns, type SerpCheckRow } from "@/views/serp/columns";
 import { SerpDetailSheet } from "@/views/serp/SerpDetailSheet";
 import { TrackedSerpPanel } from "@/views/serp/TrackedSerpPanel";
+import { LinkmapChecks } from "@/views/serp/LinkmapChecks";
 import { toSerpLocation } from "@/lib/serp/location";
 import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
@@ -705,6 +706,9 @@ export function SerpTracker() {
       />
 
       <TrackedSerpPanel projectId={projectId} projectDomain={projectDomain} identity={identity} />
+
+      {/* The searches LinkMap's Planning workspace asks for (contract §15.1): shown only when there are some; the owner runs them. */}
+      <LinkmapChecks projectId={projectId} defaultPlace={defaults.local} />
 
       {hasTracked !== undefined && (
         <RunPanel key={projectId} projectId={projectId} onRan={() => {}} defaults={defaults} collapsible={!!hasTracked} />

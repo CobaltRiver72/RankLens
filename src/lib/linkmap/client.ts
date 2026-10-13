@@ -121,3 +121,41 @@ export interface SitePlanView {
 export const lmSitePlan = (client: string) => call<SitePlanView>("GET", `site-plan?client=${q(client)}`);
 /** Trace every approved 301 now (free, plain HTTP). */
 export const lmVerifyRedirects = (client: string) => call<{ checked: number }>("POST", `site-plan/verify?client=${q(client)}`);
+
+// --- the Planning workspace (docs/LINKMAP-API-CONTRACT.md §15; server/lmWorkspace.mjs) ----------------------------------------------------
+/** A Google check LinkMap asked the owner for. Nothing runs until the owner presses Run in SERP Tracker. */
+export interface LmSerpRequest {
+  id: string;
+  query: string;
+  location: string | null;
+  device: "desktop" | "mobile";
+  why: string | null;
+  page: string | null;
+  state: "asked" | "run" | "declined";
+  askedAt: string;
+  decidedAt: string | null;
+  checkId: string | null;
+}
+export const lmSerpRequests = (client: string) => call<{ on: boolean; open: LmSerpRequest[]; recent: LmSerpRequest[] }>("GET", `serp-requests?client=${q(client)}`);
+export const lmDeclineSerpRequest = (client: string, id: string) => call<Record<string, never>>("POST", `serp-requests/${q(id)}/decline?client=${q(client)}`);
+
+/** An edited backlink article LinkMap wrote back (§15.3): a new revision, never over the owner's article. */
+export interface LmRevision {
+  id: string;
+  itemId: string;
+  fromLinkmap: true;
+  receivedAt: string;
+  title: string;
+  /** Absent in the list of open revisions; present for one item's. */
+  text?: string;
+  wordCount: number;
+  anchor: string | null;
+  note: string | null;
+  scores: { before: number | null; after: number | null } | null;
+  state: "open" | "accepted" | "dismissed";
+  decidedAt: string | null;
+  replaced?: { title: string; text: string };
+}
+export const lmRevisions = (client: string, itemId?: string) => call<{ revisions: LmRevision[] }>("GET", `revisions?client=${q(client)}${itemId ? `&item=${q(itemId)}` : ""}`);
+export const lmDecideRevision = (client: string, id: string, state: "accepted" | "dismissed", replaced?: { title: string; text: string }) =>
+  call<Record<string, never>>("POST", `revisions/${q(id)}/decision?client=${q(client)}`, { state, ...(replaced ? { replaced } : {}) });

@@ -33,6 +33,7 @@ const LABELS: Record<string, string> = {
   other: "Other changes",
   links: "Links going live",
   pr: "Press releases",
+  "page-patch": "Page patches handed to the web team",
 };
 export const kindLabel = (kind: string): string => LABELS[kind] ?? (kind ? kind.replace(/[-_]+/g, " ").replace(/^./, (c) => c.toUpperCase()) : "Other changes");
 
@@ -42,14 +43,14 @@ export interface Measured {
   projectId: string;
   day: string;
   kind: string;
-  source: "logged" | "work" | "page-watch" | "link";
+  source: "logged" | "work" | "page-watch" | "link" | "patch";
   /** The page it was on (any spelling), when it was on one. */
   page?: string;
   /** `controlled`: judged against untouched keywords. Without a control the number includes whatever else moved, so it is not counted. */
   outcome: (Pick<Outcome, "verdict" | "gain" | "basis"> & { controlled?: boolean }) | null;
 }
 
-const SOURCE_RANK = { work: 0, logged: 1, link: 2, "page-watch": 3 } as const;
+const SOURCE_RANK = { work: 0, logged: 1, patch: 1, link: 2, "page-watch": 3 } as const;
 const daysBetween = (a: string, b: string) => Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000;
 
 /**

@@ -187,6 +187,11 @@ let marketApi = null;
 let marketState = "starting";
 // The LinkMap job queue's app routes (lmApi.mjs), set up with the market store.
 let lmApi = null;
+// The Planning workspace (lmWorkspace.mjs): requests for checks, edited articles, page patches. Its store lives in the market database.
+let lmWorkspace = null;
+let wsStoreRef = null;
+// The read API (v1Read.mjs), kept so the workspace routes build on its helpers.
+let v1ReadRef = null;
 // The AI visibility tracker's app routes (aiApi.mjs), set up after the market store.
 let aiApi = null;
 // Work marked done by evidence (evidence.mjs): its timer and the "check now" route.
@@ -782,6 +787,7 @@ async function handleRequest(req, res) {
         const retryS = overLimit(`${ip}:linkmap`, 60, 60 * 1000);
         if (retryS) return rateLimited(res, retryS);
       }
+      if (lmWorkspace && (await lmWorkspace.handleApp(req, res, url))) return;
       if (await lmApi.handleApp(req, res, url)) return;
     }
 
@@ -983,6 +989,7 @@ async function mountV1Read(store) {
   setTransport(createInProcessFetch(handleRequest, () => ({ cookie: issueCookie(SESSION_SECRET, SESSION_EPOCH).split(";")[0], "x-ranklens-internal": INTERNAL_SECRET })));
   const read = createV1Read({ vault: M.createInProcessVault(vault.handle, "linkmap-api"), store, sendJson: json, gsc: () => gscAccess });
   v1Api.add(...read.routes);
+  v1ReadRef = read;
   // The reads LinkMap asked for in contract §13 (work results, reviews, competitor links, indexing), built on the same helpers.
   const { createV1MoreReads } = await import("./v1MoreReads.mjs");
   v1Api.add(...createV1MoreReads({ base: read, store, sendJson: json, gsc: () => gscAccess, learn: () => getLearnData() }).routes);
@@ -1016,8 +1023,19 @@ async function mountLinkmapQueue(store) {
   } catch (e) {
     console.warn(`[ranklens] linkmap: the business-profile gap jobs are off: ${e?.message || e}`);
   }
-  lmApi = createLmApi({ queue, vault: lmVault, sendJson: json, sitePlan, observations: createObservations({ obs: obsStore, sitePlan, vault: lmVault }), findings: createFindings({ vault: lmVault, history: () => historyStore }), gbpGaps });
+  // RankLens's own scheduled work, read-only, for LinkMap's Jobs page (§15.5). Each store is read when asked: they open after this does.
+  const { createSchedulesRead } = await import("./lmSchedules.mjs");
+  const schedules = createSchedulesRead({ vault: lmVault, store, ai: () => aiStoreRef, pageWatch: () => watchStoreRef, inspection: () => gscInspection, reports: () => reportStore });
+  lmApi = createLmApi({ queue, vault: lmVault, sendJson: json, sitePlan, observations: createObservations({ obs: obsStore, sitePlan, vault: lmVault }), findings: createFindings({ vault: lmVault, history: () => historyStore }), gbpGaps, schedules });
   v1Api.add(...lmApi.v1Routes);
+  // The Planning workspace (contract §15): its tables sit in the market database; it builds on the read API's helpers, so it needs that up.
+  if (v1ReadRef) {
+    const { createWorkspaceStore } = await import("./lmWorkspaceStore.mjs");
+    const { createLmWorkspace } = await import("./lmWorkspace.mjs");
+    wsStoreRef = createWorkspaceStore({ db: store.db });
+    lmWorkspace = createLmWorkspace({ base: v1ReadRef, store, ws: wsStoreRef, vault: lmVault, sendJson: json, learn: () => getLearnData() });
+    v1Api.add(...lmWorkspace.v1Routes);
+  }
   if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_LINKMAP_SCAN ?? "").trim())) {
     const tick = () => void lmApi.scan().catch((e) => console.warn(`[ranklens] linkmap scan: ${e?.message || e}`));
     setTimeout(tick, 4 * 60_000).unref?.();
@@ -1199,6 +1217,10 @@ async function buildLearnApi() {
     },
     get history() {
       return historyStore;
+    },
+    // The page patches LinkMap handed over (lmWorkspaceStore.mjs): dated changes on the timeline.
+    get patches() {
+      return wsStoreRef;
     },
     gsc: { read: async (fn, ...args) => (gscAccess ? gscAccess.read(fn, ...args) : []), tracked: (site) => !!gscAccess && !!gscAccess.info(site).tracked },
   });

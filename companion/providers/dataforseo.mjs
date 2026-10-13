@@ -465,7 +465,19 @@ function trimSerpItems(rawItems) {
       rankGroup: it.rank_group,
       rankAbsolute: it.rank_absolute,
     };
+    // People Also Ask: the questions Google showed (contract §15.1). The box is one item holding the questions, each with its expandable answer, which is not kept.
+    if (it.type === "people_also_ask") {
+      const qs = (Array.isArray(it.items) ? it.items : [])
+        .map((e) => (typeof e?.title === "string" ? e.title.trim().slice(0, 300) : ""))
+        .filter(Boolean)
+        .slice(0, 12);
+      if (qs.length) row.questions = qs;
+      out.push(row);
+      continue;
+    }
     if (it.title) row.title = it.title;
+    // A featured snippet's own heading, when the page's title is missing: its url, title and text (description) are kept (contract §15.1).
+    else if (it.type === "featured_snippet" && typeof it.featured_title === "string" && it.featured_title) row.title = it.featured_title;
     if (it.url) row.url = it.url;
     if (it.domain) row.domain = it.domain;
     if (it.description) row.description = it.description;

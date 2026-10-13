@@ -18,6 +18,14 @@ export const PLAN_ANCHOR_TYPES = ["branded", "partial", "exact", "naked", "gener
 export type PlanAnchorType = (typeof PLAN_ANCHOR_TYPES)[number];
 
 /**
+ * Where on the page the link is planned to sit (contract §15.2): LinkMap reads it with the article, to judge the link by where it will be.
+ * Optional: unset means "not decided". Set by the owner in the Link Plan, or by Claude through update_link_plan_item.
+ */
+export const PLANNED_PLACEMENTS = ["article", "sidebar", "footer", "author-bio", "other"] as const;
+export type PlannedPlacement = (typeof PLANNED_PLACEMENTS)[number];
+export const PLACEMENT_LABEL: Record<PlannedPlacement, string> = { article: "In the article", sidebar: "Sidebar", footer: "Footer", "author-bio": "Author bio", other: "Other" };
+
+/**
  * planned   — decided, not bought
  * ordered   — paid or requested, not yet live
  * live      — the vendor says it is up
@@ -65,6 +73,8 @@ export interface LinkPlanItem extends Provenance {
   targetPage: string;
   anchorType: PlanAnchorType;
   anchorText?: string;
+  /** Where on the page the link is planned to sit; unset = not decided (contract §15.2). */
+  plannedPlacement?: PlannedPlacement;
   /** The Link Marketplace vendor, when bought through one. */
   vendorId?: string;
   vendorDomain?: string;

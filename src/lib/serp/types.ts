@@ -37,6 +37,8 @@ export interface SerpResultItem {
   url?: string;
   domain?: string;
   description?: string;
+  /** people_also_ask only: the questions Google showed (up to 12). Kept from 2026-10-13; older checks have none. */
+  questions?: string[];
   /** local_pack only. */
   phone?: string;
   /** local_pack only — DataForSEO's rating.value / rating.votes_count. */
