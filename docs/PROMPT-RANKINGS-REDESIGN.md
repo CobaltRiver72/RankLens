@@ -1,12 +1,12 @@
-# Prompt: RankLens session: the Rankings and Google Results redesign
+# Prompt: RankLens session: the SERP Tracker and SERP Explorer redesign
 
 Paste everything below the line into a NEW Claude Code session opened in the RankLens folder (use a worktree). Name it **RD-RL**.
 
 ---
 
 You are redesigning two RankLens pages and renaming them, from `docs/RANKINGS-REDESIGN.md`:
-- Rank Tracker becomes **Rankings**;
-- SERP Tracker becomes **Google Results**.
+- Rank Tracker becomes **SERP Tracker**;
+- the old SERP Tracker becomes **SERP Explorer**.
 
 - **Read first:**
   - `docs/PROMPT-NEW-LAPTOP-2026-10-06.md`;

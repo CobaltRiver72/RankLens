@@ -1,18 +1,20 @@
-# Rankings and Google Results: the redesign (2026-10-13)
+# SERP Tracker and SERP Explorer: the redesign (2026-10-13)
 
 Kalraj: the two pages are messy, and their names are confusing. Fix the UI and UX of both, and rename them.
 
 ## The new names
 | Today | New name | What the page answers |
 |---|---|---|
-| Rank Tracker | **Rankings** | "Where does each keyword I track rank, and is it moving?" |
-| SERP Tracker | **Google Results** | "What exactly did Google show for this search, and what did each check cost?" |
+| Rank Tracker | **SERP Tracker** | "Where does each keyword I track rank, and is it moving?" |
+| SERP Tracker | **SERP Explorer** | "What exactly did Google show for this search, and what did each check cost?" |
 
 - Only the labels change: the sidebar, page titles, the command menu, links inside the app, and the help text.
 - The view keys (`ranktracker`, `serp`), deep links, MCP tool names and API routes stay as they are, so nothing outside the
   app breaks.
 - The sidebar group "Search Console data" keeps its pages. Its "Keywords" page becomes **"Search Console keywords"**, so it isn't
-  confused with Rankings.
+  confused with the SERP Tracker.
+- Names chosen by Kalraj 2026-10-13. Today's "SERP Tracker" label moves to the old Rank Tracker page, so the app's links and
+  help text that say "SERP Tracker" must be checked one by one: each now means one or the other page.
 
 ## What's wrong today
 **Rank Tracker:**
@@ -41,7 +43,7 @@ Kalraj: the two pages are messy, and their names are confusing. Fix the UI and U
   - Missing: this month's SERP spend at a glance.
 
 ## The new pages
-### Rankings
+### SERP Tracker (was Rank Tracker)
 - **Header:** the client, how many keywords are tracked, when the last Google check ran, and the schedule (daily / weekly / off)
   with its monthly cost.
 - **One table, one row per tracked keyword:**
@@ -56,12 +58,12 @@ Kalraj: the two pages are messy, and their names are confusing. Fix the UI and U
 - **Clicking a row opens the keyword's panel** (today's Competitors sheet), and the row says so ("Open").
   - Tabs inside the panel: Overview (positions over time, both sources, one chart), Competitors, What it takes, Backlink gap,
     Page changes, Checks.
-  - Its Checks tab is the Google Results history for that keyword, with "Check again" (the existing `CheckAgain` component).
+  - Its Checks tab is the SERP Explorer history for that keyword, with "Check again" (the existing `CheckAgain` component).
 - **"Compare around a date"** (today's pivot table) moves to a tab on the page: "Keywords" | "Compare around a date". Backfill
   becomes a small "History: N days stored · Pull more" control in that tab.
 - **Phones:** rows become cards. Check at 800 px and 375 px: no sideways page scroll.
 
-### Google Results
+### SERP Explorer (was SERP Tracker)
 - **Header:**
   - the DataForSEO balance;
   - this month's Google-check spend for this client, from the stored checks' cost (DataForSEO's price, list price for older
@@ -86,6 +88,7 @@ Kalraj: the two pages are messy, and their names are confusing. Fix the UI and U
 - **Phones:** the grouped lines become cards; no sideways page scroll at 800 px and 375 px.
 
 ## Rules
+- Mind the label swap: a sentence anywhere in the app that says "SERP Tracker" about the old page must now say "SERP Explorer".
 - **Nothing removed:** every number, control and link on the pages today stays reachable (moved is fine).
 - **Spend:** no new spend path. Every paid action still shows its estimate and needs the second click (the existing
   `runSerpChecks`, `CheckAgain` and schedule controls). The spend limits are untouched.
