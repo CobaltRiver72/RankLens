@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 242 tools: 223 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 244 tools: 225 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -2447,6 +2447,22 @@ The month's client × platform grid: for each active client the amount entered o
 | `month` | string | yes | The month to read (yyyy-mm). Not a month that has not started. |
 | `platform` | string |  | Only this platform (id or name). |
 | `missingNames` | integer |  | How many client names to list per platform under `missing` (default 40). |
+
+### `market_overview`
+
+Read-only, nothing is called or spent. A market is one intent in one area ("ppf in Naples"); each is read in five places: Google results (position-weighted share of #1's clicks), the map pack (top 3), the map grid (share of points in the top 3), AI answers (named in N of M answers) and Google's AI Overview. Every cell says where its check was made from, how many samples it is made of, and is `off` ("not measured") rather than 0 when nothing was read. Also: `coverage` (which places are measured, the cadence, the last reading, what switching one on costs a month and the tool that does it), `competitors` (one row per competitor across the places, `chosen` flagged, chosen ones that rank nowhere), `causes` (why the client is losing: LinkMap's findings, cannibalisation, the AI sources the client isn't on, the backlink gap, the profile gap), `moves` (ranked by gain per cost; `gain.basis` is "estimate" until what_works has 5 measured changes of that kind; never a disavow) and `timeline` (per market, the five places over time with every change marked). `sections` trims the answer (default: all but the timeline, which is long). Patterns, not proof.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `sections` | `coverage` \| `markets` \| `competitors` \| `causes` \| `moves` \| `timeline`[] |  | Which parts to return (default: coverage, markets, competitors, causes, moves). |
+| `market` | string |  | One market's id ("ppf\|naples"): only its row, its timeline, and the causes and moves that touch it. |
+
+### `market_fleet`
+
+Read-only. One row per client that has tracked keywords: how many markets it has, how many are won / close / lost / not measured, per service, and how many markets became won or stopped being won in the last 7 days. `coverage` counts the five places that are measured, partly measured or off. The morning check across all clients; open one with market_overview.
+
+_No input._
 
 ### `list_site_pages`
 

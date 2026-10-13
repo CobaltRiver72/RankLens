@@ -1,0 +1,285 @@
+// ---------------------------------------------------------------------------
+// One competitor across all the places (docs/MARKET-PLAN.md, rule 5): the domain (organic), the Google listing id (map pack and grid) and the
+// name in AI answers are merged into ONE entity, so "who owns what" is one row. A chosen competitor that ranks nowhere is still listed (all
+// `ranks` false) and flagged in `chosenCheck`; the ones that do rank and are not chosen are the suggestions.
+//
+// Reuses buildCompetitorView (the organic + map merge market_competitors uses), brandMatch (a map listing with no website → its domain) and the
+// AI store's own matching (`named[].who` is the competitor's domain when the answer's entity matched a tracked competitor).
+//
+// Pure: the server, the route and the MCP load it.
+// ---------------------------------------------------------------------------
+
+import { normalizeDomain } from "../projectDomain.ts";
+import { isDirectory, type RankedItem } from "../rank/competitors.ts";
+import { brandMatch, buildCompetitorView, type CompetitorRow } from "./competitorsView.ts";
+import { allMetrics, type ScanPoint } from "../grid/metrics.ts";
+import type { RunRow } from "../ai/metrics.ts";
+import type { ChosenCheckRow, Competitor, Place } from "./types.ts";
+
+export interface CheckIn {
+  id: string;
+  keyword: string;
+  location: string;
+  checkedAt: number;
+  depth: number;
+  /** Where it was asked to run from, when the check says ("Naples, Florida (city centre)"). */
+  from?: string | null;
+  items: readonly RankedItem[];
+}
+
+export interface GridIn {
+  id: string;
+  keyword: string;
+  startedAt: number;
+  size: number;
+  points: readonly ScanPoint[];
+  businesses: Record<string, { title: string; domain: string | null }>;
+}
+
+export interface EntityInputs {
+  /** rosterKey(query) → market id, for every keyword of the client. */
+  marketOfKeyword: Readonly<Record<string, string>>;
+  organic: readonly CheckIn[];
+  maps: readonly CheckIn[];
+  grid: readonly GridIn[];
+  /** The newest settled AI cycle's counted runs (brand checks left out); Google AI Overview runs are `platform: "ai_overview"`. */
+  aiRuns: readonly RunRow[];
+  ownDomain: string | null;
+  ownNames: readonly string[];
+  /** Chosen per market (the union of the keywords' chosen competitors) and the client-wide ones. */
+  chosenByMarket: Readonly<Record<string, readonly string[]>>;
+  chosenAll: readonly string[];
+  /** Referring domains per competitor domain, from the stored backlink imports. */
+  refDomains: Readonly<Record<string, number>>;
+  rosterKey: (q: string) => string;
+}
+
+const letters = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]/g, "");
+const nd = (d: string | null | undefined) => normalizeDomain(d ?? undefined) ?? null;
+
+interface Acc {
+  entityId: string;
+  name: string;
+  domains: Set<string>;
+  cids: Set<string>;
+  organic: Map<string, number>; // market → best position
+  mapPack: Map<string, number>;
+  gridShares: number[];
+  aiNamed: number;
+  aiCitedHits: number;
+  aiCitedOf: number;
+  aoNamed: number;
+  rating: number | null;
+  votes: number | null;
+  category: string | null;
+}
+
+const bestOf = (m: Map<string, number>) => (m.size ? Math.min(...m.values()) : null);
+
+/** The competitors across the five places, and the chosen-competitor check per market. */
+export function buildEntities(i: EntityInputs): { competitors: Competitor[]; chosenCheck: ChosenCheckRow[] } {
+  const acc = new Map<string, Acc>();
+  const byDomain = new Map<string, string>(); // domain → entityId
+  const byCid = new Map<string, string>();
+  const mk = (id: string, name: string): Acc => {
+    let e = acc.get(id);
+    if (!e) acc.set(id, (e = { entityId: id, name, domains: new Set(), cids: new Set(), organic: new Map(), mapPack: new Map(), gridShares: [], aiNamed: 0, aiCitedHits: 0, aiCitedOf: 0, aoNamed: 0, rating: null, votes: null, category: null }));
+    return e;
+  };
+  const marketOf = (kw: string) => i.marketOfKeyword[i.rosterKey(kw)] ?? null;
+  const own = nd(i.ownDomain);
+  const isOwn = (domain: string | null, name?: string) => (!!own && !!domain && (domain === own || domain.endsWith(`.${own}`))) || (!!name && i.ownNames.some((n) => letters(n).length >= 6 && letters(n) === letters(name)));
+
+  // 1. Organic + map pack: the same merge market_competitors reads.
+  const toView = (cs: readonly CheckIn[]) => cs.map((c) => ({ keyword: c.keyword, checkedAt: c.checkedAt, items: c.items }));
+  const view = buildCompetitorView({ organic: toView(i.organic), maps: toView(i.maps), ownDomain: i.ownDomain, ownNames: i.ownNames, top: 10 });
+  const rows: CompetitorRow[] = [...view.both, ...view.organicOnly, ...view.mapsOnly];
+  for (const r of rows) {
+    if (r.directory) continue;
+    const id = r.domain ?? (r.cid ? `cid:${r.cid}` : r.key);
+    const e = mk(id, r.name);
+    if (r.domain) {
+      e.domains.add(r.domain);
+      byDomain.set(r.domain, id);
+    }
+    if (r.cid) {
+      e.cids.add(r.cid);
+      byCid.set(r.cid, id);
+    }
+    if (r.rating != null) e.rating = r.rating;
+    if (r.votes != null) e.votes = r.votes;
+    if (r.category) e.category = r.category;
+    for (const k of r.keywords) {
+      const m = marketOf(k.keyword);
+      if (!m) continue;
+      if (k.organic != null) e.organic.set(m, Math.min(e.organic.get(m) ?? 99, k.organic));
+      if (k.maps != null) e.mapPack.set(m, Math.min(e.mapPack.get(m) ?? 99, k.maps));
+    }
+  }
+
+  // 2. The grid: each business's share of points in the top 3, matched by domain, cid or brand.
+  for (const g of i.grid) {
+    const m = marketOf(g.keyword);
+    if (!m) continue;
+    for (const b of allMetrics(g.points)) {
+      const biz = g.businesses[b.key];
+      if (!biz || b.shareTop3 == null) continue;
+      const d = nd(biz.domain);
+      if (isOwn(d, biz.title)) continue;
+      const id = (d && byDomain.get(d)) || byCid.get(b.key) || [...byDomain.keys()].map((x) => byDomain.get(x) as string).find((eid) => [...(acc.get(eid)?.domains ?? [])].some((dd) => brandMatch(biz.title, dd)));
+      const e = id ? (acc.get(id) as Acc) : mk(d ?? `cid:${b.key}`, biz.title);
+      if (!id) {
+        if (d) {
+          e.domains.add(d);
+          byDomain.set(d, e.entityId);
+        }
+        e.cids.add(b.key);
+        byCid.set(b.key, e.entityId);
+      }
+      e.gridShares.push(b.shareTop3);
+    }
+  }
+
+  // 3. AI answers: who each answer named. `who` is the competitor's domain when the answer's entity matched one that is tracked.
+  const plain = i.aiRuns.filter((r) => r.platform !== "ai_overview");
+  const ao = i.aiRuns.filter((r) => r.platform === "ai_overview");
+  const entityForName = (name: string, who: string | null): Acc | null => {
+    if (who === "client") return null;
+    const wd = nd(who);
+    const hit = (wd && byDomain.get(wd)) || [...acc.values()].find((e) => [...e.domains].some((d) => brandMatch(name, d)) || letters(e.name) === letters(name))?.entityId;
+    if (hit) return acc.get(hit) as Acc;
+    if (wd) {
+      const e = mk(wd, name);
+      e.domains.add(wd);
+      byDomain.set(wd, wd);
+      return e;
+    }
+    return mk(`name:${letters(name)}`, name);
+  };
+  const tally = (runs: readonly RunRow[], onNamed: (e: Acc) => void, cited?: (e: Acc, c: boolean) => void) => {
+    for (const r of runs) {
+      const seen = new Set<string>();
+      for (const n of r.named ?? []) {
+        const e = entityForName(n.name, n.who);
+        if (e && !seen.has(e.entityId)) {
+          seen.add(e.entityId);
+          onNamed(e);
+        }
+      }
+      if (cited) for (const c of r.competitors) {
+        const e = entityForName(c.name, c.key);
+        if (e) cited(e, c.cited);
+      }
+    }
+  };
+  tally(plain, (e) => void e.aiNamed++, (e, c) => {
+    e.aiCitedOf++;
+    if (c) e.aiCitedHits++;
+  });
+  tally(ao, (e) => void e.aoNamed++);
+
+  // 4. Chosen competitors that rank nowhere are still listed.
+  const chosenSet = new Set(i.chosenAll.map((d) => nd(d)).filter((d): d is string => !!d));
+  for (const d of chosenSet) if (!byDomain.has(d)) {
+    const e = mk(d, d);
+    e.domains.add(d);
+    byDomain.set(d, d);
+  }
+
+  const aiOf = plain.length;
+  const competitors: Competitor[] = [...acc.values()]
+    .filter((e) => !isDirectory([...e.domains][0] ?? "") || [...e.domains].some((d) => chosenSet.has(d)))
+    .map((e) => {
+      const domains = [...e.domains];
+      const chosen = domains.some((d) => chosenSet.has(d));
+      const ref = domains.map((d) => i.refDomains[d]).find((n) => n != null) ?? null;
+      const gridShare = e.gridShares.length ? Math.round(e.gridShares.reduce((a, b) => a + b, 0) / e.gridShares.length) : null;
+      return {
+        entityId: e.entityId,
+        name: e.name,
+        domains,
+        cids: [...e.cids],
+        places: {
+          organic: e.organic.size ? { markets: e.organic.size, best: bestOf(e.organic) } : null,
+          mapPack: e.mapPack.size ? { markets: e.mapPack.size, best: bestOf(e.mapPack) } : null,
+          grid: gridShare != null ? { shareTop3: gridShare } : null,
+          ai: e.aiNamed ? { named: e.aiNamed, of: aiOf } : null,
+        },
+        aiCited: e.aiCitedOf ? { hits: e.aiCitedHits, of: e.aiCitedOf } : null,
+        strengths: { refDomains: ref, linkWeight: null, gbpCategories: e.category ? [e.category] : [], gbpReviews: e.votes, gbpRating: e.rating },
+        chosen,
+        ranks: { organic: e.organic.size > 0, mapPack: e.mapPack.size > 0, grid: e.gridShares.length > 0, ai: e.aiNamed > 0, aiOverview: e.aoNamed > 0 } as Record<Place, boolean>,
+      };
+    });
+  const presence = (c: Competitor) => Object.values(c.ranks).filter(Boolean).length;
+  competitors.sort((a, b) => Number(b.chosen) - Number(a.chosen) || presence(b) - presence(a) || (a.places.organic?.best ?? 99) - (b.places.organic?.best ?? 99) || a.name.localeCompare(b.name));
+
+  return { competitors: competitors.slice(0, 40), chosenCheck: chosenCheckOf(i, view, own) };
+}
+
+/** Per market: chosen competitors not in the market's top 10 on Google, and the domains that are there and not chosen. */
+function chosenCheckOf(i: EntityInputs, view: ReturnType<typeof buildCompetitorView>, own: string | null): ChosenCheckRow[] {
+  const out: ChosenCheckRow[] = [];
+  const topByMarket = new Map<string, Map<string, number>>(); // market → domain → best organic position
+  for (const c of i.organic) {
+    const m = i.marketOfKeyword[i.rosterKey(c.keyword)];
+    if (!m) continue;
+    const t = topByMarket.get(m) ?? new Map<string, number>();
+    for (const it of c.items) {
+      if (it.type !== "organic" || it.rankGroup == null || it.rankGroup > 10) continue;
+      const d = nd(it.domain ?? it.url);
+      if (!d || (own && (d === own || d.endsWith(`.${own}`)))) continue;
+      t.set(d, Math.min(t.get(d) ?? 99, it.rankGroup));
+    }
+    topByMarket.set(m, t);
+  }
+  void view;
+  for (const [market, chosen] of Object.entries(i.chosenByMarket)) {
+    const top = topByMarket.get(market);
+    if (!top) continue; // no organic check for this market: nothing to say
+    const chosenSet = new Set(chosen.map((d) => nd(d)).filter((d): d is string => !!d));
+    const notRanking = [...chosenSet].filter((d) => ![...top.keys()].some((t) => t === d || t.endsWith(`.${d}`)));
+    const suggested = [...top.entries()]
+      .filter(([d]) => !chosenSet.has(d) && !isDirectory(d))
+      .sort((a, b) => a[1] - b[1])
+      .slice(0, 3)
+      .map(([d]) => d);
+    if (notRanking.length || (chosenSet.size && suggested.length)) out.push({ market, notRanking, suggested });
+  }
+  return out;
+}
+
+/** Who is ahead of the client on Google in one market: the best organic position per domain over the market's checks, those above the client's (or the top 3 when it isn't there). */
+export function aheadOrganic(checks: readonly CheckIn[], ownDomain: string | null, clientBest: number | null, cap = 3): { domain: string; position: number }[] {
+  const own = nd(ownDomain);
+  const best = new Map<string, number>();
+  for (const c of checks) {
+    for (const it of c.items) {
+      if (it.type !== "organic" || it.rankGroup == null) continue;
+      const d = nd(it.domain ?? it.url);
+      if (!d || (own && (d === own || d.endsWith(`.${own}`))) || isDirectory(d)) continue;
+      best.set(d, Math.min(best.get(d) ?? 99, it.rankGroup));
+    }
+  }
+  const limit = clientBest ?? 4;
+  return [...best.entries()].filter(([, p]) => p < limit).sort((a, b) => a[1] - b[1]).slice(0, cap).map(([domain, position]) => ({ domain, position }));
+}
+
+/** The same for the map pack (by the listing's domain or name). */
+export function aheadMap(checks: readonly CheckIn[], ownDomain: string | null, ownNames: readonly string[], clientBest: number | null, cap = 3): { name: string; domain: string | null; position: number }[] {
+  const best = new Map<string, { name: string; domain: string | null; position: number }>();
+  for (const c of checks) {
+    for (const it of c.items) {
+      if (it.type !== "maps" || it.rankGroup == null) continue;
+      const d = nd(it.domain ?? it.url);
+      const name = it.title ?? d ?? "";
+      const own = nd(ownDomain);
+      if ((own && d && (d === own || d.endsWith(`.${own}`))) || (name && ownNames.some((n) => letters(n).length >= 6 && letters(n) === letters(name)))) continue;
+      const key = it.cid ? `cid:${it.cid}` : d ?? letters(name);
+      const cur = best.get(key);
+      if (!cur || it.rankGroup < cur.position) best.set(key, { name, domain: d, position: it.rankGroup });
+    }
+  }
+  const limit = clientBest ?? 4;
+  return [...best.values()].filter((b) => b.position < limit).sort((a, b) => a.position - b.position).slice(0, cap);
+}

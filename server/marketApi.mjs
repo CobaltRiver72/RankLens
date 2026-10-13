@@ -42,6 +42,9 @@
 // Search volume per city (phase D; a refresh SPENDS, only for clients whose "Keyword volumes" switch is on):
 // GET  /api/market/volumes?client=   each tracked keyword's searches a month, CPC, the area the number is for, and what #1 is worth (an estimate)
 // POST /api/market/volumes/pull?client=[&confirm=1]   post a month's tasks now (the switch must be on). Without confirm=1 only the cost. SPENDS.
+// Market (docs/MARKET-PLAN.md): one page for winning local search; nothing here spends:
+// GET  /api/market/overview?client=   the five places × the client's markets, coverage, who owns what, why losing, next moves, the timelines
+// GET  /api/market/fleet              one row per client: markets won / lost, per service, with this week's changes
 // GET  /api/market/geocode?q=                               a place name → a point (OpenStreetMap), for "check from another city"
 //
 // Competitors' backlinks (Phase 2), never mixed with the client's own:
@@ -93,7 +96,7 @@ async function readBody(req) {
   }
 }
 
-export function createMarketApi({ store, scheduler, sendJson, spend = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, area = null, volumes = null, shots = null, readTables = null, readProject = null }) {
+export function createMarketApi({ store, scheduler, sendJson, spend = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, area = null, volumes = null, shots = null, readTables = null, readProject = null, overview = null }) {
   const days = (url, dflt) => {
     const n = Number(url.searchParams.get("days"));
     return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 3650) : dflt;
@@ -117,6 +120,13 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
     try {
       if (req.method === "GET" && p === "/api/market/status") {
         return sendJson(res, 200, { ok: true, ...(scheduler ? await scheduler.status() : { on: false, store: store.stats() }) }), true;
+      }
+      if (req.method === "GET" && (p === "/api/market/overview" || p === "/api/market/fleet")) {
+        const o = overview ? await overview() : null;
+        if (!o) return sendJson(res, 503, { ok: false, code: "market-overview-unavailable", message: "The Market overview isn't available on this server." }), true;
+        if (p === "/api/market/fleet") return sendJson(res, 200, { ok: true, ...(await o.fleet()) }), true;
+        if (!needClient()) return true;
+        return sendJson(res, 200, { ok: true, ...(await o.overview(client)) }), true;
       }
       if (req.method === "GET" && p === "/api/market/latest") {
         if (!needClient()) return true;

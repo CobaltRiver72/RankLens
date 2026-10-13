@@ -1,0 +1,163 @@
+// ---------------------------------------------------------------------------
+// Coverage before share (docs/MARKET-PLAN.md, rule 4): for each of the five places and for demand, whether it is measured at all, how often,
+// when it was last read, and what switching it on costs a month. Nothing blank pretends to be a zero. Costs come from the cost helpers the
+// switches themselves show (monthlyCost, mapsMonthlyCost, scanCost, aiCost, monthlyVolumesCost): no price is written here.
+//
+// Pure: the server, the route and the MCP load it.
+// ---------------------------------------------------------------------------
+
+import { aiCost, trackingForTier } from "../ai/cost.ts";
+import { generatePrompts } from "../ai/prompts.ts";
+import type { AiPrompt, AiTracking } from "../ai/types.ts";
+import { DEFAULT_GRID, normalizeGrid, scanCost, type GridConfig } from "../grid/geometry.ts";
+import { DEFAULT_RANK_SCHEDULE, CADENCE_LABEL, monthlyCost, type RankSchedule } from "../rank/schedule.ts";
+import { mapsMonthlyCost, type MapsSchedule } from "../rank/mapsSchedule.ts";
+import { monthlyVolumesCost } from "../volumes/volumes.ts";
+import type { CoveragePlace, CoverageRow, CoverageState } from "./types.ts";
+
+export interface CoverageKeyword {
+  query: string;
+  status?: "active" | "retired";
+  tier?: "money" | "supporting";
+  location?: string;
+  schedule?: { cadence: RankSchedule["cadence"]; everyDays?: number } | null;
+  device?: "desktop" | "mobile";
+}
+
+export interface CoverageInputs {
+  project: {
+    name?: string;
+    rankSchedule?: RankSchedule | null;
+    mapsSchedule?: MapsSchedule | null;
+    mapGrid?: (Partial<GridConfig> & { weekly?: string[] }) | null;
+    aiTracking?: Partial<AiTracking> | null;
+    keywordVolumes?: { on?: boolean } | null;
+  };
+  keywords: readonly CoverageKeyword[];
+  aiPrompts: readonly AiPrompt[];
+  /** What the stores hold: how many keywords have a reading, and when the newest was taken (ms). */
+  organic: { read: number; lastAt: number | null };
+  maps: { read: number; lastAt: number | null };
+  grid: { read: number; lastAt: number | null };
+  /** Counted AI answers (brand checks left out), the settled cycles read, and the newest answer (ms); AI Overview answers apart. */
+  ai: { answers: number; cycles: number; lastAt: number | null; aoAnswers: number; aoLastAt: number | null };
+  volumes: { read: number; lastAt: number | null };
+  /** Prices the pilot measured, per platform (USD a run). */
+  measuredPrices?: Record<string, number>;
+}
+
+const iso = (ms: number | null) => (ms ? new Date(ms).toISOString() : null);
+const day = (ms: number | null) => (ms ? new Date(ms).toISOString().slice(0, 10) : "");
+const usd2 = (n: number) => Math.round(n * 100) / 100;
+const MAX_GRID_KEYWORDS = 5;
+
+const SWITCH = {
+  rankSchedule: { kind: "rankSchedule", label: "Google rank checks (daily, top 20)", tool: "set_rank_schedule" },
+  mapsSchedule: { kind: "mapsSchedule", label: "Map pack top 10 (daily)", tool: "set_maps_schedule" },
+  gridSchedule: { kind: "gridSchedule", label: "Weekly map grid scans", tool: "set_grid_schedule" },
+  aiTracking: { kind: "aiTracking", label: "AI visibility Core (weekly)", tool: "set_ai_tracking" },
+  aiOverview: { kind: "aiTracking", label: "Included in AI visibility Core", tool: "set_ai_tracking" },
+  volumes: { kind: "volumes", label: "Keyword volumes + $ worth (monthly)", tool: "set_keyword_volumes" },
+} as const;
+
+export function coverageRows(i: CoverageInputs): CoverageRow[] {
+  const active = i.keywords.filter((k) => k && k.status !== "retired");
+  const n = active.length;
+  const rank = i.project.rankSchedule ?? null;
+  const rankOn = !!rank && rank.cadence !== "off";
+  const mapsOn = !!i.project.mapsSchedule?.on;
+  const weekly = i.project.mapGrid?.weekly ?? [];
+  const ai = { ...(i.project.aiTracking ?? {}) } as Partial<AiTracking>;
+  const aiOn = !!ai.on;
+  const volOn = !!i.project.keywordVolumes?.on;
+
+  const state = (read: number, on: boolean, of: number): CoverageState => (read <= 0 ? "off" : on && read >= Math.max(1, of) ? "measured" : "partial");
+
+  // --- organic ---
+  const orgState = state(i.organic.read, rankOn, n);
+  const organic: CoverageRow = {
+    place: "organic",
+    state: orgState,
+    cadence: rankOn ? CADENCE_LABEL[rank!.cadence].toLowerCase() : i.organic.read ? "one reading" : "off",
+    lastAt: iso(i.organic.lastAt),
+    costPerMonthUsd: rankOn ? null : usd2(monthlyCost({ rankSchedule: DEFAULT_RANK_SCHEDULE }, active).usd),
+    switch: rankOn ? null : SWITCH.rankSchedule,
+    note: i.organic.read ? `${i.organic.read} of ${n} keywords read${rank?.depth ? `, top ${rank.depth}` : ""}` : "not measured",
+  };
+
+  // --- map pack ---
+  const mapState = state(i.maps.read, mapsOn && rankOn, n);
+  const mapPack: CoverageRow = {
+    place: "mapPack",
+    state: mapState,
+    cadence: mapsOn && rankOn ? CADENCE_LABEL[rank!.cadence].toLowerCase() : i.maps.read ? "one reading" : "off",
+    lastAt: iso(i.maps.lastAt),
+    costPerMonthUsd: mapsOn && rankOn ? null : usd2(mapsMonthlyCost({ rankSchedule: rank && rankOn ? rank : DEFAULT_RANK_SCHEDULE, mapsSchedule: { on: true } }, active).usd),
+    switch: mapsOn && rankOn ? null : SWITCH.mapsSchedule,
+    note: i.maps.read ? `${i.maps.read} of ${n} keywords read` : "not measured",
+  };
+
+  // --- grid ---
+  const money = active.filter((k) => k.tier === "money");
+  const gridKeywords = (money.length ? money : active).slice(0, MAX_GRID_KEYWORDS).length;
+  const gridCfg = normalizeGrid({ ...DEFAULT_GRID, ...(i.project.mapGrid ?? {}) });
+  const gridMonthly = usd2(scanCost(gridCfg, gridKeywords).usd * (52 / 12));
+  const gridOn = weekly.length > 0;
+  const grid: CoverageRow = {
+    place: "grid",
+    state: i.grid.read <= 0 ? "off" : gridOn ? "measured" : "partial",
+    cadence: gridOn ? "weekly" : i.grid.read ? "one reading" : "off",
+    lastAt: iso(i.grid.lastAt),
+    costPerMonthUsd: gridOn ? null : gridMonthly,
+    switch: gridOn ? null : SWITCH.gridSchedule,
+    note: i.grid.read ? `${i.grid.read} keyword${i.grid.read === 1 ? "" : "s"} scanned${gridOn ? `, ${weekly.length} weekly` : ", by hand"}` : "not measured",
+  };
+
+  // --- AI answers ---
+  // A client with no prompts yet is priced with the ones the AI screen would suggest from its keywords (never $0 for a thing that costs money).
+  const prompts = i.aiPrompts.length ? i.aiPrompts : generatePrompts({ clientName: i.project.name ?? "", keywords: active.map((k) => ({ query: k.query, location: k.location, tier: k.tier })), competitors: [] }).prompts;
+  const coreCost = aiCost(trackingForTier("core", { on: true, cadence: ai.cadence ?? "weekly" }), prompts, i.measuredPrices).monthlyUsd;
+  const aiRead = i.ai.answers;
+  const aiState: CoverageState = aiRead <= 0 ? "off" : aiOn && i.ai.cycles >= 2 ? "measured" : "partial";
+  const aiRow: CoverageRow = {
+    place: "ai",
+    state: aiState,
+    cadence: aiOn ? (ai.cadence ?? "weekly") : aiRead ? "one reading" : "off",
+    lastAt: iso(i.ai.lastAt),
+    costPerMonthUsd: aiOn ? null : usd2(coreCost),
+    switch: aiOn ? null : SWITCH.aiTracking,
+    note: aiRead ? `${i.ai.cycles <= 1 ? `one reading (${day(i.ai.lastAt)}), ` : `${i.ai.cycles} cycles, `}${aiRead} answers` : "not measured",
+  };
+
+  // --- Google AI Overview (an AI platform of the same switch) ---
+  const aoOn = aiOn && (ai.platforms ?? trackingForTier("core").platforms).includes("ai_overview");
+  const aoRead = i.ai.aoAnswers;
+  const ao: CoverageRow = {
+    place: "aiOverview",
+    state: aoRead <= 0 ? "off" : aoOn && i.ai.cycles >= 2 ? "measured" : "partial",
+    cadence: aoOn ? (ai.cadence ?? "weekly") : aoRead ? "one reading" : "off",
+    lastAt: iso(i.ai.aoLastAt),
+    costPerMonthUsd: null,
+    switch: aoOn ? null : SWITCH.aiOverview,
+    note: aoRead ? `${i.ai.cycles <= 1 ? `one reading (${day(i.ai.aoLastAt)}), ` : ""}${aoRead} answer${aoRead === 1 ? "" : "s"}` : "not measured",
+  };
+
+  // --- demand ---
+  const vol = monthlyVolumesCost(active);
+  const demand: CoverageRow = {
+    place: "demand",
+    state: i.volumes.read <= 0 ? "off" : volOn ? "measured" : "partial",
+    cadence: volOn ? "monthly" : i.volumes.read ? "one reading" : "off",
+    lastAt: iso(i.volumes.lastAt),
+    costPerMonthUsd: volOn ? null : usd2(vol.usd),
+    switch: volOn ? null : SWITCH.volumes,
+    note: i.volumes.read ? `${i.volumes.read} of ${n} keywords have a number` : "not measured: every market weighs the same",
+  };
+
+  return [organic, mapPack, grid, aiRow, ao, demand];
+}
+
+/** What it costs a month to switch on every place that is off, once each (the AI Overview rides on the AI switch). */
+export const switchOnTotalUsd = (rows: readonly CoverageRow[]): number => usd2(rows.reduce((n, r) => n + (r.costPerMonthUsd ?? 0), 0));
+
+export const isMeasured = (rows: readonly CoverageRow[], place: CoveragePlace) => rows.find((r) => r.place === place)?.state !== "off";

@@ -131,3 +131,35 @@ and the MCP's `market_overview` all return:
 - Links: cells open SERP Explorer (with the search typed in), the map grid, AI Visibility or Competitors. A switch opens the screen that already has the estimate-then-confirm (SERP Tracker for Google, map pack and volumes; Local → Map grid; AI Visibility → Settings). Market has no spend path of its own.
 - Writes (not in sample mode): "Add to Work Plan" (a work item, idempotent) and "Choose" for a suggested competitor; both are local and free.
 - Not yet checked in a browser (no tests, tsc or dev server were run on the laptop).
+
+## As built by MK-DATA (the data side)
+The shape is `src/lib/market/types.ts` (one file, imported by the app, the server and the MCP). What it adds to the sketch above:
+- A market has `status` (won / close / lost / unmeasured) and `ahead` carries the place it is ahead in. A market is **won** when at least half
+  of its measured places are wins, **close** when none wins but one is close or a win, **lost** otherwise. Cells that are `off` or `hardToWin` count
+  neither way.
+- A cell's `state` is win / close / losing / off / hardToWin. `off` has `value: null` and the label "not measured": never 0. Colours:
+  - Google results: top 3 wins, 4-10 is close, else losing; `value` is the share of #1's clicks (ctrCurve).
+  - Map pack: same positions; `value` counts the top 3 only.
+  - Grid and AI (and the AI Overview): 50% wins, 20% is close.
+  - A map or grid cell whose check point is more than 20 miles from the shop's pin is `hardToWin` (needs the keyword's own check point and a pin).
+- The AI Overview cell reads the AI store's `ai_overview` platform; the AI cell reads every other platform. Brand-check prompts are left out (as
+  ai_visibility does) and a prompt belongs to a market through its `keyword`.
+- A market is the core service (`coreService`) plus the city. The city is the one in the query, else the one the keyword is checked in, else "near
+  me". "ppf" and "paint protection film" are different services to `coreService`: they are two markets until the owner merges the keywords.
+- `coverage` has six rows (the five places and demand). `costPerMonthUsd` comes from the switches' own cost helpers (`monthlyCost`,
+  `mapsMonthlyCost`, `scanCost`, `aiCost` priced with the suggested prompts when none are saved, `monthlyVolumesCost`); it is null when the place is on.
+  The AI Overview rides on the AI switch (its own cost is null).
+- `moves[].gain.basis` is "evidence" only when `what_works` has 5 or more measured changes of that kind; the move's kind maps to `what_works`' kinds
+  (`moves.ts`). A switch-on move is a coverage gain, never labelled a ranking gain. A move that reads like a disavow is dropped. An issue already
+  linked to a not-done work item is "in the plan" and makes no new move.
+- Causes come from the issue register (LinkMap's findings first; sitewide ones reach every market that is not winning on Google), the
+  cannibalisation issues (`iss|...|cannibal:<keyword>`), the AI sources, the backlink gap (the same `computeBacklinkGap` as the MCP, whole-client
+  mode), the GBP gap (`gbpGap` on the money keywords with chosen map competitors) and the grid. A place that is not measured is a cause of its own.
+- `notes` holds the lines the page prints once (no volumes; pin not confirmed; AI has one reading).
+
+Routes and tools (nothing spends, nothing writes):
+- `GET /api/market/overview?client=` and `GET /api/market/fleet` (`server/marketApi.mjs`), the collector is `server/marketOverview.mjs`.
+- `GET /api/v1/clients/:id/market` (`server/v1Market.mjs`, scope `read`, every text through `lmGuard`).
+- MCP `market_overview` (`sections`, `market` to narrow) and `market_fleet` (`mcp/tools/market.mjs`).
+- Pure logic in `src/lib/market/`: `markets`, `visibility`, `entities`, `coverage`, `causes`, `moves`, `overview` (the assembler). Tests:
+  `test/market_lib_check.ts`, `test/market_overview_check.mjs`, `test/market_mcp_check.mjs`.
