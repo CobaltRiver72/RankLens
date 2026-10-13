@@ -152,17 +152,17 @@
       "ahead": [
         {
           "entityId": "detailersofnaples.com",
-          "why": "#1 in Google results on 3 of 4 searches",
+          "why": "Google #1",
           "place": "organic"
         },
         {
           "entityId": "detailersofnaples.com",
-          "why": "named in 11 of 16 AI answers",
+          "why": "AI 11 of 16",
           "place": "ai"
         },
         {
           "entityId": "ceramicpronaples.com",
-          "why": "not on Google, but named in 9 of 16 AI answers",
+          "why": "AI 9 of 16",
           "place": "ai"
         }
       ],
@@ -237,12 +237,12 @@
       "ahead": [
         {
           "entityId": "detailersofnaples.com",
-          "why": "#2 in Google results",
+          "why": "Google #2",
           "place": "organic"
         },
         {
           "entityId": "detailersofnaples.com",
-          "why": "named in 10 of 16 AI answers",
+          "why": "AI 10 of 16",
           "place": "ai"
         }
       ],
@@ -317,12 +317,12 @@
       "ahead": [
         {
           "entityId": "tintworld.com",
-          "why": "#1 for both Naples tint searches",
+          "why": "Google #1",
           "place": "organic"
         },
         {
           "entityId": "distinctivetint.com",
-          "why": "#2 and #3 for the Naples tint searches",
+          "why": "Google #2",
           "place": "organic"
         }
       ],
@@ -396,7 +396,7 @@
       "ahead": [
         {
           "entityId": "detailersofnaples.com",
-          "why": "#4 in Google results; named in 6 of 8 AI answers",
+          "why": "Google #4",
           "place": "organic"
         }
       ],
@@ -467,11 +467,11 @@
       "ahead": [
         {
           "entityId": "detailersofnaples.com",
-          "why": "#1 for both searches",
+          "why": "Google #1",
           "place": "organic"
         }
       ],
-      "status": "lost"
+      "status": "unmeasured"
     },
     {
       "id": "ceramic coating|estero",
@@ -537,11 +537,11 @@
       "ahead": [
         {
           "entityId": "detailersofnaples.com",
-          "why": "#1 for the one search",
+          "why": "Google #1",
           "place": "organic"
         }
       ],
-      "status": "won"
+      "status": "unmeasured"
     }
   ],
   "competitors": [
@@ -562,23 +562,20 @@
         "mapPack": null,
         "grid": null,
         "ai": {
-          "named": 31,
+          "named": 25,
           "of": 54
         }
       },
       "aiCited": {
-        "hits": 14,
+        "hits": 40,
         "of": 54
       },
       "strengths": {
-        "refDomains": 41,
-        "linkWeight": 58,
-        "gbpCategories": [
-          "Car detailing service",
-          "Auto paint shop"
-        ],
-        "gbpReviews": 312,
-        "gbpRating": 4.9
+        "refDomains": null,
+        "linkWeight": null,
+        "gbpCategories": [],
+        "gbpReviews": null,
+        "gbpRating": null
       },
       "chosen": true,
       "ranks": {
@@ -601,17 +598,17 @@
         "mapPack": null,
         "grid": null,
         "ai": {
-          "named": 22,
+          "named": 15,
           "of": 54
         }
       },
       "aiCited": {
-        "hits": 6,
+        "hits": 4,
         "of": 54
       },
       "strengths": {
-        "refDomains": 12,
-        "linkWeight": 22,
+        "refDomains": null,
+        "linkWeight": null,
         "gbpCategories": [],
         "gbpReviews": null,
         "gbpRating": null
@@ -651,15 +648,13 @@
         "of": 54
       },
       "strengths": {
-        "refDomains": 96,
-        "linkWeight": 74,
-        "gbpCategories": [
-          "Window tinting service"
-        ],
-        "gbpReviews": 205,
-        "gbpRating": 4.7
+        "refDomains": null,
+        "linkWeight": null,
+        "gbpCategories": [],
+        "gbpReviews": null,
+        "gbpRating": null
       },
-      "chosen": false,
+      "chosen": true,
       "ranks": {
         "organic": true,
         "mapPack": false,
@@ -694,14 +689,11 @@
         "of": 54
       },
       "strengths": {
-        "refDomains": 33,
-        "linkWeight": 41,
-        "gbpCategories": [
-          "Window tinting service",
-          "Car detailing service"
-        ],
-        "gbpReviews": 128,
-        "gbpRating": 4.8
+        "refDomains": null,
+        "linkWeight": null,
+        "gbpCategories": [],
+        "gbpReviews": null,
+        "gbpRating": null
       },
       "chosen": false,
       "ranks": {
@@ -764,7 +756,6 @@
       "market": "window tint|naples",
       "notRanking": [],
       "suggested": [
-        "tintworld.com",
         "distinctivetint.com"
       ]
     }
@@ -780,7 +771,7 @@
         "boat|naples"
       ],
       "title": "34 internal links go through a redirect and 8 lead to pages that are gone",
-      "evidence": "LinkMap's scan on 8 Oct found them on the service pages. A redirect passes less weight; a broken link leads visitors and Google nowhere.",
+      "evidence": "LinkMap found them on the site's pages. A redirect passes less weight; a broken link leads visitors and Google nowhere.",
       "source": "linkmap",
       "issueId": "lm|sfsc|redirect-chain"
     },
@@ -792,18 +783,8 @@
         "ceramic coating|estero"
       ],
       "title": "Two pages compete for the ceramic coating searches",
-      "evidence": "/ceramic-coating and /ceramic-coating-guide trade the same queries week to week, so neither holds a place",
+      "evidence": "an open cannibalisation issue: two pages compete for the same ceramic coating searches",
       "source": "cannibalisation"
-    },
-    {
-      "id": "cause-lm-tint-page",
-      "place": "organic",
-      "markets": [
-        "window tint|naples"
-      ],
-      "title": "The window tinting page is thin and does not name Naples",
-      "evidence": "the two leaders have film types, prices and Naples in the first screen; /window-tinting has 180 words and no city",
-      "source": "linkmap"
     },
     {
       "id": "cause-ai-sources",
@@ -816,30 +797,6 @@
       "title": "AI cites directories SFSC is not on",
       "evidence": "0 of 54 answers cite SFSC's pages; the sources AI uses are installer locators (XPEL, STEK) and directories (ceramiccoating.com, Yelp)",
       "source": "aiSources"
-    },
-    {
-      "id": "cause-links",
-      "place": "organic",
-      "markets": [
-        "ceramic coating|naples",
-        "ppf|naples",
-        "auto detailing|naples"
-      ],
-      "title": "Detailers of Naples has 41 sites linking to it, SFSC has 17",
-      "evidence": "24 sites link to the leader and not to SFSC; link weight 58 against 31",
-      "source": "backlinkGap"
-    },
-    {
-      "id": "cause-gbp",
-      "place": "mapPack",
-      "markets": [
-        "ceramic coating|naples",
-        "ppf|naples",
-        "auto detailing|naples"
-      ],
-      "title": "The leader has 312 reviews and 2 more categories",
-      "evidence": "SFSC has 148 reviews at 4.8 and neither \"Auto paint shop\" nor \"Car detailing service\". The map pack is not measured yet, so this is the profile, not a ranking",
-      "source": "gbpGap"
     }
   ],
   "moves": [
@@ -876,7 +833,7 @@
     {
       "id": "move-merge-ceramic",
       "title": "Merge the ceramic guide into the ceramic coating page",
-      "why": "two pages split the same searches, so neither holds a place",
+      "why": "two pages compete for the same searches, so neither holds a place",
       "markets": [
         "ceramic coating|naples",
         "ceramic coating|estero"
@@ -934,7 +891,7 @@
     {
       "id": "move-rework-tint",
       "title": "Rework /window-tinting/",
-      "why": "not in the top 20 on the Naples searches; the leaders cover film types, prices and the city",
+      "why": "not in the top 20 on the Naples tint searches; #4 only on the 3M one",
       "markets": [
         "window tint|naples"
       ],
@@ -956,7 +913,7 @@
         "target": "/window-tinting"
       },
       "evidence": [
-        "linkmap: thin page, no city"
+        "checks: not in the top 20 on the two Naples tint searches"
       ]
     },
     {
@@ -1029,18 +986,6 @@
         },
         "changes": [
           {
-            "at": "2026-09-24T00:00:00.000Z",
-            "kind": "patch",
-            "title": "Ceramic coating page: Naples section added",
-            "ref": "patch-cc-1"
-          },
-          {
-            "at": "2026-10-04T00:00:00.000Z",
-            "kind": "gbp",
-            "title": "Business profile: ceramic coating service added",
-            "ref": "gbp-2026-10-04"
-          },
-          {
             "at": "2026-10-07T09:00:00.000Z",
             "kind": "note",
             "title": "First AI reading",
@@ -1071,14 +1016,7 @@
             }
           ]
         },
-        "changes": [
-          {
-            "at": "2026-10-01T00:00:00.000Z",
-            "kind": "citation",
-            "title": "Citation queued: Yelp",
-            "ref": "cit-yelp"
-          }
-        ]
+        "changes": []
       },
       "window tint|naples": {
         "series": {

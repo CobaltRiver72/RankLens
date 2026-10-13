@@ -28,11 +28,6 @@ function costText(m: Move): string {
   return m.costNote ?? "Not priced yet";
 }
 
-function gainText(m: Move): string {
-  const v = m.gain.value;
-  return `+${v < 1 ? v.toFixed(2).replace(/0$/, "") : v.toFixed(1)} markets won`;
-}
-
 function AddToWorkPlan({ move, project, sample }: { move: Move; project: Project | null; sample: boolean }) {
   const key = `market:${move.id}`;
   const projectId = project?.id ?? null;
@@ -119,7 +114,7 @@ function MoveCard({ move, rank, data, project, sample, nav }: { move: Move; rank
             <div>
               <dt className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Gain</dt>
               <dd>
-                {gainText(move)}{" "}
+                Helps {move.markets.length} market{move.markets.length === 1 ? "" : "s"}{" "}
                 <Badge variant={move.gain.basis === "estimate" ? "warning" : "success"} title={move.gain.note}>
                   {move.gain.basis === "estimate" ? "Estimate" : "From your own results"}
                 </Badge>

@@ -1,17 +1,19 @@
-// Where the Market page gets its numbers. ONE function, so the switch from the fixture to the server is one line (SOURCE below).
-//
-// "fixture": test/fixtures/market-overview.json, SFSC's state on 13 Oct, loaded on demand (its own chunk, never in the main bundle).
-// "route":   GET /api/market/overview?client= (MK-DATA, docs/MARKET-PLAN.md "How it's built"). Same shape either way: src/lib/market/types.ts.
+// Where the Market page gets its numbers: GET /api/market/overview?client= (docs/MARKET-PLAN.md), always. The sample file
+// (test/fixtures/market-overview.json) is a developer's aid: it is read ONLY in a dev build AND with ?sample=1 in the address. A
+// production build never has it, and a route that fails shows its error and a retry, never the sample.
 
 import * as React from "react";
 import type { MarketOverview } from "@/lib/market/types";
 
-const SOURCE: "fixture" | "route" = "fixture";
+// In a production build `import.meta.env.DEV` is false, so this is an empty object and the fixture is not bundled.
+const fixtureFiles: Record<string, () => Promise<string>> = import.meta.env.DEV
+  ? import.meta.glob<string>("../../../test/fixtures/market-overview.json", { query: "?raw", import: "default" })
+  : {};
 
-const fixtureFiles = import.meta.glob<string>("../../../test/fixtures/market-overview.json", { query: "?raw", import: "default" });
+const wantsSample = (): boolean => import.meta.env.DEV && new URLSearchParams(window.location.search).get("sample") === "1";
 
-async function load(clientId: string): Promise<MarketOverview> {
-  if (SOURCE === "fixture") {
+async function load(clientId: string, sample: boolean): Promise<MarketOverview> {
+  if (sample) {
     const read = Object.values(fixtureFiles)[0];
     if (!read) throw new Error("The sample Market data is missing (test/fixtures/market-overview.json).");
     return JSON.parse(await read()) as MarketOverview;
@@ -19,7 +21,7 @@ async function load(clientId: string): Promise<MarketOverview> {
   const res = await fetch(`/api/market/overview?client=${encodeURIComponent(clientId)}`, { cache: "no-store" });
   const body = (await res.json().catch(() => null)) as ({ ok?: boolean; message?: string; overview?: MarketOverview } & Partial<MarketOverview>) | null;
   if (!res.ok || !body || body.ok === false) throw new Error(body?.message || `Market overview: HTTP ${res.status}`);
-  // The route may answer the overview itself or wrap it as { ok, overview }.
+  // The route spreads the overview into the body ({ ok: true, ...overview }); a wrapped { overview } is read too.
   return (body.overview ?? body) as MarketOverview;
 }
 
@@ -27,8 +29,8 @@ export interface MarketOverviewState {
   data: MarketOverview | null;
   error: string | null;
   loading: boolean;
-  /** "fixture" = sample data, shown as such on the page. */
-  source: "fixture" | "route";
+  /** True only for the developer's sample (dev build, ?sample=1): the page says so and writes nothing. */
+  sample: boolean;
   reload: () => void;
 }
 
@@ -37,13 +39,14 @@ export function useMarketOverview(clientId: string | null): MarketOverviewState 
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [tick, setTick] = React.useState(0);
+  const sample = React.useMemo(wantsSample, []);
 
   React.useEffect(() => {
     if (!clientId) return;
     let live = true;
     setLoading(true);
     setError(null);
-    load(clientId).then(
+    load(clientId, sample).then(
       (d) => {
         if (!live) return;
         setData(d);
@@ -58,8 +61,8 @@ export function useMarketOverview(clientId: string | null): MarketOverviewState 
     return () => {
       live = false;
     };
-  }, [clientId, tick]);
+  }, [clientId, tick, sample]);
 
   const reload = React.useCallback(() => setTick((n) => n + 1), []);
-  return { data, error, loading, source: SOURCE, reload };
+  return { data, error, loading, sample, reload };
 }

@@ -6,7 +6,7 @@
 // a place nobody is measuring says "not measured" with what it costs to switch on: never a zero. The existing screens stay as the
 // drill-downs: cells open SERP Explorer, the map grid, AI Visibility and Competitors.
 //
-// The data is one shape (src/lib/market/types.ts) read through useMarketOverview: today the sample file, then GET /api/market/overview.
+// The data is one shape (src/lib/market/types.ts) read through useMarketOverview: GET /api/market/overview (a dev build can read the sample with ?sample=1).
 // ---------------------------------------------------------------------------
 
 import { useLiveQuery } from "dexie-react-hooks";
@@ -32,8 +32,7 @@ export function Market() {
   const { projectId } = useAppState();
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
   const nav = useMarketNav();
-  const { data, error, loading, source, reload } = useMarketOverview(projectId);
-  const sample = source === "fixture";
+  const { data, error, loading, sample, reload } = useMarketOverview(projectId);
   return (
     <FillView>
       <PageHeader
@@ -57,7 +56,7 @@ export function Market() {
         <div className="space-y-8 pb-6">
           {sample && (
             <Card className="border-dashed bg-muted/30 p-3 text-sm text-muted-foreground">
-              Sample data: {data.client.name}'s markets on {fmtDay(data.asOf)}. This page is not reading {project.name} yet, so nothing here is written to the client.
+              Sample data (a developer's aid): {data.client.name}'s markets on {fmtDay(data.asOf)}, and some of the numbers are illustrative. Nothing on this page is written to {project.name}.
             </Card>
           )}
           <p className="text-xs text-muted-foreground">

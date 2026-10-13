@@ -100,7 +100,11 @@ function ChosenCheck({ data, project, sample, nav }: { data: MarketOverview; pro
   const [busy, setBusy] = React.useState<string | null>(null);
   const [done, setDone] = React.useState<Set<string>>(new Set());
   const [error, setError] = React.useState<string | null>(null);
-  const rows = data.chosenCheck.filter((r) => r.notRanking.length > 0 || r.suggested.length > 0);
+  // A competitor chosen on ANY keyword counts as chosen: a suggestion is dropped when the competitor list already says it is chosen.
+  const chosenDomains = new Set(data.competitors.filter((c) => c.chosen).flatMap((c) => c.domains));
+  const rows = data.chosenCheck
+    .map((r) => ({ ...r, suggested: r.suggested.filter((d) => !chosenDomains.has(d)) }))
+    .filter((r) => r.notRanking.length > 0 || r.suggested.length > 0);
   if (rows.length === 0) return <p className="text-sm text-muted-foreground">Every chosen competitor ranks where it was chosen, and no one else is missing.</p>;
 
   async function choose(marketId: string, domain: string) {
