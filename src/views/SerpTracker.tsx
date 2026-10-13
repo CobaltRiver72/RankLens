@@ -225,7 +225,7 @@ export function SerpTracker() {
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search by keyword or place…"
                   aria-label="Search the history by keyword or place"
-                  className="h-9 min-w-0 flex-1 rounded-md border border-input bg-card px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:max-w-xs"
+                  className="h-9 min-w-0 basis-full rounded-md border border-input bg-card px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:max-w-xs sm:flex-1 sm:basis-auto"
                 />
                 <Segmented
                   options={[

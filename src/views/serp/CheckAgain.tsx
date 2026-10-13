@@ -18,11 +18,14 @@ function runKey(c: SerpCheck): string {
   return [c.locationScope, c.locationCode ?? "", c.locationName.trim().toLowerCase(), c.device, normalizeSerpDepth(c.depth ?? LEGACY_SERP_DEPTH), c.askedLocation?.locationCoordinate ?? ""].join("|");
 }
 
-/** The searches to re-run: the newest check of each keyword, place, point and device (an older check of the same search adds nothing). */
+/**
+ * The searches to re-run: one per keyword, place and device, run the way its NEWEST check was (its depth and point). An older check
+ * of the same search, even one run deeper or from another point, adds nothing: it is the same search, so it is checked once.
+ */
 export function searchesOf(rows: readonly SerpCheck[]): SerpCheck[] {
   const newest = new Map<string, SerpCheck>();
   for (const c of rows) {
-    const k = `${c.keyword.trim().toLowerCase()}|${runKey(c)}`;
+    const k = [c.keyword.trim().toLowerCase(), c.locationScope, c.locationCode ?? "", c.locationName.trim().toLowerCase(), c.device].join("|");
     const cur = newest.get(k);
     if (!cur || c.checkedAt > cur.checkedAt) newest.set(k, c);
   }

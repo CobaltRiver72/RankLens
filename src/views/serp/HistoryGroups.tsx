@@ -32,7 +32,7 @@ function Stat({ label, children }: { label: string; children: React.ReactNode })
   return (
     <div className="min-w-0">
       <div className="text-[11px] text-muted-foreground">{label}</div>
-      <div className="text-sm">{children}</div>
+      <div className="whitespace-nowrap text-sm">{children}</div>
     </div>
   );
 }
@@ -52,9 +52,11 @@ function mapText(g: SerpGroup): React.ReactNode {
 
 function GroupCard({ g, open, onToggle, onOpenCheck, onRan }: { g: SerpGroup; open: boolean; onToggle: () => void; onOpenCheck: (c: GroupableCheck) => void; onRan: (o: SerpRunOutcome & { spentUsd?: number | null }) => void }) {
   return (
-    <li className="rounded-xl border bg-card shadow-soft">
-      <div className="flex min-w-0 flex-wrap items-start gap-x-4 gap-y-2 p-3">
-        <button type="button" onClick={onToggle} aria-expanded={open} className="flex min-w-[12rem] flex-1 items-start gap-2 text-left" title={open ? "Hide every check of this search" : "Show every check of this search"}>
+    <li className="rounded-xl border bg-card shadow-soft xl:col-span-full xl:grid xl:grid-cols-subgrid">
+      {/* Wide screens: every card is a row of the list's one grid (subgrid), so each number sits in the same column on every
+          card, sized by the widest value in that column. Narrower, a card wraps. */}
+      <div className="flex min-w-0 flex-wrap items-start gap-x-4 gap-y-2 p-3 xl:col-span-full xl:grid xl:grid-cols-subgrid xl:items-center">
+        <button type="button" onClick={onToggle} aria-expanded={open} className="flex min-w-0 basis-full items-start gap-2 text-left xl:basis-auto" title={open ? "Hide every check of this search" : "Show every check of this search"}>
           {open ? <ChevronDown className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> : <ChevronRight className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />}
           <span className="min-w-0">
             <span className="block truncate font-medium" title={g.keyword}>
@@ -65,7 +67,8 @@ function GroupCard({ g, open, onToggle, onOpenCheck, onRan }: { g: SerpGroup; op
             </span>
           </span>
         </button>
-        <div className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-2">
+        {/* Narrower than xl the keyword takes its own line and the numbers sit in fixed columns under it, so cards still line up. */}
+        <div className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-2 sm:grid sm:grid-cols-[7rem_6.5rem_4.5rem_8.5rem_7.5rem] sm:gap-x-4 xl:contents">
           <Stat label="Google">
             {googleText(g)}
             <Moved by={g.moved} />
@@ -85,12 +88,12 @@ function GroupCard({ g, open, onToggle, onOpenCheck, onRan }: { g: SerpGroup; op
             </span>
           </Stat>
         </div>
-        <div className="min-w-0">
+        <div className="min-w-0 sm:ml-auto xl:ml-0 xl:justify-self-end">
           <CheckAgain checks={g.checks.filter((c) => !c.error)} onDone={onRan} />
         </div>
       </div>
       {open && (
-        <ul className="divide-y border-t text-sm">
+        <ul className="divide-y border-t text-sm xl:col-span-full">
           {g.checks.map((c) => {
             const cost = checkCost(c);
             return (
@@ -141,7 +144,7 @@ export function HistoryGroups({ rows, search, onOpenCheck, onRan, onVisible }: {
   }, [shown, onVisible]);
   if (!shown.length) return <p className="rounded-xl border bg-card p-4 text-sm text-muted-foreground shadow-soft">No search matches “{search}”.</p>;
   return (
-    <ul className="space-y-2">
+    <ul className="space-y-2 xl:grid xl:grid-cols-[minmax(10rem,1fr)_repeat(6,max-content)] xl:gap-x-5 xl:gap-y-2 xl:space-y-0">
       {shown.map((g) => (
         <GroupCard key={g.key} g={g} open={openKeys.has(g.key)} onToggle={() => toggle(g.key)} onOpenCheck={onOpenCheck} onRan={onRan} />
       ))}
