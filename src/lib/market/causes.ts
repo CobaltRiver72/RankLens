@@ -29,7 +29,7 @@ export interface CauseInputs {
   /** Open issues of the client (open | verified | in-progress). */
   issues: readonly IssueIn[];
   /** Keywords where two or more of the client's pages compete (the cannibalisation report). */
-  cannibalisation: readonly { keyword: string; pages: string[]; marketId: string | null }[];
+  cannibalisation: readonly { keyword: string; pages: string[]; marketId: string | null; evidence?: string }[];
   /** The AI sources read: counted runs, how many cited one of the client's pages, and the sources AI uses that the client is not. */
   aiSources: { runs: number; clientCitedRuns: number; uncited: { domain: string; citations: number }[] } | null;
   /** Ready-made lines from the backlink gap (§14.1) and the GBP gap (§14.2): the collector reads them, this places them. */
@@ -69,7 +69,7 @@ export function buildCauses(i: CauseInputs): Cause[] {
   // 2. Cannibalisation.
   for (const c of i.cannibalisation) {
     if (!c.marketId || !i.markets.some((m) => m.id === c.marketId)) continue;
-    out.push({ id: `cause-cannibal-${c.marketId}-${c.keyword}`.replace(/\s+/g, "-"), place: "organic", markets: [c.marketId], title: `${c.pages.length} pages compete for "${c.keyword}"`, evidence: c.pages.slice(0, 4).join(", "), source: "cannibalisation" });
+    out.push({ id: `cause-cannibal-${c.marketId}-${c.keyword}`.replace(/\s+/g, "-"), place: "organic", markets: [c.marketId], title: `Two or more pages compete for "${c.keyword}"`, evidence: (c.evidence ?? c.pages.slice(0, 4).join(", ")).slice(0, 300) || "recorded as a cannibalisation issue", source: "cannibalisation" });
   }
 
   // 3. AI sources the client isn't on.

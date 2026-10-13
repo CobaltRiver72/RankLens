@@ -64,7 +64,7 @@ export interface OverviewInputs {
   /** Miles from each keyword's check point to the shop (rosterKey → miles); absent when either is unknown. */
   distanceMiles: Readonly<Record<string, number>>;
   issues: readonly IssueIn[];
-  cannibalisation: readonly { keyword: string; pages: string[] }[];
+  cannibalisation: readonly { keyword: string; pages: string[]; evidence?: string }[];
   aiSources: { runs: number; clientCitedRuns: number; uncited: { domain: string; citations: number }[] } | null;
   backlinkGap: { title: string; evidence: string; marketIds: string[] } | null;
   gbpGap: { title: string; evidence: string; marketIds: string[] } | null;
