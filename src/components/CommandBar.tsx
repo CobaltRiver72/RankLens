@@ -26,6 +26,7 @@ import {
   Wallet,
   History,
   FlaskConical,
+  Target,
 } from "lucide-react";
 import { rankStrings } from "@/lib/engine/search";
 import { pageSearchText } from "@/lib/utils";
@@ -45,6 +46,7 @@ const VIEWS: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "pages", label: "Pages", icon: FileText },
   { key: "local", label: "Local", icon: MapPin },
   { key: "backlinks", label: "Backlinks", icon: Link2 },
+  { key: "market", label: "Market", icon: Target },
   { key: "serp", label: "SERP Explorer", icon: Radar },
   { key: "ranktracker", label: "SERP Tracker", icon: LineChart },
   { key: "competitors", label: "Competitors", icon: Swords },

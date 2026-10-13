@@ -124,3 +124,10 @@ and the MCP's `market_overview` all return:
   - Cells link to SERP Explorer, the grid, AI Visibility and Competitors.
 - **Later, one session:** the fleet view on Portfolio, the client-safe export, and SERP Explorer as the log of every paid check
   (Google, grid, AI). That starts after the first two are live.
+
+## MK-PAGE status (13 Oct)
+- Built: `src/views/Market.tsx` and `src/views/market/*` (Coverage, Scoreboard, Owners with the chosen check, Causes, Moves, DidItWork), the sidebar entry (first in "Search & visibility", view key `market`) and the command bar entry.
+- Data: `useMarketOverview` in `src/views/market/useMarketOverview.ts` reads `test/fixtures/market-overview.json` today (the page says "Sample data" and writes nothing to the client). Switching to the server is the one `SOURCE` constant there; the route may answer the overview itself or as `{ ok, overview }`.
+- Links: cells open SERP Explorer (with the search typed in), the map grid, AI Visibility or Competitors. A switch opens the screen that already has the estimate-then-confirm (SERP Tracker for Google, map pack and volumes; Local → Map grid; AI Visibility → Settings). Market has no spend path of its own.
+- Writes (not in sample mode): "Add to Work Plan" (a work item, idempotent) and "Choose" for a suggested competitor; both are local and free.
+- Not yet checked in a browser (no tests, tsc or dev server were run on the laptop).

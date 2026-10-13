@@ -42,12 +42,17 @@ import { lmSerpRequests } from "@/lib/linkmap/client";
 type Tab = "history" | "check" | "linkmap";
 
 export function SerpTracker() {
-  const { projectId } = useAppState();
+  const { projectId, consumeNavPayload } = useAppState();
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
   const [tab, setTab] = React.useState<Tab>("history");
   const [selected, setSelected] = React.useState<SerpCheckRow | null>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const [search, setSearch] = React.useState("");
+  // A link from the Market page names the search to look at: it opens with that search typed in.
+  React.useEffect(() => {
+    const p = consumeNavPayload();
+    if (p?.search) setSearch(p.search);
+  }, [consumeNavPayload]);
   // Every check as one flat list (the table below), for export and sorting: off by default.
   const [flat, setFlat] = React.useState<"lines" | "every">("lines");
   // The checks of the lines (or rows) shown after the search: "Check these again" re-runs those searches.

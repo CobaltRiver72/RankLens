@@ -20,6 +20,7 @@ export type ViewKey =
   | "imports"
   | "pagekeywords"
   | "backlinks"
+  | "market"
   | "serp"
   | "ranktracker"
   | "competitors"
