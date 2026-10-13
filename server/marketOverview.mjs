@@ -19,6 +19,8 @@ import { positionOf } from "../src/lib/rank/competitors.ts";
 
 const DAY = 86_400_000;
 const TTL = 60_000;
+/** An overview older than TTL but younger than this is served at once while it is rebuilt behind it. */
+const STALE_MS = 30 * 60_000;
 const AI_WINDOW = 120 * DAY;
 const HISTORY_DAYS = 90;
 const MILES_PER_DEG = 69;
@@ -264,12 +266,37 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
     return inputs;
   }
 
+  // Stale while it rebuilds: a fresh copy (under TTL) is served as is; an older one (under STALE_MS) is served at once while a
+  // rebuild runs in the background, so the page never waits the ~6 s build twice; past STALE_MS the caller waits. One build per key
+  // at a time.
+  const building = new Map();
+  const build = (key, fn) => {
+    if (!building.has(key)) {
+      building.set(
+        key,
+        fn().then(
+          (value) => {
+            cache.set(key, { at: now(), value });
+            building.delete(key);
+            return value;
+          },
+          (e) => {
+            building.delete(key);
+            throw e;
+          },
+        ),
+      );
+    }
+    return building.get(key);
+  };
   const cached = async (key, fn) => {
     const hit = cache.get(key);
     if (hit && now() - hit.at < TTL) return hit.value;
-    const value = await fn();
-    cache.set(key, { at: now(), value });
-    return value;
+    if (hit && now() - hit.at < STALE_MS) {
+      build(key, fn).catch(() => {});
+      return hit.value;
+    }
+    return build(key, fn);
   };
 
   /** One client's overview. */

@@ -260,6 +260,7 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
   });
 
   // --- causes, moves ---
+  const rivalDomains = new Set(competitors.flatMap((c) => c.domains.map((d) => d.toLowerCase().replace(/^www\./, ""))));
   const causes = buildCauses({
     markets,
     coverage,
@@ -270,7 +271,8 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
       const byPage = [c.url, ...c.pages].filter((u): u is string => !!u).map((u) => markets.find((m) => m.targetPage && pageKey(m.targetPage) === pageKey(u))?.id).find(Boolean);
       return { ...c, marketId: byPage ?? marketOfKeyword[rosterKey(c.keyword)] ?? marketForText(c.subject || c.keyword, intents, rules) };
     }),
-    aiSources: i.aiSources,
+    // A competitor's own site is never a "place that could list you": every competitor's domains are left out, not only those ahead.
+    aiSources: i.aiSources ? { ...i.aiSources, uncited: i.aiSources.uncited.filter((u) => !rivalDomains.has(u.domain.toLowerCase().replace(/^www\./, ""))) } : null,
     backlinkGap: i.backlinkGap,
     gbpGap: i.gbpGap,
   }).filter((c) => !/disavow/i.test(`${c.title} ${c.evidence}`));
