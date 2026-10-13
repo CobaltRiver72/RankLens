@@ -1007,6 +1007,9 @@ async function mountV1Read(store) {
   // The reads LinkMap asked for in contract §13 (work results, reviews, competitor links, indexing), built on the same helpers.
   const { createV1MoreReads } = await import("./v1MoreReads.mjs");
   v1Api.add(...createV1MoreReads({ base: read, store, sendJson: json, gsc: () => gscAccess, learn: () => getLearnData() }).routes);
+  // The Market overview for LinkMap and Jev (docs/MARKET-PLAN.md): the same shape as the app's, read-only.
+  const { createV1Market } = await import("./v1Market.mjs");
+  v1Api.add(...createV1Market({ base: read, overview: () => getMarketOverview(), sendJson: json }).routes);
   pageFactsFn = { backlinkFacts: read.backlinkFacts, usableGsc: read.usableGsc };
 }
 
@@ -1248,6 +1251,35 @@ async function getLearnData() {
   return learnDataRef;
 }
 
+/**
+ * The Market overview (marketOverview.mjs): built on first use, from the market store, the AI store, the vault and the learn data. It reads the
+ * backlink gap and the GBP gap through the same functions the MCP tools use. Nothing it does spends.
+ */
+let marketOverviewRef = null;
+async function getMarketOverview() {
+  if (marketOverviewRef) return marketOverviewRef;
+  if (!marketStoreRef) return null;
+  const { createMarketOverview } = await import("./marketOverview.mjs");
+  const M0 = await import("./placementMonitor.mjs");
+  const vaultRead = M0.createInProcessVault(vault.handle, "market-overview");
+  let gapTools = null;
+  try {
+    const [bg, an, vw, gt] = await Promise.all([import("../mcp/tools/competitorBacklinks.mjs"), import("../mcp/anchors.mjs"), import("../mcp/vaultWrite.mjs"), import("./gbpTracker.mjs")]);
+    gapTools = { computeBacklinkGap: bg.computeBacklinkGap, storeMarketData: bg.storeMarketData, linksWithQuarantine: an.linksWithQuarantine, anchorClassifier: an.anchorClassifier, clearTableCache: vw.clearTableCache, gbpGap: gt.gbpGap };
+  } catch (e) {
+    console.warn("[ranklens] market overview: the backlink and profile gaps are unavailable:", e?.message || e);
+  }
+  marketOverviewRef = createMarketOverview({
+    store: marketStoreRef,
+    ai: () => aiStoreRef,
+    readTables: async (names) => (await vaultRead.read(names))?.tables ?? {},
+    learn: () => getLearnData(),
+    base: () => v1ReadRef,
+    gapTools,
+  });
+  return marketOverviewRef;
+}
+
 async function startMarket() {
   try {
     const { openMarketStore } = await import("./marketStore.mjs");
@@ -1365,7 +1397,7 @@ async function startMarket() {
       scheduler.start();
       console.log("[ranklens] market     store on; rank schedule on (only clients whose schedule is switched on)");
     }
-    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, area: areaTracker, volumes: volumeTracker, shots: shotTracker, readTables: async (names) => (await M0.createInProcessVault(vault.handle, "market-api").read(names))?.tables ?? {}, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
+    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, overview: getMarketOverview, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, area: areaTracker, volumes: volumeTracker, shots: shotTracker, readTables: async (names) => (await M0.createInProcessVault(vault.handle, "market-api").read(names))?.tables ?? {}, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
     marketState = "on";
   } catch (e) {
     marketState = "unavailable";
