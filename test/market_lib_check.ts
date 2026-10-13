@@ -123,7 +123,7 @@ const SFSC_PROJECT = { id: "sfsc", name: "SFSC", domain: "sfsc.example", names: 
   assert.match(by.ai.note, /one reading/);
   assert.equal(by.aiOverview.state, "partial");
   assert.equal(by.demand.state, "off");
-  for (const p of ["mapPack", "grid", "demand"]) {
+  for (const p of ["mapPack", "grid", "ai", "demand"]) {
     assert.ok((by[p].costPerMonthUsd ?? 0) > 0, `${p}: the cost to switch on comes from the cost helper`);
     assert.ok(by[p].switch?.tool, `${p}: names the tool`);
   }

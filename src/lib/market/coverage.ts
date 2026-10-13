@@ -7,6 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import { aiCost, trackingForTier } from "../ai/cost.ts";
+import { generatePrompts } from "../ai/prompts.ts";
 import type { AiPrompt, AiTracking } from "../ai/types.ts";
 import { DEFAULT_GRID, normalizeGrid, scanCost, type GridConfig } from "../grid/geometry.ts";
 import { DEFAULT_RANK_SCHEDULE, CADENCE_LABEL, monthlyCost, type RankSchedule } from "../rank/schedule.ts";
@@ -25,6 +26,7 @@ export interface CoverageKeyword {
 
 export interface CoverageInputs {
   project: {
+    name?: string;
     rankSchedule?: RankSchedule | null;
     mapsSchedule?: MapsSchedule | null;
     mapGrid?: (Partial<GridConfig> & { weekly?: string[] }) | null;
@@ -112,7 +114,9 @@ export function coverageRows(i: CoverageInputs): CoverageRow[] {
   };
 
   // --- AI answers ---
-  const coreCost = aiCost(trackingForTier("core", { on: true, cadence: ai.cadence ?? "weekly" }), i.aiPrompts, i.measuredPrices).monthlyUsd;
+  // A client with no prompts yet is priced with the ones the AI screen would suggest from its keywords (never $0 for a thing that costs money).
+  const prompts = i.aiPrompts.length ? i.aiPrompts : generatePrompts({ clientName: i.project.name ?? "", keywords: active.map((k) => ({ query: k.query, location: k.location, tier: k.tier })), competitors: [] }).prompts;
+  const coreCost = aiCost(trackingForTier("core", { on: true, cadence: ai.cadence ?? "weekly" }), prompts, i.measuredPrices).monthlyUsd;
   const aiRead = i.ai.answers;
   const aiState: CoverageState = aiRead <= 0 ? "off" : aiOn && i.ai.cycles >= 2 ? "measured" : "partial";
   const aiRow: CoverageRow = {
