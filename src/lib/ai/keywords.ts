@@ -202,6 +202,9 @@ export interface KeywordRead {
   sources: { domain: string; url?: string; rank: number }[];
   /** True for the AI Overview read from the Google check (free); false for a paid run. */
   fromGoogleCheck: boolean;
+  /** Google's AI Overview: its text as kept (up to 1200 characters), and the Google check it was read from. */
+  text?: string;
+  checkId?: string;
 }
 
 export interface KeywordBoardRow {
@@ -227,7 +230,7 @@ export interface KeywordBoard {
   platforms: PlatformId[];
 }
 
-const readOf = (r: KeywordRun, fromGoogleCheck: boolean): KeywordRead => ({
+const readOf = (r: KeywordRun, fromGoogleCheck: boolean, ov?: OverviewRead): KeywordRead => ({
   platform: r.platform,
   runId: r.id,
   at: r.at,
@@ -237,6 +240,7 @@ const readOf = (r: KeywordRun, fromGoogleCheck: boolean): KeywordRead => ({
   named: r.named ?? [],
   sources: r.sources,
   fromGoogleCheck,
+  ...(ov ? { text: ov.text, checkId: ov.checkId } : {}),
 });
 
 /**
@@ -256,7 +260,7 @@ export function keywordBoard(o: { keywords: readonly { query: string }[]; runs: 
     }
     const ovs = o.overviews.filter((v) => rosterKey(v.keyword) === key && v.at >= since).sort((a, b) => b.at - a.at);
     const ov = ovs[0] ?? null;
-    if (ov?.run) reads[OVERVIEW_PLATFORM] = readOf(ov.run, true);
+    if (ov?.run) reads[OVERVIEW_PLATFORM] = readOf(ov.run, true, ov);
     const list = Object.values(reads);
     return {
       keyword: p.text,

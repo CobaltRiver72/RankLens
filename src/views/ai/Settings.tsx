@@ -9,6 +9,7 @@ import { db, type Project } from "@/lib/db";
 import { aiPilotPreview, aiPilotRun, aiRunNow, aiRunPreview, aiSettings, aiSuggest, aiTick, type AiPilot, type AiSettings } from "@/lib/ai/client";
 import { aiCost, monthlySpend, samplesOf, spendsMoreThanSaved, trackingForTier } from "@/lib/ai/cost";
 import { promptId, promptProblem, withPromptIds } from "@/lib/ai/prompts";
+import { KEYWORD_PLATFORMS, keywordCost, keywordPlatformsOf } from "@/lib/ai/keywords";
 import { NOT_OFFERED, NOT_OFFERED_TEXT, PLATFORMS, TIER_LABEL, TIER_TEXT, type PlatformId, type Tier } from "@/lib/ai/platforms";
 import { DEFAULT_TRACKING, MAX_PROMPTS, MAX_PROMPT_CHARS, MAX_STARRED, PROMPT_KIND_LABEL, type AiAliases, type AiPrompt, type AiTracking, type PromptKind } from "@/lib/ai/types";
 import { Button } from "@/components/ui/button";
@@ -53,7 +54,13 @@ export function AiSettingsTab({ project, onDirty }: { project: Project; onDirty?
   const cost = aiCost(tracking, prompts, measured);
   const savedCost = aiCost(saved.tracking, saved.prompts, measured);
   const dirty = JSON.stringify({ tracking, prompts, aliases }) !== savedKey.replace(/^$/, "");
-  const spendsMore = spendsMoreThanSaved(tracking, saved.tracking, cost, savedCost);
+  // The keyword runs (src/lib/ai/keywords.ts): priced with the platforms that will actually run (Claude and Perplexity wait for their price check).
+  const kwOf = (t: AiTracking) => keywordCost({ ...t, keywords: true, keywordPlatforms: keywordPlatformsOf(t).filter((id) => !PLATFORMS.find((p) => p.id === id)?.needsPilot || !!measured[id]) }, keywords ?? [], measured);
+  const kwCost = kwOf(tracking);
+  const kwSaved = kwOf(saved.tracking);
+  const kwSpendsMore = !!tracking.keywords && (!saved.tracking.keywords || kwCost.monthlyUsd > kwSaved.monthlyUsd + 0.004);
+  const totalMonthly = monthlySpend(tracking, cost) + (tracking.keywords ? kwCost.monthlyUsd : 0);
+  const spendsMore = spendsMoreThanSaved(tracking, saved.tracking, cost, savedCost) || kwSpendsMore;
   // Unsaved edits (prompts typed in, a tier picked) were dropped without a word on a client switch, a sidebar click, another tab
   // here, or closing the page. Each of those asks now, as the Client page does.
   React.useEffect(() => {
@@ -259,7 +266,36 @@ export function AiSettingsTab({ project, onDirty }: { project: Project; onDirty?
       </section>
 
       <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">
-        <h3 className="text-sm font-semibold">Two extras, each its own switch (off until you turn them on)</h3>
+        <h3 className="text-sm font-semibold">Extras, each its own switch (off until you turn them on)</h3>
+        <div className="space-y-1.5 text-xs">
+          <label className="flex items-start gap-2">
+            <input type="checkbox" className="mt-0.5 h-4 w-4" checked={!!tracking.keywords} onChange={(e) => set({ keywords: e.target.checked })} aria-label="Ask each keyword of the AIs" />
+            <span>
+              <span className="font-medium">Ask each keyword of the AIs.</span> Each tracked keyword, exactly as typed ("ppf naples"), goes to AI Mode and the chat assistants chosen below, once a {tracking.cadence === "monthly" ? "month" : "week"}: {kwCost.cycleRuns} runs a cycle, about <strong className="text-foreground">{money(kwCost.monthlyUsd)}</strong> a month{kwCost.estimate ? " (an estimate)" : ""}. Google's AI Overview on each keyword is read from the Google checks and costs nothing. It does not need the tracking switch above.
+            </span>
+          </label>
+          {tracking.keywords && (
+            <ul className="space-y-1 pl-6">
+              {PLATFORMS.filter((p) => KEYWORD_PLATFORMS.includes(p.id)).map((p) => {
+                const needsPilot = p.needsPilot && !info?.measured[p.id];
+                const on = keywordPlatformsOf(tracking).includes(p.id);
+                return (
+                  <li key={p.id} className="flex flex-wrap items-center gap-x-3">
+                    <label className="flex min-w-[11rem] items-center gap-1.5">
+                      <input type="checkbox" className="h-4 w-4" checked={on} disabled={needsPilot} onChange={(e) => set({ keywordPlatforms: e.target.checked ? [...keywordPlatformsOf(tracking), p.id] : keywordPlatformsOf(tracking).filter((x) => x !== p.id) })} aria-label={`${p.label} for keywords`} />
+                      <span className="font-medium">{p.label}</span>
+                    </label>
+                    <span className="tabular-nums text-muted-foreground">
+                      {p.estimate && !info?.measured[p.id] ? "≈ " : ""}
+                      {money(info?.measured[p.id]?.usd ?? p.usd)} a run
+                    </span>
+                    {needsPilot && <span className="text-[11px] text-muted-foreground">needs the cost pilot first</span>}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
         <label className="flex items-start gap-2 text-xs">
           <input type="checkbox" className="mt-0.5 h-4 w-4" checked={!!tracking.mentions} onChange={(e) => set({ mentions: e.target.checked })} aria-label="Monthly discovery" />
           <span>
@@ -367,14 +403,14 @@ export function AiSettingsTab({ project, onDirty }: { project: Project; onDirty?
       <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">
         <div className="flex flex-wrap items-center gap-2">
           <Button onClick={() => void save()} disabled={!dirty}>
-            {confirming ? `Yes, spend about ${money(monthlySpend(tracking, cost))} a month` : "Save settings"}
+            {confirming ? `Yes, spend about ${money(totalMonthly)} a month` : "Save settings"}
           </Button>
           {confirming && (
             <Button variant="ghost" onClick={() => setConfirming(false)}>
               Cancel
             </Button>
           )}
-          {dirty && !confirming && <span className="text-xs text-muted-foreground">Unsaved changes{spendsMore ? `: this would spend about ${money(monthlySpend(tracking, cost))} a month` : ""}.</span>}
+          {dirty && !confirming && <span className="text-xs text-muted-foreground">Unsaved changes{spendsMore ? `: this would spend about ${money(totalMonthly)} a month` : ""}.</span>}
         </div>
         {problems.length > 0 && <p className="text-xs text-rose-600">{String(problems[0])}</p>}
         {error && <p className="text-xs text-rose-600">{error}</p>}

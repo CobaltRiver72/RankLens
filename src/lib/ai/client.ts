@@ -4,6 +4,7 @@ import type { Cost } from "./cost";
 import type { CellStats, CompetitorRow, PlatformScore, Rate, SentimentTally } from "./metrics";
 import type { AiReportPart } from "./report";
 import type { PlatformId } from "./platforms";
+import type { KeywordBoard } from "./keywords";
 import type { AiPrompt, AiTracking } from "./types";
 
 export interface AiStatus {
@@ -12,8 +13,31 @@ export interface AiStatus {
   lastDoneAt: number | null;
 }
 
+/** What the keyword switch would do as set (GET /api/ai/settings → `keywords`, and the Keywords tab). */
+export interface AiKeywordsPreview {
+  on: boolean;
+  keywords: number;
+  platforms: PlatformId[];
+  cost: Cost;
+  needsPilot: PlatformId[];
+  due: number;
+  newCycle: boolean;
+}
+
+export interface AiKeywords {
+  on: boolean;
+  board: KeywordBoard;
+  columns: PlatformId[];
+  preview: AiKeywordsPreview;
+  status: AiStatus;
+  clientDomain: string | null;
+  /** The day Google checks began keeping the AI Overview ("2026-10-14"). */
+  overviewKeptFrom: string;
+}
+
 export interface AiSettings {
   tracking: AiTracking;
+  keywords?: AiKeywordsPreview | null;
   cost: Cost;
   measured: Partial<Record<PlatformId, { usd: number; runs: number }>>;
   status: AiStatus;
@@ -100,6 +124,9 @@ export const aiCell = (c: string, prompt: string, platform: string) => call<AiCe
 export const aiSuggest = (c: string) => call<{ prompts: AiPrompt[]; notes: string[] }>("POST", `suggest?client=${q(c)}`);
 export const aiRunPreview = (c: string, o: { promptIds?: string[]; platforms?: string[] } = {}) => call<{ dryRun: true; runs: number; costUsd: number; estimate: boolean; needsPilot: string[] }>("POST", `run?client=${q(c)}`, o);
 export const aiRunNow = (c: string, o: { promptIds?: string[]; platforms?: string[] } = {}) => call<{ run: { posted: number; queued: number; costUsd: number; stopped?: string; error?: string } }>("POST", `run?client=${q(c)}`, { ...o, confirm: true });
+export const aiKeywords = (c: string) => call<AiKeywords>("GET", `keywords?client=${q(c)}`);
+export const aiKeywordsRunPreview = (c: string) => call<{ dryRun: true; runs: number; costUsd: number; estimate: boolean; needsPilot: string[]; platforms: PlatformId[]; keywords: number }>("POST", `keywords/run?client=${q(c)}`, {});
+export const aiKeywordsRunNow = (c: string) => call<{ run: { posted: number; queued: number; costUsd: number; stopped?: string; error?: string } }>("POST", `keywords/run?client=${q(c)}`, { confirm: true });
 export const aiTick = (c: string) => call<{ run: { posted: number; ingested: number; queued: number; stopped?: string } }>("POST", `tick?client=${q(c)}`);
 
 export interface AiCompetitors {

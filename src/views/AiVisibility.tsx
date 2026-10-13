@@ -18,14 +18,16 @@ import { EmptyState } from "@/components/EmptyState";
 import { tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
 import { Overview } from "@/views/ai/Overview";
 import { Prompts } from "@/views/ai/Prompts";
+import { Keywords } from "@/views/ai/Keywords";
 import { Sources } from "@/views/ai/Sources";
 import { Competitors } from "@/views/ai/Competitors";
 import { AiSettingsTab } from "@/views/ai/Settings";
 
-type Tab = "overview" | "prompts" | "sources" | "competitors" | "settings";
+type Tab = "overview" | "prompts" | "keywords" | "sources" | "competitors" | "settings";
 const TABS: { key: Tab; label: string }[] = [
   { key: "overview", label: "Overview" },
-  { key: "prompts", label: "Prompts" },
+  { key: "prompts", label: "Questions" },
+  { key: "keywords", label: "Keywords" },
   { key: "sources", label: "Sources" },
   { key: "competitors", label: "Competitors" },
   { key: "settings", label: "Settings" },
@@ -64,6 +66,9 @@ export function AiVisibility() {
           </Tabs.Content>
           <Tabs.Content value="prompts" className="min-h-0 flex-1 outline-none">
             <Prompts key={project.id} project={project} goSettings={() => setTab("settings")} />
+          </Tabs.Content>
+          <Tabs.Content value="keywords" className="min-h-0 flex-1 outline-none">
+            <Keywords key={project.id} project={project} goSettings={() => setTab("settings")} />
           </Tabs.Content>
           <Tabs.Content value="sources" className="min-h-0 flex-1 outline-none">
             <Sources key={project.id} project={project} goSettings={() => setTab("settings")} />
