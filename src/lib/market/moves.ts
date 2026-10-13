@@ -1,11 +1,14 @@
 // ---------------------------------------------------------------------------
-// Next moves (docs/MARKET-PLAN.md, rule 7): honest, ranked by gain / cost.
+// Next moves (docs/MARKET-PLAN.md, rule 7; docs/MARKET-FIXES.md §5): honest, ranked by gain per cost.
 //
-//   - cost is the real one: the cost the switch shows (cost helpers), a vendor's price (CloudPush pages are cents, Legiit orders dollars) or, when
-//     nothing prices it, null with a note in kind ("the web team's hours"); never "$0";
+//   - cost is the real one: the cost the switch shows (cost helpers), a vendor's price, or the web team's hours at its hourly rate when one is
+//     entered (`webTeamHourlyUsd`); with no rate a fix is "unpriced: web team hours" with an hours estimate, never "$0". The score is gain per
+//     dollar, or per hour when unpriced;
 //   - gain is labelled an ESTIMATE until what_works has at least 5 measured changes of that kind (MIN_MEASURED); then it is RankLens's own
-//     evidence, from how often such a change was followed by a gain beyond the untouched keywords;
-//   - causes come from LinkMap's blockers, cannibalisation, the AI sources the client isn't on, the backlink gap and the GBP gap;
+//     evidence. A finding's estimate is weighed by the markets it touches (a target page or a page linking to one, money markets over
+//     supporting), its severity and how many pages it is on: a service page ≫ category pages;
+//   - near-duplicates are one move (the missing "/" links, the links to redirects and the wrong scheme are "fix internal links");
+//     low-value fixes are one bundle, "small fixes (N)";
 //   - a move only counts the markets it can help: a map or grid cell that is "hard to win" is left out;
 //   - NEVER a disavow.
 //
@@ -29,10 +32,12 @@ export interface MoveInputs {
   coverage: readonly CoverageRow[];
   causes: readonly Cause[];
   playbook: readonly PlaybookRowIn[];
-  /** What one citation / placement costs, from the vendors' prices: the cheapest priced vendor, or null when none is priced. */
+  /** What one citation / placement costs, from the vendors' prices: the median priced vendor, or null when none is priced. */
   citationUnitUsd: number | null;
   /** How many citations a move proposes. */
   citationBatch?: number;
+  /** The web team's hourly rate in USD (the cost settings), or null: then a fix is priced in hours. */
+  webTeamHourlyUsd?: number | null;
   /** Open issue ids that already have a work item (their move is "in the plan", not a new one). */
   plannedIssueIds?: ReadonlySet<string>;
 }
@@ -49,82 +54,131 @@ const KIND_OF_PLAYBOOK: Record<string, readonly string[]> = {
   gbp: ["gbp", "gbp_category"],
 };
 const EFFORT: Record<string, Move["effort"]> = { technical: "medium", "internal-links": "medium", content: "high", cannibalisation: "medium", links: "high", citations: "medium", gbp: "low", coverage: "low", other: "medium" };
+/** The web team's hours for a fix of the kind, before the pages it is on. */
+const BASE_HOURS: Record<string, number> = { technical: 2, "internal-links": 3, content: 5, cannibalisation: 4, other: 2 };
+const SEVERITY_WEIGHT = { critical: 4, high: 3, medium: 2, low: 1 } as const;
+/** A site-wide fix (no market's page) worth less than this goes into "small fixes". */
+export const SMALL_GAIN = 0.15;
+/** A move that reads like a disavow is never shown (the owner's rule). */
+export const NEVER = /disavow/i;
+/** Findings that are one job: how internal links are written. */
+const INTERNAL_LINKS = /internal link|link to your own site|points? to a redirect|redirect|hardcoded|wrong scheme|missing "\/"|orphan|linked only from/i;
 
-/** The gain of a kind of move over `n` markets: evidence once what_works has enough measured changes, else an estimate. */
-export function gainOf(kind: string, n: number, playbook: readonly PlaybookRowIn[]): Move["gain"] {
+const cap = (x: number) => Math.round(Math.min(1, Math.max(0, x)) * 100) / 100;
+const halfHours = (h: number) => Math.max(0.5, Math.round(h * 2) / 2);
+
+/** The gain of a kind of move over `n` markets: evidence once what_works has enough measured changes, else an estimate (`estimate` overrides the default). */
+export function gainOf(kind: string, n: number, playbook: readonly PlaybookRowIn[], estimate?: number): Move["gain"] {
   const kinds = KIND_OF_PLAYBOOK[kind] ?? [];
   const rows = playbook.filter((r) => r.kinds.some((k) => kinds.includes(k)));
   const measured = rows.reduce((a, r) => a + r.measured, 0);
   const gains = rows.reduce((a, r) => a + r.gains, 0);
-  const cap = (x: number) => Math.round(Math.min(1, x) * 100) / 100;
   if (measured >= MIN_MEASURED) {
     const rate = gains / measured;
-    return { value: cap(rate * 0.3 * n), basis: "evidence", note: `RankLens's own evidence: ${gains} of ${measured} measured changes of this kind were followed by a gain beyond the untouched keywords` };
+    return { value: cap(rate * 0.3 * Math.max(n, 0.5)), basis: "evidence", note: `RankLens's own evidence: ${gains} of ${measured} measured changes of this kind were followed by a gain beyond the untouched keywords` };
   }
-  return { value: cap((ESTIMATE_PER_MARKET[kind] ?? ESTIMATE_PER_MARKET.other) * n), basis: "estimate", note: measured ? `an estimate: only ${measured} measured change${measured === 1 ? "" : "s"} of this kind (5 are needed)` : "an estimate: no measured changes of this kind yet" };
+  return { value: cap(estimate ?? (ESTIMATE_PER_MARKET[kind] ?? ESTIMATE_PER_MARKET.other) * n), basis: "estimate", note: measured ? `an estimate: only ${measured} measured change${measured === 1 ? "" : "s"} of this kind (5 are needed)` : "an estimate: no measured changes of this kind yet" };
 }
 
-/** A move is never a disavow (the owner's rule): anything that reads like one is dropped. */
-export const NEVER = /disavow/i;
+const score = (gain: number, costUsd: number | null, hours: number | null) => Math.round((gain / Math.max(costUsd ?? hours ?? 0, 1)) * 1000) / 1000;
 
-const score = (gain: number, costUsd: number | null) => Math.round((gain / Math.max(costUsd ?? 0, 1)) * 1000) / 1000;
+/** The cost fields of a piece of web-team work: dollars at the rate, else the hours. */
+function teamCost(hours: number, rate: number | null | undefined): Pick<Move, "costUsd" | "costNote" | "hours"> {
+  if (rate != null && rate > 0) return { costUsd: Math.round(hours * rate * 100) / 100, costNote: `${hours} h of the web team at $${rate}/h`, hours };
+  return { costUsd: null, costNote: `unpriced: web team hours (about ${hours} h)`, hours };
+}
+
+const kindOfFix = (c: Cause): string => (INTERNAL_LINKS.test(c.title) ? "internal-links" : /content|missing|thin|duplicate/i.test(c.title) ? "content" : "technical");
 
 /** The moves, ranked by gain / cost, best first. */
 export function buildMoves(i: MoveInputs): Move[] {
   const out: Move[] = [];
+  // A cause that reads like a disavow never becomes a move (nor drags a bundle down with it).
+  const causes = i.causes.filter((c) => !NEVER.test(`${c.title} ${c.evidence}`));
+  const marketOf = new Map(i.markets.map((m) => [m.id, m]));
   const winnable = (ids: readonly string[], places: readonly Place[]) =>
     ids.filter((id) => {
-      const m = i.markets.find((x) => x.id === id);
+      const m = marketOf.get(id);
       return !!m && places.some((p) => m.cells[p].state !== "hardToWin");
     });
+  /** Money markets count in full, supporting ones for half. */
+  const weight = (ids: readonly string[]) => ids.reduce((n, id) => n + (marketOf.get(id)?.tier === "money" ? 1 : 0.5), 0);
 
-  // 1. A fix for each cause that has one.
-  for (const c of i.causes) {
-    if (c.source === "coverage") continue;
+  // 1. Fixes found on the site (LinkMap's findings and the register's issues): weighed, merged and bundled.
+  type Fix = { cause: Cause; kind: string; markets: string[]; gain: Move["gain"]; hours: number };
+  const fixes: Fix[] = [];
+  for (const c of causes) {
+    if (c.source !== "linkmap" && c.source !== "issue") continue;
+    if (c.issueId && i.plannedIssueIds?.has(c.issueId)) continue; // already in the work plan: not a new move
+    const markets = winnable(c.markets, ["organic"]);
+    const kind = kindOfFix(c);
+    const sev = SEVERITY_WEIGHT[c.severity ?? "medium"];
+    const pages = c.pages?.total ?? 1;
+    const onTargets = c.pages?.onTargets ?? 0;
+    const estimate = 0.03 * sev + 0.1 * weight(markets) + 0.04 * Math.min(onTargets, 5) + 0.002 * Math.min(pages, 50);
+    fixes.push({ cause: c, kind, markets, gain: gainOf(kind, weight(markets), i.playbook, estimate), hours: halfHours((BASE_HOURS[kind] ?? 2) + Math.min(pages, 80) * 0.05) });
+  }
+  const fixMove = (id: string, title: string, why: string, group: Fix[], extra: Partial<Move> = {}): Move => {
+    const markets = [...new Set(group.flatMap((f) => f.markets))];
+    const hours = halfHours(group.reduce((n, f) => n + f.hours, 0));
+    const kind = group[0].kind;
+    // One job: the best part's gain, a little more for each further finding (the markets are counted once).
+    const estimate = Math.max(...group.map((f) => f.gain.value)) + 0.02 * (group.length - 1);
+    const gain = group.every((f) => f.gain.basis === "evidence") ? { ...group[0].gain, value: cap(Math.max(...group.map((f) => f.gain.value))) } : { ...gainOf(kind, weight(markets), i.playbook, estimate), value: cap(estimate) };
+    const cost = teamCost(hours, i.webTeamHourlyUsd);
+    return { id, title, why, markets, places: ["organic"], effort: EFFORT[kind] ?? "medium", ...cost, gain, score: score(gain.value, cost.costUsd, cost.hours), action: { kind: "fixIssue", target: group[0].cause.issueId ?? null }, evidence: group.map((f) => `${f.cause.source}: ${f.cause.title}`.slice(0, 200)).slice(0, 8), ...extra };
+  };
+
+  const internal = fixes.filter((f) => f.kind === "internal-links");
+  const rest = fixes.filter((f) => f.kind !== "internal-links");
+  if (internal.length) {
+    out.push(fixMove("move-fix-internal-links", internal.length === 1 ? `Fix: ${internal[0].cause.title}` : `Fix internal links (${internal.length} findings)`, `how the site links to itself: ${internal.map((f) => f.cause.title).join("; ")}`.slice(0, 300), internal));
+  }
+  const small = rest.filter((f) => f.gain.value < SMALL_GAIN && !f.markets.length);
+  for (const f of rest.filter((x) => !small.includes(x))) out.push(fixMove(`move-${f.cause.id}`, `Fix: ${f.cause.title}`, f.cause.evidence || f.cause.title, [f]));
+  if (small.length === 1) out.push(fixMove(`move-${small[0].cause.id}`, `Fix: ${small[0].cause.title}`, small[0].cause.evidence || small[0].cause.title, small));
+  else if (small.length > 1) out.push(fixMove("move-small-fixes", `Small fixes (${small.length})`, `low-value fixes that touch no market's page: ${small.map((f) => f.cause.title).join("; ")}`.slice(0, 300), small, { group: "small", items: small.map((f) => f.cause.title) }));
+
+  // 2. The other causes: cannibalisation, AI sources, the backlink and profile gaps, the grid.
+  for (const c of causes) {
+    if (c.source === "linkmap" || c.source === "issue" || c.source === "coverage") continue;
     const places: Place[] = c.place === "all" ? ["organic"] : [c.place];
     const markets = winnable(c.markets, places);
-    if (!markets.length) continue;
-    const planned = !!c.issueId && !!i.plannedIssueIds?.has(c.issueId);
-    if (planned) continue; // already in the work plan: not a new move
+    if (!markets.length) continue; // a hard-to-win cell is left out of Next moves
+    if (c.issueId && i.plannedIssueIds?.has(c.issueId)) continue;
     let kind = "other";
     let action: Move["action"] = { kind: "workItem", target: c.issueId ?? null };
-    let costUsd: number | null = null;
-    let costNote: string | null = "the web team's hours";
+    let cost: Pick<Move, "costUsd" | "costNote" | "hours"> = teamCost(BASE_HOURS.other, i.webTeamHourlyUsd);
     let title = `Fix: ${c.title}`;
-    if (c.source === "linkmap" || c.source === "issue") {
-      kind = /internal|link/i.test(c.title) ? "internal-links" : /content|missing|thin/i.test(c.title) ? "content" : "technical";
-      action = c.issueId ? { kind: "fixIssue", target: c.issueId } : action;
-    } else if (c.source === "cannibalisation") {
+    if (c.source === "cannibalisation") {
       kind = "cannibalisation";
-      title = `Fix: ${c.title}`;
+      cost = teamCost(BASE_HOURS.cannibalisation, i.webTeamHourlyUsd);
     } else if (c.source === "aiSources") {
       kind = "citations";
       title = "Get listed on the directories and lists AI cites";
       action = { kind: "queueCitations", target: null };
       const n = i.citationBatch ?? 5;
-      costUsd = i.citationUnitUsd != null ? Math.round(i.citationUnitUsd * n * 100) / 100 : null;
-      costNote = costUsd == null ? "citation orders: a vendor's price once one is picked" : `${n} citations at ${i.citationUnitUsd != null ? `$${i.citationUnitUsd.toFixed(2)}` : ""} each`;
+      const usd = i.citationUnitUsd != null ? Math.round(i.citationUnitUsd * n * 100) / 100 : null;
+      cost = { costUsd: usd, costNote: usd == null ? "unpriced: citation orders cost a vendor's price once one is picked" : `${n} citations at $${(i.citationUnitUsd as number).toFixed(2)} each`, hours: null };
     } else if (c.source === "backlinkGap") {
       kind = "links";
       title = "Close the backlink gap";
-      action = { kind: "workItem", target: null };
-      costNote = "link orders: a vendor's price once one is picked";
+      cost = { costUsd: null, costNote: "unpriced: link orders cost a vendor's price once one is picked", hours: null };
     } else if (c.source === "gbpGap") {
       kind = "gbp";
       title = "Close the Google Business Profile gap";
       action = { kind: "answerReviews", target: null };
-      costNote = "the owner's time";
+      cost = { costUsd: null, costNote: "the owner's time", hours: null };
     } else if (c.source === "grid") {
       kind = "gbp";
       title = "Win more of the map: profile, reviews and the service-area pages";
-      action = { kind: "workItem", target: null };
-      costNote = "the owner's and the web team's time";
+      cost = { costUsd: null, costNote: "the owner's and the web team's time", hours: null };
     }
-    const gain = gainOf(kind, markets.length, i.playbook);
-    out.push({ id: `move-${c.id}`, title, why: c.evidence || c.title, markets, places, effort: EFFORT[kind] ?? "medium", costUsd, costNote: costUsd == null ? costNote : costNote, gain, score: score(gain.value, costUsd), action, evidence: [`${c.source}: ${c.evidence}`.slice(0, 300)] });
+    const gain = gainOf(kind, weight(markets), i.playbook);
+    out.push({ id: `move-${c.id}`, title, why: c.evidence || c.title, markets, places, effort: EFFORT[kind] ?? "medium", ...cost, gain, score: score(gain.value, cost.costUsd, cost.hours), action, evidence: [`${c.source}: ${c.evidence}`.slice(0, 300)] });
   }
 
-  // 2. Switch on a place that is not measured: a coverage gain, never labelled a ranking gain.
+  // 3. Switch on a place that is not measured: a coverage gain, never labelled a ranking gain.
   for (const row of i.coverage) {
     if (row.state !== "off" || !row.switch || row.place === "aiOverview") continue;
     const markets = i.markets.map((m) => m.id);
@@ -138,8 +192,9 @@ export function buildMoves(i: MoveInputs): Move[] {
       effort: "low",
       costUsd: row.costPerMonthUsd,
       costNote: row.costPerMonthUsd == null ? "the switch shows its cost" : null,
+      hours: null,
       gain: { ...gain, basis: "estimate", note: "coverage, not a ranking gain" },
-      score: score(gain.value, row.costPerMonthUsd),
+      score: score(gain.value, row.costPerMonthUsd, null),
       action: { kind: "switchOn", target: row.switch.kind },
       evidence: [`coverage: ${PLACE_LABEL[row.place]} off`],
     });
@@ -148,5 +203,5 @@ export function buildMoves(i: MoveInputs): Move[] {
   return out
     .filter((m) => !NEVER.test(`${m.title} ${m.why}`))
     .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
-    .slice(0, 12);
+    .slice(0, 14);
 }

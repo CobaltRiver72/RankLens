@@ -9,12 +9,13 @@
 // ---------------------------------------------------------------------------
 
 import { aiCell, gridCell, hardToWin, isFarFromShop, mapPackCell, marketStatus, offCell, organicCell } from "./visibility.ts";
-import { groupMarkets, marketIdOf, type MarketKeyword, type StoredVolumeIn } from "./markets.ts";
+import { DEFAULT_SERVICE_RULES, groupMarkets, marketForText, marketIdOf, type MarketKeyword, type ServiceRules, type StoredVolumeIn } from "./markets.ts";
 import { aheadMap, aheadOrganic, buildEntities, type CheckIn, type GridIn } from "./entities.ts";
 import { coverageRows, type CoverageKeyword } from "./coverage.ts";
 import { buildCauses, type IssueIn } from "./causes.ts";
 import { buildMoves, type PlaybookRowIn } from "./moves.ts";
 import { positionOf, type KeywordCompetitor } from "../rank/competitors.ts";
+import { pageKey } from "../rank/trackedPositions.ts";
 import { mapsPositionOf } from "./competitorsView.ts";
 import { clientMetrics, allMetrics } from "../grid/metrics.ts";
 import { latestCycle, type RunRow } from "../ai/metrics.ts";
@@ -64,7 +65,7 @@ export interface OverviewInputs {
   /** Miles from each keyword's check point to the shop (rosterKey → miles); absent when either is unknown. */
   distanceMiles: Readonly<Record<string, number>>;
   issues: readonly IssueIn[];
-  cannibalisation: readonly { keyword: string; pages: string[]; evidence?: string }[];
+  cannibalisation: readonly { keyword: string; pages: string[]; evidence?: string; issueId?: string; url?: string; subject?: string }[];
   aiSources: { runs: number; clientCitedRuns: number; uncited: { domain: string; citations: number }[] } | null;
   backlinkGap: { title: string; evidence: string; marketIds: string[] } | null;
   gbpGap: { title: string; evidence: string; marketIds: string[] } | null;
@@ -72,6 +73,10 @@ export interface OverviewInputs {
   playbook: readonly PlaybookRowIn[];
   citationUnitUsd: number | null;
   plannedIssueIds?: ReadonlySet<string>;
+  /** The web team's hourly rate in USD, when the cost settings hold one. */
+  webTeamHourlyUsd?: number | null;
+  /** A client's own service rules (docs/MARKET-FIXES.md §2); the default table when absent. */
+  serviceRules?: ServiceRules;
   measuredPrices?: Record<string, number>;
   /** Dated readings for the timelines (last ~90 days). */
   history: {
@@ -96,15 +101,22 @@ const newestPerKeyword = (checks: readonly CheckIn[]): CheckIn[] => {
   return [...by.values()];
 };
 
-/** Where a check was made from, in words. */
-const fromOf = (c: CheckIn) => c.from || c.location;
+/** Where a check was made from, in words ("Naples (city center)", never an object). */
+const fromOf = (c: CheckIn): string => {
+  const f = c.from as unknown;
+  if (typeof f === "string" && f) return f;
+  if (f && typeof f === "object" && typeof (f as { label?: unknown }).label === "string") return (f as { label: string }).label;
+  return String(c.location ?? "").replace(/,\s*United States$/i, "").replace(/\s*,\s*/g, ", ");
+};
+/** Whether a check ran from the shop's pin (a placed or confirmed point), from what the check itself says it ran from. */
+const fromPin = (c: CheckIn): boolean | null => (c.fromKind ? c.fromKind === "home" || c.fromKind === "point" : null);
 
 export function buildOverview(i: OverviewInputs): MarketOverview {
   const p = i.project;
   const keywords = i.keywords.filter((k) => k.status !== "retired");
-  const intents = groupMarkets(keywords, { cities: p.cities, volumes: i.volumes });
+  const intents = groupMarkets(keywords, { cities: p.cities, volumes: i.volumes, rules: i.serviceRules });
   const haveDemand = intents.some((m) => m.demand);
-  const marketOfKeyword: Record<string, string> = Object.fromEntries(keywords.map((k) => [rosterKey(k.query), marketIdOf(k.query, p.cities, k.location)]));
+  const marketOfKeyword: Record<string, string> = Object.fromEntries(keywords.map((k) => [rosterKey(k.query), marketIdOf(k.query, p.cities, k.location, i.serviceRules)]));
   const kwOfMarket = (id: string) => Object.entries(marketOfKeyword).filter(([, m]) => m === id).map(([k]) => k);
 
   const organic = newestPerKeyword(i.organic);
@@ -115,8 +127,16 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
   // --- AI: the newest settled cycle, per market through the prompts' keywords ---
   const cyc = latestCycle(i.aiRuns);
   const aiRows = cyc.rows;
+  // A prompt belongs to a market by the same normalisation as the keywords, run on the prompt's own text (the prompts carry no keyword): its service
+  // (synonyms, fillers) and the town it names. A prompt that names a keyword of the client uses that keyword's market.
+  const rules = i.serviceRules ?? DEFAULT_SERVICE_RULES;
   const promptMarket = new Map<string, string>();
-  for (const pr of i.aiPrompts) if (pr.keyword && pr.active !== false) promptMarket.set(pr.id, marketOfKeyword[rosterKey(pr.keyword)] ?? marketIdOf(pr.keyword, p.cities));
+  for (const pr of i.aiPrompts) {
+    if (pr.active === false) continue;
+    const byKeyword = pr.keyword ? marketOfKeyword[rosterKey(pr.keyword)] : undefined;
+    const id = byKeyword ?? marketForText(pr.text, intents, rules);
+    if (id) promptMarket.set(pr.id, id);
+  }
   const aiRunsOf = (market: string, ao: boolean) => aiRows.filter((r) => promptMarket.get(r.promptId) === market && (r.platform === "ai_overview") === ao);
 
   const markets: Market[] = intents.map((m) => {
@@ -174,25 +194,25 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
     const ahead: Market["ahead"] = [];
     if (cells.organic.state !== "off" && cells.organic.state !== "win") {
       const clientBest = orgChecks.map((c) => (own ? positionOf(c.items, own) : null)).filter((x): x is number => x != null).sort((a, b) => a - b)[0] ?? null;
-      for (const a of aheadOrganic(orgChecks, own, clientBest)) ahead.push({ entityId: a.domain, why: `#${a.position} in Google results`, place: "organic" });
+      for (const a of aheadOrganic(orgChecks, own, clientBest)) ahead.push({ entityId: a.domain, why: `Google #${a.position}`, place: "organic", rank: a.position });
     }
     if (cells.mapPack.state === "close" || cells.mapPack.state === "losing") {
       const clientBest = mapChecks.map((c) => mapsPositionOf(c.items, own ?? "", p.names, "maps", ownCid)).filter((x): x is number => x != null).sort((a, b) => a - b)[0] ?? null;
-      for (const a of aheadMap(mapChecks, own, p.names, clientBest)) ahead.push({ entityId: a.domain ?? `cid:${a.name}`, why: `#${a.position} in the map pack`, place: "mapPack" });
+      for (const a of aheadMap(mapChecks, own, p.names, clientBest)) ahead.push({ entityId: a.domain ?? `cid:${a.name}`, why: `Map pack #${a.position}`, place: "mapPack", rank: a.position });
     }
     if (cells.grid.state === "close" || cells.grid.state === "losing") {
       const g = scans[0];
       const mine = clientMetrics(g.points).shareTop3 ?? 0;
       for (const b of allMetrics(g.points).filter((x) => (x.shareTop3 ?? 0) > mine).slice(0, 3)) {
         const biz = g.businesses[b.key];
-        if (biz) ahead.push({ entityId: biz.domain ?? `cid:${b.key}`, why: `top 3 at ${b.shareTop3}% of grid points`, place: "grid" });
+        if (biz) ahead.push({ entityId: biz.domain ?? `cid:${b.key}`, why: `Grid ${b.shareTop3}% of points`, place: "grid" });
       }
     }
     if (cells.ai.state === "close" || cells.ai.state === "losing") {
       const runs = aiRunsOf(m.id, false);
       const tally = new Map<string, { name: string; n: number }>();
       for (const r of runs) for (const c of r.named ?? []) if (c.who && c.who !== "client") tally.set(c.who, { name: c.name, n: (tally.get(c.who)?.n ?? 0) + 1 });
-      for (const [who, t] of [...tally.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 3)) if (t.n * 2 > runs.length) ahead.push({ entityId: who, why: `named in ${t.n} of ${runs.length} AI answers`, place: "ai" });
+      for (const [who, t] of [...tally.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 3)) if (t.n * 2 > runs.length) ahead.push({ entityId: who, why: `AI ${t.n} of ${runs.length}`, place: "ai", named: t.n, of: runs.length });
     }
 
     return { id: m.id, service: m.service, area: m.area, tier: m.tier, keywords: m.keywords, targetPage: m.targetPage, demand: m.demand, cells, ahead, status: marketStatus(cells) };
@@ -244,12 +264,17 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
     markets,
     coverage,
     issues: i.issues,
-    cannibalisation: i.cannibalisation.map((c) => ({ ...c, marketId: marketOfKeyword[rosterKey(c.keyword)] ?? null })),
+    // An issue's market: its page when that is a market's target page, else its keyword read as text (a keyword nobody tracks, "southwest florida
+    // ceramic coatings", still lands on the ceramic coating market of the home town).
+    cannibalisation: i.cannibalisation.map((c) => {
+      const byPage = [c.url, ...c.pages].filter((u): u is string => !!u).map((u) => markets.find((m) => m.targetPage && pageKey(m.targetPage) === pageKey(u))?.id).find(Boolean);
+      return { ...c, marketId: byPage ?? marketOfKeyword[rosterKey(c.keyword)] ?? marketForText(c.subject || c.keyword, intents, rules) };
+    }),
     aiSources: i.aiSources,
     backlinkGap: i.backlinkGap,
     gbpGap: i.gbpGap,
   }).filter((c) => !/disavow/i.test(`${c.title} ${c.evidence}`));
-  const moves = buildMoves({ markets, coverage, causes, playbook: i.playbook, citationUnitUsd: i.citationUnitUsd, plannedIssueIds: i.plannedIssueIds });
+  const moves = buildMoves({ markets, coverage, causes, playbook: i.playbook, citationUnitUsd: i.citationUnitUsd, webTeamHourlyUsd: i.webTeamHourlyUsd, plannedIssueIds: i.plannedIssueIds });
 
   // --- timelines ---
   const timeline: MarketOverview["timeline"] = { markets: {} };
@@ -286,10 +311,13 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
   }
 
   // --- where checks were made from, and the notes ---
-  const froms = [...organic, ...maps].map(fromOf).filter(Boolean);
+  const checks = [...organic, ...maps];
+  const froms = checks.map(fromOf).filter(Boolean);
   const topFrom = [...froms.reduce((a, f) => a.set(f, (a.get(f) ?? 0) + 1), new Map<string, number>()).entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-  const pinOk = !!p.homePoint?.confirmedAt;
-  const checkedFrom = topFrom ? `${topFrom}${pinOk ? " (the shop's confirmed pin)" : " (the shop's pin is not confirmed)"}` : "no check stored yet";
+  // The pin is the shop's only when the checks themselves say they ran from it; with no word from the checks, when the owner confirmed it.
+  const kinds = checks.map(fromPin).filter((x): x is boolean => x !== null);
+  const pinOk = kinds.length ? kinds.filter(Boolean).length * 2 >= kinds.length : !!p.homePoint?.confirmedAt;
+  const checkedFrom = topFrom ? `${topFrom}${pinOk ? ", the shop's confirmed pin" : "; the shop's pin is not confirmed"}` : "no check stored yet";
   const notes: string[] = [];
   if (!haveDemand) notes.push("No search volumes are read, so every market weighs the same.");
   if (!pinOk && topFrom) notes.push("The shop's pin is not confirmed: checks are made from the city, not the shop.");

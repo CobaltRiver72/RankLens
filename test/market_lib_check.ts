@@ -4,7 +4,7 @@
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/market_lib_check.ts
 import assert from "node:assert/strict";
 import { aiCell, gridCell, hardToWin, isFarFromShop, mapPackCell, marketStatus, offCell, organicCell } from "../src/lib/market/visibility";
-import { demandOf, groupMarkets, intentOf, marketIdOf } from "../src/lib/market/markets";
+import { demandOf, groupMarkets, intentOf, marketForText, marketIdOf } from "../src/lib/market/markets";
 import { coverageRows, switchOnTotalUsd } from "../src/lib/market/coverage";
 import { buildEntities } from "../src/lib/market/entities";
 import { buildCauses } from "../src/lib/market/causes";
@@ -57,17 +57,18 @@ const proof = { kind: "serp" as const, id: "c1" };
   assert.equal(marketStatus(cells({ organic: win, ai: zero })), "won", "one win of two measured is half: won");
   assert.equal(marketStatus(cells({ organic: none, ai: zero, aiOverview: aiCell({ hits: 3, of: 9, checkedAt: NOW, place: null, detail: null, proof: null }) })), "close", "nothing wins but one is close");
   assert.equal(marketStatus(cells({ organic: none, ai: zero })), "lost");
-  assert.equal(marketStatus(cells({ organic: none, grid: far })), "lost", "a hard-to-win cell is left out of the status");
+  assert.equal(marketStatus(cells({ organic: none, grid: far })), "unmeasured", "a hard-to-win cell is left out of the status: one measured place is not a verdict");
+  assert.equal(marketStatus(cells({ organic: none })), "unmeasured", "fewer than 2 places measured: unmeasured, never lost on one Google position");
   ok("visibility: position-weighted (#2 = 54% of #1's clicks), the map pack's top 3 only, off is null and never 0, hard to win is left out");
 }
 
 // --- markets: an intent, not a keyword; demand is the max ---------------------------------------------------------------
 {
-  assert.deepEqual(intentOf({ query: "ceramic coating naples fl" }), { service: "ceramic coating", area: "Naples" });
-  assert.deepEqual(intentOf({ query: "best ceramic coating cost naples" }, ["Naples"]), { service: "ceramic coating", area: "Naples" }, "modifiers don't make a new service");
-  assert.deepEqual(intentOf({ query: "window tint near me", location: "Naples, Florida" }), { service: "window tint", area: "Naples" }, "near me takes the city the keyword is checked in");
-  assert.deepEqual(intentOf({ query: "window tint near me" }), { service: "window tint", area: "near me" });
-  assert.deepEqual(intentOf({ query: "ceramic coating naples", location: "Naples, Florida" }), { service: "ceramic coating", area: "Naples" }, "the city it is checked in counts as a city of the query");
+  assert.deepEqual(intentOf({ query: "ceramic coating naples fl" }), { service: "Ceramic coating", area: "Naples" });
+  assert.deepEqual(intentOf({ query: "best ceramic coating cost naples" }, ["Naples"]), { service: "Ceramic coating", area: "Naples" }, "modifiers don't make a new service");
+  assert.deepEqual(intentOf({ query: "window tint near me", location: "Naples, Florida" }), { service: "Window tinting", area: "Naples" }, "near me takes the city the keyword is checked in");
+  assert.deepEqual(intentOf({ query: "window tint near me" }), { service: "Window tinting", area: "near me" });
+  assert.deepEqual(intentOf({ query: "ceramic coating naples", location: "Naples, Florida" }), { service: "Ceramic coating", area: "Naples" }, "the city it is checked in counts as a city of the query");
   const kws = [
     { query: "ceramic coating naples", tier: "money" as const, pageUrl: "https://s.example/ceramic-coating" },
     { query: "best ceramic coating naples fl", location: "Naples, Florida" },
@@ -81,7 +82,7 @@ const proof = { kind: "serp" as const, id: "c1" };
     { keyword: rosterKey("best ceramic coating naples fl"), locationName: "Naples,Florida,United States", volume: 90, cpc: 6 },
   ];
   const ms = groupMarkets(kws, { cities: ["Naples", "Estero"], volumes: vols });
-  assert.deepEqual(ms.map((m) => m.id), ["ceramic coating|naples", "ceramic coating|estero", "window tint|naples"], "money first, retired keywords dropped, near me joins its city");
+  assert.deepEqual(ms.map((m) => m.id), ["ceramic coating|naples", "ceramic coating|estero", "window tinting|naples"], "money first, retired keywords dropped, near me joins its city");
   assert.deepEqual(ms[0].keywords, ["best ceramic coating naples fl", "ceramic coating naples"]);
   assert.equal(ms[0].tier, "money");
   assert.equal(ms[0].targetPage, "https://s.example/ceramic-coating");
@@ -90,8 +91,45 @@ const proof = { kind: "serp" as const, id: "c1" };
   assert.ok(ms[0].demand?.worthUsd != null && ms[0].demand.worthUsd > 0);
   assert.equal(ms[1].demand, null, "no volumes read: null (the page says every market weighs the same)");
   assert.equal(demandOf([], vols), null);
-  assert.equal(marketIdOf("window tint near me", [], "Naples, Florida"), "window tint|naples");
+  assert.equal(marketIdOf("window tint near me", [], "Naples, Florida"), "window tinting|naples");
   ok("markets: variants collapse by service + city, near me takes its check city, demand is the max (not 320 + 90), no volume is null");
+}
+
+// --- markets: the filler strip, the synonym table and the brand modifiers (docs/MARKET-FIXES.md §2) ---------------------------------------
+{
+  const sfsc = [
+    "auto detailing naples", "boat detailing near me", "ceramic coating shop naples fl", "ceramic coating naples fl", "ceramic coating near me",
+    "clear bra near me", "paint protection film naples fl", "paint protection film near me", "ppf installers near me", "ppf near me", "tesla ppf near me",
+    "window tinting naples fl", "auto detailing bonita springs", "auto detailing marco island", "bonita springs ceramic coating", "estero ceramic coating",
+  ].map((query) => ({ query, tier: "money" as const, location: "Naples, Florida" }));
+  const cities = ["Naples", "Bonita Springs", "Marco Island", "Estero"];
+  const ids = groupMarkets(sfsc.map((k) => (/bonita|marco|estero/.test(k.query) ? { ...k, location: undefined } : k)), { cities }).map((m) => m.id).sort();
+  assert.deepEqual(ids, ["auto detailing|bonita springs", "auto detailing|marco island", "auto detailing|naples", "boat detailing|naples", "ceramic coating|bonita springs", "ceramic coating|estero", "ceramic coating|naples", "ppf|naples", "window tinting|naples"], "16 keywords are 9 markets: PPF is one market in Naples, not five");
+  assert.equal(intentOf({ query: "ceramic coating shop naples fl" }).service, "Ceramic coating", "'shop' is a filler");
+  assert.equal(intentOf({ query: "ppf installers near me", location: "Naples, Florida" }).service, "PPF", "'installers' is a filler, ppf is PPF");
+  assert.equal(intentOf({ query: "tesla ppf near me", location: "Naples, Florida" }).service, "PPF", "a brand modifier is a variant of its service, not a market");
+  assert.equal(intentOf({ query: "clear bra near me", location: "Naples, Florida" }).service, "PPF");
+  assert.equal(intentOf({ query: "3m window tinting near me", location: "Naples, Florida" }).service, "Window tinting");
+  assert.equal(intentOf({ query: "marine detailing near me", location: "Naples, Florida" }).service, "Boat detailing");
+  assert.equal(intentOf({ query: "car detailing naples fl" }).service, "Auto detailing");
+  assert.equal(intentOf({ query: "paint correction naples fl" }).service, "paint correction", "a service the table doesn't know keeps its own words");
+  const custom = groupMarkets([{ query: "paint correction naples fl" }, { query: "swirl removal naples fl" }], { rules: { fillers: [], brands: [], questionWords: [], synonyms: [{ label: "Paint correction", phrases: ["paint correction", "swirl removal"] }] } });
+  assert.deepEqual(custom.map((m) => m.id), ["paint correction|naples"], "a client's own rules can fold its own synonyms");
+  ok("fragmentation: 16 SFSC keywords collapse to 9 markets (PPF, Ceramic, Window tinting, Auto detailing, Boat in Naples and the other towns); fillers, brands and synonyms are data");
+
+  // A prompt belongs to a market by its text (the prompts carry no keyword).
+  const ms = groupMarkets(sfsc, { cities });
+  const m = (t: string) => marketForText(t, ms);
+  assert.equal(m("Who are the best ceramic coating shops in Naples, FL?"), "ceramic coating|naples");
+  assert.equal(m("best ppf installers in naples"), "ppf|naples");
+  assert.equal(m("Which Naples shops install paint protection film on a Tesla?"), "ppf|naples");
+  assert.equal(m("window tint near me"), "window tinting|naples", "no town named: the home town");
+  assert.equal(m("Is a ceramic coating worth it in Estero?"), "ceramic coating|estero");
+  assert.equal(m("southwest florida ceramic coatings"), "ceramic coating|naples", "an issue's keyword nobody tracks still lands on the home market");
+  assert.equal(m("best boat detailing in Naples"), "boat detailing|naples");
+  assert.equal(m("best plumber in Naples"), null, "no market of that service: no guess");
+  assert.equal(m("best ppf in Tampa"), "ppf|naples", "a town the client has no market in is not named: the text reads as the home town's service");
+  ok("prompts map to markets by their own text: the service (synonyms, fillers) and the town named, the home town when none; no market of that service is null");
 }
 
 // --- coverage: the switch costs come from the cost helpers --------------------------------------------------------------
@@ -190,7 +228,7 @@ const run = (id: string, promptId: string, platform: any, mentioned: boolean, na
   const ev = gainOf("internal-links", 2, [{ label: "Internal links", kinds: ["internal-links"], measured: 5, gains: 4 }]);
   assert.equal(ev.basis, "evidence", "5 measured changes of the kind: RankLens's own evidence");
   assert.equal(ev.value, 0.48, "0.8 of changes gained × 0.3 × 2 markets");
-  const m = (id: string, o: Partial<Record<Place, Cell>>): Market => ({ id, service: id.split("|")[0], area: "Naples", tier: "money", keywords: [id], targetPage: null, demand: null, cells: { organic: offCell(), mapPack: offCell(), grid: offCell(), ai: offCell(), aiOverview: offCell(), ...o }, ahead: [], status: "lost" });
+  const m = (id: string, o: Partial<Record<Place, Cell>>): Market => ({ id, service: id.split("|")[0], area: "Naples", tier: "money", keywords: [id], targetPage: `https://s.example/${id.split("|")[0]}`, demand: null, cells: { organic: offCell(), mapPack: offCell(), grid: offCell(), ai: offCell(), aiOverview: offCell(), ...o }, ahead: [], status: "lost" });
   const lost = organicCell({ position: null, depth: 20, checkedAt: NOW, place: "Naples", proof });
   const markets = [m("ppf|naples", { organic: lost, mapPack: hardToWin(mapPackCell({ position: 9, depth: 20, checkedAt: NOW, place: "Naples", proof }), 40) }), m("tint|naples", { organic: lost })];
   const coverage = coverageRows({ project: SFSC_PROJECT, keywords: KEYWORDS, aiPrompts: [], organic: { read: 3, lastAt: NOW }, maps: { read: 0, lastAt: null }, grid: { read: 0, lastAt: null }, ai: { answers: 0, cycles: 0, lastAt: null, aoAnswers: 0, aoLastAt: null }, volumes: { read: 0, lastAt: null } });
@@ -198,15 +236,25 @@ const run = (id: string, promptId: string, platform: any, mentioned: boolean, na
     markets,
     coverage,
     issues: [
-      { id: "lm|sfsc|redirect-chain", title: "Redirect chains on internal links", category: "technical", severity: "high", status: "open", sourceTool: "linkmap", evidence: "3 chains" },
+      { id: "lm|sfsc|redirect-chain", title: "Internal links point to a redirect", category: "technical", severity: "high", status: "open", sourceTool: "linkmap", evidence: "34 pages", count: 34, pages: [{ url: "https://s.example/blog/a", target: "https://s.example/ppf" }, { url: "https://s.example/blog/b", target: null }] },
+      { id: "lm|sfsc|missing-slash", title: 'Link to your own site is missing a "/" after the domain', category: "technical", severity: "medium", status: "open", sourceTool: "linkmap", count: 8, pages: [{ url: "https://s.example/ppf", target: null }] },
+      { id: "lm|sfsc|dup-title", title: "Duplicate title tag: 9 pages", category: "on-page", severity: "high", status: "open", sourceTool: "linkmap", count: 9, pages: [{ url: "https://s.example/blog/category/x", target: null }] },
+      { id: "lm|sfsc|meta", title: "Missing meta description: 2 pages", category: "on-page", severity: "low", status: "open", sourceTool: "linkmap", count: 2, pages: [{ url: "https://s.example/blog/category/y", target: null }] },
       { id: "iss|x", title: "Disavow the spammy domains", category: "links", severity: "high", status: "open", sourceTool: "manual" },
     ],
-    cannibalisation: [{ keyword: "ppf naples", pages: [], marketId: "ppf|naples", evidence: "/ppf and /paint-protection-film both rank" }],
+    cannibalisation: [{ keyword: "ppf naples", pages: [], marketId: "ppf|naples", evidence: "/ppf and /paint-protection-film both rank", issueId: "iss|c" }],
     aiSources: null,
     backlinkGap: { title: "Fewer linking domains than the median competitor", evidence: "12 behind", marketIds: ["ppf|naples"] },
     gbpGap: null,
   });
-  assert.ok(causes.some((c) => c.source === "linkmap" && c.issueId === "lm|sfsc|redirect-chain" && c.markets.length === 2), "a sitewide LinkMap finding reaches the markets not winning on Google");
+  const redirect = causes.find((c) => c.issueId === "lm|sfsc|redirect-chain")!;
+  assert.deepEqual(redirect.markets, ["ppf|naples"], "a LinkMap finding names the market whose target page a page links to");
+  assert.deepEqual(redirect.pages, { total: 34, onTargets: 1 });
+  assert.equal(redirect.scope, "markets");
+  assert.deepEqual(causes.find((c) => c.issueId === "lm|sfsc|missing-slash")!.markets, ["ppf|naples"], "...and the one whose target page it is on");
+  const dup = causes.find((c) => c.issueId === "lm|sfsc|dup-title")!;
+  assert.deepEqual(dup.markets, [], "category pages are no market's page");
+  assert.equal(dup.scope, "site");
   assert.ok(causes.some((c) => c.source === "cannibalisation" && c.markets[0] === "ppf|naples"));
   assert.ok(causes.some((c) => c.source === "coverage" && c.place === "mapPack"), "a place that is not measured is a cause");
   const moves = buildMoves({ markets, coverage, causes: causes.filter((c) => !/disavow/i.test(c.title)), playbook: [], citationUnitUsd: null });
@@ -218,13 +266,24 @@ const run = (id: string, promptId: string, platform: any, mentioned: boolean, na
   assert.equal(sw.costUsd, coverage.find((c) => c.place === "mapPack")!.costPerMonthUsd, "the switch's cost is the cost helper's");
   assert.equal(sw.action.kind, "switchOn");
   assert.equal(sw.gain.note, "coverage, not a ranking gain");
-  const fix = moves.find((x) => x.id === "move-cause-issue-lm|sfsc|redirect-chain")!;
-  assert.equal(fix.costUsd, null);
-  assert.ok(fix.costNote, "unpriced: a note in kind, never $0");
+  const links = moves.find((x) => x.id === "move-fix-internal-links")!;
+  assert.match(links.title, /Fix internal links \(2 findings\)/, "the links to redirects and the missing '/' are ONE move");
+  assert.deepEqual(links.markets, ["ppf|naples"]);
+  assert.equal(links.costUsd, null);
+  assert.match(links.costNote!, /unpriced: web team hours/, "no hourly rate: priced in hours, never $0");
+  assert.ok(links.hours! > 0);
+  const small = moves.find((x) => x.id === "move-small-fixes")!;
+  assert.equal(small.group, "small");
+  assert.deepEqual(small.items!.sort(), ["Duplicate title tag: 9 pages", "Missing meta description: 2 pages"], "site-wide fixes that touch no market's page are one bundle");
+  assert.ok(links.score > small.score, "a fix on a market's page outranks a bundle of category-page fixes");
+  assert.ok(moves.indexOf(links) < moves.indexOf(small));
+  const rated = buildMoves({ markets, coverage, causes, playbook: [], citationUnitUsd: null, webTeamHourlyUsd: 80 }).find((x) => x.id === "move-fix-internal-links")!;
+  assert.equal(rated.costUsd, rated.hours! * 80, "with the web team's rate, the cost is hours × rate");
+  assert.match(rated.costNote!, /at \$80\/h/);
   const asMoves = buildMoves({ markets, coverage, causes: [{ id: "cause-d", place: "organic", markets: ["ppf|naples"], title: "Disavow bad links", evidence: "x", source: "backlinkGap" }], playbook: [], citationUnitUsd: null });
   assert.ok(!asMoves.some((x) => /disavow/i.test(x.title)), "even a cause that reads like a disavow never becomes a move");
-  const planned = buildMoves({ markets, coverage, causes, playbook: [], citationUnitUsd: null, plannedIssueIds: new Set(["lm|sfsc|redirect-chain"]) });
-  assert.ok(!planned.some((x) => x.id === "move-cause-issue-lm|sfsc|redirect-chain"), "an issue already in the work plan is not a new move");
+  const planned = buildMoves({ markets, coverage, causes, playbook: [], citationUnitUsd: null, plannedIssueIds: new Set(["lm|sfsc|redirect-chain", "lm|sfsc|missing-slash"]) });
+  assert.ok(!planned.some((x) => x.id === "move-fix-internal-links"), "issues already in the work plan are not a new move");
   const hard = buildMoves({ markets: [m("far|estero", { mapPack: hardToWin(mapPackCell({ position: 9, depth: 20, checkedAt: NOW, place: "Estero", proof }), 40) })], coverage, causes: [{ id: "cause-gbp", place: "mapPack", markets: ["far|estero"], title: "GBP gap", evidence: "x", source: "gbpGap" }], playbook: [], citationUnitUsd: null });
   assert.ok(!hard.some((x) => x.id === "move-cause-gbp"), "a hard-to-win cell is left out of Next moves");
   ok("moves: estimate until 5 measured changes then evidence; ranked by gain per cost; unpriced says why; hard-to-win left out; already planned left out; never a disavow");
@@ -238,7 +297,7 @@ const run = (id: string, promptId: string, platform: any, mentioned: boolean, na
   ];
   const prompts = [
     { id: "p1", text: "best ppf in naples", kind: "commercial" as const, keyword: "ppf naples", starred: false, active: true, createdAt: 1 },
-    { id: "p2", text: "best ceramic coating in naples", kind: "commercial" as const, keyword: "ceramic coating naples", starred: false, active: true, createdAt: 1 },
+    { id: "p2", text: "Who are the best ceramic coating shops in Naples, FL?", kind: "commercial" as const, starred: false, active: true, createdAt: 1 },
   ];
   const aiRuns: RunRow[] = [
     ...Array.from({ length: 3 }, (_, i) => run(`x${i}`, "p1", "chatgpt", false, [{ name: "Ceramic Pro Naples", who: "ceramicpronaples.com" }])),
@@ -307,6 +366,15 @@ const run = (id: string, promptId: string, platform: any, mentioned: boolean, na
   assert.ok(tl.series.organic![1].value > tl.series.organic![0].value, "#6 → #4 reads as a higher share of #1's clicks");
   assert.deepEqual(tl.changes.map((c) => c.title), ["PPF page title rewritten", "Sitewide note"], "a keyword's change and a sitewide one");
   assert.deepEqual(o.timeline.markets["ceramic coating|naples"].changes.map((c) => c.title), ["Sitewide note"], "a change on another keyword is not on this market");
+  // Where it was checked from: the label, never an object; the pin is the shop's only when the checks say so.
+  const city = { kind: "city-center", label: "Naples (city center)" };
+  const fromCity = buildOverview({ ...base, organic: base.organic.map((c) => ({ ...c, from: city as any, fromKind: city.kind })) });
+  assert.equal(fromCity.checkedFrom, "Naples (city center); the shop's pin is not confirmed", "SFSC's checks run from the Naples city centre");
+  assert.equal(fromCity.markets.find((m) => m.id === "ppf|naples")!.cells.organic.place, "Naples (city center)");
+  assert.ok(!/object/.test(fromCity.checkedFrom));
+  const fromPin = buildOverview({ ...base, organic: base.organic.map((c) => ({ ...c, from: "Naples (the shop)", fromKind: "home" })) });
+  assert.equal(fromPin.checkedFrom, "Naples (the shop), the shop's confirmed pin");
+  assert.ok(!fromPin.notes.some((n) => /pin is not confirmed/.test(n)));
   // The fleet: this week's change.
   const before = statusMap(buildOverview({ ...base, organic: [check("o1", "ppf naples", [item("organic", 1, "xpel-naples.example")]), check("o2", "ceramic coating naples", [item("organic", 6, "sfsc.example")])] }));
   assert.equal(before["ceramic coating|naples"], "close");

@@ -18,7 +18,7 @@ const NOW = Date.parse("2026-10-13T14:00:00Z");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ranklens-market-overview-"));
 const store = (await openMarketStore(path.join(dir, "m.sqlite"))).store;
 
-const org = (id, keyword, at, items) => store.addCheck({ id, projectId: "sfsc", keyword, checkedAt: at, locationName: "Naples,Florida,United States", depth: 20, device: "desktop", checkedFrom: "Naples, Florida", items }, "schedule");
+const org = (id, keyword, at, items) => store.addCheck({ id, projectId: "sfsc", keyword, checkedAt: at, locationName: "Naples,Florida,United States", depth: 20, device: "desktop", checkedFrom: { kind: "city-center", label: "Naples (city center)" }, items }, "schedule");
 const item = (rankGroup, domain) => ({ type: "organic", rankGroup, domain, url: `https://${domain}/`, title: domain });
 // Today's checks and last week's (a week ago ceramic Naples was #6; now #2: it became won this week).
 org("c-ppf-now", "ppf naples", NOW - 4 * 3_600_000, [item(1, "xpel-naples.example"), item(2, "yelp.com"), item(4, "sfsc.example")]);
@@ -28,7 +28,7 @@ org("c-ppf-old", "ppf naples", NOW - 8 * DAY, [item(1, "xpel-naples.example"), i
 
 const project = { id: "sfsc", name: "SFSC", domain: "sfsc.example", cities: ["Naples"], rankSchedule: { cadence: "daily", depth: 20 }, aiTracking: { on: false }, aiPrompts: [
   { id: "p1", text: "best ppf in naples", kind: "commercial", keyword: "ppf naples", starred: false, active: true, createdAt: 1 },
-  { id: "p2", text: "best ceramic coating in naples", kind: "commercial", keyword: "ceramic coating naples", starred: false, active: true, createdAt: 1 },
+  { id: "p2", text: "Who are the best ceramic coating shops in Naples?", kind: "commercial", starred: false, active: true, createdAt: 1 },
   { id: "p3", text: "is SFSC any good", kind: "brand", starred: false, active: true, createdAt: 1 },
 ] };
 const tables = {
@@ -80,13 +80,15 @@ const call = async (method, url) => {
   assert.equal(ppf.cells.organic.label, "#4");
   assert.equal(ppf.cells.organic.proof.kind, "serp");
   assert.equal(ppf.cells.organic.proof.id, "c-ppf-now", "the proof is the newest check, not last week's");
-  assert.match(ppf.cells.organic.place, /Naples/, "every cell says where its check was made from");
+  assert.equal(ppf.cells.organic.place, "Naples (city center)", "every cell says where its check was made from, in words");
+  assert.equal(o.checkedFrom, "Naples (city center); the shop's pin is not confirmed", "checkedFrom is the label, never [object Object]");
   for (const place of ["mapPack", "grid", "aiOverview"]) {
     assert.equal(ppf.cells[place].state, "off", `${place} off`);
     assert.equal(ppf.cells[place].value, null, `${place}: not measured is never 0`);
   }
   assert.equal(ppf.cells.ai.label, "named in 0 of 3 answers", "brand checks are not counted");
-  assert.equal(o.markets.find((m) => m.id === "ceramic coating|naples").cells.ai.label, "named in 1 of 3 answers");
+  assert.equal(o.markets.find((m) => m.id === "ceramic coating|naples").cells.ai.label, "named in 1 of 3 answers", "a prompt with no keyword is mapped to its market by its text");
+  assert.equal(o.markets.find((m) => m.id === "ppf|naples").service, "PPF");
   const cov = Object.fromEntries(o.coverage.map((c) => [c.place, c]));
   assert.equal(cov.organic.state, "measured");
   assert.equal(cov.mapPack.state, "off");
