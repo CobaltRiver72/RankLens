@@ -1,5 +1,7 @@
 // ---------------------------------------------------------------------------
-// One keyword's competitors (docs/COMPETITOR-PLAN.md, Phase 1): who holds the
+// One keyword's panel (the SERP Tracker's hub, opened from a row): tabs for Overview (positions over time, both sources, one chart),
+// Competitors, What it takes, Backlink gap, Page changes and Checks (this keyword's SERP Explorer history, with "Check again").
+// It began as the competitors sheet (docs/COMPETITOR-PLAN.md, Phase 1): who holds the
 // top 4 in the latest Google check, suggestions to tick (the client's own site
 // left out, directories marked), the keyword's own check cadence, and our
 // position against each chosen competitor's, check by check, from the server's
@@ -8,6 +10,7 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
+import { useLiveQuery } from "dexie-react-hooks";
 import { db, type Project, type TrackedKeyword } from "@/lib/db";
 import { competitorPositions, type MarketCheck } from "@/lib/market/client";
 import { normalizeDomain, projectDomain } from "@/lib/projectDomain";
@@ -22,10 +25,20 @@ import { BacklinkGapPanel } from "@/views/rank/BacklinkGap";
 import { PageChangesCard } from "@/components/LinkmapScore";
 import { CheckedFromEditor } from "@/views/rank/CheckedFrom";
 import { MapCompetitorsSection } from "@/views/rank/MapCompetitors";
+import { PositionChart } from "@/views/rank/PositionChart";
+import { HistoryGroups } from "@/views/serp/HistoryGroups";
+import { SerpDetailSheet } from "@/views/serp/SerpDetailSheet";
+import type { SerpCheckRow } from "@/views/serp/columns";
+import { addDays, keywordHistory, useLiveGsc } from "@/lib/gsc/live";
+import { matchDomainInItems } from "@/lib/serp/serpCheck";
+import { groupKey } from "@/lib/serp/groups";
+import { rosterKey } from "@/lib/rank/types";
+import { useAppState } from "@/store/appState";
+import { tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="border-t px-6 py-3 first:border-t-0">
+    <div className="border-t px-4 py-3 first:border-t-0 sm:px-6">
       <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h4>
       {children}
     </div>
@@ -64,6 +77,39 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
     };
   }, [open, keyword?.id, chosenKey, own, project.id]);
 
+  // ---- tabs, and what the Overview and Checks tabs read ----
+  type PanelTab = "overview" | "competitors" | "ittakes" | "gap" | "changes" | "checks";
+  const [tab, setTab] = React.useState<PanelTab>("overview");
+  const { setView } = useAppState();
+  const { client: gscClient } = useLiveGsc(project.id);
+  const [sc, setSc] = React.useState<{ date: string; position: number }[] | null>(null);
+  React.useEffect(() => {
+    setTab("overview");
+  }, [keyword?.id]);
+  React.useEffect(() => {
+    setSc(null);
+    if (!open || !keyword || !gscClient?.gscProperty) return;
+    let live = true;
+    const end = gscClient.stored?.lastDay ?? addDays(new Date().toISOString().slice(0, 10), -3);
+    keywordHistory(gscClient, rosterKey(keyword.query), addDays(end, -89), end).then(
+      (h) => live && setSc(h.series.map((d) => ({ date: d.date, position: d.position }))),
+      () => live && setSc([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [open, keyword?.id, gscClient?.clientId, gscClient?.gscProperty, gscClient?.stored?.lastDay]);
+  // This keyword's stored checks (this browser's copy), with the client's match worked out, for the Checks tab.
+  const storedChecks = useLiveQuery(() => (open ? db.serpCheck.where("projectId").equals(project.id).toArray() : []), [open, project.id]);
+  const identity = React.useMemo(() => (project.business?.telephone || project.business?.gmbName ? { phone: project.business?.telephone, name: project.business?.gmbName } : undefined), [project.business?.telephone, project.business?.gmbName]);
+  const kwRows: SerpCheckRow[] = React.useMemo(
+    () => (keyword ? (storedChecks ?? []).filter((c) => rosterKey(c.keyword) === rosterKey(keyword.query)).map((c) => ({ ...c, domainMatch: matchDomainInItems(c.items, own, identity) })) : []),
+    [storedChecks, keyword, own, identity],
+  );
+  const [snap, setSnap] = React.useState<SerpCheckRow | null>(null);
+  const snapLive = snap ? kwRows.find((r) => r.id === snap.id) ?? null : null;
+  const snapHistory = React.useMemo(() => (snapLive ? kwRows.filter((r) => groupKey(r) === groupKey(snapLive)) : []), [kwRows, snapLive]);
+
   if (!keyword) return null;
   const suggestions = check ? suggestCompetitors(check.items, { clientDomain: own, chosen: keyword.competitors, clientCompetitors: project.competitorDomains, top: 10 }) : [];
   const offered = [...new Set([...suggestions.map((s) => s.domain), ...(project.competitorDomains ?? []), ...picked])];
@@ -93,13 +139,22 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
   }
 
   const chosen = keyword.competitors ?? [];
+  const googlePoints = (points ?? []).map((pt) => ({ at: pt.checkedAt, position: own ? pt.positions[own] ?? null : null })).filter((p): p is { at: number; position: number } => p.position != null);
+  const tabs: { id: PanelTab; label: string }[] = [
+    { id: "overview", label: "Overview" },
+    { id: "competitors", label: "Competitors" },
+    { id: "ittakes", label: "What it takes" },
+    { id: "gap", label: "Backlink gap" },
+    ...(keyword.pageUrl ? [{ id: "changes" as const, label: "Page changes" }] : []),
+    { id: "checks", label: "Checks" },
+  ];
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent width="max-w-3xl">
-        <div className="border-b px-6 py-4 pr-12">
+        <div className="border-b px-4 py-4 pr-12 sm:px-6">
           <h3 className="truncate text-base font-semibold">{keyword.query}</h3>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
-            {check ? `${check.location} · ${check.device} · checked ${new Date(check.checkedAt).toLocaleString()} · top ${check.depth}` : "Not checked on Google yet: switch the schedule on, or run a SERP check."}
+            {check ? `${check.location} · ${check.device === "mobile" ? "phone" : "computer"} · checked ${new Date(check.checkedAt).toLocaleString()} · top ${check.depth}` : "Not checked on Google yet: switch the schedule on, or check it in SERP Explorer."}
           </p>
           {volume?.volume != null && (
             <p className="mt-0.5 text-xs text-muted-foreground">
@@ -107,155 +162,196 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
               {volume.worth != null ? ` · ranking #1 is worth about $${volume.worth.toLocaleString()} a month (estimate: searches × 28% × the $${volume.cpc?.toFixed(2)} CPC)` : ""}.
             </p>
           )}
+          <div className={cn(tabsListClass, "mt-3")} role="tablist" aria-label="This keyword">
+            {tabs.map((t) => (
+              <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} data-state={tab === t.id ? "active" : "inactive"} onClick={() => setTab(t.id)} className={cn(tabsTriggerClass, "px-2.5")}>
+                {t.label}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="min-h-0 flex-1 overflow-auto scrollbar-thin py-1">
           {check?.setAside && (
-            <div className="mx-6 mt-3 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">
+            <div className="mx-4 mt-3 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 sm:mx-6">
               A newer check ({new Date(check.setAside.checkedAt).toLocaleString()}) looked wrong{check.setAside.suspect ? `: ${check.setAside.suspect}` : ""}. It is kept, flagged, and not used here: this is the last good check.
             </div>
           )}
-          <Section title="Checked from">
-            <CheckedFromEditor project={project} keyword={keyword} />
-          </Section>
-          {check && (
-            <Section title="Top 4 now">
-              <ol className="space-y-1 text-sm">
-                {topDomains(check.items, 4).map((t) => (
-                  <li key={t.domain} className={cn("flex min-w-0 items-baseline gap-2", t.domain === normalizeDomain(own) && "font-semibold text-emerald-700 dark:text-emerald-300")}>
-                    <span className="w-7 shrink-0 tabular-nums text-muted-foreground">#{t.position}</span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block [overflow-wrap:anywhere]">
-                        {t.domain}
-                        {t.title ? <span className="text-xs font-normal text-muted-foreground"> — {t.title}</span> : null}
-                      </span>
-                      <ResultLink url={t.url} domain={t.domain} className="font-normal" />
-                    </span>
-                  </li>
-                ))}
-              </ol>
-              <p className="mt-1 text-xs text-muted-foreground">You: {posText(own ? positionOf(check.items, own) : null, check.depth)}</p>
+
+          {tab === "overview" && (
+            <>
+              <Section title="Position over time">
+                {sc === null && gscClient?.gscProperty ? <p className="text-xs text-muted-foreground">Reading Search Console…</p> : <PositionChart searchConsole={sc ?? []} google={googlePoints} />}
+                <p className="mt-1.5 text-[11px] text-muted-foreground">
+                  The two lines answer different questions. Search Console's number is an average over every search that showed this keyword's page. A Google check is where the client stood in one search, at one place, on one device.
+                </p>
+              </Section>
+              <Section title="Checked from">
+                <CheckedFromEditor project={project} keyword={keyword} />
+              </Section>
+              {check && (
+                <Section title="Top 4 now">
+                  <ol className="space-y-1 text-sm">
+                    {topDomains(check.items, 4).map((t) => (
+                      <li key={t.domain} className={cn("flex min-w-0 items-baseline gap-2", t.domain === normalizeDomain(own) && "font-semibold text-emerald-700 dark:text-emerald-300")}>
+                        <span className="w-7 shrink-0 tabular-nums text-muted-foreground">#{t.position}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block [overflow-wrap:anywhere]">
+                            {t.domain}
+                            {t.title ? <span className="text-xs font-normal text-muted-foreground"> — {t.title}</span> : null}
+                          </span>
+                          <ResultLink url={t.url} domain={t.domain} className="font-normal" />
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                  <p className="mt-1 text-xs text-muted-foreground">You: {posText(own ? positionOf(check.items, own) : null, check.depth)}</p>
+                </Section>
+              )}
+            </>
+          )}
+
+          {tab === "competitors" && (
+            <>
+              <Section title="Competitors for this keyword">
+                <p className="mb-2 text-xs text-muted-foreground">Tick the ones that matter. Suggestions are the latest top 10 without your own site; directories and social sites are marked.</p>
+                {top5.length > 0 && (
+                  <Button size="sm" variant="outline" className="mb-2" onClick={() => setPicked(top5)} disabled={picked.join(",") === top5.join(",")} title={top5.join(", ")}>
+                    Use the top {top5.length} Google results
+                  </Button>
+                )}
+                {offered.length === 0 && <p className="text-xs text-muted-foreground">No suggestions yet. Add a domain below.</p>}
+                <ul className="space-y-1">
+                  {offered.map((d) => {
+                    const s = suggestions.find((x) => x.domain === d);
+                    const by = chosen.find((c) => c.domain === d);
+                    return (
+                      <li key={d}>
+                        <label className="flex min-w-0 cursor-pointer items-center gap-2 text-sm">
+                          <input type="checkbox" className="h-4 w-4 shrink-0" checked={picked.includes(d)} onChange={() => toggle(d)} aria-label={`Competitor: ${d}`} />
+                          <span className="min-w-0 truncate">{d}</span>
+                          <span className="shrink-0 text-xs text-muted-foreground">
+                            {s ? `#${s.position}` : "not in top 10"}
+                            {s?.directory ? " · directory" : ""}
+                            {by ? ` · chosen by ${by.chosenBy === "claude" ? "Claude" : "you"}` : ""}
+                          </span>
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <input value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="Add a domain, e.g. rival.com" className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm" aria-label="Add a competitor domain" />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const d = normalizeDomain(extra);
+                      if (!d) return setError(`"${extra}" is not a domain`);
+                      setPicked((p) => (p.includes(d) ? p : [...p, d]));
+                      setExtra("");
+                    }}
+                    disabled={!extra.trim()}
+                  >
+                    Add
+                  </Button>
+                  {dirty && picked.length > 0 && <span className="text-xs text-amber-700">Not saved yet</span>}
+                  <Button size="sm" onClick={() => void save()} disabled={!dirty}>
+                    Save competitors
+                  </Button>
+                </div>
+                {error && <p className="mt-1 text-xs text-rose-600">{error}</p>}
+              </Section>
+
+              <Section title="Map pack competitors (business profile)">
+                <MapCompetitorsSection project={project} keyword={keyword} open={open} />
+              </Section>
+
+              <Section title="You vs the chosen competitors">
+                {!chosen.length ? (
+                  <p className="text-xs text-muted-foreground">Choose competitors above to follow their positions here.</p>
+                ) : !points ? (
+                  <p className="text-xs text-muted-foreground">Reading the stored checks…</p>
+                ) : !points.length ? (
+                  <p className="text-xs text-muted-foreground">No stored checks in the last 90 days.</p>
+                ) : (
+                  <div className="overflow-x-auto rounded-md border">
+                    <table className="w-full text-xs">
+                      <thead className="bg-muted/40 text-muted-foreground">
+                        <tr>
+                          <th className="px-2 py-1.5 text-left font-medium">Checked</th>
+                          {[own, ...chosen.map((c) => c.domain)].filter(Boolean).map((d) => (
+                            <th key={d} className="max-w-[8rem] truncate px-2 py-1.5 text-right font-medium" title={d}>
+                              {d === own ? "You" : d}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[...points].reverse().slice(0, 30).map((pt) => (
+                          <tr key={pt.checkedAt} className="border-t">
+                            <td className="whitespace-nowrap px-2 py-1">{fmtDate(pt.checkedAt)}</td>
+                            {[own, ...chosen.map((c) => c.domain)].filter(Boolean).map((d) => (
+                              <td key={d} className={cn("px-2 py-1 text-right tabular-nums", d === own && "font-semibold")}>
+                                {posText(pt.positions[d as string], pt.depth)}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Section>
+            </>
+          )}
+
+          {tab === "ittakes" && (
+            <Section title="What it takes">
+              <WhatItTakesPanel project={project} keyword={keyword} check={check} />
             </Section>
           )}
 
-          <Section title="Competitors for this keyword">
-            <p className="mb-2 text-xs text-muted-foreground">Tick the ones that matter. Suggestions are the latest top 10 without your own site; directories and social sites are marked.</p>
-            {top5.length > 0 && (
-              <Button size="sm" variant="outline" className="mb-2" onClick={() => setPicked(top5)} disabled={picked.join(",") === top5.join(",")} title={top5.join(", ")}>
-                Use the top {top5.length} organic
-              </Button>
-            )}
-            {offered.length === 0 && <p className="text-xs text-muted-foreground">No suggestions yet. Add a domain below.</p>}
-            <ul className="space-y-1">
-              {offered.map((d) => {
-                const s = suggestions.find((x) => x.domain === d);
-                const by = chosen.find((c) => c.domain === d);
-                return (
-                  <li key={d}>
-                    <label className="flex min-w-0 cursor-pointer items-center gap-2 text-sm">
-                      <input type="checkbox" className="h-4 w-4 shrink-0" checked={picked.includes(d)} onChange={() => toggle(d)} aria-label={`Competitor: ${d}`} />
-                      <span className="min-w-0 truncate">{d}</span>
-                      <span className="shrink-0 text-xs text-muted-foreground">
-                        {s ? `#${s.position}` : "not in top 10"}
-                        {s?.directory ? " · directory" : ""}
-                        {by ? ` · chosen by ${by.chosenBy === "claude" ? "Claude" : "you"}` : ""}
-                      </span>
-                    </label>
-                  </li>
-                );
-              })}
-            </ul>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <input value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="Add a domain, e.g. rival.com" className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm" aria-label="Add a competitor domain" />
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  const d = normalizeDomain(extra);
-                  if (!d) return setError(`"${extra}" is not a domain`);
-                  setPicked((p) => (p.includes(d) ? p : [...p, d]));
-                  setExtra("");
-                }}
-                disabled={!extra.trim()}
-              >
-                Add
-              </Button>
-              {dirty && picked.length > 0 && <span className="text-xs text-amber-700">Not saved yet</span>}
-              <Button size="sm" onClick={() => void save()} disabled={!dirty}>
-                Save competitors
-              </Button>
-            </div>
-            {error && <p className="mt-1 text-xs text-rose-600">{error}</p>}
-          </Section>
+          {tab === "gap" && (
+            <Section title="Backlink gap">
+              <BacklinkGapPanel project={project} keyword={keyword} check={check} />
+            </Section>
+          )}
 
-          <Section title="Map pack competitors (business profile)">
-            <MapCompetitorsSection project={project} keyword={keyword} open={open} />
-          </Section>
-
-          <Section title="What it takes">
-            <WhatItTakesPanel project={project} keyword={keyword} check={check} />
-          </Section>
-
-          <Section title="Backlink gap">
-            <BacklinkGapPanel project={project} keyword={keyword} check={check} />
-          </Section>
-
-          {keyword.pageUrl && (
+          {tab === "changes" && keyword.pageUrl && (
             <Section title="Page changes">
               <PageChangesCard projectId={project.id} pageUrl={keyword.pageUrl} keyword={keyword.query} />
             </Section>
           )}
 
-          <Section title="This keyword's checks">
-            <label className="flex flex-wrap items-center gap-2 text-sm">
-              <select value={keyword.schedule?.cadence ?? "client"} onChange={(e) => void setCadence(e.target.value)} className="h-8 rounded-md border bg-background px-2">
-                <option value="client">Same as the client ({CADENCE_LABEL[project.rankSchedule?.cadence ?? "off"]})</option>
-                {(["daily", "weekly", "monthly", "off"] as const).map((c) => (
-                  <option key={c} value={c}>
-                    {CADENCE_LABEL[c]}
-                  </option>
-                ))}
-              </select>
-              {!keyword.location && <span className="text-xs text-amber-700">No location set: it can't be checked on Google.</span>}
-            </label>
-          </Section>
-
-          <Section title="You vs the chosen competitors">
-            {!chosen.length ? (
-              <p className="text-xs text-muted-foreground">Choose competitors above to follow their positions here.</p>
-            ) : !points ? (
-              <p className="text-xs text-muted-foreground">Reading the stored checks…</p>
-            ) : !points.length ? (
-              <p className="text-xs text-muted-foreground">No stored checks in the last 90 days.</p>
-            ) : (
-              <div className="overflow-x-auto rounded-md border">
-                <table className="w-full text-xs">
-                  <thead className="bg-muted/40 text-muted-foreground">
-                    <tr>
-                      <th className="px-2 py-1.5 text-left font-medium">Checked</th>
-                      {[own, ...chosen.map((c) => c.domain)].filter(Boolean).map((d) => (
-                        <th key={d} className="max-w-[8rem] truncate px-2 py-1.5 text-right font-medium" title={d}>
-                          {d === own ? "You" : d}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {[...points].reverse().slice(0, 30).map((pt) => (
-                      <tr key={pt.checkedAt} className="border-t">
-                        <td className="whitespace-nowrap px-2 py-1">{fmtDate(pt.checkedAt)}</td>
-                        {[own, ...chosen.map((c) => c.domain)].filter(Boolean).map((d) => (
-                          <td key={d} className={cn("px-2 py-1 text-right tabular-nums", d === own && "font-semibold")}>
-                            {posText(pt.positions[d as string], pt.depth)}
-                          </td>
-                        ))}
-                      </tr>
+          {tab === "checks" && (
+            <>
+              <Section title="How often this keyword is checked">
+                <label className="flex flex-wrap items-center gap-2 text-sm">
+                  <select value={keyword.schedule?.cadence ?? "client"} onChange={(e) => void setCadence(e.target.value)} className="h-8 rounded-md border bg-background px-2" aria-label="How often this keyword is checked">
+                    <option value="client">Same as the client ({CADENCE_LABEL[project.rankSchedule?.cadence ?? "off"]})</option>
+                    {(["daily", "weekly", "monthly", "off"] as const).map((c) => (
+                      <option key={c} value={c}>
+                        {CADENCE_LABEL[c]}
+                      </option>
                     ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Section>
+                  </select>
+                  {!keyword.location && <span className="text-xs text-amber-700">No location set: it can't be checked on Google.</span>}
+                </label>
+              </Section>
+              <Section title="This keyword's Google checks">
+                {kwRows.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">No check of this keyword is stored in this browser yet. Run one from SERP Explorer → Check now.</p>
+                ) : (
+                  <HistoryGroups rows={kwRows} search="" onOpenCheck={setSnap} onRan={() => {}} />
+                )}
+                <button type="button" className="mt-2 text-xs underline" onClick={() => { onOpenChange(false); setView("serp"); }}>
+                  Open SERP Explorer
+                </button>
+              </Section>
+            </>
+          )}
         </div>
+        <SerpDetailSheet open={!!snapLive} onOpenChange={(v) => !v && setSnap(null)} check={snapLive} projectDomain={own} identity={identity} history={snapHistory} onPick={setSnap} />
       </SheetContent>
     </Sheet>
   );

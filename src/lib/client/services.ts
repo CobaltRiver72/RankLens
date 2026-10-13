@@ -47,7 +47,7 @@ export interface ServicePage {
   url?: string;
   /** Canonical key of `url`, so backlinks can be joined without re-parsing. */
   urlKey?: string;
-  /** Keywords this page is meant to win. The roster in Rank Tracker is separate. */
+  /** Keywords this page is meant to win. The roster in SERP Tracker is separate. */
   keywords?: string[];
   brands?: string[];
   tiers?: ServiceTier[];

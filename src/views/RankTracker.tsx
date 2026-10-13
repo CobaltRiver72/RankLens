@@ -1,7 +1,10 @@
 // ---------------------------------------------------------------------------
-// Rank Tracker — did this keyword actually move, and can I show someone?
+// SERP Tracker (the view key stays "ranktracker"; it was "Rank Tracker") — where does each tracked keyword rank, and is it moving?
 //
-// The page is built around a PIVOT DATE (usually a relaunch) rather than around
+// Two tabs. "Keywords" is the tracked table (rank/TrackedPanel.tsx): one row per tracked keyword, a row opens the keyword's panel.
+// "Compare around a date" is the before/after comparison below, with the Search Console history it reads and a small control to pull more.
+//
+// The comparison is built around a PIVOT DATE (usually a relaunch) rather than around
 // "last 28 days vs the 28 before that", because the question that gets disputed
 // is always about a specific event: we changed the site on this date, and here
 // is what happened to the rankings either side of it. Two equal windows sit on
@@ -24,6 +27,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/DataTable";
 import { FillView } from "@/components/ViewContainer";
+import { tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
 import { backfillRange, coverageFor, probeRetentionFloor } from "@/lib/rank/backfill";
 import {
   buildComparison,
@@ -71,9 +75,7 @@ function overlapsAnomaly(w: { start: string; end: string }): boolean {
   return w.start <= ANOMALY.end && w.end >= ANOMALY.start;
 }
 
-export function RankTracker() {
-  const { projectId } = useAppState();
-
+function ComparePanel({ projectId }: { projectId: string }) {
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
   // The tracked panel reads the server's Search Console store; the all-keyword
   // comparison below reads this browser's own backfill. Said on screen, so a
@@ -264,65 +266,37 @@ export function RankTracker() {
     });
   }, [projectId, pivot]);
 
-  if (!projectId) {
-    return (
-      <FillView>
-        <EmptyState
-          icon={LineChart}
-          title="No project selected"
-          description="Pick a client from the sidebar to track its rankings."
-        />
-      </FillView>
-    );
-  }
-
   if (!project?.gscProperty) {
     return (
-      <FillView>
-        <PageHeader title="Rank Tracker" subtitle="Per-day keyword positions from Search Console" />
-        <TrackedPanel projectId={projectId} />
-        <EmptyState
-          icon={Link2Off}
-          title="Search Console isn't connected for this client"
-          description="Rank history comes from Search Console's date-by-keyword data. Connect a property in Imports and it can be backfilled as far back as Google still holds it."
-        />
-      </FillView>
+      <EmptyState
+        icon={Link2Off}
+        title="Search Console isn't connected for this client"
+        description="Rank history comes from Search Console's date-by-keyword data. Connect a property in Imports and it can be backfilled as far back as Google still holds it."
+      />
     );
   }
 
   const hasData = (coverage?.rows ?? 0) > 0;
 
   return (
-    <FillView>
-      <PageHeader
-        title="Rank Tracker"
-        subtitle={
-          liveStore
-            ? "Tracked keywords come straight from the Search Console store. The comparison below covers every keyword, from this browser's own backfill."
-            : hasData
-              ? `${coverage?.days} days stored · ${coverage?.keywords.toLocaleString()} keywords · ${coverage?.firstDate} → ${coverage?.lastDate}`
-              : "No history stored yet — backfill it from Search Console below"
-        }
-      />
-
-      {/* ---- The tracked roster, whatever history this browser holds ---- */}
-      <TrackedPanel projectId={projectId} />
-
-      {/* ---- Backfill ---- */}
-      <div className="rounded-lg border bg-card p-4">
-        <div className="mb-3">
-          <h2 className="text-sm font-semibold">Every keyword, before and after a date</h2>
-          <p className="text-xs text-muted-foreground">
-            {hasData
-              ? `This browser's history: ${coverage?.days} days · ${coverage?.keywords.toLocaleString()} keywords · ${coverage?.firstDate} → ${coverage?.lastDate}.`
-              : liveStore
-                ? "Uses this browser's own copy of the history, which is empty so far. The tracked keywords above already have live data; backfill once to compare every keyword."
-                : "Uses this browser's own copy of the history. Backfill it once from Search Console."}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="flex flex-col gap-1">
-            <label htmlFor="rt-window" className="text-xs font-medium text-muted-foreground">
+    <div className="flex min-w-0 flex-col gap-4">
+      {/* ---- History: what is stored, and a small control to pull more ---- */}
+      <div className="rounded-lg border bg-card p-3">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="min-w-[14rem] flex-1 text-sm">
+            <span className="font-medium">History:</span>{" "}
+            {hasData ? (
+              <span className="text-muted-foreground">
+                {coverage?.days} days stored · {coverage?.keywords.toLocaleString()} keywords · {coverage?.firstDate} → {coverage?.lastDate}
+              </span>
+            ) : (
+              <span className="text-muted-foreground">
+                {liveStore ? "this browser's own copy is empty so far (the tracked keywords already have live data)" : "none stored yet: pull it from Search Console (free)"}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="rt-window" className="sr-only">
               Pull history for
             </label>
             <select
@@ -330,7 +304,7 @@ export function RankTracker() {
               value={backfillDays}
               disabled={busy}
               onChange={(e) => setBackfillDays(Number(e.target.value))}
-              className="h-9 rounded-md border bg-background px-2 text-sm"
+              className="h-8 rounded-md border bg-background px-2 text-xs"
             >
               {BACKFILL_CHOICES.map((c) => (
                 <option key={c.label} value={c.days}>
@@ -338,43 +312,37 @@ export function RankTracker() {
                 </option>
               ))}
             </select>
-          </div>
-          <Button onClick={() => void runBackfill()} disabled={busy}>
-            {busyHere ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-            {busyHere ? "Backfilling…" : hasData ? "Update history" : "Backfill from Search Console"}
-          </Button>
-          {busyHere && (
-            <Button variant="outline" onClick={() => (stopRef.current = true)}>
-              Stop
+            <Button size="sm" variant="outline" onClick={() => void runBackfill()} disabled={busy}>
+              {busyHere ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+              {busyHere ? "Pulling…" : hasData ? "Pull more" : "Pull history"}
             </Button>
-          )}
-          {busy && !busyHere && (
-            <span className="text-xs text-muted-foreground">
-              A backfill for another client is still running — this one can start when it finishes.
-            </span>
-          )}
-          {progressHere && (
-            <div className="min-w-[16rem] flex-1">
-              <div className="mb-1 text-xs text-muted-foreground">{progressHere.msg}</div>
-              <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                <div
-                  className="h-full rounded-full bg-primary transition-all"
-                  style={{ width: `${progressHere.pct}%` }}
-                />
-              </div>
-            </div>
-          )}
+            {busyHere && (
+              <Button size="sm" variant="outline" onClick={() => (stopRef.current = true)}>
+                Stop
+              </Button>
+            )}
+          </div>
         </div>
-        <p className="mt-3 text-xs text-muted-foreground">
-          Search Console keeps a rolling window — the oldest day available today is gone tomorrow. Oldest days are
-          fetched first, so stopping early still banks the part that expires. Re-running corrects existing days rather
-          than duplicating them.
-        </p>
+        {busy && !busyHere && <p className="mt-2 text-xs text-muted-foreground">A pull for another client is still running: this one can start when it finishes.</p>}
+        {progressHere && (
+          <div className="mt-2">
+            <div className="mb-1 text-xs text-muted-foreground">{progressHere.msg}</div>
+            <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+              <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${progressHere.pct}%` }} />
+            </div>
+          </div>
+        )}
         {errorHere && (
           <p className="mt-2 flex items-start gap-1.5 text-xs text-red-600">
             <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {errorHere}
           </p>
         )}
+        <details className="mt-2 text-xs text-muted-foreground">
+          <summary className="cursor-pointer select-none">How the history works</summary>
+          <p className="mt-1">
+            Search Console keeps a rolling window: the oldest day available today is gone tomorrow. Oldest days are fetched first, so stopping early still banks the part that expires. Running it again corrects existing days rather than duplicating them. The comparison below uses this browser's own copy of the history; the Keywords tab reads the server's store.
+          </p>
+        </details>
       </div>
 
       {!hasData ? (
@@ -383,8 +351,8 @@ export function RankTracker() {
           title={liveStore ? "No comparison history in this browser yet" : "No rank history yet"}
           description={
             liveStore
-              ? "The tracked keywords above are live. To compare every keyword either side of a date, backfill once from Search Console above. It is free and reaches back as far as Google still holds data."
-              : "Backfill from Search Console above. This is free, and it reaches back as far as Google still holds data for this property."
+              ? "The Keywords tab is live. To compare every keyword either side of a date, pull the history once from Search Console above. It is free and reaches back as far as Google still holds data."
+              : "Pull the history from Search Console above. This is free, and it reaches back as far as Google still holds data for this property."
           }
         />
       ) : (
@@ -502,21 +470,23 @@ export function RankTracker() {
                 </div>
               )}
 
-              <DataTable
-                data={rows}
-                columns={rankColumns(before ? windowDays(before) : windowLen, afterDays, (q, n) => void onToggleTrack(q, n))}
-                getRowId={(r) => r.query}
-                searchText={(r) => r.query}
-                searchPlaceholder="Filter keywords…"
-                exportName={`rank-${project.name}-${before!.start}-vs-${after!.start}`}
-                totalCount={rows.length}
-                rowHeight={40}
-              />
+              <div className="h-[70vh] min-h-[22rem]">
+                <DataTable
+                  data={rows}
+                  columns={rankColumns(before ? windowDays(before) : windowLen, afterDays, (q, n) => void onToggleTrack(q, n))}
+                  getRowId={(r) => r.query}
+                  searchText={(r) => r.query}
+                  searchPlaceholder="Filter keywords…"
+                  exportName={`rank-${project.name}-${before!.start}-vs-${after!.start}`}
+                  totalCount={rows.length}
+                  rowHeight={40}
+                />
+              </div>
             </>
           )}
         </>
       )}
-    </FillView>
+    </div>
   );
 }
 
@@ -551,6 +521,50 @@ function SummaryCard({
       </div>
       {note && <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{note}</p>}
     </div>
+  );
+}
+
+type Tab = "keywords" | "compare";
+
+export function RankTracker() {
+  const { projectId } = useAppState();
+  const [tab, setTab] = React.useState<Tab>("keywords");
+  // The comparison stays mounted once opened (hidden when another tab is showing), so a history pull in progress is not stopped by a look at the keywords.
+  const [openedCompare, setOpenedCompare] = React.useState(false);
+  React.useEffect(() => {
+    if (tab === "compare") setOpenedCompare(true);
+  }, [tab]);
+
+  if (!projectId) {
+    return (
+      <FillView>
+        <EmptyState icon={LineChart} title="No project selected" description="Pick a client from the sidebar to track its rankings." />
+      </FillView>
+    );
+  }
+  const tabs: { id: Tab; label: string }[] = [
+    { id: "keywords", label: "Keywords" },
+    { id: "compare", label: "Compare around a date" },
+  ];
+  return (
+    <FillView>
+      <PageHeader title="SERP Tracker" subtitle="Where each keyword you track ranks on Google and in the map pack, and whether it is moving." />
+      <div className={tabsListClass} role="tablist" aria-label="SERP Tracker">
+        {tabs.map((t) => (
+          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} data-state={tab === t.id ? "active" : "inactive"} onClick={() => setTab(t.id)} className={tabsTriggerClass}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <div hidden={tab !== "keywords"} className="min-w-0">
+        <TrackedPanel projectId={projectId} />
+      </div>
+      {(tab === "compare" || openedCompare) && (
+        <div hidden={tab !== "compare"} className="min-w-0">
+          <ComparePanel key={projectId} projectId={projectId} />
+        </div>
+      )}
+    </FillView>
   );
 }
 

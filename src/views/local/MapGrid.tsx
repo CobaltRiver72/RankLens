@@ -260,7 +260,7 @@ export function MapGrid() {
       />
     );
   }
-  if (!kws.length) return <EmptyState icon={MapPin} title="No tracked keywords" description="Track a keyword in Rank Tracker first; a scan checks one keyword from every point." />;
+  if (!kws.length) return <EmptyState icon={MapPin} title="No tracked keywords" description="Track a keyword in SERP Tracker first; a scan checks one keyword from every point." />;
 
   // An older scan is drawn with ITS size and spacing, not today's setting.
   const scanSize = detail?.scan.size ?? cfg.size;

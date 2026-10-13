@@ -1,4 +1,4 @@
-// Search volume and value per keyword (docs/LOCAL-AND-AI-PLAN.md, phase D): Rank Tracker's "Searches/mo" and "Worth/mo".
+// Search volume and value per keyword (docs/LOCAL-AND-AI-PLAN.md, phase D): SERP Tracker's "Searches/mo" and "Worth/mo".
 //   keyword_volumes       READ (or, with refresh + confirm, SPENDS). Each tracked keyword's searches a month in its own city, the Google Ads CPC, the area
 //                         the number is for, and what #1 is worth a month (an estimate).
 //   set_keyword_volumes   WRITE. The per-client "Keyword volumes" switch (OFF by default): one task per place a month, $0.06 each. Switching on SPENDS:

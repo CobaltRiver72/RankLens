@@ -155,7 +155,7 @@ export function createV1MoreReads({ base, store, sendJson, gsc = () => null, lea
     const { fingerprint, ...rest } = g;
     sendJson(res, 200, {
       ...base.envelope(p),
-      ...guardPayload({ ...rest, label: "evidence-not-a-decision", ...(g.mapCompetitors.length ? {} : { note: "No map competitors are chosen for this keyword yet: the owner chooses them in RankLens (Rank Tracker → the keyword → Competitors → Use the top 5 in the map pack)." }) }).payload,
+      ...guardPayload({ ...rest, label: "evidence-not-a-decision", ...(g.mapCompetitors.length ? {} : { note: "No map competitors are chosen for this keyword yet: the owner chooses them in RankLens (SERP Tracker → the keyword → Competitors → Use the top 5 in the map pack)." }) }).payload,
       fingerprint,
     });
   });

@@ -308,7 +308,7 @@ function ServiceCard({
 /** A comma-or-newline list edited as one field, stored as an array. */
 
 /**
- * Keywords for this page, each a chip that can be pushed into the Rank Tracker
+ * Keywords for this page, each a chip that can be pushed into the SERP Tracker
  * roster and flagged as money.
  *
  * The chip writes trackedKeyword directly, so a keyword named here is tracked
@@ -368,7 +368,7 @@ function KeywordField({
               </button>
               <button
                 type="button"
-                title={isTracked ? "Tracked in Rank Tracker — click to retire" : "Track rankings for this keyword"}
+                title={isTracked ? "Tracked in SERP Tracker — click to retire" : "Track rankings for this keyword"}
                 className={cn("px-0.5", isTracked ? "text-emerald-600" : "text-muted-foreground hover:text-foreground")}
                 onClick={() => {
                   if (isTracked) void untrackKeyword(projectId, k);
@@ -402,7 +402,7 @@ function KeywordField({
         }}
       />
       <p className="text-[11px] text-muted-foreground">
-        ● tracks rankings in Rank Tracker · $ marks it a money keyword. Both write the same roster,
+        ● tracks rankings in SERP Tracker · $ marks it a money keyword. Both write the same roster,
         so nothing has to be kept in step by hand.
       </p>
     </div>

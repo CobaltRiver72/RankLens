@@ -329,7 +329,7 @@ export function backlinkGap(input: {
     else if (c.linkLevel === "domains") notes.push(`${c.domain} has only a referring-domains export: its linking domains count, its pages, anchors and weight can't be worked out.`);
     else if (!c.page) notes.push(`${c.domain} has no ranking page in the newest check: only its whole-site numbers count.`);
   }
-  if (!client.page) notes.push("This keyword has no target page: set one (Rank Tracker → Target page) so links are counted to the page that should win.");
+  if (!client.page) notes.push("This keyword has no target page: set one (SERP Tracker → Target page) so links are counted to the page that should win.");
   if (client.linkLevel === "none") notes.push("The client has no backlink data imported.");
 
   const median: MedianSide = {

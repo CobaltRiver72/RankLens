@@ -361,7 +361,7 @@ export function AiSettingsTab({ project, onDirty }: { project: Project; onDirty?
             <input value={(aliases.competitors?.[d] ?? []).join(", ")} onChange={(e) => (setAliases((a) => ({ ...a, competitors: { ...(a.competitors ?? {}), [d]: list(e.target.value) } })), setConfirming(false))} placeholder="the business name as an AI would write it" className="h-8 rounded-md border bg-background px-2 font-normal" aria-label={`Names for ${d}`} />
           </label>
         ))}
-        {!competitors.length && <p className="text-xs text-muted-foreground">No competitors chosen yet (Rank Tracker → a keyword → Competitors).</p>}
+        {!competitors.length && <p className="text-xs text-muted-foreground">No competitors chosen yet (SERP Tracker → a keyword → Competitors).</p>}
       </section>
 
       <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">

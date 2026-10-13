@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// SERP Tracker — check detail sidebar. Shows the raw SERP snapshot (organic +
+// SERP Explorer — check detail sidebar. Shows the raw SERP snapshot (organic +
 // local_pack + anything else Google returned) for one keyword+location+device
 // check, with the project's own domain highlighted inline. Mirrors the
 // Section helper pattern already used in backlinks/DetailSheet.tsx and
@@ -21,6 +21,9 @@ import { Button } from "@/components/ui/button";
 import { shotStatus, storeCheckId, takeShot, type ShotView } from "@/lib/shots/client";
 import { CheckAgain } from "@/views/serp/CheckAgain";
 import { checkCost, fmtUsd } from "@/lib/serp/balance";
+
+/** The kinds of result Google shows, in plain words (DataForSEO's own names are the fallback, spaced). */
+const ITEM_WORDS: Record<string, string> = { organic: "Google result", local_pack: "Map pack", featured_snippet: "Featured snippet", people_also_ask: "People also ask", paid: "Ad", images: "Images", video: "Video", knowledge_graph: "Knowledge panel", top_stories: "Top stories", local_services: "Local Services Ads" };
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -140,7 +143,7 @@ export function SerpDetailSheet({
         <div className="border-b px-6 py-4 pr-12">
           <h3 className="truncate text-base font-semibold">{check.keyword}</h3>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
-            {check.locationName} · {check.device} · {new Date(check.checkedAt).toLocaleString()}
+            {check.locationName} · {check.device === "mobile" ? "phone" : "computer"} · {new Date(check.checkedAt).toLocaleString()}
           </p>
           <p className="mt-0.5 text-xs text-muted-foreground">
             {(() => {
@@ -180,7 +183,7 @@ export function SerpDetailSheet({
                         >
                           <span className="w-32 shrink-0 tabular-nums text-muted-foreground">{new Date(h.checkedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
                           <span className="tabular-nums">
-                            {h.error ? "check failed" : o != null ? `organic #${o}` : `not in top ${depth}`}
+                            {h.error ? "check failed" : o != null ? `Google #${o}` : `not in top ${depth}`}
                             {move != null && <span className={cn("ml-1", move > 0 ? "text-emerald-700" : "text-rose-700")}>{move > 0 ? `▲${move}` : `▼${-move}`}</span>}
                           </span>
                           <span className="tabular-nums text-muted-foreground">{h.error ? "" : h.domainMatch.localPackPosition != null ? `#${h.domainMatch.localPackPosition} in pack` : "not in pack"}</span>
@@ -262,7 +265,7 @@ export function SerpDetailSheet({
             </Section>
           )}
 
-          <Section title={`SERP snapshot (${check.items.length} element${check.items.length === 1 ? "" : "s"})`}>
+          <Section title={`What Google showed (${check.items.length} element${check.items.length === 1 ? "" : "s"})`}>
             {check.items.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 {check.error ? "No snapshot — the check failed." : "Google returned no elements for this keyword+location."}
@@ -280,12 +283,12 @@ export function SerpDetailSheet({
                       )}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <Badge variant={it.type === "local_pack" ? "default" : "outline"}>{it.type}</Badge>
+                        <Badge variant={it.type === "local_pack" ? "default" : "outline"}>{ITEM_WORDS[it.type] ?? it.type.replace(/_/g, " ")}</Badge>
                         <span className="text-xs text-muted-foreground">
                           {/* Organic results by their organic rank (rank_group), the same number the
                               table shows; everything else by its place on the page. */}
                           {it.type === "local_pack"
-                            ? `#${it.rankGroup ?? "—"} in pack`
+                            ? `#${it.rankGroup ?? "—"} in the map pack`
                             : it.type === "organic"
                               ? `#${it.rankGroup ?? it.rankAbsolute ?? "—"}`
                               : `#${it.rankAbsolute ?? it.rankGroup ?? "—"} on page`}

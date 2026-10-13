@@ -376,7 +376,7 @@ function KeywordSheet({
                     {row.targetLeads ? <span className="text-emerald-700 dark:text-emerald-400">it leads.</span> : <span className="text-rose-700 dark:text-rose-400">it is not the page winning.</span>}
                   </p>
                 ) : (
-                  <p className="text-muted-foreground">No target page set for this keyword. Set one in the Rank Tracker or the Game Plan and this report says whether it is the page winning.</p>
+                  <p className="text-muted-foreground">No target page set for this keyword. Set one in the SERP Tracker or the Game Plan and this report says whether it is the page winning.</p>
                 )}
                 <p className="mt-1 text-muted-foreground">
                   {swaps === undefined

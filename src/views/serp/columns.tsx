@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// SERP Tracker — table column definitions. Mirrors marketplace/columns.tsx's
+// SERP Explorer — table column definitions. Mirrors marketplace/columns.tsx's
 // conventions (module-level defs, ColumnMetaRL, sortUndefined:"last").
 // ---------------------------------------------------------------------------
 
@@ -13,7 +13,7 @@ import { checkCost, fmtUsd } from "@/lib/serp/balance";
 /** A SerpCheck row with the project-domain match pre-computed (see SerpTracker.tsx) — kept out of the stored row itself since it's derived, not raw data. */
 export type SerpCheckRow = SerpCheck & { domainMatch: DomainMatch };
 
-const SCOPE_LABEL: Record<SerpLocationScope, string> = { local: "Local", state: "State" };
+const SCOPE_LABEL: Record<SerpLocationScope, string> = { local: "At a place", state: "Across a state" };
 
 /**
  * A check that failed — a bad location name, a timeout, an empty DataForSEO
@@ -49,9 +49,9 @@ export const serpCheckColumns: ColumnDef<SerpCheckRow, unknown>[] = [
   {
     id: "scope",
     accessorFn: (r) => r.locationScope,
-    header: "Scope",
-    size: 90,
-    meta: { label: "Scope" } satisfies ColumnMetaRL,
+    header: "Where",
+    size: 130,
+    meta: { label: "Where (a place, or a whole state)" } satisfies ColumnMetaRL,
     cell: ({ row }) => (
       <Badge variant={row.original.locationScope === "state" ? "default" : "outline"}>
         {SCOPE_LABEL[row.original.locationScope]}
@@ -81,10 +81,10 @@ export const serpCheckColumns: ColumnDef<SerpCheckRow, unknown>[] = [
     // position zero, which is what it is.
     accessorFn: (r) =>
       r.error ? undefined : r.domainMatch.featuredSnippet ? 0 : r.domainMatch.organicPosition,
-    header: "Organic #",
+    header: "Google #",
     size: 130,
     sortUndefined: "last",
-    meta: { label: "Organic position", align: "right" } satisfies ColumnMetaRL,
+    meta: { label: "Google position", align: "right" } satisfies ColumnMetaRL,
     cell: ({ row }) => {
       if (row.original.error) return <CheckFailed error={row.original.error} />;
       const { organicPosition: pos, featuredSnippet } = row.original.domainMatch;
@@ -98,7 +98,7 @@ export const serpCheckColumns: ColumnDef<SerpCheckRow, unknown>[] = [
       return pos != null ? (
         <span className="tabular-nums font-medium text-emerald-700">#{pos}</span>
       ) : (
-        <span className="text-amber-700" title="The check ran and this site was not among the organic results it returned">
+        <span className="text-amber-700" title="The check ran and this site was not among the Google results it returned">
           {organicLabel(row.original.items, undefined)}
         </span>
       );
@@ -110,11 +110,11 @@ export const serpCheckColumns: ColumnDef<SerpCheckRow, unknown>[] = [
     // shown" and failed checks (undefined, always last).
     accessorFn: (r) =>
       r.error ? undefined : r.domainMatch.localPackPosition ?? (r.itemTypes.includes("local_pack") ? 99 : undefined),
-    header: "Local pack",
+    header: "Map pack",
     size: 140,
     sortUndefined: "last",
     meta: {
-      label: "Local pack",
+      label: "Map pack",
       // The 99 above is a sort key for "shown, not you", not a position: the CSV says what it means.
       exportValue: (r: SerpCheckRow) => (r.error ? "check failed" : r.domainMatch.localPackPosition ?? (r.itemTypes.includes("local_pack") ? "not in pack" : "no pack shown")),
     } satisfies ColumnMetaRL,
@@ -123,8 +123,8 @@ export const serpCheckColumns: ColumnDef<SerpCheckRow, unknown>[] = [
       const mine = row.original.domainMatch.localPackPosition;
       const present = row.original.itemTypes.includes("local_pack");
       if (mine != null) return <span className="tabular-nums font-medium text-emerald-700">#{mine} in pack</span>;
-      if (present) return <span className="text-amber-700" title="Google showed a local pack; this client was not in it">{localPackLabel(row.original.items, undefined)}</span>;
-      return <span className="text-muted-foreground" title="Google showed no local pack for this search">No pack shown</span>;
+      if (present) return <span className="text-amber-700" title="Google showed a map pack; this client was not in it">{localPackLabel(row.original.items, undefined)}</span>;
+      return <span className="text-muted-foreground" title="Google showed no map pack for this search">No pack shown</span>;
     },
   },
   {

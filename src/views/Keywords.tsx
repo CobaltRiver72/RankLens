@@ -118,7 +118,7 @@ export function Keywords() {
   if (!activeSnapshotId) {
     return (
       <FillView>
-        <PageHeader title="Keywords" subtitle="Every query in the active snapshot." />
+        <PageHeader title="Search Console keywords" subtitle="Every query in the active snapshot." />
         <EmptyState
           icon={Search}
           title="No keywords yet"
@@ -136,7 +136,7 @@ export function Keywords() {
   return (
     <FillView>
       <PageHeader
-        title="Keywords"
+        title="Search Console keywords"
         subtitle={
           scope === "all"
             ? allLoading

@@ -35,7 +35,7 @@ export function Competitors({ project, goSettings }: { project: Project; goSetti
     );
   return (
     <div className="h-full space-y-4 overflow-auto pb-6 scrollbar-thin">
-      <p className="text-xs text-muted-foreground">From the newest cycle ({data.runs} answers). A competitor is a business you track on Rank Tracker or Competitors; the answers are matched to it by name and web address (aliases are in Settings).</p>
+      <p className="text-xs text-muted-foreground">From the newest cycle ({data.runs} answers). A competitor is a business you track on SERP Tracker or Competitors; the answers are matched to it by name and web address (aliases are in Settings).</p>
       {data.competitors.length === 0 ? (
         <p className="text-sm text-muted-foreground">No tracked competitor was named in the newest answers.</p>
       ) : (

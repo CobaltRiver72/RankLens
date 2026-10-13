@@ -1,11 +1,11 @@
-// Rank Tracker — tracked keywords, position history with provenance, movers,
+// SERP Tracker — tracked keywords, position history with provenance, movers,
 // SERP snapshots, and target pages.
 //
 // Where positions come from, and what each source is:
 //   gsc        — Search Console, per day, from the server's lifetime store:
 //                the average position across every location and device
 //                Google saw. Also says WHICH URL ranked each day.
-//   dataforseo — a SERP check the app ran (Rank Tracker → SERP Tracker) for one
+//   dataforseo — a SERP check the app ran (SERP Tracker → SERP Explorer) for one
 //                location and device, at one moment: the real results page.
 //   ahrefs     — not stored by RankLens per day; never invented here.
 // The browser's own per-day cache (rankFact) is never uploaded, so it is not a
@@ -45,14 +45,14 @@ async function runSerpJob(items) {
     const body = await r.json().catch(() => null);
     if (r.ok && (body?.status === "done" || body?.status === "error")) return { jobId: started.jobId, ...body };
     if (r.status === 404) throw new Error("The companion lost the SERP job (it restarted); results already bought could not be collected.");
-    if (Date.now() > deadline) throw new Error(`The SERP job ${started.jobId} is still running after 10 minutes; open SERP Tracker in the app to collect it.`);
+    if (Date.now() > deadline) throw new Error(`The SERP job ${started.jobId} is still running after 10 minutes; open SERP Explorer in the app to collect it.`);
   }
 }
 
 const DEVICE = z.enum(["desktop", "mobile"]);
 const PRIORITY = z.enum(["low", "medium", "high"]);
 
-// One definition of "same page", shared with the Rank Tracker screen.
+// One definition of "same page", shared with the SERP Tracker screen.
 export { pageKey } from "../../src/lib/rank/trackedPositions.ts";
 import { pageKey, summarizeTracked } from "../../src/lib/rank/trackedPositions.ts";
 
@@ -104,7 +104,7 @@ const serpMatches = (c, keyword, o = {}) =>
   (!o.location || (c.locationName || "").toLowerCase().includes(o.location.toLowerCase()));
 
 /**
- * Every good Google check of one keyword since `fromDay`, from the history the Rank Tracker reads: the server's market store
+ * Every good Google check of one keyword since `fromDay`, from the history the SERP Tracker reads: the server's market store
  * (scheduled, by hand and Claude's, up to 100 result rows each), plus any check still only in the vault because the server has
  * not copied it into the store yet. The vault alone holds just the newest scheduled check per keyword.
  */
@@ -127,7 +127,7 @@ export function registerRankTools(server) {
     {
       title: "List tracked keywords",
       description:
-        "A client's tracked-keyword roster in ONE call: target page, location, device, priority, tags and which position sources exist, and (positions: true, the default) each keyword's rank table as the Rank Tracker shows it: 7-day position and its change, 28-day average, clicks, the URL ranking now and over 28 days, wrong-page and URL-swap flags (targetNotRanking when the target page doesn't rank at all), the latest Google check's position and move, the Local Finder position when that is on, the chosen competitors' positions in that check, where it is checked from, and its schedule. Read-only: it never runs a check (run_serp_check does). positions: false returns only the roster.",
+        "A client's tracked-keyword roster in ONE call: target page, location, device, priority, tags and which position sources exist, and (positions: true, the default) each keyword's rank table as the SERP Tracker shows it: 7-day position and its change, 28-day average, clicks, the URL ranking now and over 28 days, wrong-page and URL-swap flags (targetNotRanking when the target page doesn't rank at all), the latest Google check's position and move, the Local Finder position when that is on, the chosen competitors' positions in that check, where it is checked from, and its schedule. Read-only: it never runs a check (run_serp_check does). positions: false returns only the roster.",
       inputSchema: {
         project: PROJECT,
         status: z.enum(["active", "retired", "all"]).optional().describe("Default active."),
@@ -262,7 +262,7 @@ export function registerRankTools(server) {
     {
       title: "Rank movers",
       description:
-        "Biggest position gains and losses between two periods (default: the range vs the same-length period before it), plus keywords that entered or left the top 3 / 10 / 20. Search Console data. scope tracked limits it to the roster. Also: mixAdjusted (portfolio position with both halves weighted by the earlier period's impressions, so a shift in traffic mix can't explain the change) and googleAnomaly (true when a period overlaps Google's 2025-05-13 → 2026-04-27 logging error, which skewed average position: lead with clicks then). table: true adds the full before/after table of every keyword in either period (paged), the Rank Tracker's comparison.",
+        "Biggest position gains and losses between two periods (default: the range vs the same-length period before it), plus keywords that entered or left the top 3 / 10 / 20. Search Console data. scope tracked limits it to the roster. Also: mixAdjusted (portfolio position with both halves weighted by the earlier period's impressions, so a shift in traffic mix can't explain the change) and googleAnomaly (true when a period overlaps Google's 2025-05-13 → 2026-04-27 logging error, which skewed average position: lead with clicks then). table: true adds the full before/after table of every keyword in either period (paged), the SERP Tracker's comparison.",
       inputSchema: {
         project: PROJECT,
         start: DAY.optional().describe("Default 28 days before end."),
@@ -352,7 +352,7 @@ export function registerRankTools(server) {
       const checks = all.filter((c) => serpMatches(c, keyword, { device, location }) && c.checkedAt <= cut).sort((a, b) => b.checkedAt - a.checkedAt);
       const check = checks[0];
       if (!check) {
-        return json({ project: projectRef(p), keyword, found: false, note: "No SERP check for this keyword (and location/device) yet. Run one in RankLens → SERP Tracker." });
+        return json({ project: projectRef(p), keyword, found: false, note: "No SERP check for this keyword (and location/device) yet. Run one in RankLens → SERP Explorer." });
       }
       const domain = projectDomain(p);
       // A newer check of this keyword that looked wrong was set aside (kept, never deleted): say so beside the one shown.
@@ -414,7 +414,7 @@ export function registerRankTools(server) {
     "add_tracked_keyword",
     {
       title: "Track a keyword",
-      description: "Add a keyword to a client's Rank Tracker roster (idempotent: an active one is returned as is; a retired one is reactivated).",
+      description: "Add a keyword to a client's SERP Tracker roster (idempotent: an active one is returned as is; a retired one is reactivated).",
       inputSchema: { project: PROJECT, keyword: z.string().min(1).max(300), ...TRACK_FIELDS, dryRun: DRY_RUN },
     },
     guarded(async ({ project, keyword, dryRun, ...rest }) => {
@@ -498,7 +498,7 @@ export function registerRankTools(server) {
     {
       title: "Run a SERP check",
       description:
-        'Check real Google results (DataForSEO) for a client\'s keywords — by default its tracked keywords, each at its saved location and device. Without confirm: true it only returns the plan and the estimated cost (it spends DataForSEO money). Keywords checked at the same location and device in the last 12 hours are skipped unless recheck. Results are saved as SERP checks, visible in SERP Tracker and serp_snapshot.',
+        'Check real Google results (DataForSEO) for a client\'s keywords — by default its tracked keywords, each at its saved location and device. Without confirm: true it only returns the plan and the estimated cost (it spends DataForSEO money). Keywords checked at the same location and device in the last 12 hours are skipped unless recheck. Results are saved as SERP checks, visible in SERP Explorer and serp_snapshot.',
       inputSchema: {
         project: PROJECT,
         keywords: z.union([z.literal("tracked"), z.array(z.string().min(1)).min(1).max(100)]).optional().describe('"tracked" (default) or a list of keywords.'),
@@ -618,7 +618,7 @@ export function registerRankTools(server) {
       }
       return json({
         project: projectRef(p),
-        summary: `Ran ${saved.length} SERP check(s)${errors.length ? `; ${errors.length} problem(s)` : ""}. Saved to SERP Tracker.`,
+        summary: `Ran ${saved.length} SERP check(s)${errors.length ? `; ${errors.length} problem(s)` : ""}. Saved to SERP Explorer.`,
         dryRun: false,
         wrote: saved.length > 0,
         results: saved,

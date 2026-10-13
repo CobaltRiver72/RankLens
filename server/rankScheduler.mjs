@@ -13,7 +13,7 @@
 //     run stops and says so, and the rest waits for the next tick;
 //   - results go to the market store (server/marketStore.mjs: the history),
 //     and the LATEST scheduled check per keyword + location + device is put
-//     in the vault as one serpCheck row with a fixed id, so the SERP Tracker
+//     in the vault as one serpCheck row with a fixed id, so the SERP Explorer
 //     shows it and the vault never grows by more than one row per keyword;
 //   - checks made by hand or by Claude (serpCheck rows in the vault) are
 //     copied into the market store too, so the history has everything.

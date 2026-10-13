@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// SERP Tracker — real keyword SERP snapshots via DataForSEO's Google Organic
+// SERP Explorer — real keyword SERP snapshots via DataForSEO's Google Organic
 // Advanced endpoint (see companion/providers/dataforseo.mjs's serpCheck()).
 //
 // "Local" and "state-level" are NOT two different data sources — both run the

@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// SERP Tracker — browser-side client for the companion's `serp-check` job
+// SERP Explorer — browser-side client for the companion's `serp-check` job
 // kind (see companion/providers/dataforseo.mjs). Always DataForSEO — the
 // companion itself rejects any other provider name for this job kind.
 //
@@ -7,7 +7,7 @@
 // gating on `VerifyConfig.provider === "dataforseo"`: `provider` selects
 // which SERP source powers the unrelated index-check feature (a user may
 // have switched that to "serper" while still holding valid DataForSEO
-// credentials) — SERP Tracker has its own independent requirement on the
+// credentials) — SERP Explorer has its own independent requirement on the
 // same stored credentials, not on which one is "active" for index checks.
 // ---------------------------------------------------------------------------
 
@@ -63,7 +63,7 @@ function requireDataForSeoCreds(): { login: string; password: string; mode: "sta
   const password = credential(cfg.dataforseoPassword).trim();
   if (!login || !password) {
     throw new Error(
-      "SERP Tracker needs a DataForSEO login/password — open Verify settings and add your DataForSEO credentials (the same ones used for index checks).",
+      "SERP Explorer needs a DataForSEO login/password — open Verify settings and add your DataForSEO credentials (the same ones used for index checks).",
     );
   }
   return { login, password, mode };
@@ -145,7 +145,7 @@ export interface SerpRunOutcome {
 // failed poll or a companion restart threw away results that were already paid
 // for, while the job ran on — and the panel came back idle, inviting the same
 // keywords to be bought again. So a job is written down the moment it exists
-// and crossed off only once its rows are stored, and reopening SERP Tracker
+// and crossed off only once its rows are stored, and reopening SERP Explorer
 // collects anything still written down. Collecting is a free GET: nothing in
 // this file ever posts a paid job except runSerpChecks, on an explicit run.
 
@@ -301,7 +301,7 @@ async function pollSerpJob(
       failingSince ||= Date.now();
       if (Date.now() - failingSince > POLL_OUTAGE_MS) {
         throw new Error(
-          "Lost contact with the companion for five minutes. The check may still be running — reopen SERP Tracker to collect its results.",
+          "Lost contact with the companion for five minutes. The check may still be running — reopen SERP Explorer to collect its results.",
         );
       }
       report(entry.last?.pct ?? 1, "The companion is not answering — still trying…");
@@ -543,7 +543,7 @@ function nameKey(raw: string | undefined): string {
  * Does one SERP item belong to the project's own domain? The host, or a
  * subdomain of it (shop.acme.com is acme.com's), the same rule as the Rank
  * Tracker's positionOf (lib/rank/competitors.ts). This used to be exact-host
- * only, so the same check read "#4" on Rank Tracker and "Not in top 20" here
+ * only, so the same check read "#4" on SERP Tracker and "Not in top 20" here
  * when the result was on a subdomain.
  * A local-pack listing may also match on the client's phone number or its
  * exact Business Profile name — see ListingIdentity.

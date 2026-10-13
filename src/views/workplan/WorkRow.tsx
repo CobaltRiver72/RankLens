@@ -54,7 +54,7 @@ export function WorkRow({
   focusRef?: ((el: HTMLElement | null) => void) | undefined;
 }) {
   // Marking done asks WHEN. Without this the date is always today, so a week of work logged on Friday lands five interventions on
-  // Friday, and the Rank Tracker pivots on that date: it would drag pre-change days into the "after" window.
+  // Friday, and the SERP Tracker pivots on that date: it would drag pre-change days into the "after" window.
   const [picking, setPicking] = React.useState(false);
   const [when, setWhen] = React.useState(todayIso());
   const update = onUpdate ?? (async () => {});

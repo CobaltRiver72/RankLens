@@ -239,7 +239,7 @@ Log a dated event on a client's timeline: a launch, redirect, title/meta/content
 
 ### `add_tracked_keyword`
 
-Add a keyword to a client's Rank Tracker roster (idempotent: an active one is returned as is; a retired one is reactivated).
+Add a keyword to a client's SERP Tracker roster (idempotent: an active one is returned as is; a retired one is reactivated).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -285,7 +285,7 @@ Set the page a tracked keyword should rank with, then check which URL actually r
 
 ### `run_serp_check`
 
-Check real Google results (DataForSEO) for a client's keywords — by default its tracked keywords, each at its saved location and device. Without confirm: true it only returns the plan and the estimated cost (it spends DataForSEO money). Keywords checked at the same location and device in the last 12 hours are skipped unless recheck. Results are saved as SERP checks, visible in SERP Tracker and serp_snapshot.
+Check real Google results (DataForSEO) for a client's keywords — by default its tracked keywords, each at its saved location and device. Without confirm: true it only returns the plan and the estimated cost (it spends DataForSEO money). Keywords checked at the same location and device in the last 12 hours are skipped unless recheck. Results are saved as SERP checks, visible in SERP Explorer and serp_snapshot.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1447,7 +1447,7 @@ A client's timeline events, oldest first, optionally within a date range or of o
 
 ### `list_tracked_keywords`
 
-A client's tracked-keyword roster in ONE call: target page, location, device, priority, tags and which position sources exist, and (positions: true, the default) each keyword's rank table as the Rank Tracker shows it: 7-day position and its change, 28-day average, clicks, the URL ranking now and over 28 days, wrong-page and URL-swap flags (targetNotRanking when the target page doesn't rank at all), the latest Google check's position and move, the Local Finder position when that is on, the chosen competitors' positions in that check, where it is checked from, and its schedule. Read-only: it never runs a check (run_serp_check does). positions: false returns only the roster.
+A client's tracked-keyword roster in ONE call: target page, location, device, priority, tags and which position sources exist, and (positions: true, the default) each keyword's rank table as the SERP Tracker shows it: 7-day position and its change, 28-day average, clicks, the URL ranking now and over 28 days, wrong-page and URL-swap flags (targetNotRanking when the target page doesn't rank at all), the latest Google check's position and move, the Local Finder position when that is on, the chosen competitors' positions in that check, where it is checked from, and its schedule. Read-only: it never runs a check (run_serp_check does). positions: false returns only the roster.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1471,7 +1471,7 @@ Day-by-day position for one keyword (or one page) over a range, every point with
 
 ### `rank_movers`
 
-Biggest position gains and losses between two periods (default: the range vs the same-length period before it), plus keywords that entered or left the top 3 / 10 / 20. Search Console data. scope tracked limits it to the roster. Also: mixAdjusted (portfolio position with both halves weighted by the earlier period's impressions, so a shift in traffic mix can't explain the change) and googleAnomaly (true when a period overlaps Google's 2025-05-13 → 2026-04-27 logging error, which skewed average position: lead with clicks then). table: true adds the full before/after table of every keyword in either period (paged), the Rank Tracker's comparison.
+Biggest position gains and losses between two periods (default: the range vs the same-length period before it), plus keywords that entered or left the top 3 / 10 / 20. Search Console data. scope tracked limits it to the roster. Also: mixAdjusted (portfolio position with both halves weighted by the earlier period's impressions, so a shift in traffic mix can't explain the change) and googleAnomaly (true when a period overlaps Google's 2025-05-13 → 2026-04-27 logging error, which skewed average position: lead with clicks then). table: true adds the full before/after table of every keyword in either period (paged), the SERP Tracker's comparison.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2076,7 +2076,7 @@ Read-only. LinkMap's stored results for a client: with itemId (score_placement, 
 
 ### `linkmap_workspace`
 
-Read-only. `what: requests` (default): the Google checks LinkMap asks the owner for (a search, its place, why, the page it is for), with the total price at the depth LinkMap reads (the top 10) and the ones already run or declined. The owner runs them in SERP Tracker ("LinkMap asks for these checks"), or you run them with run_serp_check (keywords: the searches, location, depth 10) after showing the estimate and getting the owner's yes: LinkMap can't start a paid check, and neither can this tool. `what: patches`: the page patches LinkMap handed to the web team (page, summary, what changed, content and link scores before and after, the keyword, the Planning version, the layer), newest first; each is also a dated event on the client's timeline (client_timeline, source patch) that change_outcome / "Did it work?" reads; pass `page` for one page's. `what: revisions`: the edited backlink articles LinkMap wrote back, waiting for the owner to use or dismiss (pass `itemId` for one Link Plan item's, with the text); the owner's article is never overwritten. Text already passed RankLens's hard rules.
+Read-only. `what: requests` (default): the Google checks LinkMap asks the owner for (a search, its place, why, the page it is for), with the total price at the depth LinkMap reads (the top 10) and the ones already run or declined. The owner runs them in SERP Explorer ("LinkMap asks for these checks"), or you run them with run_serp_check (keywords: the searches, location, depth 10) after showing the estimate and getting the owner's yes: LinkMap can't start a paid check, and neither can this tool. `what: patches`: the page patches LinkMap handed to the web team (page, summary, what changed, content and link scores before and after, the keyword, the Planning version, the layer), newest first; each is also a dated event on the client's timeline (client_timeline, source patch) that change_outcome / "Did it work?" reads; pass `page` for one page's. `what: revisions`: the edited backlink articles LinkMap wrote back, waiting for the owner to use or dismiss (pass `itemId` for one Link Plan item's, with the text); the owner's article is never overwritten. Text already passed RankLens's hard rules.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

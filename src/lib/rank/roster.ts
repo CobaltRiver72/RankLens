@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // The tracked-keyword roster, written from more than one place.
 //
-// Rank Tracker adds keywords by starring them; the Services tab adds them by
+// SERP Tracker adds keywords by starring them; the Services tab adds them by
 // naming what a page is meant to win. Both end up in the same table, so both go
 // through here — a second writer that rebuilt the row from scratch would erase
 // whatever the first one had set on it.

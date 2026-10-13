@@ -17,7 +17,7 @@
 //   GET  /api/linkmap/patches?client=[&page=]                   the patches handed over, newest first (the MCP reads them here)
 //
 // NOTHING HERE SPENDS. A request is a line on a list; the owner's "Run" is the app's own estimate → confirm → run path through the spend guard
-// (SERP Tracker), never anything LinkMap or this file can start. Posts need the client's "Send to LinkMap" switch ON. Every text LinkMap wrote
+// (SERP Explorer), never anything LinkMap or this file can start. Posts need the client's "Send to LinkMap" switch ON. Every text LinkMap wrote
 // passes the hard-rule guard (lmGuard.mjs) when it is shown.
 // ---------------------------------------------------------------------------
 

@@ -59,8 +59,8 @@ const NAV_GROUPS: { id: string; label: string; items: NavItem[] }[] = [
     id: "visibility",
     label: "Search & visibility",
     items: [
-      { key: "ranktracker", label: "Rank Tracker", icon: LineChart },
-      { key: "serp", label: "SERP Tracker", icon: Radar },
+      { key: "ranktracker", label: "SERP Tracker", icon: LineChart },
+      { key: "serp", label: "SERP Explorer", icon: Radar },
       { key: "local", label: "Local", icon: MapPin },
       { key: "competitors", label: "Competitors", icon: Swords },
       { key: "ai", label: "AI Visibility", icon: Sparkles },
@@ -70,7 +70,7 @@ const NAV_GROUPS: { id: string; label: string; items: NavItem[] }[] = [
     id: "gsc",
     label: "Search Console data",
     items: [
-      { key: "keywords", label: "Keywords", icon: Search },
+      { key: "keywords", label: "Search Console keywords", icon: Search },
       { key: "pages", label: "Pages", icon: FileText },
       { key: "cannibal", label: "Cannibalisation", icon: GitCompareArrows },
     ],

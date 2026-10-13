@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
 // What LinkMap said (docs/LINKMAP-API-CONTRACT.md §5): a planned or live link's score in the kit sheet, a value / ROI cell in
-// the Link Plan, and a keyword's target page changes in Rank Tracker.
+// the Link Plan, and a keyword's target page changes in SERP Tracker.
 //
 // Everything is a SUGGESTION and an ESTIMATE until "Did it work?" has calibrated the weights on real results: it says so
 // while `estimate` is true. A result made without Jev says "Jev not run" and its numbers are upper bounds. RankLens only
@@ -334,7 +334,7 @@ export function PlacementScoreCard({ projectId, itemId, live }: { projectId: str
   );
 }
 
-/** Rank Tracker → a keyword → its target page: what LinkMap says the page needs ("Page changes"). */
+/** SERP Tracker → a keyword → its target page: what LinkMap says the page needs ("Page changes"). */
 export function PageChangesCard({ projectId, pageUrl, keyword }: { projectId: string; pageUrl: string; keyword: string }) {
   const { state, error, refresh } = useSubject<PageScore>(() => lmPageResult(projectId, pageUrl, keyword), `${projectId}|${pageUrl}|${keyword}`);
   const domain = useClientDomain(projectId);

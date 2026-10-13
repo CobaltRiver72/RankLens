@@ -208,7 +208,7 @@ export function whatItTakes(input: { keyword: string; today: string; client: Wit
   const basis = above.filter((c) => c.hasLinkData && !!c.page).slice(0, 3);
   if (mapOnly.length) notes.push(`${mapOnly.map((c) => c.domain).join(", ")} ${mapOnly.length === 1 ? "is" : "are"} above you in the map pack but ${mapOnly.length === 1 ? "has" : "have"} no page in Google's organic results, so ${mapOnly.length === 1 ? "its" : "their"} links aren't counted into the page numbers.`);
   const empty = { keyword: input.keyword, client, competitors, mapPack, basis: basis.map((b) => b.domain), anchorPlan: {}, anchorIdeas: [], sitesFirst: [], plan: [], notes };
-  if (!client.page) notes.push("This keyword has no target page: set one (Rank Tracker → Target page) so links are counted to the page that should win.");
+  if (!client.page) notes.push("This keyword has no target page: set one (SERP Tracker → Target page) so links are counted to the page that should win.");
   if (!basis.length) {
     if (!above.length) notes.push(client.position != null ? `Nothing to close: no chosen competitor ranks above you (#${client.position}).` : "No chosen competitor appears in the latest check.");
     return { ...empty, target: null, need: null };

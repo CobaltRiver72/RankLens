@@ -66,7 +66,7 @@ export function generatePrompts(o: { clientName: string; keywords: readonly Keyw
     push(kind("commercial", `Who is the best for ${s.service}${where}?`, { keyword: s.keyword }));
     push(kind("question", `How much does ${s.service}${where} cost, and who does it well?`, { keyword: s.keyword }));
   }
-  if (!services.length) notes.push("No tracked keywords with a service in them yet: add some in Rank Tracker, or write prompts by hand.");
+  if (!services.length) notes.push("No tracked keywords with a service in them yet: add some in SERP Tracker, or write prompts by hand.");
 
   // About the business, and against its competitors.
   const name = o.clientName;
@@ -77,7 +77,7 @@ export function generatePrompts(o: { clientName: string; keywords: readonly Keyw
   push(kind("brand", `Is ${name} worth it?`));
   if (services[1]) push(kind("brand", `Does ${name} do ${services[1].service}${where}?`, { keyword: services[1].keyword }));
   for (const c of o.competitors.slice(0, 2)) push(kind("compare", `${name} vs ${c}: which is better${where}?`));
-  if (!o.competitors.length) notes.push("No competitors chosen yet, so no 'versus' prompts were made: choose them in Rank Tracker.");
+  if (!o.competitors.length) notes.push("No competitors chosen yet, so no 'versus' prompts were made: choose them in SERP Tracker.");
 
   // "Near me": only where a coordinate is sent.
   if (o.point) for (const s of services.slice(0, 3)) push(kind("near-me", `${s.service} near me`, { keyword: s.keyword }));

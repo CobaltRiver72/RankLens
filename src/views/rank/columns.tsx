@@ -14,7 +14,7 @@ import { cn, fmtPos } from "@/lib/utils";
  * enough to make a long table stutter. A static polyline needs no measurement
  * because the viewBox does the scaling.
  */
-function MiniSpark({ values }: { values: number[] }) {
+export function MiniSpark({ values }: { values: number[] }) {
   if (values.length < 2) return <span className="text-muted-foreground">—</span>;
   const min = Math.min(...values);
   const max = Math.max(...values);

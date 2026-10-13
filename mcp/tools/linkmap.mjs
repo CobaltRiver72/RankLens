@@ -118,7 +118,7 @@ export function registerLinkmapTools(server) {
     {
       title: "What LinkMap's Planning workspace has handed over",
       description:
-        "Read-only. `what: requests` (default): the Google checks LinkMap asks the owner for (a search, its place, why, the page it is for), with the total price at the depth LinkMap reads (the top 10) and the ones already run or declined. The owner runs them in SERP Tracker (\"LinkMap asks for these checks\"), or you run them with run_serp_check (keywords: the searches, location, depth 10) after showing the estimate and getting the owner's yes: LinkMap can't start a paid check, and neither can this tool. `what: patches`: the page patches LinkMap handed to the web team (page, summary, what changed, content and link scores before and after, the keyword, the Planning version, the layer), newest first; each is also a dated event on the client's timeline (client_timeline, source patch) that change_outcome / \"Did it work?\" reads; pass `page` for one page's. `what: revisions`: the edited backlink articles LinkMap wrote back, waiting for the owner to use or dismiss (pass `itemId` for one Link Plan item's, with the text); the owner's article is never overwritten. Text already passed RankLens's hard rules.",
+        "Read-only. `what: requests` (default): the Google checks LinkMap asks the owner for (a search, its place, why, the page it is for), with the total price at the depth LinkMap reads (the top 10) and the ones already run or declined. The owner runs them in SERP Explorer (\"LinkMap asks for these checks\"), or you run them with run_serp_check (keywords: the searches, location, depth 10) after showing the estimate and getting the owner's yes: LinkMap can't start a paid check, and neither can this tool. `what: patches`: the page patches LinkMap handed to the web team (page, summary, what changed, content and link scores before and after, the keyword, the Planning version, the layer), newest first; each is also a dated event on the client's timeline (client_timeline, source patch) that change_outcome / \"Did it work?\" reads; pass `page` for one page's. `what: revisions`: the edited backlink articles LinkMap wrote back, waiting for the owner to use or dismiss (pass `itemId` for one Link Plan item's, with the text); the owner's article is never overwritten. Text already passed RankLens's hard rules.",
       inputSchema: {
         project: PROJECT,
         what: z.enum(["requests", "patches", "revisions"]).optional().describe("Default requests."),
@@ -145,7 +145,7 @@ export function registerLinkmapTools(server) {
         estimate: { checks: out.open.length, depth: 10, perCheckUsd: per, totalUsd: +(out.open.length * per).toFixed(4), queue: "standard", note: "DataForSEO's standard queue; live mode costs more." },
         requests: out.open.map((r) => ({ query: r.query, location: r.location, device: r.device, why: r.why, page: r.page, askedAt: r.askedAt })),
         recent: out.recent.map((r) => ({ query: r.query, location: r.location, device: r.device, state: r.state, decidedAt: r.decidedAt })),
-        note: out.open.length ? "Nothing has been spent. The owner runs these in SERP Tracker, or run_serp_check with confirm: true after the owner says yes to the price." : "No open requests.",
+        note: out.open.length ? "Nothing has been spent. The owner runs these in SERP Explorer, or run_serp_check with confirm: true after the owner says yes to the price." : "No open requests.",
       });
     }),
   );

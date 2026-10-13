@@ -93,7 +93,7 @@ Note the snapshot is the whole database — hundreds of thousands of rows. It is
 fetched once per cache window and reduced before anything reaches the model;
 tools aggregate rather than dump, and that pattern must be kept.
 
-`rankFact` (the Rank Tracker's per-day positions) is deliberately **not** in the
+`rankFact` (the SERP Tracker's per-day positions) is deliberately **not** in the
 vault, so it is not available through this source. Everything else is.
 
 **B. From exported files (offline).** Point the server at a folder of

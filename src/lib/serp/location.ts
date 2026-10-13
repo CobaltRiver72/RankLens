@@ -5,7 +5,7 @@
 // FL", "Naples FL", "Naples, Florida" — while DataForSEO wants its own
 // location_name, "Naples,Florida,United States". This turns the first into
 // the second so a tracked keyword can be checked where it was meant to be
-// tracked, from the SERP Tracker or the MCP alike. A string already in
+// tracked, from the SERP Explorer or the MCP alike. A string already in
 // DataForSEO's form is passed through; anything unreadable returns null
 // rather than a guess, because a wrong location is a paid check of the wrong
 // results page.

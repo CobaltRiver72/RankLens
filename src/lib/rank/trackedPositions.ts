@@ -3,7 +3,7 @@
 // rows: where it ranks, which URL ranks for it, how often that URL changed,
 // and whether it is the page the keyword is meant to win.
 //
-// Shared by the Rank Tracker screen and the MCP's rank_history, so the two
+// Shared by the SERP Tracker screen and the MCP's rank_history, so the two
 // can never tell the operator different stories about the same keyword. Both
 // feed it the same thing: the lifetime store's day-by-day series for the
 // keyword and its per-day keyword × page rows.

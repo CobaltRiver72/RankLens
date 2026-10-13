@@ -373,11 +373,11 @@ export class RankLensDB extends Dexie {
   domainMetricsResult!: EntityTable<DomainMetricsResult, "id">;
   // Link Marketplace (v6) — GLOBAL vendor directory, not project-scoped (see marketplace/types.ts).
   linkVendor!: EntityTable<LinkVendor, "id">;
-  // SERP Tracker (v7) — project-scoped keyword SERP history (local + state-level).
+  // SERP Explorer (v7) — project-scoped keyword SERP history (local + state-level).
   serpCheck!: EntityTable<SerpCheck, "id">;
   // Bulk-import run checkpoints (v8) — per-browser, deliberately NOT vault-synced.
   marketplaceImportRun!: EntityTable<MarketplaceImportRun, "id">;
-  // Rank Tracker (v10). rankFact is a large, re-fetchable CACHE and is NOT
+  // SERP Tracker (v10). rankFact is a large, re-fetchable CACHE and is NOT
   // vault-synced; trackedKeyword is the small hand-made roster and is.
   rankFact!: EntityTable<RankFact, "id">;
   trackedKeyword!: EntityTable<TrackedKeyword, "id">;
@@ -466,7 +466,7 @@ export class RankLensDB extends Dexie {
     this.version(6).stores({
       linkVendor: "id, domain, status",
     });
-    // v7: SERP Tracker — permanent per-project keyword SERP history (each run
+    // v7: SERP Explorer — permanent per-project keyword SERP history (each run
     // adds new rows, never overwrites a prior check — same rule as
     // verificationResult/domainMetricsResult).
     this.version(7).stores({
@@ -531,7 +531,7 @@ export class RankLensDB extends Dexie {
       domainMetricsResult: "id, projectId, checkedAt, host, [projectId+kind+domainKey]",
     });
 
-    // v10 — Rank Tracker.
+    // v10 — SERP Tracker.
     //
     // rankFact carries the two compound indexes the feature actually reads by:
     // [projectId+date] for "the window between these two dates" (the before/after

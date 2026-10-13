@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Rank Tracker — per-day, per-keyword position history.
+// SERP Tracker — per-day, per-keyword position history.
 //
 // Why this exists as its own table rather than another column on queryRow:
 // queryRow is stored PER SNAPSHOT and aggregated over that snapshot's whole
@@ -114,7 +114,7 @@ export function trackedKeywordId(projectId: string, query: string): string {
  *
  * Search Console reports queries lower-cased, but the Services tab tracks
  * keywords as they were typed. Keyed on the raw string, "Window Tint Riverton"
- * tracked as a money keyword never lit its star in Rank Tracker, and starring
+ * tracked as a money keyword never lit its star in SERP Tracker, and starring
  * it there made a second, tierless row beside it.
  */
 export function rosterKey(query: string): string {

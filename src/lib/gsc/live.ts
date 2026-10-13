@@ -518,7 +518,7 @@ export async function syncClient(projectId: string, onProgress?: (msg: string) =
   }
 }
 
-// --- one keyword's daily history, for the Rank Tracker ---------------------------
+// --- one keyword's daily history, for the SERP Tracker ---------------------------
 
 export interface KeywordHistory {
   series: { date: string; position: number; clicks: number; impressions: number }[];
@@ -530,7 +530,7 @@ const historyCache = new Map<string, { at: number; promise: Promise<KeywordHisto
 /**
  * A keyword's day-by-day position and the pages that ranked for it each day,
  * from the lifetime store — the same two reads the MCP's rank_history makes,
- * so the Rank Tracker and Claude always agree. Cached in memory for ten minutes.
+ * so the SERP Tracker and Claude always agree. Cached in memory for ten minutes.
  */
 export function keywordHistory(client: LiveClient, query: string, start: string, end: string): Promise<KeywordHistory> {
   const k = `${client.clientId}|${query}|${start}|${end}`;

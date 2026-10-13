@@ -1,4 +1,4 @@
-// "Report screenshots" in Rank Tracker (docs/LOCAL-AND-AI-PLAN.md, phase R): a picture of what Google showed for the client's most important keywords,
+// "Report screenshots" in SERP Tracker (docs/LOCAL-AND-AI-PLAN.md, phase R): a picture of what Google showed for the client's most important keywords,
 // once a month, kept in the file store for the client report. PAID ($0.004 a picture), per client, OFF until switched on: the switch shows the
 // monthly cost and asks a second click. Single pictures are taken from a check's detail ("Save a picture of this search").
 

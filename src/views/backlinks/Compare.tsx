@@ -120,7 +120,7 @@ function PullPanel({ projectId, competitors, onPulled }: { projectId: string; co
     }
   }
 
-  if (!competitors.length) return <p className="text-xs text-muted-foreground">Choose competitors first (Rank Tracker → a keyword's Competitors, or import one here) to pull their links from an API.</p>;
+  if (!competitors.length) return <p className="text-xs text-muted-foreground">Choose competitors first (SERP Tracker → a keyword's Competitors, or import one here) to pull their links from an API.</p>;
   return (
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -245,7 +245,7 @@ function AutoPulls({ project }: { project: Project }) {
         {draft.cadence === "monthly"
           ? `Once a month the server re-pulls the ${competitors.length} competitor${competitors.length === 1 ? "" : "s"} chosen on this client's keywords (${cost.label}), inside the daily spend limit.`
           : `Off. Switch on to re-pull the ${competitors.length} competitor${competitors.length === 1 ? "" : "s"} chosen on this client's keywords once a month.`}
-        {!competitors.length ? " Choose competitors in Rank Tracker → a keyword's Competitors first." : ""}
+        {!competitors.length ? " Choose competitors in SERP Tracker → a keyword's Competitors first." : ""}
       </p>
       {error && <p className="text-rose-600">{error}</p>}
     </div>

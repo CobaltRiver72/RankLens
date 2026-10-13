@@ -158,7 +158,7 @@ export function GbpGap({ project }: { project: Project }) {
   }, [project.id, current, chosenKey]);
 
   if (!keywords) return <p className="text-sm text-muted-foreground">Reading the keywords…</p>;
-  if (!money.length) return <EmptyState icon={MapPin} title="No main keywords yet" description="The gap is worked out for main keywords: mark a tracked keyword as a money keyword in Rank Tracker, then choose its map competitors." />;
+  if (!money.length) return <EmptyState icon={MapPin} title="No main keywords yet" description="The gap is worked out for main keywords: mark a tracked keyword as a money keyword in SERP Tracker, then choose its map competitors." />;
   const x = g?.gap;
   return (
     <div className="space-y-3 pb-6">
@@ -178,7 +178,7 @@ export function GbpGap({ project }: { project: Project }) {
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {!g && !error && <p className="text-sm text-muted-foreground">Working out the gap…</p>}
       {g && x && !g.mapCompetitors.length && (
-        <EmptyState icon={MapPin} title="No map competitors chosen for this keyword" description="Open the keyword in Rank Tracker → Competitors → “Use the top 5 in the map pack”, then Save. Choosing spends nothing." />
+        <EmptyState icon={MapPin} title="No map competitors chosen for this keyword" description="Open the keyword in SERP Tracker → Competitors → “Use the top 5 in the map pack”, then Save. Choosing spends nothing." />
       )}
       {g && x && g.mapCompetitors.length > 0 && (
         <>

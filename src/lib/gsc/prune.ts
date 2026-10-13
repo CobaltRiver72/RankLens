@@ -32,7 +32,7 @@ export const GSC_TABLES = [
   "queryPageRow",
   "deviceRow",
   "countryRow",
-  "rankFact", // the Rank Tracker's per-day positions: GSC [date, query], local-only
+  "rankFact", // the SERP Tracker's per-day positions: GSC [date, query], local-only
 ] as const;
 
 /** Tables whose rows belong to one snapshot (everything but rankFact). */
@@ -126,7 +126,7 @@ function settledStatus(ms: number): Promise<SyncStatus> {
 /**
  * Keep GSC data for `keepProjectIds` only; delete it for every other client.
  * With `oneSnapshotEach`, a kept client also keeps only its latest 28-day
- * snapshot (its Rank Tracker history is not a snapshot and stays whole).
+ * snapshot (its SERP Tracker history is not a snapshot and stays whole).
  * All GSC tables change in ONE transaction, so an interruption leaves the data
  * exactly as it was.
  */

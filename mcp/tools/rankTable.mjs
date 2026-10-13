@@ -1,6 +1,6 @@
 // Rank tracking, the parts Claude couldn't do (docs/MCP-PARITY-PLAN.md §8):
 //   trackedWithPositions   every tracked keyword of a client with its positions in ONE call (list_tracked_keywords uses it): the
-//                          Rank Tracker's "Tracked keywords" table (src/views/rank/TrackedPanel.tsx) as data. Reads the stored
+//                          SERP Tracker's "Tracked keywords" table (src/views/rank/TrackedPanel.tsx) as data. Reads the stored
 //                          Search Console days and the stored Google / Local Finder checks. It never runs a check.
 //   moversExtras           the full before/after table, the mix-adjusted position and the Google-anomaly flag (rank_movers uses it)
 //   choose_competitor      the Competitors tab's "Choose": a competitor on every keyword it ranks for

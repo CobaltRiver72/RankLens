@@ -1,4 +1,4 @@
-// "Keyword volumes" in Rank Tracker (docs/LOCAL-AND-AI-PLAN.md, phase D): each tracked keyword's searches a month in its own city and what
+// "Keyword volumes" in SERP Tracker (docs/LOCAL-AND-AI-PLAN.md, phase D): each tracked keyword's searches a month in its own city and what
 // ranking #1 is worth. PAID, per client, OFF until switched on: the switch shows the monthly cost and asks a second click. A task takes 1-3 hours
 // to be answered, so the numbers fill in later.
 

@@ -13,13 +13,13 @@ export function useSerpDepth(): [number, (d: number) => void] {
 }
 
 /**
- * How many results a check reads, with each option's price per keyword: depth
- * is the one choice here that multiplies the bill (DataForSEO charges per 10).
+ * How many results a check reads. The choice is the one that multiplies the bill (DataForSEO charges per 10 results), so the
+ * price per keyword is shown beside it, not inside the options.
  */
 export function DepthPicker({ value, onChange, disabled }: { value: number; onChange: (d: number) => void; disabled?: boolean }) {
   return (
-    <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-      <span className="whitespace-nowrap">Search depth</span>
+    <label className="flex flex-wrap items-center gap-2 text-xs font-medium text-muted-foreground">
+      <span className="whitespace-nowrap">How many results</span>
       <select
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
@@ -28,10 +28,11 @@ export function DepthPicker({ value, onChange, disabled }: { value: number; onCh
       >
         {SERP_DEPTHS.map((d) => (
           <option key={d} value={d}>
-            Top {d} · ${serpCheckQueryCost(d).toFixed(4)} per keyword
+            Top {d}
           </option>
         ))}
       </select>
+      <span className="font-normal tabular-nums">${serpCheckQueryCost(value).toFixed(4)} a keyword</span>
     </label>
   );
 }

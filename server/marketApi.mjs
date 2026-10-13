@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
 // /api/market/* — the market store and the rank schedule, signed-in only
-// (docs/COMPETITOR-PLAN.md, Phase 1). Read by the Rank Tracker and the MCP.
+// (docs/COMPETITOR-PLAN.md, Phase 1). Read by the SERP Tracker and the MCP.
 //
 // GET  /api/market/status                         the schedule's last runs, the store's size
 // GET  /api/market/latest?client=[&kind=maps]     latest check per keyword (+ the one before), with results; kind=maps: the map pack's businesses
