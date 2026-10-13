@@ -1,360 +1,1154 @@
 {
-  "client": { "id": "sfsc", "name": "Southwest Florida Shield & Coat" },
-  "asOf": 1791892830000,
-  "checkedFrom": ["Naples, Florida, United States", "Estero, Florida, United States"],
+  "client": {
+    "id": "sfsc",
+    "name": "SFSC",
+    "domain": "sfsc.example"
+  },
+  "asOf": "2026-10-13T14:00:00.000Z",
+  "checkedFrom": "Naples, Florida (city centre; the shop's pin is not confirmed)",
   "coverage": [
     {
-      "place": "organic", "state": "measured", "cadence": "weekly", "lastAt": 1791806430000, "readings": 31,
-      "costPerMonthUsd": 4.8, "detail": "Google results, 31 tracked searches, checked from the city each one names.",
-      "switch": null
+      "place": "organic",
+      "state": "measured",
+      "cadence": "daily",
+      "lastAt": "2026-10-13T06:10:00.000Z",
+      "costPerMonthUsd": null,
+      "switch": null,
+      "note": "15 of 15 keywords read, top 20"
     },
     {
-      "place": "mapPack", "state": "off", "cadence": null, "lastAt": null, "readings": 0,
-      "costPerMonthUsd": 2.2, "detail": "Who is in Google's top 3 map results for each search. Not checked yet.",
-      "switch": { "kind": "maps_schedule", "label": "Switch on map pack checks", "detail": "Weekly, about $2.20 a month. You see the estimate first." }
+      "place": "mapPack",
+      "state": "off",
+      "cadence": "off",
+      "lastAt": null,
+      "costPerMonthUsd": 0.29,
+      "switch": {
+        "kind": "mapsSchedule",
+        "label": "Map pack top 10 (daily)",
+        "tool": "set_maps_schedule"
+      },
+      "note": "not measured"
     },
     {
-      "place": "grid", "state": "off", "cadence": null, "lastAt": null, "readings": 0,
-      "costPerMonthUsd": 14, "detail": "Where on a map of the area the shop is in the top 3. Not scanned yet.",
-      "switch": { "kind": "grid_schedule", "label": "Switch on grid scans", "detail": "One 5×5 scan a month for the main service, about $14 a month. You see the estimate first." }
+      "place": "grid",
+      "state": "off",
+      "cadence": "off",
+      "lastAt": null,
+      "costPerMonthUsd": 0.52,
+      "switch": {
+        "kind": "gridSchedule",
+        "label": "Weekly 7×7 map grid",
+        "tool": "set_grid_schedule"
+      },
+      "note": "not measured"
     },
     {
-      "place": "ai", "state": "partial", "cadence": "one-off", "lastAt": 1791374430000, "readings": 54,
-      "costPerMonthUsd": 9.6, "detail": "16 prompts across ChatGPT, Gemini, AI Mode and Copilot, read once on 7 Oct (1 sample each).",
-      "switch": { "kind": "ai_tracking", "label": "Read AI answers every week", "detail": "Weekly with 2 samples per prompt, about $9.60 a month. More samples cost more and make the readings steadier." }
+      "place": "ai",
+      "state": "partial",
+      "cadence": "one reading",
+      "lastAt": "2026-10-07T09:00:00.000Z",
+      "costPerMonthUsd": 1.3,
+      "switch": {
+        "kind": "aiTracking",
+        "label": "AI visibility Core (weekly)",
+        "tool": "set_ai_tracking"
+      },
+      "note": "one reading (7 Oct), 54 answers"
     },
     {
-      "place": "aiOverview", "state": "partial", "cadence": "one-off", "lastAt": 1791374430000, "readings": 2,
-      "costPerMonthUsd": 1.1, "detail": "Google's AI Overview, seen for 2 searches on 7 Oct.",
-      "switch": { "kind": "ai_tracking", "label": "Check AI Overview every week", "detail": "About $1.10 a month for the 2 searches that show one." }
+      "place": "aiOverview",
+      "state": "partial",
+      "cadence": "one reading",
+      "lastAt": "2026-10-07T09:00:00.000Z",
+      "costPerMonthUsd": null,
+      "switch": null,
+      "note": "one reading (7 Oct), 2 answers"
     },
     {
-      "place": "demand", "state": "off", "cadence": null, "lastAt": null, "readings": 0,
-      "costPerMonthUsd": 0.3, "detail": "How many people search each market a month. Without it every market counts the same.",
-      "switch": { "kind": "volumes", "label": "Get search volumes", "detail": "One-off pull for all tracked searches, about $0.30. You see the estimate first." }
+      "place": "demand",
+      "state": "off",
+      "cadence": "off",
+      "lastAt": null,
+      "costPerMonthUsd": 0.06,
+      "switch": {
+        "kind": "volumes",
+        "label": "Keyword volumes + $ worth (monthly)",
+        "tool": "set_keyword_volumes"
+      },
+      "note": "not measured: every market weighs the same"
     }
   ],
   "markets": [
     {
-      "id": "m-ceramic-naples", "service": "Ceramic coating", "area": "Naples", "tier": "money",
-      "keywords": ["ceramic coating naples fl", "ceramic coating naples", "car ceramic coating naples", "best ceramic coating naples"],
-      "targetPage": "/ceramic-coating/", "demand": null,
+      "id": "ceramic coating|naples",
+      "service": "ceramic coating",
+      "area": "Naples",
+      "tier": "money",
+      "keywords": [
+        "ceramic coating naples fl",
+        "ceramic coating naples",
+        "car ceramic coating naples",
+        "best ceramic coating naples"
+      ],
+      "targetPage": "https://sfsc.example/ceramic-coating",
+      "demand": null,
       "cells": {
         "organic": {
-          "state": "losing", "value": 0.07, "label": "Best #9", "detail": "2 of 4 searches are not in the top 20. Best #9, then #14. Share of the top result's clicks: 7%.",
-          "checkedAt": 1791806430000, "place": "Naples, Florida, United States",
-          "proof": { "kind": "serp", "id": "chk-8f21", "query": "ceramic coating naples fl" }
+          "state": "losing",
+          "value": 0.07,
+          "label": "best #9",
+          "detail": "2 of 4 searches are not in the top 20; 7% of #1's clicks; depth 20",
+          "checkedAt": "2026-10-13T06:10:00.000Z",
+          "place": "Naples, Florida",
+          "proof": {
+            "kind": "serp",
+            "id": "chk-cc-naples-1013",
+            "keyword": "ceramic coating naples fl"
+          }
         },
-        "mapPack": { "state": "off", "value": null, "label": "Not measured", "detail": "Map pack checks are off.", "checkedAt": null, "place": null, "proof": null },
-        "grid": { "state": "off", "value": null, "label": "Not measured", "detail": "No grid scan yet.", "checkedAt": null, "place": null, "proof": null },
+        "mapPack": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
+        },
+        "grid": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
+        },
         "ai": {
-          "state": "losing", "value": 0.125, "label": "2 of 16", "detail": "Named in 2 of 16 answers, 1 sample per prompt. Its pages were cited in 0.",
-          "checkedAt": 1791374430000, "place": "Naples, Florida, United States", "samples": 1,
-          "proof": { "kind": "ai", "id": "ans-ceramic-1", "query": "best ceramic coating in Naples FL" }
+          "state": "losing",
+          "value": 0.125,
+          "label": "named in 2 of 16 answers",
+          "detail": "16 prompts × 1 sample; ChatGPT, Gemini, AI Mode, Copilot; its pages cited in 0",
+          "checkedAt": "2026-10-07T09:00:00.000Z",
+          "place": "Naples, Florida",
+          "proof": {
+            "kind": "ai",
+            "id": "ai|cc-naples|chatgpt"
+          }
         },
         "aiOverview": {
-          "state": "close", "value": 0.5, "label": "1 of 2", "detail": "Cited in 1 of the 2 AI Overviews seen, 7 Oct.",
-          "checkedAt": 1791374430000, "place": "Naples, Florida, United States", "samples": 1,
-          "proof": { "kind": "ai", "id": "aio-ceramic-1", "query": "ceramic coating naples fl" }
+          "state": "close",
+          "value": 0.5,
+          "label": "named in 1 of 2 answers",
+          "detail": "2 searches show an AI Overview",
+          "checkedAt": "2026-10-07T09:00:00.000Z",
+          "place": "Naples, Florida",
+          "proof": {
+            "kind": "ai",
+            "id": "ai|cc-naples|ai_overview"
+          }
         }
       },
       "ahead": [
-        { "entityId": "e-detailersofnaples", "why": "#1 on Google for 3 of 4 searches and named in 11 of 16 AI answers." },
-        { "entityId": "e-ceramicpronaples", "why": "Not on Google, but named in 9 of 16 AI answers." }
-      ]
+        {
+          "entityId": "detailersofnaples.com",
+          "why": "#1 in Google results on 3 of 4 searches",
+          "place": "organic"
+        },
+        {
+          "entityId": "detailersofnaples.com",
+          "why": "named in 11 of 16 AI answers",
+          "place": "ai"
+        },
+        {
+          "entityId": "ceramicpronaples.com",
+          "why": "not on Google, but named in 9 of 16 AI answers",
+          "place": "ai"
+        }
+      ],
+      "status": "lost"
     },
     {
-      "id": "m-ppf-naples", "service": "Paint protection film", "area": "Naples", "tier": "money",
-      "keywords": ["paint protection film naples fl", "ppf naples", "clear bra naples"],
-      "targetPage": "/paint-protection-film/", "demand": null,
+      "id": "ppf|naples",
+      "service": "ppf",
+      "area": "Naples",
+      "tier": "money",
+      "keywords": [
+        "paint protection film naples fl",
+        "ppf naples",
+        "clear bra naples"
+      ],
+      "targetPage": "https://sfsc.example/paint-protection-film",
+      "demand": null,
       "cells": {
         "organic": {
-          "state": "losing", "value": 0.05, "label": "Best #12", "detail": "Best #12. The other 2 searches are outside the top 20.",
-          "checkedAt": 1791806430000, "place": "Naples, Florida, United States",
-          "proof": { "kind": "serp", "id": "chk-9a03", "query": "paint protection film naples fl" }
+          "state": "losing",
+          "value": 0.05,
+          "label": "best #12",
+          "detail": "the other 2 searches are not in the top 20; 5% of #1's clicks; depth 20",
+          "checkedAt": "2026-10-13T06:10:00.000Z",
+          "place": "Naples, Florida",
+          "proof": {
+            "kind": "serp",
+            "id": "chk-ppf-naples-1013",
+            "keyword": "paint protection film naples fl"
+          }
         },
-        "mapPack": { "state": "off", "value": null, "label": "Not measured", "detail": "Map pack checks are off.", "checkedAt": null, "place": null, "proof": null },
-        "grid": { "state": "off", "value": null, "label": "Not measured", "detail": "No grid scan yet.", "checkedAt": null, "place": null, "proof": null },
+        "mapPack": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
+        },
+        "grid": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
+        },
         "ai": {
-          "state": "losing", "value": 0.0625, "label": "1 of 16", "detail": "Named in 1 of 16 answers, 1 sample per prompt.",
-          "checkedAt": 1791374430000, "place": "Naples, Florida, United States", "samples": 1,
-          "proof": { "kind": "ai", "id": "ans-ppf-1", "query": "who installs paint protection film in Naples" }
+          "state": "losing",
+          "value": 0.0625,
+          "label": "named in 1 of 16 answers",
+          "detail": "16 prompts × 1 sample; ChatGPT, Gemini, AI Mode, Copilot",
+          "checkedAt": "2026-10-07T09:00:00.000Z",
+          "place": "Naples, Florida",
+          "proof": {
+            "kind": "ai",
+            "id": "ai|ppf-naples|chatgpt"
+          }
         },
-        "aiOverview": { "state": "off", "value": null, "label": "Not measured", "detail": "No AI Overview seen for these searches.", "checkedAt": null, "place": null, "proof": null }
-      },
-      "ahead": [{ "entityId": "e-detailersofnaples", "why": "#2 on Google and named in 10 of 16 AI answers." }]
-    },
-    {
-      "id": "m-tint-naples", "service": "Window tint", "area": "Naples", "tier": "money",
-      "keywords": ["window tint naples fl", "car window tinting naples", "3m window tint naples"],
-      "targetPage": "/window-tinting/", "demand": null,
-      "cells": {
-        "organic": {
-          "state": "losing", "value": 0.11, "label": "#4 on 1 of 3", "detail": "Not in the top 20 on the two Naples searches. #4 only on the 3M search.",
-          "checkedAt": 1791806430000, "place": "Naples, Florida, United States",
-          "proof": { "kind": "serp", "id": "chk-7c44", "query": "3m window tint naples fl" }
-        },
-        "mapPack": { "state": "off", "value": null, "label": "Not measured", "detail": "Map pack checks are off.", "checkedAt": null, "place": null, "proof": null },
-        "grid": { "state": "off", "value": null, "label": "Not measured", "detail": "No grid scan yet.", "checkedAt": null, "place": null, "proof": null },
-        "ai": {
-          "state": "losing", "value": 0, "label": "0 of 8", "detail": "Named in 0 of 8 answers, 1 sample per prompt.",
-          "checkedAt": 1791374430000, "place": "Naples, Florida, United States", "samples": 1,
-          "proof": { "kind": "ai", "id": "ans-tint-1", "query": "best window tint shop in Naples" }
-        },
-        "aiOverview": { "state": "off", "value": null, "label": "Not measured", "detail": "No AI Overview seen for these searches.", "checkedAt": null, "place": null, "proof": null }
+        "aiOverview": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
+        }
       },
       "ahead": [
-        { "entityId": "e-tintworld", "why": "#1 for both Naples tint searches." },
-        { "entityId": "e-distinctivetint", "why": "#2 and #3 for the Naples tint searches." }
-      ]
+        {
+          "entityId": "detailersofnaples.com",
+          "why": "#2 in Google results",
+          "place": "organic"
+        },
+        {
+          "entityId": "detailersofnaples.com",
+          "why": "named in 10 of 16 AI answers",
+          "place": "ai"
+        }
+      ],
+      "status": "lost"
     },
     {
-      "id": "m-boat-naples", "service": "Boat coating", "area": "Naples", "tier": "secondary",
-      "keywords": ["boat ceramic coating naples fl", "boat detailing naples"],
-      "targetPage": "/boat-detailing/", "demand": null,
+      "id": "window tint|naples",
+      "service": "window tint",
+      "area": "Naples",
+      "tier": "money",
+      "keywords": [
+        "window tint naples fl",
+        "car window tinting naples",
+        "3m window tint naples"
+      ],
+      "targetPage": "https://sfsc.example/window-tinting",
+      "demand": null,
       "cells": {
         "organic": {
-          "state": "losing", "value": 0.04, "label": "Best #13", "detail": "Best #13. The other search is outside the top 20.",
-          "checkedAt": 1791806430000, "place": "Naples, Florida, United States",
-          "proof": { "kind": "serp", "id": "chk-5b12", "query": "boat ceramic coating naples fl" }
+          "state": "losing",
+          "value": 0.11,
+          "label": "#4 on 1 of 3 searches",
+          "detail": "not in the top 20 on the two Naples searches; #4 only on the 3M search; depth 20",
+          "checkedAt": "2026-10-13T06:10:00.000Z",
+          "place": "Naples, Florida",
+          "proof": {
+            "kind": "serp",
+            "id": "chk-wt-naples-1013",
+            "keyword": "3m window tint naples"
+          }
         },
-        "mapPack": { "state": "off", "value": null, "label": "Not measured", "detail": "Map pack checks are off.", "checkedAt": null, "place": null, "proof": null },
-        "grid": { "state": "off", "value": null, "label": "Not measured", "detail": "No grid scan yet.", "checkedAt": null, "place": null, "proof": null },
+        "mapPack": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
+        },
+        "grid": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
+        },
         "ai": {
-          "state": "losing", "value": 0.25, "label": "2 of 8", "detail": "Named in 2 of 8 answers, 1 sample per prompt.",
-          "checkedAt": 1791374430000, "place": "Naples, Florida, United States", "samples": 1,
-          "proof": { "kind": "ai", "id": "ans-boat-1", "query": "boat ceramic coating Naples FL" }
+          "state": "losing",
+          "value": 0,
+          "label": "named in 0 of 8 answers",
+          "detail": "8 prompts × 1 sample; ChatGPT, Gemini",
+          "checkedAt": "2026-10-07T09:00:00.000Z",
+          "place": "Naples, Florida",
+          "proof": {
+            "kind": "ai",
+            "id": "ai|wt-naples|chatgpt"
+          }
         },
-        "aiOverview": { "state": "off", "value": null, "label": "Not measured", "detail": "No AI Overview seen for these searches.", "checkedAt": null, "place": null, "proof": null }
+        "aiOverview": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
+        }
       },
-      "ahead": [{ "entityId": "e-detailersofnaples", "why": "#4 on Google and named in 6 of 8 AI answers." }]
+      "ahead": [
+        {
+          "entityId": "tintworld.com",
+          "why": "#1 for both Naples tint searches",
+          "place": "organic"
+        },
+        {
+          "entityId": "distinctivetint.com",
+          "why": "#2 and #3 for the Naples tint searches",
+          "place": "organic"
+        }
+      ],
+      "status": "lost"
     },
     {
-      "id": "m-detailing-naples", "service": "Auto detailing", "area": "Naples", "tier": "secondary",
-      "keywords": ["auto detailing naples fl", "car detailing naples"],
-      "targetPage": null, "demand": null,
+      "id": "boat|naples",
+      "service": "boat",
+      "area": "Naples",
+      "tier": "supporting",
+      "keywords": [
+        "boat ceramic coating naples fl",
+        "boat detailing naples"
+      ],
+      "targetPage": "https://sfsc.example/boat-detailing",
+      "demand": null,
       "cells": {
         "organic": {
-          "state": "losing", "value": 0, "label": "Not in top 20", "detail": "Neither search has the shop in the top 20.",
-          "checkedAt": 1791806430000, "place": "Naples, Florida, United States",
-          "proof": { "kind": "serp", "id": "chk-2d90", "query": "auto detailing naples fl" }
+          "state": "losing",
+          "value": 0.04,
+          "label": "best #13",
+          "detail": "the other search is not in the top 20; 4% of #1's clicks; depth 20",
+          "checkedAt": "2026-10-13T06:10:00.000Z",
+          "place": "Naples, Florida",
+          "proof": {
+            "kind": "serp",
+            "id": "chk-boat-naples-1013",
+            "keyword": "boat ceramic coating naples fl"
+          }
         },
-        "mapPack": { "state": "off", "value": null, "label": "Not measured", "detail": "Map pack checks are off.", "checkedAt": null, "place": null, "proof": null },
-        "grid": { "state": "off", "value": null, "label": "Not measured", "detail": "No grid scan yet.", "checkedAt": null, "place": null, "proof": null },
-        "ai": { "state": "off", "value": null, "label": "Not measured", "detail": "No AI prompt covers this market.", "checkedAt": null, "place": null, "proof": null },
-        "aiOverview": { "state": "off", "value": null, "label": "Not measured", "detail": "No AI Overview seen for these searches.", "checkedAt": null, "place": null, "proof": null }
+        "mapPack": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
+        },
+        "grid": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
+        },
+        "ai": {
+          "state": "losing",
+          "value": 0.25,
+          "label": "named in 2 of 8 answers",
+          "detail": "8 prompts × 1 sample; ChatGPT, Gemini",
+          "checkedAt": "2026-10-07T09:00:00.000Z",
+          "place": "Naples, Florida",
+          "proof": {
+            "kind": "ai",
+            "id": "ai|boat-naples|chatgpt"
+          }
+        },
+        "aiOverview": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
+        }
       },
-      "ahead": [{ "entityId": "e-detailersofnaples", "why": "#1 for both searches." }]
+      "ahead": [
+        {
+          "entityId": "detailersofnaples.com",
+          "why": "#4 in Google results; named in 6 of 8 AI answers",
+          "place": "organic"
+        }
+      ],
+      "status": "lost"
     },
     {
-      "id": "m-ceramic-estero", "service": "Ceramic coating", "area": "Estero", "tier": "secondary",
-      "keywords": ["ceramic coating estero fl"],
-      "targetPage": "/ceramic-coating/", "demand": null,
+      "id": "auto detailing|naples",
+      "service": "auto detailing",
+      "area": "Naples",
+      "tier": "supporting",
+      "keywords": [
+        "auto detailing naples fl",
+        "car detailing naples"
+      ],
+      "targetPage": null,
+      "demand": null,
       "cells": {
         "organic": {
-          "state": "win", "value": 0.62, "label": "#2", "detail": "#2 for the one search. Share of the top result's clicks: 62%.",
-          "checkedAt": 1791806430000, "place": "Estero, Florida, United States",
-          "proof": { "kind": "serp", "id": "chk-6e77", "query": "ceramic coating estero fl" }
+          "state": "losing",
+          "value": 0,
+          "label": "not in the top 20",
+          "detail": "neither search has the shop in the top 20; depth 20",
+          "checkedAt": "2026-10-13T06:10:00.000Z",
+          "place": "Naples, Florida",
+          "proof": {
+            "kind": "serp",
+            "id": "chk-ad-naples-1013",
+            "keyword": "auto detailing naples fl"
+          }
         },
-        "mapPack": { "state": "off", "value": null, "label": "Not measured", "detail": "Map pack checks are off.", "checkedAt": null, "place": null, "proof": null },
-        "grid": { "state": "off", "value": null, "label": "Not measured", "detail": "No grid scan yet.", "checkedAt": null, "place": null, "proof": null },
-        "ai": { "state": "off", "value": null, "label": "Not measured", "detail": "No AI prompt covers this market.", "checkedAt": null, "place": null, "proof": null },
-        "aiOverview": { "state": "off", "value": null, "label": "Not measured", "detail": "No AI Overview seen for this search.", "checkedAt": null, "place": null, "proof": null }
+        "mapPack": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
+        },
+        "grid": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
+        },
+        "ai": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
+        },
+        "aiOverview": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
+        }
       },
-      "ahead": [{ "entityId": "e-detailersofnaples", "why": "#1 for the one search." }]
+      "ahead": [
+        {
+          "entityId": "detailersofnaples.com",
+          "why": "#1 for both searches",
+          "place": "organic"
+        }
+      ],
+      "status": "lost"
+    },
+    {
+      "id": "ceramic coating|estero",
+      "service": "ceramic coating",
+      "area": "Estero",
+      "tier": "supporting",
+      "keywords": [
+        "ceramic coating estero fl"
+      ],
+      "targetPage": "https://sfsc.example/ceramic-coating",
+      "demand": null,
+      "cells": {
+        "organic": {
+          "state": "win",
+          "value": 0.54,
+          "label": "#2",
+          "detail": "54% of #1's clicks; depth 20",
+          "checkedAt": "2026-10-13T06:10:00.000Z",
+          "place": "Estero, Florida",
+          "proof": {
+            "kind": "serp",
+            "id": "chk-cc-estero-1013",
+            "keyword": "ceramic coating estero fl"
+          }
+        },
+        "mapPack": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
+        },
+        "grid": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
+        },
+        "ai": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
+        },
+        "aiOverview": {
+          "state": "off",
+          "value": null,
+          "label": "not measured",
+          "detail": null,
+          "checkedAt": null,
+          "place": null,
+          "proof": null
+        }
+      },
+      "ahead": [
+        {
+          "entityId": "detailersofnaples.com",
+          "why": "#1 for the one search",
+          "place": "organic"
+        }
+      ],
+      "status": "won"
     }
   ],
   "competitors": [
     {
-      "entityId": "e-detailersofnaples", "name": "Detailers of Naples", "domains": ["detailersofnaples.com"], "cids": ["1180442910337721"],
+      "entityId": "detailersofnaples.com",
+      "name": "Detailers of Naples",
+      "domains": [
+        "detailersofnaples.com"
+      ],
+      "cids": [
+        "1180442910337721"
+      ],
       "places": {
-        "organic": { "state": "measured", "wins": 5, "of": 6, "best": 1 },
-        "mapPack": { "state": "off", "wins": 0, "of": 0, "best": null },
-        "grid": { "state": "off", "wins": 0, "of": 0, "best": null },
-        "ai": { "named": 27, "of": 40 },
-        "aiCited": { "cited": 14, "of": 40 }
+        "organic": {
+          "markets": 5,
+          "best": 1
+        },
+        "mapPack": null,
+        "grid": null,
+        "ai": {
+          "named": 31,
+          "of": 54
+        }
+      },
+      "aiCited": {
+        "hits": 14,
+        "of": 54
       },
       "strengths": {
-        "refDomains": 41, "linkWeight": 58,
-        "gbpCategories": ["Car detailing service", "Auto paint shop"], "reviews": { "count": 312, "rating": 4.9 }
+        "refDomains": 41,
+        "linkWeight": 58,
+        "gbpCategories": [
+          "Car detailing service",
+          "Auto paint shop"
+        ],
+        "gbpReviews": 312,
+        "gbpRating": 4.9
       },
-      "chosen": true, "ranks": { "m-ceramic-naples": 1, "m-ppf-naples": 2, "m-boat-naples": 4, "m-detailing-naples": 1, "m-ceramic-estero": 1 }
+      "chosen": true,
+      "ranks": {
+        "organic": true,
+        "mapPack": false,
+        "grid": false,
+        "ai": true,
+        "aiOverview": false
+      }
     },
     {
-      "entityId": "e-ceramicpronaples", "name": "Ceramic Pro Naples", "domains": ["ceramicpronaples.com"], "cids": [],
+      "entityId": "ceramicpronaples.com",
+      "name": "Ceramic Pro Naples",
+      "domains": [
+        "ceramicpronaples.com"
+      ],
+      "cids": [],
       "places": {
-        "organic": { "state": "measured", "wins": 0, "of": 6, "best": null },
-        "mapPack": { "state": "off", "wins": 0, "of": 0, "best": null },
-        "grid": { "state": "off", "wins": 0, "of": 0, "best": null },
-        "ai": { "named": 9, "of": 16 },
-        "aiCited": { "cited": 6, "of": 16 }
+        "organic": null,
+        "mapPack": null,
+        "grid": null,
+        "ai": {
+          "named": 22,
+          "of": 54
+        }
       },
-      "strengths": { "refDomains": 12, "linkWeight": 22, "gbpCategories": [], "reviews": null },
-      "chosen": true, "ranks": {}
+      "aiCited": {
+        "hits": 6,
+        "of": 54
+      },
+      "strengths": {
+        "refDomains": 12,
+        "linkWeight": 22,
+        "gbpCategories": [],
+        "gbpReviews": null,
+        "gbpRating": null
+      },
+      "chosen": true,
+      "ranks": {
+        "organic": false,
+        "mapPack": false,
+        "grid": false,
+        "ai": true,
+        "aiOverview": false
+      }
     },
     {
-      "entityId": "e-tintworld", "name": "Tint World Naples", "domains": ["tintworld.com"], "cids": ["7731200192836044"],
+      "entityId": "tintworld.com",
+      "name": "Tint World Naples",
+      "domains": [
+        "tintworld.com"
+      ],
+      "cids": [
+        "7731200192836044"
+      ],
       "places": {
-        "organic": { "state": "measured", "wins": 1, "of": 6, "best": 1 },
-        "mapPack": { "state": "off", "wins": 0, "of": 0, "best": null },
-        "grid": { "state": "off", "wins": 0, "of": 0, "best": null },
-        "ai": { "named": 3, "of": 8 },
-        "aiCited": { "cited": 1, "of": 8 }
+        "organic": {
+          "markets": 1,
+          "best": 1
+        },
+        "mapPack": null,
+        "grid": null,
+        "ai": {
+          "named": 3,
+          "of": 54
+        }
       },
-      "strengths": { "refDomains": 96, "linkWeight": 74, "gbpCategories": ["Window tinting service"], "reviews": { "count": 205, "rating": 4.7 } },
-      "chosen": false, "ranks": { "m-tint-naples": 1 }
+      "aiCited": {
+        "hits": 1,
+        "of": 54
+      },
+      "strengths": {
+        "refDomains": 96,
+        "linkWeight": 74,
+        "gbpCategories": [
+          "Window tinting service"
+        ],
+        "gbpReviews": 205,
+        "gbpRating": 4.7
+      },
+      "chosen": false,
+      "ranks": {
+        "organic": true,
+        "mapPack": false,
+        "grid": false,
+        "ai": true,
+        "aiOverview": false
+      }
     },
     {
-      "entityId": "e-distinctivetint", "name": "Distinctive Tint", "domains": ["distinctivetint.com"], "cids": ["5512039981120452"],
+      "entityId": "distinctivetint.com",
+      "name": "Distinctive Tint",
+      "domains": [
+        "distinctivetint.com"
+      ],
+      "cids": [
+        "5512039981120452"
+      ],
       "places": {
-        "organic": { "state": "measured", "wins": 1, "of": 6, "best": 2 },
-        "mapPack": { "state": "off", "wins": 0, "of": 0, "best": null },
-        "grid": { "state": "off", "wins": 0, "of": 0, "best": null },
-        "ai": { "named": 2, "of": 8 },
-        "aiCited": { "cited": 0, "of": 8 }
+        "organic": {
+          "markets": 1,
+          "best": 2
+        },
+        "mapPack": null,
+        "grid": null,
+        "ai": {
+          "named": 2,
+          "of": 54
+        }
       },
-      "strengths": { "refDomains": 33, "linkWeight": 41, "gbpCategories": ["Window tinting service", "Car detailing service"], "reviews": { "count": 128, "rating": 4.8 } },
-      "chosen": false, "ranks": { "m-tint-naples": 2 }
+      "aiCited": {
+        "hits": 0,
+        "of": 54
+      },
+      "strengths": {
+        "refDomains": 33,
+        "linkWeight": 41,
+        "gbpCategories": [
+          "Window tinting service",
+          "Car detailing service"
+        ],
+        "gbpReviews": 128,
+        "gbpRating": 4.8
+      },
+      "chosen": false,
+      "ranks": {
+        "organic": true,
+        "mapPack": false,
+        "grid": false,
+        "ai": true,
+        "aiOverview": false
+      }
     },
     {
-      "entityId": "e-ppfnaples", "name": "PPF Naples", "domains": ["ppfnaples.com"], "cids": [],
+      "entityId": "ppfnaples.com",
+      "name": "PPF Naples",
+      "domains": [
+        "ppfnaples.com"
+      ],
+      "cids": [],
       "places": {
-        "organic": { "state": "measured", "wins": 0, "of": 6, "best": null },
-        "mapPack": { "state": "off", "wins": 0, "of": 0, "best": null },
-        "grid": { "state": "off", "wins": 0, "of": 0, "best": null },
-        "ai": { "named": 0, "of": 16 },
-        "aiCited": { "cited": 0, "of": 16 }
+        "organic": null,
+        "mapPack": null,
+        "grid": null,
+        "ai": null
       },
-      "strengths": { "refDomains": null, "linkWeight": null, "gbpCategories": [], "reviews": null },
-      "chosen": true, "ranks": {}
+      "aiCited": null,
+      "strengths": {
+        "refDomains": null,
+        "linkWeight": null,
+        "gbpCategories": [],
+        "gbpReviews": null,
+        "gbpRating": null
+      },
+      "chosen": true,
+      "ranks": {
+        "organic": false,
+        "mapPack": false,
+        "grid": false,
+        "ai": false,
+        "aiOverview": false
+      }
     }
   ],
   "chosenCheck": [
-    { "market": "m-ceramic-naples", "notRanking": ["ceramicpronaples.com"], "suggested": [] },
-    { "market": "m-ppf-naples", "notRanking": ["ppfnaples.com"], "suggested": ["detailersofnaples.com"] },
-    { "market": "m-tint-naples", "notRanking": [], "suggested": ["tintworld.com", "distinctivetint.com"] }
+    {
+      "market": "ceramic coating|naples",
+      "notRanking": [
+        "ceramicpronaples.com"
+      ],
+      "suggested": []
+    },
+    {
+      "market": "ppf|naples",
+      "notRanking": [
+        "ppfnaples.com"
+      ],
+      "suggested": [
+        "detailersofnaples.com"
+      ]
+    },
+    {
+      "market": "window tint|naples",
+      "notRanking": [],
+      "suggested": [
+        "tintworld.com",
+        "distinctivetint.com"
+      ]
+    }
   ],
   "causes": [
     {
-      "id": "c-redirects", "place": "organic", "markets": ["m-ceramic-naples", "m-ppf-naples", "m-tint-naples", "m-boat-naples"],
+      "id": "cause-lm-redirects",
+      "place": "organic",
+      "markets": [
+        "ceramic coating|naples",
+        "ppf|naples",
+        "window tint|naples",
+        "boat|naples"
+      ],
       "title": "34 internal links go through a redirect and 8 lead to pages that are gone",
-      "evidence": "LinkMap's scan on 8 Oct found them on the service pages. Each redirect passes less weight, and broken links lead visitors and Google nowhere.",
-      "source": "LinkMap site scan", "issueId": "iss-redirects-2026-10"
+      "evidence": "LinkMap's scan on 8 Oct found them on the service pages. A redirect passes less weight; a broken link leads visitors and Google nowhere.",
+      "source": "linkmap",
+      "issueId": "lm|sfsc|redirect-chain"
     },
     {
-      "id": "c-cannibal", "place": "organic", "markets": ["m-ceramic-naples"],
-      "title": "Two pages compete for the same ceramic coating searches",
-      "evidence": "/ceramic-coating/ and /ceramic-coating-guide/ trade the same queries week to week, so neither holds a place.",
-      "source": "Cannibalisation report", "issueId": "iss-cannibal-ceramic"
+      "id": "cause-cannibal-ceramic",
+      "place": "organic",
+      "markets": [
+        "ceramic coating|naples",
+        "ceramic coating|estero"
+      ],
+      "title": "Two pages compete for the ceramic coating searches",
+      "evidence": "/ceramic-coating and /ceramic-coating-guide trade the same queries week to week, so neither holds a place",
+      "source": "cannibalisation"
     },
     {
-      "id": "c-tint-page", "place": "organic", "markets": ["m-tint-naples"],
+      "id": "cause-lm-tint-page",
+      "place": "organic",
+      "markets": [
+        "window tint|naples"
+      ],
       "title": "The window tinting page is thin and does not name Naples",
-      "evidence": "Tint World and Distinctive Tint have pricing, film types and Naples in the first screen. /window-tinting/ has 180 words and no city.",
-      "source": "LinkMap content findings", "issueId": null
+      "evidence": "the two leaders have film types, prices and Naples in the first screen; /window-tinting has 180 words and no city",
+      "source": "linkmap"
     },
     {
-      "id": "c-ai-sources", "place": "ai", "markets": ["m-ceramic-naples", "m-ppf-naples", "m-boat-naples"],
-      "title": "AI never cites your pages: 0 of 54 answers",
-      "evidence": "The sources it uses are installer locators and directories the shop is not listed on: XPEL and STEK locators, ceramiccoating.com, Yelp.",
-      "source": "AI sources", "issueId": null
+      "id": "cause-ai-sources",
+      "place": "ai",
+      "markets": [
+        "ceramic coating|naples",
+        "ppf|naples",
+        "boat|naples"
+      ],
+      "title": "AI cites directories SFSC is not on",
+      "evidence": "0 of 54 answers cite SFSC's pages; the sources AI uses are installer locators (XPEL, STEK) and directories (ceramiccoating.com, Yelp)",
+      "source": "aiSources"
     },
     {
-      "id": "c-links", "place": "organic", "markets": ["m-ceramic-naples", "m-ppf-naples", "m-detailing-naples"],
-      "title": "Detailers of Naples has 41 sites linking to it, you have 17",
-      "evidence": "The link gap is 24 sites that link to the leader and not to you. Link weight 58 against 31.",
-      "source": "Backlink gap", "issueId": null
+      "id": "cause-links",
+      "place": "organic",
+      "markets": [
+        "ceramic coating|naples",
+        "ppf|naples",
+        "auto detailing|naples"
+      ],
+      "title": "Detailers of Naples has 41 sites linking to it, SFSC has 17",
+      "evidence": "24 sites link to the leader and not to SFSC; link weight 58 against 31",
+      "source": "backlinkGap"
     },
     {
-      "id": "c-gbp", "place": "mapPack", "markets": ["m-ceramic-naples", "m-ppf-naples", "m-detailing-naples"],
-      "title": "The leader has 312 reviews and 2 more categories than you",
-      "evidence": "148 reviews at 4.8. No \"Auto paint shop\" or \"Car detailing service\" category. Map pack is not measured yet, so this is the profile, not a ranking.",
-      "source": "GBP gap", "issueId": null
+      "id": "cause-gbp",
+      "place": "mapPack",
+      "markets": [
+        "ceramic coating|naples",
+        "ppf|naples",
+        "auto detailing|naples"
+      ],
+      "title": "The leader has 312 reviews and 2 more categories",
+      "evidence": "SFSC has 148 reviews at 4.8 and neither \"Auto paint shop\" nor \"Car detailing service\". The map pack is not measured yet, so this is the profile, not a ranking",
+      "source": "gbpGap"
     }
   ],
   "moves": [
     {
-      "id": "mv-redirects", "title": "Fix the 34 redirecting internal links and the 8 broken ones",
-      "why": "The biggest lever already found: it touches four markets on Google and costs only web-team time.",
-      "markets": ["m-ceramic-naples", "m-ppf-naples", "m-tint-naples", "m-boat-naples"], "places": ["organic"],
-      "effort": "About 2 hours", "costUsd": 90, "costNote": "Web team, 2 hours",
-      "gain": { "value": 140, "unit": "clicks a month", "basis": "estimate", "note": "Estimate: RankLens has too few measured changes of this kind to say." },
-      "evidence": ["c-redirects"],
-      "action": { "kind": "work_plan", "target": "iss-redirects-2026-10" }
+      "id": "move-fix-redirects",
+      "title": "Fix the 34 redirecting internal links and the 8 broken ones",
+      "why": "the biggest lever already found: it touches four markets on Google",
+      "markets": [
+        "ceramic coating|naples",
+        "ppf|naples",
+        "window tint|naples",
+        "boat|naples"
+      ],
+      "places": [
+        "organic"
+      ],
+      "effort": "low",
+      "costUsd": null,
+      "costNote": "web team: about 2 hours",
+      "gain": {
+        "value": 0.8,
+        "basis": "estimate",
+        "note": "an estimate: fewer than 5 measured changes of this kind"
+      },
+      "score": 0.8,
+      "action": {
+        "kind": "fixIssue",
+        "target": "lm|sfsc|redirect-chain"
+      },
+      "evidence": [
+        "linkmap: 34 redirecting links, 8 broken"
+      ]
     },
     {
-      "id": "mv-merge-ceramic", "title": "Merge the ceramic guide into the ceramic coating page",
-      "why": "Two pages split the same searches. One page can hold a position.",
-      "markets": ["m-ceramic-naples", "m-ceramic-estero"], "places": ["organic", "aiOverview"],
-      "effort": "About 3 hours", "costUsd": 135, "costNote": "Web team, 3 hours",
-      "gain": { "value": 180, "unit": "clicks a month", "basis": "estimate", "note": "Estimate." },
-      "evidence": ["c-cannibal"],
-      "action": { "kind": "work_plan", "target": "iss-cannibal-ceramic" }
+      "id": "move-merge-ceramic",
+      "title": "Merge the ceramic guide into the ceramic coating page",
+      "why": "two pages split the same searches, so neither holds a place",
+      "markets": [
+        "ceramic coating|naples",
+        "ceramic coating|estero"
+      ],
+      "places": [
+        "organic",
+        "aiOverview"
+      ],
+      "effort": "medium",
+      "costUsd": null,
+      "costNote": "web team: about 3 hours",
+      "gain": {
+        "value": 0.4,
+        "basis": "estimate",
+        "note": "an estimate: fewer than 5 measured changes of this kind"
+      },
+      "score": 0.4,
+      "action": {
+        "kind": "workItem",
+        "target": "cannibalisation:ceramic coating"
+      },
+      "evidence": [
+        "cannibalisation: /ceramic-coating and /ceramic-coating-guide"
+      ]
     },
     {
-      "id": "mv-ai-listings", "title": "Get listed where AI looks: XPEL and STEK locators, ceramiccoating.com, Yelp",
-      "why": "AI named the shop in a few answers and cited its pages in none. These are the sources it quotes.",
-      "markets": ["m-ceramic-naples", "m-ppf-naples", "m-boat-naples"], "places": ["ai"],
-      "effort": "A day of listings", "costUsd": 4, "costNote": "CloudPush pages, cents each, plus the directory fees",
-      "gain": { "value": null, "unit": "answers", "basis": "estimate", "note": "Estimate: no measured change of this kind yet." },
-      "evidence": ["c-ai-sources"],
-      "action": { "kind": "queue_citations", "target": "xpel-locator,stek-locator,ceramiccoating-com,yelp" }
+      "id": "move-ai-directories",
+      "title": "Get listed where AI looks: XPEL and STEK locators, ceramiccoating.com, Yelp",
+      "why": "AI never cites SFSC's pages (0 of 54 answers); it cites installer lists the shop isn't on",
+      "markets": [
+        "ceramic coating|naples",
+        "ppf|naples",
+        "boat|naples"
+      ],
+      "places": [
+        "ai"
+      ],
+      "effort": "medium",
+      "costUsd": null,
+      "costNote": "citation orders: dollars each, a vendor's price once one is picked",
+      "gain": {
+        "value": 0.3,
+        "basis": "estimate",
+        "note": "an estimate: fewer than 5 measured changes of this kind"
+      },
+      "score": 0.3,
+      "action": {
+        "kind": "queueCitations",
+        "target": null
+      },
+      "evidence": [
+        "ai_sources: 0 of 54 answers cite the shop"
+      ]
     },
     {
-      "id": "mv-switch-on", "title": "Switch on measurement: map pack and search volumes",
-      "why": "Three of the five places and demand are not measured. Every move above is ranked without them.",
-      "markets": ["m-ceramic-naples", "m-ppf-naples", "m-tint-naples", "m-boat-naples", "m-detailing-naples", "m-ceramic-estero"],
-      "places": ["mapPack"],
-      "effort": "Two clicks", "costUsd": 2.5, "costNote": "About $2.50 a month",
-      "gain": { "value": null, "unit": "places measured", "basis": "estimate", "note": "Shows two things you cannot see today." },
-      "evidence": [],
-      "action": { "kind": "switch_on", "target": "mapPack,demand" }
+      "id": "move-rework-tint",
+      "title": "Rework /window-tinting/",
+      "why": "not in the top 20 on the Naples searches; the leaders cover film types, prices and the city",
+      "markets": [
+        "window tint|naples"
+      ],
+      "places": [
+        "organic",
+        "ai"
+      ],
+      "effort": "medium",
+      "costUsd": null,
+      "costNote": "web team: about 5 hours",
+      "gain": {
+        "value": 0.25,
+        "basis": "estimate",
+        "note": "an estimate: fewer than 5 measured changes of this kind"
+      },
+      "score": 0.25,
+      "action": {
+        "kind": "askLinkMap",
+        "target": "/window-tinting"
+      },
+      "evidence": [
+        "linkmap: thin page, no city"
+      ]
     },
     {
-      "id": "mv-tint-page", "title": "Rework /window-tinting/",
-      "why": "Not in the top 20 on the Naples searches. The leaders cover film types, prices and the city.",
-      "markets": ["m-tint-naples"], "places": ["organic", "ai"],
-      "effort": "About 5 hours", "costUsd": 225, "costNote": "Web team, 5 hours",
-      "gain": { "value": 95, "unit": "clicks a month", "basis": "estimate", "note": "Estimate." },
-      "evidence": ["c-tint-page"],
-      "action": { "kind": "ask_linkmap", "target": "/window-tinting/" }
+      "id": "move-switch-measurement",
+      "title": "Switch on measurement: map pack, grid, weekly AI and search volumes",
+      "why": "three of the five places and demand are not measured, so every move above is ranked blind to them",
+      "markets": [
+        "ceramic coating|naples",
+        "ppf|naples",
+        "window tint|naples",
+        "boat|naples",
+        "auto detailing|naples",
+        "ceramic coating|estero"
+      ],
+      "places": [
+        "mapPack",
+        "grid",
+        "ai"
+      ],
+      "effort": "low",
+      "costUsd": 2.17,
+      "costNote": "about $2.20 a month in all",
+      "gain": {
+        "value": 0.1,
+        "basis": "estimate",
+        "note": "coverage, not a ranking gain"
+      },
+      "score": 0.046,
+      "action": {
+        "kind": "switchOn",
+        "target": "mapsSchedule,gridSchedule,aiTracking,volumes"
+      },
+      "evidence": [
+        "coverage: map pack, grid and demand off"
+      ]
     }
   ],
   "timeline": {
     "markets": {
-      "m-ceramic-naples": {
+      "ceramic coating|naples": {
         "series": {
           "organic": [
-            { "at": 1789473630000, "value": 0.03 }, { "at": 1790078430000, "value": 0.04 }, { "at": 1790683230000, "value": 0.05 },
-            { "at": 1791288030000, "value": 0.06 }, { "at": 1791806430000, "value": 0.07 }
+            {
+              "at": "2026-09-15T06:10:00.000Z",
+              "value": 0.03
+            },
+            {
+              "at": "2026-09-22T06:10:00.000Z",
+              "value": 0.04
+            },
+            {
+              "at": "2026-09-29T06:10:00.000Z",
+              "value": 0.05
+            },
+            {
+              "at": "2026-10-06T06:10:00.000Z",
+              "value": 0.06
+            },
+            {
+              "at": "2026-10-13T06:10:00.000Z",
+              "value": 0.07
+            }
           ],
-          "ai": [{ "at": 1791374430000, "value": 0.125 }]
+          "ai": [
+            {
+              "at": "2026-10-07T09:00:00.000Z",
+              "value": 0.125
+            }
+          ]
         },
         "changes": [
-          { "at": 1790251230000, "kind": "page_patch", "title": "Ceramic coating page: added the Naples section", "ref": "wi-ceramic-patch" },
-          { "at": 1791115230000, "kind": "gbp_change", "title": "Business profile: added the ceramic coating service", "ref": "gbp-2026-10-04" },
-          { "at": 1791374430000, "kind": "note", "title": "First AI reading", "ref": "ai-2026-10-07" }
+          {
+            "at": "2026-09-24T00:00:00.000Z",
+            "kind": "patch",
+            "title": "Ceramic coating page: Naples section added",
+            "ref": "patch-cc-1"
+          },
+          {
+            "at": "2026-10-04T00:00:00.000Z",
+            "kind": "gbp",
+            "title": "Business profile: ceramic coating service added",
+            "ref": "gbp-2026-10-04"
+          },
+          {
+            "at": "2026-10-07T09:00:00.000Z",
+            "kind": "note",
+            "title": "First AI reading",
+            "ref": null
+          }
         ]
       },
-      "m-ppf-naples": {
+      "ppf|naples": {
         "series": {
           "organic": [
-            { "at": 1789473630000, "value": 0.02 }, { "at": 1790683230000, "value": 0.04 }, { "at": 1791806430000, "value": 0.05 }
+            {
+              "at": "2026-09-15T06:10:00.000Z",
+              "value": 0.02
+            },
+            {
+              "at": "2026-09-29T06:10:00.000Z",
+              "value": 0.04
+            },
+            {
+              "at": "2026-10-13T06:10:00.000Z",
+              "value": 0.05
+            }
           ],
-          "ai": [{ "at": 1791374430000, "value": 0.0625 }]
+          "ai": [
+            {
+              "at": "2026-10-07T09:00:00.000Z",
+              "value": 0.0625
+            }
+          ]
         },
-        "changes": [{ "at": 1790856030000, "kind": "citation", "title": "Citation queued: Yelp", "ref": "cit-yelp" }]
+        "changes": [
+          {
+            "at": "2026-10-01T00:00:00.000Z",
+            "kind": "citation",
+            "title": "Citation queued: Yelp",
+            "ref": "cit-yelp"
+          }
+        ]
       },
-      "m-tint-naples": {
+      "window tint|naples": {
         "series": {
-          "organic": [{ "at": 1789473630000, "value": 0.12 }, { "at": 1791806430000, "value": 0.11 }],
-          "ai": [{ "at": 1791374430000, "value": 0 }]
+          "organic": [
+            {
+              "at": "2026-09-15T06:10:00.000Z",
+              "value": 0.12
+            },
+            {
+              "at": "2026-10-13T06:10:00.000Z",
+              "value": 0.11
+            }
+          ],
+          "ai": [
+            {
+              "at": "2026-10-07T09:00:00.000Z",
+              "value": 0
+            }
+          ]
         },
         "changes": []
       },
-      "m-boat-naples": { "series": { "organic": [{ "at": 1791806430000, "value": 0.04 }] }, "changes": [] },
-      "m-detailing-naples": { "series": { "organic": [{ "at": 1791806430000, "value": 0 }] }, "changes": [] },
-      "m-ceramic-estero": { "series": { "organic": [{ "at": 1790683230000, "value": 0.55 }, { "at": 1791806430000, "value": 0.62 }] }, "changes": [] }
+      "boat|naples": {
+        "series": {
+          "organic": [
+            {
+              "at": "2026-10-13T06:10:00.000Z",
+              "value": 0.04
+            }
+          ],
+          "ai": [
+            {
+              "at": "2026-10-07T09:00:00.000Z",
+              "value": 0.25
+            }
+          ]
+        },
+        "changes": []
+      },
+      "auto detailing|naples": {
+        "series": {
+          "organic": [
+            {
+              "at": "2026-10-13T06:10:00.000Z",
+              "value": 0
+            }
+          ]
+        },
+        "changes": []
+      },
+      "ceramic coating|estero": {
+        "series": {
+          "organic": [
+            {
+              "at": "2026-09-29T06:10:00.000Z",
+              "value": 0.5
+            },
+            {
+              "at": "2026-10-13T06:10:00.000Z",
+              "value": 0.54
+            }
+          ]
+        },
+        "changes": []
+      }
     }
-  }
+  },
+  "notes": [
+    "No search volumes are read, so every market weighs the same.",
+    "The shop's pin is not confirmed: checks are from the city centre.",
+    "AI answers are one sample per prompt, read once on 7 Oct."
+  ]
 }
