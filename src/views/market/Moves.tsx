@@ -28,14 +28,11 @@ function costText(m: Move): string {
   return m.costNote ?? "Not priced yet";
 }
 
-/** How many markets a move helps: MK-DATA-2's `marketsHelped` when the data sends it, else the markets it names. */
-const helped = (m: Move): number => (m as Move & { marketsHelped?: number }).marketsHelped ?? m.markets.length;
-
-/** A bundle of low-value fixes ("small fixes (4)") names what is in it (MK-DATA-2: `group: "small"`, `items`). */
-const bundled = (m: Move): string[] => ((m as Move & { group?: string; items?: string[] }).group === "small" ? ((m as Move & { items?: string[] }).items ?? []) : []);
+/** A bundle of low-value fixes ("small fixes (4)") names what is in it. */
+const bundled = (m: Move): string[] => (m.group === "small" ? (m.items ?? []) : []);
 
 /** "Helps 3 markets", or "Site-wide" when the fix touches no market's own page. */
-const helpsText = (m: Move): string => (helped(m) === 0 ? "Site-wide: no market's own page" : `Helps ${helped(m)} market${helped(m) === 1 ? "" : "s"}`);
+const helpsText = (m: Move): string => (m.markets.length === 0 ? "Site-wide: no market's own page" : `Helps ${m.markets.length} market${m.markets.length === 1 ? "" : "s"}`);
 
 function AddToWorkPlan({ move, project, sample }: { move: Move; project: Project | null; sample: boolean }) {
   const key = `market:${move.id}`;

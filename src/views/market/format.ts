@@ -65,10 +65,8 @@ export function marketById(data: MarketOverview, id: string): Market | undefined
   return data.markets.find((m) => m.id === id);
 }
 
-/** Cells with a reading (not "off", not "hardToWin"): what "Not enough measured" counts. Newer data sends `measuredPlaces`; older data is counted here. */
+/** Cells with a reading (not "off", not "hardToWin"): what "Not enough measured" counts. */
 export function measuredPlaces(m: Market): number {
-  const sent = (m as Market & { measuredPlaces?: number }).measuredPlaces;
-  if (typeof sent === "number") return sent;
   return Object.values(m.cells).filter((c) => c.state !== "off" && c.state !== "hardToWin").length;
 }
 

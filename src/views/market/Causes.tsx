@@ -23,7 +23,7 @@ function CauseRow({ cause, data, nav }: { cause: Cause; data: MarketOverview; na
     const m = marketById(data, id);
     return m ? marketTitle(m) : id;
   });
-  const pages = (cause as Cause & { pages?: { total: number; onTargets: number } }).pages;
+  const pages = cause.pages;
   return (
     <li className="space-y-1.5 border-b p-4 last:border-b-0">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
