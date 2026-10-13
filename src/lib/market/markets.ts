@@ -52,9 +52,12 @@ const cityOfLocation = (location: string | undefined): string | null => {
 
 /** The service and the area of one query. `cities` are the client's own cities (project.cities). */
 export function intentOf(k: Pick<MarketKeyword, "query" | "location">, cities: string[] = []): { service: string; area: string } {
-  const loc = parseLocation(k.query, cities);
+  // The city the keyword is checked in is a city of the query too ("ceramic coating naples" with no state and a project that never listed Naples).
+  const checkedIn = cityOfLocation(k.location);
+  const known = checkedIn && !cities.some((c) => c.trim().toLowerCase() === checkedIn.toLowerCase()) ? [...cities, checkedIn.toLowerCase()] : cities;
+  const loc = parseLocation(k.query, known);
   const fromQuery = loc?.city ? title(loc.city) : null;
-  return { service: coreService(k.query, cities), area: fromQuery ?? cityOfLocation(k.location) ?? "near me" };
+  return { service: coreService(k.query, known), area: fromQuery ?? checkedIn ?? "near me" };
 }
 
 const TIER_ORDER: Record<MarketTier, number> = { money: 0, supporting: 1, unsorted: 2 };

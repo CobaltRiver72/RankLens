@@ -64,9 +64,10 @@ const proof = { kind: "serp" as const, id: "c1" };
 // --- markets: an intent, not a keyword; demand is the max ---------------------------------------------------------------
 {
   assert.deepEqual(intentOf({ query: "ceramic coating naples fl" }), { service: "ceramic coating", area: "Naples" });
-  assert.deepEqual(intentOf({ query: "best ceramic coating cost naples" }), { service: "ceramic coating", area: "Naples" }, "modifiers don't make a new service");
+  assert.deepEqual(intentOf({ query: "best ceramic coating cost naples" }, ["Naples"]), { service: "ceramic coating", area: "Naples" }, "modifiers don't make a new service");
   assert.deepEqual(intentOf({ query: "window tint near me", location: "Naples, Florida" }), { service: "window tint", area: "Naples" }, "near me takes the city the keyword is checked in");
   assert.deepEqual(intentOf({ query: "window tint near me" }), { service: "window tint", area: "near me" });
+  assert.deepEqual(intentOf({ query: "ceramic coating naples", location: "Naples, Florida" }), { service: "ceramic coating", area: "Naples" }, "the city it is checked in counts as a city of the query");
   const kws = [
     { query: "ceramic coating naples", tier: "money" as const, pageUrl: "https://s.example/ceramic-coating" },
     { query: "best ceramic coating naples fl", location: "Naples, Florida" },
@@ -79,7 +80,7 @@ const proof = { kind: "serp" as const, id: "c1" };
     { keyword: rosterKey("ceramic coating naples"), locationName: "Naples,Florida,United States", volume: 320, cpc: 4 },
     { keyword: rosterKey("best ceramic coating naples fl"), locationName: "Naples,Florida,United States", volume: 90, cpc: 6 },
   ];
-  const ms = groupMarkets(kws, { volumes: vols });
+  const ms = groupMarkets(kws, { cities: ["Naples", "Estero"], volumes: vols });
   assert.deepEqual(ms.map((m) => m.id), ["ceramic coating|naples", "ceramic coating|estero", "window tint|naples"], "money first, retired keywords dropped, near me joins its city");
   assert.deepEqual(ms[0].keywords, ["best ceramic coating naples fl", "ceramic coating naples"]);
   assert.equal(ms[0].tier, "money");
@@ -143,7 +144,7 @@ const run = (id: string, promptId: string, platform: any, mentioned: boolean, na
     check("o2", "ceramic coating naples", [item("organic", 1, "xpel-naples.example"), item("organic", 2, "sfsc.example")]),
   ];
   const aiRuns: RunRow[] = [
-    ...Array.from({ length: 9 }, (_, i) => run(`a${i}`, "p1", "chatgpt", false, [{ name: "Ceramic Pro Naples", who: i < 7 ? "ceramicpronaples.com" : null }, ...(i < 7 ? [] : [{ name: "Someone Else", who: null }])])),
+    ...Array.from({ length: 9 }, (_, i) => run(`a${i}`, "p1", "chatgpt", false, i < 7 ? [{ name: "Ceramic Pro Naples", who: "ceramicpronaples.com" }] : [{ name: "Someone Else", who: null }])),
     run("ao1", "p1", "ai_overview", false, [{ name: "XPEL Naples", who: "xpel-naples.example" }]),
   ];
   const { competitors, chosenCheck } = buildEntities({
