@@ -52,6 +52,8 @@ import { Progress } from "@/components/ui/progress";
 import { VerifySettings } from "@/views/backlinks/VerifySettings";
 import { serpCheckColumns, type SerpCheckRow } from "@/views/serp/columns";
 import { SerpDetailSheet } from "@/views/serp/SerpDetailSheet";
+import { CheckAgain } from "@/views/serp/CheckAgain";
+import { fmtUsd, useDfsBalance } from "@/lib/serp/balance";
 import { TrackedSerpPanel } from "@/views/serp/TrackedSerpPanel";
 import { LinkmapChecks } from "@/views/serp/LinkmapChecks";
 import { toSerpLocation } from "@/lib/serp/location";
@@ -618,6 +620,9 @@ export function SerpTracker() {
   const [selected, setSelected] = React.useState<SerpCheckRow | null>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const [search, setSearch] = React.useState("");
+  // The rows the table shows after its search and filters: "Check again" re-runs those searches.
+  const [visible, setVisible] = React.useState<SerpCheckRow[]>([]);
+  const { balance, refresh: refreshBalance } = useDfsBalance();
 
   const checks = useLiveQuery(
     () => (projectId ? db.serpCheck.where("projectId").equals(projectId).reverse().sortBy("checkedAt") : []),
@@ -662,6 +667,14 @@ export function SerpTracker() {
     [rows, selected],
   );
 
+  // Every check of the open one's search (keyword, place, device): its position history in the sheet.
+  const history = React.useMemo(() => {
+    if (!selectedLive) return [];
+    const k = (r: SerpCheckRow) => `${r.keyword.trim().toLowerCase()}|${r.locationName.trim().toLowerCase()}|${r.device}`;
+    const want = k(selectedLive);
+    return rows.filter((r) => k(r) === want);
+  }, [rows, selectedLive]);
+
   // The client's own place, for the free-text panel.
   const firstTrackedLocation = useLiveQuery(
     async () => (projectId ? (await db.trackedKeyword.where("projectId").equals(projectId).toArray()).find((k) => k.status === "active" && k.location)?.location : undefined),
@@ -704,6 +717,20 @@ export function SerpTracker() {
         title="SERP Tracker"
         subtitle="Real Google results for this client's keywords: organic rank and the local pack, at a place or statewide (DataForSEO)."
       />
+      {balance && (
+        <p className="-mt-2 text-xs text-muted-foreground">
+          {balance.ok ? (
+            <>
+              DataForSEO balance <span className="font-medium text-foreground tabular-nums">{fmtUsd(balance.balanceUsd)}</span> · as of {new Date(balance.at).toLocaleTimeString()}
+              <button type="button" className="ml-2 underline" onClick={() => void refreshBalance()}>
+                Refresh
+              </button>
+            </>
+          ) : (
+            <>DataForSEO balance unknown: {balance.message}</>
+          )}
+        </p>
+      )}
 
       <TrackedSerpPanel projectId={projectId} projectDomain={projectDomain} identity={identity} />
 
@@ -711,7 +738,7 @@ export function SerpTracker() {
       <LinkmapChecks projectId={projectId} defaultPlace={defaults.local} />
 
       {hasTracked !== undefined && (
-        <RunPanel key={projectId} projectId={projectId} onRan={() => {}} defaults={defaults} collapsible={!!hasTracked} />
+        <RunPanel key={projectId} projectId={projectId} onRan={() => void refreshBalance()} defaults={defaults} collapsible={!!hasTracked} />
       )}
 
       <section className="space-y-2">
@@ -734,6 +761,8 @@ export function SerpTracker() {
           searchPlaceholder="Search checks by keyword or location…"
           exportName="ranklens-serp-tracker"
           totalCount={rows.length}
+          onVisibleRowsChange={setVisible}
+          toolbarLeft={<CheckAgain checks={visible.filter((r) => !r.error)} label={visible.length < rows.length ? "Check these again" : "Check all again"} onDone={() => void refreshBalance()} />}
           onRowClick={(r) => {
             setSelected(r);
             setSheetOpen(true);
@@ -749,6 +778,8 @@ export function SerpTracker() {
         check={selectedLive}
         projectDomain={projectDomain}
         identity={identity}
+        history={history}
+        onPick={(r) => setSelected(r)}
       />
     </ScrollView>
   );

@@ -124,6 +124,9 @@ export function taskProof(task) {
     seDomain: used.seDomain ?? asked.seDomain,
     asked: Object.keys(asked).length ? asked : undefined,
     used: Object.keys(used).length ? used : undefined,
+    // What DataForSEO charged for this task, as it says (a live call's own cost; a task_get answer is free and says 0, so the
+    // standard path adds the task_post's cost instead).
+    costUsd: typeof task?.cost === "number" && task.cost > 0 ? task.cost : undefined,
   });
 }
 
@@ -222,9 +225,11 @@ async function standardBatch(batch, auth, payloadFn, resultBuilder, signal, fami
     // The task id travels with the result, success or not: a task that timed
     // out here is paid for and stays fetchable, free, for 30 days — but only
     // by someone who still knows its id.
+    // Posting is what is billed: the task_post answer says what each task cost.
+    const postCost = typeof tasks[i]?.cost === "number" && tasks[i].cost > 0 ? tasks[i].cost : undefined;
     try {
       const got = await pollTaskItems(id, auth, deadline, { initialDelay: !waited, signal, family });
-      out.push({ ...resultBuilder(it, got.items, undefined, got.proof), taskId: id });
+      out.push({ ...resultBuilder(it, got.items, undefined, postCost != null ? { ...(got.proof ?? {}), costUsd: postCost } : got.proof), taskId: id });
     } catch (e) {
       out.push({ ...resultBuilder(it, undefined, e?.message || e), taskId: id });
     }

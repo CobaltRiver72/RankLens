@@ -106,6 +106,8 @@ interface RawProof {
   seDomain?: string;
   sent?: SerpCheck["askedLocation"];
   used?: SerpCheck["usedLocation"];
+  /** What DataForSEO charged for this search, as it said. */
+  costUsd?: number;
 }
 
 interface RawSerpResult {
@@ -346,6 +348,7 @@ async function storeResults(job: InflightSerpJob, results: RawSerpResult[]): Pro
     ...(r.proof?.used ? { usedLocation: r.proof.used } : {}),
     ...(r.proof?.seDomain ? { seDomain: r.proof.seDomain } : {}),
     ...(r.proof?.resultsCount != null ? { resultsCount: r.proof.resultsCount } : {}),
+    ...(r.proof?.costUsd != null ? { costUsd: r.proof.costUsd } : {}),
     ...(job.origins?.[r.id] ? { checkedFrom: job.origins[r.id] } : {}),
     ...(r.taskId ? { taskId: r.taskId } : {}),
     ...(r.error ? { error: r.error } : {}),

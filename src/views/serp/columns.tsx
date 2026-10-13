@@ -8,6 +8,7 @@ import type { SerpCheck, SerpLocationScope } from "@/lib/db";
 import { localPackLabel, organicLabel, type DomainMatch } from "@/lib/serp/serpCheck";
 import type { ColumnMetaRL } from "@/components/DataTable";
 import { Badge } from "@/components/ui/badge";
+import { checkCost, fmtUsd } from "@/lib/serp/balance";
 
 /** A SerpCheck row with the project-domain match pre-computed (see SerpTracker.tsx) — kept out of the stored row itself since it's derived, not raw data. */
 export type SerpCheckRow = SerpCheck & { domainMatch: DomainMatch };
@@ -133,6 +134,23 @@ export const serpCheckColumns: ColumnDef<SerpCheckRow, unknown>[] = [
     size: 150,
     meta: { label: "Checked" } satisfies ColumnMetaRL,
     cell: ({ row }) => <span className="text-muted-foreground">{fmtDate(row.original.checkedAt)}</span>,
+  },
+  {
+    id: "cost",
+    accessorFn: (r) => checkCost(r).usd,
+    header: "Cost",
+    size: 90,
+    meta: { label: "Cost", align: "right", filterType: "number" } satisfies ColumnMetaRL,
+    // DataForSEO's own price when it said one; otherwise the list price for the check's depth, marked "~".
+    cell: ({ row }) => {
+      const c = checkCost(row.original);
+      return (
+        <span className="tabular-nums text-muted-foreground" title={c.exact ? "What DataForSEO charged for this check" : "Estimate: the list price for this depth (DataForSEO's own price is kept for checks from 13 Oct 2026)"}>
+          {c.exact ? "" : "~"}
+          {fmtUsd(c.usd)}
+        </span>
+      );
+    },
   },
   {
     id: "status",

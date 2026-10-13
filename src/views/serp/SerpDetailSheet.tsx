@@ -19,6 +19,8 @@ import { PinMap } from "@/components/PinMap";
 import { Camera, ExternalLink, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { shotStatus, storeCheckId, takeShot, type ShotView } from "@/lib/shots/client";
+import { CheckAgain } from "@/views/serp/CheckAgain";
+import { checkCost, fmtUsd } from "@/lib/serp/balance";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -100,12 +102,18 @@ export function SerpDetailSheet({
   check,
   projectDomain,
   identity,
+  history = [],
+  onPick,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   check: SerpCheckRow | null;
   projectDomain?: string;
   identity?: ListingIdentity;
+  /** Every stored check of this same search (keyword, place, device), any order: the position history. */
+  history?: SerpCheckRow[];
+  /** Open another check of the history in this sheet. */
+  onPick?: (row: SerpCheckRow) => void;
 }) {
   const [setAside, setSetAside] = React.useState<Omit<MarketCheck, "previous">[]>([]);
   const pid = check?.projectId;
@@ -134,11 +142,55 @@ export function SerpDetailSheet({
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
             {check.locationName} · {check.device} · {new Date(check.checkedAt).toLocaleString()}
           </p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {(() => {
+              const c = checkCost(check);
+              return c.exact ? `This check cost ${fmtUsd(c.usd)} (DataForSEO's price).` : `This check cost about ${fmtUsd(c.usd)} (list price; DataForSEO's own price is kept from 13 Oct 2026).`;
+            })()}
+          </p>
+          <div className="mt-2">
+            <CheckAgain checks={[check]} />
+          </div>
         </div>
         <div className="min-h-0 flex-1 overflow-auto scrollbar-thin py-1">
           {check.error && (
             <Section title="Error">
               <p className="text-sm text-amber-700">{check.error}</p>
+            </Section>
+          )}
+
+          {history.length > 1 && (
+            <Section title={`Position history (${history.length} checks)`}>
+              <ul className="divide-y rounded-md border text-xs">
+                {[...history]
+                  .sort((a, b) => b.checkedAt - a.checkedAt)
+                  .map((h, i, all) => {
+                    const prev = all[i + 1];
+                    const o = h.domainMatch.organicPosition;
+                    const po = prev?.domainMatch.organicPosition;
+                    // Up is good: a smaller number than the check before it.
+                    const move = o != null && po != null && o !== po ? po - o : null;
+                    const depth = h.depth ?? 10;
+                    return (
+                      <li key={h.id}>
+                        <button
+                          type="button"
+                          onClick={() => onPick?.(h)}
+                          className={cn("flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 px-2 py-1.5 text-left hover:bg-muted/50", h.id === check.id && "bg-muted font-medium")}
+                        >
+                          <span className="w-32 shrink-0 tabular-nums text-muted-foreground">{new Date(h.checkedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
+                          <span className="tabular-nums">
+                            {h.error ? "check failed" : o != null ? `organic #${o}` : `not in top ${depth}`}
+                            {move != null && <span className={cn("ml-1", move > 0 ? "text-emerald-700" : "text-rose-700")}>{move > 0 ? `▲${move}` : `▼${-move}`}</span>}
+                          </span>
+                          <span className="tabular-nums text-muted-foreground">{h.error ? "" : h.domainMatch.localPackPosition != null ? `#${h.domainMatch.localPackPosition} in pack` : "not in pack"}</span>
+                          {h.id === check.id && <span className="text-muted-foreground">· shown below</span>}
+                        </button>
+                      </li>
+                    );
+                  })}
+              </ul>
+              <p className="mt-1 text-[11px] text-muted-foreground">Every check is kept. Click one to see that day's results.</p>
             </Section>
           )}
 

@@ -154,6 +154,8 @@ const { createApiKeys, createApiKeysApi } = await import("./apiKeys.mjs");
 const apiKeys = createApiKeys({ dir: path.join(STATE_DIR, "secrets") });
 await apiKeys.load();
 const apiKeysApi = createApiKeysApi({ keys: apiKeys, sendJson: json });
+/** The DataForSEO balance last read (GET /api/dataforseo/balance), kept a minute. */
+let dfsBalance = null;
 // Integration tokens (integrationTokens.mjs): how LinkMap reaches /api/v1/* with no one signed in (docs/LINKMAP-API-CONTRACT.md).
 const { createIntegrationTokens, createIntegrationTokensApi } = await import("./integrationTokens.mjs");
 const { createV1Api } = await import("./v1Api.mjs");
@@ -915,6 +917,18 @@ async function handleRequest(req, res) {
 
     // What today's provider spend looks like against the ceilings.
     if (pathname === "/api/spend") return json(res, 200, await companion.spend.status());
+
+    // The DataForSEO account's balance, from its free user_data call: kept a minute (?fresh=1 asks again, at most every 10 s),
+    // so the SERP pages can show it and the balance before and after a check.
+    if (pathname === "/api/dataforseo/balance" && req.method === "GET") {
+      const t = Date.now();
+      const fresh = url.searchParams.get("fresh") === "1";
+      if (!dfsBalance || t - dfsBalance.at > (fresh ? 10_000 : 60_000)) {
+        const r = await apiKeys.test("dataforseo").catch((e) => ({ ok: false, message: String(e?.message || e) }));
+        dfsBalance = { at: t, ok: !!r.ok, balanceUsd: r.ok ? (r.details?.balance ?? null) : null, message: r.ok ? null : r.message };
+      }
+      return json(res, 200, { ok: dfsBalance.ok, balanceUsd: dfsBalance.balanceUsd, at: new Date(dfsBalance.at).toISOString(), ...(dfsBalance.message ? { message: dfsBalance.message } : {}) });
+    }
 
     if (await statics.handle(req, res, pathname)) return;
 

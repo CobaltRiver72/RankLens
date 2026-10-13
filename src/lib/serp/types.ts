@@ -86,6 +86,8 @@ export interface SerpCheck {
   taskId?: string;
   /** Where the keyword was checked from: the shop, a placed point, a city's point, or the city's center (no point). */
   checkedFrom?: SerpCheckedFrom;
+  /** What DataForSEO charged for this check, as it said (absent before 2026-10-13, and on checks it did not price). */
+  costUsd?: number;
 }
 
 export interface SerpCheckedFrom {
