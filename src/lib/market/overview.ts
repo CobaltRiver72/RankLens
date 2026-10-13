@@ -12,6 +12,7 @@ import { aiCell, gridCell, hardToWin, isFarFromShop, mapPackCell, marketStatus, 
 import { DEFAULT_SERVICE_RULES, groupMarkets, marketForText, marketIdOf, type MarketKeyword, type ServiceRules, type StoredVolumeIn } from "./markets.ts";
 import { aheadMap, aheadOrganic, buildEntities, type CheckIn, type GridIn } from "./entities.ts";
 import { coverageRows, type CoverageKeyword } from "./coverage.ts";
+import { annotateCompetitors, buildCompetitorMap, readClient } from "./competitorMap.ts";
 import { buildCauses, type IssueIn } from "./causes.ts";
 import { buildMoves, type PlaybookRowIn } from "./moves.ts";
 import { positionOf, type KeywordCompetitor } from "../rank/competitors.ts";
@@ -20,6 +21,7 @@ import { mapsPositionOf } from "./competitorsView.ts";
 import { clientMetrics, allMetrics } from "../grid/metrics.ts";
 import { latestCycle, type RunRow } from "../ai/metrics.ts";
 import { platformOf } from "../ai/platforms.ts";
+import { OVERVIEW_PLATFORM, type KeywordRun, type OverviewState } from "../ai/keywords.ts";
 import { expectedCtr } from "../engine/ctrCurve.ts";
 import { rosterKey } from "../rank/types.ts";
 import type { AiPrompt, AiTracking } from "../ai/types.ts";
@@ -61,6 +63,13 @@ export interface OverviewInputs {
   grid: readonly GridIn[];
   /** Every counted AI run of the last months (brand checks already left out). */
   aiRuns: readonly RunRow[];
+  /**
+   * The answers to each tracked KEYWORD as typed (src/lib/ai/keywords.ts), the last ~45 days, brand keywords already left out: the paid runs (AI Mode and
+   * the chat assistants) and Google's AI Overview read out of the Google checks (`platform: "ai_overview"`, id `serp|<check id>`). Absent: none read.
+   */
+  aiKeywordRuns?: readonly KeywordRun[];
+  /** What each Google check said about the AI Overview on its keyword: shown / none / unread. Lets the cell say "Google showed none on 3 of 4". */
+  aiKeywordOverviews?: readonly { keyword: string; state: OverviewState; at: number; checkId: string }[];
   volumes: readonly StoredVolumeIn[];
   /** Miles from each keyword's check point to the shop (rosterKey → miles); absent when either is unknown. */
   distanceMiles: Readonly<Record<string, number>>;
@@ -137,6 +146,16 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
     const id = byKeyword ?? marketForText(pr.text, intents, rules);
     if (id) promptMarket.set(pr.id, id);
   }
+  // --- AI for the keyword itself: the newest answer per keyword × platform (a paid run, or Google's AI Overview from the newest Google check) ---
+  const kwWindowStart = i.now - 45 * 86_400_000;
+  const kwNewest = new Map<string, KeywordRun>();
+  for (const r of i.aiKeywordRuns ?? []) {
+    if (r.at < kwWindowStart || r.at > i.now) continue;
+    const k = `${rosterKey(r.keyword)}|${r.platform}`;
+    const cur = kwNewest.get(k);
+    if (!cur || r.at > cur.at) kwNewest.set(k, r);
+  }
+  const kwReadsOf = (market: string) => [...kwNewest.values()].filter((r) => marketOfKeyword[rosterKey(r.keyword)] === market);
   const aiRunsOf = (market: string, ao: boolean) => aiRows.filter((r) => promptMarket.get(r.promptId) === market && (r.platform === "ai_overview") === ao);
 
   const markets: Market[] = intents.map((m) => {
@@ -184,6 +203,29 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
       const pick = runs.find((r) => r.mentioned) ?? runs[0];
       cells[place] = aiCell({ hits, of: runs.length, checkedAt: last, place: m.area === "near me" ? null : `${m.area}`, detail: `${prompts} prompt${prompts === 1 ? "" : "s"}, ${runs.length} answer${runs.length === 1 ? "" : "s"}; ${plats.join(", ")}`, proof: { kind: "ai", id: `${pick.promptId}|${pick.platform}` }, noun: "answers" });
     }
+    // AI for the keyword as typed: Google's AI Overview on it (free, from the Google check), AI Mode and the chat assistants given it.
+    {
+      const reads = kwReadsOf(m.id);
+      if (!reads.length) cells.aiKeyword = offCell();
+      else {
+        const hits = reads.filter((r) => r.mentioned).length;
+        const kws = new Set(reads.map((r) => rosterKey(r.keyword))).size;
+        const plats = [...new Set(reads.map((r) => platformOf(r.platform)?.label ?? r.platform))];
+        const pick = reads.find((r) => r.mentioned) ?? reads[0];
+        const none = (i.aiKeywordOverviews ?? []).filter((v) => v.state === "none" && marketOfKeyword[rosterKey(v.keyword)] === m.id).length;
+        const proof = pick.id.startsWith("serp|") ? { kind: "serp" as const, id: pick.id.slice(5), keyword: pick.keyword } : { kind: "ai" as const, id: `${pick.promptId}|${pick.platform}`, keyword: pick.keyword };
+        const last = Math.max(...reads.map((r) => r.at));
+        cells.aiKeyword = aiCell({
+          hits,
+          of: reads.length,
+          checkedAt: last,
+          place: m.area === "near me" ? null : `${m.area}`,
+          detail: `${kws} keyword${kws === 1 ? "" : "s"} as typed, ${reads.length} answer${reads.length === 1 ? "" : "s"}; ${plats.join(", ")}${none ? `; Google showed no AI Overview on ${none}` : ""}`,
+          proof,
+          noun: "answers",
+        });
+      }
+    }
     // A map or grid cell far outside the shop's area is shown but never counted.
     if (far && miles != null) {
       cells.mapPack = hardToWin(cells.mapPack, miles);
@@ -215,6 +257,13 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
       for (const [who, t] of [...tally.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 3)) if (t.n * 2 > runs.length) ahead.push({ entityId: who, why: `AI ${t.n} of ${runs.length}`, place: "ai", named: t.n, of: runs.length });
     }
 
+    if (cells.aiKeyword.state === "close" || cells.aiKeyword.state === "losing") {
+      const reads = kwReadsOf(m.id);
+      const tally = new Map<string, number>();
+      for (const r of reads) for (const c of r.named ?? []) if (c.who && c.who !== "client") tally.set(c.who, (tally.get(c.who) ?? 0) + 1);
+      for (const [who, n] of [...tally.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3)) if (n * 2 > reads.length) ahead.push({ entityId: who, why: `AI keyword ${n} of ${reads.length}`, place: "aiKeyword", named: n, of: reads.length });
+    }
+
     return { id: m.id, service: m.service, area: m.area, tier: m.tier, keywords: m.keywords, targetPage: m.targetPage, demand: m.demand, cells, ahead, status: marketStatus(cells) };
   });
 
@@ -231,6 +280,13 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
     maps: { read: maps.length, lastAt: maps.length ? Math.max(...maps.map((c) => c.checkedAt)) : null },
     grid: { read: i.grid.length, lastAt: i.gridAt },
     ai: { answers: aiNonAo.length, cycles: countCycles, lastAt: lastOf(aiNonAo), aoAnswers: aiAo.length, aoLastAt: lastOf(aiAo) },
+    aiKeyword: {
+      answers: kwNewest.size,
+      paid: [...kwNewest.values()].filter((r) => r.platform !== OVERVIEW_PLATFORM).length,
+      overviews: [...kwNewest.values()].filter((r) => r.platform === OVERVIEW_PLATFORM).length,
+      cycles: new Set((i.aiKeywordRuns ?? []).filter((r) => r.platform !== OVERVIEW_PLATFORM && r.kind === "cycle").map((r) => r.cycleAt)).size,
+      lastAt: kwNewest.size ? Math.max(...[...kwNewest.values()].map((r) => r.at)) : null,
+    },
     volumes: { read: new Set(i.volumes.filter((v) => v.volume != null).map((v) => v.keyword)).size, lastAt: i.volumesAt },
     measuredPrices: i.measuredPrices,
   });
@@ -245,12 +301,16 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
       chosenAll.add(c.domain);
     }
   }
-  const { competitors, chosenCheck } = buildEntities({
+  // The keyword runs (the keyword as typed, in the assistants and Google's AI Overview): AI-KW's input, kept as it comes.
+  const aiKeywordRuns = i.aiKeywordRuns ?? [];
+  const entities = buildEntities({
     marketOfKeyword,
     organic,
     maps,
     grid: i.grid,
     aiRuns: aiRows,
+    marketOfPrompt: promptMarket,
+    aiKeywordRuns,
     ownDomain: own,
     ownNames: p.names,
     chosenByMarket,
@@ -258,6 +318,25 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
     refDomains: i.refDomains,
     rosterKey,
   });
+  const chosenCheck = entities.chosenCheck;
+  // Competitors by service (docs/MARKET-PLAN-2.md §1): the same entities over service × place, with the threat and the chips.
+  const clientReadings = readClient(
+    markets.map((m) => {
+      const ks = kwOfMarket(m.id);
+      return {
+        id: m.id,
+        organic: organic.filter((c) => ks.includes(rosterKey(c.keyword))),
+        maps: maps.filter((c) => ks.includes(rosterKey(c.keyword))),
+        grid: i.grid.filter((g) => ks.includes(rosterKey(g.keyword))),
+        ai: aiRunsOf(m.id, false),
+        aiKeyword: aiKeywordRuns.filter((r) => marketOfKeyword[rosterKey(r.keyword)] === m.id),
+        aiOverview: aiRunsOf(m.id, true),
+      };
+    }),
+    { own, names: p.names, ownCid },
+  );
+  const competitorMap = buildCompetitorMap({ markets, competitors: entities.competitors, client: clientReadings });
+  const competitors = annotateCompetitors(entities.competitors, competitorMap);
 
   // --- causes, moves ---
   const rivalDomains = new Set(competitors.flatMap((c) => c.domains.map((d) => d.toLowerCase().replace(/^www\./, ""))));
@@ -304,6 +383,8 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
     const aiPts = aiCyclePoints(i.aiRuns, m.id, promptMarket);
     if (aiPts.ai.length) series.ai = aiPts.ai;
     if (aiPts.ao.length) series.aiOverview = aiPts.ao;
+    const kwPts = keywordDayPoints(i.aiKeywordRuns ?? [], ks);
+    if (kwPts.length) series.aiKeyword = kwPts;
     const changes: TimelineChange[] = i.changes
       .filter((c) => (c.keywords?.length ? c.keywords.some((k) => ks.has(rosterKey(k))) : c.url ? !!m.targetPage && sameUrl(c.url, m.targetPage) : true))
       .sort((a, b) => a.at - b.at)
@@ -325,8 +406,9 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
   if (!pinOk && topFrom) notes.push("The shop's pin is not confirmed: checks are made from the city, not the shop.");
   if (i.aiRuns.length) notes.push("AI answers exclude the client's own brand checks, as AI Visibility does.");
   if (countCycles === 1) notes.push("AI has one reading: a single cycle can swing; the cell shows how many answers it is made of.");
+  if (kwNewest.size) notes.push("AI · keyword counts each tracked keyword as typed, brand keywords left out; Google's AI Overview comes from the Google check, the other platforms from the keyword switch.");
 
-  return { client: { id: p.id, name: p.name, domain: p.domain }, asOf: iso(i.now), checkedFrom, coverage, markets, competitors, chosenCheck, causes, moves, timeline, notes };
+  return { client: { id: p.id, name: p.name, domain: p.domain }, asOf: iso(i.now), checkedFrom, coverage, markets, competitors, chosenCheck, causes, moves, competitorMap, timeline, notes };
 }
 
 const ctr = (pos: number) => Math.round((expectedCtr(pos) / expectedCtr(1)) * 1000) / 1000;
@@ -341,6 +423,20 @@ function aiCyclePoints(runs: readonly RunRow[], market: string, promptMarket: Re
     }
   }
   return out;
+}
+
+/** The share of the market's keyword answers that named the client, per day (a cycle's answers arrive over some hours of one day). */
+function keywordDayPoints(runs: readonly KeywordRun[], keywords: ReadonlySet<string>): TimelinePoint[] {
+  const days = new Map<string, { hit: number; of: number }>();
+  for (const r of runs) {
+    if (!keywords.has(rosterKey(r.keyword))) continue;
+    const d = iso(r.at).slice(0, 10);
+    const e = days.get(d) ?? { hit: 0, of: 0 };
+    e.of++;
+    if (r.mentioned) e.hit++;
+    days.set(d, e);
+  }
+  return [...days.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([d, e]) => ({ at: `${d}T12:00:00.000Z`, value: Math.round((e.hit / e.of) * 1000) / 1000 }));
 }
 
 const trimUrl = (u: string) => u.toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/[?#].*$/, "").replace(/\/+$/, "");

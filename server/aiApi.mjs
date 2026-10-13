@@ -15,6 +15,8 @@
 //   POST /api/ai/mentions?client=          body { confirm? }: without confirm what it would do and its ceiling; with it, the pull now (needs the client's discovery switch ON)
 //   GET  /api/ai/report?client=&month=     the AI visibility part of the monthly client report (null when no answer was read that month)
 //   POST /api/ai/pilot?client=             body { confirm? }: the 10-call price check for Claude and Perplexity; without confirm, what it would do and its ceiling
+//   GET  /api/ai/keywords?client=          the keyword × platform board: each tracked keyword as typed, per platform (Google's AI Overview from the Google check, AI Mode, the chat assistants), named or not, the rank, the sources; and the switch with its cost
+//   POST /api/ai/keywords/run?client=      body { confirm? }: without confirm the cost of asking every keyword now; with it, the runs (needs the client's keyword switch ON)
 // And, for LinkMap: GET /api/v1/clients/:id/ai (docs/LINKMAP-API-CONTRACT.md §9).
 //
 // Brand checks (a prompt naming the client, or of kind "brand") are never counted: the AIs name the client when asked about it by name.
@@ -33,6 +35,8 @@ import { specFromQuery } from "./snapshotData.mjs";
 import { clientIdentity, isBrandPrompt } from "../src/lib/ai/identity.ts";
 import { guardPayload } from "./lmGuard.mjs";
 import { DEFAULT_TRACKING } from "../src/lib/ai/types.ts";
+import { KEYWORD_COLUMNS, OVERVIEW_KEPT_FROM, keywordsOn } from "../src/lib/ai/keywords.ts";
+import { keywordBoardFor } from "./aiKeywords.mjs";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { isSandbox } from "./aiProviders.mjs";
 import { readJsonBody } from "./v1Api.mjs";
@@ -42,9 +46,9 @@ const bad = (status, code, message) => Object.assign(new Error(message), { statu
 const DAY = 86_400_000;
 
 /**
- * @param {{ store: any, scheduler: any, vault: { read(names: string[]): Promise<{ tables: Record<string, any[]> } | null> }, sendJson: Function, env?: NodeJS.ProcessEnv, now?: () => number }} o
+ * @param {{ store: any, scheduler: any, marketStore?: any, competitorNames?: (projectId: string) => Map<string, string>, vault: { read(names: string[]): Promise<{ tables: Record<string, any[]> } | null> }, sendJson: Function, env?: NodeJS.ProcessEnv, now?: () => number }} o
  */
-export function createAiApi({ store, scheduler, vault, sendJson, env = process.env, now = Date.now }) {
+export function createAiApi({ store, scheduler, vault, sendJson, marketStore = null, competitorNames = null, env = process.env, now = Date.now }) {
   async function load(clientId) {
     if (!clientId) throw bad(400, "client-required", "?client=<project id> is required");
     const snap = await vault.read(["project", "trackedKeyword"]);
@@ -52,6 +56,7 @@ export function createAiApi({ store, scheduler, vault, sendJson, env = process.e
     if (!p) throw bad(404, "not-found", "No such client.");
     return { p, tables: snap.tables };
   }
+  const trackedOf = (tables, projectId) => (tables.trackedKeyword || []).filter((k) => k && k.projectId === projectId && k.status === "active");
   const trackingOf = (p) => ({ ...DEFAULT_TRACKING, ...(p.aiTracking ?? {}) });
   const measured = () => Object.fromEntries(Object.entries(store.measuredPrices()).map(([k, v]) => [k, v.usd]));
   const SOURCE_WINDOW = 120 * DAY;
@@ -185,7 +190,32 @@ export function createAiApi({ store, scheduler, vault, sendJson, env = process.e
           dataforseoKey: !!(env.DATAFORSEO_LOGIN && env.DATAFORSEO_PASSWORD),
           sandbox: isSandbox(env),
           spentThisMonth: store.spent(p.id, now() - 30 * DAY),
+          keywords: await scheduler.keywordsPreview(p.id),
         }), true;
+      }
+      if (req.method === "GET" && path === "/api/ai/keywords") {
+        const { p, tables } = await load(client);
+        const d = keywordBoardFor({ project: p, tracked: trackedOf(tables, p.id), aiStore: store, marketStore, names: competitorNames ? competitorNames(p.id) : null, at: now() });
+        return sendJson(res, 200, {
+          ok: true,
+          on: keywordsOn(p.aiTracking),
+          board: d.board,
+          columns: KEYWORD_COLUMNS,
+          preview: await scheduler.keywordsPreview(p.id),
+          status: store.keywordStatus(p.id),
+          clientDomain: projectDomain(p) ?? null,
+          // A Google check made before this day kept no AI Overview, so it says nothing about whether one was shown.
+          overviewKeptFrom: new Date(OVERVIEW_KEPT_FROM).toISOString().slice(0, 10),
+        }), true;
+      }
+      if (req.method === "POST" && path === "/api/ai/keywords/run") {
+        const { p } = await load(client);
+        if (!keywordsOn(p.aiTracking)) throw bad(409, "switch-off", "Keyword AI tracking is off for this client. Turn it on in AI Visibility → Settings first; nothing runs while it's off.");
+        const b = await readJsonBody(req, 10_000);
+        const plan = await scheduler.keywordsPreview(p.id);
+        if (b.confirm !== true) return sendJson(res, 200, { ok: true, dryRun: true, runs: plan.cost.cycleRuns, costUsd: plan.cost.cycleUsd, estimate: plan.cost.estimate, needsPilot: plan.needsPilot, platforms: plan.platforms, keywords: plan.keywords }), true;
+        const run = await scheduler.keywordsNow({ clientId: p.id });
+        return sendJson(res, 200, { ok: true, run }), true;
       }
       if (req.method === "GET" && path === "/api/ai/overview") {
         const { p } = await load(client);

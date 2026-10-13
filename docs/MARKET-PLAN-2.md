@@ -92,3 +92,39 @@ answers, merged as Market does). Its footprint is a grid of **service × place**
 - **The PM:**
   - part 3 now;
   - then merges, tests against SFSC's live data, checks in the browser at 1280 / 800 / 375 px, and deploys.
+
+## CMP-SVC status (13 Oct): part 1 built, branch `claude/cmp-svc`
+Not run (no tests, tsc, dev server or browser on the laptop). The PM merges, tests and checks it at 1280 / 800 / 375 px.
+- **Model:** `src/lib/market/competitorMap.ts` (pure). `buildCompetitorMap` turns the entities' per-market readings and the client's own reading
+  (`readClient`) into a footprint per competitor over service × place: Google results, map pack, grid, AI questions, AI keyword, AI Overview.
+  A cell says whether the competitor **beats** the client in at least one of the service's markets (`beatsIn` of `compared`); where the client is
+  not measured it says nothing (`null`), never "beats". **Threat** = the service × place cells where it beats the client; every list sorts by it.
+  Chips (`tags`): `Ceramic coating · Google #1`, `PPF · AI 6/16`, `Window tinting · Map #2 · 35%` (red = beats the client, green = holds its own,
+  grey = not measured there). `why` (per service): sites linking to it, the pages of its own that rank, its Business Profile, the sites AI cites it from.
+  LinkMap's page score is not in it (nothing stores one for a competitor's page); per-page link weight is not either (`linkWeight` stays null).
+- **types.ts:** `Competitor` gains `byMarket`, `services`, `threat`, `tags` and `places.aiKeyword`; `MarketOverview.competitorMap`; the block at the end
+  of the file (`FootPlace`, `MarketReading`, `CompetitorTag`, `FootprintCell`, `ServiceFootprint`, `CompetitorFootprint`, `ServiceGroup`, `CompetitorMap`).
+  AI-KW owns `Place` and the cells; `FootPlace` is `Place | "aiKeyword"`, so it works before and after their change.
+- **entities.ts:** `buildEntities` also takes `marketOfPrompt` and `aiKeywordRuns` (AI-KW's keyword runs: a `RunRow` plus `keyword`; `buildOverview`
+  reads `aiKeywordRuns` from its inputs) and returns each competitor's `byMarket` readings.
+- **Route and tools:** `GET /api/market/competitor-map?client=` (from the kept overview, so quick), LinkMap's `GET /api/v1/clients/:id/competitor-map`
+  (every text through `lmGuard`), MCP `competitor_map` (`service`, `competitor`, `limit`).
+- **Screens:** Market's "Who owns what" is one tab per service (`src/views/market/Owners.tsx`; older data without a map keeps the flat table).
+  Competitors page: a service filter, chips and threat sort on every row, and "Named by AI only" after the Google and map lists
+  (`src/views/competitors/CompetitorList.tsx`). SERP Tracker's keyword panel, Competitors tab: "Who competes in <service>" with chips and Choose
+  (`src/views/rank/CompetitorsSheet.tsx`). SERP Explorer sheet: chips on each Google and map result (`SerpDetailSheet.tsx`). Map grid "Who owns the
+  map" and AI Visibility → Competitors carry the chips too. Shared: `src/views/market/Chips.tsx`, `src/lib/market/useCompetitorMap.ts` (one read a minute).
+- **Test:** `test/competitor_map_check.ts` (written, not run).
+
+## Built: part 2, AI-KW (2026-10-13, branch claude/ai-kw)
+- **Keyword runs** are ordinary AI runs (`ai_run`) with prompt id `kw:<keyword>` and prompt kind `keyword`. `AiStore.rows()` leaves them out, so no
+  question number changed; `keywordRows()` reads them. Switch: `aiTracking.keywords` (+ `keywordPlatforms`), off by default, independent of `on`; its own
+  weekly/monthly cycle, one sample per platform (`src/lib/ai/keywords.ts`: ids, plan, price, board). Cost is shown in Settings and the MCP before the switch.
+- **Google AI Overview** is kept from the Google check: `companion/providers/dataforseo.mjs` keeps the `ai_overview` item (text ≤1,200 chars as `description`, ≤10
+  `references`), the market store keeps it in `serp_item` (`ai_overview`, text and references in `extra`), `overviewRead()` reads who it names with the AI store's own
+  matching. A check made before `OVERVIEW_KEPT_FROM` (set it to the deploy day) says nothing; a check without the box after it reads "none shown".
+  The check does not send `load_async_ai_overview`, so a box Google loads late is "shown, not read" (not counted). Asking for it costs extra per check: not done.
+- **AI Visibility** gets a Keywords tab (Prompts is now labelled Questions). `GET /api/ai/keywords`, `POST /api/ai/keywords/run`; MCP `ai_keyword_visibility`,
+  `run_ai_keyword_check`, `ai_answer` with `keyword: true`, `set_ai_tracking` with `keywords` / `keywordPlatforms`.
+- **Market**: new place `aiKeyword` ("AI · keyword"), a cell per market, a coverage row (switch kind `aiKeywords`), "who is ahead", a timeline series, a Scoreboard
+  column. `OverviewInputs.aiKeywordRuns` / `aiKeywordOverviews` are filled in `server/marketOverview.mjs` (brand keywords left out).

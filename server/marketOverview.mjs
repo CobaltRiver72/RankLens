@@ -10,6 +10,7 @@
 
 import { clientIdentity, isBrandPrompt } from "../src/lib/ai/identity.ts";
 import { sourceLeaderboard } from "../src/lib/ai/metrics.ts";
+import { collectKeywordAi } from "./aiKeywords.mjs";
 import { normalizeDomain, projectDomain } from "../src/lib/projectDomain.ts";
 import { rosterKey } from "../src/lib/rank/types.ts";
 import { mapsPositionOf } from "../src/lib/market/competitorsView.ts";
@@ -177,6 +178,8 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
       maps,
       grid,
       aiRuns: aiRows,
+      aiKeywordRuns: [],
+      aiKeywordOverviews: [],
       volumes,
       distanceMiles,
       issues: [],
@@ -193,6 +196,16 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
       gridAt: grid.length ? Math.max(...grid.map((g) => g.startedAt)) : null,
       measuredPrices: Object.fromEntries(Object.entries(ai()?.measuredPrices?.() ?? {}).map(([k, v]) => [k, v.usd])),
     };
+    // --- AI for the keyword as typed: the paid runs (AI Mode, the chat assistants) and Google's AI Overview read out of the Google checks ---
+    // A keyword naming the client is a brand check: left out, as the prompts' brand checks are.
+    try {
+      const kw = collectKeywordAi({ project: p, tracked, aiStore: ai(), marketStore: store, organic, at, names: null });
+      const brand = new Set(kw.tracked.filter((k) => isBrandPrompt({ text: k.query }, kw.client)).map((k) => rosterKey(k.query)));
+      inputs.aiKeywordRuns = [...kw.runs, ...kw.overviews.map((v) => v.run).filter(Boolean)].filter((r) => !brand.has(rosterKey(r.keyword)));
+      inputs.aiKeywordOverviews = kw.overviews.filter((v) => !brand.has(rosterKey(v.keyword))).map((v) => ({ keyword: v.keyword, state: v.state, at: v.at, checkId: v.checkId }));
+    } catch {
+      /* the keyword answers are optional: without them the cell is "not measured" */
+    }
     if (slim) return inputs;
 
     // --- the history for the timelines ---

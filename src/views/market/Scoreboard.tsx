@@ -16,14 +16,14 @@ import { PLACES, type Cell, type CoverageRow, type Market, type MarketOverview, 
 import { CELL_STYLE, PLACE_LABEL, TIER_WORD, aheadLines, coverageRow, fmtDay, fmtUsd, marketTitle, measuredPlaces, shortLine, sortMarkets } from "./format";
 import type { MarketNav } from "./nav";
 
-/** The row's columns on wide screens: market, five places (a place that is off everywhere gets a narrow one), who is ahead. */
+/** The row's columns on wide screens: market, the places (a place that is off everywhere gets a narrow one), who is ahead. */
 function columns(allOff: ReadonlySet<Place>): React.CSSProperties {
   const places = PLACES.map((p) => (allOff.has(p) ? "minmax(4.5rem,0.55fr)" : "minmax(0,1fr)")).join(" ");
   return { "--cols": `minmax(9rem,1.1fr) ${places} minmax(10rem,1.5fr)` } as React.CSSProperties;
 }
 const GRID = "lg:grid lg:gap-2 lg:[grid-template-columns:var(--cols)]";
 
-const NO_READING: Partial<Record<Place, string>> = { ai: "No AI prompt yet", aiOverview: "No AI Overview seen" };
+const NO_READING: Partial<Record<Place, string>> = { ai: "No AI prompt yet", aiKeyword: "No keyword answer yet", aiOverview: "No AI Overview seen" };
 
 function tooltip(cell: Cell): string {
   return [cell.label, cell.detail, [cell.place && `checked from ${cell.place}`, fmtDay(cell.checkedAt)].filter(Boolean).join(" · ")].filter(Boolean).join("\n");
@@ -98,14 +98,14 @@ function Row({ market, data, nav, allOff, style }: { market: Market; data: Marke
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <h3 className="text-sm font-semibold">{marketTitle(market)}</h3>
           {market.status === "unmeasured" && (
-            <Badge variant="muted" title="Fewer than 2 of the 5 places have a reading for this market, so it is not called won or lost.">
+            <Badge variant="muted" title={`Fewer than 2 of the ${PLACES.length} places have a reading for this market, so it is not called won or lost.`}>
               Not enough measured
             </Badge>
           )}
         </div>
         <p className="text-xs text-muted-foreground" title={market.keywords.join("\n")}>
           {TIER_WORD[market.tier]} · {market.keywords.length} search{market.keywords.length === 1 ? "" : "es"}
-          {market.status === "unmeasured" ? ` · ${measured} of 5 places read` : ""}
+          {market.status === "unmeasured" ? ` · ${measured} of ${PLACES.length} places read` : ""}
         </p>
         {market.demand && (
           <p className="text-xs text-muted-foreground">
@@ -135,7 +135,7 @@ function Row({ market, data, nav, allOff, style }: { market: Market; data: Marke
 
 export function Scoreboard({ data, nav }: { data: MarketOverview; nav: MarketNav }) {
   const markets = sortMarkets(data.markets);
-  const allOff = React.useMemo(() => new Set<Place>(markets.length === 0 ? [] : PLACES.filter((p) => markets.every((m) => m.cells[p].state === "off"))), [markets]);
+  const allOff = React.useMemo(() => new Set<Place>(markets.length === 0 ? [] : PLACES.filter((p) => markets.every((m) => (m.cells[p]?.state ?? "off") === "off"))), [markets]);
   const style = columns(allOff);
   const offList = PLACES.filter((p) => allOff.has(p));
   return (

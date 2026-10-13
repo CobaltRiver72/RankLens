@@ -52,7 +52,7 @@ const proof = { kind: "serp" as const, id: "c1" };
   assert.equal(far.state, "hardToWin");
   assert.equal(hardToWin(offCell(), 31).state, "off", "a cell with no reading stays off");
   assert.ok(isFarFromShop(25) && !isFarFromShop(8) && !isFarFromShop(null));
-  const cells = (o: Partial<Record<Place, Cell>>) => ({ organic: offCell(), mapPack: offCell(), grid: offCell(), ai: offCell(), aiOverview: offCell(), ...o }) as Record<Place, Cell>;
+  const cells = (o: Partial<Record<Place, Cell>>) => ({ organic: offCell(), mapPack: offCell(), grid: offCell(), ai: offCell(), aiKeyword: offCell(), aiOverview: offCell(), ...o }) as Record<Place, Cell>;
   assert.equal(marketStatus(cells({})), "unmeasured");
   assert.equal(marketStatus(cells({ organic: win, ai: zero })), "won", "one win of two measured is half: won");
   assert.equal(marketStatus(cells({ organic: none, ai: zero, aiOverview: aiCell({ hits: 3, of: 9, checkedAt: NOW, place: null, detail: null, proof: null }) })), "close", "nothing wins but one is close");

@@ -7,6 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import { aiCost, trackingForTier } from "../ai/cost.ts";
+import { keywordCost, keywordsOn } from "../ai/keywords.ts";
 import { generatePrompts } from "../ai/prompts.ts";
 import type { AiPrompt, AiTracking } from "../ai/types.ts";
 import { DEFAULT_GRID, normalizeGrid, scanCost, type GridConfig } from "../grid/geometry.ts";
@@ -41,6 +42,8 @@ export interface CoverageInputs {
   grid: { read: number; lastAt: number | null };
   /** Counted AI answers (brand checks left out), the settled cycles read, and the newest answer (ms); AI Overview answers apart. */
   ai: { answers: number; cycles: number; lastAt: number | null; aoAnswers: number; aoLastAt: number | null };
+  /** The answers to the keywords as typed: counted (the newest per keyword × platform), the paid ones and Google's AI Overview read from the checks apart, the settled paid cycles, the newest (ms). */
+  aiKeyword?: { answers: number; paid: number; overviews: number; cycles: number; lastAt: number | null };
   volumes: { read: number; lastAt: number | null };
   /** Prices the pilot measured, per platform (USD a run). */
   measuredPrices?: Record<string, number>;
@@ -57,6 +60,7 @@ const SWITCH = {
   gridSchedule: { kind: "gridSchedule", label: "Weekly map grid scans", tool: "set_grid_schedule" },
   aiTracking: { kind: "aiTracking", label: "AI visibility Core (weekly)", tool: "set_ai_tracking" },
   aiOverview: { kind: "aiTracking", label: "Included in AI visibility Core", tool: "set_ai_tracking" },
+  aiKeywords: { kind: "aiKeywords", label: "AI for each keyword (AI Mode + chat assistants, weekly)", tool: "set_ai_tracking" },
   volumes: { kind: "volumes", label: "Keyword volumes + $ worth (monthly)", tool: "set_keyword_volumes" },
 } as const;
 
@@ -142,6 +146,27 @@ export function coverageRows(i: CoverageInputs): CoverageRow[] {
     note: aoRead ? `${i.ai.cycles <= 1 ? `one reading (${day(i.ai.aoLastAt)}), ` : ""}${aoRead} answer${aoRead === 1 ? "" : "s"}` : "not measured",
   };
 
+  // --- AI for the keyword as typed ---
+  // Google's AI Overview on the keyword is read from the Google check (free); AI Mode and the chat assistants are the keyword switch (its own cost).
+  const kwIn = i.aiKeyword ?? { answers: 0, paid: 0, overviews: 0, cycles: 0, lastAt: null };
+  const kwOn = keywordsOn(ai);
+  const kwState: CoverageState = kwIn.answers <= 0 ? "off" : kwOn && kwIn.paid > 0 && kwIn.cycles >= 2 ? "measured" : "partial";
+  const kwCost = keywordCost({ ...ai, keywords: true, cadence: ai.cadence ?? "weekly" }, active, i.measuredPrices).monthlyUsd;
+  const kwNote = kwIn.answers
+    ? `${kwIn.overviews} Google AI Overview${kwIn.overviews === 1 ? "" : "s"} read (free)${kwIn.paid ? `, ${kwIn.paid} answer${kwIn.paid === 1 ? "" : "s"} from the other platforms` : kwOn ? ", the other platforms are on, waiting for their first cycle" : ", the other platforms are off"}`
+    : kwOn
+      ? "on, waiting for the first answers"
+      : "not measured";
+  const aiKeyword: CoverageRow = {
+    place: "aiKeyword",
+    state: kwState,
+    cadence: kwOn ? (ai.cadence ?? "weekly") : kwIn.answers ? "with each Google check" : "off",
+    lastAt: iso(kwIn.lastAt),
+    costPerMonthUsd: kwOn ? null : usd2(kwCost),
+    switch: kwOn ? null : SWITCH.aiKeywords,
+    note: kwNote,
+  };
+
   // --- demand ---
   const vol = monthlyVolumesCost(active);
   const demand: CoverageRow = {
@@ -154,10 +179,10 @@ export function coverageRows(i: CoverageInputs): CoverageRow[] {
     note: i.volumes.read ? `${i.volumes.read} of ${n} keywords have a number` : "not measured: every market weighs the same",
   };
 
-  return [organic, mapPack, grid, aiRow, ao, demand];
+  return [organic, mapPack, grid, aiRow, aiKeyword, ao, demand];
 }
 
-/** What it costs a month to switch on every place that is off, once each (the AI Overview rides on the AI switch). */
+/** What it costs a month to switch on every place that is off, once each (the AI Overview rides on the AI switch, and Google's AI Overview on a keyword on the Google check). */
 export const switchOnTotalUsd = (rows: readonly CoverageRow[]): number => usd2(rows.reduce((n, r) => n + (r.costPerMonthUsd ?? 0), 0));
 
 export const isMeasured = (rows: readonly CoverageRow[], place: CoveragePlace) => rows.find((r) => r.place === place)?.state !== "off";

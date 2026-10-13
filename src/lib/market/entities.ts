@@ -14,7 +14,7 @@ import { isDirectory, type RankedItem } from "../rank/competitors.ts";
 import { brandMatch, buildCompetitorView, type CompetitorRow } from "./competitorsView.ts";
 import { allMetrics, type ScanPoint } from "../grid/metrics.ts";
 import type { RunRow } from "../ai/metrics.ts";
-import type { ChosenCheckRow, Competitor, Place } from "./types.ts";
+import type { ChosenCheckRow, Competitor, MarketReading, Place } from "./types.ts";
 
 export interface CheckIn {
   id: string;
@@ -46,6 +46,10 @@ export interface EntityInputs {
   grid: readonly GridIn[];
   /** The newest settled AI cycle's counted runs (brand checks left out); Google AI Overview runs are `platform: "ai_overview"`. */
   aiRuns: readonly RunRow[];
+  /** promptId → market id (the prompts' own markets): reads which market an answer is about. Without it the per-market AI readings stay empty. */
+  marketOfPrompt?: ReadonlyMap<string, string>;
+  /** The keyword typed as-is into the assistants and Google's AI Overview (docs/MARKET-PLAN-2.md §2); `keyword` is the one asked. */
+  aiKeywordRuns?: readonly (RunRow & { keyword: string })[];
   ownDomain: string | null;
   ownNames: readonly string[];
   /** Chosen per market (the union of the keywords' chosen competitors) and the client-wide ones. */
@@ -71,6 +75,14 @@ interface Acc {
   aiCitedHits: number;
   aiCitedOf: number;
   aoNamed: number;
+  aikNamed: number;
+  /** Per market readings, for the service × place map. */
+  gridBy: Map<string, number[]>;
+  aiBy: Map<string, number>;
+  aoBy: Map<string, number>;
+  aikBy: Map<string, number>;
+  pageBy: Map<string, { pos: number; url: string }>;
+  fromBy: Map<string, Map<string, number>>;
   rating: number | null;
   votes: number | null;
   category: string | null;
@@ -85,7 +97,7 @@ export function buildEntities(i: EntityInputs): { competitors: Competitor[]; cho
   const byCid = new Map<string, string>();
   const mk = (id: string, name: string): Acc => {
     let e = acc.get(id);
-    if (!e) acc.set(id, (e = { entityId: id, name, domains: new Set(), cids: new Set(), organic: new Map(), mapPack: new Map(), gridShares: [], aiNamed: 0, aiCitedHits: 0, aiCitedOf: 0, aoNamed: 0, rating: null, votes: null, category: null }));
+    if (!e) acc.set(id, (e = { entityId: id, name, domains: new Set(), cids: new Set(), organic: new Map(), mapPack: new Map(), gridShares: [], aiNamed: 0, aiCitedHits: 0, aiCitedOf: 0, aoNamed: 0, aikNamed: 0, gridBy: new Map(), aiBy: new Map(), aoBy: new Map(), aikBy: new Map(), pageBy: new Map(), fromBy: new Map(), rating: null, votes: null, category: null }));
     return e;
   };
   const marketOf = (kw: string) => i.marketOfKeyword[i.rosterKey(kw)] ?? null;
@@ -119,6 +131,21 @@ export function buildEntities(i: EntityInputs): { competitors: Competitor[]; cho
     }
   }
 
+  // 1b. The page of theirs that ranks best on Google in each market.
+  for (const c of i.organic) {
+    const m = marketOf(c.keyword);
+    if (!m) continue;
+    for (const it of c.items) {
+      if (it.type !== "organic" || it.rankGroup == null || !it.url) continue;
+      const d = nd(it.domain ?? it.url);
+      const id = d ? byDomain.get(d) : null;
+      const e = id ? acc.get(id) : null;
+      if (!e) continue;
+      const cur = e.pageBy.get(m);
+      if (!cur || it.rankGroup < cur.pos) e.pageBy.set(m, { pos: it.rankGroup, url: it.url });
+    }
+  }
+
   // 2. The grid: each business's share of points in the top 3, matched by domain, cid or brand.
   for (const g of i.grid) {
     const m = marketOf(g.keyword);
@@ -139,6 +166,7 @@ export function buildEntities(i: EntityInputs): { competitors: Competitor[]; cho
         byCid.set(b.key, e.entityId);
       }
       e.gridShares.push(b.shareTop3);
+      e.gridBy.set(m, [...(e.gridBy.get(m) ?? []), b.shareTop3]);
     }
   }
 
@@ -158,14 +186,15 @@ export function buildEntities(i: EntityInputs): { competitors: Competitor[]; cho
     }
     return mk(`name:${letters(name)}`, name);
   };
-  const tally = (runs: readonly RunRow[], onNamed: (e: Acc) => void, cited?: (e: Acc, c: boolean) => void) => {
+  const tally = (runs: readonly RunRow[], marketOfRun: (r: RunRow) => string | null, onNamed: (e: Acc, market: string | null, r: RunRow) => void, cited?: (e: Acc, c: boolean) => void) => {
     for (const r of runs) {
       const seen = new Set<string>();
+      const market = marketOfRun(r);
       for (const n of r.named ?? []) {
         const e = entityForName(n.name, n.who);
         if (e && !seen.has(e.entityId)) {
           seen.add(e.entityId);
-          onNamed(e);
+          onNamed(e, market, r);
         }
       }
       if (cited) for (const c of r.competitors) {
@@ -174,11 +203,43 @@ export function buildEntities(i: EntityInputs): { competitors: Competitor[]; cho
       }
     }
   };
-  tally(plain, (e) => void e.aiNamed++, (e, c) => {
+  const bump = (m: Map<string, number>, k: string | null) => void (k && m.set(k, (m.get(k) ?? 0) + 1));
+  const byPrompt = (r: RunRow) => i.marketOfPrompt?.get(r.promptId) ?? null;
+  const byKeyword = (r: RunRow) => marketOf((r as RunRow & { keyword?: string }).keyword ?? "");
+  tally(plain, byPrompt, (e, m, r) => {
+    e.aiNamed++;
+    bump(e.aiBy, m);
+    // The sites the answer cites: where AI finds this competitor (its own site and Google's pages are not "a place it is listed").
+    if (m) {
+      const from = e.fromBy.get(m) ?? new Map<string, number>();
+      for (const s of r.sources ?? []) {
+        const d = nd(s.domain);
+        if (d && !/(^|\.)google\./.test(d) && ![...e.domains].some((x) => x === d || d.endsWith(`.${x}`))) from.set(d, (from.get(d) ?? 0) + 1);
+      }
+      e.fromBy.set(m, from);
+    }
+  }, (e, c) => {
     e.aiCitedOf++;
     if (c) e.aiCitedHits++;
   });
-  tally(ao, (e) => void e.aoNamed++);
+  tally(ao, byPrompt, (e, m) => {
+    e.aoNamed++;
+    bump(e.aoBy, m);
+  });
+  const kwRuns = i.aiKeywordRuns ?? [];
+  tally(kwRuns, byKeyword, (e, m) => {
+    e.aikNamed++;
+    bump(e.aikBy, m);
+  });
+  // The answers read per market (the "of" of every reading).
+  const ofBy = (runs: readonly RunRow[], marketOfRun: (r: RunRow) => string | null) => {
+    const m = new Map<string, number>();
+    for (const r of runs) bump(m, marketOfRun(r));
+    return m;
+  };
+  const aiOfBy = ofBy(plain, byPrompt);
+  const aoOfBy = ofBy(ao, byPrompt);
+  const aikOfBy = ofBy(kwRuns, byKeyword);
 
   // 4. Chosen competitors that rank nowhere are still listed.
   const chosenSet = new Set(i.chosenAll.map((d) => nd(d)).filter((d): d is string => !!d));
@@ -189,6 +250,21 @@ export function buildEntities(i: EntityInputs): { competitors: Competitor[]; cho
   }
 
   const aiOf = plain.length;
+  const aikOf = kwRuns.length;
+  const top = (m: Map<string, number> | undefined) => (m ? [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3).map(([d]) => d) : []);
+  const readingsOf = (e: Acc): Record<string, MarketReading> => {
+    const out: Record<string, MarketReading> = {};
+    const at = (m: string) => (out[m] ??= {});
+    for (const [m, p] of e.organic) at(m).organic = p;
+    for (const [m, p] of e.mapPack) at(m).mapPack = p;
+    for (const [m, xs] of e.gridBy) at(m).grid = Math.round(xs.reduce((a, b) => a + b, 0) / xs.length);
+    for (const [m, n] of e.aiBy) at(m).ai = { named: n, of: aiOfBy.get(m) ?? n };
+    for (const [m, n] of e.aoBy) at(m).aiOverview = { named: n, of: aoOfBy.get(m) ?? n };
+    for (const [m, n] of e.aikBy) at(m).aiKeyword = { named: n, of: aikOfBy.get(m) ?? n };
+    for (const [m, p] of e.pageBy) if (out[m]) out[m].page = p.url;
+    for (const [m, f] of e.fromBy) if (out[m]) out[m].aiFrom = top(f);
+    return out;
+  };
   const competitors: Competitor[] = [...acc.values()]
     .filter((e) => !isDirectory([...e.domains][0] ?? "") || [...e.domains].some((d) => chosenSet.has(d)))
     .map((e) => {
@@ -206,11 +282,13 @@ export function buildEntities(i: EntityInputs): { competitors: Competitor[]; cho
           mapPack: e.mapPack.size ? { markets: e.mapPack.size, best: bestOf(e.mapPack) } : null,
           grid: gridShare != null ? { shareTop3: gridShare } : null,
           ai: e.aiNamed ? { named: e.aiNamed, of: aiOf } : null,
+          aiKeyword: e.aikNamed ? { named: e.aikNamed, of: aikOf } : null,
         },
         aiCited: e.aiCitedOf ? { hits: e.aiCitedHits, of: e.aiCitedOf } : null,
         strengths: { refDomains: ref, linkWeight: null, gbpCategories: e.category ? [e.category] : [], gbpReviews: e.votes, gbpRating: e.rating },
         chosen,
-        ranks: { organic: e.organic.size > 0, mapPack: e.mapPack.size > 0, grid: e.gridShares.length > 0, ai: e.aiNamed > 0, aiOverview: e.aoNamed > 0 } as Record<Place, boolean>,
+        ranks: { organic: e.organic.size > 0, mapPack: e.mapPack.size > 0, grid: e.gridShares.length > 0, ai: e.aiNamed > 0, aiOverview: e.aoNamed > 0, aiKeyword: e.aikNamed > 0 } as Record<Place, boolean>,
+        byMarket: readingsOf(e),
       };
     });
   const presence = (c: Competitor) => Object.values(c.ranks).filter(Boolean).length;

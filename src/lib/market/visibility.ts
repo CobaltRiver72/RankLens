@@ -104,7 +104,7 @@ export const MIN_MEASURED_PLACES = 2;
 
 /** A market's status from its cells. Cells that are off or hard to win do not count either way. */
 export function marketStatus(cells: Record<Place, Cell>): Market["status"] {
-  const measured = PLACES.map((p) => cells[p]).filter((c) => c.state === "win" || c.state === "close" || c.state === "losing");
+  const measured = PLACES.map((p) => cells[p]).filter((c) => c && (c.state === "win" || c.state === "close" || c.state === "losing"));
   if (measured.length < MIN_MEASURED_PLACES) return "unmeasured";
   const wins = measured.filter((c) => c.state === "win").length;
   if (wins * 2 >= measured.length) return "won";

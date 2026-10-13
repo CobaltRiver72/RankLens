@@ -19,7 +19,7 @@ export interface MarketNav {
 
 export function useMarketNav(): MarketNav {
   const { setView, setScreenTab } = useAppState();
-  const toAi = (tab: "prompts" | "sources" | "settings") => {
+  const toAi = (tab: "prompts" | "keywords" | "sources" | "settings") => {
     setView("ai");
     setScreenTab(tab, { quiet: true });
   };
@@ -32,11 +32,11 @@ export function useMarketNav(): MarketNav {
       if (p.kind === "serp") setView("serp", p.keyword ? { search: p.keyword } : undefined);
       else if (p.kind === "map") setView("competitors");
       else if (p.kind === "grid") toGrid();
-      else toAi("prompts");
+      else toAi(p.id.startsWith("kw:") ? "keywords" : "prompts");
     },
     openSwitch: (kind) => {
       if (kind === "gridSchedule") toGrid();
-      else if (kind === "aiTracking") toAi("settings");
+      else if (kind === "aiTracking" || kind === "aiKeywords") toAi("settings");
       else if (kind === "none") return;
       // rankSchedule, mapsSchedule and volumes are all controls on the SERP Tracker.
       else setView("ranktracker");

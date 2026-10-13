@@ -45,6 +45,7 @@
 // Market (docs/MARKET-PLAN.md): one page for winning local search; nothing here spends:
 // GET  /api/market/overview?client=   the five places × the client's markets, coverage, who owns what, why losing, next moves, the timelines
 // GET  /api/market/fleet              one row per client: markets won / lost, per service, with this week's changes
+// GET  /api/market/competitor-map?client=   competitors by service: every competitor's footprint over service × place, its threat and chips
 // GET  /api/market/geocode?q=                               a place name → a point (OpenStreetMap), for "check from another city"
 //
 // Competitors' backlinks (Phase 2), never mixed with the client's own:
@@ -121,11 +122,16 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
       if (req.method === "GET" && p === "/api/market/status") {
         return sendJson(res, 200, { ok: true, ...(scheduler ? await scheduler.status() : { on: false, store: store.stats() }) }), true;
       }
-      if (req.method === "GET" && (p === "/api/market/overview" || p === "/api/market/fleet")) {
+      if (req.method === "GET" && (p === "/api/market/overview" || p === "/api/market/fleet" || p === "/api/market/competitor-map")) {
         const o = overview ? await overview() : null;
         if (!o) return sendJson(res, 503, { ok: false, code: "market-overview-unavailable", message: "The Market overview isn't available on this server." }), true;
         if (p === "/api/market/fleet") return sendJson(res, 200, { ok: true, ...(await o.fleet()) }), true;
         if (!needClient()) return true;
+        // Competitors by service: only the map, read from the kept overview (the same numbers the Market page shows).
+        if (p === "/api/market/competitor-map") {
+          const full = await o.overview(client);
+          return sendJson(res, 200, { ok: true, asOf: full.asOf, client: full.client, competitorMap: full.competitorMap ?? { services: [], competitors: [] }, markets: full.markets.map((m) => ({ id: m.id, service: m.service, area: m.area, keywords: m.keywords })) }), true;
+        }
         return sendJson(res, 200, { ok: true, ...(await o.overview(client)) }), true;
       }
       if (req.method === "GET" && p === "/api/market/latest") {

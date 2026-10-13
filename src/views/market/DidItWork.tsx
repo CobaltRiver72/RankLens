@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { PLACES, type MarketOverview, type Place, type TimelineChange } from "@/lib/market/types";
 import { PLACE_LABEL, fmtDay, marketTitle, sortMarkets } from "./format";
 
-const PLACE_COLOR: Record<Place, string> = { organic: "#2563eb", mapPack: "#059669", grid: "#d97706", ai: "#7c3aed", aiOverview: "#db2777" };
+const PLACE_COLOR: Record<Place, string> = { organic: "#2563eb", mapPack: "#059669", grid: "#d97706", ai: "#7c3aed", aiKeyword: "#0891b2", aiOverview: "#db2777" };
 const KIND_WORD: Record<string, string> = { patch: "Page change", gbp: "Business Profile", citation: "Citation", note: "Note", work: "Work item" };
 
 interface Point {

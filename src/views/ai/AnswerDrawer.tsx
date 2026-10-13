@@ -154,8 +154,8 @@ export function AnswerDrawer({ project, promptId, platform, onClose }: { project
     <Sheet open onOpenChange={(o) => !o && onClose()}>
       <SheetContent width="max-w-3xl">
         <div className="border-b px-6 py-4 pr-12">
-          <h3 className="text-base font-semibold [overflow-wrap:anywhere]">{data?.prompt?.text ?? "Prompt"}</h3>
-          <p className="mt-0.5 text-xs text-muted-foreground">{pl?.label}{pl?.what ? `: ${pl.what}` : ""}</p>
+          <h3 className="text-base font-semibold [overflow-wrap:anywhere]">{data?.prompt?.text ?? data?.runs[0]?.promptText ?? "Prompt"}</h3>
+          <p className="mt-0.5 text-xs text-muted-foreground">{pl?.label}{pl?.what ? `: ${pl.what}` : ""}{!data?.prompt && promptId.startsWith("kw:") ? ". The keyword exactly as typed." : ""}</p>
           {pl?.caveat && <p className="mt-1 text-xs font-medium text-amber-700">{pl.caveat}</p>}
         </div>
         <div className="min-h-0 flex-1 overflow-auto px-6 py-3 scrollbar-thin">

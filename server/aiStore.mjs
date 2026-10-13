@@ -162,6 +162,38 @@ function create(db, file) {
     error: r.error,
   });
 
+  /** Finished runs with their analysis: the client's prompts (`keyword` false) or its keywords (true, each carrying the keyword it was asked). */
+  const readRows = (client, { from = 0, to = Date.now() + 1, platform = null, promptId = null } = {}, keyword = false) =>
+    prep(
+      `SELECT r.*, a.mentioned, a.rank, a.cited, a.cited_urls, a.competitors, a.sources, a.fan_out, a.named, a.sentiment,
+         (SELECT COUNT(*) FROM ai_run q WHERE q.client = r.client AND q.kind = 'cycle' AND q.cycle_at = r.cycle_at AND q.status IN ('queued', 'posted') AND (COALESCE(q.prompt_kind, '') = 'keyword') = (COALESCE(r.prompt_kind, '') = 'keyword')) AS pending
+       FROM ai_run r JOIN ai_answer a ON a.run_id = r.id
+       WHERE r.client = ? AND r.status = 'done' AND r.done_at BETWEEN ? AND ? AND (? IS NULL OR r.platform = ?) AND (? IS NULL OR r.prompt_id = ?)
+         AND ${keyword ? "r.prompt_kind = 'keyword'" : "COALESCE(r.prompt_kind, '') <> 'keyword'"} ORDER BY r.done_at, r.id`,
+    )
+      .all(String(client), from, to, platform, platform, promptId, promptId)
+      .map((r) => ({
+        ...(keyword ? { keyword: r.prompt_text } : {}),
+        id: r.id,
+        promptId: r.prompt_id,
+        platform: r.platform,
+        sample: r.sample,
+        at: r.done_at,
+        cycleAt: r.cycle_at,
+        kind: r.kind,
+        mentioned: !!r.mentioned,
+        rank: r.rank,
+        cited: !!r.cited,
+        citedUrls: p(r.cited_urls, []),
+        competitors: p(r.competitors, []),
+        sources: p(r.sources, []),
+        fanOut: p(r.fan_out, []),
+        named: p(r.named, []),
+        sentiment: r.sentiment ?? null,
+        // Runs of this cycle are still queued or waiting for their answer: the cycle is half read.
+        cyclePending: r.kind === "cycle" && r.pending > 0,
+      }));
+
   return {
     file,
     db,
@@ -229,35 +261,17 @@ function create(db, file) {
       return prep("SELECT prompt_id, platform, sample, kind, cycle_at, status FROM ai_run WHERE client = ? AND (cycle_at >= ? OR created_at >= ?)").all(String(client), since, since).map((r) => ({ promptId: r.prompt_id, platform: r.platform, sample: r.sample, kind: r.kind, cycleAt: r.cycle_at, status: r.status }));
     },
 
-    /** Finished runs of a client, as the metrics read them (oldest first). */
-    rows(client, { from = 0, to = Date.now() + 1, platform = null, promptId = null } = {}) {
-      return prep(
-        `SELECT r.*, a.mentioned, a.rank, a.cited, a.cited_urls, a.competitors, a.sources, a.fan_out, a.named, a.sentiment,
-           (SELECT COUNT(*) FROM ai_run q WHERE q.client = r.client AND q.kind = 'cycle' AND q.cycle_at = r.cycle_at AND q.status IN ('queued', 'posted')) AS pending
-         FROM ai_run r JOIN ai_answer a ON a.run_id = r.id
-         WHERE r.client = ? AND r.status = 'done' AND r.done_at BETWEEN ? AND ? AND (? IS NULL OR r.platform = ?) AND (? IS NULL OR r.prompt_id = ?) ORDER BY r.done_at, r.id`,
-      )
-        .all(String(client), from, to, platform, platform, promptId, promptId)
-        .map((r) => ({
-          id: r.id,
-          promptId: r.prompt_id,
-          platform: r.platform,
-          sample: r.sample,
-          at: r.done_at,
-          cycleAt: r.cycle_at,
-          kind: r.kind,
-          mentioned: !!r.mentioned,
-          rank: r.rank,
-          cited: !!r.cited,
-          citedUrls: p(r.cited_urls, []),
-          competitors: p(r.competitors, []),
-          sources: p(r.sources, []),
-          fanOut: p(r.fan_out, []),
-          named: p(r.named, []),
-          sentiment: r.sentiment ?? null,
-          // Runs of this cycle are still queued or waiting for their answer: the cycle is half read.
-          cyclePending: r.kind === "cycle" && r.pending > 0,
-        }));
+    /**
+     * Finished runs of a client, as the metrics read them (oldest first). The runs of the client's PROMPTS only: a keyword run (prompt kind
+     * "keyword", src/lib/ai/keywords.ts) is never part of a question number, so every existing reader is unchanged; `keywordRows` reads those.
+     */
+    rows(client, opts = {}) {
+      return readRows(client, opts, false);
+    },
+
+    /** Finished runs of a client's KEYWORDS (each with the `keyword` it was asked), oldest first. */
+    keywordRows(client, opts = {}) {
+      return readRows(client, opts, true);
     },
 
     /** One run with its whole answer (the answer drawer). */
@@ -284,7 +298,7 @@ function create(db, file) {
       // An answer whose reading failed is not asked for again until `retryBefore` (a day after the failure), and never after two failures.
       return prep(
         `SELECT r.id AS run_id, r.client, a.snippet FROM ai_answer a JOIN ai_run r ON r.id = a.run_id
-         WHERE r.status = 'done' AND a.mentioned = 1 AND a.sentiment IS NULL AND a.snippet IS NOT NULL AND a.snippet <> '' AND r.done_at >= ?
+         WHERE r.status = 'done' AND COALESCE(r.prompt_kind, '') <> 'keyword' AND a.mentioned = 1 AND a.sentiment IS NULL AND a.snippet IS NOT NULL AND a.snippet <> '' AND r.done_at >= ?
            AND COALESCE(a.sentiment_tries, 0) < 2 AND (a.sentiment_try_at IS NULL OR a.sentiment_try_at <= ?) ORDER BY r.done_at DESC LIMIT ?`,
       )
         .all(since, retryBefore, limit)
@@ -339,6 +353,15 @@ function create(db, file) {
       for (const r of prep("SELECT status, COUNT(*) AS n FROM ai_run WHERE client = ? GROUP BY status").all(String(client))) c[r.status] = r.n;
       const last = prep("SELECT error, done_at FROM ai_run WHERE client = ? AND status = 'error' ORDER BY done_at DESC LIMIT 1").get(String(client));
       const newest = prep("SELECT MAX(done_at) AS at FROM ai_run WHERE client = ? AND status = 'done'").get(String(client));
+      return { counts: c, lastError: last ? { error: last.error, at: last.done_at } : null, lastDoneAt: newest?.at ?? null };
+    },
+
+    /** Keyword runs of a client that are not finished, and the last error, for the Keywords tab's status line. */
+    keywordStatus(client) {
+      const c = { queued: 0, posted: 0, done: 0, error: 0 };
+      for (const r of prep("SELECT status, COUNT(*) AS n FROM ai_run WHERE client = ? AND prompt_kind = 'keyword' GROUP BY status").all(String(client))) c[r.status] = r.n;
+      const last = prep("SELECT error, done_at FROM ai_run WHERE client = ? AND prompt_kind = 'keyword' AND status = 'error' ORDER BY done_at DESC LIMIT 1").get(String(client));
+      const newest = prep("SELECT MAX(done_at) AS at FROM ai_run WHERE client = ? AND prompt_kind = 'keyword' AND status = 'done'").get(String(client));
       return { counts: c, lastError: last ? { error: last.error, at: last.done_at } : null, lastDoneAt: newest?.at ?? null };
     },
 

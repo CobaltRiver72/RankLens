@@ -7,12 +7,16 @@ import type { Project } from "@/lib/db";
 import { aiCompetitors, type AiCompetitors } from "@/lib/ai/client";
 import { rateText, share } from "@/lib/ai/metrics";
 import { platformOf } from "@/lib/ai/platforms";
+import { footprintFor } from "@/lib/market/competitorMap";
+import { useCompetitorMap } from "@/lib/market/useCompetitorMap";
+import { CompetitorChips } from "@/views/market/Chips";
 
 const pct = (x: number | null) => (x == null ? "—" : `${Math.round(x * 100)}%`);
 
 export function Competitors({ project, goSettings }: { project: Project; goSettings: () => void }) {
   const [data, setData] = React.useState<AiCompetitors | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const { map } = useCompetitorMap(project.id);
   React.useEffect(() => {
     let live = true;
     setData(null);
@@ -48,6 +52,7 @@ export function Competitors({ project, goSettings }: { project: Project; goSetti
                   named {c.mentions} times · {pct(c.share)} of all tracked mentions
                 </span>
               </div>
+              <CompetitorChips tags={footprintFor(map, { domain: c.key, name: c.name })?.tags} max={6} />
               <ul className="flex flex-wrap gap-1.5 text-xs">
                 {Object.entries(c.byPlatform).map(([id, r]) => (
                   <li key={id} className="rounded-full bg-muted px-2 py-0.5">

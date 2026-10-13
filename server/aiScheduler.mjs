@@ -21,6 +21,7 @@ import { moneySpent, parseAiResult } from "../src/lib/ai/parse.ts";
 import { PLATFORMS, platformOf } from "../src/lib/ai/platforms.ts";
 import { aiCost, platformsFor, samplesOf } from "../src/lib/ai/cost.ts";
 import { planRuns } from "../src/lib/ai/schedule.ts";
+import { KEYWORD_KIND, keywordCost, keywordPlan, keywordPlatformsOf, keywordPrompts, keywordsOn } from "../src/lib/ai/keywords.ts";
 import { DEFAULT_TRACKING } from "../src/lib/ai/types.ts";
 import { MENTIONS_PLAN, MENTIONS_REQUEST_USD, MENTIONS_ROW_USD, SENTIMENT_USD } from "../src/lib/ai/cost.ts";
 import { classifySentiment, postTasks, readTask, searchMentions, topMentionedDomains } from "./aiProviders.mjs";
@@ -59,6 +60,13 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
     const measured = store.measuredPrices();
     return { ...tracking, platforms: tracking.platforms.filter((id) => !platformOf(id)?.needsPilot || measured[id]) };
   }
+  /** A client's tracking for its keyword runs: the platforms it chose, minus Claude and Perplexity until a pilot has priced them. */
+  function usableKeywords(tracking) {
+    const measured = store.measuredPrices();
+    return { ...tracking, keywordPlatforms: keywordPlatformsOf(tracking).filter((id) => !platformOf(id)?.needsPilot || measured[id]) };
+  }
+  /** The tracked keywords of a client, as the plan wants them. */
+  const keywordsOf = (tables, projectId) => (tables.trackedKeyword || []).filter((k) => k && k.projectId === projectId && k.status === "active" && String(k.query ?? "").trim());
   const measuredUsd = () => Object.fromEntries(Object.entries(store.measuredPrices()).map(([k, v]) => [k, v.usd]));
 
   /** What a client's answers are read against and where its prompts are asked from. */
@@ -165,11 +173,20 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
   }
 
   /** Queue what is due for each client switched on (or for one client, `force`d). */
-  async function plan(snap, run, { clientId = null, force = false, promptIds = null, platforms = null } = {}) {
+  async function plan(snap, run, { clientId = null, force = false, promptIds = null, platforms = null, keywordsOnly = false } = {}) {
     const at = now();
     for (const p of (snap.tables.project || []).filter((x) => x && !x.trashedAt && !x.deletedAt && (!clientId || x.id === clientId))) {
       const t0 = p.aiTracking;
-      if (!t0?.on) continue;
+      // The keyword runs (src/lib/ai/keywords.ts): their own switch and cycle. A "run now" of chosen prompts or platforms leaves them alone.
+      if ((keywordsOnly || (!promptIds && !platforms)) && keywordsOn(t0)) {
+        const kws = keywordsOf(snap.tables, p.id);
+        const kp = keywordPlan({ tracking: usableKeywords({ ...DEFAULT_TRACKING, ...t0 }), keywords: kws, existing: store.existing(p.id, at - 45 * DAY), now: at, force: keywordsOnly });
+        const byKw = new Map(keywordPrompts(kws).map((x) => [x.id, x]));
+        const kruns = kp.specs.filter((sp) => byKw.has(sp.promptId)).map((sp) => ({ id: runId(), client: p.id, promptId: sp.promptId, promptText: byKw.get(sp.promptId).text, promptKind: KEYWORD_KIND, platform: sp.platform, sample: sp.sample, kind: sp.kind, cycleAt: sp.cycleAt }));
+        run.queued += store.addRuns(kruns, at);
+        run.keywordRuns = (run.keywordRuns ?? 0) + kruns.length;
+      }
+      if (keywordsOnly || !t0?.on) continue;
       const tracking = usable({ ...DEFAULT_TRACKING, ...t0 });
       const prompts = (p.aiPrompts ?? []).filter((x) => !promptIds || promptIds.includes(x.id));
       const existing = store.existing(p.id, at - 45 * DAY);
@@ -204,7 +221,9 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
   function unwanted(r, project, at) {
     if (!project || project.trashedAt || project.deletedAt) return "not sent: the client is gone";
     if (r.kind === "pilot") return null;
-    if (!project.aiTracking?.on) return "not sent: AI tracking was switched off";
+    if (r.promptKind === KEYWORD_KIND) {
+      if (!keywordsOn(project.aiTracking)) return "not sent: keyword AI tracking was switched off";
+    } else if (!project.aiTracking?.on) return "not sent: AI tracking was switched off";
     const age = at - r.cycleAt;
     const limit = r.kind === "cycle" ? (project.aiTracking.cadence === "monthly" ? 31 * DAY : 8 * DAY) : 2 * DAY;
     if (age > limit) return "not sent: it belonged to an earlier cycle";
@@ -427,6 +446,25 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
       const cost = aiCost(usable(t), prompts, measuredUsd());
       const due = planRuns({ tracking: usable({ ...t, on: true }), prompts, existing: store.existing(p.id, now() - 45 * DAY), now: now() });
       return { cost, due: due.specs.length, newCycle: due.newCycle, spentThisMonth: store.spent(p.id, now() - 30 * DAY) };
+    },
+    /**
+     * What a client's KEYWORD runs cost as set (per cycle and a month, by platform) and what the next tick would queue. `kwOn` says the
+     * switch; the cost is the price of switching it on, shown before it is. Spends nothing.
+     */
+    async keywordsPreview(clientId) {
+      const snap = await vault.read(["project", "trackedKeyword"]);
+      const p = snap?.tables.project?.find((x) => x?.id === clientId && !x.trashedAt && !x.deletedAt);
+      if (!p) return null;
+      const kws = keywordsOf(snap.tables, p.id);
+      const t = { ...DEFAULT_TRACKING, ...(p.aiTracking ?? {}) };
+      const cost = keywordCost(usableKeywords(t), kws, measuredUsd());
+      const full = keywordCost(t, kws, measuredUsd());
+      const due = keywordPlan({ tracking: usableKeywords({ ...t, keywords: true }), keywords: kws, existing: store.existing(p.id, now() - 45 * DAY), now: now() });
+      return { on: keywordsOn(p.aiTracking), keywords: keywordPrompts(kws).length, platforms: keywordPlatformsOf(t), cost, needsPilot: full.needsPilot, due: due.specs.length, newCycle: due.newCycle };
+    },
+    /** Ask every keyword of one client now, a new cycle (the caller showed the cost and asked first). Needs the client's keyword switch ON. */
+    async keywordsNow({ clientId }) {
+      return tick({ clientId, keywordsOnly: true });
     },
     /** Run a client's prompts now: all of them (a new cycle) or a subset (manual runs). The caller shows the cost and asks first. */
     async runNow({ clientId, promptIds = null, platforms = null }) {
