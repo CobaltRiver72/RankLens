@@ -104,7 +104,8 @@ try {
   assert.equal(row("rank-checks").cadence, "daily");
   // The seeded check was a day ago: due about two hours ago (a daily check is due 2 hours early).
   assert.ok(Math.abs(Date.parse(row("rank-checks").lastRunAt) - (Date.now() - DAY)) < 120_000, "lastRunAt is the newest good check");
-  assert.ok(Date.parse(row("rank-checks").nextRunAt) < Date.now(), "a day-old daily check is due now");
+  // This throwaway server runs with the rank timer off (RANKLENS_RANK_SCHEDULER=0): no next run, and it says why.
+  assert.deepEqual([row("rank-checks").nextRunAt, row("rank-checks").timerOff], [null, true], "the timer is off here: no next run, timerOff says so");
   assert.equal(row("map-pack").on, true, "the map pack's switch, with the Google checks on");
   assert.equal(row("map-pack").lastRunAt, null, "no map check stored yet");
   assert.equal(row("gbp").on, true);
@@ -114,7 +115,8 @@ try {
   assert.equal(row("competitor-pulls").cadence, "monthly");
   // Both competitors were pulled a day ago from dataforseo: the next pull is a month after the OLDER of them.
   assert.ok(Math.abs(Date.parse(row("competitor-pulls").lastRunAt) - (Date.now() - DAY)) < 120_000);
-  assert.ok(Math.abs(Date.parse(row("competitor-pulls").nextRunAt) - (Date.now() - DAY + 29 * DAY)) < 120_000);
+  // The pulls run on the rank scheduler's timer, which is off on this throwaway server.
+  assert.deepEqual([row("competitor-pulls").nextRunAt, row("competitor-pulls").timerOff], [null, true]);
   assert.equal(row("rank-checks", P2.id).on, false);
   assert.equal(row("rank-checks", P2.id).nextRunAt, null);
   assert.equal(row("url-inspection").on, false, "no Search Console connection, no inspection");

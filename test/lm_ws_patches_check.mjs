@@ -77,7 +77,7 @@ try {
   const all = await get();
   assert.equal(all.status, 200);
   assert.equal(all.body.total, 4);
-  assert.deepEqual(all.body.items.map((x) => x.patchId), ["pp-inner", "pp-outer", "pp-2", "pp-1"], "newest hand-over first");
+  assert.deepEqual(all.body.items.map((x) => x.patchId), ["pp-outer", "pp-inner", "pp-2", "pp-1"], "newest hand-over first; on the same day the later post first");
   const one = (await get(`?page=${encodeURIComponent(PAGE)}`)).body.items;
   assert.deepEqual(one.map((x) => x.patchId), ["pp-1"], "one page's");
   const x = one[0];

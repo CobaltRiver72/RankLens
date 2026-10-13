@@ -34,6 +34,7 @@ const HOUR = 3_600_000;
 const FRESH_MS = 12 * HOUR;
 /** The vault's own checks are copied into the market store at most this often per client, when a read needs them. */
 const MIRROR_EVERY_MS = 15_000;
+const MISS_EVERY_MS = 2_000;
 const OUTCOMES_PER_READ = 40;
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
@@ -67,10 +68,11 @@ export function createLmWorkspace({ base, store, ws, vault, sendJson, learn = as
   // The browser keeps the owner's own checks in the vault, and the scheduler copies them into the market store once an hour: a read that
   // wants the newest one asks for the copy now (idempotent: a check already there is left alone).
   const lastMirror = new Map();
-  async function mirrorChecks(p) {
-    if (!store) return;
+  async function mirrorChecks(p, { miss = false } = {}) {
+    if (!store) return false;
     const t = now();
-    if (t - (lastMirror.get(p.id) ?? 0) < MIRROR_EVERY_MS) return;
+    // A search not found yet may be a check the owner ran a moment ago: then the copy waits only MISS_EVERY_MS, not the full 15 s.
+    if (t - (lastMirror.get(p.id) ?? 0) < (miss ? MISS_EVERY_MS : MIRROR_EVERY_MS)) return false;
     lastMirror.set(p.id, t);
     try {
       const snap = await vault.read(["serpCheck"]);
@@ -82,6 +84,7 @@ export function createLmWorkspace({ base, store, ws, vault, sendJson, learn = as
     } catch {
       /* the vault is unreadable for now: the market store's own checks answer */
     }
+    return true;
   }
 
   const newest = (p, search) => store.newestCheck(p.id, search.query, { location: placeOf(search.location), device: search.device ?? null });
@@ -110,7 +113,8 @@ export function createLmWorkspace({ base, store, ws, vault, sendJson, learn = as
     if (q.length > 200) throw fail(400, "bad-request", "q is over 200 characters");
     const device = deviceOf(url.searchParams.get("device"));
     await mirrorChecks(p);
-    const c = newest(p, { query: q, location: url.searchParams.get("location"), device });
+    let c = newest(p, { query: q, location: url.searchParams.get("location"), device });
+    if (!c && (await mirrorChecks(p, { miss: true }))) c = newest(p, { query: q, location: url.searchParams.get("location"), device });
     if (!c) throw fail(404, "not-checked", "That search has not been checked. Ask for it with POST serp/requests; the owner runs it.");
     const items = c.items ?? [];
     const organic = items

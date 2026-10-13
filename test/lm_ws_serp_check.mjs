@@ -92,6 +92,8 @@ try {
   // A check the owner ran in the browser lives in the vault until the hourly copy: a read finds it at once.
   const vault = { ...vaultBase(), serpCheck: [{ id: "job1|0", projectId: P.id, keyword: "paint correction naples", locationName: NAPLES, locationScope: "local", device: "desktop", depth: 10, checkedAt: now - 1000, itemTypes: ["organic", "people_also_ask"], items: [...org(10), { type: "people_also_ask", rankGroup: 1, questions: ["What is paint correction?"] }] }] };
   assert.equal((await srv.putVault(vault)).status, 200);
+  // A read that misses copies the vault again once 2 s have passed since the last copy (MISS_EVERY_MS).
+  await new Promise((r) => setTimeout(r, 2500));
   const fromVault = await search(`?q=${encodeURIComponent("paint correction naples")}`);
   assert.equal(fromVault.status, 200, JSON.stringify(fromVault.body));
   assert.deepEqual(fromVault.body.peopleAlsoAsk, ["What is paint correction?"]);

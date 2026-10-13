@@ -1316,7 +1316,7 @@ changes: [{type, what}], scores: {content: {before, after}, links: {before, afte
     page's is missing), url and text; the market store (`serp_item`) keeps them as rows of type `people_also_ask` / `featured_snippet`, and the local pack's cid, rating and phone.
     Old checks stay as they are.
   - **[RankLens build]** A check the owner ran in the app lives in the vault until the scheduler's hourly copy; a read of `serp/search` or `serp/requests` copies the client's own
-    checks into the market store first (at most every 15 seconds per client), so a check is readable within seconds of the app syncing.
+    checks into the market store first (at most every 15 seconds per client, or 2 seconds when the search was not found), so a check is readable within seconds of the app syncing.
   - `POST serp/requests` `{searches: [{query, location?, device?, why, page?}]}`: 1–50 per post (`why` is required, at most 500 characters). Answer `{kept[], skipped[{query, reason, id?}], open}`.
     **[RankLens build]** "Only open ones kept" is read as: a search that already has an `asked` request is not added again (`reason: "already-asked"`), and a search with a good check
     from the last 12 hours is not asked for (`reason: "checked-recently"`: read that check with `serp/search`). `device` defaults to `desktop`.
