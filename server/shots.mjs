@@ -17,6 +17,7 @@ import { volumeFor, worthPerMonth } from "../src/lib/volumes/volumes.ts";
 import { FIRST_PICTURES_PER_PASS, SET_EVERY_DAYS, cannotShoot, firstShootable, needsFirstPicture, normalizeReportShots, pickForSet, shotsCost } from "../src/lib/shots/shots.ts";
 import { SCREENSHOT } from "../src/lib/dataforseo/prices.ts";
 import { rosterKey } from "../src/lib/rank/types.ts";
+import { runScope } from "./dfsClient.mjs";
 
 const DAY = 86_400_000;
 
@@ -55,7 +56,7 @@ export function createShotTracker({ store, spend, files, provider, now = Date.no
       if (!verdict.ok) return { ok: false, code: "ceiling", message: verdict.reason || "The daily DataForSEO spend ceiling is reached.", costUsd: 0 };
       let got;
       try {
-        got = await provider.shoot(p.check.taskId);
+        got = await runScope({ client, feature: "screenshots", action: "Results page picture", label: `Screenshot: ${p.check.keyword ?? p.check.taskId}`.slice(0, 120), source: source === "manual" ? "person" : "schedule" }, () => provider.shoot(p.check.taskId));
       } catch (e) {
         return { ok: false, code: "failed", message: `DataForSEO could not give the picture: ${String(e?.message || e)}`, costUsd: SCREENSHOT };
       }

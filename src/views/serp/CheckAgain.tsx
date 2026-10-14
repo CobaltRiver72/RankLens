@@ -73,6 +73,7 @@ export function CheckAgain({ checks, label = "Check again", onDone }: { checks: 
             locationName: c0.locationName,
             device: c0.device,
             depth: normalizeSerpDepth(c0.depth ?? LEGACY_SERP_DEPTH),
+            action: "Check again",
             // Checked from an exact point the first time: checked from that same point again.
             ...(coordinate ? { points: Object.fromEntries(g.map((c) => [c.keyword, { coordinate, from }])) } : {}),
           },

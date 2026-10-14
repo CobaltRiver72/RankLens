@@ -269,7 +269,7 @@ export function registerSiteTools(server) {
     {
       title: "Alerts",
       description:
-        "What needs attention, across every tracked client or one: clicks or impressions down last week against the four weeks before, top-10 keywords that slipped 5+ places or vanished, pages that lost half their clicks, clicks up 30%+ (a win to tell the client), and Search Console syncs that are failing or stale. Also the paid links and PR placements that need a look (source \"placement\"): a link that is gone or no longer dofollow, pointing somewhere else, or with a changed anchor, from the server's weekly re-check (a missing link is confirmed by a second look before it is raised). Worst first. Search Console alerts are worked out on the server from the lifetime GSC store, cached 30 minutes unless fresh.",
+        "What needs attention, across every tracked client or one: clicks or impressions down last week against the four weeks before, top-10 keywords that slipped 5+ places or vanished, pages that lost half their clicks, clicks up 30%+ (a win to tell the client), and Search Console syncs that are failing or stale. Also what DataForSEO charged over what RankLens expected, money that left the account that no call explains, and a client over what its switches should cost (source \"dataforseo-spend\"). Also the paid links and PR placements that need a look (source \"placement\"): a link that is gone or no longer dofollow, pointing somewhere else, or with a changed anchor, from the server's weekly re-check (a missing link is confirmed by a second look before it is raised). Worst first. Search Console alerts are worked out on the server from the lifetime GSC store, cached 30 minutes unless fresh.",
       inputSchema: {
         project: PROJECT.optional().describe("One client; omit for all."),
         severity: z.enum(["high", "medium", "low", "good"]).optional().describe("Only this severity. good = wins."),
@@ -282,27 +282,32 @@ export function registerSiteTools(server) {
       const placement = await authedFetch(`/api/placement/alerts${p ? `?project=${encodeURIComponent(p.id)}` : ""}`)
         .then(async (res) => (res.ok ? (await res.json()).alerts ?? [] : []))
         .catch(() => []);
+      // What DataForSEO charged over what RankLens expected, unexplained balance and a client over its plan (server/spendApi.mjs). Absent while the ledger starts: nothing to add.
+      const spendFlags = await authedFetch(`/api/costs/spend/alerts${p ? `?project=${encodeURIComponent(p.id)}` : ""}`)
+        .then(async (res) => (res.ok ? (await res.json()).alerts ?? [] : []))
+        .catch(() => [])
+        .then((list) => list.map((a) => ({ source: "dataforseo-spend", severity: a.kind === "unexplained" ? "medium" : "high", kind: a.kind, projectId: a.client ?? null, name: a.clientName ?? null, title: a.text, detail: `${a.month}. See Costs → DataForSEO spend, or the dataforseo_spend tool.` })));
       let r = { at: null, windows: null, alerts: [] };
       let note;
       if (!(await gscStoreAvailable())) {
-        if (!placement.length) throw new Error("The lifetime GSC store is not available on the server.");
+        if (!placement.length && !spendFlags.length) throw new Error("The lifetime GSC store is not available on the server.");
         note = "The lifetime GSC store is not available on the server; these are the link and PR placement alerts only.";
       } else {
         let client;
         if (p) {
           const { gscClientForProject } = await import("../gscSource.mjs");
           client = await gscClientForProject(p.id);
-          if (!client && !placement.length) throw new Error(`${p.name} has no Search Console property in the lifetime store.`);
+          if (!client && !placement.length && !spendFlags.length) throw new Error(`${p.name} has no Search Console property in the lifetime store.`);
         }
         if (!p || client) r = await gsc.alerts({ client, fresh });
         else note = `${p.name} has no Search Console property in the lifetime store; these are the link and PR placement alerts only.`;
       }
       const rank = { high: 0, medium: 1, low: 2, good: 3 };
-      const merged = [...r.alerts, ...placement].sort((a, b) => rank[a.severity] - rank[b.severity]);
+      const merged = [...r.alerts, ...placement, ...spendFlags].sort((a, b) => rank[a.severity] - rank[b.severity]);
       const list = severity ? merged.filter((a) => a.severity === severity) : merged;
       const count = (x) => list.filter((a) => a.severity === x).length;
       return json({
-        summary: `${list.length} alert(s): ${count("high")} high, ${count("medium")} medium, ${count("good")} win(s)${placement.length ? `, ${placement.length} of them on paid links and PR placements` : ""}.${r.windows ? ` Last week ${r.windows.recent.start}…${r.windows.recent.end} against ${r.windows.base.start}…${r.windows.base.end}.` : ""}`,
+        summary: `${list.length} alert(s): ${count("high")} high, ${count("medium")} medium, ${count("good")} win(s)${placement.length ? `, ${placement.length} of them on paid links and PR placements` : ""}${spendFlags.length ? `, ${spendFlags.length} on DataForSEO spend` : ""}.${r.windows ? ` Last week ${r.windows.recent.start}…${r.windows.recent.end} against ${r.windows.base.start}…${r.windows.base.end}.` : ""}`,
         ...(note ? { note } : {}),
         builtAt: r.at,
         windows: r.windows,

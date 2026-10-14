@@ -22,6 +22,7 @@ import { confirmedHome } from "../src/lib/serp/point.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { rosterKey } from "../src/lib/rank/types.ts";
 import { GRID_CADENCE_DAYS, gridScanDue, gridSchedule } from "../src/lib/grid/schedule.ts";
+import { runScope } from "./dfsClient.mjs";
 
 const DAY = 86_400_000;
 const BATCH = 100;
@@ -302,7 +303,9 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
       const startedAt = now();
       const scan = { id: `gs_${startedAt.toString(36)}_${crypto.randomBytes(4).toString("hex")}`, center: pl.home, size: pl.cfg.size, startedAt, finishedAt: null };
       store.createScan({ id: scan.id, client: project.id, keyword, center: pl.home, size: pl.cfg.size, spacing: pl.cfg.spacingMiles, zoom: pl.cfg.zoom, device, startedAt, cost: pl.cost.perKeywordUsd, source });
-      const p = execute(project, scan, pl.cfg, keyword, device)
+      // Its own run for the spend ledger: a scan outlives the pass (or the click) that started it, so its balance is read before and after it alone.
+      const asked = source === "schedule" ? "schedule" : source === "claude" ? "claude-mcp" : "person";
+      const p = runScope({ client: project.id, feature: "map-grid", action: "Map grid scan", label: `Map grid: ${keyword}`, source: asked, fresh: true }, () => execute(project, scan, pl.cfg, keyword, device))
         .catch((e) => {
           log.warn?.(`[grid] scan ${scan.id}: ${e?.message || e}`);
           try {

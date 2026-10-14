@@ -19,6 +19,7 @@ import { rosterKey } from "../src/lib/rank/types.ts";
 import { BUSINESS_DATA, postsCost, reviewsCost, usd } from "../src/lib/dataforseo/prices.ts";
 import { DAY_MS, MAX_BUSINESSES, POSTS_PER_RUN, readCap, REVIEWS_BACKFILL, REVIEWS_PER_RUN, diffProfiles, isDue, normalizeTracking, postChange, postSummary, reviewStats, trackingCost } from "../src/lib/gbp/tracking.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
+import { runScope } from "./dfsClient.mjs";
 
 const EVENT_KEYWORD = "business profile";
 /** A read that failed waits this long before it is tried again. */
@@ -198,7 +199,7 @@ export function createGbpTracker({ store, spend, provider, now = Date.now, log =
       const req = chunk.map((b) => ({ id: b.cid, cid: b.cid, ...(kind === "reviews" ? { depth: depthOf(b) } : kind === "posts" ? { depth: POSTS_PER_RUN } : {}) }));
       let results;
       try {
-        results = await (kind === "profile" ? provider.info(req) : kind === "reviews" ? provider.reviews(req) : provider.posts(req));
+        results = await runScope({ client: project.id, feature: "gbp-read", action: "Business Profile read", label: `Business Profile ${kind}: ${project.name ?? project.id}`.slice(0, 120), source: "schedule" }, () => (kind === "profile" ? provider.info(req) : kind === "reviews" ? provider.reviews(req) : provider.posts(req)));
       } catch (e) {
         for (const b of chunk) store.markGbpRun(project.id, b.cid, kind, false, at, String(e?.message || e));
         out.failed += chunk.length;

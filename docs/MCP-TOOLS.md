@@ -2442,12 +2442,38 @@ What cost something in a month or a range of months, typed (entered) and counted
 
 ### `cost_report`
 
-One month's costs: the total, measured against entered, by category, vendor and client (each client's own costs plus its share of the shared ones, split evenly across the clients active that month), DataForSEO split by feature (rank checks, map pack, grids, AI…), against last month, the 12-month trend, and money saved against the comparison tools as a RANGE (never an exact figure). The same numbers as the Costs screen and the CEO report's 'Costs and savings' section. Internal: never put it in a client's report. A month in progress says so.
+One month's costs: the total, measured against entered, by category, vendor and client (each client's own costs plus its share of the shared ones, split evenly across the clients active that month), DataForSEO split by feature (rank checks, map pack, grids, AI…), against last month, the 12-month trend, and money saved against the comparison tools as a RANGE (never an exact figure). The same numbers as the Costs screen and the CEO report's 'Costs and savings' section. Internal: never put it in a client's report. A month in progress says so. Also `dataforseoChargedVsExpected`: what DataForSEO charged against the list price, the balance drop, the unexplained and the red flags (the spend ledger).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `month` | string |  | Default: this month. |
 | `includeItems` | boolean |  | Include every item of the month (default false). |
+
+### `dataforseo_spend`
+
+What DataForSEO CHARGED for a month (its own `cost` on every answer), next to what RankLens expected from the list price, and the account balance read before and after each run. By client (with what its switches should cost a month), by feature and by who asked (schedule, a person in the app, Claude through the MCP with the tool's name, LinkMap asking RankLens, or LinkMap's own calls it reported). Red flags: a call or run charged over expected by more than 10% (and $0.0005); a run whose balance fell more than $0.002 beyond what its calls charged; a day with more than $0.01 unexplained (money that left the account that no call accounts for: another tool or a script on the same login; shown by the hour); a client's month over its plan by more than 15%. Give `client`, `feature`, `source` or `flaggedOnly` to also list the calls behind the numbers (newest first). Nothing here spends money. Months before the ledger began have the counted expected figure only.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `month` | string |  | Default: this month. |
+| `project` | string |  | One client; omit for all (and for the account-wide numbers). |
+| `feature` | string |  | One feature: google-check, map-pack, local-finder, map-grid, ai-questions, ai-keyword, ai-overview, volumes, screenshots, gbp-read, backlinks-pull, shops-nearby, index-check… |
+| `source` | `schedule` \| `person` \| `claude-mcp` \| `linkmap-request` \| `linkmap-reported` |  | Who asked. |
+| `flaggedOnly` | boolean |  | Only the calls charged over expected. |
+| `calls` | boolean |  | List the calls behind the numbers (implied by any filter). Default false. |
+| `limit` | number |  | Calls to list (default 100). |
+
+### `dataforseo_runs`
+
+Each run (a scheduler pass, a Check now, a map grid scan, a keyword-volume pull, an AI pass, an MCP tool) with the DataForSEO account balance read just before its first paid call and just after it, the drop, what its calls charged, what was expected, and its red flag. A run marked shared overlapped another run's calls, so its balance drop is not judged. Newest first. Nothing here spends money.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `month` | string |  | Default: this month. |
+| `project` | string |  |  |
+| `source` | `schedule` \| `person` \| `claude-mcp` \| `linkmap-request` \| `linkmap-reported` |  |  |
+| `flaggedOnly` | boolean |  | Only runs with a red flag. |
+| `limit` | number |  |  |
 
 ### `cost_comparison`
 

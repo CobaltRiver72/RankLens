@@ -23,6 +23,7 @@
 import { normalizeUrl } from "../checks.mjs";
 import { safeFetch } from "../net.mjs";
 import { createLocationBook } from "./locations.mjs";
+import { dfsFetch } from "../../server/dfsClient.mjs";
 
 const LIVE_BASE = "https://api.dataforseo.com";
 const SANDBOX_BASE = "https://sandbox.dataforseo.com";
@@ -58,7 +59,8 @@ function authHeader(login, password) {
 }
 
 async function dfsRequest(path, method, auth, body, signal) {
-  const res = await fetch(dataforseoBase() + path, {
+  // Through the one wrapper (server/dfsClient.mjs): a paid call is also written to the spend ledger; it behaves as fetch does.
+  const res = await dfsFetch(dataforseoBase() + path, {
     method,
     headers: {
       authorization: auth,

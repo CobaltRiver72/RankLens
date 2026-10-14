@@ -23,6 +23,8 @@
 // (server/apiKeys.mjs) or Hostinger's environment fill.
 // ---------------------------------------------------------------------------
 
+import { dfsFetch, runScope } from "./dfsClient.mjs";
+
 export const PULL_SOURCES = ["dataforseo", "ahrefs", "semrush"];
 /** DataForSEO's offset goes to 20,000; the same bound keeps an Ahrefs date-paged fetch finite. */
 export const MAX_PULL_ROWS = 20000;
@@ -104,7 +106,7 @@ async function dataforseo({ target, perDomain, limit, fetchImpl, env, reserve })
       break;
     }
     const task = { target, limit: want, offset, mode: perDomain ? "one_per_domain" : "as_is", order_by: ["rank,desc"], include_subdomains: true, backlinks_status_type: "live" };
-    const res = await fetchImpl(url, { method: "POST", headers: { authorization: auth, "content-type": "application/json" }, body: JSON.stringify([task]) });
+    const res = await dfsFetch(url, { method: "POST", headers: { authorization: auth, "content-type": "application/json" }, body: JSON.stringify([task]) }, { fetchImpl, expected: dfsCost(want) });
     const json = await res.json().catch(() => null);
     const t = json?.tasks?.[0];
     if (!res.ok || !t || t.status_code !== 20000) {
@@ -254,14 +256,15 @@ export async function fetchBacklinks(deps, o) {
   const limit = clampRows(o.limit ?? 1000);
   const estimate = estimatePull({ source: o.source, perDomain: !!o.perDomain, limit });
   const impl = { dataforseo, ahrefs, semrush }[o.source];
-  const got = await impl({ target, perDomain: !!o.perDomain, limit, fetchImpl, env, reserve: (c) => spend.reserve(c), spend });
+  // One run for the spend ledger: the balance is read before and after the pull (a Semrush or Ahrefs pull makes no DataForSEO call, so it records nothing).
+  const got = await runScope({ client: o.project || undefined, feature: o.source === "dataforseo" ? "backlinks-pull" : undefined, action: "Backlinks pull", label: `Backlinks pull: ${target}`, source: "person" }, () => impl({ target, perDomain: !!o.perDomain, limit, fetchImpl, env, reserve: (c) => spend.reserve(c), spend }));
   return { ...got, estimate, target };
 }
 
 /** Fetch one competitor's backlinks and store them as a committed import in the market store. */
 export async function pullCompetitorBacklinks(deps, o) {
   const { store, now = Date.now } = deps;
-  const got = await fetchBacklinks(deps, { target: o.competitor, source: o.source, perDomain: o.perDomain, limit: o.limit });
+  const got = await fetchBacklinks(deps, { target: o.competitor, source: o.source, perDomain: o.perDomain, limit: o.limit, project: o.project });
   if (!got.rows.length && got.stopped) return { ok: false, stopped: got.stopped, estimate: got.estimate };
   const id = `bli_${now()}_${o.source}_${Math.random().toString(36).slice(2, 8)}`;
   store.beginImport({ id, project: o.project, competitor: got.target, tool: o.source, report: got.report, fileName: null, asOf: new Date(now()).toISOString().slice(0, 10), source: "api", now: now() });

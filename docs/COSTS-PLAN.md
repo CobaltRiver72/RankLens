@@ -185,3 +185,11 @@ Choices the plan left open:
 - **MCP:** `list_platforms`, `set_platforms`, `platform_costs`, `set_platform_costs` (dry run lists every cell before → after; clients match by id, exact name or domain, or "shared"; an unmatched platform or client is in `skipped`, two different figures for one cell are in `conflicts`; the whole entry is one step, so a failure leaves the grid as it was).
 - **Tests:** `test/costs_platforms_check.mjs`, `costs_platforms_server_check.mjs`, `costs_platforms_mcp_check.mjs`.
 - **Choices:** a month later than the current one is refused (platforms bill at month end); the sample projects and clients the owner unticks have no row unless they hold an amount; cells for a platform that is later retired stay and show as a "retired" column that month.
+
+
+## 12. The DataForSEO spend ledger (2026-10-14, docs/PROMPT-SPEND-LEDGER.md)
+The "measured" DataForSEO figures above are counts times the list price: what RankLens *expects* to pay. From 2026-10-14 every DataForSEO call also goes
+through one wrapper (`server/dfsClient.mjs`) into a ledger (`server/spendLedger.mjs`) that keeps what DataForSEO **charged**, who asked, and the account balance
+before and after each run. From the day the ledger began a month's DataForSEO cost is the charged figure; earlier months stay "expected only". The routes are
+`/api/costs/spend/*` (`server/spendApi.mjs`), the screen is Costs → DataForSEO spend, the MCP tools `dataforseo_spend` and `dataforseo_runs`. See the Blueprint's
+Costs section for the flags and `docs/LINKMAP-API-CONTRACT.md` §17 (proposed) for LinkMap's own calls.

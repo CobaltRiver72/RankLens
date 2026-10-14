@@ -26,6 +26,8 @@ their first real request runs the first time you switch them on, and costs cents
 | Google's AI Overview on each keyword | nothing to switch: read from the daily Google check | $0 (only what the check already shows; the check does not wait for a late-loading box) | No |
 | AI: sentiment | AI Visibility → Settings | a fraction of a cent per answer | No |
 | Send to LinkMap | Link Plan → LinkMap panel | $0 in RankLens (LinkMap caps its own: $0.05 a job, $1 a day) | Yes. SFSC is on; Jev off. |
+| DataForSEO spend ledger | nothing to switch: every paid call is written down automatically (Costs → DataForSEO spend) | $0 (the balance is read with DataForSEO's free `user_data` call, before and after each run and once an hour) | No: first real runs will show it |
+| Accept LinkMap's spend reports (contract §17, PROPOSED) | Costs → DataForSEO spend → bottom of the page. **OFF until the LinkMap PM agrees.** | $0 | No |
 | Monthly client reports | automatic (drafts on the 4th) → Reports → Approve | $0 | Built; the first drafts arrive on the next 4th |
 
 **Free and always on:**

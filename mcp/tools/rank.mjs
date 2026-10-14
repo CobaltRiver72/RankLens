@@ -32,11 +32,11 @@ const SERP_FRESH_MS = 12 * 60 * 60 * 1000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Post one serp-check job to the hosted companion and wait for its results. The server adds the DataForSEO login. */
-async function runSerpJob(items) {
+async function runSerpJob(items, meta) {
   const post = await authedFetch("/api/companion/v1/jobs", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ kind: "serp-check", items, provider: { name: "dataforseo", mode: "standard" } }),
+    body: JSON.stringify({ kind: "serp-check", items, provider: { name: "dataforseo", mode: "standard" }, ...(meta ? { meta } : {}) }),
   });
   const started = await post.json().catch(() => null);
   if (!post.ok || !started?.jobId) throw new Error(`The SERP check could not start: HTTP ${post.status}${started?.error ? ` — ${started.error}` : ""}`);
@@ -614,7 +614,7 @@ export function registerRankTools(server) {
         });
         let job;
         try {
-          job = await runSerpJob(items);
+          job = await runSerpJob(items, { client: p.id, action: "Claude: run_serp_check", label: `Claude check: ${g.keywords.length} keyword${g.keywords.length === 1 ? "" : "s"}, ${g.locationName.split(",")[0]}` });
         } catch (e) {
           errors.push(`${g.locationName} (${g.device}): ${e?.message || e}`);
           continue;

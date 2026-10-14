@@ -97,6 +97,8 @@ export interface RunSerpChecksInput {
   depth?: number;
   /** Keywords checked from a point (exact coordinate) instead of the city: keyword → the coordinate string and where it is. */
   points?: Record<string, { coordinate: string; from: SerpCheckedFrom }>;
+  /** What the button was, for the spend ledger (Costs → DataForSEO spend): "Check now" (the default), "Check again", … */
+  action?: string;
 }
 
 /** What the provider says about how a check was run (companion/providers/dataforseo.mjs `taskProof`, plus what we sent). */
@@ -478,6 +480,8 @@ export async function runSerpChecks(input: RunSerpChecksInput, onProgress?: Prog
     kind: "serp-check",
     items,
     provider: { name: "dataforseo", login, password, mode },
+    // Whose checks these are and what the button was: the spend ledger writes it beside what DataForSEO charged.
+    meta: { client: input.projectId, action: input.action ?? "Check now", label: `${input.action ?? "Check now"}: ${keywords.length} keyword${keywords.length === 1 ? "" : "s"}, ${input.locationName.split(",")[0]}` },
   });
 
   const job: InflightSerpJob = {

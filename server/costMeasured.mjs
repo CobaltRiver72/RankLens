@@ -22,6 +22,7 @@ import { estimatePull } from "./backlinkPull.mjs";
 import { INDEX_COST_USD } from "./placementMonitor.mjs";
 import { serpCheckCost } from "../src/lib/serp/depth.ts";
 import { addMonths, round2, upperCurrency } from "../src/lib/costs/model.ts";
+import { costFeatureOf } from "../src/lib/spend/ledger.ts";
 
 const monthStartMs = (m) => Date.parse(`${m}-01T00:00:00Z`);
 const MONTH_SQL = (col) => `strftime('%Y-%m', ${col} / 1000, 'unixepoch')`;
@@ -35,7 +36,7 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
  *   vault?: { read(names: string[]): Promise<{ tables: Record<string, any[]> } | null> } | null,
  * }} o
  */
-export function createCostMeasurer({ market: marketOf = null, ai: aiOf = null, vault = null }) {
+export function createCostMeasurer({ market: marketOf = null, ai: aiOf = null, vault = null, spend = null }) {
   /** Every measured item in the months `from`..`to` (yyyy-mm, inclusive). @returns {Promise<{ items: object[], problems: string[] }>} */
   async function measured(from, to) {
     // The stores start after the server is listening, so they are looked up on every call.
@@ -43,6 +44,9 @@ export function createCostMeasurer({ market: marketOf = null, ai: aiOf = null, v
     const ai = typeof aiOf === "function" ? aiOf() : aiOf;
     const lo = monthStartMs(from);
     const hi = monthStartMs(addMonths(to, 1));
+    // From the day the spend ledger began, DataForSEO's cost is what it CHARGED, call by call (below); the counted figures stop where the ledger starts.
+    const ledgerStart = spend?.startedAt?.() ?? null;
+    const dfsHi = ledgerStart != null ? Math.min(hi, ledgerStart) : hi;
     const items = [];
     const problems = [];
     const add = (m, o) => {
@@ -62,7 +66,7 @@ export function createCostMeasurer({ market: marketOf = null, ai: aiOf = null, v
       await attempt("rank checks", () => {
         // A check that failed AFTER DataForSEO took its task (it has a task id: a standard task that timed out) was still paid for. Counted once per
         // task: the answer read back later by that id (rankScheduler collectOrganic) is the same purchase.
-        const rows = db.prepare(`SELECT project AS client, kind, depth, ${MONTH_SQL("checked_at")} AS m, COUNT(DISTINCT COALESCE(task_id, id)) AS n FROM serp_check WHERE (error IS NULL OR task_id IS NOT NULL) AND checked_at >= ? AND checked_at < ? GROUP BY project, kind, depth, m`).all(lo, hi);
+        const rows = db.prepare(`SELECT project AS client, kind, depth, ${MONTH_SQL("checked_at")} AS m, COUNT(DISTINCT COALESCE(task_id, id)) AS n FROM serp_check WHERE (error IS NULL OR task_id IS NOT NULL) AND checked_at >= ? AND checked_at < ? GROUP BY project, kind, depth, m`).all(lo, dfsHi);
         const acc = new Map();
         for (const r of rows) {
           const feature = r.kind === "maps" ? "rankings-maps" : r.kind === "finder" ? "rankings-finder" : "rankings";
@@ -78,32 +82,32 @@ export function createCostMeasurer({ market: marketOf = null, ai: aiOf = null, v
         }
       });
       await attempt("map grid scans", () => {
-        for (const r of db.prepare(`SELECT client, ${MONTH_SQL("started_at")} AS m, SUM(cost) AS usd, COUNT(*) AS n FROM grid_scan WHERE started_at >= ? AND started_at < ? AND cost > 0 GROUP BY client, m`).all(lo, hi)) {
+        for (const r of db.prepare(`SELECT client, ${MONTH_SQL("started_at")} AS m, SUM(cost) AS usd, COUNT(*) AS n FROM grid_scan WHERE started_at >= ? AND started_at < ? AND cost > 0 GROUP BY client, m`).all(lo, dfsHi)) {
           add(r.m, { vendor: "DataForSEO", category: "data-apis", feature: "grid", client: r.client, amount: r.usd, how: `${plural(r.n, "scan")}, at the price reserved for each when it started.` });
         }
       });
       await attempt("shops nearby", () => {
-        for (const r of db.prepare(`SELECT client, ${MONTH_SQL("at")} AS m, SUM(cost) AS usd, COUNT(*) AS n FROM area_pull WHERE at >= ? AND at < ? AND cost > 0 GROUP BY client, m`).all(lo, hi)) {
+        for (const r of db.prepare(`SELECT client, ${MONTH_SQL("at")} AS m, SUM(cost) AS usd, COUNT(*) AS n FROM area_pull WHERE at >= ? AND at < ? AND cost > 0 GROUP BY client, m`).all(lo, dfsHi)) {
           add(r.m, { vendor: "DataForSEO", category: "data-apis", feature: "area", client: r.client, amount: r.usd, how: `${plural(r.n, "pull")} of the shops in the area.` });
         }
       });
       await attempt("search volumes", () => {
-        for (const r of db.prepare(`SELECT client, ${MONTH_SQL("posted_at")} AS m, SUM(cost) AS usd, COUNT(*) AS n FROM kw_task WHERE posted_at >= ? AND posted_at < ? AND status != 'failed' AND cost > 0 GROUP BY client, m`).all(lo, hi)) {
+        for (const r of db.prepare(`SELECT client, ${MONTH_SQL("posted_at")} AS m, SUM(cost) AS usd, COUNT(*) AS n FROM kw_task WHERE posted_at >= ? AND posted_at < ? AND status != 'failed' AND cost > 0 GROUP BY client, m`).all(lo, dfsHi)) {
           add(r.m, { vendor: "DataForSEO", category: "data-apis", feature: "volumes", client: r.client, amount: r.usd, how: `${plural(r.n, "volume task")} posted.` });
         }
       });
       await attempt("result pictures", () => {
-        for (const r of db.prepare(`SELECT client, ${MONTH_SQL("shot_at")} AS m, SUM(cost) AS usd, COUNT(*) AS n FROM serp_shot WHERE shot_at >= ? AND shot_at < ? AND cost > 0 GROUP BY client, m`).all(lo, hi)) {
+        for (const r of db.prepare(`SELECT client, ${MONTH_SQL("shot_at")} AS m, SUM(cost) AS usd, COUNT(*) AS n FROM serp_shot WHERE shot_at >= ? AND shot_at < ? AND cost > 0 GROUP BY client, m`).all(lo, dfsHi)) {
           add(r.m, { vendor: "DataForSEO", category: "data-apis", feature: "screenshots", client: r.client, amount: r.usd, how: `${plural(r.n, "picture")} of a results page.` });
         }
       });
       await attempt("business profiles", () => {
-        for (const r of db.prepare(`SELECT client, ${MONTH_SQL("at")} AS m, COUNT(*) AS n FROM gbp_profile WHERE at >= ? AND at < ? GROUP BY client, m`).all(lo, hi)) {
+        for (const r of db.prepare(`SELECT client, ${MONTH_SQL("at")} AS m, COUNT(*) AS n FROM gbp_profile WHERE at >= ? AND at < ? GROUP BY client, m`).all(lo, dfsHi)) {
           add(r.m, { vendor: "DataForSEO", category: "data-apis", feature: "gbp", client: r.client, amount: r.n * BUSINESS_DATA.myBusinessInfo.standard, how: `${plural(r.n, "profile read")} (one stored a business a day), at the list price. Reviews and posts reads are not counted.` });
         }
       });
       await attempt("backlink pulls", () => {
-        for (const r of db.prepare(`SELECT project AS client, ${MONTH_SQL("started_at")} AS m, rows FROM bl_import WHERE source = 'api' AND tool = 'dataforseo' AND started_at >= ? AND started_at < ?`).all(lo, hi)) {
+        for (const r of db.prepare(`SELECT project AS client, ${MONTH_SQL("started_at")} AS m, rows FROM bl_import WHERE source = 'api' AND tool = 'dataforseo' AND started_at >= ? AND started_at < ?`).all(lo, dfsHi)) {
           add(r.m, { vendor: "DataForSEO", category: "data-apis", feature: "backlinks", client: r.client, amount: estimatePull({ source: "dataforseo", limit: r.rows }).dataforseoUsd, how: `A pull of ${plural(r.rows, "competitor link")} from DataForSEO's API, at its price for the rows stored.` });
         }
       });
@@ -128,10 +132,10 @@ export function createCostMeasurer({ market: marketOf = null, ai: aiOf = null, v
           cur.own += own;
           acc.set(k, cur);
         };
-        for (const r of db.prepare(`SELECT client, ${MONTH_SQL("COALESCE(posted_at, created_at)")} AS m, SUM(cost_usd) AS usd, COUNT(*) AS n, SUM(cost_measured) AS own FROM ai_run WHERE COALESCE(posted_at, created_at) >= ? AND COALESCE(posted_at, created_at) < ? AND status IN ('posted','done','no-answer') AND cost_usd > 0 GROUP BY client, m`).all(lo, hi)) {
+        for (const r of db.prepare(`SELECT client, ${MONTH_SQL("COALESCE(posted_at, created_at)")} AS m, SUM(cost_usd) AS usd, COUNT(*) AS n, SUM(cost_measured) AS own FROM ai_run WHERE COALESCE(posted_at, created_at) >= ? AND COALESCE(posted_at, created_at) < ? AND status IN ('posted','done','no-answer') AND cost_usd > 0 GROUP BY client, m`).all(lo, dfsHi)) {
           bump(r.client, r.m, r.usd, r.n, r.own);
         }
-        for (const r of db.prepare(`SELECT client, ${MONTH_SQL("pulled_at")} AS m, SUM(cost_usd) AS usd, COUNT(*) AS n FROM ai_mention WHERE pulled_at >= ? AND pulled_at < ? AND cost_usd > 0 GROUP BY client, m`).all(lo, hi)) {
+        for (const r of db.prepare(`SELECT client, ${MONTH_SQL("pulled_at")} AS m, SUM(cost_usd) AS usd, COUNT(*) AS n FROM ai_mention WHERE pulled_at >= ? AND pulled_at < ? AND cost_usd > 0 GROUP BY client, m`).all(lo, dfsHi)) {
           bump(r.client, r.m, r.usd, r.n, r.n);
         }
         for (const c of acc.values()) {
@@ -168,7 +172,7 @@ export function createCostMeasurer({ market: marketOf = null, ai: aiOf = null, v
         for (const r of [...(tables.linkPlanItem ?? []), ...(tables.syndication ?? [])]) {
           const ix = r?.indexed;
           // Only a read that got an answer: "unknown" is mostly no key or the ceiling, which cost nothing.
-          if (!ix || ix.method !== "dataforseo-site-query" || (ix.status !== "indexed" && ix.status !== "not-indexed") || !(ix.checkedAt >= lo && ix.checkedAt < hi)) continue;
+          if (!ix || ix.method !== "dataforseo-site-query" || (ix.status !== "indexed" && ix.status !== "not-indexed") || !(ix.checkedAt >= lo && ix.checkedAt < dfsHi)) continue;
           const m = new Date(ix.checkedAt).toISOString().slice(0, 7);
           const k = `${r.projectId ?? ""}|${m}`;
           const cur = acc.get(k) ?? { client: r.projectId ?? null, m, n: 0 };
@@ -177,6 +181,25 @@ export function createCostMeasurer({ market: marketOf = null, ai: aiOf = null, v
         }
         for (const c of acc.values()) {
           add(c.m, { vendor: "DataForSEO", category: "data-apis", feature: "index-checks", client: c.client, amount: c.n * INDEX_COST_USD, how: `${plural(c.n, "placement")} checked for being indexed (monthly), at $${INDEX_COST_USD} each. Only the latest check of each placement is kept.` });
+        }
+      });
+    }
+    // What DataForSEO CHARGED, call by call, from the day the spend ledger began (server/spendLedger.mjs): the counted figures above stop there.
+    if (spend && ledgerStart != null && hi > ledgerStart) {
+      await attempt("the DataForSEO spend ledger", () => {
+        const acc = new Map();
+        for (const r of spend.chargedItems(Math.max(lo, ledgerStart), hi)) {
+          const feature = costFeatureOf(r.feature);
+          const client = r.client === "agency" ? null : r.client;
+          const k = `${r.month}|${client}|${feature}`;
+          const cur = acc.get(k) ?? { month: r.month, client, feature, charged: 0, expected: 0, calls: 0 };
+          cur.charged += r.charged;
+          cur.expected += r.expected;
+          cur.calls += r.calls;
+          acc.set(k, cur);
+        }
+        for (const c of acc.values()) {
+          add(c.month, { vendor: "DataForSEO", category: "data-apis", feature: c.feature, client: c.client, amount: c.charged, charged: true, how: `${plural(c.calls, "call")}, at what DataForSEO charged for each (RankLens's list price for them: $${c.expected.toFixed(4)}). Read from DataForSEO's own answers, not counted.` });
         }
       });
     }

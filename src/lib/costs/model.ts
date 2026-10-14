@@ -104,6 +104,8 @@ export interface MeasuredItem {
   amount: number;
   currency: string;
   how: string;
+  /** True when the figure is what DataForSEO CHARGED (the spend ledger), not a count times a list price. */
+  charged?: boolean;
 }
 
 /** Everything that cost something in a month, typed or measured, one row each. */
@@ -263,7 +265,9 @@ export function measuredItems(month: string, measured: readonly MeasuredItem[], 
   const logged = daily.filter((d) => monthOfDay(d.day) === month).reduce((n, d) => n + d.dataforseoUsd, 0);
   const itemised = out.filter((i) => i.vendor === "DataForSEO" && i.currency === "USD").reduce((n, i) => n + i.amount, 0);
   const rest = round4(logged - itemised);
-  if (rest >= 0.001) {
+  // From the day the spend ledger began, a month holds what DataForSEO charged call by call: the daily log (what was reserved) has nothing left to add to it.
+  const ledgered = measured.some((m) => m.month === month && m.charged);
+  if (rest >= 0.001 && !ledgered) {
     out.push({
       source: "measured",
       month,

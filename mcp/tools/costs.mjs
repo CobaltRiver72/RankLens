@@ -5,6 +5,8 @@
 //   update_cost            correct one month, stop a recurring line, void a line with a reason, or fix its description
 //   list_costs             what cost something in a month or a range, by category / vendor / client, measured and entered; or the ledger lines
 //   cost_report            one month: totals, by category / vendor / client, against last month, the 12-month trend, money saved
+//   dataforseo_spend       what DataForSEO CHARGED (not the list price), by client, feature and who asked, the red flags and the calls behind them
+//   dataforseo_runs        each run (a scheduler pass, a button, an MCP tool, an AI pass) with the account balance before and after it
 //   cost_comparison        the tools RankLens and CloudPush stand in for, with price, source and date checked, and the month's saving as a range
 //   set_comparison_price   edit a row's price, source or date checked, or add a row (a CloudPush platform's, say)
 // The CloudPush platforms (docs/COSTS-PLAN.md §9): a fixed list, and a different amount per client each month, in a client × platform grid.
@@ -20,6 +22,7 @@ import { uploadFile } from "../filesSource.mjs";
 import { CATEGORY_KEYS } from "../../src/lib/costs/model.ts";
 import { PAYMENT_REFUSAL, paymentDetailsIn } from "../../src/lib/costs/guard.ts";
 import { DAY, DEDUPE, DRY_RUN, EVIDENCE, MONTH, PROJECT, guarded, json, resolveProject, writeReport } from "../toolkit.mjs";
+import { SPEND_SOURCES, STATUS_LABEL, featureName, sourceText } from "../../src/lib/spend/ledger.ts";
 
 const q = encodeURIComponent;
 const INVOICE_TYPES = { ".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
@@ -210,7 +213,96 @@ export function registerCostTools(server) {
     guarded(async ({ month, includeItems = false }) => {
       const r = await api("GET", `/report${month ? `?month=${q(month)}` : ""}`);
       const { items, ...rep } = r.report;
-      return json({ report: includeItems ? r.report : rep, ...(r.problems?.length ? { couldNotRead: r.problems } : {}), note: "Internal. Money per currency, never converted. Measured = counted by RankLens; entered = typed from a document." });
+      // DataForSEO: what it CHARGED against what RankLens expected (the spend ledger). Absent before the ledger exists.
+      const spend = await api("GET", `/spend/month?month=${q(r.report.month)}`).then((x) => x, () => null);
+      const charged = spend
+        ? { month: spend.summary.month, calls: spend.summary.calls, expected: spend.summary.expected, charged: spend.summary.charged, overExpected: spend.summary.overExpected, flaggedCalls: spend.summary.flaggedCalls, balanceDrop: spend.summary.drop, unexplained: spend.summary.unexplained, topUps: spend.summary.topUps, flags: spend.summary.flags.map((f) => f.text), note: "DataForSEO's own charge against RankLens's list price. See dataforseo_spend for the calls." }
+        : undefined;
+      return json({ report: includeItems ? r.report : rep, ...(charged ? { dataforseoChargedVsExpected: charged } : {}), ...(r.problems?.length ? { couldNotRead: r.problems } : {}), note: "Internal. Money per currency, never converted. Measured = counted by RankLens (DataForSEO: what it charged, from the day the spend ledger began); entered = typed from a document." });
+    }),
+  );
+
+  server.registerTool(
+    "dataforseo_spend",
+    {
+      title: "What DataForSEO really charged",
+      description:
+        "What DataForSEO CHARGED for a month (its own `cost` on every answer), next to what RankLens expected from the list price, and the account balance read before and after each run. By client (with what its switches should cost a month), by feature and by who asked (schedule, a person in the app, Claude through the MCP with the tool's name, LinkMap asking RankLens, or LinkMap's own calls it reported). " +
+        "Red flags: a call or run charged over expected by more than 10% (and $0.0005); a run whose balance fell more than $0.002 beyond what its calls charged; a day with more than $0.01 unexplained (money that left the account that no call accounts for: another tool or a script on the same login; shown by the hour); a client's month over its plan by more than 15%. " +
+        "Give `client`, `feature`, `source` or `flaggedOnly` to also list the calls behind the numbers (newest first). Nothing here spends money. Months before the ledger began have the counted expected figure only.",
+      inputSchema: {
+        month: MONTH.optional().describe("Default: this month."),
+        project: PROJECT.optional().describe("One client; omit for all (and for the account-wide numbers)."),
+        feature: z.string().max(40).optional().describe(`One feature: ${Object.keys({ "google-check": 1, "map-pack": 1, "local-finder": 1, "map-grid": 1, "ai-questions": 1, "ai-keyword": 1, "ai-overview": 1, volumes: 1, screenshots: 1, "gbp-read": 1, "backlinks-pull": 1, "shops-nearby": 1, "index-check": 1 }).join(", ")}…`),
+        source: z.enum(SPEND_SOURCES).optional().describe("Who asked: schedule, person, claude-mcp, linkmap-request, linkmap-reported."),
+        flaggedOnly: z.boolean().optional().describe("Only the calls charged over expected."),
+        calls: z.boolean().optional().describe("List the calls behind the numbers (implied by any filter). Default false."),
+        limit: z.number().int().min(1).max(500).optional().describe("Calls to list (default 100)."),
+      },
+    },
+    guarded(async ({ month, project, feature, source, flaggedOnly, calls, limit }) => {
+      const p = project ? await resolveProject(project) : null;
+      const m = month ?? new Date().toISOString().slice(0, 7);
+      const r = await api("GET", `/spend/month?month=${q(m)}`);
+      const clients = p ? r.clients.filter((c) => c.client === p.id) : r.clients;
+      const wantCalls = calls || !!(p || feature || source || flaggedOnly);
+      let list = null;
+      if (wantCalls) {
+        const qs = [`month=${q(m)}`, p ? `client=${q(p.id)}` : "", feature ? `feature=${q(feature)}` : "", source ? `source=${q(source)}` : "", flaggedOnly ? "flaggedOnly=1" : "", `limit=${limit ?? 100}`].filter(Boolean).join("&");
+        const c = await api("GET", `/spend/calls?${qs}`);
+        list = { total: c.total, charged: c.charged, expected: c.expected, shown: c.rows.length, rows: c.rows.map((x) => ({ at: new Date(x.at).toISOString(), client: x.clientName, feature: featureName(x.feature), what: x.what, depth: x.depth, source: sourceText(x.source, x.sourceDetail), expected: x.expected, charged: x.charged, overExpected: x.expected != null && !x.estimate && x.charged - x.expected >= 0.0005 && x.charged > x.expected * 1.1, status: STATUS_LABEL[x.status] ?? x.status, taskId: x.taskId, run: x.runId })) };
+      }
+      const s = r.summary;
+      return json({
+        month: m,
+        summary: `${m}: DataForSEO charged $${s.charged.toFixed(4)} for ${s.calls} call(s) against $${s.expected.toFixed(4)} expected; the balance fell $${s.drop.toFixed(4)}, $${s.unexplained.toFixed(4)} of it unexplained${s.topUps ? `, and $${s.topUps.toFixed(2)} was topped up` : ""}. ${s.flags.length ? `${s.flags.length} red flag(s).` : "No red flags."}`,
+        totals: { calls: s.calls, expected: s.expected, charged: s.charged, overExpected: s.overExpected, flaggedCalls: s.flaggedCalls, balanceDrop: s.drop, unexplained: s.unexplained, topUps: s.topUps },
+        flags: s.flags,
+        byClient: clients.map((c) => ({ client: c.name, calls: c.calls, expected: c.expected, charged: c.charged, flaggedCalls: c.flagged, ...(c.plan ? { plan: { perMonth: c.plan.usd, chargedOnPlanLines: c.plan.chargedOnPlanLines, overPlan: c.plan.overPlan } } : {}), features: c.features.map((f) => ({ feature: f.name, calls: f.calls, expected: f.expected, charged: f.charged, flaggedCalls: f.flagged })) })),
+        byFeature: r.features.map((f) => ({ feature: f.name, calls: f.calls, expected: f.expected, charged: f.charged, flaggedCalls: f.flagged })),
+        bySource: r.sources.map((x) => ({ source: sourceText(x.source, x.sourceDetail), calls: x.calls, expected: x.expected, charged: x.charged })),
+        ...(list ? { calls: list } : {}),
+        note: r.note,
+      });
+    }),
+  );
+
+  server.registerTool(
+    "dataforseo_runs",
+    {
+      title: "DataForSEO runs, with the balance before and after",
+      description:
+        "Each run (a scheduler pass, a Check now, a map grid scan, a keyword-volume pull, an AI pass, an MCP tool) with the DataForSEO account balance read just before its first paid call and just after it, the drop, what its calls charged, what was expected, and its red flag. A run marked shared overlapped another run's calls, so its balance drop is not judged. Newest first. Nothing here spends money.",
+      inputSchema: {
+        month: MONTH.optional().describe("Default: this month."),
+        project: PROJECT.optional(),
+        source: z.enum(SPEND_SOURCES).optional(),
+        flaggedOnly: z.boolean().optional().describe("Only runs with a red flag."),
+        limit: z.number().int().min(1).max(500).optional(),
+      },
+    },
+    guarded(async ({ month, project, source, flaggedOnly, limit }) => {
+      const p = project ? await resolveProject(project) : null;
+      const m = month ?? new Date().toISOString().slice(0, 7);
+      const qs = [`month=${q(m)}`, p ? `client=${q(p.id)}` : "", source ? `source=${q(source)}` : "", flaggedOnly ? "flaggedOnly=1" : "", `limit=${limit ?? 100}`].filter(Boolean).join("&");
+      const r = await api("GET", `/spend/runs?${qs}`);
+      const rows = r.runs.map((x) => ({
+        run: x.id,
+        label: x.label,
+        client: x.clientName,
+        source: sourceText(x.source, x.sourceDetail),
+        startedAt: new Date(x.startedAt).toISOString(),
+        endedAt: x.endedAt ? new Date(x.endedAt).toISOString() : null,
+        calls: x.calls,
+        expected: x.expected,
+        charged: x.charged,
+        balanceBefore: x.balanceBefore,
+        balanceAfter: x.balanceAfter,
+        balanceDrop: x.balanceBefore != null && x.balanceAfter != null ? +Math.max(0, x.balanceBefore - x.balanceAfter).toFixed(6) : null,
+        shared: x.shared,
+        flags: x.flags.reasons,
+      }));
+      return json({ month: m, summary: `${rows.length} run(s)${rows.filter((x) => x.flags.length).length ? `, ${rows.filter((x) => x.flags.length).length} flagged` : ""}.`, runs: rows, note: "The drop is judged against what the run's calls charged unless the run was shared. A balance that rose was a top-up." });
     }),
   );
 

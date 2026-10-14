@@ -36,6 +36,7 @@ import { effectiveMapsSchedule } from "../src/lib/rank/mapsSchedule.ts";
 import { effectiveFinderSchedule } from "../src/lib/rank/finderSchedule.ts";
 import { localFinderCost } from "../src/lib/dataforseo/prices.ts";
 import { syncEvents } from "./serpChanges.mjs";
+import { runScope, withDfsContext } from "./dfsClient.mjs";
 import { normalizeDomain } from "../src/lib/projectDomain.ts";
 import { resolveCheckPoint, organicCoordinate, mapsCoordinate, checkedFromLabel, DEFAULT_MAPS_ZOOM } from "../src/lib/serp/point.ts";
 import os from "node:os";
@@ -398,7 +399,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
           const postedAt = now();
           let posted;
           try {
-            posted = await provider.post(req);
+            posted = await withDfsContext({ tasks: chunk.map((c) => ({ client: c.project.id, what: c.keyword })) }, () => provider.post(req));
           } catch (e) {
             run.error = String(e?.message || e);
             posted = failAll(e).map((r) => ({ id: r.id, error: r.error }));
@@ -425,7 +426,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
           continue;
         }
         try {
-          results = await provider(req);
+          results = await withDfsContext({ tasks: chunk.map((c) => ({ client: c.project.id, what: c.keyword })) }, () => provider(req));
         } catch (e) {
           // The whole call failed: every keyword of it is written down as an errored check, so the backoff above applies (not posted again next pass).
           run.error = String(e?.message || e);
@@ -823,7 +824,8 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
           const req = requestItems(chunk, g, false);
           let results;
           try {
-            results = await serp(req);
+            // Each task says whose keyword it is (a batch holds several clients): the spend ledger writes one row per task.
+            results = await withDfsContext({ tasks: chunk.map((c) => ({ client: c.project.id, what: c.keyword })) }, () => serp(req));
           } catch (e) {
             run.failed += chunk.length;
             run.error = String(e?.message || e);
@@ -908,7 +910,9 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
       asked.set(key, mine);
       return mine;
     }
-    running ??= runOnce(opts).finally(() => {
+    // One run for the spend ledger: the account balance is read before the pass's first paid call and after it, and every call is written down.
+    // The source is "schedule" unless something asked for it (a button, Claude's MCP): that answer is already in the context and stands.
+    running ??= runScope({ action: opts.force || opts.projectId ? "Check now" : "Scheduled pass", label: opts.projectId ? "Rank checks for one client" : opts.force ? "Rank checks, forced" : "Scheduled rank checks", client: opts.projectId || undefined, source: "schedule" }, () => runOnce(opts)).finally(() => {
       running = null;
     });
     return running;

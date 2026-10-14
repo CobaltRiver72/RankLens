@@ -6,7 +6,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
 import { readTables } from "./vaultWrite.mjs";
-import { loadFromVault } from "./vaultSource.mjs";
+import { loadFromVault, runningTool } from "./vaultSource.mjs";
 import { normalizeDomain, projectDomain } from "../src/lib/projectDomain.ts";
 
 // --- the no-disavow rule ------------------------------------------------------
@@ -124,7 +124,9 @@ export function refuseTrashedForWrites(server) {
   server.registerTool = (name, def, handler) => {
     const shape = def?.inputSchema ?? {};
     const writes = "dryRun" in shape || "confirm" in shape;
-    return register(name, def, writes ? (...a) => toolCall.run({ name }, () => handler(...a)) : handler);
+    // Every tool runs with its name known, so the requests it makes to the server carry it (x-ranklens-tool): the spend ledger writes "Claude (MCP) · <tool>" beside any charge.
+    const tagged = (...a) => runningTool.run(name, () => handler(...a));
+    return register(name, def, writes ? (...a) => toolCall.run({ name }, () => tagged(...a)) : tagged);
   };
 }
 
