@@ -1,0 +1,2932 @@
+# The RankLens Blueprint
+
+One map of RankLens for two readers: **Kalraj**, and **Claude** (Claude Desktop through the RankLens MCP, and every Claude SEO
+session).
+- Every page has its own section: what it's for, where its numbers come from, every control on it, how to use it, the MCP tools
+  that do the same thing, and what the MCP can't do yet.
+- The list of everything the app can do but Claude can't sits at the end: [What Claude can't do yet](#what-claude-cant-do-yet).
+
+*Written 2026-10-14 from the code, not from memory. When the app changes, update the page's section in the same change.*
+
+## How RankLens fits together
+
+**Clients.** Every client is a project: name, website, Google Search Console property, business profile, services, cities, and
+tracked keywords. Pick one in the sidebar's client switcher; every page shows that client.
+
+**Where the data lives:**
+
+| Store | What's in it | Where |
+|---|---|---|
+| The vault | What you and Claude type and decide: clients, keywords, services, work items, Link Plan, issues, notes, settings | On the server; each browser keeps a synced copy (the sync status line at the bottom of the sidebar says if it's saved) |
+| Search Console store | Google's own clicks, impressions and average positions, every day, for connected clients | Server database, synced in the background |
+| Market store | Every Google check (results page, map pack, AI Overview), map grid scans, competitor backlinks, business-profile reads, LinkMap's internal-link posts, page patches | Server database |
+| AI store | Every AI answer (ChatGPT, Gemini, AI Overview, AI Mode, Copilot; questions and keywords) | Server database |
+| History, costs, reports | Issue history, the cost ledger, monthly report drafts and approved reports | Server databases |
+
+Everything is backed up daily to off-site storage and kept at least a year.
+
+**What runs on its own** (per client, only when switched on):
+- Google checks of the tracked keywords (daily, weekly or monthly);
+- the map pack top 10;
+- map grid scans;
+- AI tracking (questions and keywords);
+- business-profile reads;
+- monthly competitor backlink pulls;
+- keyword volumes;
+- weekly page watch;
+- Google's index check (URL Inspection);
+- monthly report drafts on the 4th.
+
+What's on, what it costs and how to switch it: `docs/SWITCHES.md`, and each page's section below.
+
+**Connected systems:**
+- **LinkMap:** the site crawler and page scorer. It runs on Kalraj's Mac and talks to RankLens through the API in
+  `docs/LINKMAP-API-CONTRACT.md`. It sends findings (issues), decisions (page changes, site plan) and internal-link summaries. It
+  reads keywords, competitors, backlinks, AI answers and core services.
+- **Jev:** LinkMap's AI decision-maker. Its business-profile decisions come back as Decisions cards marked owner only.
+- **CloudPush:** the cloud sites and blogs. **It is not connected to RankLens.** The cloud-blog drip and the G-Stack after a
+  profile change are notes only (`docs/GBP-BOOST-NOTES.md`).
+- **DataForSEO:** pays for the Google checks, the map grid, AI answers, backlinks and business profiles. Ahrefs and Semrush are
+  used through their own exports or API keys.
+
+## The rules (for people and Claude)
+1. **Nothing paid runs without a yes.** Every paid action shows its price first and needs a second click (in the MCP:
+   `dryRun`/estimate first, then `confirm: true`). Daily spend ceilings on the server stop anything past them. Claude asks Kalraj
+   before spending.
+2. **Only Kalraj connects Google Search Console.** In the app (Imports), or with `connect_gsc_property` after his yes. Claude never
+   connects a property on its own.
+3. **Keys and passwords are typed by Kalraj, in the app.** The MCP has no tool that sets an API key.
+4. **No disavow, ever.** No tool, plan, issue or move suggests one, and the MCP can't queue one. (The Backlinks Action Queue still has an older manual "Mark for disavow" and file export; it is described there as it is.)
+5. **Nothing is deleted for good.** "Drop", "trash" and "set aside" keep the record. Permanent deletes are the owner's, in the
+   app.
+6. **Client-facing text** (reports, profile fields, schema) follows the hard rules (no agency name, nothing invented) and passes
+   the guard before it's shown or sent. Drafts wait for Kalraj's approval; Claude never approves a report.
+7. **Numbers say where they come from:** which check, where it was searched from, which date. Estimates are labelled as
+   estimates.
+
+## Glossary
+- **Tracked keyword:** a search the client wants to win. It has a target page, a place, a device, a tier (money or supporting) and
+  up to 10 chosen competitors.
+- **Google check (SERP check):** one paid look at Google's results for a search at a place, saved whole. SERP Explorer shows
+  them; SERP Tracker follows the positions.
+- **Map pack:** the 3 businesses with the map at the top of Google. **Map grid:** the same search run from a grid of points across
+  the area, showing where on the map the shop shows up.
+- **AI · questions:** questions a customer asks a chatbot. **AI · keyword:** the keyword itself typed into AI Mode and the chat
+  assistants. **AI Overview:** Google's AI box on the keyword's results page.
+- **Market:** one service in one area ("PPF · Naples"), measured in every place a customer finds a shop.
+- **Core service:** a service the client most wants to win (ticked on the Services screen). Its **main keyword** is the one its
+  competitors are chosen on.
+- **Work item:** a planned or done piece of work (Work Plan). **Issue:** a problem found on the site (Issues). **Link Plan
+  item:** a planned backlink (bought, earned or citation).
+- **Decision card:** a change LinkMap or Jev proposes. The owner adds it to the Work Plan or dismisses it.
+- **Did it work?:** after a change, RankLens compares the 28 days after with the 28 before (Search Console, rank checks, map, AI),
+  against the keywords that weren't touched. It's a pattern, not proof.
+
+---
+
+## Contents
+
+- [How RankLens fits together](#how-ranklens-fits-together) · [The rules](#the-rules-for-people-and-claude) · [Glossary](#glossary)
+- **Part 1: the app shell, Portfolio, Today's Focus, Reports, Market**
+- **Part 1 · The app, and the pages at the top**
+  - [The app shell](#the-app-shell)
+  - [Portfolio (`portfolio`)](#portfolio-portfolio)
+  - [Today's Focus (`today`)](#todays-focus-today)
+  - [Reports (`reports`)](#reports-reports)
+- **Part 2 · Search & visibility**
+  - [Market (`market`)](#market-market)
+  - [SERP Tracker (`ranktracker`)](#serp-tracker-ranktracker)
+  - [SERP Explorer (`serp`)](#serp-explorer-serp)
+  - [Local (`local`)](#local-local)
+  - [Competitors (`competitors`)](#competitors-competitors)
+  - [AI Visibility (`ai`)](#ai-visibility-ai)
+- **Part 3 · Search Console data**
+  - [Search Console keywords (`keywords`)](#search-console-keywords-keywords)
+  - [Pages (`pages`)](#pages-pages)
+  - [Cannibalisation (`cannibal`)](#cannibalisation-cannibal)
+- **Part 4 · Improve & build**
+  - [Issues (`issues`)](#issues-issues)
+  - [Schema (`schema`)](#schema-schema)
+  - [Backlinks (`backlinks`)](#backlinks-backlinks)
+  - [Link Plan (`linkplan`)](#link-plan-linkplan)
+  - [Monthly PR (`pr`)](#monthly-pr-pr)
+- **Part 5 · Plan & deliver**
+  - [Game Plan (`gameplan`)](#game-plan-gameplan)
+  - [Work Plan (`workplan`)](#work-plan-workplan)
+  - [Timeline (`timeline`)](#timeline-timeline)
+- **Part 6 · Client setup**
+  - [Client (`client`)](#client-client)
+  - [Imports (`imports`)](#imports-imports)
+- **Part 5: Agency pages (all clients) and pages outside the sidebar**
+- **Part 7 · All clients and the agency**
+  - [Link Marketplace (`marketplace`)](#link-marketplace-marketplace)
+  - [Link spend (`linkspend`)](#link-spend-linkspend)
+  - [Costs (`costs`)](#costs-costs)
+  - [What worked (`whatworked`)](#what-worked-whatworked)
+  - [Work · all clients (`workacross`)](#work--all-clients-workacross)
+  - [Campaigns (`campaigns`)](#campaigns-campaigns)
+  - [Issues · all clients (`fleetissues`)](#issues--all-clients-fleetissues)
+- **Part 8 · Outside the sidebar**
+  - [Pages and controls outside the sidebar](#pages-and-controls-outside-the-sidebar)
+- **[What Claude can't do yet](#what-claude-cant-do-yet)** · [MCP tools with no page](#mcp-tools-with-no-page) · [How to ask SEO Claude](#how-to-ask-seo-claude)
+
+---
+
+# Part 1: the app shell, Portfolio, Today's Focus, Reports, Market
+
+Read from the code on 2026-10-14 (src/App.tsx, src/components/layout/*, src/components/CommandBar.tsx, src/views/Portfolio.tsx,
+src/views/TodaysFocus.tsx, src/views/Reports.tsx, src/views/reports/*, src/views/Market.tsx, src/views/market/*). MCP tool names are
+from docs/MCP-TOOLS.md.
+
+# Part 1 · The app, and the pages at the top
+
+## The app shell
+
+**What it's for.** The frame around every page: the sidebar to pick a client and a page, the top bar to search, pick dates and log changes,
+and the line at the bottom of the sidebar that says whether your data is backed up.
+
+**Where the data comes from.**
+- The client list and every client's records: this browser's copy, synced to the private RankLens vault on the server (free).
+- The date range numbers: the server's Search Console store for connected clients (free); imported snapshots for clients without a property (free).
+- The red and amber dots beside clients: the client's Search Console property and whether any days are stored (free).
+- Sign-in: one password on the hosted app, kept in a signed cookie for 30 days (free).
+
+**On the page.**
+- *Sign in*
+  - **Password + Sign in**: the only login screen. Five wrong tries locks you out for 15 minutes. There is no sign-out button in the app.
+- *Sidebar: client switcher (the box at the top)*
+  - **Client box**: shows the open client's name and domain, with a dot when Search Console needs a look (red = no property picked, so
+    nothing syncs; amber = linked but never synced; no dot = fine). Click it to open the menu.
+  - **Search client or domain…**: filters the list by name or domain. Enter opens the first match; Escape clears the box.
+  - **Client list**: click a client to switch to it. Every page then shows that client.
+  - **New project**: asks for a project name and an optional client domain, then creates the client and switches to it.
+  - **Rename project**: change the name or the domain.
+  - **Enrichment rules**: four tag lists: brand terms, services, service-area cities, competitor business names. **Suggest from SERP
+    checks** offers business names seen in this client's map pack results; click one to add it. **Save** re-tags every keyword
+    (branded, intent, place).
+  - **Local grid places**: the client's real service area for the Local page's map grid. Add a place by name and two-letter state, remove
+    one with the X, or **Suggest places from address & site pages**. **Save** stores the list.
+  - **Export for MCP (JSON)**: downloads the client's data as a JSON file.
+  - **Delete project**: moves the client to the trash after you type its name. Nothing is deleted yet; it is purged after 30 days.
+  - **Trash section** (shown when something is in it): each trashed client with days left, a **Restore** button, and a **Delete
+    permanently now** button. Permanent delete needs the name typed, saves a copy of every store to the off-server backup first (kept 13
+    months), and stops if that copy fails.
+- *Sidebar: page list*
+  - **Top three**: Portfolio, Today's Focus, Reports.
+  - **Groups**: Search & visibility (Market, SERP Tracker, SERP Explorer, Local, Competitors, AI Visibility); Search Console data (Search
+    Console keywords, Pages, Cannibalisation); Improve & build (Issues, Schema, Backlinks, Link Plan, Monthly PR); Plan & deliver (Game
+    Plan, Work Plan, Timeline); Client setup (Client, Imports). Click a group title to fold it; this browser remembers which are folded.
+    The group holding the page you're on always stays open.
+  - **Work Plan number**: open work items planned for this month or earlier.
+  - **All clients**: Link Marketplace, Link spend, Costs, What worked, Work · all clients, Campaigns, Issues · all clients. These do not
+    change when you switch client.
+  - **New project** button at the bottom: same as the menu item.
+- *Sidebar: backup line (bottom)*
+  - **Synced** (green): saved to the vault and shared with every browser.
+  - **Saving…** / **Syncing…**: writing or reading right now.
+  - **Backup failed — retrying…** (red): it keeps trying; your changes stay in this browser.
+  - **Signed out — changes kept here**: your session ran out. Reload and sign in; do not clear site data.
+  - **Save refused — needs review**, with a **Review** button: the save would remove a large share of stored rows (looks like a wiped
+    browser, or a big delete). Review explains; OK saves it anyway, Cancel keeps it on hold.
+  - **Backup unavailable — retrying**: the vault service can't be reached.
+  - **New version — reload this tab**, with a **Reload** button: a newer RankLens was deployed; this tab stopped saving until reloaded.
+  - No line at all, plus "100% local & private": a build with no vault.
+- *Top bar*
+  - **Menu** (phones only): opens the sidebar as a drawer.
+  - **Search keywords, pages, or jump to a view… (⌘K / Ctrl+K)**: one box that jumps to any page, finds a keyword or a page of the open
+    client (from the date range on screen) and opens its detail panel.
+  - **Date range** (clients with Search Console): Last 24 hours, 3, 7, 14, 28 days, 3, 6, 12, 16 months, **All stored history**, or a
+    **Custom range** with **Apply range**. Every window ends today. Nothing is copied: the server adds up the stored days. If the client
+    was never synced it offers **Sync 16 months** (free).
+  - **Snapshot picker** (clients without Search Console): pick which imported file the pages read.
+  - **Compare**: with a date range, **Previous period** or **Same period last year**. With snapshots, **Auto (previous snapshot)** or a
+    chosen one (a snapshot that overlaps the active one is refused and the automatic one is used; the label says "(auto)").
+  - **Log a change** (clipboard icon): what changed on the site or profile (Title, Meta description, Content, Schema, Internal links,
+    Google Business Profile, Technical, Other), the day, an optional page, keywords and note. Fills in the page or keyword the detail
+    panel has open. Only the kind is needed. Refuses the word "disavow" and the agency's name.
+  - **Claude activity** (robot icon): opens what Claude created or changed through the MCP (this client, or all clients when none is open).
+  - **Import**: opens the Imports page.
+- *Back and forward*
+  - Every page or client switch is one step in the browser's history, so the browser's back button, a trackpad swipe or Cmd+[ goes to the
+    previous page (and its tab) instead of leaving RankLens. A form with unsaved edits asks before you leave.
+
+**How to use it.**
+1. Sign in with the password.
+2. Click the client box, type part of the name or domain, press Enter.
+3. Pick a page from the sidebar, or press ⌘K and type the page, keyword or page address.
+4. Set the date range and the comparison in the top bar; every Search Console page follows it.
+5. After changing something on a client's site, click the clipboard icon and log it.
+6. Glance at the bottom line of the sidebar: green "Synced" means your work is saved on the server.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| List clients | `list_projects` | Read |
+| Read a client's record (name, domain, terms, cities, places, exclusions) | `get_project` | Read |
+| New project | `create_project` (dryRun first; never sets Search Console) | Write |
+| Rename, change domain | `update_project` (name, domain), `set_project_domain` | Write |
+| Enrichment rules (brand terms, services, cities, competitor names) | `update_project` (brandTerms, serviceTerms, cities, competitorNames; each list replaces the old one) | Write |
+| Local grid places | `update_project` (localPlaces) | Write |
+| Search Console health dot | `gsc_status` | Read |
+| Sync a never-synced client ("Sync 16 months") | `gsc_sync_now`, `gsc_track` (client must already be connected by the user) | Write |
+| Date range numbers | `summary`, `gsc_history` (any start/end) | Read |
+| Same period last year / previous period | `summary` or `opportunities` with the dates you want (`opportunities` compares with the period before by default) | Read |
+| What data is stored | `list_snapshots` | Read |
+| Command bar: find a keyword or page | `search_keywords`, `keywords_for_page`, `pages_for_keyword` | Read |
+| Log a change | `add_annotation` (kind, date, url, keywords, note); `list_annotations`, `update_annotation` | Write |
+| Claude activity | `list_activity` | Read |
+| Is the data backed up | `backup_status`, `offsite_backup_status`, `storage_usage` | Read |
+| Reload the MCP's copy of the vault | `refresh_data` | Read |
+
+**Not in the MCP yet.**
+- Delete project (move to trash), Restore from trash, and Delete permanently: `update_project` says trash, restore and delete are app only.
+- Export for MCP (JSON): no tool downloads the client file (the MCP reads the hosted vault directly, so it is not needed for Claude).
+- The two suggestion helpers: Enrichment rules' "Suggest from SERP checks" and Local grid places' "Suggest places from address & site
+  pages". Claude can read the inputs and write the lists with `update_project`, but there is no tool that makes the same suggestions.
+- The backup line's **Review** (save a refused shrink anyway) and **Reload**: they act on one browser's copy, which the MCP can't see.
+
+**Related pages.** Imports (connect Search Console, upload files), Client (business facts and start date), Activity (Claude's changes).
+
+## Portfolio (`portfolio`)
+
+**What it's for.** Every client on one screen: Search Console clicks and impressions for the last 28 settled days against the 28 before,
+how far each client's history has synced, AI visibility, and what needs attention. It never connects or changes a client.
+
+**Where the data comes from.**
+- The server's Search Console store: totals per client, sync status, history progress (free).
+- The server's alerts, worked out from the same store and cached 30 minutes (free).
+- The AI tracker's newest cycle per client (free to read; the tracking itself is a paid switch on AI Visibility).
+- Your Google account's list of properties, only when you press "Check my Google account" (free).
+
+**On the page.**
+- *Search Console history card*
+  - Shows how many synced clients have their full 16 months, a progress bar, and what the fetcher is doing ("Fetching …", "Waiting for the
+    next fetch", "Up to date", or how many failed).
+  - **Open Imports** (shown when Google is not connected): nothing syncs until Google is connected there.
+- *Search Console connection check* (shown when any client has no property)
+  - **Show / Hide**: lists the clients not connected.
+  - **Check my Google account**: for each, says whether your Google login can see a property for its domain ("In your Google account: …",
+    "Added in your Google account, not verified", "Not in your Google account", "No domain set"). It only reads.
+  - **Open in Imports**: switches to that client and opens Imports, where you connect it yourself.
+- *Search Console history no client uses* (shown only when some exists)
+  - **Remove…** then type the property and **Remove for good**: deletes stored days that belong to no client. A backup of the whole store is
+    taken first. Properties still syncing can't be removed.
+- *Needs attention*
+  - Worst first: clicks or impressions down last week against the four weeks before, keywords that slipped, failing syncs. Click a line to
+    open that client's Today's Focus. **Show all N** / **Show fewer** when there are more than 8.
+  - **Wins to tell the client**: the good news, in green.
+- *Totals row*: Clicks · 28d, Impressions · 28d (with change), Clients up 10%+, Clients down 10%+. Only clients with both periods fully
+  stored count.
+- *Client table*
+  - Columns: Client, Clicks · 28d and Impressions · 28d (each with its change), Position, AI visibility ("7 of 9" answers named the client,
+    the change, prompts lost), GSC history (Complete, Syncing now, Queued, Error, Starting sync…, Not connected, Not on the server yet).
+    Hidden columns you can add: Clicks change, Impressions change (to sort by change), Property.
+  - **Search clients…** (with a regex toggle), **Filters** (filter by client name), **Columns**, **Export** (CSV of the rows shown).
+  - Click a row: switches to that client and opens Today's Focus.
+
+**How to use it.**
+1. Open Portfolio first thing; read **Needs attention** top to bottom.
+2. Click a red line to open that client's Today's Focus and look into it.
+3. Note the green **Wins to tell the client** for your next update.
+4. If the history card is red, go to Imports and reconnect Google.
+5. Sort the table by Clicks change (turn the column on) to see who is sliding.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| The client table (28-day clicks, impressions, position vs the 28 before) | `fleet_overview` | Read |
+| GSC history column, history card, fetcher state, Google connected or not | `gsc_status` | Read |
+| AI visibility column | `ai_portfolio` | Read |
+| Needs attention and wins | `alerts` | Read |
+| Market standing across clients (not on this page, the same morning check) | `market_fleet` | Read |
+| Connection check for one client (which properties match its domain) | `connect_gsc_property` without `confirm` (preview only; connecting needs the user's yes) | Read |
+| Keep a connected client syncing, or stop it | `gsc_track` | Write |
+
+**Not in the MCP yet.**
+- Removing Search Console history that no client uses ("Remove for good").
+- "Check my Google account" for every unconnected client in one go: the MCP does it one client at a time with the `connect_gsc_property`
+  preview.
+
+**Related pages.** Today's Focus (a row click), Imports (connect Search Console), Reports → All clients (the same clients, start against now).
+
+## Today's Focus (`today`)
+
+**What it's for.** The open client's short list for today: the four headline numbers for the date range, the alarms, and three short lists
+of keywords to work on.
+
+**Where the data comes from.**
+- Search Console for the top-bar date range and comparison: the server's store for connected clients, or imported snapshots (free).
+- Site integrity alarm: worked out in the browser from the same Search Console data and the client's record (free).
+- Links and PR placements: the server's weekly re-check of placed links (free; its monthly "is it indexed" check is about $0.002 a link).
+- AI visibility changes: the AI tracker's last two cycles (free to read).
+- Annotations: the client's timeline in the vault (free).
+
+**On the page.**
+- *Header*
+  - **Sync GSC**: fetches new days from Search Console for this client; days already stored are updated in place (free). For a client
+    with no property it reads **Connect GSC** and opens Imports instead.
+- *Alarms* (each shows only when there is something to say)
+  - **Site integrity**: Google is sending traffic for words that have nothing to do with the business (gambling, pharma, adult, or a big
+    unexplained cluster), which is what injected spam looks like. Lists the pages serving it, with links. Red for a named spam family; amber
+    when the client record is thin and it may just need filling in.
+  - **Links and PR placements**: placed links that are gone, no longer dofollow, pointing somewhere else, or with a changed anchor.
+    **Link Plan** opens the Link Plan page.
+  - **AI visibility**: prompts where an AI stopped (or started) naming the client, "was 3/3, now 0/3". **Open AI Visibility**.
+  - A read error card with **Retry** when Search Console could not be read (not the same as "no data").
+- *KPI cards*: Clicks, Impressions, CTR, Avg. position, each with the change against the comparison period and a small trend line.
+- *Performance over time*
+  - **Clicks / Impressions / Position** switch for the chart.
+  - **Annotate**: pick a date and type what changed, then **Add**; it shows as a dashed line on the chart. Each note shows as a chip below
+    with an **X** to remove it.
+- *Action cards* (top five each; click a keyword to open its detail panel)
+  - **Top quick wins**: keywords at about position 4 to 15 with real demand, most extra clicks a month first. **View all** opens Search
+    Console keywords with the Quick wins preset.
+  - **Decaying**: keywords that lost the most clicks against the comparison period (including ones that vanished). **View all** opens the
+    Decaying preset.
+  - **Zero-click demand**: 100+ impressions and almost no clicks. **View all** opens the Zero-click preset.
+- *Devices* and *Top countries*: clicks, CTR and position by device; the top six countries.
+- *No data yet*: **Import data** opens Imports.
+
+**How to use it.**
+1. Switch to the client; check the date range and comparison in the top bar.
+2. Read any alarm first: a site integrity alarm makes every other number untrustworthy.
+3. Read the four KPI cards and the chart; add an annotation if a change explains a jump.
+4. Pick two or three keywords from Top quick wins and Decaying; click each for its detail panel.
+5. Press **Sync GSC** if the newest day looks old.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| KPI cards (clicks, impressions, CTR, position) | `summary` | Read |
+| Chart over time, with annotations | `gsc_history` | Read |
+| Top quick wins, Decaying, Zero-click demand | `opportunities` (preset quickwins, decaying, zeroclick), `top_opportunities` | Read |
+| Devices, Top countries | `gsc_devices`, `gsc_countries` | Read |
+| Site integrity alarm | `site_integrity` | Read |
+| Links and PR placements alarm | `alerts` (source "placement"), `placement_status` | Read |
+| AI visibility changes | `ai_visibility` (lost and gained since the cycle before) | Read |
+| Sync GSC | `gsc_sync_now` | Write |
+| Connect GSC (no property yet) | `connect_gsc_property` (preview, then `confirm: true` only after the user's yes) | Write |
+| Annotate | `add_annotation`; `list_annotations`, `update_annotation` | Write |
+| Open a keyword's detail | `rank_history`, `pages_for_keyword`, `gsc_history` (query) | Read |
+
+**Not in the MCP yet.**
+- Removing an annotation (the X on a chart chip): `update_annotation` can edit one but nothing removes it.
+
+**Related pages.** Search Console keywords (View all), AI Visibility, Link Plan, Timeline (every dated change), Imports.
+
+## Reports (`reports`)
+
+**What it's for.** The reports you send clients, and one internal report across all clients. The server builds each client's monthly report
+as a draft on the 4th; you read it, edit the headline or lines, approve it, then print it or copy its private link yourself. RankLens never
+sends a report.
+
+**Where the data comes from.**
+- Monthly report: built on the server from the Search Console store, the rank checks, the Work Log, links and press, AI visibility and
+  changes in Google's results (free to build).
+- Since we started: the client's locked starting point (written from the start date in Client → Business) against today's numbers (free).
+- Year in review: the frozen monthly summaries (one per finished month since the start) (free).
+- All clients: every client's starting point against its newest monthly summary, built on demand and never stored (free).
+
+**On the page.**
+- **Tabs**: Monthly, Since we started, Year in review, All clients.
+- *Monthly*
+  - **Month**: the last 12 months. **Prepared by (optional)**: printed on the report; this browser remembers it.
+  - A line saying how many reports are ready for review, how many are not built, and what the last automatic pass did.
+  - **Client list** with a chip each: None, Draft, Approved. Click one to open it.
+  - Not built: **Build the draft** (free).
+  - Draft: **Rebuild draft** (reads today's numbers again; your headline edits stay), **Print / save as PDF**, **Approve**.
+  - **Approve** asks once more ("Yes, approve and lock it" or Cancel). It is locked for good: no rebuild, no edit. Approve waits while
+    you have unsaved edits.
+  - **Edit the headline and the lines the client reads** (fold-out): up to five headline lines (**Add a line**, **Remove**, **Save
+    headline**, **Undo my edits**, **Back to the built headline**). Below, the work lines: changing one and pressing **Save** saves it on
+    the work item itself, then rebuilds the draft. The agency's name and the word "disavow" are refused.
+  - Approved: **Private link** box. **Make a private link**, then **Copy**, **New link** (the old one stops working), **Turn the link
+    off**. Anyone with the link can read the report without signing in.
+  - The report itself shows below in a frame.
+- *Since we started* and *Year in review* (same layout)
+  - **Prepared by (optional)**.
+  - **Client list** with a chip: None (no start date, or no starting point yet), Locked (starting point written), Draft, Approved.
+  - No start date: a note to set it in Client → Business.
+  - No starting point yet: **Write the starting point now** (it is also written by itself a few minutes after the date is saved).
+  - **Starting point for <date>** (fold-out): the locked numbers for Search Console, rank checks, map scans, AI answers, reviews and links,
+    with what is missing and why. If the start date changed: **Write the new starting point now** (the old one is kept).
+  - **Build the draft**, then **Rebuild draft** (or **New draft with today's numbers** once approved; the approved one stays),
+    **Print / save as PDF**, **Approve** (asks once more, then locked).
+  - Approved: the same **Private link** box. **Earlier reports with a private link** lists older approved ones whose link still works,
+    each with **Turn the link off**.
+- *All clients* (internal, never sent)
+  - **Prepared by (optional)**, **Refresh**, **Print / save as PDF**. Says how many clients have both a starting point and a monthly summary.
+
+**How to use it.**
+1. On or after the 5th, open Reports → Monthly; last month is picked.
+2. Click each client with a Draft chip; read the report in the frame.
+3. Open the fold-out, fix the headline or any work line, save.
+4. Press **Approve**, then **Yes, approve and lock it**.
+5. Press **Print / save as PDF**, or **Make a private link** and **Copy**, and send it yourself.
+6. For a new client's first quarter, use **Since we started**; at the anniversary, **Year in review**.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| Month list with each client's status and headline (and save the pages as HTML files) | `client_reports` (outDir) | Read |
+| Read one monthly report (data and printable page) | `client_report` | Read |
+| Build or rebuild a draft | `build_client_report` (refused once approved) | Write |
+| Build every missing draft (the 4th's pass) | `build_all_reports` | Write |
+| Edit the headline | `set_report_headline`; back to the built one: `revert_report_headline` | Write |
+| Edit a work line | `update_work_item` (clientLine), then `build_client_report` | Write |
+| Starting point | `client_baseline` | Read |
+| Set the start date (writes the starting point within minutes) | `update_project` (startedAt) | Write |
+| Monthly summaries | `client_monthly_summaries` | Read |
+| Since we started: read, build | `client_since_report`, `build_since_report` | Read / Write |
+| Year in review: read, build | `client_year_review`, `build_year_review` | Read / Write |
+| All clients report | `portfolio_report` | Read |
+| Prepared by | `preparedBy` field on the build tools | Write |
+
+**Not in the MCP yet.**
+- **Approve**: not in the MCP on purpose. Every report tool says approving is the owner's click.
+- The private link: **Make a private link**, **New link**, **Turn the link off** (on current and earlier reports).
+- **Write the starting point now** as one step: the MCP can only set the start date (`update_project` startedAt) and wait for the server
+  to write it.
+
+**Related pages.** Client → Business (start date), Work Plan / Work Log (the work lines), Portfolio.
+
+# Part 2 · Search & visibility
+
+## Market (`market`)
+
+**What it's for.** For the open client, how much of each market it owns. A market is one service in one area ("PPF in Naples"). Each is read
+in Google results, the map pack, the map grid, AI answers (to questions and to the keyword as typed) and Google's AI Overview. The page
+shows who beats the client, why, and what to do next. Market itself never spends money.
+
+**Where the data comes from.**
+- The server's market overview, built from what RankLens already holds (free to read): the daily Google rank checks and map pack checks,
+  the map grid scans, AI answers, keyword volumes, LinkMap's findings, the issue register, cannibalisation, the backlink gap and the
+  Business Profile gap.
+- Each of those checks is a paid switch somewhere else (rank checks, map pack, grid, AI tracking, keyword volumes). A place nobody
+  measures says "Not measured" with its monthly cost, never a zero.
+
+**On the page.**
+- **Try again**: shown when the read failed; the numbers stay from the last good read.
+- A line: "As of <day> · checks made from <place>".
+- *What is measured* (seven cards: Google results, Map pack, Map grid, AI · questions, AI · keyword, AI Overview, Demand)
+  - Each says Measured, Partly measured or Not measured, how often it is read, when it was last read, and what it covers.
+  - **Switch button** on a place that is not fully on, with its monthly cost: Google rank checks (daily, top 20) (paid: ~$0.58 a month),
+    Map pack top 10 (daily) (paid: ~$0.29 a month), Weekly map grid scans (paid: ~$0.13 a keyword a month), AI visibility Core (weekly)
+    (paid: ~$1.30 a month), AI for each keyword (paid: ~$0.40 a month for 16 keywords), Keyword volumes + $ worth (monthly) (paid: ~$0.06 a
+    city). Costs are for a client with 16 keywords; the card shows this client's own figure. The button does not spend: it opens the page
+    that holds the switch (SERP Tracker, Local → Map grid, or AI Visibility → Settings), which shows the estimate and asks a second click.
+    AI Overview rides on the AI Core switch.
+- *Scoreboard* (one row per market, money markets first)
+  - Market name, its tier, how many searches, and the monthly searches and what the top spot is worth (when volumes are on). "Not enough
+    measured" when fewer than two places have a reading.
+  - One coloured cell per place: the number plus one short line; hover for details. **Click a cell** to open the proof: the check in SERP
+    Explorer, the map competitors on Competitors, the heat map on Local → Map grid, or the answers on AI Visibility.
+  - A "Not measured · $X/mo to switch on" cell opens the switch.
+  - **Who is ahead**: up to three competitors; click one to open Competitors.
+- *Who owns what*
+  - **Service tabs** (Ceramic coating, PPF, Window tinting…): one row per competitor, the biggest threat first, with Google results, map
+    pack and grid, AI, and "Why they win here" (sites linking to it, its ranking pages, reviews and categories, sites AI cites it from). Red
+    "ahead of you" where it beats the client. A "You" line shows the client's best cell per place.
+  - **Chosen-competitor check**: chosen competitors that don't show in a market (**Review on Competitors**), and competitors that rank there
+    but aren't chosen yet, each with **Choose** (adds it to that market's tracked keywords and the client's competitor list; free).
+- *Why you're losing*: causes grouped by the place they hurt, each with its evidence, its source (LinkMap's scan, Cannibalisation, AI
+  sources, Backlink gap, Business Profile gap, Map grid, Coverage, Issues), the markets or pages it hurts, and **Open in Issues** when it is
+  on the issue register.
+- *Next moves* (ranked by expected gain per dollar)
+  - Each move: why, gain ("Estimate" until enough of your own changes are measured, then "From your own results"), cost, effort, markets
+    and places it helps, evidence.
+  - Buttons by kind: **Add to Work Plan** (writes a work item; free; shows "In Work Plan" once added), **Queue citations** (opens AI
+    Visibility → Sources), **Ask LinkMap** (opens Link Plan), **Answer reviews** (opens Competitors → Business profiles), or the switch
+    button(s) (open the switch, as above).
+- *Did it work?*
+  - **Market** picker (opens on the market with the most changes): each place's readings over time as a share from 0 to 100%, with every
+    change (work item, page change, citation, Business Profile change, note) as a dashed line and listed below. Whether a change worked is
+    judged on What worked.
+
+**How to use it.**
+1. Open the client, then Market. Read *What is measured*: any "Not measured" place is a blind spot.
+2. If a blind spot matters, press its switch, read the estimate on the page it opens, and confirm there.
+3. Scan the Scoreboard for red cells in money markets; click one to see the proof.
+4. In *Who owns what*, choose the competitors the check suggests.
+5. Work down *Next moves*: add the top ones to the Work Plan.
+6. A few weeks later, open *Did it work?* for that market.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| The whole page (coverage, scoreboard, competitors, causes, moves) | `market_overview` (sections; `market` for one) | Read |
+| Did it work? timeline | `market_overview` (sections: timeline) | Read |
+| Who owns what, by service | `competitor_map` | Read |
+| Every client's markets at once | `market_fleet` | Read |
+| Cell proof: Google check | `serp_snapshot`, `list_serp_checks` | Read |
+| Cell proof: map grid | `grid_results`, `grid_competitors` | Read |
+| Cell proof: AI answers | `ai_answer`, `ai_visibility` | Read |
+| Switch on Google rank checks | `set_rank_schedule` (paid; cost first, `confirm: true` after the user's yes) | Write |
+| Switch on map pack | `set_maps_schedule` (paid, same) | Write |
+| Switch on weekly grid scans | `set_grid_schedule` (paid, same) | Write |
+| Switch on AI Core / AI for each keyword | `set_ai_tracking` (paid, same) | Write |
+| Switch on keyword volumes | `set_keyword_volumes` (paid, same) | Write |
+| Choose a suggested competitor for a market | `choose_competitor` (pass the market's keywords) | Write |
+| Add a move to the Work Plan | `create_work_item` (dedupeKey `market:<move id>`, as the app uses) | Write |
+| Open in Issues | `list_issues` | Read |
+| Queue citations | `queue_citation` | Write |
+| Ask LinkMap | `request_linkmap_score` | Write |
+| Answer reviews | `gbp_reviews` (unansweredOnly) | Read |
+| Did a change work | `change_outcome`, `what_works`, `client_timeline` | Read |
+
+**Not in the MCP yet.** None found.
+
+**Related pages.** SERP Tracker and AI Visibility (the switches), SERP Explorer, Local → Map grid, Competitors, Work Plan, Issues, What worked.
+
+## SERP Tracker (`ranktracker`)
+
+**What it's for.** Where each tracked keyword ranks on Google and in the map pack, and whether it is moving. Each keyword opens a
+panel with its competitors, the links it would take to pass them, and its check history.
+
+**Where the data comes from.**
+- Google checks of the tracked keywords: DataForSEO, from the server's market store. **Paid**, only when the schedule is on.
+- Map pack top 10 and Local Finder ("More places") checks: DataForSEO. **Paid**, each its own switch.
+- Search Console average position, clicks and the page that ranks: the server's Search Console store. **Free.**
+- Searches a month and what #1 is worth: Google Ads volumes through DataForSEO. **Paid**, its own switch.
+- Competitor backlinks for "What it takes" and "Backlink gap": the stored links (imports and pulls). Reading them is **free**; a
+  pull is **paid**.
+- "Page changes": LinkMap's answer for the target page. Free in RankLens.
+- "Compare around a date": a copy of Search Console history pulled into this browser. **Free.**
+
+**On the page.**
+
+*Two tabs at the top: **Keywords** and **Compare around a date**.*
+
+*Keywords tab, header cards*
+- **Client**, **Tracked keywords** (with the date range read), **Last Google check** (how long ago).
+- **Schedule**: how often Google is checked and about what it costs over 30 days. **Change** opens the settings below
+  (**Hide settings** closes them).
+
+*Keywords tab, settings (opened with "Change")*
+- **Google checks**: a dropdown (Off, Daily, Weekly, Monthly, Custom) with **every N days** for Custom, and **top 10 / 20 / 30 /
+  50 / 100** (how many results are read). **Save** shows the new 30-day cost; if it costs more, a second click **Yes, spend about
+  $X / 30 days** saves it. (paid: ~$0.58 a month for 16 keywords daily at top 20, asks first)
+- **Check now…**: shows what is due and its price ("Check 12 + 12 map now ($0.02)"); a second click runs it. **Nothing due**
+  when nothing is due. (paid: $0.0006 per 10 results a keyword, asks first)
+- **Map pack top 10** checkbox: Google Maps' top 10 businesses for each keyword, on the same schedule. Needs Google checks on.
+  Ticking it asks **Yes, spend about $X / 30 days**. (paid: $0.0006 a check, ~$0.29 a month, asks first)
+- **Local Finder rank** checkbox: where the shop sits in Google's "More places" list. Same schedule, same second click. (paid:
+  ~$0.0012 a check, ~$0.30–0.60 a month, asks first)
+- **Keyword volumes** (On/Off badge): searches a month in each keyword's own city and what #1 is worth. **Switch on · about $X a
+  month** then **Yes, spend about $X a month**. When on: **Refresh now…** then **Yes, ask now for $X**, and **Switch off**.
+  Answers take 1–3 hours. (paid: $0.06 per place a month, asks first)
+- **Report screenshots** (On/Off badge): a monthly picture of Google's results for the most important keywords, for the client
+  report. **Switch on · about $X a month** then a second click. When on: **Take this month's set now…** then **Yes, take N for
+  $X**, and **Switch off**. Pictures already taken show as thumbnails that open the image. (paid: $0.004 a picture, up to 6 a
+  month, asks first)
+
+*Keywords tab, the table* (cards on a phone)
+- **All / By Claude** switch: show every keyword or only the ones Claude added.
+- **Filter tracked keywords…** search box, **Columns** menu (extra columns: Local Finder, Worth / mo, 28-day avg, Clicks,
+  Ranking now, Source) and **Export** (CSV).
+- Columns: **Keyword** (with "money" tag, place, phone/computer, priority, tags), **Target page**, **Google (latest check)**
+  (position, move since the check before, a small trend line, "Ads" tag when Local Services Ads show), **Map pack** ("#2", "Not in
+  pack", "No pack shown"), **Search Console avg (7 d)** (free; with 28-day clicks), **Searches / worth**, **Competitors** ("3
+  chosen, best: rival.com #2", or **Choose…**), **Flags** ("Wrong page 5 of 28 days", "Target not ranking", URL swaps).
+- Click a row (or **Open**) to open the keyword panel.
+
+*Keyword panel* (header: place, device, check date, depth, searches a month and worth)
+- **Overview** tab:
+  - **Position over time**: one chart with two lines: Search Console's average and the paid Google checks.
+  - **Checked from**: **Automatic**, **The shop** (needs the confirmed pin), **Another city's center…** (type a city, **Look
+    up**, then **Use …**) or **A point I choose…** (latitude, longitude, name, **Save**). Changing it starts a new baseline.
+  - **Top 4 now**: who holds the top 4 in the latest check, and your position.
+- **Competitors** tab:
+  - **Use the top N Google results**: ticks the first real businesses in the latest top 10.
+  - **Who competes in [service]**: competitors of this keyword's service, biggest threat first, each with **Choose**.
+  - A checkbox list of suggested domains (position, "directory", who chose it), **Add a domain** box with **Add**, then **Save
+    competitors**. Saving also adds new domains to the client's competitor list. Free.
+  - **Map pack competitors (business profile)**: **Use the top N in the map pack**, tick businesses, **Save map competitors**.
+    Free; GBP tracking reads these first for money keywords.
+  - **You vs the chosen competitors**: a table of each stored check with your position and theirs.
+- **What it takes** tab: **Work it out** compares your target page with chosen competitors ranking above you (linking sites to the
+  page, strong ones DR 40+, whole site, dofollow, new a month, anchors). Then:
+  - If competitors above you have no link data: pick the API (DataForSEO, Ahrefs, Semrush) and **Estimate pulling…**, then
+    **Yes, pull N (up to $X)**. (paid: DataForSEO ~$0.024 + $0.000036 a row, up to 1,000 rows each; asks first)
+  - "About N more sites linking to your page": the pace, the anchor plan and anchors that worked for them.
+  - No target page yet: **Save target page** (pick or type one).
+  - **Add N to Link Plan**: one planned link per month row, with the reason in the notes. Adding again adds nothing.
+  - **Sites first**: the sites to ask first.
+- **Backlink gap** tab: **Show the backlink gap**: your target page against each competitor's ranking page from stored links
+  (linking domains, dofollow, anchors, which pages get links, an estimated weight), the median of the competitors, how far behind
+  you are, and **Sites linking to them, not to you**. Nothing is pulled or paid.
+- **Page changes** tab (only when the keyword has a target page): LinkMap's read of the page against the top competitor pages.
+  **Ask LinkMap** / **Look again** queues a job (needs Send to LinkMap on). Each suggestion has **Apply**, **Add to Work Plan** and
+  **Dismiss** (Apply and Add show the change first).
+- **Checks** tab: **How often this keyword is checked** (Same as the client, Daily, Weekly, Monthly, Off); **This keyword's Google
+  checks** (grouped history with **Check again**, see SERP Explorer); **Open SERP Explorer**.
+
+*Compare around a date tab*
+- **History** line: days, keywords and dates stored in this browser. A dropdown (90 days, 180 days, 365 days, Everything Google
+  has) and **Pull history** / **Pull more**, with **Stop** while it runs. Free. **How the history works** explains it.
+- **Compare either side of** (a date), **Window length** (7, 14, 28, 90 days), **Save as relaunch date** (saves the date as the
+  client's launch marker). The before and after dates show beside it.
+- Three cards: **Keywords in both windows** (new and lost), **Portfolio position, mix held fixed**, **Clicks**.
+- A warning when a window overlaps Google's logging error (13 May 2025 – 27 Apr 2026): lead with clicks.
+- The table: a **star** to track or stop tracking each keyword, **Before**, **After**, days with data, **Δ Position**, **Trend**,
+  **Δ Clicks**, **Clicks** (more in **Columns**), **Filter keywords…** and **Export**.
+
+**How to use it.**
+1. Track keywords (star them on Compare around a date, or ask Claude), and set each one's target page and place.
+2. Open **Change** and switch on Google checks (daily, top 20). Add **Map pack top 10** for local keywords. Agree each price.
+3. Read the table each week: Google position, map pack, and Flags (wrong page ranking).
+4. Open a money keyword: choose 3–4 competitors, then **What it takes** and **Add N to Link Plan** for the links you agree with.
+5. After a relaunch or big change, use **Compare around a date** with that date and lead with clicks.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| The tracked table (positions, map pack, Search Console, flags) | `list_tracked_keywords` | Read |
+| Add, change or stop tracking a keyword (star, tier, priority, tags, location, device) | `add_tracked_keyword`, `update_tracked_keyword` | Write |
+| Set the target page and check which page really ranks | `set_target_page` | Write |
+| Where a keyword is checked from | `set_keyword_check_from`, `set_home_point` | Write |
+| Schedule, depth, per-keyword cadence and its cost | `rank_schedule`, `set_rank_schedule` | Read / Write (paid, confirm) |
+| Map pack top 10 switch | `set_maps_schedule` | Write (paid, confirm) |
+| Local Finder switch and ranks | `set_local_finder`, `local_finder_ranks` | Write (paid, confirm) / Read |
+| "Check now…" (what is due) | `run_due_checks` | Write (paid, confirm) |
+| Keyword volumes switch, numbers, "Refresh now" | `set_keyword_volumes`, `keyword_volumes` (`refresh` + `confirm`) | Write (paid) / Read |
+| Report screenshots switch, "Take this month's set", the pictures | `set_report_screenshots`, `take_screenshot_set`, `serp_screenshots` | Write (paid) / Read |
+| Position over time (both lines), URL swaps | `rank_history` | Read |
+| Top 4 now, one check's results | `serp_snapshot`, `competitor_positions` | Read |
+| Suggested competitors, "Use the top N" (organic and map) | `suggest_competitors` | Read |
+| Save a keyword's competitors / map competitors | `set_keyword_competitors`, `set_keyword_map_competitors` | Write |
+| Competitors by service | `competitor_map` | Read |
+| You vs the chosen competitors | `competitor_positions` | Read |
+| What it takes | `what_it_takes` | Read |
+| Pull missing competitor links | `pull_competitor_backlinks` | Write (paid, confirm) |
+| Add the plan rows to the Link Plan | `create_link_plan_item` (one per row) | Write |
+| Backlink gap | `backlink_gap` | Read |
+| Page changes: ask LinkMap, read, act | `request_linkmap_score` (`score_page`), `linkmap_results`, `linkmap_decisions`, `apply_linkmap_decision` | Write / Read / Write |
+| This keyword's checks, Check again | `list_serp_checks`, `run_serp_check` | Read / Write (paid, confirm) |
+| Compare around a date (before/after, mix held fixed, entered/left top 10) | `rank_movers`, `gsc_history` | Read |
+| Save as relaunch date | `add_annotation` (kind launch), `update_annotation` | Write |
+| Google updates inside a window | `list_google_updates` | Read |
+
+**Not in the MCP yet.**
+- **Pull history / Pull more / Stop** on Compare around a date: these fill this browser's own copy. Claude reads the server's
+  Search Console store instead (`gsc_history`, `rank_movers`; `gsc_sync_now` refreshes a connected client), so the numbers are
+  there, but the browser copy can't be filled from the MCP.
+- **Export** (CSV file) of the tracked table and the comparison table. The MCP returns the same rows as data, not a file.
+
+**Related pages.** SERP Explorer (every check), Competitors (the client-wide view), Local (map grid), Link Plan (where "Add to
+Link Plan" lands), Backlinks (competitor links).
+
+## SERP Explorer (`serp`)
+
+**What it's for.** Exactly what Google showed for each search, where the client came up on Google and in the map pack, and what
+each check cost. It is also where you run a one-off check of any keyword.
+
+**Where the data comes from.**
+- Google checks (results page and map pack in one call): DataForSEO. **Paid** per check.
+- The history: every stored check for the client (scheduled and by hand), kept forever, never overwritten.
+- DataForSEO balance: read from DataForSEO's account. Free to read.
+- LinkMap's requests: searches LinkMap asks the owner to check. Running them is **paid**.
+
+**On the page.**
+
+*Top*
+- **Check now** button (top right): opens the Check now tab.
+- **DataForSEO balance** card with **Refresh**.
+- **Google checks this month · this client**: dollars and number of checks ("~" where older checks use list prices).
+
+*Tabs: **History**, **Check now**, and **LinkMap asks (N)** (shown only when LinkMap has open requests).*
+
+*History tab*
+- **Search by keyword or place…** box.
+- **One line per search / Show every check** switch.
+- **Check all again** (or **Check these again** when a search is typed): re-runs the searches shown, each the way it was run
+  before, then **Yes, check … · about $X**. (paid, asks first)
+- *One line per search*: keyword, place and device; **Google** position and move; **Map pack**; **Trend**; **Last checked**;
+  **Checks · cost**; **Check again** (paid, asks first). Click the line to list every check of that search; click a check to open
+  its detail.
+- *Show every check*: a flat table (Keyword, Where, Location, Device, Google #, Map pack, Checked, Cost, Status) with **Columns**
+  and **Export**. Click a row for its detail.
+
+*Check detail (side sheet)*
+- Header: place, device, time, and what this check cost. **Check again** (paid, asks first).
+- **Error** (if the check failed).
+- **Position history**: every check of the same search; click one to see that day.
+- **Checks set aside**: checks that looked wrong (for example run from another place), kept but not used, with **Open that search
+  in Google**.
+- **Checked from**: the place or exact pin, a small map, **Open this search in Google** (tip: use a private window).
+- **Picture of this search**: shows the picture if one exists, or **Save a picture · $0.004** then **Yes, spend $0.004**.
+  (paid, asks first; only for checks under 30 days old)
+- **Local Services Ads**: who advertises, and whether the client does.
+- **What Google showed**: every element on the page (results, map pack, People also ask, AI Overview…), the client highlighted,
+  with service chips for known competitors.
+
+*Check now tab*
+- **DataForSEO settings**: opens the shared settings dialog (companion, index-check provider, keys, standard or live mode).
+- **Your tracked keywords**: a checkbox per keyword (checked at its own place and device; last check shown), **Select all**,
+  **None**.
+- **Other keywords**: a box, one keyword per line. Then **At a place** (city or "near me") and/or **Across a state** (pick a
+  state), and **Look on a Computer / Phone**.
+- **How many results**: Top 10, 30, 50, 100, with the price per keyword beside it.
+- **Re-check ones done in the last 12 hours** (otherwise they are left out).
+- **See the price** then **Yes, spend $X** (paid: $0.0006 per 10 results a keyword on the standard queue; $0.006 at top 100;
+  asks first). While it runs: progress and **Stop**. After: what it cost and the balance before → after, **Done**.
+- A check left running from before is collected, never run twice (**Stop**, **Forget it**, **Dismiss**).
+
+*LinkMap asks tab*
+- The searches LinkMap wants checked, each with its place and why, and **Decline**.
+- **Estimate & run** then a second click to run them all at top 10. (paid, asks first)
+
+**How to use it.**
+1. Open History and type a keyword to see every check of it.
+2. Click a line, then a check, to see what Google showed that day and where the client sat.
+3. To look again, use **Check again** on that line and agree the price.
+4. To try new keywords, go to **Check now**, type them, pick a place and device, **See the price**, then say yes.
+5. When LinkMap asks for checks, open **LinkMap asks**, decline what you don't want, and run the rest.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| List stored checks (organic, map pack, Local Finder) | `list_serp_checks` | Read |
+| What Google showed on a day | `serp_snapshot` | Read |
+| Check now / Check again / Check all again (tracked or typed keywords, place or state, device, depth, re-check) | `run_serp_check` | Write (paid, confirm) |
+| Save a picture of a check | `screenshot_of_check`, `save_serp_screenshot` | Write (paid, confirm) |
+| See pictures kept | `serp_screenshots`, `file_link` | Read |
+| This month's Google-check spend | `cost_report`, `list_costs` | Read |
+| Today's spend against the daily ceiling | `spend_status` | Read |
+| LinkMap's requested checks | `linkmap_workspace` (what: requests), then `run_serp_check` (depth 10) | Read / Write (paid, confirm) |
+| Checks set aside and what changed between checks | `serp_changes` | Read |
+
+**Not in the MCP yet.**
+- **DataForSEO balance** and its **Refresh**: no tool reads the account balance (`spend_status` gives today's spend against the
+  daily ceiling, not the balance).
+- **Decline** a LinkMap check request: `linkmap_workspace` only reads the requests.
+- **Stop** a running check, and **Forget it** / **Dismiss** for a check collected from an earlier run.
+- **DataForSEO settings** dialog (companion, keys, standard or live mode). Keys stay the owner's, by rule.
+- **Export** (CSV file) of the "Show every check" table. The MCP returns the rows as data.
+
+**Related pages.** SERP Tracker (the tracked keywords and schedule), Competitors (who ranks), Market.
+
+## Local (`local`)
+
+**What it's for.** Two views of local search: **Demand** (which cities want which services, and how well the client ranks there,
+from Search Console) and **Map grid** (where the shop shows on Google Maps, point by point around it).
+
+**Where the data comes from.**
+- Demand: Search Console searches that name a place or say "near me", matched to the client's places and services. **Free.**
+- Map grid: one Google Maps check from every point of a grid around the confirmed shop pin, DataForSEO. **Paid** per scan.
+
+**On the page.**
+
+*Tabs: **Demand** and **Map grid**.*
+
+*Demand tab*
+- No data yet: **Import data** (goes to Imports).
+- **Retry** if the list of places couldn't load.
+- **Outside your curated service area**: places with real searches that are not on the client's place list, each a button that
+  adds it to the list ("+ Fort Myers · 120 impr.").
+- The table, sorted by what to do next: **Place** ("outside area" tag), **Service**, **Impr.** (with up/down arrow), **Position**,
+  **Queries**, **Page** ("our page ranks", "wrong page ranks", "no page yet"), **Flags** (Demand no page, Page no demand, Wrong
+  page, Cannibalised, Close to page 1), **Score**.
+- Click a row for the cell's detail: its flags, the page that should win against the page Google shows, sample searches with
+  **Open in Keywords**, how the score is worked out, and **Record as an issue** and **Add to Work Plan** (both free; each shows
+  "already recorded" once done).
+
+*Map grid tab*
+- Needs the shop's pin confirmed (**Open Client → Location**) and at least one tracked keyword.
+- **Keyword**, **Grid** (5 × 5, 7 × 7, 9 × 9), **Miles apart** (0.5, 1, 2, 3), **Scan** (pick an earlier scan; "baseline" marks
+  the first), **Compare with** (an earlier scan, or Nothing).
+- **Scan now · $X** then **Yes, scan for $X**. (paid: $0.0006 a point: ~$0.015 for 5 × 5, ~$0.03 for 7 × 7, ~$0.05 for 9 × 9;
+  asks first)
+- A bigger grid while keywords are scanned weekly asks first: **Yes, use 9 × 9** with the new monthly cost.
+- **Scan this keyword weekly** checkbox, then **Yes, switch it on**. (paid: ~$0.13 a month a keyword at 7 × 7, asks first)
+- While a scan runs: a progress bar.
+- After a scan:
+  - A **You / competitor** picker for whose ranks to draw.
+  - Four cards: **Average rank**, **Average total rank** (not found counts as 21), **Share of top 3**, **Found at**, each with the
+    change since the scan before.
+  - The map: a coloured dot per point (green 1–3, yellow 4–10, orange 11–20, grey not found). Tap a dot to see who is #1, #2 and
+    #3 from there.
+  - **Who owns the map**: each business's top-3 share, found-at and average rank. Click one to draw its map.
+  - **How it has moved**: share of top 3 and average total rank over the scans.
+
+**How to use it.**
+1. On **Demand**, start at the top of the table: high score means real searches and a gap you can close.
+2. Open a cell; if the flag is real, **Record as an issue** or **Add to Work Plan**.
+3. Add any good place from **Outside your curated service area** to the list.
+4. On **Map grid**, confirm the shop pin first, pick a money keyword, run **Scan now** at 7 × 7 and agree the price.
+5. Put the 2–3 most important keywords on **Scan this keyword weekly**, and use **Compare with** to show movement.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| Demand table (place × service cells, flags, score) | `local_grid`, `keywords_by_city` | Read |
+| Add a place to the client's place list | `update_project` (`localPlaces`, replaces the list) | Write |
+| Record a cell as an issue | `create_issue` | Write |
+| Add a cell to the Work Plan | `create_work_item` | Write |
+| Open the cell's searches | `search_keywords`, `opportunities` | Read |
+| Confirm or see the shop pin | `set_home_point` | Write |
+| Scan now | `grid_scan` | Write (paid, confirm) |
+| Grid size, spacing, weekly keywords | `set_grid_schedule` | Write (paid, confirm) |
+| The four numbers, a scan on a date | `grid_results` | Read |
+| Who owns the map, where they beat the client | `grid_competitors` | Read |
+| Did a change move the map | `change_outcome` | Read |
+
+**Not in the MCP yet.** None found.
+
+**Related pages.** SERP Tracker (tracked keywords, map pack checks), Competitors (business profiles), Client → Location (shop
+pin), Search Console keywords.
+
+## Competitors (`competitors`)
+
+**What it's for.** Who ranks against the client on Google and in the map pack, what changed on the results and when, who moved on
+which date, how the client's Google Business Profile compares, and every shop nearby.
+
+**Where the data comes from.**
+- The stored Google and map pack checks (market store). Reading them is **free**; the checks themselves are paid on SERP Tracker.
+- The change log: worked out on the server from the stored checks. **Free.** Your notes are kept on the server.
+- Business profiles comparison: built from the stored map checks. **Free.** Daily profile reads, reviews and posts need **GBP
+  tracking** (**paid**).
+- All shops nearby: a monthly Business Listings search around the shop, DataForSEO. **Paid.**
+
+**On the page.**
+
+*Tabs: **Competitors**, **What changed**, **Who moved when**, **Business profiles**, **All shops nearby**.*
+
+*Competitors tab*
+- **You**: the client's organic and map pack position on every checked keyword.
+- If the map pack isn't tracked: a note with the cost to switch it on in SERP Tracker.
+- **Service** filter chips (All services, Ceramic coating, PPF…).
+- **Main competitors: in both** (organic top 10 and map top 10), **Organic competitors**, **Map competitors**. Each row has
+  positions, service chips (red where it beats the client) and **Choose** (adds it to the client's list and to every keyword it
+  ranks on). "no website" rows can't be chosen. Free.
+- **Named by AI only**: businesses the AI answers name that aren't in the Google lists.
+
+*What changed tab*
+- **Project started** date (changing or clearing it asks first: every report counts from it), **Keyword** (or all), **Show** (All
+  changes, Important only, Not reviewed yet).
+- One card per day: what changed (entered or left the top 10 or the map pack, moves of 3+, your moves, new or gone result types,
+  the kind of page ranking). **Show** / **Hide** opens and closes it.
+- Per change and per day: **Your note**, **What we did about it**, **Reviewed** tick, **Save**.
+- On a day many keywords moved: **Log as a Google update** (adds a timeline note).
+
+*Who moved when tab*
+- **Organic / Map pack**, **14 / 30 / 90 days**, **Keyword** (or all keywords, each one's best position).
+- A grid: one row per competitor (yours on top), one column per date, the position in each cell.
+
+*Business profiles tab*
+- **Compare / Gap by keyword** switch.
+- *Compare*:
+  - **What to fix**: plain items with their evidence ("4 of 5 competitors list …").
+  - The table: categories, rating, reviews, reviews in 30 days and reply rate (with GBP tracking), photos, posts (with GBP
+    tracking), hours, claimed. Cells where the client trails most competitors are tinted. Click a business name to open its
+    profile: facts and sources, rating spread, reviews by month, unanswered reviews (yours first), review topics, and what
+    changed in its profile.
+- *Gap by keyword*:
+  - Pick a **Main keyword**.
+  - Your profile against the map competitors chosen for it: main category, extra categories, services, attributes, review topics,
+    reviews, photos, posts, hours.
+  - **Jev's answer** with **Ask Jev again** (needs Send to LinkMap on).
+- **GBP tracking** (On/Off badge):
+  - Options: **Reviews (weekly)**, **Posts (weekly)**, **Also read the last 200 reviews once**. It shows who would be read and the
+    cost.
+  - **Switch on** then **Yes, spend about $X a month**. (paid: ~$0.40 a month for 6 businesses; the 200-review backfill ~$0.09
+    once; asks first)
+  - When on: **Read now…** then **Yes, read now for $X** (paid, asks first), **Save options**, **Switch off**.
+  - **Read all N…** then **Yes, read N businesses · about $X a month** when chosen map competitors raise the count (up to 25,
+    ~$1.50 a month).
+
+*All shops nearby tab*
+- **Switch on · up to $X a month** then **Yes, spend up to $X a month** (needs the confirmed shop pin). (paid: ~$0.05 a month,
+  asks first)
+- When on: **Pull now…** then **Yes, pull now (up to $X)** (paid, asks first), **Radius** (10, 25, 50 km), **Switch off**.
+- A map (your shop red, new shops green, map-pack shops yellow with how many keywords, others grey) and **Only new** filter.
+- A table: **Shop** ("new", "not claimed"), **Category**, **Rating**, **Reviews**, **Away**, **Ranks for**, and **Watch** (adds
+  its website to the client's competitor list).
+
+**How to use it.**
+1. On **Competitors**, read **Main competitors: in both** and **Choose** the 3–4 real rivals.
+2. Each week, open **What changed**, filter **Not reviewed yet**, write a note and tick **Reviewed**. Log a Google update when many
+  keywords moved on one day.
+3. Use **Who moved when** to show a client which day a rival jumped.
+4. On **Business profiles**, work through **What to fix**; for money keywords use **Gap by keyword**.
+5. Switch on GBP tracking or All shops nearby only when you need review pace or new shops, and agree the price.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| Organic, map and "in both" lists, your own positions | `market_competitors` | Read |
+| Service chips, filter by service, named by AI only | `competitor_map` | Read |
+| Choose a competitor | `choose_competitor` | Write |
+| The change log (what changed, by day) | `serp_changes` | Read |
+| Note, reviewed, action taken on a change or a day | `review_serp_change` | Write |
+| Log as a Google update | `add_annotation` (Google algorithm update) | Write |
+| Project start date | `update_project` (`startedAt`) | Write |
+| Who moved when | `competitor_timeline` | Read |
+| Profile comparison and what to fix | `gbp_compare` | Read |
+| Gap by keyword | `gbp_gap` (after `set_keyword_map_competitors`) | Read |
+| A business's profile, reviews, changes | `gbp_history`, `gbp_reviews`, `gbp_changes` | Read |
+| GBP tracking switch and options (also "Read all N") | `set_gbp_tracking` | Write (paid, confirm) |
+| Read now | `gbp_read_now` | Write (paid, confirm) |
+| All shops nearby switch and radius | `set_area_shops` | Write (paid, confirm) |
+| Pull now | `area_pull_now` | Write (paid, confirm) |
+| The shops list | `area_businesses` | Read |
+
+**Not in the MCP yet.**
+- **Ask Jev again** on Gap by keyword: `request_linkmap_score` takes `score_placement`, `score_page`, `compare_options` and
+  `site_plan`, not this profile-decision job.
+- **Watch** on All shops nearby (add one website to the client's competitor list on its own). `choose_competitor` and
+  `set_keyword_competitors` add it only as part of choosing it for keywords.
+
+**Related pages.** SERP Tracker (per-keyword competitors and map competitors), Local (map grid), AI Visibility (who the AIs
+name), Timeline (logged Google updates), Client (start date, shop pin).
+
+## AI Visibility (`ai`)
+
+**What it's for.** Whether the client is named when people ask an AI (ChatGPT, Gemini, Google AI Overviews, AI Mode, Bing Copilot,
+and Claude and Perplexity after a price check), how high, whether its site is cited, who else is named, and how that changes.
+
+**Where the data comes from.**
+- AI answers to saved questions: DataForSEO (and the model providers for Claude and Perplexity). **Paid**, off until switched on.
+- Each tracked keyword as typed: Google's AI Overview is read from the daily Google check (**free**); AI Mode and the chat
+  assistants are their own switch (**paid**).
+- Monthly discovery: DataForSEO's database of AI Overview and ChatGPT answers. **Paid.**
+- Sentiment: one small model call per sentence that names the client. **Paid** (fractions of a cent).
+
+**On the page.**
+
+*Tabs: **Overview**, **Questions**, **Keywords**, **Sources**, **Competitors**, **Settings**.*
+
+*Overview tab*
+- No answers yet: a note and **Open Settings**.
+- A card per platform: named in N of M runs, average rank, cited, change since the last cycle.
+- **Brand checks (not counted)**: answers to questions that name the client.
+- **Trend**, **Share of voice** against the competitors, **How the sentences about the client read** (with sentiment on), **What
+  changed since the last cycle**.
+
+*Questions tab*
+- **Kind of prompt** filter (All, Best / who to hire, Question, About the business, Compare, Near me); a **Platform** picker on a
+  phone.
+- A grid: questions down, platforms across. Each cell: "named in 2 of 3", position, a link icon when the site is cited.
+- The **star** on a question runs it daily (up to 5).
+- Click a cell to open the answer: one line on what it did, the answer text with the client and competitors highlighted,
+  businesses named in order, sources in rank order, searches the AI ran, the samples side by side, the history, and the
+  platform's own check link.
+
+*Keywords tab*
+- Each tracked keyword exactly as typed, across AI Overview, AI Mode and the chat assistants. Click a cell for the answer.
+- When the keyword switch is off: a note with the cost and **Open Settings**.
+- When on: **Ask every keyword now** then **Ask now** (shows runs and cost first). (paid: ~$0.40 a cycle for 16 keywords on the
+  four cheap platforms; ~$3 with Claude and Perplexity; asks first)
+
+*Sources tab*
+- **Sites the AIs cite**: each site with how often and for how many questions, marked "your site", "you're listed", "link
+  planned" or "not listed". **Add to Link Plan** then **Yes, plan it** (plans one branded link to the home page this month,
+  status planned; nothing bought).
+- **Your pages the AIs cited**.
+- **Searches the AIs ran**: content ideas, each with **Add to Work Plan** then **Yes, add it**.
+- **Already in the AI databases** (monthly discovery): answers that name or cite the client, example questions, top cited sites.
+  **Run it now…** then **Yes, pull it**. (paid: at most ~$0.62, asks first)
+
+*Competitors tab*
+- Each tracked competitor's share of answers per platform, the questions where they are named and the client isn't, and **Also
+  named, but not tracked**.
+
+*Settings tab* (nothing is saved until **Save settings**; leaving with unsaved edits asks first)
+- **Track AI visibility for this client** checkbox, with the monthly cost as set.
+- **Platforms**:
+  - Tier: **Core**, **Standard**, **Full**, **Custom**.
+  - A checkbox per platform, with its price a run and **samples** (1–5). Claude and Perplexity are locked until the price
+    check.
+  - **Cycle** (Weekly, Monthly), **Run starred prompts daily**, and how many top questions go to Claude and Perplexity.
+- **Extras**, each off until ticked:
+  - **Ask each keyword of the AIs**, with platform checkboxes.
+  - **Monthly discovery (LLM Mentions)**.
+  - **Sentiment**.
+- **Prompts**:
+  - **Suggest from tracked keywords**: tick the ones you want, then **Add the ticked ones** (or **Cancel**).
+  - **Add one** (a blank prompt).
+  - Per prompt: **star**, text, kind, **on**, and a remove button.
+- **Names that count as the client, and as each competitor**: name lists used to spot them in answers.
+- **Save settings**: when it costs more, a second click **Yes, spend about $X a month**. (paid: Core ~$1.30 a month; asks first)
+- **Claude and Perplexity: price check**: ten real calls on your own prompts to measure their price.
+  **Check the price…** shows the cost, then **Yes, run the price check**. (paid: ~$0.20, asks first)
+- **Runs**: answers stored, waiting, failed, 30-day spend. **Run now…** then **Yes, send N runs ($X)** (paid, asks first).
+  **Check for answers now** collects finished answers.
+
+**How to use it.**
+1. Open **Settings**, press **Suggest from tracked keywords**, keep the good questions, edit them, and star up to 5 key ones.
+2. Choose **Core**, tick **Track AI visibility**, **Save settings** and agree the monthly price.
+3. After the first cycle, read **Overview**: named in N of M, by platform.
+4. Use **Competitors** to see who is named instead, and **Sources** to plan links on cited sites the client isn't on.
+5. Add **Searches the AIs ran** that have no page to the Work Plan.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| Overview: named in N of M, share of voice, trend, what changed | `ai_visibility` | Read |
+| One answer (text, rank, cited, sources, samples) | `ai_answer` | Read |
+| Every client's AI line | `ai_portfolio` | Read |
+| Keywords as typed, across AI places | `ai_keyword_visibility` | Read |
+| Ask every keyword now | `run_ai_keyword_check` | Write (paid, confirm) |
+| Sites the AIs cite, your cited pages, searches the AIs ran | `ai_sources` | Read |
+| Add a cited site to the Link Plan | `create_link_plan_item` | Write |
+| Add an AI search to the Work Plan | `create_work_item` | Write |
+| Monthly discovery: read, run now | `ai_discovery`, `run_ai_discovery` | Read / Write (paid, confirm) |
+| Competitors in AI answers | `ai_competitors` | Read |
+| Saved prompts, switch state, tier, cost | `ai_prompts` | Read |
+| Suggest prompts | `suggest_ai_prompts` | Read |
+| Save the prompt list (text, kind, star, on) | `set_ai_prompts` | Write (confirm if cost rises) |
+| Switch, tier, platforms, samples, cycle, starred daily, extras | `set_ai_tracking` | Write (paid, confirm) |
+| Names that count as the client and competitors | `update_project` (`aiAliases`) | Write |
+| Claude and Perplexity price check | `run_ai_pilot` | Write (paid, confirm) |
+| Run now | `run_ai_check` | Write (paid, confirm) |
+| Check for answers now | `ai_tick` | Write (confirm) |
+
+**Not in the MCP yet.** None found.
+
+**Related pages.** Competitors (named by AI only), SERP Tracker (the tracked keywords the Keywords tab asks), Link Plan, Work
+Plan, Market.
+
+# Part 3 · Search Console data
+
+## Search Console keywords (`keywords`)
+
+**What it's for.** Every search the client showed up for in Google, ranked by how many extra clicks a month it could bring. It
+is where you find quick wins, weak click rates and keywords that are slipping.
+
+**Where the data comes from.**
+- A connected client: the server's Search Console store (synced in the background, kept past Google's 16 months). **Free.**
+- A client that isn't connected: Search Console exports you imported (Imports page). A manual export stops at 1,000 rows, and
+  the page says so in an amber note. **Free.**
+- The date range or snapshot, and the one it is compared with, are picked in the top bar, not on this page.
+
+**On the page.**
+
+*Header*
+- **This snapshot / All snapshots** switch. All snapshots joins every stored day (connected client) or every imported
+  snapshot into one list with the newest numbers. It is greyed out for an unconnected client with fewer than two snapshots.
+
+*Table toolbar*
+- **Preset chips**: **Quick wins** (position about 4–15 with the most upside), **Low CTR** (page 1, clicking well below the
+  expected rate), **Zero-click** (100+ impressions, almost no clicks), **Branded** (contains the brand), **Near-me / local**
+  (local or city words), **Decaying** (lost clicks against the compare period; also shows keywords that vanished).
+- **Search keywords…** box (typo-tolerant), and a **regex** button to search with a pattern instead.
+- **Filters**: per-column filters (contains / doesn't contain for text, ranges for numbers). **clear filters** removes them.
+- **Columns**: show or hide columns. Hidden by default: Δ Clicks, Δ Position, Seen in N snapshots, Intent, Geo, Modifier.
+- **Export**: downloads the rows on screen as CSV.
+
+*Table*
+- Columns: Query, Clicks, Impressions, CTR, Position, Opportunity (extra clicks a month), CTR gap, and the optional ones above.
+- **Add to Game Plan** button on each row (shows "In Game Plan" once added): puts the keyword on the Game Plan with its target
+  position.
+- Click a row to open the **keyword detail** drawer.
+
+*Keyword detail drawer (shared with Pages)*
+- Badges: brand, intent, city, modifier. Clicks, Impressions, CTR, Position, and "+N clicks/mo potential if moved to
+  position X".
+- **Trend** chart with a **Clicks / Impressions / Position** switch (weekly over all stored history for a connected client).
+- **Pages ranking for this**: the pages Google showed for it ("from GSC", or "inferred" from URL similarity when only an
+  export exists). Click one to open that page's detail.
+- **Tags**: type and press Enter to add; x removes one. **Note**: free text, saved as you type.
+- **Add to Game Plan** (or **In Game Plan, view**), and **Log a change** (dates a change on the client's timeline, filled in
+  with this keyword).
+
+*Empty state*: **Import data** opens Imports when there is no data yet.
+
+**How to use it.**
+1. Pick the client and the date range in the top bar.
+2. Click **Quick wins** and sort by Opportunity.
+3. Open a keyword to see which page ranks for it and how it has moved.
+4. Click **Add to Game Plan** for the ones worth working on.
+5. After changing a page, use **Log a change** so the result can be measured later.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| The opportunity table with presets (quick wins, low CTR, zero-click, branded, near-me, decaying) | `opportunities` (level: keywords), `top_opportunities` | Read |
+| Search for a keyword | `search_keywords` | Read |
+| One keyword's day-by-day trend | `gsc_history` (query), `rank_history` | Read |
+| Pages ranking for a keyword | `pages_for_keyword` | Read |
+| Biggest gains and losses | `rank_movers` | Read |
+| Totals for the range | `summary` | Read |
+| Which data is stored | `list_snapshots`, `gsc_status` | Read |
+| Add to Game Plan | `create_game_plan_item` (kind: keyword) | Write |
+| Log a change | `add_annotation` | Write |
+
+**Not in the MCP yet.**
+- Tags on a keyword (add or remove).
+- The free-text note on a keyword.
+
+**Related pages.** Pages, Cannibalisation, Game Plan, SERP Tracker, Imports.
+
+## Pages (`pages`)
+
+**What it's for.** Every landing page that got impressions in Google, ranked by opportunity. It is also where spam or junk
+URLs are hidden from every Search Console number in the app.
+
+**Where the data comes from.**
+- Same as Search Console keywords: the server's Search Console store for a connected client, or imported exports. **Free.**
+- **Fetch all keywords** in the page drawer asks Google's Search Console API directly for that page. **Free.**
+
+**On the page.**
+
+*Header*
+- **Exclude** button (shows the count hidden, e.g. "Exclude (12)"): opens the **Excluded URLs** dialog.
+- **This snapshot / All snapshots** switch (same rules as Keywords).
+
+*Excluded URLs dialog*
+- **Exclude by pattern (URL contains)** box with **Exclude**: hides every page whose address contains the text, and keywords
+  that only rank through them, from every view. It shows how many pages match as you type. A pattern that matches half the
+  site or more asks "Exclude anyway?" first.
+- Lists the **Patterns** and **Individual URLs** already hidden, each with **Restore**. Nothing is deleted; data keeps
+  syncing.
+
+*Table toolbar*
+- **Preset chips**: **Quick wins**, **Low CTR**, **Zero-click**, **Decaying** (no Branded or Near-me for pages).
+- **Search by slug or paste a full URL…**, **regex**, **Filters**, **Columns**, **Export** (same as Keywords).
+
+*Table*
+- Columns: Page, Clicks, Impressions, CTR, Position, Opportunity, CTR gap (Δ columns optional). **Add to Game Plan** on each row.
+- Click a row for the **page detail** drawer.
+
+*Page detail drawer*
+- The same numbers, trend chart, Tags and Note as the keyword drawer.
+- **Backlinks to this page, Open →**: jumps to Backlinks → Links to a page.
+- **Keywords this page ranks for**, with **Open full list →** (opens the full page-keywords screen).
+- **All keywords for this page (GSC API)**: two date boxes, **Fetch all keywords** (no row cap), and an **Export to CSV**
+  button once rows arrive.
+- **Exclude this page (spam)**: hides this one URL (restore it in the Exclude dialog).
+- **Add to Game Plan**, **Log a change**.
+
+**How to use it.**
+1. Click **Quick wins** or **Low CTR** to find pages with upside.
+2. Open a page to see its keywords and its backlinks.
+3. If junk or hacked URLs show up, click **Exclude** and hide them by pattern (check the match count first).
+4. Add the pages worth work to the Game Plan, and log changes as you make them.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| The page opportunity table with presets | `opportunities` (level: pages) | Read |
+| Pages by clicks or impressions | `top_pages` | Read |
+| All keywords a page ranks for | `keywords_for_page` | Read |
+| One page's trend | `gsc_history` (page) | Read |
+| Backlinks to a page | `links_to_page` | Read |
+| See, add or restore exclusions (patterns and single URLs) | `set_exclusions` (dryRun shows how many pages a pattern hides) | Read and Write |
+| Add to Game Plan | `create_game_plan_item` (kind: page) | Write |
+| Log a change | `add_annotation` | Write |
+| Device and country split | `gsc_devices`, `gsc_countries` | Read |
+
+**Not in the MCP yet.**
+- Tags on a page (add or remove).
+- The free-text note on a page.
+
+**Related pages.** Search Console keywords, Backlinks (Links to a page), Game Plan, Schema.
+
+## Cannibalisation (`cannibal`)
+
+**What it's for.** Keywords where two or more of the client's own pages compete for the same search, so Google splits the
+impressions instead of ranking one page well. It also shows which pairs of pages clash most often.
+
+**Where the data comes from.**
+- Search Console's keyword × page rows in the server's store, for the range picked in the top bar. **Free.** A plain
+  export has no keyword-to-page link, so an unconnected client sees "Needs Search Console's keyword × page data" with
+  **Open the client settings**.
+- The page each keyword should win: a tracked keyword's target page (SERP Tracker), or else a Game Plan item's target.
+- Nothing is stored, except an issue when you ask for one.
+
+**On the page.**
+
+*Summary tiles*: **Keywords checked** (20+ impressions; branded left out unless included), **Cannibalised** (two or more pages
+each with 10%+ of impressions, in the top 30), **High / medium / low**, **Impressions split off** (went to a page other than the
+leader).
+
+*Controls*
+- **By keyword / Page pairs (N)** switch.
+- **Severity**: All, High, Medium, Low (keyword view only).
+- **Include branded** checkbox (off by default: a brand search reaching several pages is normal).
+- **Count the Business Profile link** checkbox (off by default: the profile's website link is the map listing, not a rival
+  page).
+- Search box and **Export** on each table.
+
+*By keyword table*: Keyword, Severity, Impressions, Clicks, Competing pages (share and position each; the target page in
+green), Split off, Target (Leads / Not leading).
+
+*Page pairs table*: the two pages, Shared keywords, Impressions, Biggest shared keywords. Clicking a pair switches to By keyword
+filtered to that pair, with a **Show all** button to clear it.
+
+*Keyword sheet (click a keyword)*
+- Each competing page with its share, position and clicks, a link to open it, and **Backlinks** (jumps to Links to a page).
+- Whether the target page leads, and how many times the top page changed day to day.
+- **Record as an issue**: adds a Duplication issue with the evidence (or shows "Recorded in Issues (status)").
+- **Keyword detail**: opens the keyword drawer.
+
+**How to use it.**
+1. Pick a 90-day range in the top bar.
+2. Start with **High** severity.
+3. Open a keyword: check which page should win and whether it does.
+4. Click **Record as an issue** for the real problems, then plan the fix (merge, re-target, or internal links).
+5. Look at **Page pairs** to spot two pages that should be merged or made clearly different.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| The full report: keywords, severity, page pairs (with include branded / Business Profile options) | `cannibalisation_report` | Read |
+| One keyword in detail, including how often the top page changed | `cannibalisation_report` (keyword) | Read |
+| Record as an issue | `create_issue` (category duplication, dedupeKey "cannibal:<keyword in lower case>") | Write |
+| Set the page a keyword should win | `set_target_page` (tracked keyword), `update_game_plan_item` (targetPage) | Write |
+| Day-by-day top page for a keyword | `rank_history` | Read |
+
+**Not in the MCP yet.**
+- None found.
+
+**Related pages.** Issues, Search Console keywords, SERP Tracker (target pages), Game Plan.
+
+# Part 4 · Improve & build
+
+## Issues (`issues`)
+
+**What it's for.** The register of problems found on a client's site, each kept with its evidence until it is fixed and
+checked. Nothing is deleted: an issue set aside is "Won't fix".
+
+**Where the data comes from.**
+- Issues recorded by you (Add issue), by Claude through the MCP (audits), by LinkMap's crawl, and by "Record as an issue" on
+  Cannibalisation. **Free.**
+- Every change is dated by the server and kept for good (the issue's history).
+- "Google after" reads the Search Console store: the 28 days after the fix against the 28 before. **Free.**
+
+**On the page.**
+
+*Header*
+- **Recorded by** switch: Everyone, You, Claude, LinkMap (each with its count).
+- **Which issues** switch: **Open** (open, verified, in progress), **Fixed & won't fix**, **All**.
+- **Add issue** button.
+
+*Severity strip*: open counts for Critical, High, Medium, Low, plus fixed, won't fix and total recorded.
+
+*Table*: Severity, Issue (with a Claude badge when Claude wrote it), Page / subject, Category, Status, Found by, First seen,
+Fixed on, Google after (what Google did after the fix), Last verified, Linked work, Recorded by. Search box, Filters, Columns,
+**Export**. Click a row to open it.
+
+*Add an issue dialog*
+- **Title**, **Category** (Technical, On-page, Content, Duplication, Internal links, Schema, Links, Google Business, Speed,
+  Entity), **Severity** (Critical, High, Medium, Low), **Page (optional)**, **Evidence**, **Note**, and **Line for the client's
+  report** (plain words, no tool names). **Add issue** saves it as found "Manual", first seen today.
+- It refuses the word "disavow" and the agency's name anywhere in the text.
+
+*Issue sheet*
+- **Where** (the page link), **Evidence**, **Verified** (when and how it was last checked on the live site), **Work to fix it**
+  (linked Work Plan items; click to open one), **Notes**, the **Line for the client's report**.
+- **What the crawl found** (LinkMap issues only): the rule, the affected pages (up to 200), and the fix.
+- **Status** switch: Open, Verified, In progress, Fixed, Won't fix.
+- **What Google did after the fix** (once fixed), and the full **History** of changes, newest first.
+
+**How to use it.**
+1. Have Claude run an audit; its findings land here with evidence.
+2. Keep **Open** selected and work from the top (worst first).
+3. Open an issue, read the evidence, and plan the fix in the Work Plan.
+4. When the fix is live, set the status to **Fixed** (or have Claude verify it on the live site).
+5. A month later, check **Google after** to see if it helped.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| The register with filters (status, severity, category, url, who recorded it, text), with "Google after" | `list_issues` | Read |
+| Counts by severity, category, status (one client or every client) | `issue_summary` | Read |
+| An issue's full history | `issue_history` | Read |
+| A month's issues for the report (found, fixed, still open, what Google did) | `issues_month` | Read |
+| Add one issue / an audit's findings | `create_issue`, `bulk_create_issues` | Write |
+| Change status, severity, category, text, client line | `update_issue` | Write |
+| Record a live-site check | `verify_issue` | Write |
+| Link the work item that fixes it | `link_issue_to_work_item` (the app only shows the link) | Write |
+
+**Not in the MCP yet.**
+- "What the crawl found": the list of affected pages and the fix that LinkMap stored for a crawl issue.
+
+**Related pages.** Issues · all clients, Work Plan, Cannibalisation, Reports.
+
+## Schema (`schema`)
+
+**What it's for.** First, the list of every page the client's site publishes, with what kind of page each is. On top of that
+list it builds the schema markup (JSON-LD), and it checks the markup the live site already has.
+
+**Where the data comes from.**
+- robots.txt and the sitemaps it names (the pages themselves are not fetched). **Free.**
+- The client record (business facts), the confirmed page kinds, and the service-area places.
+- Place lookups: Wikidata. **Free.**
+- **Check live schema**: reads up to 40 money pages (home, service, location, about, contact) from the live site. **Free.**
+
+**On the page.**
+
+*Header*: **Clear** (only when pages exist): removes every discovered page for this client, after "Remove all N discovered
+page(s)?".
+
+*Crawl box*
+- **Website** field (pre-filled from the client record).
+- **Crawl sitemap** / **Re-crawl**: reads robots.txt and the sitemaps and stores the page list. A successful crawl writes the
+  website back to the client record. A **Sitemaps checked** report shows below.
+
+*Service areas*
+- Place chips: green (found), amber (needs a choice), red (no match), dashed (not looked up yet).
+- **Resolve**: looks the places up on Wikidata.
+- For a place with several matches, click the right one. A picked place has an **x** to undo the pick (asks first; it
+  affects every client that serves that place).
+
+*Generated schema*
+- **Build schema**: builds the markup from the client record, confirmed kinds and resolved places. Shows "Facts that would
+  improve this", errors and warnings grouped by problem.
+- **Download**: a zip of every block plus a manifest. Disabled while there are errors.
+- **Copy** on each block (also disabled while there are errors).
+- **This site runs Rank Math** checkbox: blog posts then use Rank Math's variables. Only for sites that paste into Rank Math.
+
+*Schema on the live site*
+- **Check live schema**: grades what the pages already publish ("N of M clean"). Click a row to see what is wrong.
+
+*Page list*
+- Kind chips (each a filter): **All**, **N unconfirmed**, then one per kind (Home, Service, Location, Blog post…).
+- **Re-guess**: re-classifies every unconfirmed page now that the whole site is known. Pages you confirmed are left alone.
+- **Confirm N**: accepts the remaining guesses as they stand.
+- Table: #, Path, **Kind** dropdown (italic = a guess; picking one confirms it), Last modified, Listed in (which sitemap).
+
+**How to use it.**
+1. Check the **Website** field and click **Crawl sitemap**.
+2. Click **Re-guess**, then fix any wrong kinds with the dropdown and click **Confirm**.
+3. Click **Resolve** under Service areas and pick the right place where asked.
+4. Click **Build schema**, fix what it lists, then **Download** or **Copy** the blocks.
+5. Click **Check live schema** to see what the site publishes today.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| Crawl the sitemap into the page list | `run_site_inventory` | Write |
+| Read the page list with kinds and confirmed flags | `list_site_pages` | Read |
+| Re-guess unconfirmed kinds | `reguess_page_kinds` | Write |
+| Set a page's kind (confirms it) | `set_page_kind` | Write |
+| Confirm the guesses | `confirm_page_kinds` | Write |
+| Change the business facts the markup is built from | `get_project`, `update_project` | Read and Write |
+| Profiles that should be in sameAs | `profile_entries`, `upsert_profile` | Read and Write |
+
+**Not in the MCP yet.**
+- **Clear** (remove the whole page list).
+- **Resolve** service areas on Wikidata.
+- Picking a place match, or undoing a pick.
+- **Build schema**, **Download**, **Copy** (generating the markup).
+- **This site runs Rank Math** switch.
+- **Check live schema** (the live audit).
+
+**Related pages.** Client (business facts), Services, Pages.
+
+## Backlinks (`backlinks`)
+
+**What it's for.** One clean list of the client's backlinks, built from every tool's exports (Search Console, Ahrefs, Semrush,
+Mangools, DataForSEO) with nothing hidden. From here you check links, set spam aside, compare with competitors, and queue
+follow-up work.
+
+**Where the data comes from.**
+- Export files you import (CSV, Excel, ZIP) and links you paste. **Free.**
+- Competitors' links: their exports (imported as the competitor's) or an API pull. **Paid** for pulls.
+- Index checks (is the linking page in Google): DataForSEO or Serper, through the local companion app on this Mac. **Paid.**
+- Domain Rating: Ahrefs' free endpoint. **Free.** Site traffic: Ahrefs API. **Paid** (Ahrefs units).
+- Redirect traces: plain HTTP from the server. **Free.**
+
+**On the page.**
+
+*Header buttons*
+- **Verify settings** (shield icon): the local companion's URL and token with **Test connection**, the index-check provider
+  (None, DataForSEO with Standard ~$0.003 or Live ~$0.01 a query, or Serper), the Ahrefs key with **Check plan usage**, and the
+  LinkDetective token. Keys managed on the server show as such.
+- **Rebuild**: re-matches the imported rows into domains and links. No API, no cost.
+- **Report**: **Download CSV** (one row per link) or **Printable summary** (opens a page to print for the client).
+- **Import backlinks**: opens the import dialog.
+- Empty state: **Import backlinks** and **Load sample backlinks**.
+
+*Import backlinks dialog*
+- Drop or pick files. Each report is detected (Ahrefs Backlinks / Referring domains, Semrush Backlinks / Referring domains,
+  Mangools LinkMiner, GSC Latest links / Top target pages / Top linking sites); you can fix the report type and column mapping.
+- **Whose links are these?**: This client, a competitor, or **Another competitor…** (type its domain). A competitor's links go
+  to the server's market store, never into the client's own list.
+- **Paste links**: a list of URLs Search Console counted but didn't export, or brand-new links, with **Points at** (one of the
+  client's pages, optional).
+
+*Overview tab*
+- Notes when there is no GSC export, or only domain-level reports.
+- Tiles: referring domains per tool, **In 2+ tools**, **GSC coverage**; spam domains left out of the counts.
+- **Tool overlap** (which tools found which domains), **Classification breakdown** (Confirmed, GSC only, Not in GSC export,
+  Indexed · not in GSC export, Linking page not indexed), **Changes since previous import** (links and domains added or
+  removed).
+- **Imports** list with **Delete…** per import (asks; deletes that import's rows for real).
+
+*All Links tab*
+- **Verify bar** for crawler-only links: **Collect paid results (free)** (fetches DataForSEO results already paid for) and
+  **Verify indexation**, which shows the page count and cost, then **Run check**. A checkbox re-checks pages already verified
+  (paid again; results are kept 30 days). (paid: ~$0.003 a page standard or ~$0.01 live on DataForSEO, ~$0.001 Serper, asks
+  first)
+- **Views** (Confirmed, Editable (fixable), Ahrefs only, Semrush only, Mangools only, DataForSEO only, GSC only, Not in GSC
+  export, Dofollow, Nofollow/UGC, Lost) and **filters** on DR, traffic, UR, AS, Trust/Citation Flow, rel, type, anchor,
+  classification, found by, indexation, your verdict, link status, spam, pages and dates.
+- **Every link / One per page / One per domain** grouping. Search, Columns, **Export**.
+- Each row: a **Review** verdict button (Alive, Unclaimed listing, Link removed, Page 404, Site dead, Toxic) and a **Queue for
+  indexing** star.
+- When filters match nothing, it offers **Remove "<filter>"** or **Clear all filters**.
+
+*Link detail sheet (click a link)*
+- **Queue for indexing** / **Remove from queue** (removing asks first).
+- **Verify this link**: index check plus a live check of the page, through the companion. (paid: one index query, ~$0.003–0.01,
+  no extra confirm)
+- Source, target, presence per tool, verification, why it got its classification, attributes, metrics, timeline, all exported
+  columns.
+
+*Domains tab and Spam tab*
+- The same table split in two: clean domains, and domains set aside as spam.
+- **Check DR (free)**: fills in Domain Rating for the listed domains and updates matching Marketplace vendors.
+- **Check traffic (paid)**: estimate first, with **Only never checked / Also skip imported figures / Force re-check all**,
+  then **Run check**; **Stop** while it runs. (paid: Ahrefs units, 10 a site, asks first)
+- Per row: **Spam** toggle (move to Spam, restore, or undo a "not spam" mark; applies to every client), verdict button, **Source**
+  (add the domain to the Source Library), and a **Work Plan** button (add work about this domain).
+- Domain detail sheet: the same buttons, **Add links** (paste URLs from this site), its links with a verdict each, and **Live
+  Ahrefs data** with Domain Rating **Check (free)** and Organic traffic **Check (10 units)** or **Reuse (0 units)** when fresh.
+
+*Anchors tab*
+- **By anchor / By target page** switch, **Include spam** checkbox.
+- **Anchor profile** bar (branded, naked URL, exact, partial, generic, empty, other); click a type to filter.
+- Tables with Export. Opening an anchor shows each link using it with the sentence around it, and **Open in All Links**.
+
+*Compare tab*
+- **Pull from an API**: competitor, API (DataForSEO, Ahrefs, Semrush; greyed without a key), **up to N rows**, **one per
+  referring domain**, then **Estimate** and **Yes, pull ($X)**. (paid: DataForSEO ~$0.024 + $0.000036 a row; Ahrefs and Semrush
+  units, asks first)
+- **Keep competitors fresh**: Off / Monthly, API, rows each, one per referring domain; **Save** asks **Yes, $X** when switching
+  on. (paid: up to ~$1.40 a client a month, asks first)
+- **You vs your competitors**: referring domains, links, dofollow, pages with links, weight (an estimate), anchor mix per site.
+  **Hide spam** checkbox and **Refresh**.
+- Injected-spam warning: sites sending links to pages the client doesn't have, with **Mark all N as spam** (asks; applies to
+  every client) and **Show them**.
+- **Link gap**: sites linking to at least 1–4 competitors and not to the client. Per row **Spam** / **Not spam**, and **Plan a
+  link** (adds a planned link to the home page, branded anchor, this month).
+
+*Links to a page tab*
+- Paste a URL or path and **Show links** (or pick from **Most-linked pages**). Shows referring domains, links, dofollow domains,
+  new in 90 days, lost, what Google counts, other spellings counted as this page, a redirect warning with **Open that page**,
+  the anchor mix, the links (by link or **By domain**), and links planned or bought for it.
+
+*Redirects tab*
+- **Trace N new (free)** and **Re-trace all**: follows where each link target ends up.
+- Two numbers: links that stop counting if a redirect is removed, and links already wasted (dead end or loop).
+- Issue chips (Dead, Loop, Unreachable, Cross-domain, Redirect chain, Sent to homepage, Temporary redirect, http → https hop,
+  www hop) and **Export**.
+- **Links by property** (when the client has several domains) and **Trace other URLs** (paste URLs, **Trace these**).
+
+*Sources tab*
+- Coverage line (N of M sources present, missing, must-have missing).
+- **Client industries** chips (add or remove; universal sources always apply).
+- Filters: All / Present / Missing / **In my plan**, All / GMB / Website, category, search.
+- Each missing source: **Add to plan** (a to-do citation); once queued, a To do / Submitted / Live control and **Remove from
+  plan**. Each source also has archive and remove (remove asks; it is for every client).
+- **Add many** (paste domains, pick a category), **Export plan (N)**, **Export list**, **Manage library** (Source Library
+  dialog: **Load starter library**, **Add source**, edit, archive, **Delete for all clients**, and suggestions seen across
+  clients). Empty state: **Load starter library**.
+
+*Action Queue tab*
+- Status chips (All, To do, Submitted, Indexed, Gave up, Dismissed) and **Export**.
+- Each queued link: what it was when queued and what it is now ("now Confirmed!"), "Detected in GSC, mark Indexed?", a status
+  dropdown, an **Index / Disavow** toggle, a note, and a remove button.
+- Select rows for a bulk status, **Mark for disavow** or **Remove**.
+- **Export disavow.txt**: only links marked for disavow review, never the client's own domains; it warns that this can hurt
+  rankings and asks before **Download disavow.txt**.
+
+*Hard rules in the code*: spam marks are global (every client and competitor). A competitor's links never enter the client's
+own tables. "Not in the GSC export" is never written as "Google ignores it".
+
+**How to use it.**
+1. Export Backlinks from Ahrefs and Semrush, and Links from Search Console; click **Import backlinks** and drop them all in.
+2. Read **Overview**, then move obvious junk to **Spam** on the Domains tab.
+3. In **All Links**, filter to links Google doesn't seem to count and **Queue for indexing** the good ones.
+4. Work the **Action Queue**: set each link to Submitted, then Indexed.
+5. Use **Sources** to queue missing citations, and **Compare → Link gap** to **Plan a link** from sites that link to rivals.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| Overview: totals, tools, classification, rel, status | `backlink_overview` | Read |
+| All links with filters | `list_backlinks` | Read |
+| Referring domains | `refdomain_summary` | Read |
+| Links Google likely can't see (force-index candidates) | `backlink_gaps` | Read |
+| Index and live checks already run | `verification_results` | Read |
+| Anchor profile and top anchors | `anchor_report` | Read |
+| Links to one page | `links_to_page` | Read |
+| Set a verdict on a link or domain | `set_link_verdict`, `list_link_verdicts` | Write / Read |
+| Mark spam or not spam, undo it | `set_domain_flag`, `undo_domain_flag`, `list_domain_flags`, `quarantine` | Write / Read |
+| Injected spam sites | `injected_domains` (then `set_domain_flag`) | Read |
+| Domain Rating, read only (not saved) | `check_domain_dr` | Read |
+| Queue links, change status, kind or note | `queue_link_action`, `update_queue_item`, `action_queue` | Write / Read |
+| Import a competitor's export file | `import_competitor_backlinks` | Write |
+| Pull a competitor's links from an API | `pull_competitor_backlinks` (estimate first, then confirm) | Write (paid) |
+| Monthly competitor re-pulls | `set_competitor_pulls` | Write (paid) |
+| You vs competitors, link gap, anchor mix | `competitor_backlinks`, `link_gap`, `anchor_compare`, `backlink_gap` (one keyword) | Read |
+| Plan a link from a gap site | `create_link_plan_item` | Write |
+| Add work about a domain | `create_work_item` (subjectKind: domain) | Write |
+| Trace redirects, read traces | `trace_redirects`, `redirect_results` | Write / Read |
+| Sources checklist | `source_gap`, `citation_plan` | Read |
+| Queue a source, move it, remove it | `queue_citation`, `set_citation_status`, `unqueue_citation` | Write |
+| Client industries (Sources) | `update_project` (industry) | Write |
+
+**Not in the MCP yet.**
+- Importing the client's own backlink exports, **Paste links**, and **Add links** on a domain (the MCP imports competitors'
+  files only).
+- **Delete…** an import, **Rebuild**, **Load sample backlinks**.
+- **Report** (CSV and printable summary).
+- **Verify indexation**, **Collect paid results**, and **Verify this link** (paid index checks of the client's own links).
+- **Check DR (free)** that saves the numbers (the MCP's `check_domain_dr` reads only), **Check traffic (paid)**, and the
+  per-domain **Live Ahrefs data** checks.
+- Source Library upkeep: **Load starter library**, **Add source**, **Add many**, edit, archive, delete, and **Source** (add a
+  domain to the library).
+- **Remove** from the Action Queue (the MCP can only dismiss), **Mark for disavow** and **Export disavow.txt**.
+- **Verify settings** (companion, providers, keys, Ahrefs usage).
+
+**Related pages.** Link Plan, Link Marketplace, SERP Tracker (competitors), Imports, Work Plan.
+
+## Link Plan (`linkplan`)
+
+**What it's for.** The links planned and bought for one client, month by month, against that month's budget. Each link carries
+its target, anchor, vendor, price, status, the last check of the live page, and its placement kit (the article and author sent
+to the vendor). Nothing is deleted: a link not going ahead is "Cancelled".
+
+**Where the data comes from.**
+- Links planned by you or by Claude (many arrive from the MCP). **Free.**
+- The placement monitor re-checks live paid links weekly. **Free**; its monthly "is it indexed" check is about $0.002 a found
+  link, inside the daily limit.
+- LinkMap scores and site plans: LinkMap runs on your Mac and posts results back. $0 in RankLens (LinkMap caps its own spend).
+- Results: the Search Console store, 28/56/90 days before and after the link went live. **Free.**
+
+**On the page.**
+
+*Header*: **Month** dropdown and **Plan a link**.
+
+*Plan a link form*: Target page, Anchor type (Branded, Partial, Exact, Naked, Generic), Anchor text, Planned placement (Not
+decided, article, sidebar, footer, author bio, other), Vendor domain, Price, Currency, **Add** / **Cancel**.
+
+*Budget card*: **Budget for <month>** with **Save**, Committed (ordered or later, with fees), Left, and everything planned this
+month (warns when over the budget).
+
+*LinkMap panel*
+- **Send to LinkMap** switch: off for every client; turning it on asks **Yes, turn it on** / **Cancel**. Only changes from then
+  on are sent.
+- Job counts (queued, claimed, done, failed), **Check for changes now**, and per job **Cancel** or **Retry**.
+
+*Site plan (inside the LinkMap panel)*
+- **Plan these pages…** opens a form: pages (one per line) or a pattern, and why, then **Ask LinkMap**. LinkMap plans keep /
+  improve / merge / delete with a 301.
+- One card per page: click to approve (green) or reject (red). A page with clicks or backlinks to lose wears a red band and needs
+  a second click. An approved page becomes one Work Plan item; nothing changes on the site.
+- **Copy redirect list (N)** and **Verify redirects** (free trace of each approved 301).
+
+*Table controls*: who made it (everyone / Claude), **Show cancelled**, search, Filters, Columns, **Export**.
+
+*Table*: Target page (click to see its backlinks), Anchor, Vendor, Price, **Status** dropdown (Planned, Ordered, Live,
+Verified, Wrong target, Lost, Cancelled), Live URL, Last check (rel, where it lands, anchor match), LinkMap value / ROI (an
+estimate), **Open kit**, Work item (**Open**). Moving to Ordered is blocked if the kit has a hard block, and warns if there is
+no kit.
+
+*Placement kit sheet (Open kit)*
+- **Title**, **Article (HTML, with the link in it)**, Anchor type, Anchor text, Target URL.
+- **Author (a saved profile)** and **Byline** (only if different), **Add an author**.
+- **Images**: **Add an image**, alt text (required), caption, source, licence, remove.
+- **LinkMap's edit, use it?**: an edited article LinkMap wrote back, with **Use LinkMap's edit** or **Not now**. Your text is
+  kept either way.
+- **Before you order**: hard blocks first (the agency's name, an author who isn't a saved profile, the word "disavow"), then
+  warnings. Warnings never stop an order.
+- **Save kit**, **Mark ready**, **Mark sent** (what goes to the vendor is frozen).
+- **Copy for the order form**: a copy button on every field.
+- **Author profiles**: add, edit, archive or restore real people (name, bio used word for word, where they were confirmed,
+  headshot, social profiles with evidence).
+- **Where on the page** dropdown (saved at once).
+- **Costs**: Price, Fees, Currency, Paid on, Invoice / receipt number (never card or bank details), **Save costs**, **Attach
+  invoice (PDF or image)**.
+- **LinkMap score** for the planned or live link with **Score with LinkMap** / **Score again**, and its suggestions with **Apply**,
+  **Add to Work Plan** or dismiss (each shows what changes and asks a second click).
+- **Results**: clicks, impressions and position of the target page before and after the link went live, beside Google updates
+  and other work in that window.
+
+**How to use it.**
+1. Pick the month and set the **Budget**.
+2. Click **Plan a link** (or ask Claude), or use **Plan a link** from Backlinks → Compare → Link gap.
+3. Open the kit: write the article, pick a saved author, add images, and clear every hard block. **Mark ready**.
+4. Order from the vendor, set the status to **Ordered**, then **Mark sent**.
+5. When it goes live, add the Live URL; the check fills in and the status moves to Verified, Wrong target or Lost.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| The month's links, budget, committed and left | `link_plan` | Read |
+| Plan a link | `create_link_plan_item` | Write |
+| Change status, live URL, price, anchor, placement, vendor | `update_link_plan_item` | Write |
+| Set the month's budget | `set_link_budget` | Write |
+| Check a live link and save the result | `verify_link_placement` | Write |
+| Re-check live links now | `placement_recheck`, `placement_status` | Write / Read |
+| Costs, paid date, invoice number and file | `record_cost` | Write |
+| Write, edit, ready or send a kit | `create_placement_kit`, `update_placement_kit`, `get_placement_kit` | Write / Read |
+| Author profiles | `list_author_profiles`, `upsert_author_profile` | Read / Write |
+| Anchor mix after the planned links land | `anchor_plan_check` | Read |
+| Record what the live page says | `record_live_version` | Write |
+| Ask LinkMap to score a link, compare options, or plan pages | `request_linkmap_score` | Write |
+| LinkMap results, suggestions, revisions | `linkmap_results`, `linkmap_decisions`, `linkmap_workspace` | Read |
+| Apply, add or dismiss a suggestion; approve or reject a site plan card | `apply_linkmap_decision` | Write |
+| Site plan cards and redirect list | `linkmap_site_plan` | Read |
+| Check for changes, cancel or retry a job, verify 301s | `linkmap_scan_now`, `linkmap_job`, `linkmap_verify_redirects` | Write |
+| What links cost and did | `placement_report`, `link_spend` | Read |
+
+**Not in the MCP yet.**
+- The **Send to LinkMap** switch (the user's own switch, in the app).
+- **Use LinkMap's edit** / **Not now** on LinkMap's edited article (the MCP can read revisions only).
+
+**Related pages.** Backlinks (Compare, Links to a page), Link Marketplace, Link spend, Work Plan, Monthly PR.
+
+## Monthly PR (`pr`)
+
+**What it's for.** The client's press release for the month, version by version, and every place it was published. The count
+that matters, independent sources, sits beside the total number of placements.
+
+**Where the data comes from.**
+- Releases written by you or by Claude. **Free.**
+- Placements: URLs recorded here (unchecked, since the browser can't fetch other sites) or by Claude, who checks each one with a
+  404 control test. **Free.**
+- The placement monitor re-checks live placements weekly (free); its monthly index check is about $0.002 a found link.
+- The distribution cost is what you type in.
+
+**On the page.**
+
+*Header*: **Month** dropdown. Version chips with their status; **New version** once the latest is not a draft.
+
+*No release yet*: **Headline** and **Body**, then **Start the release**.
+
+*A draft*
+- **Headline**, **Body**, **Boilerplate**, **Links (one per line: url | anchor)**, **Save draft**. Saving changed copy drops
+  its fact check.
+- Blockers and warnings from the review show under the buttons.
+- **Approved by** (your name) and **Approve**: asks "Approve version N? Its copy is locked from then on." A failed fact check
+  blocks approval.
+
+*Fact check*
+- Each fact with a pass box, its evidence URL and a note. **Add fact** (a passing fact needs an http(s) evidence URL), **Save
+  fact check**. Shows the result, or "Not recorded".
+
+*After approval*
+- **Mark sent**, **Mark published** (status only moves forward).
+- **Distribution**: Distribution service, Cost, Sent date, **Save**.
+- **New version** (the copy is locked, so a change is a new draft with its own fact check and approval).
+
+*Where it was published*
+- Totals: placements, live, independent sources (and how many have a live link), how many can't be verified, warnings, and hosts
+  that answer 200 to pages that don't exist.
+- Table: Page, Status, HTTP, Link, Target, Control test, Indexed, First seen, Last checked, Network.
+- **Add URLs (one per line)** with **Organic pickup** and a **Published** date, then **Record**. Placements attach only to an
+  approved, sent or published version.
+
+*Hard rules in the code*: the agency's name and "disavow" are refused in the copy; approval locks the copy on the server.
+
+**How to use it.**
+1. Pick the month and click **Start the release** (or ask Claude to draft it).
+2. Edit the copy and **Save draft**.
+3. Fact-check each claim with an evidence URL and **Save fact check**.
+4. Enter your name and **Approve**, then send it and **Mark sent**; fill in Distribution.
+5. When pickups appear, have Claude record them (it runs the checks), or **Record** them here.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| Releases and versions for a client | `list_pr_releases` | Read |
+| Write the first draft, or start a new version | `create_pr_release` | Write |
+| Edit a draft, record the fact check and distribution, mark sent or published (needs the user's yes) | `update_pr_release` | Write |
+| Approve (preview first, then confirm with the user's yes) | `approve_pr_release` | Write |
+| Record placements with the 404 control test and link check | `add_syndication_urls` | Write |
+| Placements and independent sources | `pr_syndication_report` | Read |
+| Re-check live placements | `placement_recheck`, `placement_status` | Write / Read |
+| What PR cost and did | `placement_report` | Read |
+
+**Not in the MCP yet.**
+- None found.
+
+**Related pages.** Link Plan, Reports, Costs.
+
+# Part 5 · Plan & deliver
+
+## Game Plan (`gameplan`)
+
+**What it's for.** A short to-do list of the keywords and pages you want to push for one client, plus the citations you queued
+from Backlinks → Sources. Set a target, track the status, export it.
+
+**Where the data comes from.**
+- Game Plan items: added from a keyword or page's detail drawer ("Add to Game Plan"), or by Claude. Stored in the vault. Free.
+- Link building rows: the citations you queued in Backlinks → Sources (the Source Library checked against the client's
+  backlinks). Free.
+- Nothing on this page spends money.
+
+**On the page.**
+- Header
+  - **Created by: All / By Claude / By you** filters the keyword and page items by who made them (shown once there are items).
+  - **Export CSV** downloads the keyword and page items (type, keyword/page, target page, target position, priority, status,
+    notes). Not the link-building rows.
+- Progress card: counts of **to do / doing / done** and **% complete**, counting the keyword/page items and the link-building
+  rows together.
+- Link building section ("N sources from Backlinks → Sources"; only shows when something is queued)
+  - Each row: category, a **Present ✓** badge when a backlink tool already sees a link from that site (evidence, not a status),
+    and the source name as a link to where to go.
+  - **To do / Submitted / Live** sets the citation's status. This is the same record the Sources checklist and the Work Plan show.
+  - **Trash icon** (Remove from plan) takes the source off the plan. Nothing is deleted; queueing it again brings it back.
+  - **Export for VA** downloads the link-building list as a CSV named after the client (source, domain, category, status, "tool
+    sees a link", go-here URL, notes).
+- Keyword and page items (sorted: open first, then priority)
+  - Badges for type and priority, and a violet badge when Claude made or last changed it. Click the keyword or page to open its
+    detail drawer.
+  - **todo / doing / done** buttons set the status.
+  - **Remove** takes it off the Game Plan (archived, not deleted).
+  - **Priority** (high / medium / low), **Target position**, **Target page**, **Notes**: edited in place, saved when you leave
+    the box.
+- Empty state: tells you to add from a keyword or page ("Add to Game Plan") or from Backlinks → Sources.
+
+**How to use it.**
+1. Open a keyword or page anywhere in the app and click **Add to Game Plan**; queue citations in Backlinks → Sources.
+2. Open Game Plan and set each item's priority, target position and target page.
+3. Write what you plan to do in **Notes** (title rewrite, internal links, content gap).
+4. Move items through **todo → doing → done**; move citations through **To do → Submitted → Live**.
+5. Hand citation work to a VA with **Export for VA**.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| See the Game Plan items | `game_plan` (archived ones with `includeArchived`) | Read |
+| Add a keyword or page | `create_game_plan_item` | Write |
+| Change status, priority, target page/position, notes | `update_game_plan_item` | Write |
+| Remove an item (or bring it back) | `update_game_plan_item` with `archive: true` / `false` | Write |
+| See the link-building rows | `citation_plan` (or `source_gap` for the full checklist) | Read |
+| Queue a citation | `queue_citation` | Write |
+| Set To do / Submitted / Live | `set_citation_status` (`todo` / `submitted` / `live`) | Write |
+| Remove a citation from the plan | `unqueue_citation` | Write |
+
+**Not in the MCP yet.**
+- **Export CSV** of the keyword and page items (Claude can read them with `game_plan`, but cannot produce the file).
+- **Export for VA** link-building CSV (Claude can read the rows with `citation_plan`).
+
+**Related pages.** Work Plan (same link-building rows), Backlinks → Sources (where citations are queued), the keyword/page
+detail drawer (where items are added).
+
+## Work Plan (`workplan`)
+
+**What it's for.** The work you owe one client over the next three months, and a dated log of what you actually did, so you can
+line it up against what the rankings did next.
+
+**Where the data comes from.**
+- Work items: added by you, by Claude, from a playbook, from the Link Plan, from LinkMap, or by RankLens itself when it sees
+  proof (a verified link, a live press copy, a Google Business Profile change, a redirect that tests good). Stored in the vault.
+- "Ready to plan": proposals drafted from the Search Console store, open issues and drop alerts; LinkMap's pending suggestions;
+  Source Library citations not yet queued.
+- "Did it work?": the Search Console store, plus the server's daily rank checks, map grid and AI Visibility stores.
+- All free. Nothing on this page spends money.
+
+**On the page.**
+- Header
+  - Subtitle: open count, completed count, client name.
+  - **Month** picker: which month the Plan shows first (last month to five months ahead).
+  - **Draft from data**: opens the draft panel in "Ready to plan".
+  - **Add work**: opens the add form.
+  - The sidebar shows a badge on Work Plan with the number of open items planned for this month or earlier.
+- Add work form
+  - **Type of work**, grouped by area (On-page, Content, Technical, Off-page, Google Business, Reporting). Disavow is not
+    offered.
+  - **Which page / Which keyword / Which domain**, depending on the type.
+  - For **Redirect**: **Old address** and **New address**. RankLens tests it itself (every few hours, or "Test now") and marks
+    it done the day the old address answers 301 to a page that answers 200.
+  - **Note (optional)** becomes the title. **Do it in** (month) and **Due day (optional)**, kept inside that month.
+  - **Already done** + **On what date**: logs finished work straight into the Log with its real date.
+  - **Add** / **Cancel**.
+- Progress strip (for the chosen month): **Planned / In progress / Done / Overdue** cards with counts and %, and a bar
+  ("6 of 12 done"). Clicking a card filters the list to that status; clicking again clears it.
+- Tabs: **Plan** and **Log (N)**.
+- Filters: **Search the work**, **Area**, **Status** (Plan tab only: Any, Planned, In progress, Done, Overdue), and
+  **Created by: All / By Claude / By you**.
+- Plan tab
+  - Groups, each folding open/closed: **Overdue**, **This month**, **Next month**, **Month after**, **Other months**,
+    **Link building** (queued citations; no month), **Dropped** (closed by default).
+  - Each row: task title (click to open), area chip, kind, Claude badge, **Target** (page, keyword, domain or whole site),
+    **Why / evidence** (the reason, its source and date), **Priority** menu, **Due** (month, day, red when overdue),
+    **Status** menu (Planned, In progress, Done, Dropped), and an arrow to open the row.
+  - Choosing **Done** asks **When was it done?** with a date (default today) and **Log it** / **Cancel**, so a week of work is
+    not all logged on one day.
+  - Opened row
+    - Details: kind, date added, notes, the page link, and where it came from ("From the link plan…" or "From the playbook…",
+      click to go there).
+    - Evidence & source: the reason, source and date, keyword, competitor pages, "Done by evidence" proof. For a redirect item:
+      the last test result and **Test now**.
+    - After completion (done items, or when a client line exists): **What changed after this** + **Save**; **What the client
+      reads about this** (one plain sentence for their report; refused if it breaks a rule) + **Save** or
+      **Use the standard wording**; **Did it work?**.
+    - Change: **Month** (move it), **Due day** + **Clear**, and **Reopen** (done items; asks first, since it clears the done date
+      and proof), **Restore** (dropped items; comes back into this month if its month has passed), or **Drop** (kept in Dropped,
+      can be restored).
+  - Link building group: the same rows as on the Game Plan: **To do / Submitted / Live** and **Remove from plan**.
+- Ready to plan panel (beside the plan on wide screens; folds above it on narrow ones), with a count
+  - **From the data** → **Draft from data** opens "Draft a monthly plan": pick **For** (month), press **Draft** (or
+    **Draft again**). It reads the last 28 settled Search Console days against the 28 before, open issues and drop alerts, and
+    lists proposals with priority, kind and reason, all ticked. Untick what you don't want, then **Add N to (month)**.
+    **Show N skipped** lists what it left out and why. **Close**. Without Search Console it can only draft from issues,
+    alerts and the monthly report. Nothing is added until you press Add.
+  - **From LinkMap · N**: each pending suggestion or page change with its reason, date and evidence pages. Pick a **month**,
+    then **Add to plan**, or **Dismiss**. Out-of-date ones can't be added ("score it again"). **Apply it to the planned link
+    instead** opens **Apply / Add to Work Plan / Dismiss**; Apply and Add show what will change and wait for **Yes, apply** /
+    **Yes, add it**. A page-role decision asks you to pick which page should rank (nothing preselected).
+  - **Citations not on the plan · N**: Source Library sources with no link seen and not queued, must-have and core first.
+    **Add to plan** queues one. **Show all N** / **Show fewer**.
+- Log tab
+  - A note: "Done by evidence" items were seen by RankLens on the day shown; other dates and observations are your word.
+  - Each finished item: **done date** (editable), title, area, page, "Done by evidence" line, **What the client reads about
+    this**, **What changed after this** + **Save**, **Reopen**, and **Did it work?**.
+- Did it work? (on done items, read only when clicked)
+  - Search Console part: clicks, impressions and position 28, 56 and 90 days before vs after, judged against the whole site,
+    with Google updates, notes and other work in the same window. A verdict chip (improved / declined / mixed / too soon …).
+  - "Rankings, map and AI" part: the daily rank checks, map grid and AI Visibility before vs after, judged against untouched
+    keywords, with readings counts and the control used.
+  - **Close**.
+
+**How to use it.**
+1. Pick the month at the top. Press **Draft from data**, untick what you don't want, and press **Add**.
+2. Add anything else with **Add work** (set the month and, if it matters, a due day).
+3. Work down **Overdue** and **This month**; set rows to **In progress**, then **Done** with the real date.
+4. In the **Log**, write what changed and the client's one-line sentence.
+5. A few weeks later, press **Did it work?** on finished items.
+6. Check **Ready to plan** for LinkMap suggestions and missing citations.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| See open work by month | `work_plan` | Read |
+| Filter work (status, month, area, overdue, due before, created by) | `list_work_items` | Read |
+| See the Log (finished work, newest first) | `work_log` | Read |
+| Every client's open work for a month | `work_across_clients` | Read |
+| Valid work kinds | `list_work_kinds` | Read |
+| Add work (incl. "Already done" and a redirect to test) | `create_work_item` (`status: done` + `doneOn`; `redirect: {from,to}`) | Write |
+| Add many at once | `bulk_create_work_items` | Write |
+| Change status, priority, month, due day, notes, observed, client line, done date | `update_work_item` | Write |
+| Mark done with a date and observation | `complete_work_item` | Write |
+| Drop / Reopen / Restore | `update_work_item` (`status: dropped` / `doing` / `planned`; for Restore also set `plannedFor` to this month, as the app does) | Write |
+| Draft from data | `draft_monthly_plan`, then `bulk_create_work_items` with the chosen items | Read, then Write |
+| LinkMap suggestions: list, add to plan, apply, dismiss | `linkmap_decisions`, `apply_linkmap_decision` (`add` / `apply` / `dismiss`; `choice` for page-role, the owner's pick) | Read / Write |
+| Citations not on the plan, and queueing one | `source_gap`, `queue_citation` | Read / Write |
+| Link building rows: status and remove | `citation_plan`, `set_citation_status`, `unqueue_citation` | Read / Write |
+| Redirect "Test now" (and the proof pass) | `evidence_run_now` | Write |
+| Did it work? (Search Console part) | `work_results` | Read |
+| Did it work? (rankings, map, AI part) | `change_outcome` | Read |
+| Tie a work item to the issue it fixes | `link_issue_to_work_item` | Write |
+
+**Not in the MCP yet.**
+- None found.
+
+**Related pages.** Game Plan, Timeline (work marked done shows as a dot), Link Plan (planned links make work items), Campaigns
+(playbooks), Issues, Backlinks → Sources, Work · all clients.
+
+## Timeline (`timeline`)
+
+**What it's for.** One chart per client, page or keyword showing what the rankings did, with a dot for everything that was done
+or seen, so you can see what happened before a move.
+
+**Where the data comes from.**
+- The line: the server's daily Google rank checks (falls back to Search Console average position when there are fewer than
+  3 readings), Search Console clicks, the map grid (share of points in the top 3), or AI Visibility (share of answers naming
+  the client).
+- The dots: logged changes, page-watch changes, work marked done, links live or lost, the client's Google Business Profile
+  changes, Google updates, site issues, page patches handed over. The dashed line is the project start date.
+- All read from the server's stores. Nothing here spends or fetches.
+
+**On the page.**
+- Header: **Log a change** opens the Log a change dialog (pre-filled with the page or keyword you are viewing). Pick what
+  changed (Title, Meta description, Content, Schema, Internal links, Google Business Profile, Technical, Other), the date
+  (default today), the page, keywords and a note. Only the kind is required. It lands on the timeline as a "Logged change" dot.
+- **What the line shows**: **Position / Clicks / Map coverage / AI named-in**.
+- **For**: **The whole client**, **A page** (pages with tracked keywords), or **A keyword** (active tracked keywords).
+- **How far back**: **6 months / 12 months / 2 years**.
+- Chart: the line, coloured dots for events (click one to select its day; click again to clear), the "Work started" dashed
+  line, a colour key, and a source line saying which store the numbers came from and that a dot is not proof.
+- Events list
+  - With no dot picked: the newest 8 events ("Click a dot for what it was").
+  - With a dot picked: everything on that day, each with date, source, title, before → after, detail, keywords, page, and a
+    **Did it work?** button (not for Google updates).
+
+**How to use it.**
+1. Pick the client, then **Position** and **12 months**.
+2. Switch **For** to the page or keyword you care about.
+3. Click a dot near a rise or drop to see what happened that day.
+4. Press **Did it work?** on that event for the before/after reading.
+5. When you change something on the site or profile, press **Log a change** so it shows up next time.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| Events and the chart's line (metric, scope, range) | `client_timeline` (`metric`, `scope`, `value`, `since`, `until`, `source`) | Read |
+| Did it work? on an event | `change_outcome` (`day`, `scope`, `value`, `event`); `work_results` for finished work items | Read |
+| Log a change | `add_annotation` (`kind`, `date`, `label`, `url`, `keywords`, `note`) | Write |
+| Fix a logged change (date, label, kind, page) | `update_annotation` | Write |
+| List logged changes | `list_annotations` | Read |
+| Search Console line with annotations | `gsc_history` | Read |
+| Rank line | `rank_history` | Read |
+| Page-watch changes | `page_changes` | Read |
+| The start date the dashed line uses | `get_project`, `client_baseline` | Read |
+
+**Not in the MCP yet.**
+- None found.
+
+**Related pages.** Work Plan (work done), Client → Business (start date), SERP Tracker (rank checks), Local (map grid), AI Visibility,
+Reports.
+
+# Part 6 · Client setup
+
+## Client (`client`)
+
+**What it's for.** The client's record: the business, the shop's pin, the owner, the services they sell, the profiles they
+hold, and what they wrote in their intake form. Every other page reads it.
+
+**Where the data comes from.**
+- What you type here, imported records files, intake files, and Claude. Stored in the vault.
+- Services: the page list comes from the site crawl (Schema page); link counts from the imported backlinks; keyword state from
+  the SERP Tracker roster.
+- Location: the client's Google listing found in map checks already stored (free), or one paid map check.
+- Baseline: written by the server from its own stores when the start date is saved.
+- Paid: only **Find my listing** on the Location tab (one Google Maps check, about $0.002, asks first).
+- Not on this page: the Search Console connection (Imports), the "Send to LinkMap" switch (Link Plan), rank and map schedules
+  (SERP Tracker and the local screens).
+
+**On the page.**
+- Header
+  - **Fill from intake** (when intake answers exist): lists fields it can fill from the client's answers, each with the answer
+    it read. Tick or untick, then **Apply N**. "Answers it will not guess at" are listed for you to place. Blocked while
+    Business/Owner edits are unsaved. **Close**.
+  - **Import records**: pick a JSON file or paste it, then **Import**. A records file (keyed by domain, for all clients) fills
+    blanks only. An intake file (keyed by client name) replaces an answer whose text changed. Clients it couldn't match show
+    a card: **Choose a client…**, then **Attach N answers** (or **Replace**, which deletes another client's answers; asks
+    twice). **Close**.
+- Empty-record prompt: **Prefill from project** (name, website, US) and **Seed N profiles**.
+- Save bar (Business and Owner tabs): says if changes are unsaved, **Discard**, **Save**. Leaving the tab or client with unsaved
+  changes asks first.
+- Tabs: **Business**, **Location** (reads "Location · confirm" until the pin is confirmed), **Owner**, **Services**,
+  **Profiles (N)**, **Intake (N)**.
+- Business tab
+  - **Project start date**: the day the SEO work began. Saving it makes the server write a locked baseline (Search Console,
+    rankings, map, AI answers, reviews, links). Changing it asks first; the old baseline is kept. **Write the starting point
+    now** writes it at once (otherwise within a few minutes). Shows when it was locked and any earlier ones kept.
+  - **Matched domain**: the site every rank, SERP, AI, map and backlink check matches the client on, and where it came from.
+    Changing it asks first.
+  - Identity: **GMB name**, **Legal name**, **Type of business** (Window tint, Auto detailing, PPF / wraps, Auto body, Car wash,
+    Auto repair, Other), **Website**.
+  - Contact: **Phone**, **Email**, **Price range**, **Logo URL**, **Disambiguating description**, **Service radius (miles)**.
+  - Address: **Street**, **Suite / unit**, **City**, **State**, **ZIP**, **Country**, **Latitude**, **Longitude** (or paste the
+    "lat, lng" pair from Google Maps).
+  - **Opening hours**: per day, opens / closes, and a "Closed all day" tick.
+- Location tab ("Where rankings are checked from")
+  - A warning until the pin is confirmed: checks run from the middle of the city.
+  - Map with the pin, the listing's name and address, and the coordinates.
+  - **Confirm this is the shop** (only you can do this), **Move pin** → drag → **Save this position** / **Cancel**,
+    **Use another listing** (click a grey dot), **Stop using this pin**.
+  - With no listing found: **Find my listing** → shows the cost → **Yes, look for it ($X)** / **Cancel**
+    (paid: ~$0.002, asks first). **Use the coordinates saved under Business**. Or type **Latitude** / **Longitude** and
+    **Place the pin**.
+- Owner tab: **First name**, **Last name**, **Goes by**, **Role** (Owner, Founder, CEO, Other), **Job title shown**,
+  **Photo URL**, **Phone**, **Email**, **Gender** (for your reference only), **Date of birth**, **Education**, **Occupation**,
+  **Disambiguating description**, **Short bio**.
+- Services tab
+  - **Add a service** box + **Add service**. **Add N from the crawl** (when crawled service pages have no service yet): makes
+    them with names proposed from the URLs, shown as "proposed" until confirmed.
+  - Each service card (click to open) shows links / referring domains to its page, keyword count and money keywords, a
+    **Core** badge, and tiers count.
+  - Opened card
+    - **Service name** (editing it confirms it) and **Confirm** for a proposed name.
+    - **Page**: pick from the crawled pages (service pages first), with a link out.
+    - **Brands**: **Add a brand…** from the catalogue; **New** adds a brand or film line (name, official site, category) to
+      the catalogue.
+    - **Core service** tick: one the client most wants to win. LinkMap and Market read it.
+    - **Main keyword**: one of the active tracked keywords; competitors for this service are chosen on it.
+    - **Target keywords**: add comma-separated, Enter. Each chip has **$** (mark or unmark as a money keyword; marking also
+      tracks it), **●** (track in the SERP Tracker, or retire it), **×** (remove from this service).
+    - **Tiers & pricing**: **+ add tier**, then tier name, price (with the currency read back), warranty, notes, trash.
+    - **Notes**.
+    - **Remove service** (asks first; tiers, brands and keywords go with it).
+- Profiles tab
+  - "N of M live · N never checked" and **Add missing defaults** (seeds the standard rows, never overwrites).
+  - Three tables: **Business**, **Owner**, **Ops / Access**. Each row: **Platform**, **Have it** (the client controls it),
+    **Status** (Live (verified) / Not created / Unknown — needs check), **Profile URL**, **Links back** (bio links to the
+    site), **In sameAs** (already in the live site's schema), **Checked** (date), and a trash icon (remove).
+  - **+ add** / **+ Add a platform…**: type a name, Enter to add (a duplicate name is refused), Esc to close.
+- Intake tab (the client's own words; shown, never edited)
+  - **Search the answers…**, counts, and **Wrong client?** → **Delete all N?** → **Delete** / **Keep** (removes every answer
+    filed against this client, for a misfiled import).
+  - Each answer, by section: a tick (you have acted on it), the question, the answer word for word, its field id, date,
+    **copy**, where it was carried to, and a suggested target with the value it read: **Use it** / **Write again** (a service
+    target asks **which service?**). Blocked while Business/Owner edits are unsaved.
+  - **Your note** box beside each answer (saved when you leave it).
+
+**How to use it.**
+1. Business tab: set the **Project start date** first, then check the **Matched domain**.
+2. Fill the business facts and hours (or **Fill from intake** / **Import records**), then **Save**.
+3. Location tab: confirm the shop's pin, or find it and confirm.
+4. Owner tab: fill the person behind the business, then **Save**.
+5. Services tab: add each service, pick its page, keywords, main keyword, tiers; tick **Core** for the ones they most want.
+6. Profiles tab: **Seed** the rows, then fill URLs and status as you check each one.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| Read the whole record and what is missing | `get_project` | Read |
+| Business and owner facts, hours, coordinates, service radius | `update_project` (`business`, `owner`) | Write |
+| Project start date | `update_project` (`startedAt`, the owner's date; never guess) | Write |
+| Read the baseline | `client_baseline` | Read |
+| Matched domain | `set_project_domain` (or `update_project` `domain`) | Write |
+| Prefill from project | `update_project` with the name and website | Write |
+| Shop pin: show it, suggest one, find the listing | `set_home_point` (`listing` or `lat`/`lng`; `find: true` + `confirm: true` spends ~$0.002) | Read / Write |
+| List services | `list_services` | Read |
+| Add or change a service (name, confirm, page, brands, keywords, tiers, notes, Core, main keyword) | `upsert_service` | Write |
+| Pages to pick from | `list_site_pages` | Read |
+| Track a keyword / mark money | `add_tracked_keyword` (`tier: money`), `update_tracked_keyword` | Write |
+| Retire a tracked keyword | `update_tracked_keyword` (`status: retired`) | Write |
+| Read profiles | `profile_entries` | Read |
+| Seed the standard profile rows | `seed_profiles` | Write |
+| Add or change a profile row | `upsert_profile` | Write |
+| Read intake answers | `intake_answers` | Read |
+| Tick an answer or add a note | `update_intake_answer` (`applied`, `notes`) | Write |
+| Carry an answer into the record ("Use it") | `carry_intake_answer` | Write |
+
+**Not in the MCP yet.**
+- **Import records** (records file or intake file) and **Attach / Replace** for unmatched intake clients.
+- **Wrong client?** (delete every intake answer filed against a client).
+- **Fill from intake** as one reviewed batch (Claude can only carry answers one by one with `carry_intake_answer`, giving the
+  value itself).
+- **Write the starting point now** (the server writes it on its own within about 10 minutes).
+- **Confirm this is the shop** and **Stop using this pin** (confirming is the owner's alone, by rule; `set_home_point` only
+  suggests).
+- Owner **Date of birth** and **Gender** (app only, by rule).
+- **Remove service**.
+- **Add N from the crawl** in one click (Claude can add services one at a time with `upsert_service`).
+- **New** brand into the brand catalogue (with its official site and category).
+- **Remove** a profile row (trash icon).
+
+**Related pages.** Imports (Search Console, files, keys), Schema (crawl and page kinds the Services tab uses), SERP Tracker
+(tracked keywords), Link Plan (LinkMap switch), Reports (baseline, "Since we started").
+
+## Imports (`imports`)
+
+**What it's for.** Where data comes in: connect Google Search Console, upload exports, bring in backlinks, and manage the API
+keys, integration tokens and backups.
+
+**Where the data comes from.**
+- Google Search Console through the RankLens companion (free; Google's API costs nothing).
+- Files you upload: Search Console exports (ZIP, CSV, Excel), backlink exports (Ahrefs, Semrush, Mangools, Search Console Links).
+- Backlink APIs: DataForSEO, Ahrefs, Semrush (paid; each fetch shows its cost first and stays inside the server's daily spend
+  limit).
+- Backups: Cloudflare R2 (free up to 10 GB across both RankLens buckets).
+
+**On the page.**
+- Header: **Load sample data** makes (or opens) an "Acme Plumbing (Sample)" client with two snapshots.
+- Connect Google Search Console
+  - Only the owner connects Search Console. Claude never does it on its own.
+  - If the companion is off or its token is wrong: **Companion settings**. If signed out: **Sign in again**.
+  - One-time setup: paste a Google OAuth **Client ID** and **Client secret** (instructions and the redirect address are shown),
+    **Save**.
+  - **Connect Google Search Console** (or **Reconnect…** when Google stopped accepting the saved connection).
+  - Connected: **Switch account**, **Disconnect**, **Refresh properties**.
+  - **Property** picker for this client, with a warning when the property's site isn't the client's, and a tip to prefer a
+    Domain property (sc-domain:).
+  - On a local (not hosted) setup only: **Start date**, **End date**, **Coverage** (all keywords + keyword×page, or keywords
+    only).
+  - **Sync now**: saves the property for this client and syncs. A new property, or one on another site, asks first. Hosted,
+    the first sync stores all 16 months, then the server adds new days on its own every six hours.
+- Import a file (GSC export)
+  - Drop zone (or click): ZIP, CSV or Excel; the Queries / Pages / Dates tables are detected.
+  - **Snapshot label**, **Range start / Range end (optional)**, **Consolidate URLs** tick (merge www/non-www, drop tracking
+    and trailing slashes), **Import snapshot**, **Cancel**. A file for another domain asks first.
+  - Progress bar with **Cancel**. Result: "Import complete" + **Go to Today's Focus →**, or "Import problem".
+- Snapshots in this project: each with label, source, search type, "top 1,000 (GSC cap)" badge, range and counts, and a trash
+  icon (delete; asks first).
+- Search Console data in this browser
+  - **Review** counts each client's snapshots and rows.
+  - **Keep** ticks per client, and "Kept clients keep only one snapshot each".
+  - **Delete for unchecked clients** → type **DELETE** → **Delete** / **Cancel**. Deletes here and on the server copy; can be
+    re-synced from Google.
+- Backlinks
+  - **Whose links**: this client, a saved competitor, or **Another competitor…** (type the domain).
+  - Export files: **Upload files** opens the import dialog (CSV, Excel, ZIP from Ahrefs, Semrush, Mangools, or Search Console's
+    Links report for the client; column mapping; a paste-a-list option).
+  - Fetch through an API: pick **DataForSEO / Ahrefs / Semrush** ("no key yet" ones are greyed), **up to N** rows
+    (250 to 20,000), **one per referring domain**. **Estimate for (domain)** → **Yes, fetch (cost)** / **Cancel**
+    (paid: DataForSEO ~$0.024 + $0.000036 a row; Ahrefs and Semrush in units; asks first). A competitor fetched here is added
+    to the client's competitor list.
+- API connections (DataForSEO, Ahrefs, Semrush)
+  - API keys are typed here only, kept on the server only, and never shown again (only the last four characters).
+  - **Add key / Replace key** → fields → **Save and test**. **Test connection** (free). **Remove** (keys saved in the app).
+- Integration tokens (for LinkMap and other apps)
+  - **Name**, scope ticks (**read**, **jobs**, **results**), **Make a token**. The token shows once: **Copy**, **Done**.
+  - Each token: scopes, made, last used, and **Revoke** (asks first).
+- Backups
+  - Last backup, what is in it, what is kept, last restore test, space in R2, size on the server.
+  - **Change the cap** → GB → **Save** (over 10 GB asks first, it can cost money). **Back up now**,
+    **Run the restore test now**, **Check sizes now**.
+
+**How to use it.**
+1. Open the client. In **Connect Google Search Console**, pick its **Property** and press **Sync now** (you do this, not
+   Claude).
+2. To bring in links, choose **Whose links**, then **Upload files** or **Estimate** → **Yes, fetch**.
+3. Add or replace API keys under **API connections** and press **Test connection**.
+4. For LinkMap, make a token under **Integration tokens** and copy it once.
+5. Glance at **Backups** to see the last backup and restore test.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| Search Console state for every client | `gsc_status` | Read |
+| Pick a property for a client (only when the user asks, and after their yes) | `connect_gsc_property` (preview, then `confirm: true`) | Write |
+| Sync now (client already connected) | `gsc_sync_now` | Write |
+| Keep syncing on or off | `gsc_track` | Write |
+| What Search Console data is stored | `list_snapshots`, `gsc_history` | Read |
+| Hide pages from Search Console numbers | `set_exclusions` | Read / Write |
+| Store sizes | `storage_usage` | Read |
+| Competitor backlink export upload | `import_competitor_backlinks` | Write |
+| Competitor backlink API fetch | `pull_competitor_backlinks` (estimate, then `confirm: true`; spends) | Write |
+| Read the client's own backlinks and imports | `backlink_overview`, `list_backlinks`, `refdomain_summary` | Read |
+| Which API keys are set, and today's spend | `spend_status` (true/false only, never a key) | Read |
+| Backup status | `backup_status`, `offsite_backup_status` | Read |
+
+**Not in the MCP yet.**
+- Search Console OAuth setup, **Connect**, **Reconnect**, **Switch account**, **Disconnect**, and **Companion settings** (the
+  owner's, by rule).
+- Import a Search Console export file as a snapshot (label, range, Consolidate URLs).
+- Delete a snapshot.
+- **Load sample data**.
+- Search Console data in this browser: **Review** and **Delete for unchecked clients**.
+- Upload the client's own backlink exports (incl. Search Console Links and the paste-a-list option).
+- Fetch the client's own backlinks through an API (`pull_competitor_backlinks` is for competitors only).
+- API keys: **Add / Replace / Remove / Test connection** (keys are entered only in the app, by rule).
+- Integration tokens: **Make a token** and **Revoke**.
+- Backups: **Back up now**, **Run the restore test now**, **Check sizes now**, **Change the cap**.
+
+**Related pages.** Client (the matched domain the checks use), Backlinks (Overview, Compare, Sources), Today's Focus, Link Plan
+(LinkMap, which uses the integration token), Costs (spend).
+
+# Part 5: Agency pages (all clients) and pages outside the sidebar
+
+These pages sit under **All clients** at the bottom of the sidebar. They belong to no one client, so they stay open when you switch
+client. After them come the screens and dialogs you reach without the sidebar.
+
+Most tables here share one toolbar: a **search box** (with a **regex** toggle), **Filters**, **Columns** (show or hide columns) and
+**Export** (the rows on screen to a CSV file). Through the MCP, Claude gets the same rows as data instead of a file.
+
+---
+
+# Part 7 · All clients and the agency
+
+## Link Marketplace (`marketplace`)
+**What it's for.** One directory of sites that sell links, shared by every client: price, metrics, contacts, tags and your decision
+on each site.
+
+**Where the data comes from.**
+- Vendor rows you keep in the vault (free).
+- Ahrefs exports you download yourself and drop in: referring domains, DR, traffic (free here).
+- Sellers' price sheets as CSV (free).
+- LinkDetective's API for prices and seller contacts (paid: 1 LinkDetective quota per domain sent).
+- Ahrefs' API for a live check on one vendor: Domain Rating is free (0 units); organic traffic costs 10 Ahrefs units. Values are shared
+  with Backlinks for 30 days, so a fresh one is reused for free.
+
+**On the page.**
+- Header
+  - **Verify settings** (shield icon): opens the Verification settings dialog: local companion URL and token, index-check provider
+    (none, DataForSEO, Serper) and its keys and mode, the Ahrefs API key, the LinkDetective API token. Same dialog as on Backlinks.
+  - **Import** menu, three choices:
+    - **Referring domains (Ahrefs CSV)**: pick a file, or drop one anywhere on the page. Nothing is written until you confirm.
+    - **Price sheets (CSV)**: one or more sellers' lists of domains, prices and contacts. Adds or updates vendors. Free.
+    - **Ahrefs data for your vendors**: any Ahrefs exports. Updates DR and traffic on vendors already here and logs a backlink-scan
+      date from the file name. Never adds vendors. Free.
+  - **Look up domains**: paste domains, one per line. New ones are added and priced on LinkDetective. Has its own **Force re-check**
+    tick. Opens the confirm dialog below (paid: 1 quota per domain, asks first).
+  - **Refresh from LinkDetective** (reads "Refresh filtered…" when a tab, search or filter narrows the list): checks exactly the
+    vendors on screen. Without Force re-check it only sends vendors LinkDetective was never asked about (paid: 1 quota per domain,
+    asks first).
+  - **Add vendor**: type a domain, then the vendor's panel opens so you can fill in the rest.
+- **Force re-check** tick (under the header): also spend quota on domains that are already priced or already answered. Rejected
+  vendors are never re-priced.
+- **Confirm dialog** (every paid LinkDetective path goes through it)
+  - Shows the quota this run will spend in large type, the quota left as last seen, and what is left after the run.
+  - For a file: rows in the file, unusable rows, duplicates, and what happens to each group (priced already: metrics and tags only;
+    no price and never asked: will be priced; new: added, then priced).
+  - **Also re-ask** tick for vendors LinkDetective answered before with no price (adds their count to the cost).
+  - **Tags to apply to every vendor this import touches.**
+  - **Skip pricing lookups**: import metrics and tags only, spend nothing. Switched on for you if the cost is more than the quota
+    last seen.
+  - **I understand this spends N LinkDetective quota**: must be ticked when a run is over 1,000 domains or more than the quota left.
+  - **Run — spend N quota** (or **Run — no quota spent**), or **Cancel**.
+- While a run goes: a progress panel with **Stop after this batch**. Everything already priced is saved.
+- After a run: a result line, **Retry N failed domains** (goes back through the confirm dialog), and lists of domains not found or
+  matched with **Copy list**, **Download .csv** and dismiss.
+- **Resume banner** for an unfinished run: **Resume** (asks again before spending) or **Discard** then **Yes, discard** / **Keep
+  it**. A run is never resumed by itself.
+- **Status tabs**, each with a live count: **All**, **Available**, **Shortlisted**, **Contacted**, **Purchased**, **Rejected**, and
+  **Needs data** (no price and no decision yet: your research queue). A rejected vendor shows only under Rejected.
+- **Tag filter**: pick tags (a vendor matching any of them shows), or **No tags**. It says how many vendors match.
+- **Table**: **star** (shortlist; stops working once a vendor is Contacted or Purchased), **thumbs-down** (reject, works at every
+  status), Domain (a "needs data" badge when there is no price), Status, Min price, Avg price, Median, DR, Traffic, Ref domains,
+  Sellers, Contacts, Last backlink scan, Tags, Notes. A starred row stays in place until you change tab, so the next click lands
+  where you aimed.
+- **Vendor panel** (click a row)
+  - Star and reject buttons, **Status** dropdown, **Tags**.
+  - **Live Ahrefs data**: Domain Rating and Organic traffic, each with **Check**, or when a fresh value exists **Reuse (0 units)** and
+    **Re-check** (traffic: paid, 10 Ahrefs units; the price is on the button, no extra prompt; the daily spend limit applies).
+  - **Pricing**: Min price, Avg price, Median price, Sellers (editable), and when LinkDetective was last asked.
+  - **Link profile (from import)**: last backlink scan, ref. domains, backlinks, keywords, top traffic country, DNS error and Google
+    News badges.
+  - **Contacts**: add an email or URL with an optional label; remove one.
+  - **Notes**: saved when you leave the box.
+
+**How to use it.**
+1. Export a competitor's referring domains from Ahrefs and drop the CSV on the page.
+2. Read the confirm dialog. Tick **Skip pricing lookups** if you only want the domains and metrics, or let it price the new ones.
+3. Work the **Needs data** tab: star the good ones, reject the junk.
+4. For sites with no LinkDetective price, email them and type the price into the vendor panel.
+5. Use **Shortlisted** to pick vendors for a client's Link Plan.
+
+**For Claude (MCP).**
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| Search the directory (tag, status, needs data, DR, traffic, price, country) | `list_vendors` | Read |
+| One vendor in full, with the Link Plan items that used it | `vendor_detail` | Read |
+| Add a vendor, or set price, tags, contacts, notes, status | `upsert_vendor` | Write |
+| Star, contact, buy or reject a vendor | `update_vendor_status` | Write |
+| Quick DR look-up for up to 50 sites (free; saves nothing) | `check_domain_dr` | Read |
+| See today's Ahrefs units used and which keys are set | `spend_status` | Read |
+
+**Not in the MCP yet.**
+- Importing an Ahrefs referring-domains CSV (the classified plan and the pricing run).
+- Importing sellers' price sheets in bulk (`upsert_vendor` does one vendor per call).
+- Importing "Ahrefs data for your vendors": DR, traffic and the backlink-scan date. `upsert_vendor` cannot write DR or traffic.
+- Any LinkDetective lookup: **Look up domains**, **Refresh from LinkDetective**, Force re-check, and Stop, Resume, Discard or Retry
+  of a run.
+- The live Ahrefs **Check** / **Re-check** on a vendor that saves DR or traffic. `check_domain_dr` reads DR only and saves nothing;
+  there is no traffic check.
+- The Verify settings dialog (companion, index-check provider, Ahrefs key, LinkDetective token).
+
+**Related pages.** Link Plan (buys a vendor's link for a client), Backlinks (shares the DR/traffic checks and Verify settings), Link
+spend.
+
+---
+
+## Link spend (`linkspend`)
+**What it's for.** What links cost and which ones are working now, per client or per vendor.
+
+**Where the data comes from.**
+- Every client's Link Plan items (free): price plus fees, paid date, status, and the last placement check.
+- A link counts once it is ordered or later. Cancelled and not-yet-ordered links are not spend. Months are the month a link is
+  planned for.
+- Money is never added across currencies.
+
+**On the page.**
+- **By client / By vendor** switch.
+- Range: **This month**, **3 months** (default), **12 months**, **All**.
+- Four figures: **Committed**, **Paid**, **Verified links now**, **Per verified link (all-in)**.
+- Table: Client (or Vendor), Committed, Paid, Unpaid (hidden by default), Links (hidden), Verified, Lost/wrong, Per verified, Per
+  verified (only) (hidden). "Verified" means the last check found the link live, dofollow and on the planned page. "All-in" is every
+  committed dollar divided by verified links; "only" is what the verified links cost divided by their number.
+- **By client**: click a row to open that client's Link Plan. By vendor rows do not open anything.
+- Shared table toolbar (search, Filters, Columns, Export).
+
+**How to use it.**
+1. Leave it on **By client** and **3 months**.
+2. Sort by **Per verified** to see which clients pay most for each working link.
+3. Look at **Lost/wrong** and click the client to fix the links in its Link Plan.
+4. Switch to **By vendor** to see which sellers deliver links that stay live.
+
+**For Claude (MCP).**
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| The same table, by client, vendor or both, for any range or one client | `link_spend` | Read |
+| One client's links for a month, with budget and what is left | `link_plan` | Read |
+| Record price, fees, paid date, invoice on a link | `record_cost` | Write |
+| Change a link's status, live URL, price or vendor | `update_link_plan_item` | Write |
+| Set a client's link budget for a month | `set_link_budget` | Write |
+
+**Not in the MCP yet.**
+None found.
+
+**Related pages.** Link Plan (where the numbers are entered), Link Marketplace, Costs (Link Plan links are counted there as measured
+cost).
+
+---
+
+## Costs (`costs`)
+**What it's for.** What SEO management costs each month, on what and per client, and what RankLens and CloudPush save against buying
+the same tools. Internal: it never goes in a client's report.
+
+**Where the data comes from.**
+- **Measured** (counted by RankLens, free to read): the daily spend log (DataForSEO dollars, AI runs, Ahrefs and Semrush units), rank
+  and map checks, grid scans, area pulls, keyword tasks, screenshots, AI answers, LinkMap jobs, and Link Plan links (price plus
+  fees).
+- **Entered** (typed by you, or by Claude from a document you point to): subscriptions and fees on the Ledger, and the CloudPush
+  platform amounts.
+- Comparison prices for the tools RankLens replaces (first five from review sites, research of 2026-10-09).
+- Every figure carries a **Measured** or **Entered** chip. Shared costs are split evenly across the clients active that month.
+
+**On the page.**
+- Tabs: **Overview**, **Ledger**, **Platforms**, **Comparison**.
+- **Overview**
+  - **Month** picker (last 24 months; this month says "so far").
+  - Four figures: the month's total, **Against last month** (says "so far" while the month runs), **Measured by RankLens** (with what
+    was entered by hand), **Saved against other tools** (a range, never one number).
+  - **The last 12 months**: one bar per month, measured and entered stacked.
+  - **By category** and **By vendor** tables (total, measured, entered).
+  - **What RankLens measured**: each feature, its vendor, cost and how it was worked out, plus the daily spend log line (Ahrefs and
+    Semrush in units, not dollars).
+  - **Cost per client**: own costs, share of shared costs, total.
+  - **Which clients share the shared costs** (fold-out): a tick per client. Sample projects and "My First Project" are always left
+    out.
+  - **Money saved**: what the other tools would cost, less what was spent on the matching features, with each tool's price basis
+    and source.
+- **Ledger**
+  - **Add cost**: Vendor (suggestions offered), Category, Repeats (every month, every year shown as 1/12 a month, once), Amount,
+    Currency, Month or first month, For (one client, or Shared), Note, Invoice number, Invoice file (PDF or image). A card or bank
+    number is refused.
+  - Table: Vendor, Category, Amount, Repeats, Months, For, Note (with "added by you" or "added by Claude"), Invoice.
+  - **Change** on a line, four choices:
+    - **Correct a month**: one month's amount; other months keep the line's own.
+    - **Stop it** (recurring lines only): the last month it is charged.
+    - **Details**: note, invoice number, who it is for.
+    - **Void it**: needs a reason. It stops counting but stays on record.
+    - **History of this line** (fold-out) lists every change.
+  - **Show N voided** tick. Nothing is ever deleted.
+- **Platforms** (CloudPush cloud platforms)
+  - **Month** (opens on last month), **Currency for new amounts**, **Month grid / One platform** switch.
+  - **Platforms** button: rename, **Retire** or **Restore**, and **Add a platform**. Nothing is deleted.
+  - The grid: a row per active client plus a **Shared** row, a column per platform. Type an amount and press Tab or Enter to save;
+    Escape cancels. An empty cell is "not entered", never $0. Shows "N of M entered" and the totals.
+- **Comparison**
+  - **Add a row** and **Edit** on each row: tool, stands in for (RankLens or CloudPush), priced per (client, location, keyword,
+    flat), monthly price low and high, currency, quantity (empty: count them), which of our costs stand against it, which feature it
+    replaces, where the price came from, date checked, **Counts in the saving** tick, note.
+  - A price checked more than 90 days ago shows in amber.
+- Nothing on this page spends money.
+
+**How to use it.**
+1. Once, on **Ledger**, add every subscription you pay (Ahrefs, Semrush, hosting, Claude) as a monthly or yearly line, shared unless
+   it is for one client.
+2. At the start of a month, open **Platforms**, pick last month and type each platform's bill per client.
+3. Open **Overview** for the month: total, change against last month, cost per client.
+4. Keep the **Comparison** prices current so the saving range stays honest.
+5. When a price changes, **Stop** the old line and add a new one.
+
+**For Claude (MCP).**
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| The Overview for a month (totals, measured vs entered, per client, trend, saving) | `cost_report` | Read |
+| Costs for a month or range, grouped or filtered; the ledger lines with ids | `list_costs` (`ledger: true`) | Read |
+| Add a cost line | `add_cost` | Write |
+| Correct a month, stop, void or edit a line | `update_cost` | Write |
+| The comparison table and the month's saving | `cost_comparison` | Read |
+| Add or edit a comparison row | `set_comparison_price` | Write |
+| The platform list | `list_platforms` | Read |
+| Add, rename, retire or restore a platform | `set_platforms` | Write |
+| The month's client × platform grid and what is missing | `platform_costs` | Read |
+| Fill grid cells from a billing report | `set_platform_costs` | Write |
+| Today's DataForSEO, Ahrefs and AI spend against the daily ceilings | `spend_status` | Read |
+
+**Not in the MCP yet.**
+- **Which clients share the shared costs** (the ticks that leave a client out of the split).
+- **History of this line**: the list of changes to one ledger line. `list_costs` shows corrected months and voided lines, not the
+  change history.
+
+**Related pages.** Link spend (the link part of the measured cost), Reports (the CEO report's "Costs and savings" section reads the
+same numbers), Imports → API connections.
+
+---
+
+## What worked (`whatworked`)
+**What it's for.** Which kinds of change were followed by a ranking gain, and what happened to pages after links went live. Patterns,
+not proof.
+
+**Where the data comes from.**
+- The daily Google rank checks already stored (paid when they ran; reading them here is free).
+- The changes on record: work done, logged changes, page changes the weekly watch saw, links live from the Link Plan.
+- Each change is judged against keywords nobody touched in the same weeks.
+
+**On the page.**
+- **Read for**: **All clients** or **<this client> only**.
+- Tab **What works**: a row per kind of change (title rewrites, content, internal links, schema, profile changes, links going live…)
+  with Measured, Followed by a gain (and how many fell), Typical size of the gain, Not measurable yet. Fewer than 5 measured says
+  "too few to say".
+- Tab **Links**: three tables of pages grouped by links gained in the month, by kind of link and by anchor type, with the median
+  position change 30, 60 and 90 days later (negative means up). Under 5 pages says "too few to say".
+- **One page, month by month** (Links tab, one client only): pick a page; each month shows links live, position before, and position
+  30, 60 and 90 days later.
+
+**How to use it.**
+1. Leave **Read for** on **All clients** and open **What works**.
+2. Look for kinds of change with enough measured and a high share followed by a gain.
+3. Open **Links** to see how many links a month go with a real move.
+4. Switch to one client and pick a page to see its own months.
+
+**For Claude (MCP).**
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| The What works table and the links table, all clients or one | `what_works` (`part: playbook / links / both`) | Read |
+| One page's links month by month | `what_works` (`project`, `page`) | Read |
+| The outcome of one dated change, 28/56/90 days before vs after | `change_outcome` | Read |
+| Search Console before vs after for finished work items | `work_results` | Read |
+
+**Not in the MCP yet.**
+None found.
+
+**Related pages.** Timeline (each client's changes), Work Plan (the work being measured), Link Plan.
+
+---
+
+## Work · all clients (`workacross`)
+**What it's for.** Every client's open work for a month in one list, so nothing is missed. Reading only: changes happen in the
+client's Work Plan.
+
+**Where the data comes from.**
+- Work Plan items of every client not in the trash (free).
+
+**On the page.**
+- Subtitle: how many open items across how many clients.
+- **Month** picker (last month to three months ahead).
+- Filters: **Search the work**, **Area**, **Status** (any, planned, in progress, overdue), **Priority**, **Client**.
+- Groups: **Next up** (the top 5), **Overdue**, **Today**, **This week**, **Later this month** (or "In <month>").
+- Click a row to open that item in the client's Work Plan.
+
+**How to use it.**
+1. Open it at the start of the day.
+2. Do **Overdue** and **Today** first.
+3. Narrow by **Area** or **Client** when you work one kind of job.
+4. Click an item to mark it done in its Work Plan.
+
+**For Claude (MCP).**
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| The same groups for a month, with area, status, priority and client filters | `work_across_clients` | Read |
+| One client's open work | `work_plan` | Read |
+| Change status, priority, month or due day | `update_work_item` | Write |
+| Mark an item done with a date | `complete_work_item` | Write |
+
+**Not in the MCP yet.**
+- The free-text **Search the work** box (`work_across_clients` has no text filter).
+
+**Related pages.** Work Plan (where items change), Campaigns, Today's Focus.
+
+---
+
+## Campaigns (`campaigns`)
+**What it's for.** One playbook (a list of monthly steps) applied to every client, shown as one grid, so a missed step is an empty
+cell.
+
+**Where the data comes from.**
+- Playbooks and the Work Plan items made from them (free).
+
+**On the page.**
+- With no playbook: **Start from this month's plan** makes a starter playbook.
+- **Playbook** picker (Claude's playbooks say "by Claude", with their evidence) and **Month** picker (last month plus the next three).
+- **New playbook**: makes "Monthly SEO push — <month>" with the starter steps.
+- **Edit steps** (then **Done editing**): **Playbook name**, **Add a step** + **Add**, a remove icon on each step, **Archive
+  playbook** (asks first; work already made stays in each Work Plan).
+- **Apply to all N**: makes this month's items for every client. Only what is missing is made; finished steps are never reset, so
+  it is safe to press again.
+- **Clients shown**: **Applied to** or **All clients** (not-applied cells are hatched).
+- The grid: a row per client, a column per step.
+  - Click a cell: planned → doing → done. Done stays done (reopen it from the client's Work Plan, Log tab).
+  - Right-click a cell: drop the step.
+  - Click a client's name: open its Work Plan.
+  - Footer **Still to do**: open steps per column, or "all done", or "not applied".
+
+**How to use it.**
+1. Make or pick the playbook for this month.
+2. Pick the month and press **Apply to all**.
+3. Click cells as work gets done.
+4. Read the **Still to do** footer to see who is short.
+
+**For Claude (MCP).**
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| List playbooks | `list_playbooks` | Read |
+| Make a playbook | `create_playbook` | Write |
+| Rename, add or retire steps, archive | `update_playbook` | Write |
+| Apply a playbook for a month (all clients or a list) | `apply_playbook` | Write |
+| The grid, or only clients with a step not done | `campaign_grid` | Read |
+| Steps outstanding per step | `campaign_status` | Read |
+| Advance or drop one cell | `update_work_item` | Write |
+| The work kinds a step can use | `list_work_kinds` | Read |
+
+**Not in the MCP yet.**
+None found.
+
+**Related pages.** Work · all clients, Work Plan.
+
+---
+
+## Issues · all clients (`fleetissues`)
+**What it's for.** Open problems on every client's site, counted per client, worst first.
+
+**Where the data comes from.**
+- Each client's issue register (free): issues recorded in the app, by Claude through the MCP, or by LinkMap's crawl. Clients in the
+  trash are left out.
+
+**On the page.**
+- Severity strip: open **critical**, **high**, **medium**, **low**, then fixed, won't fix and total recorded.
+- Table: Client, Critical, High, Medium, Low, Open, Fixed, Newest issue. Sorted by critical, then high, then open.
+- Click a row to open that client's Issues page.
+- Shared table toolbar (search, Filters, Columns, Export).
+
+**How to use it.**
+1. Look at the top rows: the most critical issues.
+2. Click a client to see and fix its issues.
+3. Come back to see the counts drop.
+
+**For Claude (MCP).**
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| Counts per client, worst first (no `project`) | `issue_summary` | Read |
+| One client's issues, filtered | `list_issues` | Read |
+| What happened to a client's issues in a month | `issues_month` | Read |
+| Change or verify an issue | `update_issue`, `verify_issue` | Write |
+| Every client on one page, open issues included | `fleet_overview` | Read |
+
+**Not in the MCP yet.**
+None found.
+
+**Related pages.** Issues (one client's register), Portfolio.
+
+---
+
+# Part 8 · Outside the sidebar
+
+## Pages and controls outside the sidebar
+
+### Claude activity (`activity`, `fleetactivity`)
+**What it's for.** Every record Claude created or changed through the MCP: when, what changed, and where to find it.
+
+**Where the data comes from.** The server's change log (field by field), plus records marked as Claude's from before the log
+existed. Free.
+
+**On the page.**
+- Opened with the **robot icon** in the top bar (this client, or all clients when none is picked) or the command bar.
+- **Whose activity**: this client or **All clients**. **Refresh**.
+- **Record type** filter when more than one type is present.
+- Each entry: Created or Changed, the record, the time, the client, the evidence, the changes (old → new) and **Open** to go to the
+  record's screen.
+
+**How to use it.**
+1. After a Claude session, click the robot icon.
+2. Read what changed and press **Open** to check it in place.
+
+**For Claude (MCP).**
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| The same list, one client or all, by date and type | `list_activity` | Read |
+
+**Not in the MCP yet.** None found.
+
+**Related pages.** Every page Claude writes to (Work Plan, Issues, Game Plan, Link Plan, Campaigns).
+
+### Page keywords (`pagekeywords`)
+**What it's for.** Every keyword one page gets clicks or impressions for.
+
+**Where the data comes from.** Search Console's keyword × page data from an API sync (free). File imports do not include it.
+
+**On the page.**
+- Opened from a page's detail panel: **Open full list →** under "Keywords this page ranks for". **Back to Pages**.
+- Header: the page's clicks, impressions, CTR, position and keyword count.
+- Table: Keyword, Clicks, Impressions, CTR, Position, Opportunity, and an **add to plan** button per row (adds the keyword to the
+  Game Plan). Shared table toolbar.
+
+**How to use it.**
+1. Open a page from Pages and go to its keywords.
+2. Sort by Opportunity and add the best keywords to the Game Plan.
+
+**For Claude (MCP).**
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| A page's keywords for a date range | `keywords_for_page` | Read |
+| The pages one keyword shows on | `pages_for_keyword` | Read |
+| Add a keyword to the Game Plan | `create_game_plan_item` | Write |
+
+**Not in the MCP yet.** None found.
+
+**Related pages.** Pages, Game Plan.
+
+### Client switcher menu (top of the sidebar)
+**What it's for.** Pick a client and manage the client itself.
+
+**On the page.**
+- **Search client or domain** (Enter opens the first match). A red or amber dot means Search Console is not linked or never pulled.
+- **New project**: name and client domain.
+- **Rename project**: name and client.
+- **Enrichment rules**: Brand terms, Services, Service-area cities, Competitor business names, **Suggest from SERP checks** (names seen
+  in this client's map-pack results; click one to add), **Save & re-tag** (re-tags every keyword of the client).
+- **Local grid places**: the client's real service area (place and state) that the Local grid trusts.
+- **Export for MCP (JSON)**: downloads the client's data as a file.
+- **Delete project**: moves it to the trash. Nothing is deleted; it is purged after 30 days unless restored.
+- **Trash** section: **Restore**, or **Delete permanently now** (asks first; cannot be undone).
+
+**For Claude (MCP).**
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| List clients | `list_projects` | Read |
+| Read a client's record | `get_project` | Read |
+| Make a client | `create_project` | Write |
+| Rename, brand and service terms, cities, competitor names, local places | `update_project` | Write |
+| Who ranks for the client's keywords (competitor names) | `suggest_competitors` | Read |
+
+**Not in the MCP yet.**
+- **Save & re-tag**: the app re-tags the stored keywords when you save the rules; `update_project` changes the lists only.
+- **Delete project** (move to trash) and **Restore** from the trash.
+- **Delete permanently now**.
+
+**Related pages.** Client (the full client form), Local.
+
+### Sync status (bottom of the sidebar)
+**What it's for.** Says whether your changes are saved to the shared vault: Synced, Saving, Syncing, Backup failed (retrying), Signed
+out, Save refused, Backup unavailable, or New version.
+
+**On the page.**
+- **Reload** when a new version is deployed (the tab stops saving until you reload).
+- **Review** when a save would remove many rows: OK saves it, Cancel keeps it on hold.
+
+**For Claude (MCP).** Not needed: every MCP write goes straight to the vault.
+
+**Not in the MCP yet.**
+- **Review** (approving a save that removes many rows).
+
+### Command bar (Cmd-K or Ctrl-K, or the search box in the top bar)
+**What it's for.** Jump to any screen, keyword or page.
+
+**On the page.** One search box with three groups: **Go to** (every screen), **Keywords**, **Pages**.
+
+**For Claude (MCP).**
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| Find keywords by text | `search_keywords` | Read |
+| Top pages for a range | `top_pages` | Read |
+
+**Not in the MCP yet.** None found.
+
+### API connections and Integration tokens (cards on Imports)
+**What it's for.** The DataForSEO, Ahrefs and Semrush keys the server uses, and the tokens LinkMap uses to reach RankLens.
+
+**On the page.**
+- Per provider: **Test connection** (a free call: balance, plan or units left), **Add key** or **Replace key**, **Save and test**,
+  **Remove**. Keys stay on the server; only the last four characters show.
+- Integration tokens: a name and what it may do (read, jobs, results), **Make a token** (copy it once), **Revoke**.
+
+**For Claude (MCP).**
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| Which provider keys are set (true/false only) | `spend_status` | Read |
+
+**Not in the MCP yet.**
+- Adding, replacing, testing or removing an API key (on purpose: only Kalraj types keys).
+- Making or revoking an integration token.
+
+### Backups (card on Imports)
+**What it's for.** The off-server copy of all RankLens data in R2.
+
+**On the page.** Last backup, what is in it, what is kept and for how long, last restore test, size on the server, the space cap with
+**Change the cap** (asks first above 10 GB, since R2 can then cost money), **Back up now**, **Run the restore test now**, **Check
+sizes now**.
+
+**For Claude (MCP).**
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| The backup record, sets kept, restore test, alerts | `backup_status` | Read |
+| Whether the off-site copy is set up and running | `offsite_backup_status` | Read |
+| Sizes of every store | `storage_usage` | Read |
+
+**Not in the MCP yet.**
+- **Back up now**, **Run the restore test now**, **Check sizes now**.
+- **Change the cap**.
+
+### Search Console data in this browser (card on Imports)
+**What it's for.** How much Search Console data each client holds in this browser, and a way to keep it only for the clients you
+pick.
+
+**On the page.** **Review** (counts per client), ticks per client, **Delete for unchecked clients**, then type DELETE and **Delete**.
+Only this browser's copy is removed; it can be downloaded again from Google.
+
+**For Claude (MCP).**
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| Sizes of the server's stores (not the browser's) | `storage_usage` | Read |
+
+**Not in the MCP yet.**
+- Reviewing or deleting the Search Console data held in a browser.
+
+---
+
+# What Claude can't do yet
+
+Everything the app can do that the RankLens MCP can't, page by page, as of 2026-10-14. Some are **app-only on purpose** and stay that way:
+- connecting Google Search Console;
+- typing API keys and integration tokens;
+- approving a report;
+- confirming the shop's pin;
+- the owner's date of birth and gender;
+- permanent deletes;
+- anything disavow.
+
+The rest are candidates for new MCP tools. Ask SEO Claude to rank them by how often a Claude session needs them.
+
+### The app shell
+- Delete project (move to trash), Restore from trash, and Delete permanently: `update_project` says trash, restore and delete are app only.
+- Export for MCP (JSON): no tool downloads the client file (the MCP reads the hosted vault directly, so it is not needed for Claude).
+- The two suggestion helpers: Enrichment rules' "Suggest from SERP checks" and Local grid places' "Suggest places from address & site
+  pages". Claude can read the inputs and write the lists with `update_project`, but there is no tool that makes the same suggestions.
+- The backup line's **Review** (save a refused shrink anyway) and **Reload**: they act on one browser's copy, which the MCP can't see.
+
+### Portfolio (`portfolio`)
+- Removing Search Console history that no client uses ("Remove for good").
+- "Check my Google account" for every unconnected client in one go: the MCP does it one client at a time with the `connect_gsc_property`
+  preview.
+
+### Today's Focus (`today`)
+- Removing an annotation (the X on a chart chip): `update_annotation` can edit one but nothing removes it.
+
+### Reports (`reports`)
+- **Approve**: not in the MCP on purpose. Every report tool says approving is the owner's click.
+- The private link: **Make a private link**, **New link**, **Turn the link off** (on current and earlier reports).
+- **Write the starting point now** as one step: the MCP can only set the start date (`update_project` startedAt) and wait for the server
+  to write it.
+
+### SERP Tracker (`ranktracker`)
+- **Pull history / Pull more / Stop** on Compare around a date: these fill this browser's own copy. Claude reads the server's
+  Search Console store instead (`gsc_history`, `rank_movers`; `gsc_sync_now` refreshes a connected client), so the numbers are
+  there, but the browser copy can't be filled from the MCP.
+- **Export** (CSV file) of the tracked table and the comparison table. The MCP returns the same rows as data, not a file.
+
+### SERP Explorer (`serp`)
+- **DataForSEO balance** and its **Refresh**: no tool reads the account balance (`spend_status` gives today's spend against the
+  daily ceiling, not the balance).
+- **Decline** a LinkMap check request: `linkmap_workspace` only reads the requests.
+- **Stop** a running check, and **Forget it** / **Dismiss** for a check collected from an earlier run.
+- **DataForSEO settings** dialog (companion, keys, standard or live mode). Keys stay the owner's, by rule.
+- **Export** (CSV file) of the "Show every check" table. The MCP returns the rows as data.
+
+### Competitors (`competitors`)
+- **Ask Jev again** on Gap by keyword: `request_linkmap_score` takes `score_placement`, `score_page`, `compare_options` and
+  `site_plan`, not this profile-decision job.
+- **Watch** on All shops nearby (add one website to the client's competitor list on its own). `choose_competitor` and
+  `set_keyword_competitors` add it only as part of choosing it for keywords.
+
+### Search Console keywords (`keywords`)
+- Tags on a keyword (add or remove).
+- The free-text note on a keyword.
+
+### Pages (`pages`)
+- Tags on a page (add or remove).
+- The free-text note on a page.
+
+### Cannibalisation (`cannibal`)
+- None found.
+
+### Issues (`issues`)
+- "What the crawl found": the list of affected pages and the fix that LinkMap stored for a crawl issue.
+
+### Schema (`schema`)
+- **Clear** (remove the whole page list).
+- **Resolve** service areas on Wikidata.
+- Picking a place match, or undoing a pick.
+- **Build schema**, **Download**, **Copy** (generating the markup).
+- **This site runs Rank Math** switch.
+- **Check live schema** (the live audit).
+
+### Backlinks (`backlinks`)
+- Importing the client's own backlink exports, **Paste links**, and **Add links** on a domain (the MCP imports competitors'
+  files only).
+- **Delete…** an import, **Rebuild**, **Load sample backlinks**.
+- **Report** (CSV and printable summary).
+- **Verify indexation**, **Collect paid results**, and **Verify this link** (paid index checks of the client's own links).
+- **Check DR (free)** that saves the numbers (the MCP's `check_domain_dr` reads only), **Check traffic (paid)**, and the
+  per-domain **Live Ahrefs data** checks.
+- Source Library upkeep: **Load starter library**, **Add source**, **Add many**, edit, archive, delete, and **Source** (add a
+  domain to the library).
+- **Remove** from the Action Queue (the MCP can only dismiss), **Mark for disavow** and **Export disavow.txt**.
+- **Verify settings** (companion, providers, keys, Ahrefs usage).
+
+### Link Plan (`linkplan`)
+- The **Send to LinkMap** switch (the user's own switch, in the app).
+- **Use LinkMap's edit** / **Not now** on LinkMap's edited article (the MCP can read revisions only).
+
+### Monthly PR (`pr`)
+- None found.
+
+### Game Plan (`gameplan`)
+- **Export CSV** of the keyword and page items (Claude can read them with `game_plan`, but cannot produce the file).
+- **Export for VA** link-building CSV (Claude can read the rows with `citation_plan`).
+
+### Work Plan (`workplan`)
+- None found.
+
+### Timeline (`timeline`)
+- None found.
+
+### Client (`client`)
+- **Import records** (records file or intake file) and **Attach / Replace** for unmatched intake clients.
+- **Wrong client?** (delete every intake answer filed against a client).
+- **Fill from intake** as one reviewed batch (Claude can only carry answers one by one with `carry_intake_answer`, giving the
+  value itself).
+- **Write the starting point now** (the server writes it on its own within about 10 minutes).
+- **Confirm this is the shop** and **Stop using this pin** (confirming is the owner's alone, by rule; `set_home_point` only
+  suggests).
+- Owner **Date of birth** and **Gender** (app only, by rule).
+- **Remove service**.
+- **Add N from the crawl** in one click (Claude can add services one at a time with `upsert_service`).
+- **New** brand into the brand catalogue (with its official site and category).
+- **Remove** a profile row (trash icon).
+
+### Imports (`imports`)
+- Search Console OAuth setup, **Connect**, **Reconnect**, **Switch account**, **Disconnect**, and **Companion settings** (the
+  owner's, by rule).
+- Import a Search Console export file as a snapshot (label, range, Consolidate URLs).
+- Delete a snapshot.
+- **Load sample data**.
+- Search Console data in this browser: **Review** and **Delete for unchecked clients**.
+- Upload the client's own backlink exports (incl. Search Console Links and the paste-a-list option).
+- Fetch the client's own backlinks through an API (`pull_competitor_backlinks` is for competitors only).
+- API keys: **Add / Replace / Remove / Test connection** (keys are entered only in the app, by rule).
+- Integration tokens: **Make a token** and **Revoke**.
+- Backups: **Back up now**, **Run the restore test now**, **Check sizes now**, **Change the cap**.
+
+### Link Marketplace (`marketplace`)
+- Importing an Ahrefs referring-domains CSV (the classified plan and the pricing run).
+- Importing sellers' price sheets in bulk (`upsert_vendor` does one vendor per call).
+- Importing "Ahrefs data for your vendors": DR, traffic and the backlink-scan date. `upsert_vendor` cannot write DR or traffic.
+- Any LinkDetective lookup: **Look up domains**, **Refresh from LinkDetective**, Force re-check, and Stop, Resume, Discard or Retry
+  of a run.
+- The live Ahrefs **Check** / **Re-check** on a vendor that saves DR or traffic. `check_domain_dr` reads DR only and saves nothing;
+  there is no traffic check.
+- The Verify settings dialog (companion, index-check provider, Ahrefs key, LinkDetective token).
+
+### Costs (`costs`)
+- **Which clients share the shared costs** (the ticks that leave a client out of the split).
+- **History of this line**: the list of changes to one ledger line. `list_costs` shows corrected months and voided lines, not the
+  change history.
+
+### Work · all clients (`workacross`)
+- The free-text **Search the work** box (`work_across_clients` has no text filter).
+
+### Pages and controls outside the sidebar › Client switcher menu (top of the sidebar)
+- **Save & re-tag**: the app re-tags the stored keywords when you save the rules; `update_project` changes the lists only.
+- **Delete project** (move to trash) and **Restore** from the trash.
+- **Delete permanently now**.
+
+### Pages and controls outside the sidebar › Sync status (bottom of the sidebar)
+- **Review** (approving a save that removes many rows).
+
+### Pages and controls outside the sidebar › API connections and Integration tokens (cards on Imports)
+- Adding, replacing, testing or removing an API key (on purpose: only Kalraj types keys).
+- Making or revoking an integration token.
+
+### Pages and controls outside the sidebar › Backups (card on Imports)
+- **Back up now**, **Run the restore test now**, **Check sizes now**.
+- **Change the cap**.
+
+### Pages and controls outside the sidebar › Search Console data in this browser (card on Imports)
+- Reviewing or deleting the Search Console data held in a browser.
+
+## MCP tools with no page
+These tools work across the app rather than on one page:
+
+| Tool | What it does |
+|---|---|
+| `add_google_update` | Records a Google ranking update announced after RankLens's built-in list (source: Google's own pages only). It feeds the timelines and "Did it work?". |
+| `backfill_project_domains` | Writes the website domain onto every client missing one (from its client field, Search Console property or business website). |
+| `upload_file` | Stores a file from this computer (image or PDF, up to 10 MB) in RankLens's file storage, for a record to point at. `file_link` opens it. |
+| `fleet_keywords` | What people search for across every client with Search Console, added up by keyword, by pattern ({city}) and by service. |
+
+The full list of 247 tools, with every input, is in `docs/MCP-TOOLS.md` (generated from the server: `node mcp/list-tools.mjs > docs/MCP-TOOLS.md`).
+
+## How to ask SEO Claude
+Useful questions to start a Claude session with this blueprint:
+
+- **What's missing:** "Read docs/RANKLENS-BLUEPRINT.md. Which 'Not in the MCP yet' items would you use weekly? Rank them, and say what each would let you do for a client."
+- **Learning a page:** "Using the blueprint, walk me through the SERP Tracker page for So Fresh So Clean: what to look at first, and what to do next."
+- **Doing the work:** "For So Fresh So Clean, use the MCP tools listed under Market to read the overview, then draft this week's moves into the Work Plan (dry run first)."
+- **Keeping it true:** "Check the blueprint's section for <page> against the code and docs/MCP-TOOLS.md, and list anything out of date."
