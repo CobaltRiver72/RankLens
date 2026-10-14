@@ -25,6 +25,11 @@
 // over HTTPS and used for nothing else.
 // ---------------------------------------------------------------------------
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
+/** The name of the MCP tool now running, so every request it makes can say who is asking (the server's spend ledger reads it). */
+export const runningTool = new AsyncLocalStorage();
+
 /**
  * Tables carried through to a project's export object.
  *
@@ -197,6 +202,9 @@ export async function loadFromVault() {
  * @param {string} pathAndQuery e.g. "/api/gsc/summary?client=acme"
  */
 export async function authedFetch(pathAndQuery, init = {}, { waitOn429 = true } = {}) {
+  // Who is asking, for the server's spend ledger: every request made while one of Claude's tools runs says which tool it was (server/index.mjs reads it).
+  const tool = runningTool.getStore();
+  if (tool) init = { ...init, headers: { ...init.headers, "x-ranklens-source": "claude-mcp", "x-ranklens-tool": tool } };
   if (transport) return transport(pathAndQuery, init);
   const get = async () => {
     jar ??= await signIn();

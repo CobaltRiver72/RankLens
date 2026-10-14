@@ -2406,7 +2406,9 @@ the same tools. Internal: it never goes in a client's report.
 **Where the data comes from.**
 - **Measured** (counted by RankLens, free to read): the daily spend log (DataForSEO dollars, AI runs, Ahrefs and Semrush units), rank
   and map checks, grid scans, area pulls, keyword tasks, screenshots, AI answers, LinkMap jobs, and Link Plan links (price plus
-  fees).
+  fees). **DataForSEO is the exception from the day the spend ledger began** (see **DataForSEO spend** below): its months hold what
+  DataForSEO **charged**, call by call, not a count times the list price. Months before the ledger keep the counted figure, and the
+  DataForSEO spend tab says "expected only (before the ledger)" for them.
 - **Entered** (typed by you, or by Claude from a document you point to): subscriptions and fees on the Ledger, and the CloudPush
   platform amounts.
 - Comparison prices for the tools RankLens replaces (first five from review sites, research of 2026-10-09).
@@ -2458,6 +2460,31 @@ the same tools. Internal: it never goes in a client's report.
 3. Open **Overview** for the month: total, change against last month, cost per client.
 4. Keep the **Comparison** prices current so the saving range stays honest.
 5. When a price changes, **Stop** the old line and add a new one.
+6. Open **DataForSEO spend** to check what DataForSEO really charged (below).
+
+**DataForSEO spend (a tab on Costs).** What DataForSEO really **charged**, set against what RankLens **expected** from the list price,
+and what the account balance did. Nothing here makes a paid call.
+- **How it is kept.** Every DataForSEO request leaves through one wrapper (`server/dfsClient.mjs`); the answer's own `cost` is written to
+  the spend ledger (`server/spendLedger.mjs`, tables `dfs_call`, `dfs_run`, `dfs_balance` in the cost store's SQLite file: kept for good and in
+  the daily off-server backup). One row per task: time, client (or "agency"), feature, endpoint, task id, what was asked, depth, **who asked**,
+  expected, charged, status (ok, failed but charged, failed not charged, retried) and run.
+- **Runs and the balance.** A run is one scheduler pass, one button (Check now, Check again…), one Claude tool, one map grid scan or one AI pass.
+  DataForSEO's free `user_data` call reads the balance just before the run's first paid call and just after the run; the fall is set against
+  what the run's calls charged. A run is **shared** (not judged) when another run's call, or a call outside any run, landed while it was open. The
+  balance is also read once an hour. **A rise is a top-up**, never negative spend. **Unexplained** = what left the account minus everything the
+  ledger charged, shown **by the hour and the day**: another tool or a script on the same DataForSEO login, or a call around the wrapper, lands there.
+- **Who asked.** `schedule` (the server's own passes), `person` (a button in the app), `claude-mcp` with the tool's name (`run_serp_check`, `grid_scan`…:
+  the MCP sends it on every request), `linkmap-request` with the job id (RankLens spending for LinkMap), `linkmap-reported` (LinkMap's own calls, via the
+  PROPOSED contract §17 `POST /api/v1/spend`, behind a switch that is OFF until the LinkMap PM agrees).
+- **Red flags.** A call or run **charged over expected** by more than 10% and at least $0.0005 (an AI API answer whose price is an estimate is never
+  judged); a run whose **balance fell** more than $0.002 beyond what its calls charged (not shared); a day with more than $0.01 **unexplained**; a client's
+  month **over its plan** by more than 15% (the plan is what its Tracking setup switches should cost a month, compared with what was charged on those
+  lines). Each red number carries a one-line reason; a red flag also shows on Today's Focus and in the MCP `alerts`.
+- **On the tab.** Month by month (calls, expected, charged, balance fell, unexplained, topped up; the account balance now), by client (with its plan, and
+  its features when you click the name), by feature, who asked, the calls behind any number (filter by client, feature, who asked, status, red only,
+  keyword or task id; **CSV**), the runs with their balance before and after, and unexplained by the hour.
+- **The Costs report.** From the day the ledger began, DataForSEO items in the Overview are the charged figures; the older counted ones become the
+  "expected" column here.
 
 **For Claude (MCP).**
 | Task | Tool(s) | Read/Write |
@@ -2473,6 +2500,9 @@ the same tools. Internal: it never goes in a client's report.
 | The month's client × platform grid and what is missing | `platform_costs` | Read |
 | Fill grid cells from a billing report | `set_platform_costs` | Write |
 | Today's DataForSEO, Ahrefs and AI spend against the daily ceilings | `spend_status` | Read |
+| What DataForSEO charged for a month, by client, feature and who asked, the red flags, and the calls behind them | `dataforseo_spend` | Read |
+| Each run with the account balance before and after it, its drop, what it charged and its flag | `dataforseo_runs` | Read |
+| Charged against expected for DataForSEO, inside the month's report | `cost_report` (`dataforseoChargedVsExpected`) | Read |
 
 **Not in the MCP yet.**
 - **Which clients share the shared costs** (the ticks that leave a client out of the split).

@@ -18,6 +18,7 @@
 
 import { mapsCoordinate, organicCoordinate } from "../src/lib/serp/point.ts";
 import { platformOf } from "../src/lib/ai/platforms.ts";
+import { dfsFetch } from "./dfsClient.mjs";
 
 const DEFAULT_BASE = "https://api.dataforseo.com";
 const SANDBOX_BASE = "https://sandbox.dataforseo.com";
@@ -98,7 +99,8 @@ function auth(env) {
 }
 
 async function request(method, p, env, fetchImpl, body) {
-  const res = await fetchImpl(dfsBase(env) + p, { method, headers: { authorization: auth(env), "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  // Through the one wrapper (server/dfsClient.mjs): a paid call is also written to the spend ledger.
+  const res = await dfsFetch(dfsBase(env) + p, { method, headers: { authorization: auth(env), "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }, { fetchImpl });
   let json = null;
   try {
     json = await res.json();

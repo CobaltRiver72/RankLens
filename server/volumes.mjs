@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { rosterKey } from "../src/lib/rank/types.ts";
 import { EVERY_DAYS, KEYWORDS_PER_TASK, askable, chainFor, groupByPlace, indexLocations, monthlyVolumesCost, normalizeVolumes, volumesCost } from "../src/lib/volumes/volumes.ts";
+import { runScope } from "./dfsClient.mjs";
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -100,7 +101,7 @@ export function createVolumeTracker({ store, spend, provider, now = Date.now }) 
         }
         out.costUsd = +(out.costUsd + cost).toFixed(6);
         try {
-          const id = await provider.post({ keywords: kws, locationCode: step.loc.code });
+          const id = await runScope({ client: project.id, feature: "volumes", action: "Keyword volumes pull", label: `Keyword volumes: ${project.name ?? project.id}`.slice(0, 120), source: "schedule" }, () => provider.post({ keywords: kws, locationCode: step.loc.code }));
           store.addVolumeTask({ id, client: project.id, place: g.place, level: step.level, locationCode: step.loc.code, locationName: step.loc.name, keywords: kws, postedAt: now(), cost });
           out.posted++;
         } catch (e) {

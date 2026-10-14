@@ -705,5 +705,7 @@ function create(db, now) {
       }, dryRun);
     },
   });
+  /** The open database, for the spend ledger (server/spendLedger.mjs) that keeps its tables in this same file (so the daily backup copy holds them too). */
+  api.db = db;
   return api;
 }

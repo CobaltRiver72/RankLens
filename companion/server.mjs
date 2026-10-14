@@ -28,6 +28,7 @@ import * as linkdetective from "./providers/linkdetective.mjs";
 import * as gsc from "./gsc.mjs";
 import * as registry from "./registry.mjs";
 import { lockedGscPropertyIn } from "./gscPropertyLocks.mjs";
+import { runScope } from "../server/dfsClient.mjs";
 
 const VERSION = "0.7.0";
 const CAPABILITIES = [
@@ -517,7 +518,17 @@ function estimate(kind, items, provider) {
  * the job and nothing more: a 400-domain Ahrefs traffic sweep deleted after six
  * calls went on to make the other 394 — billed, with nobody left to read them.
  */
+/**
+ * A job is one RUN for the spend ledger (server/spendLedger.mjs): the account balance is read before its first paid call and after it. The
+ * browser says whose it is and what the button was (`meta`: { client, action, label }); who asked (a person, Claude's MCP) is already in the
+ * request's context.
+ */
 async function processJob(job) {
+  const m = job.meta ?? {};
+  return runScope({ client: m.client, action: m.action ?? (job.kind === "serp-check" ? "Check now" : job.kind), label: m.label ?? (job.kind === "serp-check" ? "Google checks" : `${job.kind} job`), source: "person" }, () => processJobInner(job));
+}
+
+async function processJobInner(job) {
   job.status = "running";
   const signal = job.abort.signal;
   const onResult = (r) => {
@@ -608,6 +619,14 @@ function normalizeDomainItems(raw) {
     out.push({ id: it.id, domain: it.domain });
   }
   return out;
+}
+
+/** Who a job is for and what the button was, for the spend ledger: short plain strings, nothing else. */
+function cleanMeta(m) {
+  if (!m || typeof m !== "object") return undefined;
+  const t = (v) => (typeof v === "string" && v.trim() ? v.replace(/\s+/g, " ").trim().slice(0, 120) : undefined);
+  const out = { client: t(m.client), action: t(m.action), label: t(m.label) };
+  return Object.values(out).some(Boolean) ? out : undefined;
 }
 
 /** {id, keyword, locationCode?, locationName?, device?} — locationCode/Name
@@ -780,6 +799,7 @@ async function handle(req, res) {
       items,
       provider,
       settings: body.settings || {},
+      meta: cleanMeta(body.meta),
       status: "running",
       done: 0,
       total: items.length,

@@ -25,6 +25,7 @@ import { KEYWORD_KIND, keywordCost, keywordPlan, keywordPlatformsOf, keywordProm
 import { DEFAULT_TRACKING } from "../src/lib/ai/types.ts";
 import { MENTIONS_PLAN, MENTIONS_REQUEST_USD, MENTIONS_ROW_USD, SENTIMENT_USD } from "../src/lib/ai/cost.ts";
 import { classifySentiment, postTasks, readTask, searchMentions, topMentionedDomains } from "./aiProviders.mjs";
+import { runScope, withDfsContext } from "./dfsClient.mjs";
 
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
@@ -258,7 +259,9 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
         for (const r of batch) if (!contexts.has(r.client)) contexts.set(r.client, await context(r.client));
         let res;
         try {
-          res = await postTasks(pl.id, batch, (r) => contexts.get(r.client)?.request ?? { languageCode: "en" }, { env, fetchImpl });
+          // Each task says whose it is (a batch can hold several clients) and which AI feature it is.
+          const tasks = batch.map((r) => ({ client: r.client, what: r.promptText, feature: r.promptKind === KEYWORD_KIND ? "ai-keyword" : pl.id === "ai_overview" ? "ai-overview" : "ai-questions" }));
+          res = await withDfsContext({ tasks }, () => postTasks(pl.id, batch, (r) => contexts.get(r.client)?.request ?? { languageCode: "en" }, { env, fetchImpl }));
         } catch (e) {
           if (e?.code === "no-key") {
             run.stopped = "no DataForSEO key on this server";
@@ -307,13 +310,13 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
     const done = (r) => (usd += r.costUsd ?? 0);
     try {
       for (const platform of MENTIONS_PLAN.platforms) {
-        const r = await searchMentions({ domain: plan.domain, platform, limit: MENTIONS_PLAN.domainRows }, { env, fetchImpl });
+        const r = await withDfsContext({ client: project.id, feature: "ai-mentions" }, () => searchMentions({ domain: plan.domain, platform, limit: MENTIONS_PLAN.domainRows }, { env, fetchImpl }));
         done(r);
         store.addMention({ client: project.id, pulledAt: at, platform, kind: "domain", target: plan.domain, total: r.total, items: r.rows, costUsd: r.costUsd });
         n++;
       }
       for (const topic of plan.topics) {
-        const r = await topMentionedDomains({ keyword: topic, platform: "google", limit: MENTIONS_PLAN.topicRows }, { env, fetchImpl });
+        const r = await withDfsContext({ client: project.id, feature: "ai-mentions" }, () => topMentionedDomains({ keyword: topic, platform: "google", limit: MENTIONS_PLAN.topicRows }, { env, fetchImpl }));
         done(r);
         store.addMention({ client: project.id, pulledAt: at, platform: "google", kind: "topic", target: topic, total: r.rows.length, items: r.rows, costUsd: r.costUsd });
         n++;
@@ -366,7 +369,7 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
       while (i < todo.length) {
         const r = todo[i++];
         try {
-          const out = await classifySentiment({ sentence: r.snippet, business: on.get(r.client).name }, { env, fetchImpl });
+          const out = await withDfsContext({ client: r.client, feature: "ai-sentiment" }, () => classifySentiment({ sentence: r.snippet, business: on.get(r.client).name }, { env, fetchImpl }));
           // A reply that is none of the three words is stored as "unclear" (never guessed, and not asked again every tick).
           store.setSentiment(r.runId, out.sentiment ?? "unclear");
           run.sentiments = (run.sentiments ?? 0) + 1;
@@ -403,7 +406,8 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
   }
 
   function execute(opts) {
-    running = (async () => {
+    // One run for the spend ledger (server/spendLedger.mjs): the balance before and after this pass, and every call it makes written down.
+    running = runScope({ action: opts.keywordsOnly ? "AI keyword pass" : "AI pass", label: opts.clientId ? "AI run for one client" : "AI visibility pass", client: opts.clientId || undefined, source: "schedule" }, async () => {
       ctxCache = new Map();
       const run = { at: now(), ingested: 0, queued: 0, posted: 0, errors: 0, costUsd: 0 };
       try {
@@ -428,7 +432,7 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
       state.lastTick = run;
       state.lastError = run.error || run.stopped ? { at: run.at, message: run.error || run.stopped } : null;
       return run;
-    })().finally(() => {
+    }).finally(() => {
       running = null;
     });
     return running;

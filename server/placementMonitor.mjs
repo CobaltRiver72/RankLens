@@ -49,6 +49,7 @@ import { projectDomain } from "../src/lib/projectDomain.ts";
 import { rowFromCheck, stateOfRow } from "../src/lib/pr/syndicationRows.ts";
 import { assertPublicUrl } from "./syndication.mjs";
 import { createPageFetch } from "./placementWorker.mjs";
+import { runScope, withDfsContext } from "./dfsClient.mjs";
 
 export const MONITOR_ACTOR = "monitor";
 const HOUR = 3_600_000;
@@ -575,7 +576,7 @@ export function createPlacementMonitor({ vault, files = null, indexer = null, ch
         if (!indexStale(t, ranAt)) continue;
         const live = settled.find((r) => r.t === t);
         state.indexTried[t.key] = ranAt;
-        const idx = await indexer(t.url).catch((e) => ({ status: "unknown", method: "dataforseo-site-query", checkedAt: ranAt, reason: String(e?.message || e) }));
+        const idx = await withDfsContext({ client: t.projectId, feature: "index-check", action: "Index check" }, () => indexer(t.url)).catch((e) => ({ status: "unknown", method: "dataforseo-site-query", checkedAt: ranAt, reason: String(e?.message || e) }));
         indexedRun++;
         if (live) live.indexed = idx;
         else indexOnly.push({ t, indexed: idx });
@@ -658,7 +659,8 @@ export function createPlacementMonitor({ vault, files = null, indexer = null, ch
 
   /** Never two passes at once. */
   function run(opts) {
-    running ??= runOnce(opts).finally(() => {
+    // One run for the spend ledger: the balance before the pass's first index check and after it.
+    running ??= runScope({ action: "Index checks", label: "Placement index checks", source: "schedule" }, () => runOnce(opts)).finally(() => {
       running = null;
     });
     return running;
@@ -678,7 +680,7 @@ export function createPlacementMonitor({ vault, files = null, indexer = null, ch
       if (!t) return { ok: false, reason: "that is not a placement the monitor watches (it needs a live URL and a live, verified or lost status)" };
       const at = now();
       state.indexTried[t.key] = at;
-      const idx = await indexer(t.url).catch((e) => ({ status: "unknown", method: "dataforseo-site-query", checkedAt: at, reason: String(e?.message || e) }));
+      const idx = await runScope({ client: t.projectId, feature: "index-check", action: "Index check", label: `Index check: ${t.url}`.slice(0, 120), source: "person" }, () => indexer(t.url)).catch((e) => ({ status: "unknown", method: "dataforseo-site-query", checkedAt: at, reason: String(e?.message || e) }));
       const w = await writeOps(snap, (tables) => {
         const cur = (tables[t.table] || []).find((r) => r.id === id);
         return cur ? [{ op: "put", table: t.table, keyPath: "id", row: { ...cur, indexed: { status: idx.status, method: idx.method, checkedAt: idx.checkedAt } } }] : [];

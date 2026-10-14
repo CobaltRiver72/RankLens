@@ -94,7 +94,7 @@ export function LinkmapChecks({ projectId, defaultPlace }: { projectId: string; 
       const scope = toSerpLocation(g.locationName);
       try {
         const res = await runSerpChecks(
-          { projectId, keywords: [...new Set(g.requests.map((r) => r.query.trim()))], locationScope: scope?.scope ?? "local", locationCode: scope?.locationCode, locationName: g.locationName, device: g.device, depth: DEPTH },
+          { projectId, keywords: [...new Set(g.requests.map((r) => r.query.trim()))], locationScope: scope?.scope ?? "local", locationCode: scope?.locationCode, locationName: g.locationName, device: g.device, depth: DEPTH, action: "Checks for LinkMap" },
           (p, m) => setMsg(`${g.locationName}${plan.groups.length > 1 ? ` (${i + 1})` : ""}: ${m} ${Math.round(p)}%`),
         );
         checked += res.checked;

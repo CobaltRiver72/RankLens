@@ -29,6 +29,7 @@ import { GscReadError } from "@/components/GscReadError";
 import { SiteIntegrityCard } from "@/components/SiteIntegrityCard";
 import { PlacementAlertsCard } from "@/components/PlacementAlertsCard";
 import { AiAlertsCard } from "@/components/AiAlertsCard";
+import { SpendAlertsCard } from "@/components/SpendAlertsCard";
 import { fmtInt, fmtPos, fmtPct } from "@/lib/utils";
 
 export function TodaysFocus() {
@@ -120,6 +121,7 @@ export function TodaysFocus() {
         />
         {/* A client with no Search Console data yet can still have AI answers that changed. */}
         {projectId && <AiAlertsCard projectId={projectId} />}
+        {projectId && <SpendAlertsCard projectId={projectId} />}
         {/* A read that failed is not "no data yet": say so, with a Retry, instead of asking for an import. */}
         <GscReadError projectId={projectId} ids={[activeSnapshotId, compareId]} />
         <EmptyState
@@ -163,6 +165,9 @@ export function TodaysFocus() {
 
       {/* AI answers that stopped naming the client (or started), from the AI tracker. Nothing when tracking is off or nothing changed. */}
       {projectId && <AiAlertsCard projectId={projectId} />}
+
+      {/* What DataForSEO charged over what RankLens expected (Costs → DataForSEO spend). Nothing when there is nothing. */}
+      {projectId && <SpendAlertsCard projectId={projectId} />}
 
       {/* KPI cards */}
       {/* CTR is a KPI like the other three, with its own trend and change —

@@ -1363,3 +1363,34 @@ picker on each service), or the MCP (`upsert_service` with `core` and `mainKeywo
   - `upsert_service` takes `core` (true or false) and `mainKeyword` (a tracked keyword's query, or null to clear). An untracked
     keyword is refused with the list of tracked ones.
 - **Rules:** the usual envelope, a tolerant read, and 404 means "not offered yet".
+
+## 17. Spend report (v1.14, 2026-10-14; **PROPOSED, NOT YET AGREED**; proposed by the RankLens PM for the owner)
+**Why.** RankLens keeps a ledger of every paid DataForSEO call (what DataForSEO charged, who asked, and the account balance before and after each run; Costs →
+DataForSEO spend). If LinkMap uses the **same DataForSEO login**, its own calls take money out of the account that RankLens never saw: they show up as
+"Unexplained". The owner wants to know when LinkMap spends, so LinkMap reports each paid DataForSEO call it makes. RankLens shows them as
+"LinkMap's own call" (`linkmap-reported`) and subtracts them from Unexplained.
+
+**Nothing here is live.** The route exists in RankLens **behind a switch that is OFF** (Costs → DataForSEO spend → "Accept LinkMap's spend reports"). While it is
+off, `POST /api/v1/spend` answers `403 {"code": "spend-report-off"}`. It is turned on only after the LinkMap PM agrees. Until then LinkMap's calls are
+"Unexplained, by the hour".
+
+- **The call:** `POST /api/v1/spend` (scope `results`), JSON `{ "jobId"?: string, "items": [ ... ] }`, at most 500 items, batched, any time after the calls.
+- **An item:** `{ taskId, at, client, feature, endpoint, charged, jobId?, what?, depth? }`
+  - `taskId`: DataForSEO's task id for the call (the idempotency key);
+  - `at`: when the call was made, an ISO time or milliseconds (within the last year, not in the future);
+  - `client`: the RankLens client id it was for (omit or any other text: "agency");
+  - `feature`: one of `google-check`, `map-pack`, `local-finder`, `map-grid`, `ai-questions`, `ai-keyword`, `ai-overview`, `volumes`, `screenshots`, `gbp-read`,
+    `backlinks-pull`, `shops-nearby`, `index-check`, `other`; anything else is read from `endpoint`;
+  - `endpoint`: the DataForSEO path called (`/v3/serp/google/organic/task_post`);
+  - `charged`: the `cost` DataForSEO put on the answer, in dollars (0 to 1000);
+  - `jobId`: LinkMap's own job id for it (an item's own `jobId` wins over the body's);
+  - `what`, `depth`: the keyword or what was asked, and the results asked for (optional).
+- **Answer:** `{ ok: true, accepted, duplicates, rejected: [{ index, taskId?, reason }] }`.
+  - **Idempotent by `taskId`:** a task reported twice is stored once, and the first report stands (the second counts in `duplicates`).
+  - A bad item is listed in `rejected` and the rest are kept.
+- **What RankLens does with it:** stores each item as a ledger row with source `linkmap-reported` and the job id; the Costs page and the MCP `dataforseo_spend` filter and
+  total by source; the hours these fall in stop counting as Unexplained.
+- **Rules:** the usual envelope, token auth, and the same 120-requests-a-minute limit. LinkMap should report from the moment the call is answered; a call it never
+  reports stays Unexplained. RankLens never asks LinkMap what it spent: this is LinkMap's to send.
+- **Open for the LinkMap PM:** whether LinkMap shares the RankLens DataForSEO login at all (if it has its own, nothing needs reporting), and whether it can batch these
+  with a result's `costUsd` in `complete`.

@@ -39,7 +39,7 @@ const NOT_A_CLIENT = /^my first project$|\bsample\b/i;
  *   sendJson: Function, now?: () => number,
  * }} o
  */
-export function createCostApi({ store, measurer, vault, sendJson, now = Date.now }) {
+export function createCostApi({ store, measurer, vault, sendJson, spend = () => null, now = Date.now }) {
   const today = () => new Date(now()).toISOString().slice(0, 10);
 
   async function projects() {
@@ -257,6 +257,12 @@ export function createCostApi({ store, measurer, vault, sendJson, now = Date.now
   async function handle(req, res, url) {
     const p = url.pathname;
     if (!p.startsWith("/api/costs")) return false;
+    // The DataForSEO spend section (server/spendApi.mjs): what DataForSEO really charged, against what RankLens expected.
+    if (p.startsWith("/api/costs/spend/")) {
+      const api = spend();
+      if (api && (await api.handle(req, res, url))) return true;
+      return sendJson(res, 503, { ok: false, code: "spend-starting" }), true;
+    }
     try {
       const q = (k) => url.searchParams.get(k) || undefined;
       if (req.method === "GET" && p === "/api/costs/report") {

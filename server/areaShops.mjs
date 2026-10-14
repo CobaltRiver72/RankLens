@@ -13,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { AREA_LIMIT, DEFAULT_PHRASES, EVERY_DAYS, areaCostFor, areaCostMax, areaCostPerMonth, isNewShop, kmFrom, newShopSummary, normalizeArea, resolveCategories } from "../src/lib/area/area.ts";
 import { confirmedHome } from "../src/lib/serp/point.ts";
+import { runScope } from "./dfsClient.mjs";
 
 const DAY = 86_400_000;
 /** The category list is cached this long (it is free, and rarely changes). */
@@ -97,7 +98,7 @@ export function createAreaTracker({ store, spend, provider, now = Date.now }) {
     const hadBefore = store.firstAreaPull(project.id) != null;
     let r;
     try {
-      r = await provider.search({ categories: pl.categories.ids, lat: pl.home.lat, lng: pl.home.lng, radiusKm: pl.cfg.radiusKm, limit: AREA_LIMIT });
+      r = await runScope({ client: project.id, feature: "shops-nearby", action: "Shops nearby pull", label: `Shops nearby: ${project.name ?? project.id}`.slice(0, 120), source: "schedule" }, () => provider.search({ categories: pl.categories.ids, lat: pl.home.lat, lng: pl.home.lng, radiusKm: pl.cfg.radiusKm, limit: AREA_LIMIT }));
     } catch (e) {
       store.markGbpRun(project.id, "-", "area", false, at, String(e?.message || e));
       return { ok: false, code: "failed", reason: String(e?.message || e), costUsd: pl.costMaxUsd };

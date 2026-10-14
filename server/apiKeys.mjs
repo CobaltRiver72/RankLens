@@ -22,6 +22,7 @@
 
 import fs from "node:fs/promises";
 import path from "node:path";
+import { dfsFetch } from "./dfsClient.mjs";
 
 export const PROVIDERS = {
   dataforseo: { label: "DataForSEO", env: ["DATAFORSEO_LOGIN", "DATAFORSEO_PASSWORD"], fields: ["login", "password"] },
@@ -103,7 +104,8 @@ export function createApiKeys({ dir, env = process.env, fetchImpl = globalThis.f
       try {
         if (id === "dataforseo") {
           const auth = "Basic " + Buffer.from(`${env.DATAFORSEO_LOGIN}:${env.DATAFORSEO_PASSWORD}`).toString("base64");
-          const res = await fetchImpl("https://api.dataforseo.com/v3/appendix/user_data", { headers: { authorization: auth } });
+          // The free balance read: through the one wrapper, which does not record it as spend.
+          const res = await dfsFetch("https://api.dataforseo.com/v3/appendix/user_data", { headers: { authorization: auth } }, { fetchImpl });
           const j = await res.json().catch(() => null);
           const t = j?.tasks?.[0];
           if (!res.ok || !t || t.status_code !== 20000) return { ok: false, message: t?.status_message || j?.status_message || `HTTP ${res.status}` };

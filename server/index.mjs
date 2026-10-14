@@ -51,6 +51,7 @@ import { clientIp as ipOf } from "./clientIp.mjs";
 import { createStatic } from "./static.mjs";
 import { CSP_HEADER } from "./csp.mjs";
 import { createCompanionMount } from "./companionMount.mjs";
+import { withDfsContext } from "./dfsClient.mjs";
 import { openGscStore } from "./gscStore.mjs";
 import { createGscIngest } from "./gscIngest.mjs";
 import { createGscApi } from "./gscApi.mjs";
@@ -156,6 +157,15 @@ await apiKeys.load();
 const apiKeysApi = createApiKeysApi({ keys: apiKeys, sendJson: json });
 /** The DataForSEO balance last read (GET /api/dataforseo/balance), kept a minute. */
 let dfsBalance = null;
+/** The balance, from DataForSEO's free user_data call: kept a minute (`fresh` asks again, at most every 10 s). Read for the SERP pages and by the spend ledger. */
+async function dfsBalanceNow(fresh = false) {
+  const t = Date.now();
+  if (!dfsBalance || t - dfsBalance.at > (fresh ? 10_000 : 60_000)) {
+    const r = await apiKeys.test("dataforseo").catch((e) => ({ ok: false, message: String(e?.message || e) }));
+    dfsBalance = { at: t, ok: !!r.ok, balanceUsd: r.ok ? (r.details?.balance ?? null) : null, message: r.ok ? null : r.message };
+  }
+  return { ok: dfsBalance.ok, balanceUsd: dfsBalance.balanceUsd, at: new Date(dfsBalance.at).toISOString(), ...(dfsBalance.message ? { message: dfsBalance.message } : {}) };
+}
 // Integration tokens (integrationTokens.mjs): how LinkMap reaches /api/v1/* with no one signed in (docs/LINKMAP-API-CONTRACT.md).
 const { createIntegrationTokens, createIntegrationTokensApi } = await import("./integrationTokens.mjs");
 const { createV1Api } = await import("./v1Api.mjs");
@@ -213,6 +223,8 @@ let learnDataRef = null;
 // The cost ledger and the daily spend log (costStore.mjs, costApi.mjs), and the stores its measured costs are read from.
 let costStore = null;
 let costApi = null;
+let spendLedger = null;
+let spendApi = null;
 let marketStoreRef = null;
 let aiStoreRef = null;
 
@@ -490,8 +502,23 @@ process.on("uncaughtException", (err) => {
   console.error("[ranklens] uncaught exception (kept alive):", err);
 });
 
+/**
+ * Who is asking, for the DataForSEO spend ledger: Claude's MCP tools say so (x-ranklens-source + x-ranklens-tool, set by mcp/vaultSource.mjs), LinkMap
+ * comes in through /api/v1 (optionally naming its job in x-linkmap-job-id), and anything else is a person in the app. Only a label: it grants nothing.
+ */
+function askedBy(req) {
+  const h = (k) => String(req.headers?.[k] ?? "").trim();
+  const clean = (v) => (/^[A-Za-z0-9_.:-]{1,80}$/.test(v) ? v : undefined);
+  if (/^\/api\/v1\//.test(String(req.url || ""))) return { source: "linkmap-request", sourceDetail: clean(h("x-linkmap-job-id")) };
+  if (h("x-ranklens-source") === "claude-mcp") return { source: "claude-mcp", sourceDetail: clean(h("x-ranklens-tool")) };
+  return { source: "person" };
+}
+
 /** The whole app: every route. Also called in-process by the read API (inProcessFetch.mjs). */
-async function handleRequest(req, res) {
+function handleRequest(req, res) {
+  return withDfsContext(askedBy(req), () => handleRequestInner(req, res));
+}
+async function handleRequestInner(req, res) {
   try {
     securityHeaders(res);
     const url = new URL(req.url || "/", PUBLIC_BASE_URL || `http://localhost:${PORT}`);
@@ -921,13 +948,7 @@ async function handleRequest(req, res) {
     // The DataForSEO account's balance, from its free user_data call: kept a minute (?fresh=1 asks again, at most every 10 s),
     // so the SERP pages can show it and the balance before and after a check.
     if (pathname === "/api/dataforseo/balance" && req.method === "GET") {
-      const t = Date.now();
-      const fresh = url.searchParams.get("fresh") === "1";
-      if (!dfsBalance || t - dfsBalance.at > (fresh ? 10_000 : 60_000)) {
-        const r = await apiKeys.test("dataforseo").catch((e) => ({ ok: false, message: String(e?.message || e) }));
-        dfsBalance = { at: t, ok: !!r.ok, balanceUsd: r.ok ? (r.details?.balance ?? null) : null, message: r.ok ? null : r.message };
-      }
-      return json(res, 200, { ok: dfsBalance.ok, balanceUsd: dfsBalance.balanceUsd, at: new Date(dfsBalance.at).toISOString(), ...(dfsBalance.message ? { message: dfsBalance.message } : {}) });
+      return json(res, 200, await dfsBalanceNow(url.searchParams.get("fresh") === "1"));
     }
 
     if (await statics.handle(req, res, pathname)) return;
@@ -1202,12 +1223,28 @@ async function startCosts() {
     const { openCostStore } = await import("./costStore.mjs");
     const { createCostMeasurer } = await import("./costMeasured.mjs");
     const { createCostApi } = await import("./costApi.mjs");
+    const { openSpendLedger } = await import("./spendLedger.mjs");
+    const { createSpendApi } = await import("./spendApi.mjs");
     const M = await import("./placementMonitor.mjs");
     const opened = await openCostStore(COSTS_FILE);
     if (!opened.ok) throw new Error(opened.reason);
     costStore = opened.store;
     const reader = M.createInProcessVault(vault.handle, "costs");
-    costApi = createCostApi({ store: costStore, measurer: createCostMeasurer({ market: () => marketStoreRef, ai: () => aiStoreRef, vault: reader }), vault: reader, sendJson: json });
+    // The DataForSEO spend ledger (spendLedger.mjs): every paid call, what DataForSEO charged, and the balance before and after each run. It keeps its
+    // tables in the cost store's file (so the daily backup holds them) and plugs into the one DataForSEO wrapper (dfsClient.mjs). The balance is DataForSEO's
+    // free user_data call: nothing here is a paid call.
+    spendLedger = openSpendLedger(costStore.db, {
+      readBalance: async () => {
+        const r = await apiKeys.test("dataforseo").catch(() => null);
+        return r?.ok ? (r.details?.balance ?? null) : null;
+      },
+    });
+    spendLedger.install();
+    spendLedger.startSnapshots();
+    const measurer = createCostMeasurer({ market: () => marketStoreRef, ai: () => aiStoreRef, vault: reader, spend: spendLedger });
+    spendApi = createSpendApi({ ledger: spendLedger, vault: reader, balance: () => dfsBalanceNow(false), measurer, sendJson: json });
+    v1Api.add(...spendApi.v1Routes);
+    costApi = createCostApi({ store: costStore, measurer, vault: reader, sendJson: json, spend: () => spendApi });
     const earlier = await costApi.importSpendFiles(companion.spend.dir);
     await companion.spend.attachLog((day, rec) => costStore.recordDay(day, rec));
     console.log(`[ranklens] costs      ledger on; daily spend log on (${earlier} earlier days brought in)`);
