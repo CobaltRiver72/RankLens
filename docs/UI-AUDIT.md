@@ -1700,3 +1700,42 @@ Files read: DataTable, PageHeader, ViewContainer, EmptyState, KpiCard, Provenanc
 | 29 | src/components/charts/ChartLegend.tsx:24 | §1.3 | low | ✅ fixed in the DS commit — Bare `rounded` on each legend item; `text-xs` meta not the swatch label scale. | `rounded-md`. |
 | 30 | src/components/charts/BarTip.tsx:50 | bug | low | `Tip` sets `tabIndex: 0` on every bar, so a list of 30 bars is 30 tab stops. | Roving tabindex per list or `tabIndex` only on the container. |
 | 31 | src/components/charts/BarTip.tsx:40 | bug | low | `Tip` reads `getBoundingClientRect()` during render (the `anchor` IIFE); it is correct only because a re-render follows each pointer event. | Compute the anchor in the handler/state. |
+
+---
+
+## After the fixes (2026-10-14, merged as main 874b8c1)
+Known breaks 1,019 → 6. Every page loads at 1280 and 375 px with no console error and no sideways page scroll. The suite is 214/214.
+
+### Shared-part changes the fix sessions asked for (owned by the PM; not done yet)
+- **PresetChips:**
+  - take a generic list ({key, label, count}), with an "All" chip first and aria-pressed (A, B, C);
+  - until then: Schema, Competitors, Redirects and Action queue use Chip buttons, Segmented or Select.
+- **Tabs:** counts through `fmtInt`; a local-state option (no useScreenTab) (A).
+- **Chip:** clickable and removable variants (A).
+- **Note:** a `title` prop, and the role it sets is fixed today (A).
+- **ConfirmCost:** aria-label / aria-describedby, an icon-only mode, and `className` hitting both buttons (A).
+- **Select:** width goes on the inner select, so a max-w class breaks the chevron (A).
+- **Money and score formats:**
+  - `fmtMoney` needs a cents option ($45.50 shows as $46) and a currency;
+  - a shared `fmtScore` for 0–1 LinkMap scores (A).
+- **Moves and times:** `fmtMove` for rank differences (fmtPos shows "—" under 1); a shared time-of-day formatter, which SERP
+  Explorer has locally (C).
+- **DataTable:**
+  - a per-row class (tint);
+  - hide Regex / Columns / Export on tiny sheet tables;
+  - a select-all checkbox in a header;
+  - header cells that hold more than a short word (A, B, C).
+- **TableFrame:** skip its fixed 130 px chrome for a table with no toolbar or for phone cards (A, B).
+- **PhoneCards:** "Show more" paging; Marketplace, Pages and Keywords add their own (A, C).
+- **ActionCard, KpiCard, Sparkline:** tokens, shared formatters, the StatCard look (C).
+- **LogChangeButton:** accept size="default" (C).
+- **CompetitorsSheet:** focus accepts "competitors", so "Choose…" opens that tab (C).
+- **PinMap:** a size preset instead of a pixel height; token colours instead of hex (B).
+- **The guard:** counts an allowed short fixed-grid `<table>` as second-table (A).
+- **Outside the groups:**
+  - FilterBar is nowrap and can crowd at 800/375;
+  - rank/columns.tsx MiniSpark, DecisionActions and SpendAlertsCard still use palette colours;
+  - src/lib/schema/generate.ts:686 says "GMB name" (the label is now "Google Business Profile name");
+  - Locations.tsx and Schema.tsx use names that are now stale.
+- **Blueprint:** stale for Work Plan, Game Plan, Reports, the top bar, Client, Competitors, Local, Market, AI Visibility, Costs,
+  Backlinks, Link Plan and Marketplace.
